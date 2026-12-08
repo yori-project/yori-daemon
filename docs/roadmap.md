@@ -48,6 +48,13 @@ limits against abuse.
 - **Install from a release**: pulled forward as M9a, releases by version,
   built (the owner, 2026-11-10, after `yori connect` sent a server a
   stale static build whose protocol the app couldn't speak).
-- Reset the client protocol, holder protocol and state-file versions to 1 for the first release (the owner chose no versioning before launch).
 - Signed auto-update, packaging for macOS, Linux, Windows.
 - Security review of every network path.
+
+### M9d: Every version reset to 1 ([gate](gates/M9d.md), locked)
+
+- **T9d.1 Every version reset to 1**: the client protocol, the holder
+  protocol and the state and history files at 1 for the first release
+  (the owner chose no versioning before launch), shipped as 0.1.2; a
+  machine on 0.1.1 takes it by the normal update and keeps everything.
+  Design: `designs/versions-reset.md`.

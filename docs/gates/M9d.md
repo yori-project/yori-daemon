@@ -1,0 +1,146 @@
+# Gate M9d: Every version reset to 1
+
+Status: **Locked** (2026-12-08)
+Owner sign-off: Matthew Hammond, 2026-12-08
+
+See [../stage-gates.md](../stage-gates.md) for how gates work.
+
+## Goal
+
+Yori goes to its first release with no versioning behind it: the client
+protocol, the holder protocol and every state file are at version 1, and
+version 1 is exactly what Yori speaks and writes today. The code that
+speaks to older peers and reads older files is gone. The owner's machines,
+running 0.1.1, update to the reset release the normal way and keep their
+settings, sessions, history and running terminals.
+
+## In scope
+
+- Roadmap task: T9d.1, every version reset to 1.
+
+## Explicitly out
+
+- The rest of M9 (packaging, the security review, Windows' input matrix,
+  performance budgets): their own gate.
+- The relay protocol: it has no version (a relay goes by a frame's kind).
+- Formats already at 1 (the trust store and its aside file, the
+  structure file, the chat files, the chat relay's files): unchanged.
+- Going back from the reset release to 0.1.1 (Q6).
+
+## Questions
+
+### Q1. What is reset?
+
+- **Proposal:** the client protocol (`PROTOCOL_VERSION`, every version a
+  feature arrived in, the numbers that are no version, the restart
+  bridges for daemons from before holders), the holder protocol's
+  revision, the daemon's state files (`restart`, `terminals`, `sessions`
+  and screens), the history file, and the pairing exchange's version.
+  Each becomes 1, meaning exactly today's newest, and every path for an
+  older peer or file is deleted.
+- **Alternatives:** A) renumber without deleting the old paths (keeps the
+  code the reset exists to remove).
+- **Owner's answer:** as proposed: the roadmap's "reset the client
+  protocol, holder protocol and state-file versions to 1 for the first
+  release; no versioning before launch".
+- **Proven by:** the workspace's tests at version 1; S-139.
+
+### Q2. How do the owner's machines on 0.1.1 cross over?
+
+- **Proposal:** keep everything: the reset release reads 0.1.1's state
+  and history files and adopts 0.1.1's running holders once, then writes
+  version 1.
+- **Alternatives:** A) a fresh start: every terminal ended first,
+  sessions and history lost (keys and trust kept).
+- **Owner's answer:** keep everything.
+- **Proven by:** S-139.
+
+### Q3. Which release number?
+
+- **Proposal:** 0.2.0, since 0.1.x and the reset release can't talk.
+- **Alternatives:** A) 0.1.2.
+- **Owner's answer:** 0.1.2.
+- **Proven by:** the release's own version check.
+
+### Q4. How does a 0.1.1 machine install it?
+
+0.1.1's hand-over check refuses any build whose holder revision or state
+format is lower than its own, which the reset makes them.
+
+- **Proposal:** the normal update: the reset release's `yori restart`
+  recognises a daemon from before the reset and crosses over by stopping
+  it and starting its own daemon, the way that machine starts it, instead
+  of asking for a hand-over. `yori update`, the app's Update and `yori
+  connect` then work unchanged. Screens are rebuilt from what the holders
+  kept, once.
+- **Alternatives:** A) the migration script only; on 0.1.1, `yori
+  update` and Update fail with the hand-over refusal.
+- **Owner's answer:** the normal update.
+- **Proven by:** S-139.
+
+### Q5. What happens when a machine on the reset release meets one on 0.1.1?
+
+- **Proposal:** it says so plainly: a peer from before the reset (a
+  pairing or join at the old pairing version, a client or daemon at the
+  old client protocol) is refused with a message naming the machine to
+  update, instead of a pairing refusal blaming the wrong side or an app
+  that quietly lacks chat and update notices.
+- **Alternatives:** A) no code for it; mixed pairs misbehave until every
+  machine has moved.
+- **Owner's answer:** say so plainly.
+- **Proven by:** S-140.
+
+### Q6. Is going back to 0.1.1 supported?
+
+- **Proposal:** no, and the release notes and the docs say so: 0.1.1
+  would misread version-1 files. A failed crossing is fixed forward.
+- **Alternatives:** A) the reset release copies 0.1.1's files aside
+  before rewriting them, for a manual rollback.
+- **Owner's answer:** no rollback, said plainly.
+- **Proven by:** the release notes and `docs/architecture.md`,
+  "Persistence".
+
+### Q7. When does the crossing code go?
+
+The crossing code: reading 0.1.1's file numbers, speaking to 0.1.1's
+holders, the crossover in `yori restart`, and recognising a peer from
+before the reset.
+
+- **Proposal:** in the first release after the reset release, once the
+  owner confirms every machine runs it.
+- **Alternatives:** A) kept until the first public announcement.
+- **Owner's answer:** the next release.
+- **Proven by:** that release's own gate task; S-139 and S-140 go with it.
+
+## Acceptance
+
+The stage is done when all of these hold:
+
+- [ ] T9d.1's design in `docs/designs/` reviewed before it was built
+- [ ] The workspace's tests, and every scenario, pass at version 1
+- [ ] Scenarios: S-139, S-140 pass (`--json` report attached)
+- [ ] Docs updated: `docs/protocol.md`, `docs/architecture.md`,
+  `docs/decisions.md` (D5), `docs/command-line.md`, `docs/sessions.md`
+- [ ] Owner demo: the owner's machines on 0.1.1 take 0.1.2 by Update,
+  each keeping its sessions and running terminals
+
+## Open during build
+
+Questions found while building. Each one blocks the work that depends on it.
+The recommendation is the right option, never the built one
+([../stage-gates.md](../stage-gates.md), "What a good recommendation
+looks like"); what was built while waiting goes in its own column.
+
+| # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
+|---|---|---|---|---|---|
+| 1 | Q4 asks for the crossing by stop and start. A forced hand-over (0.1.1 skips its refusal under force; its hand-over bytes are the reset's) keeps screens exactly, restarts a service daemon in place, and needs no stop, start or `setsid`. | Recommended: the forced hand-over. Or: stop and start, as locked. | nothing | design review, 2026-12-08 | The forced hand-over (2026-12-08). |
+| 2 | Q5 asks for 0.1.1 peers to be refused plainly. Refusing 0.1.1 clients makes 0.1.1's app report a failed update after a crossing that worked. Since the bytes are the same, the reset release can say 0.1.1's numbers (client 39, holder 9, pairing 3) and let in both those and 1, so the two releases work together. | Recommended: work together for this release, no refusals. Or: refuse plainly, as locked, with Update showing a failure. | nothing | design review, 2026-12-08 | Work together for this release (2026-12-08). |
+| 3 | After the reset, is every version still let in, with features found by the daemon's capabilities (`docs/protocol.md`'s rule), or is only 1 let in? | Recommended: keep the rule; it is how the protocol grows after launch. | nothing | design review, 2026-12-08 | Keep the rule (2026-12-08). |
+| 4 | Removing the `*_SINCE` constants breaks the published `yori-proto`'s API; a 0.1.2 crate that breaks 0.1.x users goes against semver. | Recommended: the release and its crates are 0.2.0. Or: 0.1.2 anyway (only the app uses them, its lock moves with it). | nothing | design review, 2026-12-08 | 0.1.2 anyway (2026-12-08). |
+
+## Changes to locked answers
+
+| Q | Was | Now | Date | Why |
+|---|---|---|---|---|
+| Q4 | The crossing stops the 0.1.1 daemon and starts the reset one. | The reset `yori restart` asks 0.1.1 for a forced hand-over. | 2026-12-08 | 0.1.1 skips its refusal under force and its hand-over bytes are the reset's: screens are kept exactly and a service daemon restarts in place (Open during build 1). |
+| Q5 | A peer from before the reset is refused plainly. | For the reset release, 0.1.1 and it work together: it says 0.1.1's numbers and lets in both those and 1. | 2026-12-08 | Refusing 0.1.1 clients made 0.1.1's own Update report a failure after a crossing that worked (Open during build 2). |
