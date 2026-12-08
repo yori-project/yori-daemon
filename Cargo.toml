@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
