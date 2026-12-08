@@ -26,6 +26,9 @@ fn a_line_the_window_wrapped_at_a_space_is_written_whole_where_its_rows_lose_the
     let line = format!("{}cap of 32 would block you", "x".repeat(76));
     window.screen.feed(format!("first line\r\n{line}\r\n").as_bytes());
     assert_eq!(window.written().unwrap(), format!("first line\n{line}"));
+    // As one line, the words across the wrap are found.
+    assert_eq!(window.said().unwrap(), format!("first line{line}"));
+    assert!(window.said().unwrap().contains("cap of 32"));
     // Read row by row, the space at the edge is trimmed away.
     assert!(
         window.printed().ends_with(&format!("{}cap\nof 32 would block you", "x".repeat(76))),

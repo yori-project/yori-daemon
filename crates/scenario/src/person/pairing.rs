@@ -43,9 +43,8 @@ impl Person {
             .wait_for(within, |v| {
                 let w = v.windows.iter().rev().find(|w| w.asks(PAIRING))?;
                 // As one line: what wrapped at the window's edge reads on.
-                let printed = w.printed();
-                let said = printed.replace('\n', "").contains(text);
-                (said || !w.running()).then_some((said, printed))
+                let said = w.said().ok()?.contains(text);
+                (said || !w.running()).then_some((said, w.written().ok()?))
             })
             .await;
         match found {

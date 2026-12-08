@@ -85,6 +85,12 @@ impl Window {
         Ok(plain.history.into_iter().chain(plain.lines).collect::<Vec<_>>().join("\n"))
     }
 
+    /// Everything it printed as one line: [`Window::written`]'s lines run
+    /// together, so words are found wherever the window wrapped them.
+    pub fn said(&self) -> anyhow::Result<String> {
+        Ok(self.written()?.replace('\n', ""))
+    }
+
     /// `Some(code)` once the CLI said the terminal's program ended.
     pub fn ended(&self) -> Option<Option<u32>> {
         ended(&self.printed())

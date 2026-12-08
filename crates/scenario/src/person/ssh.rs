@@ -44,10 +44,10 @@ impl Person {
         let found = cli
             .wait_for(within, |v| {
                 let w = v.windows.iter().rev().find(|w| w.asks(CONNECT))?;
-                let printed = w.printed().replace('\n', "");
+                let printed = w.said().ok()?;
                 let from = after.and_then(|a| printed.rfind(a).map(|i| i + a.len())).unwrap_or(0);
                 let said = printed[from..].contains(text);
-                (said || !w.running()).then_some((said, w.printed()))
+                (said || !w.running()).then_some((said, w.written().ok()?))
             })
             .await;
         match found {
@@ -203,7 +203,7 @@ impl Person {
         let asked = cli
             .wait_for(CONNECT_WAIT, |v| {
                 let w = v.windows.iter().rev().find(|w| w.asks(CONNECT))?;
-                let printed = w.printed().replace('\n', "");
+                let printed = w.said().ok()?;
                 (printed.trim_end().ends_with("[y/N]") || !w.running()).then_some(w.running())
             })
             .await;
