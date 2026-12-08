@@ -25,8 +25,14 @@ const LISTENING_LINE: &str = "yori-relay: listening on ";
 /// What comes before the pin, in the listening line.
 const PIN_SAID: &str = "; its pin is ";
 
-/// What a start that found its port taken says, on any system.
-const PORT_TAKEN: &str = "Address already in use";
+/// What a start that found its port taken says: the system's own number
+/// for it, which ends the error as Rust words any (`(os error 98)` on
+/// Linux), whichever C library the relay was built with words the rest
+/// (glibc's and macOS's "Address already in use", musl's "Address in
+/// use", as a released relay's static build says).
+fn port_taken() -> String {
+    format!("(os error {})", libc::EADDRINUSE)
+}
 
 /// A relay program running and listening, until it is stopped or
 /// dropped.
@@ -186,7 +192,7 @@ fn where_it_listens(line: &str) -> Result<(SocketAddr, SocketAddr, Pin)> {
 /// A relay that exited `status` before it listened, having said `logged`.
 fn ended(status: std::process::ExitStatus, logged: &[String]) -> NotStarted {
     let said = logged.join("\n");
-    if said.contains(PORT_TAKEN) {
+    if said.contains(&port_taken()) {
         return NotStarted::PortTaken(said);
     }
     NotStarted::Failed(anyhow::anyhow!("the relay exited {status} before it listened: {logged:#?}"))
@@ -235,8 +241,17 @@ mod tests {
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
             Running::start(Command::new(&program)).err().expect("it listened")
         };
-        let taken = "yori-relay: listening on TCP 127.0.0.1:4433: Address already in use (os error 48)";
-        assert!(matches!(failing(taken), NotStarted::PortTaken(_)));
+        let taken = |words: &str| {
+            format!("yori-relay: listening on TCP 127.0.0.1:4433: {words} (os error {})", libc::EADDRINUSE)
+        };
+        assert!(
+            matches!(failing(&taken("Address already in use")), NotStarted::PortTaken(_)),
+            "glibc's and macOS's words"
+        );
+        assert!(matches!(failing(&taken("Address in use")), NotStarted::PortTaken(_)), "musl's words");
+        let other =
+            format!("yori-relay: listening on TCP 127.0.0.1:4433: Permission denied (os error {})", libc::EACCES);
+        assert!(matches!(failing(&other), NotStarted::Failed(_)));
         assert!(matches!(failing("yori-relay: something else"), NotStarted::Failed(_)));
     }
 
