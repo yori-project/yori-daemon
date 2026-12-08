@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "devices": [
+    {
+      "key": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+      "name": "laptop",
+      "added": "pair",
+      "since": 1764000000,
+      "last_seen": null
+    }
+  ],
+  "members": [
+    {
+      "key": "fc6su576taivfnbvbqqzbietp2ikqcg6z3c2mbgkmpvggehsb3iq",
+      "name": "kai",
+      "since": 1764000200,
+      "sessions": [
+        {
+          "session": "40f0cef5f46ebf9d",
+          "role": "viewer",
+          "invite": null,
+          "since": 1764000200
+        }
+      ]
+    }
+  ],
+  "machines": [
+    {
+      "key": "xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda",
+      "name": "studio",
+      "addresses": [],
+      "gives": "owner",
+      "since": 1764000300
+    },
+    {
+      "key": "c5krvmn2r3px5jxrl7gge7tgthy6oetqfjjy4iadba5dtcfuyiuq",
+      "name": "lab",
+      "addresses": [
+        "lab.example:4710"
+      ],
+      "gives": "owner",
+      "since": 1764000400
+    }
+  ],
+  "invites": [
+    {
+      "id": "8262c1a3ba384f28",
+      "session": "40f0cef5f46ebf9d",
+      "role": "viewer",
+      "expires": 4102444800,
+      "uses": 1,
+      "code": "da46be7e81bc0f78308416370f6bd8df08311dc6fe3f84b6390b252579fdf13e",
+      "salt": "9b87e2ea6a58395063aedef9b7c9b6b8",
+      "tag": 60916,
+      "failures": 0
+    }
+  ],
+  "decoys": "ce148c87f2ac544b54f49a125823c053cc83e181edc13454636e8928afc7b728"
+}

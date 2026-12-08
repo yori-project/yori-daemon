@@ -1,0 +1,226 @@
+//! Reading the daemon's messages ([`read`]): answers to their requests,
+//! events to the listing, a channel's messages to whoever opened it.
+
+use super::link::{Link, Opened, Opening, Route, Waiter};
+use super::listing::{Took, take};
+use super::{Core, Rd, chat, exec, files, history, sharing};
+use crate::{Error, SessionId};
+use bytes::Bytes;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+use yori_proto::{self as proto, ClientMsg, ServerMsg};
+
+/// Read the daemon's messages until the connection ends: answers to their
+/// requests, events to the listing, a terminal's messages to its channel.
+pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<Core>) {
+    let mut gone = link.gone.subscribe();
+    loop {
+        let frame = tokio::select! {
+            frame = proto::recv_frame(&mut rd) => frame,
+            _ = gone.wait_for(|g| *g) => break,
+        };
+        let Ok(Some(frame)) = frame else { break };
+        // A message this build can't read (another version's daemon) is
+        // passed over; the rest go on.
+        // Read in the shape its version sends (`Presence` without
+        // `asking` from a daemon of 17, say).
+        let Ok((channel, msg)) = proto::decode_server_on(&frame, link.version) else { continue };
+        if channel == 0 {
+            core.told_as_an_owner(&msg);
+            on_channel_0(&link, &core, msg);
+        } else {
+            on_channel(&link, channel, msg);
+        }
+    }
+    link.end();
+    core.lost(&link);
+}
+
+fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
+    // Another machine's words, made safe as they come in.
+    if let ServerMsg::LetInNoMore { why } = &msg {
+        *link.cut_off.lock().unwrap() = Some(crate::peer_text(why));
+    }
+    let took = take(&mut core.listing.lock().unwrap(), &msg, link.sees_all);
+    tell_news(core, &msg, &took);
+    match took {
+        Took::Changed => core.publish(link),
+        Took::Same => {}
+        Took::Gap => resubscribe(link, core),
+    }
+    answer_waiter(link, msg);
+}
+
+/// What `msg` on channel 0, which did `took` to the listing, tells this
+/// client's news: the machines this home dials, who has access, and the
+/// session histories.
+fn tell_news(core: &Core, msg: &ServerMsg, took: &Took) {
+    // The machines this home dials changed, or may have while this client
+    // wasn't told (a fresh snapshot): read again.
+    let reread = match msg {
+        ServerMsg::Event { change: proto::Change::Machines, .. } => *took == Took::Changed,
+        ServerMsg::Snapshot { .. } => true,
+        _ => false,
+    };
+    if reread {
+        core.reread.notify_one();
+    }
+    // Who has access changed, or may have meanwhile (a fresh snapshot, or
+    // resuming: a nudge isn't kept for anyone): told.
+    let access = matches!(msg, ServerMsg::AccessChanged | ServerMsg::Snapshot { .. } | ServerMsg::Resumed { .. });
+    if access {
+        core.access.send_modify(|n| *n = n.wrapping_add(1));
+    }
+    // A session history's new entry, as it was recorded;
+    // and after a fresh snapshot or a resume, entries may have been missed
+    // (they aren't kept for resuming).
+    match msg {
+        ServerMsg::HistoryAdded { session, entry } => {
+            let session = SessionId::new(proto::id_address(*session));
+            let entry = Box::new(history::entry(entry.clone()));
+            let _ = core.history.send(crate::HistoryNews::Entry { session, entry });
+        }
+        ServerMsg::Snapshot { .. } | ServerMsg::Resumed { .. } => {
+            drop(core.history.send(crate::HistoryNews::ReadAgain))
+        }
+        _ => {}
+    }
+}
+
+/// An event came after a gap: subscribe again, which replaces the
+/// subscription and is answered with a fresh snapshot. If it can't be
+/// sent now, the connection is dropped instead, and the next resumes
+/// from the last event applied.
+fn resubscribe(link: &Link, core: &Core) {
+    let id = core.id();
+    let again = proto::encode_on(0, &ClientMsg::Subscribe { id, session: None, after: None });
+    let sent = again.is_ok_and(|frame| link.out.try_send(Bytes::from(frame)).is_ok());
+    if !sent {
+        link.end();
+    }
+}
+
+/// Answer the request `msg` answers, if one waits for it. One waiting for
+/// a channel of its own is refused, as answered on channel 0.
+fn answer_waiter(link: &Arc<Link>, msg: ServerMsg) {
+    let Some(id) = msg.id() else { return };
+    let Some(waiter) = link.waiting.lock().unwrap().remove(&id) else { return };
+    match waiter {
+        Waiter::Answer(reply) => drop(reply.send(msg)),
+        Waiter::Worktrees(waiting) => waiting.answered(link, id, msg),
+        Waiter::Chat { reply } => chat::not_opened(reply, msg),
+        Waiter::Pairing { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a pairing")))),
+        Waiter::Attach { reply, .. } => drop(reply.send(Err(refused_on_channel_0(msg, "an attach")))),
+        Waiter::Invite { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an invite")))),
+        Waiter::Read { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a read")))),
+        Waiter::Exec { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an exec")))),
+    }
+}
+
+/// Why a request waiting for a channel of its own (`what`) was answered
+/// with `msg` on channel 0 instead.
+fn refused_on_channel_0(msg: ServerMsg, what: &str) -> Error {
+    match msg {
+        ServerMsg::Error { message, .. } => Error::Refused(message),
+        _ => Error::NotAnswered(format!("the daemon answered {what} on channel 0")),
+    }
+}
+
+fn on_channel(link: &Arc<Link>, channel: u16, msg: ServerMsg) {
+    if exec::started(link, channel, &msg) || chat::opened(link, channel, &msg) {
+        return;
+    }
+    match msg {
+        // A pairing's channel, or a watch of the machines nearby's, opened the
+        // same way.
+        msg @ (ServerMsg::Pairing { .. } | ServerMsg::WatchingNearby { .. }) => pairing_opened(link, channel, msg),
+        ServerMsg::Inviting { id, invite, code } => invite_opened(link, channel, id, invite, code),
+        ServerMsg::Reading { id, file } => read_opened(link, channel, id, file),
+        msg @ ServerMsg::Attached { .. } => attached(link, channel, msg),
+        msg => route(link, channel, msg),
+    }
+}
+
+/// A pairing's channel, or a nearby watch's, opened by `msg`.
+fn pairing_opened(link: &Arc<Link>, channel: u16, msg: ServerMsg) {
+    let (ServerMsg::Pairing { id, .. } | ServerMsg::WatchingNearby { id }) = msg else { return };
+    let waiter = link.waiting.lock().unwrap().remove(&id);
+    let Some(Waiter::Pairing { reply }) = waiter else { return };
+    let (tx, inbox) = mpsc::unbounded_channel();
+    let what = if matches!(msg, ServerMsg::Pairing { .. }) { "pairing" } else { "nearby" };
+    let key = format!("{what} on channel {channel}");
+    link.routes.lock().unwrap().insert(channel, Route { key: key.clone(), tx });
+    // The daemon's own time left, so a countdown here needs nothing of
+    // this machine's clock but its pace.
+    let (anywhere, ends) = match msg {
+        ServerMsg::Pairing { pairing, .. } => (
+            pairing.anywhere,
+            pairing.window_secs.map(|secs| std::time::Instant::now() + Duration::from_secs(u64::from(secs))),
+        ),
+        _ => (None, None),
+    };
+    if reply.send(Ok(Opened { channel, inbox, anywhere, ends })).is_err() {
+        // Nobody waits for it any more: close it again (a window closes).
+        link.mark_closing(&key);
+        link.close_soon(channel);
+    }
+}
+
+/// An invite's channel, opened.
+fn invite_opened(link: &Arc<Link>, channel: u16, id: u64, invite: proto::InviteInfo, code: Option<String>) {
+    let waiter = link.waiting.lock().unwrap().remove(&id);
+    let Some(Waiter::Invite { reply }) = waiter else { return };
+    let (tx, inbox) = mpsc::unbounded_channel();
+    let key = format!("invite {}", invite.id);
+    link.routes.lock().unwrap().insert(channel, Route { key: key.clone(), tx });
+    if reply.send(Ok(sharing::InviteOpening { channel, invite, code, inbox })).is_err() {
+        // Nobody waits for it any more: stop waiting on it.
+        link.mark_closing(&key);
+        link.close_soon(channel);
+    }
+}
+
+/// A read's channel, opened.
+fn read_opened(link: &Arc<Link>, channel: u16, id: u64, file: proto::FileInfo) {
+    let waiter = link.waiting.lock().unwrap().remove(&id);
+    let Some(Waiter::Read { reply }) = waiter else { return };
+    let (tx, inbox) = mpsc::unbounded_channel();
+    let key = format!("read on channel {channel}");
+    link.routes.lock().unwrap().insert(channel, Route { key: key.clone(), tx });
+    if reply.send(Ok(files::ReadOpening { channel, file, inbox })).is_err() {
+        // Nobody waits for it any more: cancel it.
+        link.mark_closing(&key);
+        link.close_soon(channel);
+    }
+}
+
+/// A terminal's channel, opened by `Attached`.
+fn attached(link: &Arc<Link>, channel: u16, msg: ServerMsg) {
+    let ServerMsg::Attached { id, terminal, cols, rows, screen, terminal_id } = msg else { return };
+    let waiter = link.waiting.lock().unwrap().remove(&id);
+    let Some(Waiter::Attach { key, history, reply }) = waiter else { return };
+    let (tx, inbox) = mpsc::unbounded_channel();
+    link.routes.lock().unwrap().insert(channel, Route { key: key.clone(), tx });
+    let opening = Opening { channel, history, terminal, terminal_id, cols, rows, screen, inbox };
+    if reply.send(Ok(opening)).is_err() {
+        // Nobody waits for it any more: close it again.
+        link.closing.lock().unwrap().entry(key).or_insert_with(|| watch::channel(false).0);
+        link.close_soon(channel);
+    }
+}
+
+/// Anything else on `channel`: to whoever opened it, which a `Closed`
+/// ends.
+fn route(link: &Link, channel: u16, msg: ServerMsg) {
+    let closed = matches!(msg, ServerMsg::Closed);
+    let mut routes = link.routes.lock().unwrap();
+    if let Some(route) = routes.get(&channel) {
+        // An attachment that has ended reads nothing more.
+        let _ = route.tx.send(msg);
+    }
+    if closed && let Some(route) = routes.remove(&channel) {
+        drop(routes);
+        link.closed(&route.key);
+    }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "yori-zig"
+description = "Installing the pinned Zig and making its pins from Zig's signed tarballs, for yori-vt's build and the static builds."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Its modules are compiled in place by yori-vt's build script (linked
+# into that crate's build/) and by yori-pins, and it never depends on
+# yori-vt, so building it never runs yori-vt's build script: that is what
+# lets it install the Zig that script needs (`just check` holds it).
+[dependencies]
+minisign-verify.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+minisign.workspace = true

@@ -1,0 +1,15 @@
+//! The daemon's end's steps of a machine, as extension traits on the core's
+//! `Machine`: what only this workspace's daemon, through its own crate,
+//! knows of it.
+
+mod at_relay;
+mod install;
+mod kept_folders;
+mod network_settings;
+mod processes;
+
+pub use at_relay::MachineAtRelay;
+pub use install::MachineInstall;
+pub use kept_folders::MachineKeptFolders;
+pub use network_settings::MachineNetworkSettings;
+pub use processes::{MachineProcesses, TerminalProcesses};

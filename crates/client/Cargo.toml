@@ -1,0 +1,60 @@
+[package]
+name = "yori-client"
+description = "The app's and `yori attach`'s only way to a daemon: sessions, terminals, attaching, control and events, in Yori's own types."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+repository.workspace = true
+
+[dependencies]
+# A client of a chat's own mark (`session_chat::folder::clients`).
+getrandom.workspace = true
+yori-proto.workspace = true
+yori-net.workspace = true
+# A machine's end of the relay protocol: how a machine is dialed through
+# its home relay.
+yori-relay-client.workspace = true
+# Chat's cryptography: a client does every MLS step, and
+# keeps what it needs in the home's chat folder as postcard.
+yori-chat.workspace = true
+postcard.workspace = true
+serde.workspace = true
+zeroize.workspace = true
+bytes.workspace = true
+libc.workspace = true
+regex.workspace = true
+tokio.workspace = true
+
+[features]
+# Hooks only tests use (`Client::hold_disconnected`, `MemberId::for_tests`,
+# and `fake`, a daemon a test plays); the contract tests turn it on through
+# the dev-dependency on this crate below, the app's and `yori`'s tests
+# through theirs. Nothing shipped has it.
+test-hooks = []
+
+[dev-dependencies]
+# Paused time, for a timer's unit test (`tokio::test(start_paused = true)`).
+tokio = { workspace = true, features = ["test-util"] }
+serde_json.workspace = true
+yori-vt = { path = "../vt" }
+# One copy of the binary per test process, linked into each home.
+yori-daemon = { path = "../daemon" }
+yori-client = { path = ".", features = ["test-hooks"] }
+# The tests' relay shares its address with the socket that keeps it.
+socket2.workspace = true
+# A relay for a machine to be reached through: the relay program, started
+# for the test with a certificate made for it.
+yori-test-relay = { path = "../test-relay" }
+rustls.workspace = true
+# The harness's network shim, for a link with latency.
+yori-scenario = { path = "../scenario" }
+# A machine the cut-off tests play stops reading its stream (#231).
+yori-net = { path = "../net", features = ["test-hooks"] }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

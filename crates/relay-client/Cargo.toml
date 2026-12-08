@@ -1,0 +1,52 @@
+[package]
+name = "yori-relay-client"
+description = "A machine's end of the relay protocol: reach a relay over QUIC or TLS on TCP, prove a key, listen or dial, follow the machine's networks and take a connection over."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+repository.workspace = true
+
+[features]
+# Tests only: a connection to a relay opened as a machine opens it, and no
+# more (`by_hand`), for this crate's integration tests. Nothing shipped
+# turns it on.
+by-hand = []
+
+[dependencies]
+yori-net.workspace = true
+yori-proto.workspace = true
+yori-relay-protocol.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+postcard.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+# Streams written by hand below the link, in an order a machine's end
+# never writes (`src/tests.rs`).
+yori-relay-protocol = { workspace = true, features = ["by-hand"] }
+# Paused time, for how long a connection waits (`tokio::test(start_paused = true)`).
+tokio = { workspace = true, features = ["test-util"] }
+# The relay its integration tests reach: the relay program, started on
+# loopback with a certificate made for the test, as machines meet it
+# (`yori_test_relay`).
+yori-test-relay = { path = "../test-relay" }
+# This crate's own `by-hand` feature, for its integration tests.
+yori-relay-client = { path = ".", features = ["by-hand"] }
+# TLS over TCP served by hand: a proxy, and a server that isn't the relay
+# (`tests/unreached.rs`).
+tokio-rustls.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

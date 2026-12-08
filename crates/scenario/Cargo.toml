@@ -1,0 +1,46 @@
+[package]
+name = "yori-scenario"
+description = "The scenario harness's core: people on isolated scratch machines, checked like a person would, which each end of the scenarios builds on."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+repository.workspace = true
+
+[dependencies]
+yori-proto.workspace = true
+# Trust stores, device keys and the LAN's messages, as the daemon keeps and
+# sends them (the daemon's interface for tests).
+yori-net.workspace = true
+# A published release, fetched and checked with the release key built in
+# (S-137).
+yori-release.workspace = true
+yori-scenario-macros.workspace = true
+yori-vt.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+clap.workspace = true
+data-encoding.workspace = true
+futures-util.workspace = true
+libc.workspace = true
+portable-pty.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# A link's front shares its address with the socket that keeps it (net.rs).
+socket2.workspace = true
+# Signing a stand-in release, as the release pipeline does.
+minisign.workspace = true
+yori-version.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+# Paused time, for the run budget's test (`tokio::test(start_paused = true)`).
+tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

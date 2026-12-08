@@ -1,0 +1,29 @@
+[package]
+name = "yori-test-relay"
+description = "Tests only: the relay program, `yori-relay`, started for a test on loopback, read and stopped through its interface for tests."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+
+[dependencies]
+# A relay's pin, and how a machine checks a relay. Nothing of the relay's
+# library: the relay is the program `YORI_RELAY_BIN` names.
+yori-relay-protocol.workspace = true
+anyhow.workspace = true
+# Signals to the relay's process group.
+libc.workspace = true
+# The certificates a test relay shows: an authority made for the test, and
+# certificates under it.
+rcgen.workspace = true
+# The roots a machine that checks the relay by name is given.
+rustls.workspace = true
+# The async forms run the blocking ones off the test's runtime.
+tokio.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

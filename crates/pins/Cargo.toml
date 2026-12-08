@@ -1,0 +1,12 @@
+[package]
+name = "yori-pins"
+description = "This repository's tooling for crates/vt's pins: checking Ghostty's pins against the submodule, and yori-vt's package."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# It compiles crates/vt's build modules with #[path] and never depends on
+# yori-vt, so its checks build nothing of yori-vt (`just check` holds it).
+[dependencies]
+sha2.workspace = true

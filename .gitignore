@@ -1,0 +1,6 @@
+target/
+# Pictures taken for a pull request go in the pull request, not the repo.
+docs/shots/**/*.png
+# Coding agents' worktrees and macOS folder files.
+.claude/worktrees/
+.DS_Store

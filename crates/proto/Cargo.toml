@@ -1,0 +1,28 @@
+[package]
+name = "yori-proto"
+description = "The wire protocol between yori clients and the yori daemon."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+postcard.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

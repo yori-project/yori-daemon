@@ -1,0 +1,184 @@
+# Agents
+
+Status: **Draft**
+
+Coding agents are the main thing people run in Yori. The daemon knows
+whether each agent is working, needs a person, or has finished, because the
+agent says so. Yori never guesses status from screen text.
+
+## Status reporting
+
+Status: **Built** (`crates/vt/src/status.rs`, `crates/daemon/src/agent.rs`):
+the daemon reads reports and answers the query, keeps the latest report per
+`id` and counts turns, tells attached clients (protocol.md,
+`AgentStatus`), and lists each terminal's own record, with who started
+it and how long its state has held, to everyone who may see the terminal
+(protocol.md, version 23); the app sounds from them. Each person's
+**seen** turn, the state words and colours in the agents section, the pane bar and the
+rail, the Agents view, and the sounds' "until seen" from the daemon's
+seen are **built** (protocol.md, version 24),
+and so are notifications (from the same listing: no
+protocol change).
+
+Agents report status with the open **Program Status Protocol** terminal
+sequence (`OSC 7501`), which several agents and terminals already speak.
+Yori's VT parser in the daemon reads it:
+
+- `state`: `idle`, `working`, `done`, `blocked`, `error` (and `clear`).
+- `kind` when blocked: `permission`, `question`, `auth`.
+- Optional `progress` (0–100), `app` (stable agent name), `title` and `msg`
+  (short text, base64), `id` (a path, for sub-records).
+- Programs may query support (`ESC ] 7501 ; ? ST`); the daemon's screen
+  for the terminal answers, with libghostty-vt's fixed reply (`?`, then
+  the states and kinds it accepts), written to the program's input
+  whether or not anyone is attached. It is the only query a daemon's
+  screen answers; the app's panes never answer it. A query
+  in output written before this daemon had the terminal (what its holder
+  replays after a crash or a reconnect) isn't answered: the program
+  stopped waiting long ago, and a late answer would reach it as if typed.
+
+The daemon keeps each terminal's records, one per `id` (empty: the
+program's own), each report replacing its record whole; `clear` removes a
+record and every record beneath it (all, for an empty id); at most 256,
+the one updated longest ago going first. It counts **turns**: a turn ends
+each time the program's own state leaves `working`. A planned restart
+keeps them (`restart.state`, state format 10; 11 from M7), and
+what each person has seen of them (`terminals.state`, format 12). Of a
+sub-task's record only the state, `kind` and `app` are kept. The
+program's own record also keeps its `title` (at most 120 characters) and
+`msg` (at most 300), as libghostty-vt decoded them from base64 (text
+that doesn't decode comes empty), every control and format character
+dropped, cut on a character and ended with `…` when longer, and its
+`progress` (0–100); when its state began (a report of the same state
+doesn't move it); and which program wrote it.
+
+**Everyone who may see the terminal** is told its own record in the
+machine's listing, with who started the terminal and how many seconds
+its state has held by the machine's clock as it is sent (protocol.md,
+`TerminalInfo::agent`, `started_by`): the machine's owners and the members
+of its session, attached or not, and nobody else (D18). A change reaches the
+listing at most ten times a second per terminal, the latest always going.
+Its words changing changes only the listing; `AgentStatus` on an attached
+channel stays as it is.
+
+**Records go with the program that wrote them**. The
+program ending clears its records, as before. So does the program that
+last wrote the terminal's own record leaving for good, when it was
+another program than the terminal's own (a tool run from the shell,
+leading its own process group): as a report is read the daemon reads
+what leads the terminal's foreground (`tpgid` of the terminal's
+program, from `/proc/<pid>/stat` on Linux, `proc_pidinfo` on macOS) and
+keeps that leader, with when it started, as the record's writer; once
+that process no longer runs (looked at as the terminal's output comes,
+the shell's prompt after it among it, and as its holder says the
+foreground program changed) every record goes; a report read once it
+has gone, with nothing else of the terminal's in the foreground, was its
+last, and goes with it; and another program's report once it has gone
+starts afresh. A report from the
+terminal's own program (a shell's prompt hook, or an agent started as
+the terminal's program) has no writer of its own, and stays while that
+program runs, whatever of its programs come and go, and makes it the
+writer of the record no more. Known limits: a program that reports and ends
+before the daemon has read its first report counts as the shell's, and its
+record stays; a shell's own report read in the same output as a gone
+writer's last goes with it, until the shell reports again; and a terminal
+whose program runs others without job control (no process group of their
+own) has every report as its own program's.
+
+A program that never reports, and isn't in the agent catalog, is a plain
+terminal, not an agent: an **agent** is a catalog program running in a
+terminal, or any program that reports its status (product.md; both halves).
+The catalog says nothing of the status protocol (its `status` field is
+gone): a record decides a terminal's state whenever it has one. The app
+shows a reporter outside the catalog with our generic agent mark (our spark,
+in a quiet grey) and the name it reports (`app`), and groups agents by their
+reported state. One that reported while its program ran and ended so stays
+listed, exited, as a catalog agent does; this the app remembers while it
+runs.
+
+## Who can answer an agent
+
+An agent that is blocked on a permission ("run the migration?") is
+answered by typing, so only the terminal's **driver** can answer. The
+Agents view shows who drives each agent and offers "Ask to drive" when it
+isn't you. Owners can take control to answer.
+
+## Orchestration
+
+Status: **Built**. Agents use the `yori`
+command line from inside their terminal. The daemon finds the calling
+terminal itself, from the connecting process's peer credentials and the
+terminal token in its environment, never from what the command says,
+and acts as that terminal's **starter** (sharing-and-security.md,
+"A call from inside a terminal"). Every command's exit code and `--json`
+object are command-line.md's ("The command line: orchestration").
+
+- `yori run [--name N] [--cwd F] [--outlive] [--task TEXT] [--json] --
+  cmd…`: start a **helper** of the terminal it runs in: a terminal
+  in the same session, started by its starter, in no tab, its **parent**
+  that terminal (listed: `TerminalInfo::parent`). Outside every terminal
+  it is refused (exit 2: use `yori new`). With `--task`, the text is sent
+  as `yori send` sends it once the program first reports a state other
+  than `working` (it is ready), within `--ready-timeout` (60 s; exit 124
+  if not, the helper running on). At most 32 running helpers per parent
+  and 256 per session; never kept. A helper ends when its parent's
+  program does (exits, is ended or is lost), as `yori kill` ends one, and
+  its own helpers with it, unless started with `--outlive`; exited
+  helpers stay listed and are removed with their parent. A planned
+  restart or a crash keeps each one's parent (`sessions.state`).
+- `yori send <terminal> <text|->` and `yori keys <terminal> <key>…`: type as
+  the starter, never taking control (D26). Delivered while that person
+  drives the terminal, or nobody does and they may drive; refused while
+  another person drives ("kai drives api/2: nothing was sent", exit 1), for
+  a Viewer, an exited or unreachable terminal, or while its input latch is
+  closed. The daemon waits until no person has typed into it for 1 s, at
+  most 30 s ("someone is typing in api/2"). Text (at most 1 MiB, `-` reads
+  stdin) is pasted as the program asked (bracketed while it turned bracketed
+  paste on), then Enter unless `--no-enter`; keys are named as `keys.toml`
+  names them (`enter`, `esc`, `tab`, `backspace`, `up`, `pageup`, `f5`,
+  `space`, `ctrl-c`, `alt-x`, `shift-tab`), read by the client crate and
+  encoded by the daemon's screen in the terminal's modes now, `alt` as Alt
+  on every machine (a Mac's too, whatever its Option key does). An unknown
+  key sends nothing (exit 2).
+- `yori read <terminal> [--history N]`: its screen as plain text,
+  the last N lines of history first (at most 10,000), without attaching:
+  nothing of presence changes. Anyone who may watch it may read it.
+- `yori wait <terminal>… | --helpers [--timeout S]`: the daemon
+  notes, per terminal, its turns when something was last sent to it
+  (`asked_at`, and whether its state has moved since); `wait` returns
+  once the program isn't working and a turn has ended since then, or its
+  state has moved into `done` or `idle` since (exit 0), or as soon as it needs you (3) or failed (4) since then, its
+  program ends (5), or the timeout passes (124; 600 s by default, at most
+  86,400). A program that doesn't report is waited on until it ends
+  (said on stderr). Several terminals, or `--helpers` (every running
+  helper of the calling terminal), wait until each is done, or return as
+  soon as one needs you or failed. The waiting is the client crate's, on
+  the listing's events: no polling, no request of its own.
+- `yori agents [--all | --on M] [--mine]` lists every agent, most
+  urgent first, from the client crate's model (`yori_client::agents`),
+  which an Agents view lists from too; `yori ls` says each terminal's
+  agent state and its parent.
+
+**Other machines**: from inside a terminal the commands act on its
+machine only; `--on` there is refused ("an agent orchestrates its own
+machine", exit 2). From outside every terminal, `send`, `keys`, `read`,
+`wait` and `agents` take `--on`, as every command does.
+
+No reports are typed into a parent agent: the daemon never types into a
+terminal, and an agent learns about its helpers from `yori wait`'s
+output. The session history records each helper started
+(by which terminal, for which person) and each `send` and `keys`, never
+what: one entry per caller, terminal and minute, counted ("api/1
+(alice) typed into api/2 (12 times)"), and typing entries kept apart,
+the newest 500 a session, so they never push out joins, roles and
+invites (sessions.md, The session history).
+
+## Multi-user rules
+
+- Helpers inherit the session's members and roles; there is no separate ACL.
+- `yori send` from an agent counts as input from the agent's own terminal,
+  which acts with the authority of whoever started it. An agent can't send
+  to a terminal its starter couldn't drive, and its keys never take
+  control: refused while another person drives. Built.
+- The session history records which terminal (and which person's
+  agent) typed into which, how many times a minute, never what. Built.

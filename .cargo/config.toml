@@ -1,0 +1,29 @@
+# Every cargo command in this repository, `just` or not, compiles through
+# scripts/rustc-wrapper.sh: sccache when it's installed, the compiler as
+# it is otherwise (docs/engineering/standards.md). The path is relative to
+# the folder holding `.cargo`. A RUSTC_WRAPPER in the environment wins.
+[build]
+rustc-wrapper = "scripts/rustc-wrapper.sh"
+
+# The static Linux builds for servers (`just server-builds`). Nothing else is
+# built for these targets. Their C code (libghostty-vt, ring) is compiled by the
+# pinned Zig either way.
+#
+# x86_64: linked by the pinned Zig, which brings its own musl, so Rust's
+# bundled C runtime isn't used.
+[target.x86_64-unknown-linux-musl]
+linker = "scripts/zig-cc/x86_64-linux-musl"
+rustflags = ["-C", "link-self-contained=no", "-C", "target-feature=+crt-static"]
+
+# aarch64: Zig's linker refuses the Cortex-A53 erratum workaround Rust asks
+# for (`--fix-cortex-a53-843419`), and dropping it would risk those cores,
+# so Rust's own lld links it, with Rust's own musl.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes", "-C", "target-feature=+crt-static"]
+
+# Ghostty's source for crates/vt's build, named explicitly: the submodule,
+# built at its commit with no download. `relative` makes it absolute, from the
+# folder holding `.cargo`. A YORI_VT_GHOSTTY set by the person wins.
+[env]
+YORI_VT_GHOSTTY = { value = "vendor/ghostty", relative = true }

@@ -1,0 +1,69 @@
+[package]
+name = "yori-net"
+description = "A machine's identity (its device key, fingerprints and the trust store of who may connect) and the QUIC transport between machines."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+repository.workspace = true
+
+[features]
+# What tests need of going direct and moving that nothing shipped may
+# have: addresses given
+# to tell in place of a machine's own (`AtRelay::tells`, `Dialer::telling`,
+# `OwnAddresses`), sockets given whole, a test network's whose addresses
+# come and go (`Listener::on_socket`, `Dialer::placing`, `PlaceSockets`),
+# and a look into connections that move and a move tried
+# by hand (`Connection::move_ticket`, `tries_to_carry_on`, `carries_on_saying`,
+# `carried_by`, `underlying_open`, `underlying_held`, `takes_datagrams`).
+# This crate's tests turn it on through the dev-dependency on itself
+# below, the daemon's and the scenario harness's through theirs; nothing
+# shipped has it.
+test-hooks = []
+
+[dependencies]
+yori-proto.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+data-encoding.workspace = true
+ed25519-dalek.workspace = true
+# The relay protocol, whose key rules, pins, ids and packet size a
+# machine at a relay keeps to.
+yori-relay-protocol.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+if-addrs.workspace = true
+libc.workspace = true
+mdns-sd.workspace = true
+postcard.workspace = true
+quinn.workspace = true
+quinn-proto.workspace = true
+# The tags of the probes that take a connection direct:
+# HMAC from the crypto rustls already uses.
+ring.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+subtle.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# Paused time, for what waits out timers.
+tokio = { workspace = true, features = ["test-util"] }
+# A relay to dial through: the relay program, started for the test with a
+# certificate made for it (`yori_test_relay`), and a machine's end of the relay
+# protocol to reach it with, which depends on this crate, so only the tests can.
+yori-test-relay = { path = "../test-relay" }
+yori-relay-client = { path = "../relay-client" }
+yori-net = { path = ".", features = ["test-hooks"] }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

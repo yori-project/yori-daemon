@@ -1,0 +1,330 @@
+//! Taking connections: this machine's socket (and which terminal a local
+//! caller runs in), any transport with its grant, and a network peer
+//! admitted by the trust store.
+
+use crate::grant::{Admission, Grant, MadeFrom, Peer, Starter};
+use crate::log::log;
+use crate::served::{CutOff, Served};
+use crate::terminal::Terminal;
+use crate::{Daemon, flush_wait, hello_wait, holder, identity, session};
+use anyhow::{Context as _, Result, bail};
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncWrite};
+use yori_net::PublicKey;
+use yori_proto::{self as proto, Greeting, Hello as ClientHello, PROTOCOL_VERSION};
+
+impl Daemon {
+    /// Make this machine's private socket (mode 0600). Separate from
+    /// [`Daemon::serve_unix`] so the caller can say it's listening only
+    /// once it is.
+    #[cfg(unix)]
+    pub fn bind_unix(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let listener =
+            tokio::net::UnixListener::bind(path).with_context(|| format!("opening the socket {}", path.display()))?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(listener)
+    }
+
+    /// Accept connections on a socket from [`Daemon::bind_unix`]. Anyone who
+    /// can open the socket is this machine's user, so each is granted Owner
+    /// of this machine: keep the socket private.
+    #[cfg(unix)]
+    pub async fn serve_unix(self: Arc<Self>, listener: tokio::net::UnixListener) -> Result<()> {
+        let mut accepting = self.accepting.subscribe();
+        loop {
+            // Not while handing over in place: those who connect wait in
+            // the backlog for whichever image takes them.
+            if accepting.wait_for(|a| *a).await.is_err() {
+                return Ok(());
+            }
+            // Stopping first: it is set before the handover is answered,
+            // so whoever connects after the answer is never taken here.
+            let (stream, _) = tokio::select! {
+                biased;
+                _ = accepting.wait_for(|a| !*a) => continue,
+                taken = listener.accept() => taken?,
+            };
+            let (daemon, log) = (self.clone(), self.config.log.clone());
+            tokio::spawn(async move {
+                if let Err(e) = daemon.serve_local(stream).await {
+                    log!(log, "yori: connection ended: {e:#}");
+                }
+            });
+        }
+    }
+
+    /// Serve one connection on this machine's own socket.
+    /// Anyone who can open it is this machine's user, so a connection from
+    /// outside every terminal is Owner of the machine, as ever. One from a
+    /// process in a terminal here (the connecting process, from the
+    /// socket's peer credentials, carries that terminal's token in its
+    /// environment) acts as that terminal's starter: their person and the
+    /// grant the trust store gives their key now, never more than the
+    /// socket's. What the client says is never asked.
+    #[cfg(unix)]
+    pub async fn serve_local(self: Arc<Self>, stream: tokio::net::UnixStream) -> Result<()> {
+        let pid = holder::peer_pid(&stream);
+        let caller = match pid {
+            Some(pid) => self.caller_of(pid).await,
+            None => Caller::Outside,
+        };
+        let (r, w) = stream.into_split();
+        let admission = match caller {
+            Caller::Outside => Admission::local(Grant::Machine),
+            Caller::In { terminal, admission } => Admission { caller: MadeFrom::Terminal(terminal), ..admission },
+            Caller::NoLongerAllowed { terminal } => {
+                // Refused before anything is served: its starter has no
+                // access here any more.
+                let why = format!("{terminal} was started by someone who has no access to this machine now");
+                let mut wr = proto::writer(w);
+                let _ = proto::send_greeting(&mut wr, &Greeting::Refused(why.clone())).await;
+                bail!(why);
+            }
+        };
+        self.serve_admitted(r, w, admission).await
+    }
+
+    /// Which terminal process `pid` runs in, by the token in its
+    /// environment, and whose authority a call from it has: that
+    /// terminal's starter's. A token that is none of this
+    /// daemon's terminals' (none at all, another home's, or made up) is a
+    /// process outside every terminal here.
+    async fn caller_of(&self, pid: u32) -> Caller {
+        let token = tokio::task::spawn_blocking(move || holder::sweep::token_of(pid)).await.ok().flatten();
+        let Some(token) = token else { return Caller::Outside };
+        // A running terminal's, or (looked at second: a record goes there
+        // before it leaves the records) one whose program has ended: its
+        // starter's still, removed or not (`ended_token`).
+        let running = {
+            let records = self.records.lock().unwrap();
+            records.values().find(|r| r.token == token).and_then(|r| r.session.as_ref().map(|s| s.id))
+        };
+        let (terminal, starter) = match running.and_then(|id| self.terminal_by_id(id)) {
+            Some(t) => (Some(t.clone()), t.started_by()),
+            None => {
+                let ended = self.ended_tokens.lock().unwrap().iter().find(|e| e.0 == token).map(|e| (e.1, e.2));
+                match ended {
+                    Some((id, starter)) => (self.terminal_by_id(id), starter),
+                    None => return Caller::Outside,
+                }
+            }
+        };
+        let shown = terminal.as_ref().map_or_else(|| "a terminal that has gone".to_string(), |t| t.address());
+        let terminal = terminal.map(|t| t.id());
+        let in_it = |grant, peer, name, by_trust| Caller::In {
+            terminal,
+            admission: Admission { grant, peer, name, by_trust, path: None, caller: MadeFrom::Outside },
+        };
+        match starter {
+            // Started on this machine's own socket (or by a build before
+            // M4, which only had it): Owner of the machine.
+            None | Some(Starter::ThisMachine) => in_it(Grant::Machine, Peer::ThisMachine, None, false),
+            Some(Starter::Key(bytes)) => {
+                let Ok(key) = PublicKey::from_bytes(bytes) else {
+                    return Caller::NoLongerAllowed { terminal: shown };
+                };
+                let peer = Peer::Key { key, network: false };
+                // What the trust store gives the key now (read again, under
+                // its lock, as the connection is registered for its changes).
+                if let Ok(trusted) = self.identity.admit(&key) {
+                    let grant = if trusted.owner { Grant::Machine } else { Grant::sessions(trusted.sessions) };
+                    return in_it(grant, peer, Some(trusted.name), true);
+                }
+                let keyed = self.keyed.lock().unwrap().get(&bytes).cloned();
+                match keyed {
+                    Some(grant) => in_it(grant, peer, None, false),
+                    None => Caller::NoLongerAllowed { terminal: shown },
+                }
+            }
+        }
+    }
+
+    /// The listed terminal with id `id`.
+    pub(crate) fn terminal_by_id(&self, id: u64) -> Option<Arc<Terminal>> {
+        self.sessions.lock().unwrap().terminals().into_iter().find(|t| t.id() == id)
+    }
+
+    /// Serve one connection, over any transport, with what the transport
+    /// granted it: every request is decided by `grant`. Owner of the machine
+    /// is this machine's own socket; a grant of some sessions with no key
+    /// (tests) is given a key of its own, for this connection only, so
+    /// nothing else counts as it. [`Daemon::serve_admitted`] takes who it
+    /// is too.
+    pub async fn serve<R, W>(self: Arc<Self>, r: R, w: W, grant: Grant) -> Result<()>
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let admission = match grant {
+            Grant::Machine => Admission::local(Grant::Machine),
+            sessions => Admission::with_key(sessions, yori_net::DeviceKey::generate()?.public()),
+        };
+        self.serve_admitted(r, w, admission).await
+    }
+
+    /// What this machine's trust store lets `key` do, for a transport that
+    /// proved the peer holds it: a device, Owner of this
+    /// machine; a member, a role in each of its sessions; anyone else is
+    /// refused, saying why, before anything is served. So is everyone while
+    /// networking is off (its key can't be read, or the store is a newer
+    /// build's). The name it is known by is its trust entry's.
+    pub fn admit(&self, key: &PublicKey) -> Result<Admission> {
+        let trusted = self.identity.admit(key)?;
+        let grant = if trusted.owner { Grant::Machine } else { Grant::sessions(trusted.sessions.clone()) };
+        if trusted.owner {
+            self.note_seen(*key);
+        }
+        Ok(Admission {
+            grant,
+            peer: Peer::Key { key: *key, network: true },
+            name: Some(trusted.name),
+            by_trust: true,
+            path: None,
+            caller: MadeFrom::Outside,
+        })
+    }
+
+    /// A device connected: when it was last seen is written down in the
+    /// background, after any change to the store in progress.
+    fn note_seen(&self, key: PublicKey) {
+        let (Some(me), Ok(runtime)) = (self.me.upgrade(), tokio::runtime::Handle::try_current()) else { return };
+        runtime.spawn(async move {
+            let _one = me.changing_trust.lock().await;
+            let identity = me.identity.clone();
+            let now = identity::now();
+            let written = tokio::task::spawn_blocking(move || {
+                identity.change(|t| {
+                    t.seen(&key, now);
+                    Ok(())
+                })
+            })
+            .await;
+            if let Ok(Err(e)) = written {
+                log!(me.config.log, "yori: couldn't note when {} was last seen: {e:#}", key.fingerprint().short());
+            }
+            for note in me.identity.notes() {
+                log!(me.config.log, "yori: {note}");
+            }
+        });
+    }
+
+    /// Serve one connection as `admission` says: with its grant, as who it
+    /// is. Protocol version 11 only: a client saying hello
+    /// with any other version is told which this daemon speaks, and hung up
+    /// on.
+    pub async fn serve_admitted<R, W>(self: Arc<Self>, r: R, w: W, admission: Admission) -> Result<()>
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        self.serve_to_its_end(r, w, admission).await?.ended
+    }
+
+    /// [`Daemon::serve_admitted`], saying how its serving ended: an error
+    /// if it never was (no hello, or refused at it).
+    pub(crate) async fn serve_to_its_end<R, W>(self: Arc<Self>, r: R, w: W, admission: Admission) -> Result<Served<R>>
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let Admission { grant, peer, name: trusted_name, by_trust, path, caller } = admission;
+        // A key a transport in this process chose (the harness): a call
+        // from a terminal it starts acts with its grant.
+        if let (false, Peer::Key { key, network: false }) = (by_trust, peer) {
+            {
+                let mut keyed = self.keyed.lock().unwrap();
+                if keyed.len() < MAX_KEYED || keyed.contains_key(key.as_bytes()) {
+                    keyed.insert(*key.as_bytes(), grant.clone());
+                }
+            }
+            // A person with a role in sessions: those are shared.
+            self.reshare();
+        }
+        let mut rd = proto::reader(r);
+        let mut wr = proto::writer(w);
+        // A peer over the network says hello within a bound, or is hung up on.
+        let hello = match peer.is_network() {
+            true => match tokio::time::timeout(hello_wait(), proto::recv_hello(&mut rd)).await {
+                Ok(hello) => hello?,
+                Err(_) => bail!("no hello within {} s", hello_wait().as_secs()),
+            },
+            false => proto::recv_hello(&mut rd).await?,
+        };
+        let (name, version) = match hello {
+            // A name from the trust store wins over the one a peer says:
+            // Hello's is a label for the local socket only. Every version is
+            // let in: what the two share works, and a message one of them can't
+            // read fails alone, answered with an error, the connection kept.
+            // Roles come from the transport whatever version it says.
+            Some(ClientHello { version, name }) => {
+                if version != PROTOCOL_VERSION {
+                    log!(
+                        self.config.log,
+                        "yori: a client of protocol {version} connected (this daemon speaks {PROTOCOL_VERSION}): \
+                         what one of them can't read fails alone"
+                    );
+                }
+                (trusted_name.unwrap_or(name), version)
+            }
+            None => return Ok(Served { ended: Ok(()), cut_off: None, reader: rd }),
+        };
+        // Let in by the trust store: what it gives the key is read again now,
+        // under the lock every change to it takes, and the connection is
+        // registered for those changes before that lock goes, so a change
+        // made since `admit` (the key removed, a session taken) is never
+        // missed.
+        let (mut grant, mut name, mut registering) = (grant, name, None);
+        if let (true, Peer::Key { key, .. }) = (by_trust, peer) {
+            let guard = self.changing_trust.lock().await;
+            match self.identity.admit(&key) {
+                Ok(t) => {
+                    grant = if t.owner { Grant::Machine } else { Grant::sessions(t.sessions) };
+                    name = t.name;
+                    registering = Some(guard);
+                }
+                Err(e) => {
+                    // Never written to a peer under the trust store's lock:
+                    // one that doesn't read would hold every change up.
+                    drop(guard);
+                    let why = format!("{e:#}");
+                    let refusal = Greeting::Refused(why.clone());
+                    let refusing = proto::send_greeting(&mut wr, &refusal);
+                    let sent = tokio::time::timeout(flush_wait(), refusing).await.is_ok_and(|s| s.is_ok());
+                    let cut_off = path.as_ref().map(|_| CutOff::new(&self, why.clone(), sent));
+                    return Ok(Served { ended: Err(anyhow::anyhow!(why)), cut_off, reader: rd });
+                }
+            }
+        }
+        let id = self.new_member_id();
+        let served = self.clone().serve_as(rd, wr, id, name, version, grant, peer, (path, caller), registering).await;
+        self.member_ids.lock().unwrap().remove(&id);
+        Ok(served)
+    }
+
+    /// A member id no open connection has: random, never 0.
+    fn new_member_id(&self) -> u64 {
+        let mut ids = self.member_ids.lock().unwrap();
+        loop {
+            let id = session::random_id();
+            if id != 0 && ids.insert(id) {
+                return id;
+            }
+        }
+    }
+}
+
+/// The most keys [`Daemon`] keeps the grants of when a transport in this
+/// process chose them (the harness): far more than any run has people.
+const MAX_KEYED: usize = 4096;
+
+/// Where a connection on this machine's socket comes from.
+enum Caller {
+    /// Outside every terminal of this daemon: this machine's user.
+    Outside,
+    /// In `terminal` (`None`: one removed since its program ended), acting
+    /// as its starter as `admission` says.
+    In { terminal: Option<u64>, admission: Admission },
+    /// In `terminal`, whose starter has no access here any more.
+    NoLongerAllowed { terminal: String },
+}

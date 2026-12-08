@@ -1,0 +1,61 @@
+# Dependency policy, checked by `cargo deny check` (`just check`).
+# Licences follow D11 in docs/decisions.md.
+
+[graph]
+# The platforms Yori is built for: the dependency graph is checked as each
+# of them sees it. Windows is listed already so dependencies that only it
+# pulls in are checked before the Windows port starts.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+all-features = true
+
+[advisories]
+# Known vulnerabilities, yanked crates and unmaintained crates all fail the
+# check. Unmaintained is checked across the whole graph ("all"), direct and
+# transitive dependencies alike: the narrower "workspace" scope doesn't
+# warn about transitive ones, it skips them entirely. A transitive
+# unmaintained crate is fixed by updating whatever pulls it in, or listed
+# in `ignore` below.
+yanked = "deny"
+unmaintained = "all"
+# An entry here needs the advisory id, a reason and an issue.
+ignore = []
+
+[licenses]
+# D11. MPL-2.0 needs a decision entry first; GPL, LGPL and AGPL never.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+confidence-threshold = 0.9
+# The list is the whole of D11, so entries no dependency uses yet are expected.
+unused-allowed-license = "allow"
+# A crate-specific exception needs a decision entry (D11) and a reason here.
+exceptions = []
+
+[bans]
+# Two versions of one crate cost build time but are not wrong: warn only.
+multiple-versions = "warn"
+wildcards = "deny"
+# Our own crates depend on each other by path.
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+# Only crates.io. A git or other registry dependency needs a decision first.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

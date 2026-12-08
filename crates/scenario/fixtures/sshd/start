@@ -1,0 +1,16 @@
+#!/bin/sh
+# Start S-036's SSH server. The harness has copied this run's files into
+# /run/yori-in: the host key, alice's authorized key, and the config.toml
+# her daemon will read (its port and no LAN). Each goes where
+# sshd and yori look, with the modes they want, and the copies go.
+set -eu
+in=/run/yori-in
+install -m 600 "$in/ssh_host_ed25519_key" /etc/ssh/ssh_host_ed25519_key
+install -d -m 700 -o alice -g alice /home/alice/.ssh
+install -m 600 -o alice -g alice "$in/authorized_keys" /home/alice/.ssh/authorized_keys
+if [ -f "$in/config.toml" ]; then
+    install -d -m 700 -o alice -g alice /home/alice/.yori
+    install -m 600 -o alice -g alice "$in/config.toml" /home/alice/.yori/config.toml
+fi
+rm -rf "$in"
+exec "${YORI_SSHD:-/usr/sbin/sshd}" -D -e -f /etc/ssh/sshd_config

@@ -1,0 +1,16 @@
+[package]
+name = "yori-scenario-macros"
+description = "The #[scenario] attribute that registers a scenario with the yori-scenario harness."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true

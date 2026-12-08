@@ -1,0 +1,260 @@
+# The daemon's part of a joint release: pushing a version tag (`v0.2.0`,
+# the workspace's version in Cargo.toml) builds `yori` for Linux (static,
+# x86_64 and aarch64) and macOS (Apple silicon) and puts the three in the
+# draft of release v0.2.0 in `yori-project/yori`'s releases, made if there
+# is none, with this commit in its notes. The app's repository adds the
+# app to that draft with the same tag, and its last job signs the four
+# files as this commit's; publishing is a separate step with no key, once
+# the signed draft is checked. How and why: docs/engineering/releases.md.
+#
+# Every build here says it was released (`yori 0.2.0 (a1b2c3d)`,
+# YORI_RELEASE, which must be the workspace's version); any other build
+# says `local build`.
+#
+# The secret RELEASES_TOKEN is the owner's fine-grained token that may
+# write `yori-project/yori`'s contents, and only the draft job sees it.
+#
+# Caching: the pinned Zig, libghostty-vt (built once per Ghostty commit,
+# Zig version and target into ~/.cache/yori/ghostty-vt/<triple>, see
+# crates/vt/build.rs), and Cargo's crates and compiled dependencies,
+# keyed on what they are built from. A tag's run restores only caches
+# saved on main (or by that tag), so a push to main that changes one of
+# those inputs runs the builds without drafting anything, saving them for
+# the next tag; a tag's run never saves Cargo's. A key's number moves when
+# what a cache holds moves.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    # Warming the caches: only when what they're keyed on changes. (Tag
+    # pushes aren't filtered by paths.)
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - crates/vt/pins.env
+      - vendor/ghostty
+      - crates/vt/build.rs
+      - crates/vt/build/**
+      - crates/zig/**
+      - crates/pins/**
+      - scripts/static-builds.sh
+      - scripts/zig-cc/**
+      - scripts/ci-mtimes.py
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Set only for a version tag: a warming run's builds say `local build`.
+  YORI_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+  YORI_COMMIT: ${{ github.sha }}
+
+jobs:
+  # Both Linux architectures in one job, one after the other: one
+  # checkout, one cache to restore and save, and the host's build scripts
+  # and proc macros built once.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      # The Ghostty commit, for the caches' keys.
+      - name: cache keys
+        id: keys
+        run: echo "ghostty=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Zig and libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/yori/zig
+            ~/.cache/yori/ghostty-vt
+          key: zig-ghostty-3-Linux-x86_64-aarch64-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
+      # Restored by every run, saved only by a push to main or a run by
+      # hand (below): a cache a tag saves only that tag could use.
+      - name: Cargo's crates and dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/*/release/deps
+            target/*/release/build
+            target/*/release/.fingerprint
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          # Saved with its commit in the key, so the next run restores the
+          # newest: its unchanged crates aren't rebuilt.
+          key: cargo-Linux-x86_64-aarch64-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-Linux-x86_64-aarch64-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-
+            cargo-Linux-x86_64-aarch64-
+      # Each unchanged file gets back the time the cached build saw, so
+      # Cargo rebuilds only the crates whose sources changed.
+      - name: unchanged sources keep their times
+        run: python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+      - name: static builds
+        run: |
+          scripts/static-builds.sh yori
+          mkdir -p out
+          for arch in x86_64 aarch64; do
+            cp "target/$arch-unknown-linux-musl/release/yori" "out/yori-linux-$arch"
+          done
+          # The x86_64 build runs here: a tag's must say the tagged
+          # version and this commit.
+          said="$(YORI_HOME="$RUNNER_TEMP/home" out/yori-linux-x86_64 --version)"
+          echo "$said"
+          if [ -n "$YORI_RELEASE" ] && [ "$said" != "yori ${YORI_RELEASE#v} (${YORI_COMMIT:0:7})" ]; then
+            echo "::error::the build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
+            exit 1
+          fi
+      - name: record the sources' times
+        run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/*/release/deps
+            target/*/release/build
+            target/*/release/.fingerprint
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          key: cargo-Linux-x86_64-aarch64-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-${{ github.sha }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: out/
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: cache keys
+        id: keys
+        run: echo "ghostty=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Zig and libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/yori/zig
+            ~/.cache/yori/ghostty-vt
+          key: zig-ghostty-3-${{ runner.os }}-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
+      - name: Cargo's crates and dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-
+            cargo-${{ runner.os }}-
+      - name: unchanged sources keep their times
+        run: python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+      - name: yori
+        run: |
+          YORI_ZIG="$(cargo run --locked --quiet --bin yori-zig -- zig)"
+          export YORI_ZIG
+          cargo build --release --locked -p yori
+          mkdir -p out
+          cp target/release/yori out/yori-macos-aarch64
+          said="$(YORI_HOME="$RUNNER_TEMP/home" out/yori-macos-aarch64 --version)"
+          echo "$said"
+          if [ -n "$YORI_RELEASE" ] && [ "$said" != "yori ${YORI_RELEASE#v} (${YORI_COMMIT:0:7})" ]; then
+            echo "::error::the build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
+            exit 1
+          fi
+      - name: record the sources' times
+        run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/source-stamps.tsv
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}-${{ github.sha }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: out/
+          if-no-files-found: error
+
+  # The three builds in the joint release's draft of the tag, with this
+  # commit in its notes: made, or, while it is an unsigned draft, given
+  # this run's builds and commit. A published release, or a signed draft,
+  # is never changed.
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      # Where the joint release is drafted, signed and published.
+      GH_REPO: yori-project/yori
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: draft
+        run: |
+          builds=(dist/yori-linux-x86_64 dist/yori-linux-aarch64 dist/yori-macos-aarch64)
+          # The signing job reads the commit back from here.
+          notes="Built from yori-daemon commit $YORI_COMMIT."
+          if ! state="$(gh release view "$YORI_RELEASE" --json isDraft,assets \
+              --jq '"\(.isDraft) \(any(.assets[]; .name == "SHA256SUMS"))"' 2>&1)"; then
+            case "$state" in
+              *"release not found"*)
+                gh release create "$YORI_RELEASE" --draft --title "Yori ${YORI_RELEASE#v}" --notes "$notes" "${builds[@]}"
+                exit 0 ;;
+              *) echo "::error::couldn't read release $YORI_RELEASE of $GH_REPO: $state"; exit 1 ;;
+            esac
+          fi
+          case "$state" in
+            "false "*) echo "::error::release $YORI_RELEASE of $GH_REPO is published, and a published release never changes"; exit 1 ;;
+            *" true") echo "::error::the draft of $YORI_RELEASE in $GH_REPO is signed: delete it, then tag again"; exit 1 ;;
+          esac
+          gh release upload "$YORI_RELEASE" --clobber "${builds[@]}"
+          gh release edit "$YORI_RELEASE" --notes "$notes"

@@ -1,0 +1,12 @@
+[package]
+name = "yori-install-folders"
+description = "When an install of Yori is a trial install, and whether its folders keep clear of the person's real ones: one rule for every program that installs Yori."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The user database's home and this user's id.
+libc.workspace = true

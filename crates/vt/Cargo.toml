@@ -1,0 +1,37 @@
+[package]
+name = "yori-vt"
+description = "Yori's terminal core: a safe wrapper over libghostty-vt (parse, resize and reflow, screen text, redraw, render state, input encoding)."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+repository = "https://github.com/yori-project/yori-daemon"
+readme = "README.md"
+# File::lock (the build's locks) needs 1.89; edition 2024, 1.85; sha2, 1.88.
+rust-version = "1.89"
+# Everything the build reads, and nothing else: Ghostty's source is fetched
+# by the build. Its Zig modules (in build/) and zig.env are links into
+# crates/zig, whose files cargo packages as files.
+include = ["build.rs", "build/**", "pins.env", "zig.env", "src/**", "tests/**", "README.md", "THIRD_PARTY_NOTICES.md", "LICENSE-MIT", "LICENSE-APACHE"]
+build = "build.rs"
+links = "ghostty-vt"
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+
+[dependencies]
+anyhow.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

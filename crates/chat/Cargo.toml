@@ -1,0 +1,28 @@
+[package]
+name = "yori-chat"
+description = "A chat: an end-to-end encrypted group of devices (MLS, RFC 9420), its keys, its rules and its messages. Deciding only: no network, no files."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+repository.workspace = true
+
+[dependencies]
+# Device keys and `Secret` only: nothing of its transport.
+yori-net.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+mls-rs.workspace = true
+mls-rs-core.workspace = true
+mls-rs-crypto-rustcrypto.workspace = true
+# A sealed message's id (`MessageId`).
+sha2.workspace = true
+# The store traits' return type (`store::MemoryGroups`).
+zeroize.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

@@ -1,0 +1,21 @@
+# S-036's SSH server, built with nothing from the network:
+# the same small Linux as Dockerfile (Alpine, one user, no systemd, no
+# glibc), but its OpenSSH server is this host's own, copied by the harness
+# into opt/yori-sshd with the libraries it needs and the host's loader,
+# which runs it there (opt/yori-sshd/bin's wrappers). Nothing else in the
+# container uses those libraries: alice's shell and everything she runs
+# are the image's own. It has no fetcher, as Dockerfile says.
+# Alpine 3.24.3, pinned by digest.
+ARG BASE=alpine@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM ${BASE}
+RUN rm -f /usr/bin/wget \
+ && adduser -D -s /bin/sh alice \
+ && sed -i -e 's/^alice:!/alice:*/' /etc/shadow \
+ && { id sshd >/dev/null 2>&1 || adduser -S -D -H -h /run/sshd -s /sbin/nologin sshd; } \
+ && mkdir -p /etc/ssh /run/sshd \
+ && chmod 755 /run/sshd
+COPY opt/ /opt/
+COPY sshd_config /etc/ssh/sshd_config
+COPY start /usr/local/sbin/yori-sshd-start
+ENV YORI_SSHD=/opt/yori-sshd/bin/sshd
+CMD ["/usr/local/sbin/yori-sshd-start"]

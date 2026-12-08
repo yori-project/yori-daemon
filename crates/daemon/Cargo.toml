@@ -1,0 +1,64 @@
+[package]
+name = "yori-daemon"
+description = "Keeps terminal sessions alive and shares them between people."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+
+[dependencies]
+yori-build-id.workspace = true
+yori-proto.workspace = true
+yori-net.workspace = true
+yori-chat.workspace = true
+getrandom.workspace = true
+# A machine's end of the relay protocol: how this daemon reaches its home
+# relay and the relay of a machine it pairs with.
+yori-relay-client.workspace = true
+anyhow.workspace = true
+futures-util.workspace = true
+bytes.workspace = true
+libc.workspace = true
+memchr.workspace = true
+rustix.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+portable-pty.workspace = true
+tokio.workspace = true
+toml.workspace = true
+yori-vt.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+# The daemon's own tests stop it where they ask (`test-hooks`).
+yori-daemon = { path = ".", features = ["test-hooks"] }
+# The chat tests' changed client: the MLS library used directly on a
+# device's own chat state, as anyone could change their client to.
+mls-rs.workspace = true
+mls-rs-crypto-rustcrypto.workspace = true
+# Tries a move by hand, to show what the daemon lets carry on.
+yori-net = { path = "../net", features = ["test-hooks"] }
+# A relay for two daemons to pair and connect through: the relay program,
+# started for the test with a certificate made for it, and how its certificate
+# is checked.
+yori-test-relay = { path = "../test-relay" }
+yori-relay-protocol.workspace = true
+rustls.workspace = true
+
+[features]
+# `Admission::keyed`: a transport in this process choosing its own keys.
+# Only the scenario harness enables it; no shipped transport may.
+harness = []
+# Places a test stops the daemon at (`Daemon::pause_*`, src/test_hooks.rs).
+# The daemon's tests turn it on through the dev-dependency on this crate
+# above, and the scenario harness in its dependency, so the workspace
+# builds one way; nothing shipped has it.
+test-hooks = []
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

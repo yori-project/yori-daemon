@@ -1,0 +1,8 @@
+# The Rust toolchain for this repo, pinned so every machine and the release
+# workflow build, format and lint with the same version. Update it on
+# purpose, in its own pull request, after `just check` passes on the new
+# version.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,16 @@
+# S-036's SSH server: keys only, for alice, nothing forwarded. Options a
+# build of OpenSSH doesn't have (UsePAM without PAM) are said and skipped.
+Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+AuthorizedKeysFile .ssh/authorized_keys
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+PermitRootLogin no
+AllowUsers alice
+AllowAgentForwarding no
+AllowTcpForwarding no
+X11Forwarding no
+PermitTunnel no
+PrintMotd no

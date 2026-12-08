@@ -1,0 +1,62 @@
+[package]
+name = "yori-daemon-scenarios"
+description = "The daemon's end of the scenarios: in-process machines, the run's relay and the relays and strangers that meddle, the daemon's own file checks, and every scenario without app people."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+
+[[bin]]
+name = "yori-scenario"
+path = "src/main.rs"
+
+[dependencies]
+# The harness's core, under the name `#[scenario]` reaches it by.
+yori-scenario.workspace = true
+yori-proto.workspace = true
+# In-process machines, the daemon's own readers of its files and its shared
+# build. `test-hooks`: the daemon's tests' build, so the workspace builds
+# the daemon one way (One build, below).
+yori-daemon = { workspace = true, features = ["harness", "test-hooks"] }
+# A run's relay: the relay program, as machines meet it,
+# started for the run.
+yori-test-relay.workspace = true
+# The meddling relay's certificate, made for the run.
+rcgen.workspace = true
+rustls.workspace = true
+# A published release's relay run beside this build (S-137),
+# fetched and checked with the release key built in.
+yori-release.workspace = true
+# A relay that meddles (S-081): a second relay, the harness's
+# own, which takes QUIC connections as a relay does.
+quinn.workspace = true
+yori-version.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# The test build's features in the workspace's own build too
+# (docs/engineering/testing.md, "One build"): a workspace test build turns
+# on every dev-dependency's features, so without these every crate on
+# tokio, yori-client, yori-relay-protocol, yori-relay-client, yori-net or
+# num-traits would be built twice, once for `cargo test` and once for
+# `cargo build`, and the `yori` and runners the scenarios and smoke checks
+# run would never be the ones `just check` built. Only this end asks for
+# them: the shipped binaries, built alone (`-p yori -p yori-app`), never
+# have them. Its test `one_build` fails when a dev-dependency adds another
+# one. The app's crates' lines are the app's end's.
+tokio = { workspace = true, features = ["test-util"] }
+yori-client = { workspace = true, features = ["test-hooks"] }
+yori-relay-protocol = { workspace = true, features = ["by-hand"] }
+yori-relay-client = { workspace = true, features = ["by-hand"] }
+yori-net = { workspace = true, features = ["test-hooks"] }
+# proptest's (a dev-dependency of several crates).
+num-traits = { version = "0.2", features = ["std"] }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

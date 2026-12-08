@@ -1,0 +1,48 @@
+# cargo-nextest's settings for this repository (docs/engineering/testing.md,
+# "Sharing the machine").
+#
+# How many tests run at once: one per CPU by default (one builder alone on
+# a machine, or the soak). Builders sharing a machine cap it with nextest's
+# own variable, NEXTEST_TEST_THREADS (say 4 each for two builders on 12 CPUs),
+# which `just test`, `just quick` and `just check` pass through, or `-j N`.
+[profile.default]
+test-threads = "num-cpus"
+# A failing test's output is printed as it fails and again at the end, so
+# a failure seen once, in a run whose summary was filtered, isn't lost
+# (#231); every run also writes it to `target/nextest/default/junit.xml`.
+failure-output = "immediate-final"
+
+[profile.default.junit]
+path = "junit.xml"
+
+# Tests that each start several heavy processes at once (a display server
+# and up to three apps with their daemons, or a Docker container) take
+# two of those slots, so they can't all start together and load the
+# machine past what their start-up waits allow: under
+# NEXTEST_TEST_THREADS=4, two run side by side, never more (four until
+# 2026-11-13, when each ran alone; two was measured quiet and beside a
+# 4-CPU load: docs/engineering/testing.md, "Sharing the machine").
+#
+# A crate's integration tests are one binary, each file in its tests/ a
+# module of it, so these go by the test's name, which starts with its
+# file's (`app::`, from the file tests/app.rs). nextest refuses
+# a binary name that matches nothing but not a test name, so each harness
+# crate's own test `the_heavy_tests_filters_name_files_that_exist` (its
+# tests/main.rs) fails when a name here for its package is no longer a file
+# there.
+[[profile.default.overrides]]
+filter = 'package(yori-scenario) & binary(integration) & test(/^(watchdog)::/)'
+threads-required = 2
+
+[[profile.default.overrides]]
+filter = 'package(yori-daemon-scenarios) & binary(integration) & test(/^(watchdog|ssh)::/)'
+threads-required = 2
+
+# The network scenarios' tests: several machines and a simulated link each.
+[[profile.default.overrides]]
+filter = 'package(yori-scenario) & binary(integration) & test(/^(net)::/)'
+threads-required = 2
+
+[[profile.default.overrides]]
+filter = 'package(yori-daemon-scenarios) & binary(integration) & test(/^(net)::/)'
+threads-required = 2

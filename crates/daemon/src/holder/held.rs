@@ -1,0 +1,217 @@
+//! A terminal's program in its PTY: started, signalled as its process
+//! group, and its cgroup's cap checked.
+
+use super::capping::Program;
+use super::output::{FIRST_WATCH, read_until_the_program_ends};
+use super::ring::{RING_BYTES, Ring};
+use super::{Descendants, Held, Holder, Out, spawn, sweep};
+use crate::log::log;
+use anyhow::{Context as _, Result};
+use portable_pty::{PtySize, native_pty_system};
+use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
+use yori_proto::holder::{self as hp, ProcessCap};
+
+impl Held {
+    /// Send `signal` to the program's process group (it leads its own
+    /// session, so the group is its pid) and to the program, if it hasn't
+    /// been reaped. Under the lock the waiter reaps under, so the pid is
+    /// still the program's (alive, or a zombie). False if it has ended.
+    pub(super) fn signal(&self, signal: libc::c_int) -> bool {
+        let out = self.out.lock().unwrap();
+        if out.reaped.is_some() {
+            return false;
+        }
+        if let Ok(pid) = libc::pid_t::try_from(self.pid)
+            && pid > 0
+        {
+            // SAFETY: kill has no memory effects; the pid is the program's (above).
+            unsafe {
+                libc::kill(-pid, signal);
+                libc::kill(pid, signal);
+            }
+        }
+        drop(out);
+        true
+    }
+}
+
+impl Held {
+    /// A fork in its cgroup failed at its cap, seen now for the first time
+    /// (and logged, once).
+    pub(super) fn check_hit(&self) -> bool {
+        let Some(cgroup) = &self.cgroup else { return false };
+        if self.hit.load(Ordering::SeqCst) || !cgroup.hit() || self.hit.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let max = match &self.cap {
+            ProcessCap::Cgroup { max } => max.to_string(),
+            _ => "?".into(),
+        };
+        log!(
+            self.log,
+            "yori holder: terminal {} ({}) hit its process cap ({max}): starting more processes in it failed",
+            self.id,
+            self.name
+        );
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)] // one per field of `ToHolder::Spawn`, what ends it, and its holder
+    pub(super) fn spawn(
+        id: u64,
+        name: String,
+        command: String,
+        program: spawn::Program,
+        cols: u16,
+        rows: u16,
+        descendants: Descendants,
+        holder: &Holder,
+    ) -> Result<Arc<Held>> {
+        let (capping, log) = (&holder.capping, holder.log.clone());
+        let size = PtySize { cols, rows, pixel_width: 0, pixel_height: 0 };
+        let pair = native_pty_system().openpty(size).context("opening a terminal")?;
+        let slave = pair.master.tty_name().context("the terminal has no device path")?;
+        let (cap, cgroup, before) = capping.for_program(Program::Terminal, id, &log);
+        // Our own close-on-exec copies of the master for reading and
+        // writing (not portable-pty's reader and writer: its writer types EOF
+        // into the terminal when dropped), so hanging up is closing all three.
+        let master_fd = pair.master.as_raw_fd().context("the terminal has no file descriptor")?;
+        let (read_fd, write_fd) = (dup_cloexec(master_fd)?, dup_cloexec(master_fd)?);
+        // Woken when the program has been waited for.
+        let (woken, wake) = std::io::pipe().context("making a pipe")?;
+        let started = spawn::spawn(&slave, program, before).with_context(|| format!("starting {command}"));
+        let (mut child, started_in) = match started {
+            Ok(started) => started,
+            Err(e) => {
+                if let Some(cgroup) = &cgroup {
+                    cgroup.remove();
+                }
+                return Err(e);
+            }
+        };
+        drop(pair.slave);
+        let pid = child.id();
+        let (input, keys) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+        let held = Arc::new(Held {
+            id,
+            name,
+            command,
+            pid,
+            // Watched from 0 by the connection that spawned it (`FIRST_WATCH`).
+            out: Mutex::new(Out {
+                ring: Ring::new(RING_BYTES),
+                reaped: None,
+                exited: None,
+                sent: Some((FIRST_WATCH, 0)),
+                watches: FIRST_WATCH,
+            }),
+            changed: watch::channel(()).0,
+            room: std::sync::Condvar::new(),
+            input,
+            written: AtomicU64::new(0),
+            master: Mutex::new(Some(pair.master)),
+            size: Mutex::new((cols, rows)),
+            ending: Mutex::new(None),
+            cap,
+            cgroup,
+            hit: AtomicBool::new(false),
+            program: Mutex::new(None),
+            folder: Mutex::new(None),
+            started_in: started_in.into_os_string().into_string().ok().filter(|f| f.len() <= hp::MAX_FOLDER),
+            program_wanted: AtomicBool::new(false),
+            held_back: AtomicU64::new(0),
+            prober: holder.prober.clone(),
+            log,
+        });
+
+        // Input on its own thread: a program that doesn't read its input
+        // blocks only this thread. `None` (the hangup) closes its copy.
+        // Each write is counted, and its daemon told (`Wrote`), so the
+        // daemon bounds what waits here.
+        let counted = Arc::downgrade(&held);
+        std::thread::Builder::new().name(format!("yori holder input {id}")).spawn(move || {
+            let mut writer = std::fs::File::from(write_fd);
+            while let Ok(Some(bytes)) = keys.recv() {
+                if writer.write_all(&bytes).is_err() {
+                    return;
+                }
+                let Some(t) = counted.upgrade() else { return };
+                t.written.fetch_add(bytes.len() as u64, Ordering::AcqRel);
+                t.changed.send_replace(());
+            }
+        })?;
+        // The program is waited for on its own thread: a terminal is one
+        // program, and it ends when the program does, even if something it
+        // started still holds the PTY (so the PTY never says EOF). Then
+        // everything carrying its token is ended too ([`sweep`]).
+        let this = held.clone();
+        std::thread::Builder::new().name(format!("yori holder wait {id}")).spawn(move || {
+            // Wait for the exit without reaping (the pid stays the program's,
+            // a zombie), then reap under the lock that signal senders take:
+            // so nothing is ever signalled by a pid that is someone else's.
+            if pid > 0 {
+                let id: libc::id_t = pid;
+                // SAFETY: a valid, writable siginfo_t; blocks until the child exits.
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                // SAFETY: as above; WNOWAIT leaves the child to be reaped below.
+                while unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT) } != 0
+                    && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                {}
+            }
+            {
+                let mut out = this.out.lock().unwrap();
+                // A signal is no exit code: reported as 1, as always.
+                out.reaped = Some(child.wait().ok().map(|s| s.code().map_or(1, |c| c as u32)));
+            }
+            // Everything it started ends with it, before the exit is
+            // reported; meanwhile their output is still read. First its
+            // cgroup, which nothing in it can outrun (`cgroup.kill`), then,
+            // for anything that left it (or with no cgroup), the token.
+            let spare = descendants.spare.lock().unwrap().clone();
+            if let Some(cgroup) = &this.cgroup {
+                this.check_hit();
+                let (ended, empty) = cgroup.end(&spare, sweep::GRACE);
+                if ended > 0 {
+                    log!(
+                        this.log,
+                        "yori holder: terminal {id}'s program ended; so did the {ended} process(es) in its cgroup"
+                    );
+                }
+                if !empty {
+                    log!(this.log, "yori holder: terminal {id}'s cgroup still had processes after it was killed");
+                }
+            }
+            // Everything carrying its token or still in its session (it
+            // led one of its own: the session id is its pid).
+            let session = Some(sweep::Session::of_ended_program(pid));
+            let ended = sweep::end(descendants.token.as_deref(), session, &spare);
+            if ended > 0 {
+                log!(this.log, "yori holder: terminal {id}'s program ended; so did {ended} process(es) it started");
+            }
+            let mut wake = wake;
+            let _ = wake.write_all(b"x");
+        })?;
+        let this = held.clone();
+        std::thread::Builder::new()
+            .name(format!("yori holder pty {id}"))
+            .spawn(move || read_until_the_program_ends(&this, read_fd, woken))?;
+        // What it runs is read in a moment, even if it never prints.
+        held.prober.started(&held);
+        Ok(held)
+    }
+}
+
+/// A close-on-exec copy of `fd`.
+fn dup_cloexec(fd: std::os::fd::RawFd) -> Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: F_DUPFD_CLOEXEC on a descriptor we hold returns a new one or -1.
+    let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+    if copy < 0 {
+        return Err(std::io::Error::last_os_error()).context("copying the terminal's descriptor");
+    }
+    // SAFETY: `copy` is a new descriptor that nothing else owns.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(copy) })
+}

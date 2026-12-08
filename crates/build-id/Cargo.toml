@@ -1,0 +1,11 @@
+[package]
+name = "yori-build-id"
+description = "The hash that tells one build of a yori binary from another."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# No dependencies: it is built at opt-level 3 even in debug builds (the
+# workspace's `[profile.dev.package.yori-build-id]`), so hashing a 100 MB
+# debug binary when a daemon starts takes a fraction of a second.

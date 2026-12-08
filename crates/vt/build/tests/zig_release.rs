@@ -1,0 +1,1 @@
+../../../zig/src/tests/zig_release.rs

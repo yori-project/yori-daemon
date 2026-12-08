@@ -1,0 +1,120 @@
+//! What `Status` answers: the daemon's build, holders and limits.
+
+use crate::ProcessCap;
+use serde::{Deserialize, Serialize};
+
+/// What a build of Yori is, for handing over between builds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildInfo {
+    /// The release version, `0.1.0`.
+    pub version: String,
+    /// Tells two builds of the same version apart: a hash of the binary.
+    pub build: String,
+    /// The holder protocol generation ([`holder::GENERATION`](crate::holder::GENERATION)). A daemon
+    /// only speaks to holders of its own generation.
+    pub generation: u32,
+    /// The holder protocol revision within the generation ([`holder::REVISION`](crate::holder::REVISION)).
+    pub holder_revision: u32,
+    /// The format of the files in `YORI_HOME/state/`.
+    pub state_format: u32,
+}
+
+impl std::fmt::Display for BuildInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (build {})", self.version, self.build)
+    }
+}
+
+/// The reply to `Status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonStatus {
+    pub build: BuildInfo,
+    pub pid: u32,
+    pub holders: Vec<HolderInfo>,
+    pub terminals: Vec<TerminalStatus>,
+    /// Terminals lost since this daemon started: their holder stopped.
+    pub lost: Vec<String>,
+    /// Terminals whose program ended while no daemon was there to show it
+    /// (during a restart), with the exit code if it had one.
+    pub ended: Vec<EndedTerminal>,
+}
+
+/// A terminal whose program ended while no daemon was running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedTerminal {
+    pub name: String,
+    pub code: Option<u32>,
+}
+
+/// One holder process the daemon knows of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HolderInfo {
+    /// The build of the daemon version it belongs to.
+    pub build: String,
+    pub version: String,
+    pub generation: u32,
+    /// The holder protocol revision the two speak: the lower of theirs.
+    pub revision: u32,
+    pub pid: Option<u32>,
+    pub terminals: u32,
+    /// It belongs to this daemon's build: new terminals start in it.
+    pub current: bool,
+    /// Why the daemon can't speak to it. It is left running.
+    pub problem: Option<String>,
+}
+
+/// One terminal in [`DaemonStatus`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalStatus {
+    /// Its address, `session/terminal`.
+    pub name: String,
+    /// The build of the holder it runs in.
+    pub holder: String,
+    /// Why its screen is approximate (see `ScreenApproximate`), if it is.
+    pub approximate: Option<String>,
+    /// Its holder stopped answering but still runs: the program may still
+    /// run, but this daemon can't reach it until it restarts.
+    pub unreachable: bool,
+}
+
+/// The limits a daemon's terminals run under (version 3, after `Status`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitsStatus {
+    /// The memory guard for everything Yori runs, or why there is none.
+    pub memory: MemoryGuard,
+    /// How each holder caps its new terminals' processes.
+    pub holders: Vec<HolderLimits>,
+    /// Each terminal's process cap, and whether it was hit.
+    pub terminals: Vec<TerminalLimit>,
+}
+
+/// The memory guard: one systemd slice that every holder and terminal (and
+/// the daemon, when it was started in a scope) runs in, capped as a whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryGuard {
+    /// `slice` may use at most `max` bytes of this machine's `ram`. Yori
+    /// sets 80% of RAM when nothing else set a cap; a user's own setting
+    /// for the slice is kept.
+    Slice { slice: String, max: u64, ram: u64 },
+    /// No guard, and why.
+    None { why: String },
+}
+
+/// One holder's cap for new terminals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HolderLimits {
+    pub build: String,
+    pub pid: Option<u32>,
+    /// `None`: it doesn't say (an older holder, or one that isn't answering).
+    pub cap: Option<ProcessCap>,
+}
+
+/// One terminal's process cap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalLimit {
+    pub name: String,
+    /// `None`: its holder doesn't say (older, or not answering).
+    pub cap: Option<ProcessCap>,
+    /// Starting a process in it failed because of its cap, at least once.
+    pub hit: bool,
+}

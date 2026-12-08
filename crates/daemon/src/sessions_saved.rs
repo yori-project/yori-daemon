@@ -1,0 +1,296 @@
+//! The sessions file as the daemon keeps it: a terminal written down before
+//! it starts, every change persisted one write at a time, sealed for a
+//! handover, and loaded on start.
+
+use crate::grant::Starter;
+use crate::log::log;
+use crate::start_terminal::shown;
+use crate::state::TerminalEntry;
+use crate::terminal::Place;
+use crate::{Daemon, state};
+use anyhow::{Context as _, Result, bail};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Weak};
+
+impl Daemon {
+    /// Before terminal `place` starts: write the sessions file with it in
+    /// (its command, folder and keep flag), so a kept one is on disk before
+    /// anything runs. If that fails, its session no longer waits for it and
+    /// it is refused with nothing started. Its session keeps the entry for
+    /// as long as the [`Written`] returned is held: the start holds it
+    /// until it is listed or refused.
+    pub(crate) async fn write_down(
+        &self,
+        place: &Place,
+        command: &Option<Vec<String>>,
+        cwd: &Option<String>,
+        keep: bool,
+        started: &StartedAs,
+    ) -> Result<Arc<Written>> {
+        let entry = TerminalEntry {
+            id: place.id,
+            number: place.number,
+            name: place.name.clone(),
+            command: shown(command),
+            keep,
+            folder: cwd.clone(),
+            ended: None,
+            pending: true,
+            started_by: Some(started.by),
+            started_name: Some(started.name.clone()),
+            parent: started.parent,
+            outlive: started.outlive,
+            conversation: started.conversation.clone(),
+        };
+        let session = place.session;
+        let kept = entry.clone();
+        let written = Arc::new(Written { daemon: self.me.clone(), id: place.id });
+        let alive = Arc::downgrade(&written);
+        let patch = move |file: &mut state::SessionsFile| {
+            if let Some(s) = file.sessions.iter_mut().find(|s| s.id == session) {
+                s.terminals.retain(|e| e.id != entry.id);
+                s.terminals.push(entry);
+                s.terminals.sort_by_key(|e| e.number);
+            }
+        };
+        // Its session keeps it too, so every later write keeps it pending
+        // until its start is listed or refused, or the request is dropped
+        // (its [`Written`] goes): not if that happened while this wrote.
+        let keep_it = move || {
+            if let Some(written) = alive.upgrade()
+                && let Some(d) = written.daemon.upgrade()
+            {
+                d.sessions.lock().unwrap().written_down(session, kept);
+            }
+            Ok(())
+        };
+        if let Err(e) = self.persist(patch, keep_it).await {
+            self.sessions.lock().unwrap().abandoned(session, place.id);
+            // The write may have landed before what failed (its folder's sync).
+            self.unwrite(place.id).await;
+            return Err(e.context("it wasn't started"));
+        }
+        Ok(written)
+    }
+
+    /// Terminal `id`, written down by [`Daemon::write_down`], wasn't started
+    /// and its session no longer waits for it: the sessions file says so
+    /// now, not at some later change. If
+    /// even that can't be written, the entry left behind is pending, so no
+    /// daemon brings it back; it goes with the next write, as its session
+    /// keeps it no longer once its start's [`Written`] is dropped.
+    pub(crate) async fn unwrite(&self, id: u64) {
+        let patch = move |file: &mut state::SessionsFile| {
+            for s in &mut file.sessions {
+                s.terminals.retain(|e| e.id != id);
+            }
+        };
+        if let Err(e) = self.persist(patch, || Ok(())).await {
+            log!(
+                self.config.log,
+                "yori: a terminal that wasn't started is still in the sessions file (pending: it never comes back): {e:#}"
+            );
+        }
+    }
+
+    /// Write the sessions file with `patch` applied to what it says now,
+    /// and only once that is on disk make the same change in memory
+    /// (`apply`), under the one write lock, so no other write lands between
+    /// the two. If it can't be written, nothing changes and this says why.
+    /// Off the async threads.
+    pub(crate) async fn persist<T: Send + 'static>(
+        &self,
+        patch: impl FnOnce(&mut state::SessionsFile) + Send + 'static,
+        apply: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        if self.config.home.is_none() {
+            return apply();
+        }
+        let me = self.me.upgrade().context("the daemon is stopping")?;
+        tokio::task::spawn_blocking(move || {
+            let _writing = me.writes.begin().context("the daemon has stopped writing its state")?;
+            let _one = me.writing_sessions.lock().unwrap();
+            me.stops.before_writing();
+            me.write_sessions(patch)?;
+            me.stops.before_applying();
+            let applied = apply();
+            if applied.is_err() {
+                // Refused after all (the terminal changed meanwhile): the
+                // file is written again as memory is, once this lock goes.
+                me.save_sessions();
+            }
+            applied
+        })
+        .await?
+    }
+
+    /// Write the sessions as they are, with `patch` applied; the caller
+    /// holds the write lock. Refused once this daemon has handed over, or
+    /// when the file is a newer build's (or couldn't be moved aside).
+    fn write_sessions(&self, patch: impl FnOnce(&mut state::SessionsFile)) -> Result<()> {
+        let Some(home) = &self.config.home else { return Ok(()) };
+        if self.sessions_sealed.load(Ordering::SeqCst) {
+            bail!("this daemon has handed over to the next one, which keeps the sessions now");
+        }
+        if self.sessions_left_alone.load(Ordering::SeqCst) {
+            bail!(
+                "{} is a newer build's or couldn't be read, so it is left as it is: nothing is written to it",
+                state::sessions_file(home).display()
+            );
+        }
+        let mut file = state::SessionsFile { sessions: self.sessions.lock().unwrap().records() };
+        patch(&mut file);
+        let left_out = file.bound(state::MAX_SESSIONS_WRITTEN)?;
+        if left_out > 0 {
+            log!(self.config.log, "yori: the sessions file is full: {left_out} terminal(s) aren't kept in it");
+        }
+        state::save_sessions(home, &file).context("the sessions couldn't be written down")
+    }
+
+    /// A handing-over daemon writes the sessions for the last time: from
+    /// now on the next daemon owns the file, and nothing more is written to
+    /// it here (a kept terminal's folder, a late request). Only once the
+    /// screens are saved, so a handover that fails before this writes on.
+    pub(crate) fn seal_sessions(&self) {
+        let Some(_writing) = self.writes.begin() else { return };
+        let _one = self.writing_sessions.lock().unwrap();
+        if !self.sessions_left_alone.load(Ordering::SeqCst)
+            && let Err(e) = self.write_sessions(|_| {})
+        {
+            log!(self.config.log, "yori: the sessions couldn't be kept: {e:#}");
+        }
+        self.sessions_sealed.store(true, Ordering::SeqCst);
+    }
+
+    /// Write the sessions (off the async threads), unless this daemon has
+    /// no home or the file is a newer build's. Changes that come while a
+    /// write is waiting to start need none of their own: it writes the
+    /// newest.
+    pub(crate) fn save_sessions(&self) {
+        if self.config.home.is_none() || self.sessions_left_alone.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.sessions_due.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.me.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Some(d) = me.upgrade() {
+                d.sessions_due.store(false, Ordering::SeqCst);
+                d.save_sessions_now();
+            }
+        });
+    }
+
+    /// [`Daemon::save_sessions`], now: the newest sessions, one write at a
+    /// time. Nothing is written once handed over, to a newer build's file,
+    /// or once the daemon has stopped writing.
+    pub(crate) fn save_sessions_now(&self) {
+        if self.config.home.is_none()
+            || self.sessions_left_alone.load(Ordering::SeqCst)
+            || self.sessions_sealed.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        let Some(_writing) = self.writes.begin() else { return };
+        let _one = self.writing_sessions.lock().unwrap();
+        if self.sessions_sealed.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Err(e) = self.write_sessions(|_| {}) {
+            log!(self.config.log, "yori: the sessions couldn't be kept: {e:#}");
+        }
+    }
+
+    /// On start: the sessions the last daemon kept (`migrated`: those a
+    /// format 4 `terminals.state` held, used when there is no
+    /// `sessions.state` yet).
+    pub(crate) async fn load_sessions(&self, home: &Path, migrated: Vec<state::SessionRecord>) {
+        let reading = home.to_path_buf();
+        let loaded = tokio::task::spawn_blocking(move || state::load_sessions(&reading)).await;
+        let sessions = match loaded.map_err(anyhow::Error::from).and_then(|r| r) {
+            Ok(Some(file)) if file.sessions.is_empty() => migrated,
+            Ok(Some(file)) => file.sessions,
+            Ok(None) => {
+                self.sessions_left_alone.store(true, Ordering::SeqCst);
+                self.sessions_unread.store(true, Ordering::SeqCst);
+                log!(
+                    self.config.log,
+                    "yori: {} is in a newer state format than this build reads; it is left as it is, and \
+                     terminals come back in sessions named after them",
+                    state::sessions_file(home).display()
+                );
+                Vec::new()
+            }
+            // Damaged: moved aside (never lost), and terminals come back in
+            // sessions named after them.
+            Err(e) => {
+                self.sessions_unread.store(true, Ordering::SeqCst);
+                match state::set_aside(&state::sessions_file(home)) {
+                    Ok(aside) => log!(
+                        self.config.log,
+                        "yori: the sessions can't be read ({e:#}); moved them to {}",
+                        aside.display()
+                    ),
+                    Err(moving) => {
+                        self.sessions_left_alone.store(true, Ordering::SeqCst);
+                        log!(
+                            self.config.log,
+                            "yori: the sessions can't be read ({e:#}) nor moved aside ({moving:#}); they are left \
+                             as they are, and not written"
+                        );
+                    }
+                }
+                Vec::new()
+            }
+        };
+        let ids = sessions.iter().flat_map(|s| std::iter::once(s.id).chain(s.terminals.iter().map(|t| t.id)));
+        self.sessions.lock().unwrap().reserve(ids.collect::<Vec<_>>());
+        let mut kept_terminals = BTreeMap::new();
+        let mut kept_sessions = BTreeMap::new();
+        for (rank, s) in sessions.into_iter().enumerate() {
+            for t in s.terminals {
+                kept_terminals.insert(t.id, (s.id, t));
+            }
+            kept_sessions.insert(s.id, (rank as u64, s.name));
+        }
+        // A program that ends now (one that ended while no daemon ran, as
+        // its holder says) exits after every one the file has.
+        if let Some(last) = kept_terminals.values().filter_map(|(_, t)| t.ended.as_ref()).map(|e| e.order).max() {
+            self.sessions.lock().unwrap().exits_after(last);
+        }
+        *self.kept_sessions.lock().unwrap() = kept_sessions;
+        *self.kept_terminals.lock().unwrap() = kept_terminals;
+    }
+}
+
+/// Who a terminal is started by, as the sessions file writes it down, and
+/// the terminal it is a helper of, if it is one.
+pub(crate) struct StartedAs {
+    pub(crate) by: Starter,
+    /// The name they are known by here.
+    pub(crate) name: String,
+    pub(crate) parent: Option<u64>,
+    pub(crate) outlive: bool,
+    /// The agent's conversation its program runs.
+    pub(crate) conversation: Option<yori_proto::Conversation>,
+}
+
+/// A start's entry, written down before it starts ([`Daemon::write_down`]):
+/// its session keeps it, pending, while this is held, and no longer once it
+/// is dropped (the start was listed, refused or dropped with its request),
+/// whatever the sessions file's writes did meanwhile.
+pub(crate) struct Written {
+    daemon: Weak<Daemon>,
+    id: u64,
+}
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        if let Some(d) = self.daemon.upgrade() {
+            d.sessions.lock().unwrap().unwritten(self.id);
+        }
+    }
+}

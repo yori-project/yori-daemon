@@ -1,0 +1,12 @@
+[package]
+name = "yori-version"
+description = "The version every build of Yori says: its release version, its commit, and whether the release pipeline built it."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+
+# No dependencies. Each program's build script stamps the program's own
+# version with it (a build-dependency of the programs, `yori` and the app),
+# so a new commit rebuilds only them.
