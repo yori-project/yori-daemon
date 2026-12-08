@@ -53,10 +53,13 @@ impl Cli {
         })
     }
 
-    /// What the latest window called `label` printed, and whether it still
+    /// What the latest window called `label` printed, as it wrote its lines
+    /// ([`super::window::Window::written`]), and whether it still
     /// runs, if there is one.
     pub fn asked(&self, label: &str) -> Option<(String, bool)> {
-        self.with(|v| v.windows.iter().rev().find(|w| w.asks(label)).map(|w| (w.printed(), w.running())))
+        self.with(|v| {
+            v.windows.iter().rev().find(|w| w.asks(label)).and_then(|w| Some((w.written().ok()?, w.running())))
+        })
     }
 
     /// What they saw of `terminal`, for failure messages.

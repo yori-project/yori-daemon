@@ -117,7 +117,7 @@ impl Person {
                 format!("to open {}'s chat, to let them into it (Ctrl-C leaves letting {joiner} (", invite.session);
             let left = "in to this home's next client)";
             let told = cli.wait_for(CHAT_TIMEOUT, |v| {
-                let printed = v.windows[window].printed().replace('\n', "");
+                let printed = v.windows[window].said().ok()?;
                 (printed.contains(&waits) && printed.contains(&said) && printed.contains(left)).then_some(())
             });
             match told.await {
@@ -143,7 +143,7 @@ impl Person {
             let ended = cli.wait_for(CHAT_TIMEOUT, |v| {
                 let w = &v.windows[window];
                 // As printed, before the window wrapped it.
-                let printed = w.printed().replace('\n', "");
+                let printed = w.said().ok()?;
                 (printed.contains(&let_in) && printed.contains(&said)).then(|| w.exited.clone()).flatten()
             });
             match ended.await.as_deref() {

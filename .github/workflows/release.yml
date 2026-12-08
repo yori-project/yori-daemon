@@ -5,7 +5,8 @@
 # is none, with this commit in its notes. The app's repository adds the
 # app to that draft with the same tag, and its last job signs the four
 # files as this commit's; publishing is a separate step with no key, once
-# the signed draft is checked. How and why: docs/engineering/releases.md.
+# the signed draft is checked. The same tag publishes this repository's
+# crates, on the owner's approval. How and why: docs/engineering/releases.md.
 #
 # Every build here says it was released (`yori 0.2.0 (a1b2c3d)`,
 # YORI_RELEASE, which must be the workspace's version); any other build
@@ -219,6 +220,39 @@ jobs:
           name: macos
           path: out/
           if-no-files-found: error
+
+  # The crates this repository publishes, onto crates.io at the tag's
+  # version, once its builds pass, in the environment `release` (the
+  # owner's approval, version tags only). Each is packaged and built as
+  # crates.io will hold it first, with no token; then crates.io gives this
+  # workflow alone a token for 30 minutes (trusted publishing: each crate
+  # names this repository, this file and that environment), revoked when
+  # the job ends, and they are uploaded in the order they build on each
+  # other. No token is stored anywhere.
+  crates:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: packaged and built as crates.io will hold them
+        run: cargo publish --workspace --locked --dry-run
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - name: published
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --workspace --locked --no-verify
 
   # The three builds in the joint release's draft of the tag, with this
   # commit in its notes: made, or, while it is an unsigned draft, given

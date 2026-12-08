@@ -56,6 +56,15 @@ fails those runs, naming it.
    this commit in its notes, through the owner's token `RELEASES_TOKEN`.
    It refuses a published release, and a draft that holds `SHA256SUMS`
    (signed: a later change would go unsigned).
+
+   The same tag publishes this repository's crates, once the builds pass,
+   in the environment `release` (the owner's approval, version tags
+   only): `cargo publish --workspace --dry-run` packages each and builds
+   it as crates.io will hold it, then crates.io gives the job a token for
+   30 minutes, which it gives only this workflow in that environment
+   (trusted publishing), and `cargo publish --workspace` uploads them in
+   the order they build on each other. The token is revoked when the job
+   ends; none is stored anywhere.
 2. **The app repository's tag** of the same version builds the app,
    zips it with its installer, and adds the zip to the draft once this
    repository's part is there, with the same refusals.
@@ -146,7 +155,14 @@ Run these yourself (they change things outside this repository).
    gh secret set RELEASES_TOKEN --repo yori-project/yori-daemon
    ```
 
-4. In the app repository, the environment `release`, deployable from
+4. Here, the environment `release`, deployable from `v*` tags only and
+   needing the owner's approval, for the crates job. On crates.io, each
+   crate this repository publishes trusts it, in its Settings → Trusted
+   Publishing: GitHub, owner `yori-project`, repository `yori-daemon`,
+   workflow `release.yml`, environment `release`. A new crate is
+   published once by hand with a token of the owner's, which is revoked
+   after; only then can it trust the workflow.
+5. In the app repository, the environment `release`, deployable from
    `v*` tags only and needing the owner's approval, holds the key
    (`SIGNING_KEY`, the secret key file's text, and `SIGNING_PASSWORD`, its
    password). Turn on immutable releases there.
@@ -154,12 +170,13 @@ Run these yourself (they change things outside this repository).
 ## Each release
 
 1. Set the version in `Cargo.toml` (`[workspace.package] version =
-   "0.2.0"`) here and in the app repository, commit, and push `main`.
-   Each tag must be its repository's version: the build refuses any
-   other.
+   "0.2.0"`) here, commit, and push `main`. Each tag must be its
+   repository's version: the build refuses any other.
 2. Tag the commit here and push the tag (`git tag v0.2.0 && git push
-   origin v0.2.0`), then the same in the app repository.
-3. Watch them (`gh run watch`), and approve the app repository's signing
+   origin v0.2.0`). Watch it (`gh run watch`) and approve its crates job.
+3. Once the crates are on crates.io, set the same version in the app
+   repository, lock the new crates there (`cargo update` of each), commit,
+   push `main`, and tag it the same. Watch it, and approve its signing
    job.
 4. Check the signed draft and publish it (The pipeline, step 4). Then
    `yori update` on any machine (or Update in Settings → Machines)

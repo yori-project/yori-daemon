@@ -139,9 +139,7 @@ impl Person {
             inviter.lets_in_from_anywhere(invite, &self.0.name, &shown).await?;
             let joined = format!("joined {} on ", invite.session);
             let told = mine
-                .wait_for(PROCESS_TIMEOUT, |v| {
-                    v.windows[window].printed().replace('\n', "").contains(&joined).then_some(())
-                })
+                .wait_for(PROCESS_TIMEOUT, |v| v.windows[window].said().ok()?.contains(&joined).then_some(()))
                 .await;
             if told.is_none() {
                 bail!("{self} wasn't told they joined\n{}", mine.with(|v| v.windows[window].printed()));

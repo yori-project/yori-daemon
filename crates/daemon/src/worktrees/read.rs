@@ -127,7 +127,7 @@ fn records_made(records: &Path) -> BTreeMap<PathBuf, u64> {
     let Ok(entries) = std::fs::read_dir(records) else { return BTreeMap::new() };
     let made = entries.flatten().filter_map(|record| {
         let record = record.path();
-        let born = std::fs::metadata(&record).ok()?.created().ok()?;
+        let born = super::born::birth_time(&record)?;
         let at = born.duration_since(UNIX_EPOCH).ok()?.as_millis();
         Some((recorded_folder(&record)?, u64::try_from(at).ok()?))
     });
