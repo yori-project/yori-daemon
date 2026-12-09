@@ -18,7 +18,8 @@
 //! that jumps back makes no hold longer, and one that jumps forward ends
 //! it early (a re-add sooner). Deciding only: the caller says when now is.
 
-use serde::{Deserialize, Serialize};
+use crate::chat_relay::file_values::device;
+use crate::wire::yori::files::m1 as wire;
 use std::collections::{BTreeMap, BTreeSet};
 use yori_proto::ChatDevice;
 
@@ -38,10 +39,10 @@ fn millis(of: std::time::Duration) -> u64 {
 }
 
 /// Each device's re-add hold and what lengthens or undoes it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Holds(BTreeMap<ChatDevice, ReAdd>);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ReAdd {
     /// How long its next hold is.
     next_wait: u64,
@@ -51,7 +52,7 @@ struct ReAdd {
     undo: Option<Undo>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Hold {
     /// When it ends, in milliseconds since 1970 by the relay's clock.
     ends_at: u64,
@@ -59,7 +60,7 @@ struct Hold {
     length: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Undo {
     /// The epoch of the commit its last `Commit` report named.
     epoch: u64,
@@ -159,6 +160,37 @@ impl Holds {
     #[cfg(test)]
     pub fn next_wait(&self, device: &ChatDevice) -> Option<u64> {
         self.0.get(device).map(|readd| readd.next_wait)
+    }
+
+    /// Its cold file's list, a hold kept as it is: read back, it is
+    /// capped by [`Holds::read_back`].
+    pub fn to_wire(&self) -> Vec<wire::chat_relay_cold::unfollowable::ReAdd> {
+        let readd = |(device, readd): (&ChatDevice, &ReAdd)| wire::chat_relay_cold::unfollowable::ReAdd {
+            device: device.to_vec(),
+            next_wait: readd.next_wait,
+            hold: readd
+                .hold
+                .map(|Hold { ends_at, length }| wire::chat_relay_cold::unfollowable::re_add::Hold { ends_at, length }),
+            undo: readd.undo.map(|Undo { epoch, wait_before }| wire::chat_relay_cold::unfollowable::re_add::Undo {
+                epoch,
+                wait_before,
+            }),
+        };
+        self.0.iter().map(readd).collect()
+    }
+
+    /// What its cold file's list holds.
+    pub fn from_wire(holds: Vec<wire::chat_relay_cold::unfollowable::ReAdd>) -> Result<Holds, String> {
+        let readd = |readd: wire::chat_relay_cold::unfollowable::ReAdd| {
+            let hold = readd
+                .hold
+                .map(|wire::chat_relay_cold::unfollowable::re_add::Hold { ends_at, length }| Hold { ends_at, length });
+            let undo = readd.undo.map(|wire::chat_relay_cold::unfollowable::re_add::Undo { epoch, wait_before }| {
+                Undo { epoch, wait_before }
+            });
+            Ok((device(readd.device, "re-add hold's device")?, ReAdd { next_wait: readd.next_wait, hold, undo }))
+        };
+        holds.into_iter().map(readd).collect::<Result<_, String>>().map(Holds)
     }
 }
 

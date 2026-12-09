@@ -1,0 +1,268 @@
+// The files of a chat this machine relays, in
+// `state/chat-relay/<session id>/`: its hot file (`hot`), which changes with
+// nearly every post, a generation of its cold file (`cold-<generation>`),
+// written anew only when the relay's state, the asks, the reports or the
+// key packages change, and one file for each item held (`<order>.item`).
+// Each starts with its own magic and file major. Nothing here opens a
+// message: what devices sealed and the chat's public state are kept as the
+// bytes they were.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// A chat's hot file: how far each device got, what comes next, the
+// messages taken lately, what each person has read, and the generation of
+// its cold file.
+message ChatRelayHot {
+  option (yori.file) = "chat-relay-hot";
+  repeated string required = 1;
+  // The chat's id.
+  bytes id = 2;
+  // The generation of the cold file it goes with: its rename is the one
+  // switch of a change.
+  uint64 generation = 3;
+  // The order the chat's next item gets.
+  uint64 next_order = 4;
+  repeated Follower followers = 5;
+  // The latest messages taken, oldest first: one posted again is answered
+  // from here.
+  repeated Taken recent = 6;
+  Reads reads = 7;
+
+  // How far one device has got with what is held for it.
+  message Follower {
+    // The device's key, 32 bytes.
+    bytes device = 1 [(yori.key) = true];
+    // It has taken every item for it up to this order.
+    uint64 taken = 2;
+    // The order of the commit that removed it from the chat: the last item
+    // it is owed.
+    optional uint64 until = 3;
+    // It was let in again by the commit at this order before it took the
+    // one that removed it.
+    optional uint64 again_from = 4;
+    // Something it was owed went before it took it: it is owed nothing
+    // more.
+    bool behind = 5;
+  }
+
+  // A message taken lately: its id and where it was put.
+  message Taken {
+    // Where it comes among everything taken for its chat.
+    uint64 order = 1 [(yori.key) = true];
+    // Its id, 32 bytes: the SHA-256 of its ciphertext.
+    bytes message = 2;
+    // When it was taken, in milliseconds since 1970.
+    uint64 at = 3;
+  }
+
+  // What each person has read of a chat.
+  message Reads {
+    // This machine's owners' read mark, when they have one.
+    ReadMark owners = 1;
+    // Each member's read mark, by their key.
+    repeated MemberMark members = 2;
+    // The latest messages, oldest first: each one's order and who sent it.
+    repeated Sent lately = 3;
+    // The order of the newest message no longer among them (0: none).
+    uint64 forgotten_through = 4;
+
+    // A person's read mark, and how many messages past it they haven't
+    // read.
+    message ReadMark {
+      uint64 through = 1;
+      uint64 unread = 2;
+    }
+
+    // A member's read mark.
+    message MemberMark {
+      // The member's key, 32 bytes.
+      bytes device = 1 [(yori.key) = true];
+      uint64 through = 2;
+      uint64 unread = 3;
+    }
+
+    // One of the latest messages, and who sent it.
+    message Sent {
+      uint64 order = 1 [(yori.key) = true];
+      Reader from = 2;
+
+      // A person, as reads tell them apart.
+      message Reader {
+        oneof reader {
+          // This machine's owners: its own socket and every device it
+          // trusts.
+          Owners owners = 1;
+          // A member, by their key, 32 bytes.
+          bytes member = 2;
+        }
+
+        // This machine's owners, as one reader.
+        message Owners {}
+      }
+    }
+  }
+}
+
+// A generation of a chat's cold file: who relays it, the relay's state,
+// the asks, the reports and the key packages.
+message ChatRelayCold {
+  option (yori.file) = "chat-relay-cold";
+  repeated string required = 1;
+  // The chat's id.
+  bytes id = 2;
+  // The relay identity it names: the relay key's binding to this
+  // machine's device key, the bytes that were signed.
+  bytes relay_identity = 3;
+  // The relay's state as last taken from it: the chat's public state and
+  // the proposals that wait, in the chat library's own encoding.
+  bytes relay_state = 4;
+  // The key packages each device gave.
+  repeated KeyPackages key_packages = 5;
+  // The key package each asker took of each device, since that device
+  // last gave some.
+  repeated Fetched fetched = 6;
+  // The devices whose removal was asked for in this epoch, 32 bytes each.
+  repeated bytes asked = 7;
+  Unfollowable unfollowable = 8;
+
+  // The key packages one device gave, each as it gave it.
+  message KeyPackages {
+    bytes device = 1 [(yori.key) = true];
+    repeated bytes packages = 2;
+  }
+
+  // What one asker took: one key package of each device.
+  message Fetched {
+    bytes asker = 1 [(yori.key) = true];
+    repeated Of took = 2;
+
+    // The key package an asker took of one device.
+    message Of {
+      bytes device = 1 [(yori.key) = true];
+      bytes package = 2;
+    }
+  }
+
+  // The latest commits and who reported each, where each device was last
+  // let in, what each last reported, and each device's re-add hold.
+  message Unfollowable {
+    // Oldest first.
+    repeated Commit commits = 1;
+    repeated LetIn let_in = 2;
+    repeated Report reported = 3;
+    repeated ReAdd holds = 4;
+
+    // A commit the chat ordered, and the devices that reported it.
+    message Commit {
+      // The order of the commit.
+      uint64 order = 1 [(yori.key) = true];
+      // The epoch it was made in: it moved the chat to the next.
+      uint64 epoch = 2;
+      // The device whose chat key signed it.
+      bytes by = 3;
+      // The devices that reported it, in the chat still or not.
+      repeated bytes reporters = 4;
+    }
+
+    // Where a device was last let in.
+    message LetIn {
+      bytes device = 1 [(yori.key) = true];
+      // The epoch its welcome put it in.
+      uint64 epoch = 2;
+      // The order of its welcome.
+      uint64 welcome = 3;
+    }
+
+    // What a device last said it couldn't follow, and the epoch it named.
+    message Report {
+      bytes device = 1 [(yori.key) = true];
+      CannotFollow why = 2;
+      uint64 epoch = 3;
+
+      // Why a device can't follow a chat, as it said so itself.
+      enum CannotFollow {
+        CANNOT_FOLLOW_UNSPECIFIED = 0;
+        // The commit made in the epoch named doesn't open for it.
+        CANNOT_FOLLOW_COMMIT = 1;
+        // It was passed something of a later epoch than its state is in.
+        CANNOT_FOLLOW_MISSED = 2;
+        // It holds nothing of the chat.
+        CANNOT_FOLLOW_NO_STATE = 3;
+        // Its welcome can't be joined.
+        CANNOT_FOLLOW_WELCOME = 4;
+      }
+    }
+
+    // A device's re-add hold, and what lengthens or undoes it.
+    message ReAdd {
+      bytes device = 1 [(yori.key) = true];
+      // How long its next hold is, in milliseconds.
+      uint64 next_wait = 2;
+      // Its hold now, when it has one.
+      Hold hold = 3;
+      // What undoes its last `Commit` report's lengthening, until the wait
+      // resets.
+      Undo undo = 4;
+
+      // A hold: its wall-clock end and its own length.
+      message Hold {
+        // When it ends, in milliseconds since 1970 by the relay's clock.
+        uint64 ends_at = 1;
+        // Its own length, in milliseconds.
+        uint64 length = 2;
+      }
+
+      // What undoes a `Commit` report's lengthening of a hold.
+      message Undo {
+        // The epoch of the commit the report named.
+        uint64 epoch = 1;
+        // The device's next wait from before that report.
+        uint64 wait_before = 2;
+      }
+    }
+  }
+}
+
+// One item held: bytes devices made, which the relay can't open.
+message ChatRelayItem {
+  option (yori.file) = "chat-relay-item";
+  repeated string required = 1;
+  // Where it comes among everything taken for its chat.
+  uint64 order = 2;
+  // When it was taken, in milliseconds since 1970.
+  uint64 at = 3;
+  // The device that posted it, 32 bytes; none for the relay's own
+  // requests.
+  optional bytes from = 4;
+  To to = 5;
+  Passed what = 6;
+
+  // Who an item is for.
+  message To {
+    oneof to {
+      // Every device in the chat when it was taken.
+      Everyone everyone = 1;
+      // One device alone, by its key: its welcome, a piece of history.
+      bytes device = 2;
+    }
+
+    // Every device in a chat, as whom an item is for.
+    message Everyone {}
+  }
+
+  // What an item is, as the devices made it.
+  message Passed {
+    oneof what {
+      // Passed to every device in the chat: a sealed message, a proposal
+      // or a commit.
+      bytes to_chat = 1;
+      // The welcome a device joins the chat with.
+      bytes welcome = 2;
+      // A piece of the chat's history, sealed to one device.
+      bytes history = 3;
+    }
+  }
+}

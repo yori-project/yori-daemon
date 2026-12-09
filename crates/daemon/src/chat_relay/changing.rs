@@ -9,9 +9,9 @@
 //! anything for another's post ([`super::machine_room`]).
 
 use super::machine_room::Room;
-use super::session_chat::{Followed, Roles, SessionChat};
+use super::session_chat::{Carried, Changed, Followed, Roles, SessionChat};
 use super::store::switch::{Change, Switched};
-use super::store::{self, Store};
+use super::store::{self, Encoded, Store};
 use super::{Answer, ChatRelays, Inner};
 use crate::log::{Log, log};
 use anyhow::Result;
@@ -136,15 +136,20 @@ impl Inner {
 
     /// `chat` as `session`'s, written if anything of it changed: in memory
     /// once its switch is done; `Err` with memory as before when it isn't.
-    fn put(&mut self, session: u64, mut chat: SessionChat, log: &Log) -> Result<()> {
+    pub(super) fn put(&mut self, session: u64, mut chat: SessionChat, log: &Log) -> Result<()> {
         let changed = chat.take_changed();
         let unsaved = &changed.unsaved;
-        let nothing_new = changed.cold.is_none() && unsaved.held.is_empty() && unsaved.dropped.is_empty();
+        let nothing_new =
+            changed.cold.is_none() && unsaved.held.is_empty() && unsaved.dropped.is_empty() && !changed.converts;
         if nothing_new && self.chats.get(&session).is_some_and(|kept| kept.hot_file() == chat.hot_file()) {
             return Ok(());
         }
         let switched = match &self.store {
-            Some(store) => Some(write_change(store, session, &chat, &changed)?),
+            Some(store) => {
+                let (switched, carried) = write_change(store, session, &chat, &changed)?;
+                chat.wrote(carried);
+                Some(switched)
+            }
             None => None,
         };
         for said in &changed.unsaved.said {
@@ -193,21 +198,30 @@ impl Inner {
     }
 }
 
-/// The change `changed` says of `chat`, written to `session`'s files.
-fn write_change(
-    store: &Store,
-    session: u64,
-    chat: &SessionChat,
-    changed: &super::session_chat::Changed,
-) -> Result<Switched> {
-    let cold = match changed.cold {
-        Some((generation, _)) => Some((generation, store::encode_cold(&chat.cold_file())?)),
-        None => None,
+/// The change `changed` says of `chat`, written to `session`'s files, and
+/// what its files carry now.
+fn write_change(store: &Store, session: u64, chat: &SessionChat, changed: &Changed) -> Result<(Switched, Carried)> {
+    let carried = chat.carried();
+    let hot = store::encode_hot(&chat.hot_file(), carried.hot.as_ref())?;
+    let (cold, cold_kept) = match changed.cold {
+        Some((generation, _)) => {
+            let Encoded { bytes, kept } = store::encode_cold(&chat.cold_file(), carried.cold.as_ref())?;
+            (Some((generation, bytes)), Some(kept))
+        }
+        None => (None, carried.cold.clone()),
     };
     let superseded = store::switch::Superseded {
         cold: changed.cold.map(|(_, superseded)| superseded),
         items: changed.unsaved.dropped.clone(),
     };
-    let items = changed.unsaved.held.iter().filter_map(|order| chat.item(*order)).collect();
-    store.switch(session, Change { items, cold, hot: store::encode_hot(&chat.hot_file())?, superseded })
+    let held = |orders: &[u64]| orders.iter().filter_map(|order| chat.item(*order)).collect();
+    let change = Change {
+        items: held(&changed.unsaved.held),
+        converted: held(&changed.converted),
+        cold,
+        hot: hot.bytes,
+        superseded,
+    };
+    let switched = store.switch(session, change)?;
+    Ok((switched, Carried { hot: Some(hot.kept), cold: cold_kept }))
 }

@@ -1,9 +1,12 @@
 //! Reading back the chats a machine relays: when the
 //! daemon starts, and when a chat left alone is read again (at each ask
 //! and tending). A chat whose files can't be read now (an I/O error), or
-//! whose machine relays no chat now, is left alone and waits; a newer
-//! build's is left alone too; only one whose files read whole and don't
-//! decode, or that a power loss could not have left, is moved aside.
+//! whose machine relays no chat now, is left alone and waits; a later
+//! release's (a newer file major, or a feature this release lacks) is left
+//! alone too, never written; only one whose files read whole and don't
+//! decode, or that a power loss could not have left, is moved aside. One a
+//! legacy reader read is written in this release's formats before it is
+//! in memory, so before the daemon answers anyone.
 //! Nothing that was written is ever read back to undo a change: a change
 //! is in memory only once written ([`super::changing`]).
 
@@ -16,7 +19,7 @@ use yori_proto::WhyWaits;
 impl Inner {
     /// Read every chat kept: one that can't be had back is moved aside
     /// (its files don't decode, or it names a relay identity that isn't
-    /// this machine's), one left alone waits, a newer build's is left
+    /// this machine's), one left alone waits, a later release's is left
     /// alone, each said in the log.
     pub(super) fn read_all(&mut self, log: &Log) {
         let Some(store) = &self.store else { return };
@@ -32,7 +35,7 @@ impl Inner {
     }
 
     /// `session`'s chat as it is kept, had back if it can be: else left
-    /// alone, a newer build's left alone, or moved aside, each said.
+    /// alone, a later release's left alone, or moved aside, each said.
     pub(super) fn read_kept(&mut self, session: u64, log: &Log) {
         match self.read(session, log) {
             Ok(Read::Chat | Read::NoChat) => {}
@@ -43,8 +46,8 @@ impl Inner {
                 );
                 self.left_alone.insert(session, why);
             }
-            Ok(Read::TooNew(format)) => {
-                log!(log, "yori: the chat of session #{session:016x} is in a newer format ({format}): left alone");
+            Ok(Read::Newer(why)) => {
+                log!(log, "yori: the chat of session #{session:016x} is a later release's ({why}): left alone");
                 self.too_new.insert(session);
             }
             Err(why) => self.set_aside(session, &why, log),
@@ -54,11 +57,8 @@ impl Inner {
     /// `session`'s chat as it is kept, in memory from now on.
     fn read(&mut self, session: u64, log: &Log) -> Result<Read, String> {
         let Some(store) = &self.store else { return Err("this machine relays no chat".into()) };
-        let (read, lost) = match read_back(store.read(session))? {
-            Found::Chat(read, lost, unremoved) => {
-                unremoved_said(session, &unremoved, log);
-                (read, lost)
-            }
+        let (read, lost, unnamed) = match read_back(store.read(session))? {
+            Found::Chat(read, lost, unnamed) => (read, lost, unnamed),
             Found::Not(not_read) => return Ok(not_read),
         };
         // Without its keys it can't be checked: left as it is, for a key
@@ -67,17 +67,37 @@ impl Inner {
             Ok(relaying) => relaying,
             Err(why) => return Ok(Read::LeftAlone(WhyWaits::RelayKeys, format!("{why:#}"))),
         };
+        not_understood_said(session, read.carried.not_understood(), log);
         let mut chat = SessionChat::restore(relaying, *read)?;
         // An item that read whole and is no item is lost to whoever was
         // owed it.
         lost.into_iter().for_each(|order| chat.lost(order));
-        // What no device is owed any more goes, as a tidy after a change
-        // whose last sync failed would have.
+        // Had back, what nothing names goes, and so does what no device is
+        // owed any more, as a tidy after a change whose last sync failed
+        // would have. Not before: a chat left alone keeps every file.
         if let Some(store) = &self.store {
+            unremoved_said(session, &store.tidy(session, &unnamed), log);
             store.let_go(session, &chat.take_unsaved().dropped);
         }
-        self.chats.insert(session, chat);
+        self.keep_read(session, chat, log);
         Ok(Read::Chat)
+    }
+
+    /// `chat`, read back as `session`'s, in memory from now on. One a
+    /// legacy reader read any file of is written in this release's formats
+    /// first; a write that fails leaves that to its next change, said.
+    fn keep_read(&mut self, session: u64, chat: SessionChat, log: &Log) {
+        if !chat.is_legacy() {
+            self.chats.insert(session, chat);
+            return;
+        }
+        if let Err(why) = self.put(session, chat.clone(), log) {
+            log!(
+                log,
+                "yori: the chat of session #{session:016x}, kept in an earlier release's formats, couldn't be written in this release's ({why:#}): its next change writes it so"
+            );
+            self.chats.insert(session, chat);
+        }
     }
 
     /// `session`'s chat, left as it is when it was read, had back now if
@@ -99,7 +119,7 @@ impl Inner {
                 self.tend_chats(vec![session], log);
             }
             Ok(Read::NoChat) => drop(self.left_alone.remove(&session)),
-            Ok(Read::TooNew(_)) => {
+            Ok(Read::Newer(_)) => {
                 self.left_alone.remove(&session);
                 self.too_new.insert(session);
             }
@@ -135,7 +155,7 @@ impl Inner {
 }
 
 /// Say each file of `session`'s chat nothing names that couldn't be
-/// removed as it was read, once for each read.
+/// removed once the chat was had back, once for each read.
 fn unremoved_said(session: u64, unremoved: &[String], log: &Log) {
     for why in unremoved {
         log!(
@@ -145,13 +165,24 @@ fn unremoved_said(session: u64, unremoved: &[String], log: &Log) {
     }
 }
 
+/// Say how many items of `session`'s chat's files this release can't
+/// understand, when there are any: kept whole and written back.
+fn not_understood_said(session: u64, count: usize, log: &Log) {
+    if count > 0 {
+        log!(
+            log,
+            "yori: the chat of session #{session:016x} holds {count} items a later release wrote that this one doesn't understand: kept as they are, never acted on"
+        );
+    }
+}
+
 /// What the store read of `session`'s place: a chat, or what that makes
 /// of it when it read none; `Err` when it is damage.
 fn read_back(kept: Kept) -> Result<Found, String> {
     match kept {
-        Kept::Chat { read, lost, unremoved } => Ok(Found::Chat(read, lost, unremoved)),
+        Kept::Chat { read, lost, unnamed } => Ok(Found::Chat(read, lost, unnamed)),
         Kept::NoChat => Ok(Found::Not(Read::NoChat)),
-        Kept::TooNew(format) => Ok(Found::Not(Read::TooNew(format))),
+        Kept::Newer(why) => Ok(Found::Not(Read::Newer(why))),
         Kept::Unreadable(why) => Ok(Found::Not(Read::LeftAlone(WhyWaits::Unreadable, why))),
         Kept::Damaged(why) => Err(why),
     }
@@ -159,9 +190,8 @@ fn read_back(kept: Kept) -> Result<Found, String> {
 
 /// What the store found in a session's place.
 enum Found {
-    /// A chat's files, and the orders of the items it counts that read
-    /// whole and are no items.
-    /// And why each file nothing names couldn't be removed.
+    /// A chat's files, the orders of the items it counts that read whole
+    /// and are no items, and the files nothing names.
     Chat(Box<ReadBack>, Vec<u64>, Vec<String>),
     /// No chat to have back, as this says.
     Not(Read),
@@ -175,6 +205,6 @@ enum Read {
     /// Its chat is kept, and can't be had back now, for why (in words, for
     /// the log): left where it is.
     LeftAlone(WhyWaits, String),
-    /// A newer build's: left where it is.
-    TooNew(u32),
+    /// A later release's, and why: left where it is.
+    Newer(String),
 }

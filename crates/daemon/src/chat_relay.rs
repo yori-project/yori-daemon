@@ -43,6 +43,7 @@ mod changing;
 pub(crate) mod disk;
 mod dropping;
 mod ending;
+mod file_values;
 mod held;
 mod held_back;
 mod keeping;
@@ -160,8 +161,9 @@ struct Inner {
     keys: Result<Arc<Keys>, String>,
     /// Each session's chat, exactly as last written.
     chats: BTreeMap<u64, SessionChat>,
-    /// The sessions whose kept chat is a newer build's: never opened anew
-    /// over it.
+    /// The sessions whose kept chat is a later release's (a newer file
+    /// major, or a feature this release lacks): never opened anew over it,
+    /// never written.
     too_new: BTreeSet<u64>,
     /// The sessions whose kept chat couldn't be had back when it was read,
     /// and why it waits: read again at each ask and tending.

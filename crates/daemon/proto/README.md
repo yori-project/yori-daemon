@@ -2,7 +2,8 @@
 
 The Protocol Buffers schemas of the bodies of the files the daemon keeps
 in `YORI_HOME/state/`: the restart file, the terminals' records, the
-sessions file and each exited terminal's last screen. Each file sits at
+sessions file, each exited terminal's last screen, and the files of each
+chat it relays. Each file sits at
 the path of its package, `yori/files/m1/…` for `yori.files.m1`, which
 every file kind shares: only each file's top message sits at the
 package's top level, every other message nested inside the one that uses

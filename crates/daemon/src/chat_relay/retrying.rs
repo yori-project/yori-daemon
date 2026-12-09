@@ -100,8 +100,9 @@ impl Inner {
     fn try_a_write(&self, session: u64) -> Result<()> {
         let Some(store) = &self.store else { return Ok(()) };
         let Some(chat) = self.chats.get(&session) else { return store.try_a_write() };
-        let hot = store::encode_hot(&chat.hot_file())?;
-        let change = Change { items: Vec::new(), cold: None, hot, superseded: Superseded::default() };
+        let hot = store::encode_hot(&chat.hot_file(), chat.carried().hot.as_ref())?.bytes;
+        let change =
+            Change { items: Vec::new(), converted: Vec::new(), cold: None, hot, superseded: Superseded::default() };
         store.switch(session, change).map(drop)
     }
 }
