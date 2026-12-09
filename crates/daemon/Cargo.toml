@@ -11,6 +11,8 @@ autotests = false
 
 [dependencies]
 yori-build-id.workspace = true
+# A build's release, read from the version it says, for major 1's welcome.
+yori-version.workspace = true
 yori-proto.workspace = true
 yori-net.workspace = true
 yori-chat.workspace = true

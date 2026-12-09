@@ -16,6 +16,8 @@ bytes.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 postcard.workspace = true
+# Major 1's frames: the generated Protocol Buffers code's runtime.
+prost.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

@@ -3252,6 +3252,7 @@ dependencies = [
  "yori-relay-client",
  "yori-relay-protocol",
  "yori-test-relay",
+ "yori-version",
  "yori-vt",
 ]
 
@@ -3347,6 +3348,7 @@ dependencies = [
  "getrandom 0.4.3",
  "postcard",
  "proptest",
+ "prost",
  "serde",
  "tokio",
  "tokio-util",

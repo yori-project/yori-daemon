@@ -208,7 +208,7 @@ impl Accepting {
         if alpn == Alpn::Move && !self.sessions.may_move(&peer) {
             return Err(Turned::NoSuchSession("it carries on no connection of this key's".into()));
         }
-        Slot::take(counts, peer, alpn).map_err(Turned::Busy)
+        Slot::take(counts, peer, self.came.remote().source(), alpn).map_err(Turned::Busy)
     }
 
     /// The connection `conn` from the key `peer`, for `alpn`, uncounted.
@@ -222,7 +222,8 @@ impl Accepting {
         let moves_here = self.came.moves();
         let placed = match alpn {
             Alpn::Move => moves_here.then_some(Placed::Move(self.sessions)),
-            Alpn::Yori | Alpn::Pair => upkeep.map(|upkeep| Placed::Kept { _upkeep: upkeep }),
+            Alpn::Yori(_) | Alpn::Pair => upkeep.map(|upkeep| Placed::Kept { _upkeep: upkeep }),
+            Alpn::Majors => None,
         };
         let relayed = self.came.relayed().map(|remote| Relayed { remote, _closing: closing });
         let told = Arc::new(Told { relayed, session, ..Told::default() });
@@ -249,7 +250,7 @@ impl Accepting {
             Came::Straight { .. } if agreed_to_move(conn) => Via::Direct,
             Came::Straight { .. } => return None,
         };
-        if alpn != Alpn::Yori {
+        if !matches!(alpn, Alpn::Yori(_)) {
             return None;
         }
         let first = Underlying { conn: conn.clone(), via, held: Held::accepted(None, None) };

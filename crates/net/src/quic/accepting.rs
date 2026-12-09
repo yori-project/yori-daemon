@@ -1,8 +1,9 @@
 //! A listener's accept loop: each attempt counted against the limits, and
 //! each handshake within its time.
 
-use super::alpn::alpn_of;
+use super::alpn::{Alpn, alpn_of};
 use super::arriving::{Accepting, Arriving};
+use super::majors;
 use super::{
     Asks, Connection, HANDSHAKES, HANDSHAKES_PER_ADDRESS, RETRY_PAST, Remote, Said, Source, handshake_time, peer_key,
 };
@@ -20,6 +21,9 @@ pub(super) struct Counts {
     pub(super) by_key: BTreeMap<PublicKey, usize>,
     /// Connections on `yori-pair`, counted apart.
     pub(super) pair_connections: usize,
+    /// Connections on `yori-majors`, counted apart, and by address.
+    pub(super) majors: usize,
+    pub(super) majors_by_address: BTreeMap<Source, usize>,
     /// Connections on `yori-move` that haven't taken another's place.
     pub(super) moves: usize,
     pub(super) moves_by_key: BTreeMap<PublicKey, usize>,
@@ -136,6 +140,13 @@ async fn hand_over(
     let Some(peer) = peer_key(&conn) else { return conn.close(quinn::VarInt::from_u32(0), b"") };
     let Some(alpn) = alpn_of(&conn) else { return conn.close(quinn::VarInt::from_u32(0), b"") };
     let slot = accepting.place(counts, peer, alpn);
+    if alpn == Alpn::Majors {
+        // Answered here, holding its place meanwhile: it is for nobody.
+        return match slot {
+            Ok(_slot) => majors::answer(conn).await,
+            Err(_) => conn.close(quinn::VarInt::from_u32(0), b""),
+        };
+    }
     let conn = accepting.connection(conn, peer, alpn);
     match slot {
         Ok(slot) => {

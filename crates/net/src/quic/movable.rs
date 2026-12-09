@@ -1,15 +1,16 @@
 //! A connection dialed straight to a machine that has a relay, which both
-//! ends agreed can move ([`ALPN_MOVABLE`]):
+//! ends agreed can move ([`ALPN_MOVABLE`](super::ALPN_MOVABLE)):
 //! the first connection of a session, as one through the relay is, its
 //! one stream carried by the session's pump from its first byte. Once the
 //! dialer's place at the relay is reached, its upkeep keeps it on its best
 //! path: when the path it was dialed on dies it moves back through the
 //! relay, or resumes there, nothing typed lost or doubled.
 
+use super::alpn::{OFFERED, OFFERED_MOVABLE};
 use super::answered::Answered;
 use super::moving::handover::{Redial, token_of};
 use super::moving::session::{Held, Session, Underlying};
-use super::{ALPN_MOVABLE, Connection, Dialer, NotListening, Through, Told, Via, Watching, agreed_to_move};
+use super::{Connection, Dialer, NotListening, Through, Told, Via, Watching, agreed_to_move};
 use crate::relay::direct::resume::ResumeBackoff;
 use crate::relay::direct::upkeep::{self, Placed};
 use std::sync::Arc;
@@ -55,10 +56,27 @@ pub(super) fn dialed_straight(answered: Answered, endpoint: quinn::Endpoint, lis
 }
 
 impl Dialer {
-    /// The ALPNs a dial through a relay offers on its straight attempts
-    /// for `alpn`: on the client protocol, [`ALPN_MOVABLE`] first.
-    pub(super) fn offered(alpn: &[u8]) -> Option<[&[u8]; 2]> {
-        (alpn == super::ALPN).then_some([ALPN_MOVABLE, alpn])
+    /// The ALPNs a dial for `alpn` offers: on the client protocol, its
+    /// names newest major first, then `yori-majors`; any other protocol
+    /// alone.
+    pub(super) fn offered<'a>(alpn: &'a &'a [u8]) -> &'a [&'a [u8]] {
+        Dialer::offered_from(alpn, OFFERED)
+    }
+
+    /// [`Dialer::offered`] on a connection that can move (a dial through a
+    /// relay's straight attempts): the names of one that can move
+    /// ([`ALPN_MOVABLE`](super::ALPN_MOVABLE)) first.
+    pub(super) fn offered_movable<'a>(alpn: &'a &'a [u8]) -> &'a [&'a [u8]] {
+        Dialer::offered_from(alpn, OFFERED_MOVABLE)
+    }
+
+    /// `client`, the client protocol's names, for `alpn` if it is the
+    /// client protocol's; any other protocol alone.
+    fn offered_from<'a>(alpn: &'a &'a [u8], client: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
+        match *alpn == super::ALPN {
+            true => client,
+            false => std::slice::from_ref(alpn),
+        }
     }
 
     /// `conn`, as a dial through `through` gave it: one dialed straight

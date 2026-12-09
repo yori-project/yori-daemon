@@ -46,7 +46,7 @@ async fn a_dialer_reaches_a_machine_by_key_and_each_learns_the_others_proved_key
     .await;
     assert_eq!(dialed.peer(), server_key.public());
     assert_eq!(arrived.peer(), laptop.public(), "the key the dialer proved");
-    assert_eq!(arrived.alpn(), Alpn::Yori);
+    assert_eq!(arrived.alpn(), Alpn::Yori(yori_proto::major::Major::Legacy));
     assert!(arrived.remote().address().unwrap().ip().is_loopback());
 
     // One stream each way carries bytes.

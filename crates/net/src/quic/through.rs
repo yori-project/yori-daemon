@@ -132,9 +132,7 @@ impl Dialer {
         alpn: &[u8],
     ) -> std::result::Result<Connection, DialError> {
         let relayed: Attempt<'_> = Box::pin(self.try_through(name, through, alpn));
-        let offered = Dialer::offered(alpn);
-        let alpns = offered.as_ref().map_or(std::slice::from_ref(&alpn), |offered| &offered[..]);
-        let wanted = Wanted { expect: Expect::Key(through.key), alpns };
+        let wanted = Wanted { expect: Expect::Key(through.key), alpns: Dialer::offered_movable(&alpn) };
         let conn = self.dial_racing(name, addresses, Some(relayed), wanted).await?;
         Ok(self.kept_moving(conn, through))
     }
@@ -163,7 +161,8 @@ impl Dialer {
         let (stable, place, dial) = (socket.stable(), socket.place(), socket.heard());
         let transport = relayed_transport(self.timers, false, None).map_err(|e| Unreached::failed(format!("{e:#}")))?;
         let endpoint = super::going_direct::endpoint_config();
-        let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpn, transport, endpoint, by };
+        let alpns = Dialer::offered(&alpn);
+        let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpns, transport, endpoint, by };
         let (endpoint, Answered { conn, peer, alpn }) = dial_on(Arc::new(socket), stable, how)
             .await
             .map_err(|(answered, why)| Unreached::Machine { answered, how: How::of(&why), why })?;
@@ -209,7 +208,7 @@ impl Dialed {
     fn connection(self) -> Connection {
         let Dialed { conn, peer, alpn, endpoint, place, dial, redial } = self;
         let remote = Remote::Relayed { reported: None };
-        let token = (alpn == Alpn::Yori).then(|| token_of(&conn)).flatten();
+        let token = matches!(alpn, Alpn::Yori(_)).then(|| token_of(&conn)).flatten();
         let (session, endpoint) = match token {
             Some(token) => {
                 let held = Held::dialed(endpoint, Some(dial));
