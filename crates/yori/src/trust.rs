@@ -38,14 +38,20 @@ pub async fn key(mut conn: Conn, new: bool, yes: bool, json: bool) -> Result<()>
 fn print_key(key: &KeyInfo, json: bool) -> Result<()> {
     let base32 = PublicKey::from_bytes(key.key)?.to_string();
     if json {
-        let o = serde_json::json!({ "name": key.name, "fingerprint": key.fingerprint.hex(), "key": base32 });
-        println!("{o}");
+        println!("{}", key_json(key)?);
     } else {
         println!("{}", key.name);
         println!("fingerprint {}", key.fingerprint);
         println!("key         {base32}");
     }
     Ok(())
+}
+
+/// `yori key --json`'s one object: this machine's name, fingerprint and
+/// key.
+fn key_json(key: &KeyInfo) -> Result<serde_json::Value> {
+    let base32 = PublicKey::from_bytes(key.key)?.to_string();
+    Ok(serde_json::json!({ "name": key.name, "fingerprint": key.fingerprint.hex(), "key": base32 }))
 }
 
 /// `yori net`: whether this machine listens, why not, whether direct paths
@@ -278,16 +284,21 @@ async fn print_added_json(conn: &mut Conn, device: &TrustedDevice) -> Result<()>
     let ServerMsg::Net { net, .. } = conn.request(|id| ClientMsg::Net { id }).await? else {
         bail!("the daemon didn't say how its network is")
     };
-    let o = serde_json::json!({
+    println!("{}", added_json(&me, &net, device)?);
+    Ok(())
+}
+
+/// The object [`print_added_json`] prints, from this machine's key and
+/// network and the device trusted.
+fn added_json(me: &KeyInfo, net: &NetStatus, device: &TrustedDevice) -> Result<serde_json::Value> {
+    Ok(serde_json::json!({
         "name": me.name,
         "fingerprint": me.fingerprint.hex(),
         "key": PublicKey::from_bytes(me.key)?.to_string(),
         "port": listening_port(&net.listening),
         "not_listening": net.not_listening,
         "trusted": { "name": device.name, "fingerprint": device.fingerprint.hex() },
-    });
-    println!("{o}");
-    Ok(())
+    }))
 }
 
 /// `trust add`'s key and name, each read from `input` (a line each, the

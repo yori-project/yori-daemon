@@ -1,0 +1,52 @@
+//! Legacy held to the golden bytes captured from 0.1.1
+//! (`golden/0.1.1/`), in two kinds of test (`yori_golden`'s):
+//!
+//! - **legacy and the golden bytes** (`legacy_*`): legacy's samples
+//!   encode to their golden file's bytes, and those decode to them. These
+//!   stay as long as legacy does.
+//! - **0.1.1 and legacy** (`release_*`): 0.1.1's own types, which this
+//!   crate's live types still are, read legacy's samples to the same
+//!   values, field by field (their `Debug`), and encode them back to the
+//!   same bytes, which are the golden file's; and legacy reads 0.1.1's own
+//!   samples alike. With `YORI_GOLDEN=write` they write the golden files
+//!   instead. Run on the release's tag with this module, they make the
+//!   files again; once a live type stops being 0.1.1's, its test here
+//!   goes, and the golden bytes alone hold legacy.
+
+mod client;
+mod constants;
+mod history;
+mod holder;
+
+use crate::shape::with_peer;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::fmt::Debug;
+use yori_golden::{GoldenFolder, debug};
+
+fn golden() -> GoldenFolder {
+    GoldenFolder::new(concat!(env!("CARGO_MANIFEST_DIR"), "/golden/0.1.1"))
+}
+
+/// Every variant of legacy's enum `L` against 0.1.1's own `R`, both read,
+/// written and sampled in the shape of a peer of version `shape`.
+fn release_agrees_on_every_variant<L, R>(group: &str, shape: u32)
+where
+    L: Serialize + DeserializeOwned + Debug,
+    R: Serialize + DeserializeOwned + Debug,
+{
+    with_peer(shape, || yori_golden::release_agrees_on_every_variant::<L, R>(&golden(), group, debug));
+}
+
+/// Legacy's samples of `L` against 0.1.1's own of `R`, in `file`, both
+/// read, written and sampled in the shape of a peer of version `shape`.
+fn release_agrees<L, R>(file: &str, shape: u32, samples: impl FnOnce() -> (Vec<L>, Vec<R>))
+where
+    L: Serialize + DeserializeOwned + Debug,
+    R: Serialize + DeserializeOwned + Debug,
+{
+    with_peer(shape, || {
+        let (legacy, release) = samples();
+        yori_golden::release_agrees(&golden(), file, (&legacy, &release), debug);
+    });
+}

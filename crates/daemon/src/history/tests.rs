@@ -785,4 +785,5 @@ async fn past_64_mib_for_the_machine_typing_entries_go_first() {
     assert!(inner.sessions[&1].typing.front().is_some_and(|(e, _)| matches!(e.what, Happened::TypingDropped { .. })));
 }
 
+mod golden;
 mod released;

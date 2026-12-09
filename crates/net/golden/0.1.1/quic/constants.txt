@@ -1,0 +1,12 @@
+PORT = 4710
+ALPN = b"yori"
+ALPN_PAIR = b"yori-pair"
+ALPN_MOVE = b"yori-move"
+ALPN_MOVABLE = b"yori-movable"
+REFUSED = 1
+BUSY = 2
+RESTARTING = 3
+BROKEN = 4
+NO_SUCH_SESSION = 5
+RESET_LABEL = b"yori stateless reset key 1"
+IDS_LABEL = b"yori connection id key 1"

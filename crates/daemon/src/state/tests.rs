@@ -504,7 +504,9 @@ fn a_format_10_restart_file_keeps_its_records_without_words_and_from_now() {
     let screens = v9_screens(screens)
         .into_iter()
         .map(|s| {
-            let records = vec![(String::new(), (yori_proto::AgentState::Working, None, Some("cargo".to_string())))];
+            let own =
+                (yori_proto::AgentState::Blocked, Some(yori_proto::AgentNeeds::Question), Some("cargo".to_string()));
+            let records = vec![(String::new(), own)];
             (s, (records, 4u64))
         })
         .collect();
@@ -516,8 +518,8 @@ fn a_format_10_restart_file_keeps_its_records_without_words_and_from_now() {
     std::fs::remove_dir_all(&home).unwrap();
     let agent = &r.screens[0].agent;
     let own = crate::agent::Record {
-        state: yori_proto::AgentState::Working,
-        needs: None,
+        state: yori_proto::AgentState::Blocked,
+        needs: Some(yori_proto::AgentNeeds::Question),
         app: Some("cargo".into()),
         title: None,
         msg: None,

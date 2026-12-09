@@ -1,0 +1,2 @@
+{"fingerprint":"2ade73572d330613","key":"zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q","name":"studio","not_listening":null,"port":4710,"trusted":{"fingerprint":"fdfcfbfaf9f8f7f6","name":"s1"}}
+{"fingerprint":"2ade73572d330613","key":"zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q","name":"studio","not_listening":"listening is off in config.toml","port":null,"trusted":{"fingerprint":"fdfcfbfaf9f8f7f6","name":"s1"}}

@@ -53,8 +53,8 @@ impl Daemon {
         in_place: bool,
     ) -> Result<u32> {
         let Some(home) = self.config.home.clone() else { bail!("this daemon has no home to save its screens in") };
-        if !force && let Some(why) = version::refusal(&self.config.build, successor) {
-            bail!("{why}; use --force to restart onto it anyway");
+        if !force && let Some(refused) = version::refused(&self.config.build, successor) {
+            bail!(refused);
         }
         // Those in holders: exited ones are kept in the sessions file.
         let terminals = u32::try_from(self.sessions.lock().unwrap().running().len()).unwrap_or(u32::MAX);
@@ -158,8 +158,8 @@ impl Daemon {
         let (Launch::Process { exe }, Some(home)) = (&self.config.launch, self.config.home.clone()) else {
             bail!("only a daemon process with a home restarts in place");
         };
-        if !force && let Some(why) = version::refusal(&self.config.build, successor) {
-            bail!("{why}; use --force to restart onto it anyway");
+        if !force && let Some(refused) = version::refused(&self.config.build, successor) {
+            bail!(refused);
         }
         if self.handing_over.swap(true, Ordering::SeqCst) {
             bail!("the daemon is already handing over");

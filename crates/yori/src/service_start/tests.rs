@@ -66,3 +66,26 @@ fn the_legacy_hierarchy_is_read_by_its_systemd_line() {
                   yori-daemon.service\n";
     assert_eq!(unit_in_cgroup(legacy).as_deref(), Some("yori-daemon.service"));
 }
+
+/// The pid `daemon.started`'s golden files name.
+const GOLDEN_PID: u32 = 4242;
+
+/// `daemon.started`, a file kept as it is, which `yori stop` of one
+/// release reads of a daemon of another: written for each way a daemon is
+/// started, and read back from its golden file.
+#[test]
+fn as_is_daemon_started() {
+    let ways = [
+        ("unit", ServiceStart::Unit("yori-daemon.service".into())),
+        ("agent", ServiceStart::Agent("yori-daemon".into())),
+        ("manager", ServiceStart::Unnamed),
+        ("none", ServiceStart::Unmanaged),
+    ];
+    let golden = crate::golden::folder();
+    for (name, way) in ways {
+        let file = format!("daemon-started/{name}.started");
+        golden.check(&file, way.text_for(GOLDEN_PID).as_bytes());
+        let kept = String::from_utf8(golden.read(&file)).unwrap();
+        assert_eq!(ServiceStart::parse(&kept), Some((GOLDEN_PID, way)), "{file}: read otherwise");
+    }
+}

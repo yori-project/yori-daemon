@@ -260,6 +260,9 @@ pub fn make_new(home: &Path) -> Result<DeviceKey> {
 }
 
 #[cfg(test)]
+pub(crate) mod as_is;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::fs::tests::{Scratch, mode};
@@ -279,6 +282,11 @@ mod tests {
         assert_eq!(*key.derive(b"one"), *again.derive(b"one"), "the same key read back derives the same");
         assert_ne!(*key.derive(b"one"), *key.derive(b"two"));
         assert_ne!(*key.derive(b"one"), *other.derive(b"one"));
+    }
+
+    #[test]
+    fn release_agrees_with_legacy_on_the_fingerprint_label() {
+        assert_eq!(FINGERPRINT_LABEL, crate::legacy::key::FINGERPRINT_LABEL, "0.1.1 fingerprints otherwise");
     }
 
     const FINGERPRINT_ZERO: &str = "4a549dae93c26187";

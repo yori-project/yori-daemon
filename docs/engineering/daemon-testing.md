@@ -399,6 +399,99 @@ says so on stderr. S-124 runs `yori chat --add` with it.
   kept in `props.proptest-regressions` and run first every time. 256 cases
   each by default; `PROPTEST_CASES` raises it.
 
+## Golden bytes
+
+What a released build encoded, printed or wrote, kept as files that later
+builds are held to: `golden/<release>/` in the crate that owns each
+message, file or output, one file for each message variant or file kind,
+named after it. `yori-proto` keeps the client protocol's messages,
+changes, hello and greetings (with each frame's length before it, as on
+the wire), the welcome 0.1.1's daemon sends with its own capabilities,
+the holder protocol's messages and a framed one, history entries, and the
+numbers both ends must agree on (frame sizes, channels, credit);
+`yori-net` pairing's and joining's messages, moving's frames, the
+direct-path datagrams, `trust.json`, a device key's file, and every fixed
+value two machines must agree on (labels and what is derived with them,
+protocol names, close codes, the direct-path probe, key codes,
+fingerprints, nearby records); `yori-chat` its signed layouts (a key's
+binding, a message, a piece of history) and a key package with its
+secrets; `yori-client` the chat folder's files and its chat key's file;
+`yori-daemon` the state files, screens, the structure file, history
+files, the chat relay's files and its key, `update.json` and
+`daemon.lock`; `yori` what it prints that another machine's `yori` or the
+app reads (`--version`, `holders`, `key --json`, `ls`, `trust add
+--json`, `restart --check`'s exit codes and words, `connect --events`)
+and `daemon.started`.
+
+`golden/0.1.1/` is **legacy**'s (product.md): what later releases speak
+to 0.1.1 and read of its files. They do it with frozen copies of 0.1.1's
+types, each crate's `legacy` module: `yori_proto::legacy` (the client
+protocol at version 39 with its capabilities and what a client takes them
+to mean, the holder protocol at revision 9 and history format 1's older
+entries; public, for the daemon's and the client crate's legacy speakers
+and readers and for `yori_net::legacy`), `yori_net::legacy` (pairing's and moving's messages, the
+direct-path datagrams and those fixed values; this crate's own) and
+`yori_client::legacy` (the chat files at format 1; this crate's own).
+Nothing in them ever changes, the golden bytes prove it, and they go with
+legacy.
+
+`crates/golden` (`yori-golden`, tests only) holds the helpers.
+`GoldenFolder` compares a file with what a test made, or writes it when
+`YORI_GOLDEN=write` is set (`check_layout` compares only the layout of
+bytes a library draws anew each time, as a key package's). `samples`
+makes values of a serde type from its shape: every field filled, every
+`Option` some, every list two items, numbers near their type's limits and
+no two alike, and enough samples that every enum inside, at every place,
+takes each of its variants. It reads the shape the type asks for, so a
+type that asks to be told what it is given (`deserialize_any`: an
+untagged enum, a flattened struct) can't be sampled. A frozen copy and the
+release's own type get the same samples. `legacy_holds` and
+`release_agrees` are the first two kinds of test below, for what postcard
+encodes.
+
+Four kinds of test use them:
+
+- `legacy_*`: a legacy module's samples encode to their golden bytes, and
+  those decode to them. These stay as long as legacy does.
+- `release_*`: the live code, which was 0.1.1's when the files were
+  captured, reads legacy's samples to the same values (compared by
+  `Debug`, or JSON where a type has none, so field names and order count,
+  not only bytes) and encodes them back alike, and legacy reads the live
+  type's own samples alike, the other way; or the live code writes or
+  prints through its own code. With `YORI_GOLDEN=write` they write the
+  golden files instead of comparing.
+- `reads_*_until_legacy_goes`: the live reader of a file 0.1.1 wrote (a
+  state file, a history file, the chat relay's files, the trust store)
+  reads its golden file to its sample. These stay as long as a release
+  reads 0.1.1's files.
+- `as_is_*`: files whose layout never changes (the chat folder's
+  eight-byte numbers, ids and key, the signed layouts, `device.key`,
+  `chat-relay.key`, `update.json`, `daemon.lock`, `daemon.started`),
+  written by the live code and compared, and read back where the live
+  code has a reader of its own; these stay.
+
+A change that makes a live type or writer no longer 0.1.1's deletes the
+`release_*` tests it breaks, and only those: from then on the golden
+bytes alone hold legacy. A `legacy_*`, `reads_*` or `as_is_*` test that
+fails says a frozen copy, a reader of 0.1.1's files or a kept file broke,
+and the code is what is fixed.
+
+What the golden bytes can't see is two fields of the same type swapped:
+the bytes are the same, and only a `release_*` test's `Debug` comparison
+sees it (the daemon's state files have no frozen copy yet). A widened
+integer is seen: samples sit near their type's limits, and legacy can't
+read the live type's samples of the wider one.
+
+To make 0.1.1's again: check out the commit that added them (its code is
+the tag `v0.1.1`'s but for the legacy modules and these tests, some in a
+live module's own tests where what they check is private there,
+`crates/golden`, the daemon's readers of older restart formats pointed at
+`yori_proto::legacy`, and a few pieces of output code split into
+functions of their own so a test reaches them, saying the same), run
+`YORI_GOLDEN=write cargo nextest run --workspace -E
+'test(/::(release|as_is)_/)'` there, then the tests without it. The key
+package is drawn anew each time it is written.
+
 ## Where tests run
 
 In the coordinator's soak (testing.md, "Where tests run"), besides `just

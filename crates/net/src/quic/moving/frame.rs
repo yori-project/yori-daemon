@@ -106,4 +106,11 @@ mod tests {
         let not_a_frame = [0, 0, 0, 2, 0xff, 0xff];
         assert_eq!(Frame::read(&mut not_a_frame.as_slice()).await.unwrap_err().kind(), ErrorKind::InvalidData);
     }
+
+    #[test]
+    fn release_agrees_with_legacy_on_the_frame_sizes() {
+        use crate::legacy::{quic::moving as legacy, tests::moving::CONSTANTS_FILE, tests::moving::constants};
+        assert_eq!((MOST_DATA, MOST_FRAME), (legacy::MOST_DATA, legacy::MOST_FRAME), "0.1.1 sizes otherwise");
+        crate::legacy::tests::golden().check(CONSTANTS_FILE, constants().as_bytes());
+    }
 }

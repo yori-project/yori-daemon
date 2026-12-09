@@ -1,7 +1,7 @@
 //! Format 1 (the first builds with holders): screens saved as redraws.
 
 use serde::Deserialize;
-use yori_proto::BuildInfo;
+use yori_proto::legacy::BuildInfo;
 
 #[derive(Deserialize)]
 pub struct Restart {
@@ -42,6 +42,6 @@ impl From<Restart> for super::Restart {
                 agent: Default::default(),
             })
             .collect();
-        super::Restart { saved_by: r.saved_by, screens, events: None }
+        super::Restart { saved_by: r.saved_by.into(), screens, events: None }
     }
 }

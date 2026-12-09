@@ -10,6 +10,8 @@ mod conn;
 mod connect;
 mod direct_paths;
 mod failed_why;
+#[cfg(test)]
+mod golden;
 mod history;
 mod home;
 mod invite;
@@ -54,7 +56,7 @@ fn main() {
         Ok(r) => r,
         Err(e) => {
             eprintln!("yori: starting the async runtime: {e}");
-            std::process::exit(1);
+            std::process::exit(FAILED);
         }
     };
     // `connect` and `pair` read the person's answers from stdin on a
@@ -79,9 +81,18 @@ fn main() {
         runtime.shutdown_background();
     }
     if let Err(e) = ran {
-        eprintln!("yori: {e:#}");
-        std::process::exit(1);
+        eprintln!("{}", failed_saying(&e));
+        std::process::exit(FAILED);
     }
+}
+
+/// The exit code of a command that failed, saying why on stderr
+/// ([`failed_saying`]).
+const FAILED: i32 = 1;
+
+/// What a command that failed with `e` says on stderr.
+fn failed_saying(e: &anyhow::Error) -> String {
+    format!("yori: {e:#}")
 }
 
 async fn run(

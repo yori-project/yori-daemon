@@ -58,6 +58,8 @@ pub mod find;
 pub mod git;
 pub mod history;
 mod key_address;
+#[expect(dead_code, reason = "frozen ahead of the client's readers of format 1, which are built next and use it")]
+pub(crate) mod legacy;
 mod machines;
 pub mod orchestrate;
 mod pairing;

@@ -1,0 +1,8 @@
+SERVICE = _yori._udp.local.
+port = 4710
+txt = n=studio
+txt = fp=4f2c91d077aba91e
+txt = t=0bef
+port = 40123
+txt = n=lab
+txt = fp=a0a0a0a0a0a0a0a0

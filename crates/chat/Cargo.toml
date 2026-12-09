@@ -23,6 +23,10 @@ sha2.workspace = true
 # The store traits' return type (`store::MemoryGroups`).
 zeroize.workspace = true
 
+[dev-dependencies]
+# Golden bytes: 0.1.1's signed layouts and a key package of its.
+yori-golden.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/main.rs"
