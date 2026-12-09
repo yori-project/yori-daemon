@@ -3,9 +3,10 @@
 //! from, and the checks every kind makes as it turns a generated value
 //! into its own.
 
+use crate::log::{Log, log};
 use anyhow::{Context as _, Result};
 use prost::{Message, Name};
-use yori_proto::keeping::FileBody;
+use yori_proto::keeping::{FileBody, FileRecord, NotUnderstood};
 
 /// The schemas of the daemon's files, generated beside their code.
 const DESCRIPTORS: &[u8] = include_bytes!("wire/descriptors.binpb");
@@ -13,6 +14,11 @@ const DESCRIPTORS: &[u8] = include_bytes!("wire/descriptors.binpb");
 /// The body of a kind of file, for a release that knows no feature of it.
 pub(crate) fn file_body<W: Message + Name + Default>() -> FileBody<W> {
     FileBody::new(DESCRIPTORS, &[]).unwrap_or_else(|e| panic!("the schema of {}: {e:#}", W::full_name()))
+}
+
+/// The records of a kind of file, each a message after its body.
+pub(crate) fn file_record<W: Message + Name + Default>() -> FileRecord<W> {
+    FileRecord::new(DESCRIPTORS).unwrap_or_else(|e| panic!("the schema of {}: {e:#}", W::full_name()))
 }
 
 /// The value a checked conversion reads from a field that must be there,
@@ -26,4 +32,21 @@ pub(crate) fn required<T>(value: Option<T>, field: &str) -> Result<T> {
 pub(crate) fn in_range<T: TryFrom<u64>>(value: impl Into<u64>, field: &str) -> Result<T> {
     let value = value.into();
     T::try_from(value).map_err(|_| anyhow::anyhow!("{field} is {value}, out of its range"))
+}
+
+/// Say in `log` each item of `what` a write `replaced`: one a later
+/// release wrote, kept whole, that an item this release wrote at its key
+/// took the place of. Every kind says it so, as it writes, so no
+/// replacement is silent.
+pub(crate) fn say_replaced(log: &Log, what: &str, replaced: &[NotUnderstood]) {
+    for item in replaced {
+        let inside: String = item.inside.iter().map(|key| format!("{key}/")).collect();
+        log!(
+            log,
+            "yori: {what}: {}'s item at key {inside}{}, a later release's kept whole, is replaced by this release's own \
+             at that key",
+            item.list,
+            item.key
+        );
+    }
 }

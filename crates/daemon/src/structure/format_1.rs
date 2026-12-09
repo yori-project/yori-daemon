@@ -57,8 +57,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Read> {
     }
     let pins = FilePins { shown: own.pins, ..FilePins::default() };
     let file = StructureFile { sessions, pins, ..StructureFile::default() };
-    let (written, _) = body::write(&file, None)?;
-    let mut read = body::read(&written)?;
+    let written = body::write(&file, None)?;
+    let mut read = body::read(&written.bytes)?;
     left_out.append(&mut read.unseen);
     read.unseen = left_out;
     Ok(read)

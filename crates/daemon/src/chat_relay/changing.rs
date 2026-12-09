@@ -13,10 +13,12 @@ use super::session_chat::{Carried, Changed, Followed, Roles, SessionChat};
 use super::store::switch::{Change, Switched};
 use super::store::{self, Encoded, Store};
 use super::{Answer, ChatRelays, Inner};
+use crate::file_body::say_replaced;
 use crate::log::{Log, log};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 use yori_proto::ChatRefusal;
+use yori_proto::keeping::NotUnderstood;
 
 impl ChatRelays {
     /// Change `session`'s chat, by who has a role in it now: on a copy,
@@ -146,8 +148,9 @@ impl Inner {
         }
         let switched = match &self.store {
             Some(store) => {
-                let (switched, carried) = write_change(store, session, &chat, &changed)?;
+                let Written { switched, carried, replaced } = write_change(store, session, &chat, &changed)?;
                 chat.wrote(carried);
+                say_replaced(log, &format!("the chat of session #{session:016x}"), &replaced);
                 Some(switched)
             }
             None => None,
@@ -198,14 +201,26 @@ impl Inner {
     }
 }
 
-/// The change `changed` says of `chat`, written to `session`'s files, and
-/// what its files carry now.
-fn write_change(store: &Store, session: u64, chat: &SessionChat, changed: &Changed) -> Result<(Switched, Carried)> {
+/// A change written to a chat's files.
+struct Written {
+    switched: Switched,
+    /// What its files carry now.
+    carried: Carried,
+    /// Each item kept whole that one of this release's at its key
+    /// replaced.
+    replaced: Vec<NotUnderstood>,
+}
+
+/// The change `changed` says of `chat`, written to `session`'s files.
+fn write_change(store: &Store, session: u64, chat: &SessionChat, changed: &Changed) -> Result<Written> {
     let carried = chat.carried();
     let hot = store::encode_hot(&chat.hot_file(), carried.hot.as_ref())?;
+    let mut replaced = hot.replaced;
     let (cold, cold_kept) = match changed.cold {
         Some((generation, _)) => {
-            let Encoded { bytes, kept } = store::encode_cold(&chat.cold_file(), carried.cold.as_ref())?;
+            let Encoded { bytes, kept, replaced: in_cold } =
+                store::encode_cold(&chat.cold_file(), carried.cold.as_ref())?;
+            replaced.extend(in_cold);
             (Some((generation, bytes)), Some(kept))
         }
         None => (None, carried.cold.clone()),
@@ -223,5 +238,5 @@ fn write_change(store: &Store, session: u64, chat: &SessionChat, changed: &Chang
         superseded,
     };
     let switched = store.switch(session, change)?;
-    Ok((switched, Carried { hot: Some(hot.kept), cold: cold_kept }))
+    Ok(Written { switched, carried: Carried { hot: Some(hot.kept), cold: cold_kept }, replaced })
 }

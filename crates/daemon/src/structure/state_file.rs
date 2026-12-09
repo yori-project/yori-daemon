@@ -4,6 +4,7 @@
 
 use super::body::{self, KeptStructure, Read, StructureFile};
 use super::{FORMAT, MAX_FILE, format_1};
+use crate::file_body::say_replaced;
 use crate::{Daemon, log};
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
@@ -74,16 +75,17 @@ fn decode(format: u32, bytes: &[u8]) -> Result<Loaded> {
 /// what the file read had that this release doesn't understand (`kept`;
 /// none for a file this daemon didn't read at its file major). Refused
 /// past [`MAX_FILE`]. Returns what the file written holds that this
-/// release doesn't understand: all the next write carries.
-pub fn save(home: &Path, structure: &StructureFile, kept: Option<&KeptStructure>) -> Result<KeptStructure> {
-    let (written, now) = body::write(structure, kept).context("encoding the structure")?;
+/// release doesn't understand (all the next write carries), and each item
+/// kept whole that one of this release's at its key replaced.
+pub fn save(home: &Path, structure: &StructureFile, kept: Option<&KeptStructure>) -> Result<body::Written> {
+    let written = body::write(structure, kept).context("encoding the structure")?;
     let mut bytes = FORMAT.to_be_bytes().to_vec();
-    bytes.extend(written);
+    bytes.extend(&written.bytes);
     if bytes.len() as u64 > MAX_FILE {
         bail!("the structure takes {} bytes, more than the {MAX_FILE} kept", bytes.len());
     }
     crate::state::write_atomic(&file(home), &bytes)?;
-    Ok(now)
+    Ok(written)
 }
 
 impl Daemon {
@@ -139,13 +141,14 @@ impl Daemon {
         let writing = home.to_path_buf();
         let (structure, kept) = (read.file.clone(), read.kept.clone());
         let written = tokio::task::spawn_blocking(move || save(&writing, &structure, Some(&kept))).await;
-        if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {
-            log!(
+        match written.map_err(anyhow::Error::from).and_then(|r| r) {
+            Ok(written) => say_replaced(&self.config.log, "the structure", &written.replaced),
+            Err(e) => log!(
                 self.config.log,
                 "yori: {}: read at 0.1.1's number, and couldn't be written at {FORMAT} ({e:#}); it is read again at \
                  the next start",
                 file(home).display()
-            );
+            ),
         }
     }
 
@@ -232,7 +235,8 @@ impl Daemon {
     fn write_structure(&self, home: &Path, structure: &StructureFile, mark: u64, carried: &mut Option<KeptStructure>) {
         match save(home, structure, carried.as_ref()) {
             Ok(written) => {
-                *carried = Some(written);
+                say_replaced(&self.config.log, "the structure", &written.replaced);
+                *carried = Some(written.kept);
                 self.sessions.lock().unwrap().structure_written(mark);
             }
             Err(e) => log!(self.config.log, "yori: the structure couldn't be kept: {e:#}"),

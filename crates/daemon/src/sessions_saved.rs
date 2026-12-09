@@ -2,6 +2,7 @@
 //! it starts, every change persisted one write at a time, sealed for a
 //! handover, and loaded on start.
 
+use crate::file_body::say_replaced;
 use crate::grant::Starter;
 use crate::log::log;
 use crate::start_terminal::shown;
@@ -147,8 +148,10 @@ impl Daemon {
         if left_out > 0 {
             log!(self.config.log, "yori: the sessions file is full: {left_out} terminal(s) aren't kept in it");
         }
-        state::save_sessions(home, &file, &mut self.sessions_kept.lock().unwrap())
-            .context("the sessions couldn't be written down")
+        let replaced = state::save_sessions(home, &file, &mut self.sessions_kept.lock().unwrap())
+            .context("the sessions couldn't be written down")?;
+        say_replaced(&self.config.log, "the sessions file", &replaced);
+        Ok(())
     }
 
     /// Every session the file read holds a later release's entry in,

@@ -11,7 +11,7 @@ use prost::Message as _;
 use std::collections::BTreeMap;
 use std::path::Path;
 use yori_proto::chat::MAX_KEY_PACKAGE;
-use yori_proto::{ChatPost, ChatRefusal, WhyWaits};
+use yori_proto::{CannotFollow, ChatPost, ChatRefusal, WhyWaits};
 
 /// A field no release of the major has yet: number 99, the varint 7.
 const UNKNOWN: [u8; 3] = [0x98, 0x06, 0x07];
@@ -51,6 +51,32 @@ fn what_a_later_release_wrote_is_written_back_by_each_rewrite() {
     assert!(cold.windows(UNKNOWN.len()).any(|window| window == UNKNOWN), "the cold file's own field");
     let reported = wire::ChatRelayCold::decode(cold.as_slice()).unwrap().unfollowable.unwrap().reported;
     assert!(reported.iter().any(|report| report.device == LATER && report.why == 99), "{reported:?}");
+}
+
+/// Ben's report of a kind this release doesn't know, kept whole, until
+/// Ben reports now: replaced by this release's report at his key, and the
+/// log says so.
+#[test]
+fn a_report_kept_whole_is_replaced_by_one_this_release_makes_at_its_device_and_said() {
+    let machine = Machine::new(ROOMY);
+    let mut ana = Device::opening(&machine, SESSION);
+    let mut ben = Device::new(&machine, false);
+    ana.let_in(&machine, SESSION, &mut ben);
+    let folder = machine.folder(SESSION);
+    rewrite(&folder.join(cold_named(&machine)), |body| reported_later(body, &ben.key));
+
+    let machine = machine.restarted(ROOMY);
+    machine.report(&ben.key, machine.epoch(SESSION), CannotFollow::Missed).unwrap();
+    let logged = machine.logged.lock().unwrap().join("\n");
+    let said = format!(
+        "yori: the chat of session #{SESSION:016x}: yori.files.m1.ChatRelayCold.Unfollowable.reported's item at key \
+         32 bytes, a later release's kept whole, is replaced by this release's own at that key"
+    );
+    assert!(logged.contains(&said), "{logged}");
+    let cold = body_of(&folder.join(cold_named(&machine)));
+    let reported = wire::ChatRelayCold::decode(cold.as_slice()).unwrap().unfollowable.unwrap().reported;
+    let whys: Vec<i32> = reported.iter().filter(|report| report.device == ben.key).map(|report| report.why).collect();
+    assert!(whys.len() == 1 && whys[0] != 99, "{reported:?}");
 }
 
 /// Cy's key packages, with a field a later release wrote inside their
@@ -150,6 +176,15 @@ fn cold_written_later(body: &[u8]) -> Vec<u8> {
     let later = wire::chat_relay_cold::unfollowable::Report { device: LATER.to_vec(), why: 99, epoch: 1 };
     cold.unfollowable.as_mut().unwrap().reported.push(later);
     [cold.encode_to_vec(), UNKNOWN.to_vec()].concat()
+}
+
+/// A cold file's body holding a report by `device` of a kind this release
+/// doesn't know.
+fn reported_later(body: &[u8], device: &[u8; 32]) -> Vec<u8> {
+    let mut cold = wire::ChatRelayCold::decode(body).unwrap();
+    let later = wire::chat_relay_cold::unfollowable::Report { device: device.to_vec(), why: 99, epoch: 1 };
+    cold.unfollowable.as_mut().unwrap().reported.push(later);
+    cold.encode_to_vec()
 }
 
 /// A field no release of the major has yet, length-delimited so it is

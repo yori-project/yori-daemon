@@ -52,7 +52,8 @@ pub fn save_screen(home: &Path, id: u64, redraw: &[u8]) -> Result<()> {
 
 fn write_new(path: &Path, redraw: &[u8]) -> Result<()> {
     let body = wire::SavedScreen { required: Vec::new(), redraw: redraw.to_vec() };
-    write_file(path, MAX_SCREEN_FILE, screen_body(), &mut None, &body)
+    // A new file: nothing kept, so nothing replaced.
+    write_file(path, MAX_SCREEN_FILE, screen_body(), &mut None, &body).map(drop)
 }
 
 /// Exited terminal `id`'s last screen, if it was kept and can be read: not

@@ -19,7 +19,7 @@ use prost::{Message as _, Name};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use yori_proto::keeping::{FileBody, ItemKey, Kept};
+use yori_proto::keeping::{FileBody, ItemKey, Kept, NotUnderstood};
 
 /// The Yori sessions: what a restart, a crash or a reboot
 /// needs to bring each one back as it was. Members aren't kept: they are
@@ -240,8 +240,9 @@ pub type LoadedSessions = Loaded<SessionsFile, SessionsKept>;
 /// Save the sessions, with what `kept` holds of the file read carried in;
 /// `kept` then holds what this file does. Never makes the `state` folder
 /// (the daemon makes it when it starts): a late write after its home is
-/// gone writes nothing.
-pub fn save_sessions(home: &Path, sessions: &SessionsFile, kept: &mut SessionsKept) -> Result<()> {
+/// gone writes nothing. Returns each item kept whole that one of this
+/// release's at its key replaced.
+pub fn save_sessions(home: &Path, sessions: &SessionsFile, kept: &mut SessionsKept) -> Result<Vec<NotUnderstood>> {
     let body = body::to_wire(sessions);
     let mut now = kept.kept.take();
     let written = write_file(&sessions_file(home), MAX_SESSIONS_FILE, sessions_body(), &mut now, &body);

@@ -1361,17 +1361,28 @@ and no setting records it):
   api/1") and before a removal, however soon one follows: every terminal
   that ends has its "ended" entry.
 - **Where**: `state/history/<session id, 16 hex digits>.log`
-  (0600, in a 0700 folder), its own format (`yorihist`, format 2, the
-  session's name), then each entry length-delimited (postcard). Format 2
-  is format 1 with a start's conversation and folder: a
-  file of format 1 is read, each start without them, and written whole
-  again in format 2. The files take the shared rule for kept files
-  (`yori_net::file_format`): every format a released build wrote (1 up to
-  v0.4.28, 2 since v0.4.29) is read, each body by its own format, and
-  never moved aside for its format; a session's files a newer yori wrote
-  (a later format) are left as they are, said in the log, and this build
-  keeps none of that session's history on disk (never writing over or
-  deleting them). A writer
+  (0600, in a 0700 folder), its own format (`yorihist`, format 3, the
+  history's file major), then its header (the session's name, and the
+  features its entries need) and each entry, length-delimited, in
+  Protocol Buffers, no part over 64 KiB (a rule of the file major). An
+  entry is never encoded again once written: rewriting a file copies each
+  entry as it was read, so an entry a later release of the file major
+  wrote that this build doesn't understand, or one saying what Yori
+  can't hold (said in the log), is kept in its place, never shown, and
+  what a later release added to the header or to an entry this build
+  does understand is kept too. An entry needing a feature the header
+  lacks is written with the whole file again, the header then requiring
+  it. Formats 1 (up to v0.4.28; a start without its
+  conversation and folder) and 2 (v0.4.29 to 0.1.1) are read, and
+  written whole again in format 3 as the daemon starts, before it
+  answers anyone; if that write fails, nothing is appended to the file
+  as it is, and the next entry writes it whole. The files take the shared rule for kept files
+  (`yori_net::file_format`): every format a released build wrote is
+  read, each body by its own format, and never moved aside for its
+  format; a session's files a newer yori wrote (a later format), or that
+  need a feature this build lacks, are left as they are, said in the
+  log, and this build keeps none of that session's history on disk
+  (never writing over or deleting them). A writer
   thread of the daemon appends each entry as it is decided, never before,
   and syncs within a second: a crash loses at most that second, and a
   planned restart waits for every write first. A write that fails part

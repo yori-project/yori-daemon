@@ -22,7 +22,7 @@ use anyhow::anyhow;
 pub use kept::{KeptPins, KeptTabs};
 use prost::Message;
 use std::collections::{BTreeSet, HashSet};
-use yori_proto::keeping::{ItemKey, Kept, NotRead, NotUnderstood};
+use yori_proto::keeping::{ItemKey, Kept, NotRead, NotUnderstood, Rewritten};
 use yori_proto::{Pinned, Tab};
 
 /// What the structure file keeps.
@@ -93,28 +93,46 @@ pub fn read(body: &[u8]) -> Result<Read, NotRead> {
 /// that body holds that this release doesn't understand: all the next
 /// write carries, so an item removed now never comes back. Refused, so
 /// nothing is written, when it can't be.
-pub fn write(file: &StructureFile, kept: Option<&KeptStructure>) -> anyhow::Result<(Vec<u8>, KeptStructure)> {
+pub fn write(file: &StructureFile, kept: Option<&KeptStructure>) -> anyhow::Result<Written> {
     let body = write::body(file)?;
     let back_again = |entry: &body::SessionTabs| file.dropped.contains(&entry.session);
     let forgotten;
+    // An item the body without the dropped sessions replaced is replaced
+    // in the body too, which holds every item that one does.
+    let mut replaced = Vec::new();
     let kept = match kept {
         Some(kept) if body.sessions.iter().any(back_again) => {
             let mut without = body.clone();
             without.sessions.retain(|entry| !back_again(entry));
-            forgotten = kept.written(&without)?.1;
+            let written = kept.written(&without)?;
+            (forgotten, replaced) = (written.kept, written.replaced);
             Some(&forgotten)
         }
         kept => kept,
     };
-    match kept {
-        Some(kept) => kept.written(&body),
-        None => read_back(file_body::<Body>().write_new(&body)?),
-    }
+    let mut written = match kept {
+        Some(kept) => kept.written(&body)?,
+        None => read_back(Rewritten { bytes: file_body::<Body>().write_new(&body)?, replaced: Vec::new() })?,
+    };
+    replaced.append(&mut written.replaced);
+    written.replaced = replaced;
+    Ok(written)
+}
+
+/// A structure body written.
+pub struct Written {
+    pub bytes: Vec<u8>,
+    /// What it holds that this release doesn't understand: all the next
+    /// write carries.
+    pub kept: KeptStructure,
+    /// Each item kept whole that one of this release's at its key
+    /// replaced.
+    pub replaced: Vec<NotUnderstood>,
 }
 
 impl KeptStructure {
-    /// `body` written carrying what this holds, and what that holds.
-    fn written(&self, body: &Body) -> anyhow::Result<(Vec<u8>, KeptStructure)> {
+    /// `body` written carrying what this holds.
+    fn written(&self, body: &Body) -> anyhow::Result<Written> {
         read_back(self.0.write(body)?)
     }
 
@@ -124,12 +142,12 @@ impl KeptStructure {
     }
 }
 
-/// A body written, and what it holds that this release doesn't
+/// A body written, with what it holds that this release doesn't
 /// understand.
-fn read_back(written: Vec<u8>) -> anyhow::Result<(Vec<u8>, KeptStructure)> {
+fn read_back(written: Rewritten) -> anyhow::Result<Written> {
     let (_, now) =
-        file_body::<Body>().read(&written).map_err(|e| anyhow!("the body written doesn't read back: {e}"))?;
-    Ok((written, KeptStructure(now)))
+        file_body::<Body>().read(&written.bytes).map_err(|e| anyhow!("the body written doesn't read back: {e}"))?;
+    Ok(Written { bytes: written.bytes, kept: KeptStructure(now), replaced: written.replaced })
 }
 
 /// The items the keeping helpers keep whole, by their list's name and the

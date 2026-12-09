@@ -11,7 +11,7 @@ use super::{read_state, write_atomic};
 use anyhow::{Context as _, Result, bail};
 use prost::{Message, Name};
 use std::path::Path;
-use yori_proto::keeping::{FileBody, Kept, NotRead};
+use yori_proto::keeping::{FileBody, Kept, NotRead, NotUnderstood, Rewritten};
 
 /// The file major of every state file this release writes: the next number
 /// after legacy's last state format, so a 0.1.1 build sees a newer format
@@ -101,19 +101,20 @@ pub(super) fn read_number(path: &Path) -> Result<Option<u32>> {
 /// bytes, so a file written is always read back. Once written, `kept` is
 /// what the file now holds, so the next write carries only that: an item
 /// removed and then added again at its key comes back as written, with
-/// nothing of what it held before.
+/// nothing of what it held before. Returns each item kept whole that an
+/// item of `value` at its key replaced, for the daemon to say.
 pub(super) fn write_file<W: Message + Name + Default>(
     path: &Path,
     max: u64,
     body: &FileBody<W>,
     kept: &mut Option<Kept<W>>,
     value: &W,
-) -> Result<()> {
+) -> Result<Vec<NotUnderstood>> {
     let written = match kept {
         Some(kept) => kept.write(value),
-        None => body.write_new(value),
+        None => body.write_new(value).map(|bytes| Rewritten { bytes, replaced: Vec::new() }),
     };
-    let written = written.with_context(|| format!("writing {}", path.display()))?;
+    let Rewritten { bytes: written, replaced } = written.with_context(|| format!("writing {}", path.display()))?;
     let mut bytes = FILE_MAJOR.to_be_bytes().to_vec();
     bytes.extend(&written);
     if bytes.len() as u64 > max {
@@ -125,7 +126,7 @@ pub(super) fn write_file<W: Message + Name + Default>(
     };
     write_atomic(path, &bytes)?;
     *kept = now;
-    Ok(())
+    Ok(replaced)
 }
 
 /// How many items `kept` holds whole: a later release's, never acted on.

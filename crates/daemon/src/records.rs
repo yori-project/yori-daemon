@@ -2,6 +2,7 @@
 //! reconciled with the holders found, each terminal recorded where it
 //! belongs as it starts, and swept with a holder that is gone.
 
+use crate::file_body::say_replaced;
 use crate::grant::Starter;
 use crate::link::Link;
 use crate::log::log;
@@ -324,10 +325,16 @@ impl Daemon {
         self.stops.before_writing_records();
         let records = state::Terminals { records: self.records.lock().unwrap().values().cloned().collect() };
         let saved = state::save_terminals(home, &records, &mut self.records_kept.lock().unwrap());
-        if let Err(e) = &saved {
-            log!(self.config.log, "yori: the terminals' records couldn't be kept: {e:#}");
+        match saved {
+            Ok(replaced) => {
+                say_replaced(&self.config.log, "the terminals' records", &replaced);
+                Ok(())
+            }
+            Err(e) => {
+                log!(self.config.log, "yori: the terminals' records couldn't be kept: {e:#}");
+                Err(e)
+            }
         }
-        saved
     }
 }
 

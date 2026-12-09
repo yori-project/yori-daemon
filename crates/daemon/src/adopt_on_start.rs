@@ -3,6 +3,7 @@
 //! does.
 
 use crate::adopt::restore_image;
+use crate::file_body::say_replaced;
 use crate::link::{Handshake, Link};
 use crate::log::log;
 use crate::reaching::FIRST_RETRY;
@@ -280,13 +281,20 @@ impl Daemon {
             let screens = unreachable.iter().map(|s| s.saved()).collect();
             // Not the events: a daemon that starts after this one crashed
             // starts a new epoch.
-            let mut kept = me.restart_kept.lock().unwrap();
-            state::save_restart(&home, &state::Restart { saved_by, screens, events: None }, &mut kept)
+            me.save_restart(&home, &state::Restart { saved_by, screens, events: None })
         })
         .await;
         if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {
             log!(self.config.log, "yori: the screens of unreachable terminals couldn't be kept: {e:#}");
         }
+    }
+
+    /// Save `restart` in `home`, carrying what the file read held, and say
+    /// each item kept whole that one of this release's replaced.
+    fn save_restart(&self, home: &Path, restart: &state::Restart) -> Result<()> {
+        let replaced = state::save_restart(home, restart, &mut self.restart_kept.lock().unwrap())?;
+        say_replaced(&self.config.log, "the restart file", &replaced);
+        Ok(())
     }
 }
 

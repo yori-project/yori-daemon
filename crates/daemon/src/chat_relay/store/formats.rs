@@ -23,7 +23,7 @@ use anyhow::{Context as _, Result, bail};
 use prost::{Message, Name};
 use std::sync::LazyLock;
 use yori_net::file_format::{FileFormat, NotThisFormat};
-use yori_proto::keeping::{FileBody, Kept, NotRead};
+use yori_proto::keeping::{FileBody, Kept, NotRead, NotUnderstood, Rewritten};
 
 /// The file major of a chat's files this release writes: the next after
 /// legacy's format 1, so a 0.1.1 build leaves them alone and this release
@@ -118,6 +118,9 @@ pub(super) enum NotDecoded {
 pub(in crate::chat_relay) struct Encoded<W> {
     pub bytes: Vec<u8>,
     pub kept: Kept<W>,
+    /// Each item kept whole that one of this release's at its key
+    /// replaced, for the relay to say.
+    pub replaced: Vec<NotUnderstood>,
 }
 
 /// A hot file's bytes, carrying what `kept` holds: never more than is read
@@ -175,15 +178,15 @@ fn encode<W: Message + Name + Default>(
 ) -> Result<Encoded<W>> {
     let written = match kept {
         Some(kept) => kept.write(value),
-        None => body.write_new(value),
+        None => body.write_new(value).map(|bytes| Rewritten { bytes, replaced: Vec::new() }),
     };
-    let written = written.with_context(|| format!("encoding {}", format.what))?;
+    let Rewritten { bytes: written, replaced } = written.with_context(|| format!("encoding {}", format.what))?;
     let (_, kept) = body.read(&written).with_context(|| format!("reading back {} as encoded", format.what))?;
     let bytes = format.frame(&written);
     if bytes.len() as u64 > most {
         bail!("{} would be {} bytes, more than the {most} read back", format.what, bytes.len());
     }
-    Ok(Encoded { bytes, kept })
+    Ok(Encoded { bytes, kept, replaced })
 }
 
 /// `bytes` as `format`'s file: read by `read_legacy` when it is in

@@ -16,8 +16,8 @@ yori-schema@<version>`, at the version it pins);
 ## Where schemas are
 
 - Each crate that owns a protocol or a file kind keeps its schemas in
-  `proto/` beside its `src/` (`crates/proto/proto/`; the daemon's state
-  files and last screens in `crates/daemon/proto/`), each file at the path
+  `proto/` beside its `src/` (`crates/proto/proto/`; the files the
+  daemon keeps in `crates/daemon/proto/`), each file at the path
   of its package: `yori/client/m1/sessions.proto` for package
   `yori.client.m1`.
 - A package is named by its protocol and its major,
@@ -166,9 +166,13 @@ and every kind of file is read and written through them:
   `Kept::write` encodes the next value with all of that put back: each
   item matched to the one read by its `(yori.key)`, each map value by its
   key, so an item removed is gone with what it had and a new one has
-  nothing. A write never drops a change silently: a new item with the key
-  of one kept whole, or two items with one key, fail it
-  (`NotWritten`). Outside lists and maps, a message is read as any other:
+  nothing. A key names one fact, so the newest wins: an item this release
+  writes at the key of one kept whole replaces it, and the write reports
+  each it replaced (`Rewritten::replaced`, as `not_understood` lists
+  them) for the kind to say, so nothing goes silently: each of the
+  daemon's kinds says it in its log where it writes, worded once
+  (`file_body::say_replaced`). Two items written
+  with one key fail it (`NotWritten`). Outside lists and maps, a message is read as any other:
   a new `oneof` case there needs a required feature, so a release past
   `required` knows every case. Enums are open: a number this release
   doesn't know stays in the value as that number and is written back.
@@ -183,10 +187,15 @@ and every kind of file is read and written through them:
   a major as a list's items do. A record never changes once written, so
   a rewrite copies the bytes it read. `FileRecord::write` encodes a new
   one and gives, with its bytes, the features it requires, worked out as
-  a body's are. Its file's `required` must hold them all before the
-  record goes in: the kind adds any it lacks to the file's `required`,
-  which sits in the top message before the records, so it may mean writing
-  the file's top message again, through `Kept::write`, before appending.
+  a body's are, and `FileRecord::required` works them out again from a
+  record's bytes, one kept whole too. Its file's `required` must hold them
+  all before the record goes in. It sits in the top message before the
+  records, so the kind writes the file whole instead of appending when a
+  record needs a feature `Kept::required` (what the top message read
+  said) lacks, its top message through `Kept::write_requiring` (or
+  `FileBody::write_new_requiring`, for a new file) with every remaining
+  record's features: a feature goes from `required` with the last record
+  that needed it.
 - **A text file** (JSON) carries `"required": [...]` beside its own keys;
   `read_json` reads it first and refuses the file, so it is left alone,
   when this release lacks one, before reading the rest. Every struct of a

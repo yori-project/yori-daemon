@@ -80,12 +80,15 @@ async fn a_history_each_release_wrote_is_read_whole_and_never_moved_aside() {
         // In this build's format from now on, holding the same.
         let read = read_file(&path).unwrap();
         assert!(!read.older, "{release}: written again in format {FORMAT}");
-        assert_eq!(read.entries.into_iter().map(|e| e.what).collect::<Vec<_>>(), whats, "{release}");
+        assert_eq!(understood(&read.entries).into_iter().map(|e| e.what).collect::<Vec<_>>(), whats, "{release}");
     }
     // This build's own format isn't written again.
     let (home, path) = home_with(V0_4_29);
     History::new(Some(&home.0), Events::new(), quiet(), test_clock(0).0).load();
-    assert_eq!(std::fs::read(&path).unwrap(), V0_4_29);
+    let own = std::fs::read(&path).unwrap();
+    let (home, path) = home_with(&own);
+    History::new(Some(&home.0), Events::new(), quiet(), test_clock(0).0).load();
+    assert_eq!(std::fs::read(&path).unwrap(), own);
 }
 
 #[tokio::test]
@@ -108,5 +111,6 @@ async fn a_newer_builds_history_is_left_as_it_is_and_never_written_over() {
     assert_eq!((std::fs::read(&path).unwrap(), std::fs::read(&typing).unwrap()), (newer.clone(), newer));
     assert_eq!(files(&home), ["0000000000000007.log", "0000000000000007.typing.log"], "nothing moved aside");
     let said = said.lock().unwrap().join("\n");
-    assert!(said.contains("session 0000000000000007's history file is a newer yori's (format 3)"), "{said}");
+    let newer = format!("session 0000000000000007's history file is a newer yori's (format {})", FORMAT + 1);
+    assert!(said.contains(&newer), "{said}");
 }

@@ -74,12 +74,37 @@ fn a_list_holding_two_items_with_one_key_is_refused_as_malformed() {
 }
 
 #[test]
-fn a_write_whose_item_takes_a_kept_item_s_key_or_another_s_is_refused() {
+fn an_item_written_at_a_kept_item_s_key_replaces_it_and_says_so() {
     let written = later_desk(vec![later_drawer(1, "pens"), stamps_drawer(2, "stamps")]);
     let (mut desk, kept) = read(&written);
     desk.drawers.push(this::Drawer { id: 2, label: "new".into(), ..Default::default() });
-    let refused = kept.write(&desk).unwrap_err();
-    assert_eq!(refused, NotWritten::KeptKey { list: "yori.files.m1.Desk.drawers".into(), key: ItemKey::Unsigned(2) });
+    let rewritten = kept.write(&desk).unwrap();
+    let stamps = NotUnderstood { list: "yori.files.m1.Desk.drawers".into(), key: ItemKey::Unsigned(2), inside: vec![] };
+    assert_eq!(rewritten.replaced, [stamps], "the newest wins, said");
+    assert_eq!(labels(&read_back(&rewritten.bytes)), ["pens", "new"], "the stamps drawer is gone, once");
+}
+
+#[test]
+fn a_tray_written_at_a_kept_tray_s_key_replaces_it_inside_its_drawer() {
+    let steel = later::Tray { name: "pins".into(), finish: later::Finish::Steel as i32, slots: 3 };
+    let written = later_desk(vec![later::Drawer { trays: vec![steel], ..later_drawer(1, "pens") }]);
+    let (mut desk, kept) = read(&written);
+    desk.drawers[0].trays.push(this::Tray { name: "pins".into(), finish: this::Finish::Oak as i32 });
+    let rewritten = kept.write(&desk).unwrap();
+    let pins = NotUnderstood {
+        list: "yori.files.m1.Drawer.trays".into(),
+        key: ItemKey::Text("pins".into()),
+        inside: vec![ItemKey::Unsigned(1)],
+    };
+    assert_eq!(rewritten.replaced, [pins]);
+    let trays = read_back(&rewritten.bytes).drawers.remove(0).trays;
+    let oak = later::Tray { name: "pins".into(), finish: later::Finish::Oak as i32, slots: 0 };
+    assert_eq!(trays, [oak]);
+}
+
+#[test]
+fn a_write_holding_two_items_at_one_key_is_refused() {
+    let written = later_desk(vec![later_drawer(1, "pens"), stamps_drawer(2, "stamps")]);
     let (mut desk, kept) = read(&written);
     desk.drawers.push(this::Drawer { id: 5, ..Default::default() });
     desk.drawers.push(this::Drawer { id: 5, ..Default::default() });

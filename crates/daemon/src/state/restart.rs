@@ -16,7 +16,7 @@ use crate::wire::yori::files::m1 as wire;
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use yori_proto::keeping::{FileBody, Kept};
+use yori_proto::keeping::{FileBody, Kept, NotUnderstood};
 
 /// The screens a daemon saved for the next one.
 pub fn restart_file(home: &Path) -> PathBuf {
@@ -118,8 +118,9 @@ impl RestartKept {
 pub type LoadedRestart = Loaded<Restart, RestartKept>;
 
 /// Save `restart` for the next daemon, with what `kept` holds of the file
-/// it read carried in; `kept` then holds what this file does.
-pub fn save_restart(home: &Path, restart: &Restart, kept: &mut RestartKept) -> Result<()> {
+/// it read carried in; `kept` then holds what this file does. Returns each
+/// item kept whole that one of this release's at its key replaced.
+pub fn save_restart(home: &Path, restart: &Restart, kept: &mut RestartKept) -> Result<Vec<NotUnderstood>> {
     write_file(&restart_file(home), MAX_RESTART_FILE, restart_body(), &mut kept.0, &body::to_wire(restart))
 }
 

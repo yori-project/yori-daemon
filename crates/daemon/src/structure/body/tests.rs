@@ -52,11 +52,11 @@ fn example() -> StructureFile {
 
 #[test]
 fn a_structure_is_read_back_as_it_was_written() {
-    let (written, kept) = write(&example(), None).unwrap();
+    let Written { bytes: written, kept, .. } = write(&example(), None).unwrap();
     let read = read(&written).unwrap();
     assert_eq!(read.file, example());
     assert_eq!((kept.not_understood(), read.unseen.len()), (0, 0), "{:?}", read.unseen);
-    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().0, written, "written again alike");
+    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, written, "written again alike");
 }
 
 /// A title a later release gives a pane, which this release doesn't know.
@@ -93,7 +93,7 @@ fn a_later_releases_file_is_written_back_as_it_was_read() {
     assert_eq!(ids, [100, 200], "the tab holding a later part unseen");
     assert!(read.unseen[0].contains("tab #0000000000000096 is kept unseen"), "{:?}", read.unseen);
     assert_eq!(read.kept.not_understood(), 1, "the later part");
-    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().0, later, "written back byte for byte");
+    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later, "written back byte for byte");
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn a_tab_kept_unseen_keeps_its_place_and_its_parts_when_the_tab_before_it_goes()
     let later = body(&[later_session(&[100, 150, 200])], &[], &number(40, 7));
     let mut read = read(&later).unwrap();
     read.file.sessions[0].1.shown.remove(0);
-    let written = write(&read.file, Some(&read.kept)).unwrap().0;
+    let written = write(&read.file, Some(&read.kept)).unwrap().bytes;
     assert_eq!(written, body(&[later_session(&[150, 200])], &[], &number(40, 7)), "first, as nothing before it is");
 }
 
@@ -112,7 +112,7 @@ fn edited(later: &[u8], edit: &Arrange) -> Vec<u8> {
     let terminal = |id: u64| Some(format!("api/{id}"));
     let by = Editing { session: "api", terminal: &terminal, on: "laptop", kept: &tabs.kept };
     tabs.shown = arrange(&tabs.shown, &mut Gone::default(), edit, &by).unwrap();
-    write(&read.file, Some(&read.kept)).unwrap().0
+    write(&read.file, Some(&read.kept)).unwrap().bytes
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn pins_edited(later: &[u8], edit: &PinEdit) -> Vec<u8> {
     let mut read = read(later).unwrap();
     let pins = &mut read.file.pins;
     pins.shown = edit_pins(&pins.shown, &pins.kept, &mut Gone::default(), edit, "laptop").unwrap();
-    write(&read.file, Some(&read.kept)).unwrap().0
+    write(&read.file, Some(&read.kept)).unwrap().bytes
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn a_split_whose_axis_this_release_doesnt_know_keeps_its_tab_unseen_as_it_was() 
     let tabs = &read.file.sessions[0].1;
     assert_eq!(tabs.shown, [Tab { id: 200, parts: vec![own_pane(201, 3)] }]);
     assert!(tabs.kept.holds(101) && tabs.kept.shows(1) && tabs.kept.shows(2), "{:?}", tabs.kept);
-    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().0, later);
+    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later);
 }
 
 /// Tab 100: `depth` splits, each holding a pane and the next, down to a
@@ -213,7 +213,7 @@ fn a_tab_nested_past_the_bounds_is_kept_unseen_as_it_was_however_deep() {
     }
     let later = body(&[session(7, &[nested(9)])], &[], &[]);
     let read = read(&later).unwrap();
-    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().0, later, "written back as it was");
+    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later, "written back as it was");
     let within = super::read(&body(&[session(7, &[nested(8)])], &[], &[])).unwrap();
     assert_eq!(within.file.sessions[0].1.shown.len(), 1, "8 deep is shown");
 }
@@ -231,7 +231,7 @@ fn tabs_and_pins_past_their_bounds_are_kept_unseen_and_written_back() {
     assert!(read.unseen[1].contains("at most 256 pins"), "{:?}", read.unseen);
     assert!(read.file.sessions[0].1.kept.shows(MAX_TABS as u64 + 1));
     assert!(read.file.pins.kept.pins(&format!("/p/{}", MAX_PINS + 1)));
-    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().0, later);
+    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later);
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn a_tab_whose_parts_arent_one_layout_is_kept_unseen_saying_why() {
         let read = read(&later).unwrap();
         assert!(read.file.sessions[0].1.shown.is_empty(), "{said}");
         assert!(read.unseen.iter().any(|why| why.contains(said)), "{said}: {:?}", read.unseen);
-        assert_eq!(write(&read.file, Some(&read.kept)).unwrap().0, later, "{said}");
+        assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later, "{said}");
     }
 }
 
@@ -275,7 +275,7 @@ fn a_group_holding_an_item_this_release_doesnt_understand_is_kept_unseen_with_it
     assert!((2..=7).all(|id| kept.holds(id)), "{kept:?}");
     assert!(kept.pins("/src/web") && kept.pins("/src/lost") && kept.pins("relative"), "{kept:?}");
     assert_eq!(read.unseen.len(), 3, "group 2, pin 6 and pin 7: {:?}", read.unseen);
-    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().0, later);
+    assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later);
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn what_a_write_leaves_out_never_comes_back_in_the_next() {
     let mut gone = read.file.clone();
     gone.sessions.clear();
     gone.pins.shown.clear();
-    let (_, after) = write(&gone, Some(&read.kept)).unwrap();
+    let after = write(&gone, Some(&read.kept)).unwrap().kept;
     // The session and the pin again, as new: nothing of before with them.
     let again = StructureFile {
         sessions: vec![(7, shown(vec![Tab { id: 300, parts: vec![own_pane(301, 1)] }]))],
@@ -317,7 +317,7 @@ fn what_a_write_leaves_out_never_comes_back_in_the_next() {
     };
     let expected =
         body(&[session(7, &[tab(300, &[pane(301, 1, &[])], &[])])], &[folder(1, 0, "/src/api", &[], &[])], &[]);
-    assert_eq!(write(&again, Some(&after)).unwrap().0, expected);
+    assert_eq!(write(&again, Some(&after)).unwrap().bytes, expected);
 }
 
 #[test]
@@ -330,8 +330,8 @@ fn a_session_dropped_and_back_before_the_write_lands_has_nothing_of_its_old_entr
         ..StructureFile::default()
     };
     let expected = body(&[session(7, &[tab(300, &[pane(301, 1, &[])], &[])])], &[], &[]);
-    assert_eq!(write(&back, Some(&read.kept)).unwrap().0, expected);
+    assert_eq!(write(&back, Some(&read.kept)).unwrap().bytes, expected);
     let stayed = StructureFile { dropped: Default::default(), ..back };
-    let carried = write(&stayed, Some(&read.kept)).unwrap().0;
+    let carried = write(&stayed, Some(&read.kept)).unwrap().bytes;
     assert!(carried.ends_with(&text(30, "a later field")), "a session not dropped keeps its entry's fields");
 }

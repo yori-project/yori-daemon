@@ -63,7 +63,7 @@ fn read(written: &later::Desk) -> (this::Desk, Kept<this::Desk>) {
 fn rewritten(written: &later::Desk, change: impl FnOnce(&mut this::Desk)) -> Vec<u8> {
     let (mut desk, kept) = read(written);
     change(&mut desk);
-    kept.write(&desk).unwrap()
+    kept.write(&desk).unwrap().bytes
 }
 
 /// `bytes` as the later release reads them, every field in them once: the

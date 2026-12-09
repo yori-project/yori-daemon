@@ -16,7 +16,7 @@ use crate::wire::yori::files::m1 as wire;
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use yori_proto::keeping::{FileBody, Kept};
+use yori_proto::keeping::{FileBody, Kept, NotUnderstood};
 
 /// The running terminals' records: what a daemon needs to know about a
 /// terminal even after a restart, once its holder may be gone.
@@ -121,8 +121,9 @@ impl TerminalsKept {
 pub type LoadedTerminals = Loaded<(Terminals, Vec<SessionRecord>), TerminalsKept>;
 
 /// Save the terminals' records, with what `kept` holds of the file read
-/// carried in; `kept` then holds what this file does.
-pub fn save_terminals(home: &Path, terminals: &Terminals, kept: &mut TerminalsKept) -> Result<()> {
+/// carried in; `kept` then holds what this file does. Returns each item
+/// kept whole that one of this release's at its key replaced.
+pub fn save_terminals(home: &Path, terminals: &Terminals, kept: &mut TerminalsKept) -> Result<Vec<NotUnderstood>> {
     let body = body::to_wire(terminals);
     write_file(&terminals_file(home), MAX_TERMINALS_FILE, terminals_body(), &mut kept.0, &body)
 }
