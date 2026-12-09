@@ -51,10 +51,12 @@ limits against abuse.
 - Signed auto-update, packaging for macOS, Linux, Windows.
 - Security review of every network path.
 
-### M9d: Every version reset to 1 ([gate](gates/M9d.md), locked)
+### M9d: Versioning and compatibility ([gate](gates/M9d.md), locked)
 
-- **T9d.1 Every version reset to 1**: the client protocol, the holder
-  protocol and the state and history files at 1 for the first release
-  (the owner chose no versioning before launch), shipped as 0.1.2; a
-  machine on 0.1.1 takes it by the normal update and keeps everything.
-  Design: `designs/versions-reset.md`.
+- **T9d.1 Versioning and compatibility**: messages and binary files in
+  Protocol Buffers, behaviour behind capabilities, a protocol major
+  chosen at connection, and every release of a major working with every
+  other, files included; 0.1.1's protocol spoken as the major before.
+  Shipped as 0.1.2; a machine on 0.1.1 takes it by the normal update and
+  keeps everything. Design: `designs/versioning.md` (the reset to 1 it
+  replaces: `designs/versions-reset.md`).

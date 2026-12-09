@@ -1,4 +1,4 @@
-# Gate M9d: Every version reset to 1
+# Gate M9d: Versioning and compatibility
 
 Status: **Locked** (2026-12-08)
 Owner sign-off: Matthew Hammond, 2026-12-08
@@ -7,25 +7,25 @@ See [../stage-gates.md](../stage-gates.md) for how gates work.
 
 ## Goal
 
-Yori goes to its first release with no versioning behind it: the client
-protocol, the holder protocol and every state file are at version 1, and
-version 1 is exactly what Yori speaks and writes today. The code that
-speaks to older peers and reads older files is gone. The owner's machines,
-running 0.1.1, update to the reset release the normal way and keep their
-settings, sessions, history and running terminals.
+Yori goes to its first release with a versioning flow built for fast
+releases: messages and binary files in Protocol Buffers, so an additive
+change needs no version; capabilities for behaviour; a protocol major
+chosen at connection for the rare incompatible change; and one promise,
+that every release of a protocol major works with every other, files
+included, going forward and back. 0.1.1's protocol is the major before:
+the owner's machines on 0.1.1 update the normal way and keep their
+settings, sessions, history and running terminals. (Until 2026-12-09 this
+gate reset every version to 1; Changes to locked answers.)
 
 ## In scope
 
-- Roadmap task: T9d.1, every version reset to 1.
+- Roadmap task: T9d.1, versioning and compatibility.
 
 ## Explicitly out
 
 - The rest of M9 (packaging, the security review, Windows' input matrix,
   performance budgets): their own gate.
-- The relay protocol: it has no version (a relay goes by a frame's kind).
-- Formats already at 1 (the trust store and its aside file, the
-  structure file, the chat files, the chat relay's files): unchanged.
-- Going back from the reset release to 0.1.1 (Q6).
+- Going back from 0.1.2 to 0.1.1 once 0.1.2 has rewritten the files (Q6).
 
 ## Questions
 
@@ -44,6 +44,9 @@ settings, sessions, history and running terminals.
   protocol, holder protocol and state-file versions to 1 for the first
   release; no versioning before launch".
 - **Proven by:** the workspace's tests at version 1; S-139.
+- **Changed 2026-12-09:** not reset to 1; the versioning flow instead,
+  with 0.1.1's protocol as the major before. See Changes to locked answers
+  (Q1).
 
 ### Q2. How do the owner's machines on 0.1.1 cross over?
 
@@ -54,6 +57,9 @@ settings, sessions, history and running terminals.
   sessions and history lost (keys and trust kept).
 - **Owner's answer:** keep everything.
 - **Proven by:** S-139.
+- **Changed 2026-12-09:** the answer stands (keep everything), but files
+  are written in each kind's next number, not 1, and 0.1.1's holders are
+  spoken to until they drain. See Changes to locked answers (Q1, Q4).
 
 ### Q3. Which release number?
 
@@ -89,6 +95,8 @@ format is lower than its own, which the reset makes them.
   machine has moved.
 - **Owner's answer:** say so plainly.
 - **Proven by:** S-140.
+- **Changed 2026-12-09:** 0.1.1 and 0.1.2 work together, with no refusals,
+  until the next protocol major. See Changes to locked answers (Q5, Q1).
 
 ### Q6. Is going back to 0.1.1 supported?
 
@@ -111,14 +119,19 @@ before the reset.
 - **Alternatives:** A) kept until the first public announcement.
 - **Owner's answer:** the next release.
 - **Proven by:** that release's own gate task; S-139 and S-140 go with it.
+- **Changed 2026-12-09:** the crossing code goes in the release after the
+  next protocol major, not the next release. See Changes to locked answers
+  (Q7).
 
 ## Acceptance
 
 The stage is done when all of these hold:
 
 - [ ] T9d.1's design in `docs/designs/` reviewed before it was built
-- [ ] The workspace's tests, and every scenario, pass at version 1
-- [ ] Scenarios: S-139, S-140 pass (`--json` report attached)
+- [ ] The workspace's tests, and every scenario, pass under the versioning flow
+- [ ] Scenarios: S-139 (0.1.1 updates and keeps everything) and S-140
+  (0.1.1 and 0.1.2 work together) pass (`--json` report attached)
+- [ ] The schema check fails a change that isn't additive within a major
 - [ ] Docs updated: `docs/protocol.md`, `docs/architecture.md`,
   `docs/decisions.md` (D5), `docs/command-line.md`, `docs/sessions.md`
 - [ ] Owner demo: the owner's machines on 0.1.1 take 0.1.2 by Update,
@@ -137,6 +150,9 @@ looks like"); what was built while waiting goes in its own column.
 | 2 | Q5 asks for 0.1.1 peers to be refused plainly. Refusing 0.1.1 clients makes 0.1.1's app report a failed update after a crossing that worked. Since the bytes are the same, the reset release can say 0.1.1's numbers (client 39, holder 9, pairing 3) and let in both those and 1, so the two releases work together. | Recommended: work together for this release, no refusals. Or: refuse plainly, as locked, with Update showing a failure. | nothing | design review, 2026-12-08 | Work together for this release (2026-12-08). |
 | 3 | After the reset, is every version still let in, with features found by the daemon's capabilities (`docs/protocol.md`'s rule), or is only 1 let in? | Recommended: keep the rule; it is how the protocol grows after launch. | nothing | design review, 2026-12-08 | Keep the rule (2026-12-08). |
 | 4 | Removing the `*_SINCE` constants breaks the published `yori-proto`'s API; a 0.1.2 crate that breaks 0.1.x users goes against semver. | Recommended: the release and its crates are 0.2.0. Or: 0.1.2 anyway (only the app uses them, its lock moves with it). | nothing | design review, 2026-12-08 | 0.1.2 anyway (2026-12-08). |
+| 5 | The app repository's own state file is at version 3: in this gate's "every state file"? | Recommended: in, as the app's part of T9d.1, read at 3 once as 1 by the same one-release crossing. | nothing | design review, 2026-12-08 | In (2026-12-08). |
+| 6 | Holders started before revision 9 still run under 0.1.1's daemon, which speaks their revision; the reset daemon speaks only 9's, so their terminals would be unreachable after the crossing. | Recommended: the crossing keeps 0.1.1's daemon-side handling of revisions 1 to 8 for this release, so every running terminal is kept (Q2). Or: `yori restart` refuses the crossing while one runs, naming its terminals. | nothing | code review, 2026-12-08 | Keep speaking to them (2026-12-09). |
+| 7 | A later daemon that no longer reads hello 39 and pairing 3 as 1 takes a 0.1.2 client or machine for a newer one. Can the next release delete the crossing whole (Q7)? | Recommended: keep reading those two numbers as 1 until no 0.1.2 machine or app is left. Or: delete it all; a 0.1.2 machine or app updates before it talks to the next release. | nothing | code review, 2026-12-08 | Delete it all with the next release (2026-12-09): its gate requires every machine and app past 0.1.2 first. |
 
 ## Changes to locked answers
 
@@ -144,3 +160,8 @@ looks like"); what was built while waiting goes in its own column.
 |---|---|---|---|---|
 | Q4 | The crossing stops the 0.1.1 daemon and starts the reset one. | The reset `yori restart` asks 0.1.1 for a forced hand-over. | 2026-12-08 | 0.1.1 skips its refusal under force and its hand-over bytes are the reset's: screens are kept exactly and a service daemon restarts in place (Open during build 1). |
 | Q5 | A peer from before the reset is refused plainly. | For the reset release, 0.1.1 and it work together: it says 0.1.1's numbers and lets in both those and 1. | 2026-12-08 | Refusing 0.1.1 clients made 0.1.1's own Update report a failure after a crossing that worked (Open during build 2). |
+| Q1 | Every version reset to 1, the old paths deleted. | The versioning flow (`designs/versioning.md`): Protocol Buffers, capabilities, a protocol major chosen at connection; 0.1.1's protocol is the major before, spoken until the next. Paths older than 0.1.1 are deleted. | 2026-12-09 | Renumbering to 1 collided with what 1 means to every peer alive, needing a forced hand-over, numbers said that differ from those meant, and a flag day; the owner asked for a flow that follows real standards and scales with fast releases. |
+| Q4 | A forced hand-over. | 0.1.1 hands over normally: the new build speaks 0.1.1's holder revision and reads its state format. | 2026-12-09 | Follows from the change to Q1. |
+| Q6 | Going back to 0.1.1 not supported. | Unchanged for 0.1.1; from 0.1.2 on, any release can go back to an earlier one of its protocol major. | 2026-12-09 | Follows from the change to Q1. |
+| Q7 | The crossing code goes in the next release. | The legacy speaker and readers, and every capability's fallback, go in the release after the next protocol major, cut when the owner decides; compatibility follows the protocol major. | 2026-12-09 | The owner's answer: no window of time; the major is the promise. |
+| Out | The relay protocol is out of scope. | In: the relay protocol follows the same flow (Protocol Buffers, a protocol major chosen at connection, the relay protocol of the deployed relay and 0.1.1's machines, `yori-relay-protocol` 0.1.0, as the major before), built in the relay's repository and the relay client. | 2026-12-09 | One rule for every Yori protocol. |
