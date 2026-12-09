@@ -161,7 +161,17 @@ never again moves `trust.json` aside and leaves nobody trusted, as an
 unknown variant does today. A known variant that is malformed is kept the
 same way, rather than refusing the file: accepted, because an entry kept
 as unknown is never acted on. In `trust.json` it grants nothing: a key
-behind an entry this release can't understand isn't let in.
+behind an entry this release can't understand isn't let in. `OtherKeys`
+goes in every struct variant's data too. A text file's integers stay
+within 64 bits, a rule for review, and floats are read exactly (the JSON
+library's exact float reading), so every value a release writes comes back
+the same; a number written by hand outside that range may come back as a
+float (owner, 2026-12-09).
+
+**Records' features.** Writing a record returns its bytes and the features
+marked on the cases and values set in it, worked out by the same rule as a
+body's; the kind adds them to its file's `required`, rewriting the header
+when one is new.
 
 ## Legacy readers
 
