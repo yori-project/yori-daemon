@@ -36,6 +36,7 @@ mod releases;
 mod remote;
 mod restart_checks;
 mod screen_checks;
+mod session_history;
 mod shown;
 mod ssh;
 mod structure;
@@ -212,6 +213,9 @@ pub struct PersonBuilder<'w> {
     name: String,
     cli: bool,
     answering: Option<crate::Answering>,
+    /// The `yori` they run at the command line, if not their machine's own
+    /// (`cli_running`).
+    yori: Option<std::path::PathBuf>,
     /// The machine they're at, for connecting to another (`on`).
     at: Option<Machine>,
 }

@@ -139,6 +139,11 @@ pub struct Said {
 }
 
 impl Said {
+    /// What it printed: its stdout, then its stderr.
+    pub fn printed(&self) -> String {
+        format!("{}{}", self.stdout, self.stderr)
+    }
+
     /// It ended with `code`, else an error saying what it printed.
     pub fn exited(&self, code: i32) -> Result<&Said> {
         if self.code != Some(code) {

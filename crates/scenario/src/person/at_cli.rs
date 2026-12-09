@@ -10,7 +10,7 @@ mod command_line_only;
 mod reading;
 
 use super::{Person, Program, Terminal};
-use crate::cli::{Cli, PREFIX, Purpose};
+use crate::cli::{Cli, CommandLineSetup, PREFIX, Purpose};
 use crate::client::secs;
 use crate::wait::PROCESS_TIMEOUT;
 use crate::{Machine, World};
@@ -25,7 +25,7 @@ pub(super) fn joins(
     machine: &Machine,
     name: &str,
     role: Role,
-    answering: Option<crate::Answering>,
+    setup: CommandLineSetup,
 ) -> Result<Cli> {
     if role != Role::Owner {
         bail!(
@@ -38,7 +38,7 @@ pub(super) fn joins(
     if !machine.is_up() {
         bail!("{}'s daemon isn't running", machine.name());
     }
-    Ok(Cli::new(name, machine, world.steps(), world.tracker()?, answering))
+    Ok(Cli::new(name, machine, world.steps(), world.tracker()?, setup))
 }
 
 // Steps.

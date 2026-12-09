@@ -133,6 +133,18 @@ pub fn write_executable(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// A copy of the `yori` at `from`, written at `to` as a new build is
+/// ([`write_executable`]), off the async threads: reading and writing a
+/// whole binary.
+pub(super) async fn copy_build(from: &Path, to: &Path) -> Result<()> {
+    let (from, to) = (from.to_path_buf(), to.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&from).with_context(|| format!("reading {}", from.display()))?;
+        write_executable(&to, &bytes)
+    })
+    .await?
+}
+
 /// Put `bin`'s build in `home` as `builds` places it, before its daemon
 /// starts, counted as time spent getting `yori` ready.
 pub(super) async fn place_build(builds: &Arc<dyn PlacesBuilds>, bin: &Path, home: &Path) -> Result<()> {

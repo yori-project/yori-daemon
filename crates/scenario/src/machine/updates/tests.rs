@@ -1,4 +1,4 @@
-use super::stand_in_files;
+use super::{reads_as_a_release_version, stand_in_files};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -47,4 +47,23 @@ fn tempdir() -> PathBuf {
     assert!(!made.is_null());
     bytes.pop();
     PathBuf::from(String::from_utf8(bytes).unwrap())
+}
+
+#[test]
+fn a_version_line_reads_as_a_release_only_in_the_form_every_release_reads() {
+    for line in ["yori 0.1.2 (a1b2c3d)", "yori 0.1.1 (92b9bb5, local build)", "yori 10.20.30 (0123456789abcdef)"] {
+        assert!(reads_as_a_release_version(line), "{line}");
+    }
+    for line in [
+        "yori 0.1.2",
+        "yori 0.1.2 (a1b2c3d",
+        "yori 0.1 (a1b2c3d)",
+        "yori 0.1.2-rc1 (a1b2c3d)",
+        "yori 0.1.2 (not-hex)",
+        "yori 0.1.2 ()",
+        "yori-relay 0.1.2 (a1b2c3d)",
+        "0.1.2 (a1b2c3d)",
+    ] {
+        assert!(!reads_as_a_release_version(line), "{line}");
+    }
 }

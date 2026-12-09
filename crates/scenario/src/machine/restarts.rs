@@ -3,16 +3,20 @@
 
 use super::reachable;
 use super::settings::path_for;
-use super::starting::{start_daemon, tmp_dir};
-use super::stopping::{stop_daemon, wait_daemon};
-use super::{Binary, DAEMON_START_TIMEOUT, GIT_ISOLATION, Kind, Machine, Process, RESTART_TIMEOUT, Running};
+use super::starting::{Launch, start_daemon, tmp_dir};
+use super::stopping::stop_daemon;
+use super::taking_on::RestartedFrom;
+use super::{DAEMON_START_TIMEOUT, GIT_ISOLATION, Kind, Machine, Process, RESTART_TIMEOUT, Said};
 use crate::client::{self};
 use crate::holders;
 use crate::wait::PROCESS_TIMEOUT;
 use anyhow::{Context as _, Result, bail};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
-use yori_proto::DaemonStatus;
+
+/// How `yori restart` ends when no daemon can hand over to it (it installs
+/// anyway): an interface every release keeps.
+const NO_DAEMON_HANDS_OVER: i32 = 3;
 
 // Steps: what happens to the machine itself.
 impl Machine {
@@ -124,22 +128,72 @@ impl Machine {
     /// `env` beside what the run gives every daemon, and the harness takes
     /// on the daemon it started, which must be another build.
     pub(crate) async fn restart_onto(&self, bin: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<()> {
-        let before = self.status().await?.build;
+        let before = self.status().await?;
+        let said = self.runs_yori_restart(bin, args, env).await?;
+        let now = self.take_on_restarted_daemon(RestartedFrom::status(&before), Some(bin)).await?;
+        if now.build.build == before.build.build {
+            bail!("the daemon is still build {} after `yori restart` said: {}", before.build, said.printed());
+        }
+        Ok(())
+    }
+
+    /// `bin restart <args>`, with `env` beside what the run gives every
+    /// daemon, run to its end: what it said, which must be a success.
+    pub(super) async fn runs_yori_restart(&self, bin: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Said> {
+        let said = self.yori_restart_said(bin, args, env).await?;
+        if said.code != Some(0) {
+            bail!("`yori restart {}` failed ({:?}): {}", args.join(" "), said.code, said.printed());
+        }
+        Ok(said)
+    }
+
+    /// `bin restart <args>`, with `env` beside what the run gives every
+    /// daemon, run to its end: what it said, however it ended.
+    async fn yori_restart_said(&self, bin: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Said> {
         let mut restart = self.starting_a_daemon(bin, env)?;
         restart.arg("restart").args(args);
         let out = restart.stdin(Stdio::null()).kill_on_drop(true).output();
         let out = tokio::time::timeout(RESTART_TIMEOUT, out)
             .await
             .with_context(|| format!("`yori restart` didn't finish within {}", client::secs(RESTART_TIMEOUT)))??;
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        if !out.status.success() {
-            bail!("`yori restart` failed ({}): {said}", out.status);
-        }
-        let now = self.take_on_new_daemon().await?;
-        if now.build.build == before.build {
-            bail!("the daemon is still build {} after `yori restart` said: {said}", before.build);
-        }
-        Ok(())
+        Ok(Said {
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    /// `yori restart <args>` of `yori` (another release's) is refused here:
+    /// it ends with neither success nor "no daemon can hand over"
+    /// ([`NO_DAEMON_HANDS_OVER`]), and the daemon answering afterwards is
+    /// the one before, the same process and build. What it said. Were it
+    /// not refused, whatever daemon it left is taken on first, so none
+    /// outlives the run.
+    pub async fn refuses_restarting_onto(&self, yori: &Path, args: &[&str]) -> Result<Said> {
+        let what = format!("is asked to restart onto {} (`yori restart {}` of it)", yori.display(), args.join(" "));
+        let step = async {
+            let before = self.status().await?;
+            let said = self.yori_restart_said(yori, args, &[]).await?;
+            let shown = format!("`yori restart {}`", args.join(" "));
+            let unchanged = match self.status().await {
+                Ok(now) => (now.pid, &now.build.build) == (before.pid, &before.build.build),
+                Err(_) => false,
+            };
+            if said.code == Some(0) || !unchanged {
+                let taken = self.take_on_restarted_daemon(RestartedFrom::status(&before), Some(yori)).await;
+                let left = taken.err().map(|e| format!("\ntaking on the daemon it left failed too: {e:#}"));
+                bail!(
+                    "{shown} wasn't refused, its daemon left changed: it said {}{}",
+                    said.printed(),
+                    left.unwrap_or_default()
+                );
+            }
+            if said.code == Some(NO_DAEMON_HANDS_OVER) {
+                bail!("{shown} found no daemon to hand over: {}", said.printed());
+            }
+            Ok(said)
+        };
+        self.0.steps.record(&self.0.name, what, step).await
     }
 
     /// `bin`, to run as a command that starts this machine's daemon (`yori
@@ -184,49 +238,12 @@ impl Machine {
         self.0
             .steps
             .record(&self.0.name, what, async {
-                self.take_on_new_daemon().await?;
+                let pid = self.process()?.running.lock().unwrap().as_ref().map(|r| r.pid);
+                let pid = pid.with_context(|| format!("{}'s daemon isn't running", self.0.name))?;
+                self.take_on_restarted_daemon(RestartedFrom { pid, build: None }, None).await?;
                 self.listened_only_on_loopback().await
             })
             .await
-    }
-
-    /// The old daemon handed over and exits by itself; the new one (started
-    /// by `yori restart`, in its own session, so its group is its pid) is
-    /// guarded from now on.
-    pub(super) async fn take_on_new_daemon(&self) -> Result<DaemonStatus> {
-        let p = self.process()?;
-        let old = p.running.lock().unwrap().take();
-        let old_pid = old.as_ref().map(|r| r.pid);
-        if let Some(old) = old {
-            p.watchdog.release(old.pid);
-            if !wait_daemon(old, RESTART_TIMEOUT).await {
-                bail!("the old daemon was still running {} after handing over", client::secs(RESTART_TIMEOUT));
-            }
-        }
-        // The next daemon may take a moment to listen (an update fetches
-        // and checks its release first): asked until it answers.
-        let now = crate::wait::poll(DAEMON_START_TIMEOUT, || self.status()).await?;
-        if Some(now.pid) == old_pid {
-            bail!("the daemon {} didn't restart", now.pid);
-        }
-        // The pid its lock file names (the daemon's interface for tests);
-        // that the lock is held is the end's to check, if it knows how.
-        let written = written_pid(&self.0.home);
-        if written != Some(now.pid) {
-            bail!("the daemon answering is pid {}, but the home's daemon.lock names {written:?}", now.pid);
-        }
-        if let Some(checks) = &self.0.checks {
-            checks.holds_its_lock(&self.0.home, now.pid)?;
-        }
-        p.watchdog.guard(now.pid)?;
-        let cmdline = holders::command_line(now.pid);
-        // It runs the binary that restarted it: the next start does too.
-        if let Some(exe) = cmdline.as_deref().and_then(|l| l.split(' ').next()).filter(|e| e.starts_with('/')) {
-            let binary = Binary::at(PathBuf::from(exe)).await;
-            *p.binary.lock().unwrap() = binary;
-        }
-        *p.running.lock().unwrap() = Some(Running { pid: now.pid, child: None, cmdline, logging: Vec::new() });
-        Ok(now)
     }
 
     async fn crash(&self) -> Result<()> {
@@ -244,15 +261,11 @@ impl Machine {
             bail!("{}'s daemon is already running", self.0.name);
         }
         let bin = p.binary.lock().unwrap().path.clone();
+        let launch = Launch { bin: &bin, by: p.started_by };
         let running =
-            start_daemon(&self.0.name, &self.0.home, &bin, &p.watchdog, p.slice.as_ref(), self.given_by_the_run())
+            start_daemon(&self.0.name, &self.0.home, launch, &p.watchdog, p.slice.as_ref(), self.given_by_the_run())
                 .await?;
         *p.running.lock().unwrap() = Some(running);
         Ok(())
     }
-}
-
-/// The pid `home`'s `daemon.lock` names, if it names one.
-fn written_pid(home: &Path) -> Option<u32> {
-    std::fs::read_to_string(home.join("daemon.lock")).ok()?.trim().parse().ok()
 }

@@ -1,11 +1,14 @@
-//! Updating a machine: a stand-in release to update to, the commands that
-//! install or update it, and waiting until it has.
+//! Updating a machine: a stand-in release to update to, a build installed
+//! as an update installs one, the commands that install or update it, and
+//! waiting until it has.
 
 use super::Machine;
-use super::builds::write_executable;
+use super::builds::{copy_build, write_executable};
+use super::starting::INSTALL_DIR;
+use super::taking_on::RestartedFrom;
 use crate::daemon_checks::DaemonChecks;
 use crate::paths;
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -78,13 +81,79 @@ impl Machine {
         self.0.steps.record(&self.0.name, what, step).await
     }
 
+    /// Install `yori` here as `yori update` installs a release it has
+    /// fetched and checked: a copy beside the installed `yori` (the
+    /// machine's scratch install folder, `MachineBuilder::running`) is
+    /// asked `yori --version`, whose first line must read as an earlier
+    /// release's update reads it, then `yori restart --check`, then
+    /// renamed over it, and the
+    /// installed `yori restart` run; both must succeed. The harness then
+    /// takes on the daemon: in place (the same pid, running `yori` now)
+    /// where its service manager started it, else the new process the
+    /// restart started.
+    pub async fn installs_as_an_update(&self, yori: &Path) -> Result<()> {
+        let what = format!("installs {} as `yori update` does, and restarts onto it", yori.display());
+        let step = async {
+            self.install_as_an_update(yori).await?;
+            self.listened_only_on_loopback().await?;
+            self.reached_again().await
+        };
+        self.0.steps.record(&self.0.name, what, step).await
+    }
+
+    /// The `yori` a person at this machine's command line runs: the one
+    /// installed in its scratch install folder (`MachineBuilder::running`,
+    /// or what an update or `just install` put there since), else this
+    /// build's.
+    pub(crate) async fn command_line_yori(&self) -> Result<PathBuf> {
+        match self.installed_yori() {
+            Some(installed) => Ok(installed),
+            None => paths::yori_binary().await,
+        }
+    }
+
+    /// The `yori` installed in its scratch install folder, if its daemon
+    /// runs that one.
+    fn installed_yori(&self) -> Option<PathBuf> {
+        let p = self.process().ok()?;
+        let installed = p.builds_dir.join(INSTALL_DIR).join("yori");
+        (p.binary.lock().unwrap().path == installed).then_some(installed)
+    }
+
+    async fn install_as_an_update(&self, yori: &Path) -> Result<()> {
+        let p = self.process()?;
+        let Some(installed) = self.installed_yori() else {
+            bail!("{}'s daemon doesn't run a yori installed in its scratch install folder (`running`)", self.0.name);
+        };
+        let before = self.status().await?;
+        // Fetched into a folder of its own beside the installed `yori`, as
+        // `yori update` fetches, so the rename stays on one file system.
+        let n = p.builds.fetch_add(1, Ordering::Relaxed) + 1;
+        let fetched_dir = installed.with_file_name(format!(".yori-update-{n}"));
+        let fetched = fetched_dir.join("yori");
+        copy_build(yori, &fetched).await?;
+        says_its_version_as_a_release_reads_it(&fetched).await?;
+        self.runs_yori_restart(&fetched, &["--check"], &[]).await?;
+        std::fs::rename(&fetched, &installed).with_context(|| format!("putting {} in place", yori.display()))?;
+        std::fs::remove_dir(&fetched_dir)?;
+        self.runs_yori_restart(&installed, &[], &[]).await?;
+        let now = self.take_on_restarted_daemon(RestartedFrom::status(&before), Some(&installed)).await?;
+        if let Some(checks) = &self.0.checks {
+            let build = checks.build_name(&installed)?;
+            if now.build.build != build {
+                bail!("{}'s daemon runs build {}, not the build installed ({build})", self.0.name, now.build.build);
+            }
+        }
+        Ok(())
+    }
+
     /// What `just install` runs, as a shell command line for a person to
     /// type into one of their terminals: `script`, the daemon's
     /// `scripts/install.sh` (its end knows where), installing a new build
     /// into a scratch install dir.
     pub async fn install_command_running(&self, script: &Path) -> Result<String> {
         let bin = self.new_build().await?;
-        let dir = self.process()?.builds_dir.join("bin");
+        let dir = self.process()?.builds_dir.join(INSTALL_DIR);
         Ok(format!("YORI_INSTALL_FROM={} {} {}", bin.display(), script.display(), dir.display()))
     }
 
@@ -181,6 +250,41 @@ fn stand_in_files(at: &Path, build: &Path, version: &str) -> Result<String> {
         sums += &format!("{sha}  {name}\n");
     }
     Ok(sums)
+}
+
+/// `bin --version`'s first line is `yori <release> (<commit>)`, or
+/// `(<commit>, local build)`: what every release's `yori update` reads of
+/// a build it fetched, so the form is an interface between releases.
+async fn says_its_version_as_a_release_reads_it(bin: &Path) -> Result<()> {
+    let out = tokio::process::Command::new(bin)
+        .arg("--version")
+        // A home that can't be: it asks no daemon whether a release is out.
+        .env_clear()
+        .env("YORI_HOME", "/dev/null")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .with_context(|| format!("running {} --version", bin.display()))?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    let first = said.lines().next().unwrap_or_default();
+    if !out.status.success() || !reads_as_a_release_version(first) {
+        bail!("{} --version said {first:?} ({}), not `yori <release> (<commit>)`", bin.display(), out.status);
+    }
+    Ok(())
+}
+
+/// Whether `line` is `yori <release> (<commit>)` or `yori <release>
+/// (<commit>, local build)`, its release three numbers and its commit hex.
+fn reads_as_a_release_version(line: &str) -> bool {
+    let Some((release, rest)) = line.strip_prefix("yori ").and_then(|v| v.split_once(" (")) else { return false };
+    let Some(inner) = rest.strip_suffix(')') else { return false };
+    let commit = inner.strip_suffix(", local build").unwrap_or(inner);
+    let numbers: Vec<&str> = release.split('.').collect();
+    let is_number = |n: &&str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+    numbers.len() == 3
+        && numbers.iter().all(is_number)
+        && !commit.is_empty()
+        && commit.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 #[cfg(test)]
