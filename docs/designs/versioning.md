@@ -147,8 +147,12 @@ The listener's order decides (the TLS library picks the first of its own
 names the dialer offered), so the newest major both speak always wins with
 no retry. A dialer offers the names of one purpose, newest first, then
 `yori-majors`. A connection settled on `yori-majors` means no major in
-common: the listener sends one frame, `Majors { lowest, highest, release }`,
-and closes. That frame's layout is frozen for every major, so any two
+common: the listener opens one unidirectional stream at once, sends one
+frame on it, `Majors { lowest, highest, release }`, and closes once the
+frame is acknowledged or when the handshake time runs out, whichever comes
+first, so a lost packet is resent; it never waits on the dialer, and such
+connections have a pool of their own (8 in all, 2 from one address), so a
+stranger asking for them can't hold pairing's places. That frame's layout is frozen for every major, so any two
 releases can read it: a big-endian `u32` length, `YORI`, the lowest and the
 highest major as one byte each, a big-endian `u16` length and the release
 in UTF-8 (at most 64 bytes). Over the network the release is always sent

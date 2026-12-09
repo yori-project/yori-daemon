@@ -41,6 +41,16 @@ Part of [versioning.md](versioning.md) (promises 2, 8 and 10).
 - **Every file kind has a name** (`sessions`, `history`, …), used in
   `Successor`'s `FileReading` and in what a daemon says about a file it
   left alone: its top message's `yori.file`.
+- **A file kind's schema lives in the crate that owns the kind**, in the
+  shared package `yori.files.m1`. Only its top message and its records
+  sit at the package's top level; every other message is nested inside
+  the message that uses it, so two kinds' names never clash, and the
+  schema check refuses any other top-level message in a file schema.
+- **What a daemon left alone, and what it keeps unseen, is said to the
+  owner's clients**, not only logged: its status names each file kind it
+  left alone and why (a newer major, or the features it lacks), and
+  `Structure` and `Pins` say how many tabs and pinned items it keeps
+  without showing them.
 
 ## Every file kind
 
@@ -53,9 +63,9 @@ bare number.
 | `Y/state/restart.state` (restart) | SF 15, postcard; holds the terminal library's snapshots with their own number | SF **16**, protobuf; snapshots stay opaque bytes beside their own number, so a library change that the earlier release can't read is a required feature |
 | `Y/state/terminals.state` (terminals) | SF 15, postcard | SF **16**; each record holds its holder's major |
 | `Y/state/sessions.state` (sessions) | SF 15, postcard | SF **16** |
-| `Y/state/screens/*.screen` (screen) | SF 15, raw redraw bytes, written once | SF **16**, `SavedScreen { required; bytes redraw }`; written once, so never rewritten |
+| `Y/state/screens/*.screen` (screen) | SF 15, raw redraw bytes, written once | SF **16**, `SavedScreen { required; bytes redraw }`; written once, so never rewritten, except that a 0.1.1 screen is written at 16 when the daemon first starts on it |
 | `Y/state/structure.state` (structure) | SF 1, postcard | SF **2** |
-| `Y/state/history/*.log`, `*.typing.log` (history) | FF `yorihist` 2 (reads 1–2); length-prefixed postcard entries, appended | FF **3**; a length-prefixed `HistoryHeader { required; name }`, then length-prefixed entries. An entry never changes once written, so a whole rewrite copies kept entries' bytes as they are |
+| `Y/state/history/*.log`, `*.typing.log` (history) | FF `yorihist` 2 (reads 1–2); length-prefixed postcard entries, appended | FF **3**; a length-prefixed `HistoryHeader { required; name }`, then length-prefixed entries. An entry never changes once written, so a whole rewrite copies kept entries' bytes as they are. Every entry's number and time are its fields 1 and 2, read even from an entry this release doesn't understand, so it keeps its place and its number is never used again |
 | `Y/state/chat-relay/<s>/hot` (chat-relay-hot) | FF `yorichat` 1 | FF **2** |
 | `…/cold-<gen>` (chat-relay-cold) | FF `yorichgr` 1; holds the relay key's binding | FF **2**; the binding stays its signed bytes |
 | `…/<order>.item` (chat-relay-item) | postcard, no header, in its cold file's format | FF `yoriitem` **2**; one of a format-1 cold file is legacy |

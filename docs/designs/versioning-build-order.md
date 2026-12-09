@@ -23,6 +23,17 @@ time.
 | T9d.1n | The release: version 0.1.2, crates published, the relay deployed, the release made | every task above | — |
 | T9d.1o | Owner demo: the owner's machines on 0.1.1 take 0.1.2 by Update | n | — |
 
+**Major 1 for clients, in order** (settled while building connections,
+2026-12-09). Connections build both ends of major 1 but clients keep
+offering legacy until the last client-message task, which carries every
+message in major 1 and then turns on the client's preamble and the
+dialers' names together: a major carrying only some messages would fail
+requests people make. The first client-message task makes the one serving
+loop serve either major (and registers major-1 connections for trust
+changes), so each permission check stays in one place; no second loop
+grows beside it. Legacy hellos at versions older than 0.1.1's are
+refused by the client-message tasks that delete those shapes.
+
 **Generated code on rebase.** Tasks built alongside each other all touch
 the generated code. It is never merged by hand: after a rebase, `just
 protos` makes it again from the merged schemas, and `just check` fails if
