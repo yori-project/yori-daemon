@@ -51,7 +51,8 @@ mod members;
 
 use crate::events::{Events, Shape};
 use crate::state::{SessionRecord, TerminalEntry};
-use crate::structure::{self, Gone};
+use crate::structure::body::{KeptPins, KeptTabs, SessionTabs};
+use crate::structure::{self, Dropped, Gone};
 use crate::terminal::{Terminal, Who};
 pub use begin::automatic_base;
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +104,9 @@ pub struct Session {
     written: Vec<TerminalEntry>,
     /// Its tabs and splits.
     tabs: Vec<Tab>,
+    /// Its tabs the structure file keeps unseen, as a later release wrote
+    /// them: written back, never shown or changed.
+    kept_tabs: KeptTabs,
     /// What took the tabs, panes and splits it no longer has.
     gone: Gone,
 }
@@ -219,6 +223,8 @@ pub struct Sessions {
     history: Option<Arc<crate::history::History>>,
     /// This machine's pins and groups.
     pins: Vec<Pinned>,
+    /// Its pinned items the structure file keeps unseen.
+    kept_pins: KeptPins,
     /// What took the pins and groups it no longer has.
     pins_gone: Gone,
     /// Why no structure can be changed, if it can't: the structure file is
@@ -226,7 +232,10 @@ pub struct Sessions {
     read_only: Option<String>,
     /// The tabs the structure file kept for sessions not back yet, while
     /// the daemon starts: each session takes its own as it comes back.
-    waiting_tabs: BTreeMap<u64, Vec<Tab>>,
+    waiting_tabs: BTreeMap<u64, SessionTabs>,
+    /// The sessions whose entry left the structure file's contents since
+    /// a write took that in.
+    structure_dropped: Dropped,
     /// The daemon is still bringing terminals back: a pane of one not back
     /// yet stays until [`Sessions::settle_structure`].
     bringing_back: bool,

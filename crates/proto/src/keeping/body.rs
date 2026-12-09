@@ -72,9 +72,12 @@ impl<T: Message + Name + Default> FileBody<T> {
     /// The body as `T`, without the items this release can't understand,
     /// and what it had that this release doesn't understand. Its
     /// `required` is read first, alone: a body needing a feature this
-    /// release lacks is refused before anything else of it is read.
+    /// release lacks is refused before anything else of it is read. Then
+    /// the whole body is decoded once, so every byte a rewrite carries is
+    /// known to decode, and a write never meets one that doesn't.
     pub fn read(&self, body: &[u8]) -> Result<(T, Kept<T>), NotRead> {
         NeedsFeatures::check(&required(body)?, self.knows).map_err(NotRead::NeedsFeatures)?;
+        DynamicMessage::decode(self.descriptor.clone(), body).map_err(|error| NotRead::Malformed(error.to_string()))?;
         let parsed =
             parse(&self.schema, &self.descriptor, &Bytes::copy_from_slice(body)).map_err(NotRead::Malformed)?;
         let value = T::decode(parsed.understood.as_slice()).map_err(|error| NotRead::Malformed(error.to_string()))?;
@@ -117,6 +120,7 @@ fn write_body(
     value: &impl Message,
 ) -> Result<Vec<u8>, NotWritten> {
     let rest = write(schema, descriptor, read, &encode_without(value, REQUIRED_FIELD))?;
+    // Every byte carried decoded as the body was read (`FileBody::read`).
     let written = DynamicMessage::decode(descriptor.clone(), rest.as_slice()).expect("a body written reads");
     let mut body = Vec::new();
     for feature in required_features(schema, &written) {

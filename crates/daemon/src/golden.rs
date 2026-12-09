@@ -11,9 +11,9 @@
 //! - **kept as they are** (`as_is_*`): a kind whose format never changes,
 //!   written and read back alike, for good.
 //!
-//! The history files and the chat relay's files are held beside their
-//! writers, which only their own modules reach (`history`'s and
-//! `chat_relay`'s tests); every other kind is here.
+//! The history files, the chat relay's files and the structure file are
+//! held beside their readers and writers (`history`'s, `chat_relay`'s and
+//! `structure`'s tests); every other kind is here.
 
 use crate::worktrees::scratch::Scratch;
 use serde::de::DeserializeOwned;
@@ -73,16 +73,6 @@ fn release_writes_sessions_state() {
 #[test]
 fn reads_sessions_state_until_legacy_goes() {
     reads_until_legacy_goes(&sessions());
-}
-
-#[test]
-fn release_writes_structure_state() {
-    release_writes(&structure());
-}
-
-#[test]
-fn reads_structure_state_until_legacy_goes() {
-    reads_until_legacy_goes(&structure());
 }
 
 /// The exited terminal whose last screen is kept, and the screen.
@@ -201,12 +191,4 @@ fn terminals() -> Kind<crate::state::Terminals> {
 fn sessions() -> Kind<crate::state::SessionsFile> {
     let load = |home: &Path| crate::state::load_sessions(home).unwrap().expect("its own format");
     Kind { name: "sessions", path: crate::state::sessions_file, save: crate::state::save_sessions, load }
-}
-
-fn structure() -> Kind<crate::structure::File> {
-    let load = |home: &Path| match crate::structure::load(home).unwrap() {
-        crate::structure::Loaded::Read(read) => read,
-        other => panic!("read as {other:?}"),
-    };
-    Kind { name: "structure", path: crate::structure::file, save: crate::structure::save, load }
 }

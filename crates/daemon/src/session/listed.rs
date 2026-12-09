@@ -199,7 +199,10 @@ impl Sessions {
     fn remove_if_empty(&mut self, id: u64) {
         if self.by_id.get(&id).is_some_and(|s| s.terminals.is_empty() && s.starting.is_empty() && s.held.is_empty()) {
             // Its structure goes with it.
-            let had_tabs = self.by_id.remove(&id).is_some_and(|s| !s.tabs.is_empty());
+            let had_tabs = self.by_id.remove(&id).is_some_and(|s| !s.tabs.is_empty() || !s.kept_tabs.is_empty());
+            if had_tabs {
+                self.structure_dropped.note(id);
+            }
             if let Some(history) = &self.history {
                 history.session_ended(id);
             }

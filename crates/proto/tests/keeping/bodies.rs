@@ -94,6 +94,22 @@ fn a_body_that_does_not_decode_is_refused_as_malformed() {
     assert!(matches!(refused, NotRead::Malformed(_)), "{refused:?}");
 }
 
+/// Field 0 is no field: no encoder writes it, so a body holding one, at
+/// the top or in a message held singly, is refused as it is read, never
+/// kept for a rewrite that can't write it.
+#[test]
+fn a_body_holding_a_field_no_encoder_writes_is_refused_as_malformed() {
+    let field_zero = [0x02, 0x00];
+    let mut at_the_top = later_desk(vec![]).encode_to_vec();
+    at_the_top.extend(field_zero);
+    let lamp = [later::Lamp { watts: 40, dimmable: true }.encode_to_vec(), field_zero.to_vec()].concat();
+    let in_the_lamp = [vec![0x1a, lamp.len() as u8], lamp].concat();
+    for body in [at_the_top, in_the_lamp] {
+        let refused = desk_body().read(&body).unwrap_err();
+        assert!(matches!(refused, NotRead::Malformed(_)), "{refused:?}");
+    }
+}
+
 #[test]
 fn only_a_file_s_top_message_whose_lists_all_have_keys_is_a_body() {
     assert_eq!(desk_body().kind(), "desk");

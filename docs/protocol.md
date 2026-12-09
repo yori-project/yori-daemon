@@ -2834,7 +2834,8 @@ private move, below).
   `structure::tree` builds the tree, refusing more than 8 splits deep
   before going deeper, and `Node::parts` flattens it. `read_only` says why
   the structure can't be changed now, if it can't (the machine's
-  structure file is a newer build's; it names no path, since members are
+  structure file is a newer build's, or needs a feature this build lacks;
+  it names no path, since members are
   sent it too): every `Arrange` is then refused with
   `the layout can't be changed: <why>`.
 - **A machine's pins** are `Pins { pinned: [Pinned], read_only? }`, each
