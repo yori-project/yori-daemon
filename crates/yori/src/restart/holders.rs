@@ -19,7 +19,9 @@ pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dial
         }
     };
     let (s, l) = running.status().await?;
-    print_holders(&s);
+    for line in holders_lines(&s) {
+        println!("{line}");
+    }
     print_terminal_notes(&s);
     for line in limits(l.as_ref()) {
         println!("{line}");
@@ -28,10 +30,10 @@ pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dial
 }
 
 /// `yori holders`'s daemon line and a line for each holder.
-fn print_holders(s: &DaemonStatus) {
-    println!("daemon {} (pid {})", s.build, s.pid);
+pub(super) fn holders_lines(s: &DaemonStatus) -> Vec<String> {
+    let mut lines = vec![format!("daemon {} (pid {})", s.build, s.pid)];
     if !s.holders.iter().any(|h| h.current) {
-        println!("current holder: none yet (build {} starts with the next terminal)", s.build.build);
+        lines.push(format!("current holder: none yet (build {} starts with the next terminal)", s.build.build));
     }
     for h in &s.holders {
         let pid = h.pid.map_or_else(|| "?".to_string(), |p| p.to_string());
@@ -40,8 +42,9 @@ fn print_holders(s: &DaemonStatus) {
             (None, true) => format!("current, {}", count(h.terminals as usize, "terminal")),
             (None, false) => format!("draining, {}", count(h.terminals as usize, "terminal")),
         };
-        println!("holder {} (build {})\tpid {pid}\t{what}", h.version, h.build);
+        lines.push(format!("holder {} (build {})\tpid {pid}\t{what}", h.version, h.build));
     }
+    lines
 }
 
 /// What `yori holders` says of terminals: those whose screen is

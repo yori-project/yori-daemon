@@ -60,6 +60,8 @@ mod ended;
 pub mod events;
 mod files;
 mod forward;
+#[cfg(test)]
+mod golden;
 mod grant;
 mod grant_checks;
 mod handover;

@@ -2,7 +2,7 @@
 //! status records.
 
 use serde::Deserialize;
-use yori_proto::BuildInfo;
+use yori_proto::legacy::BuildInfo;
 
 #[derive(Deserialize)]
 pub struct Restart {
@@ -48,6 +48,6 @@ impl From<SavedScreen> for super::SavedScreen {
 impl From<Restart> for super::Restart {
     fn from(r: Restart) -> super::Restart {
         let screens = r.screens.into_iter().map(super::SavedScreen::from).collect();
-        super::Restart { saved_by: r.saved_by, screens, events: r.events }
+        super::Restart { saved_by: r.saved_by.into(), screens, events: r.events }
     }
 }

@@ -8,6 +8,7 @@ mod again;
 mod carry_on;
 mod ended;
 mod fake_disk;
+mod golden;
 mod handover;
 mod holds;
 mod keeping;

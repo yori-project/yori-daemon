@@ -74,7 +74,7 @@ pub(crate) fn give_up(locked: &Locked, states: &ChatStates, files: &SessionFiles
 /// Keeps each of `messages` (the ciphertext each was sealed as, and the
 /// message), set aside in the stillborn chat `chat`, as not sent at the
 /// place of the session's chat numbered `sequence`.
-fn keep(
+pub(crate) fn keep(
     locked: &Locked,
     files: &SessionFiles,
     sequence: u64,

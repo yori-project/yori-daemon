@@ -1,0 +1,70 @@
+s2	2 terminals	s4 (viewer), s19 (viewer)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, kept, agent Finished (idle (permission), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, agent Finished (idle (permission), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (viewer), s133 (viewer)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, kept, agent Finished (idle (permission), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, agent Finished (idle (permission), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+
+s2	2 terminals	s4 (editor), s19 (editor)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, exited with code 4294967254, agent Exited (working (question), turn 18446744073709551554), helper of #ffffffffffffffbd	s46 (s45)	#ffffffffffffffde
+  s2/s71	s72	65460x65459	nobody attached, exited with code 4294967218, agent Exited (working (question), turn 18446744073709551518), helper of #ffffffffffffff99	s82 (s81)	#ffffffffffffffba
+s118	2 terminals	s120 (editor), s135 (editor)	#ffffffffffffff8a
+  s118/s151	s152	65380x65379	nobody attached, exited with code 4294967138, agent Exited (working (question), turn 18446744073709551438), helper of #ffffffffffffff49	s162 (s161)	#ffffffffffffff6a
+  s118/s187	s188	65344x65343	nobody attached, exited with code 4294967102, agent Exited (working (question), turn 18446744073709551402), helper of #ffffffffffffff25	s198 (s197)	#ffffffffffffff46
+
+s2	2 terminals	s4 (owner), s19 (owner)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, unreachable (its holder isn't answering), kept, agent Exited (done (auth), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, unreachable (its holder isn't answering), agent Exited (done (auth), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (owner), s133 (owner)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, unreachable (its holder isn't answering), kept, agent Exited (done (auth), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, unreachable (its holder isn't answering), agent Exited (done (auth), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+
+s2	2 terminals	s4 (viewer), s19 (viewer)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, lost (its holder stopped), kept, agent Exited (blocked (permission), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, lost (its holder stopped), agent Exited (blocked (permission), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (viewer), s133 (viewer)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, lost (its holder stopped), kept, agent Exited (blocked (permission), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, lost (its holder stopped), agent Exited (blocked (permission), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+
+s2	2 terminals	s4 (editor), s19 (editor)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (editor), s133 (editor)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+
+s2	2 terminals	s4 (viewer), s19 (viewer)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, kept, agent Idle (idle (permission), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, agent Idle (idle (permission), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (viewer), s133 (viewer)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, kept, agent Idle (idle (permission), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, agent Idle (idle (permission), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+
+s2	2 terminals	s4 (editor), s19 (editor)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, exited with code 4294967254, agent Exited (working (question), turn 18446744073709551554), helper of #ffffffffffffffbd	s46 (s45)	#ffffffffffffffde
+  s2/s71	s72	65460x65459	nobody attached, exited with code 4294967218, agent Exited (working (question), turn 18446744073709551518), helper of #ffffffffffffff99	s82 (s81)	#ffffffffffffffba
+s118	2 terminals	s120 (editor), s135 (editor)	#ffffffffffffff8a
+  s118/s151	s152	65380x65379	nobody attached, exited with code 4294967138, agent Exited (working (question), turn 18446744073709551438), helper of #ffffffffffffff49	s162 (s161)	#ffffffffffffff6a
+  s118/s187	s188	65344x65343	nobody attached, exited with code 4294967102, agent Exited (working (question), turn 18446744073709551402), helper of #ffffffffffffff25	s198 (s197)	#ffffffffffffff46
+
+s2	2 terminals	s4 (owner), s19 (owner)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, unreachable (its holder isn't answering), kept, agent Exited (done (auth), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, unreachable (its holder isn't answering), agent Exited (done (auth), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (owner), s133 (owner)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, unreachable (its holder isn't answering), kept, agent Exited (done (auth), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, unreachable (its holder isn't answering), agent Exited (done (auth), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+
+s2	2 terminals	s4 (viewer), s19 (viewer)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, lost (its holder stopped), kept, agent Exited (blocked (permission), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, lost (its holder stopped), agent Exited (blocked (permission), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (viewer), s133 (viewer)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, lost (its holder stopped), kept, agent Exited (blocked (permission), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, lost (its holder stopped), agent Exited (blocked (permission), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+
+s2	2 terminals	s4 (editor), s19 (editor)	#fffffffffffffffe
+  s2/s35	s36	65496x65495	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551555), helper of #ffffffffffffffbe	s45 (s44)	#ffffffffffffffde
+  s2/s70	s71	65461x65460	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551520), helper of #ffffffffffffff9b	s80 (s79)	#ffffffffffffffbb
+s116	2 terminals	s118 (editor), s133 (editor)	#ffffffffffffff8c
+  s116/s149	s150	65382x65381	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551441), helper of #ffffffffffffff4c	s159 (s158)	#ffffffffffffff6c
+  s116/s184	s185	65347x65346	nobody attached, lost (kept): comes back as a shell when the daemon next starts, agent Exited (error (question), turn 18446744073709551406), helper of #ffffffffffffff29	s194 (s193)	#ffffffffffffff49
+

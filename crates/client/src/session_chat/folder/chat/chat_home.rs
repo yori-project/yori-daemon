@@ -53,9 +53,14 @@ fn chat_key(locked: &Arc<Locked>, device_key: &DeviceKey, states: &ChatStates) -
     }
     let key = ChatKey::generate().map_err(chat_failed)?;
     let device = key.bind(device_key);
-    let bytes = zeroize::Zeroizing::new([&key.secret().expose()[..], &device.to_bytes()].concat());
-    locked.write(KEY_FILE.as_ref(), &bytes)?;
+    locked.write(KEY_FILE.as_ref(), &key_file(&key, &device))?;
     Ok((key, device))
+}
+
+/// The key file's bytes: the 32 bytes `key` is made from, then `device`,
+/// its binding. Wiped from memory when dropped.
+fn key_file(key: &ChatKey, device: &Device) -> zeroize::Zeroizing<Vec<u8>> {
+    zeroize::Zeroizing::new([&key.secret().expose()[..], &device.to_bytes()].concat())
 }
 
 /// Deletes what the home's old device held in its chats: their state, the
@@ -98,6 +103,9 @@ fn read_key(bytes: &[u8]) -> Result<(ChatKey, Device), Failure> {
 pub(crate) fn device_key(bytes: [u8; 32]) -> Result<yori_net::PublicKey, Failure> {
     yori_net::PublicKey::from_bytes(bytes).map_err(|e| Failure::Chat(format!("{e:#}")))
 }
+
+#[cfg(test)]
+mod as_is;
 
 /// A chat step that failed beneath, in the chat crate's words (which
 /// never hold a secret or what anyone wrote).

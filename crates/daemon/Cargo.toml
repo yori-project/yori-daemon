@@ -34,6 +34,8 @@ yori-vt.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+# Golden bytes: the files 0.1.1 writes, captured through its writers.
+yori-golden.workspace = true
 # The daemon's own tests stop it where they ask (`test-hooks`).
 yori-daemon = { path = ".", features = ["test-hooks"] }
 # The chat tests' changed client: the MLS library used directly on a

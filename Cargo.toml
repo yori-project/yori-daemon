@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema"]
+members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema", "crates/golden"]
 
 [workspace.package]
 version = "0.1.1"
@@ -23,6 +23,7 @@ yori-install-folders = { path = "crates/install-folders" }
 yori-daemon = { path = "crates/daemon" }
 yori-vt = { path = "crates/vt", version = "0.1" }
 yori-client = { path = "crates/client" }
+yori-golden = { path = "crates/golden" }
 yori-scenario = { path = "crates/scenario" }
 yori-scenario-macros = { path = "crates/scenario-macros", version = "0.1" }
 anyhow = "1"

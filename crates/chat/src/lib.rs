@@ -31,6 +31,8 @@ mod chat_relay;
 mod current_epoch;
 mod device;
 mod error;
+#[cfg(test)]
+mod golden;
 mod history;
 mod home;
 mod id;

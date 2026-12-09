@@ -304,3 +304,11 @@ struct Resuming {
     send: quinn::SendStream,
     recv: quinn::RecvStream,
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn release_agrees_with_legacy_on_the_token_label() {
+        assert_eq!(super::TOKEN_LABEL, crate::legacy::quic::moving::TOKEN_LABEL, "0.1.1 exports a token otherwise");
+    }
+}

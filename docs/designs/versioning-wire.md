@@ -142,10 +142,12 @@ as major 1's first, so a legacy peer and a major-1 peer read them alike.
 
 ## Golden bytes
 
-`crates/proto/golden/<release>/` keeps, for each release, one encoded
-example of every message and every file kind, made by a test that writes
-them when asked. Every later release of the major must read each one to
-the same value of Yori's own types. 0.1.1's are captured from its
+`golden/<release>/`, in the crate that owns each message, file or
+output (`crates/proto/golden/<release>/` for the client and holder
+protocols' messages), keeps, for each release, encoded examples of every
+message and every file kind, made by a test that writes them when asked.
+Every later release of the major must read each one to the same value of
+Yori's own types. 0.1.1's are captured from its
 published crates and its released build before anything changes; they
 prove the legacy speaker and readers byte for byte.
 

@@ -283,4 +283,14 @@ mod tests {
     fn challenges_are_drawn_anew() {
         assert_ne!(Challenge::new(), Challenge::new());
     }
+
+    #[test]
+    fn release_agrees_with_legacy_on_the_probe_constants() {
+        use crate::legacy::{relay::direct::probe as legacy, tests::probe::CONSTANTS_FILE, tests::probe::constants};
+        assert_eq!((SIZE, MARK), (legacy::SIZE, legacy::MARK), "0.1.1 marks a probe otherwise");
+        assert_eq!((KIND, ID, CHALLENGE, TAG), (legacy::KIND, legacy::ID, legacy::CHALLENGE, legacy::TAG));
+        let labels = [KEY_LABEL, ID_LABEL, ID_SAID];
+        assert_eq!(labels, [legacy::KEY_LABEL, legacy::ID_LABEL, legacy::ID_SAID], "0.1.1 labels otherwise");
+        crate::legacy::tests::golden().check(CONSTANTS_FILE, constants().as_bytes());
+    }
 }

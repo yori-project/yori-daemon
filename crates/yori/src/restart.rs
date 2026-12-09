@@ -123,11 +123,7 @@ impl Running {
                 Ok(Running::Older(Older::hello(again).await?))
             }
             Some(_) => {
-                eprintln!(
-                    "yori: the running daemon is from before holders ({e:#}): it can't hand its terminals over \
-                     or list holders. It keeps running until it stops, and the next yori command after that \
-                     starts {me}"
-                );
+                eprintln!("{}", too_old_to_hand_over(&e, me));
                 std::process::exit(TOO_OLD_TO_HAND_OVER);
             }
             None => Err(e),
@@ -214,14 +210,26 @@ async fn hand_over(
 ) -> Result<()> {
     let terminals = running.hand_over(me.clone(), force, check).await?;
     if check {
-        println!(
-            "the running daemon ({}) can hand {} over to {me}",
-            status.build,
-            count(terminals as usize, "terminal")
-        );
+        println!("{}", can_hand_over(&status.build, terminals, me));
         return Ok(());
     }
     after_handover(me, terminals, running).await
+}
+
+/// What `yori restart --check` says when the running daemon `running`
+/// can hand `terminals` over to `me`.
+fn can_hand_over(running: &BuildInfo, terminals: u32, me: &BuildInfo) -> String {
+    format!("the running daemon ({running}) can hand {} over to {me}", count(terminals as usize, "terminal"))
+}
+
+/// What `yori restart` says, exiting with [`TOO_OLD_TO_HAND_OVER`], when
+/// the running daemon is from before holders (`e`, its refusal of this
+/// build's hello) and can't hand over to `me`.
+fn too_old_to_hand_over(e: &anyhow::Error, me: &str) -> String {
+    format!(
+        "yori: the running daemon is from before holders ({e:#}): it can't hand its terminals over or list \
+         holders. It keeps running until it stops, and the next yori command after that starts {me}"
+    )
 }
 
 /// The running daemon has handed `terminals` over and exits once

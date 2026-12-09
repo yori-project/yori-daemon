@@ -23,6 +23,8 @@
 
 mod events;
 mod folder;
+#[cfg(test)]
+mod golden;
 pub(crate) mod invitations;
 mod names;
 mod order;

@@ -3168,6 +3168,7 @@ dependencies = [
  "tokio",
  "yori-client",
  "yori-daemon",
+ "yori-golden",
  "yori-install-folders",
  "yori-net",
  "yori-proto",
@@ -3190,6 +3191,7 @@ dependencies = [
  "mls-rs-core",
  "mls-rs-crypto-rustcrypto",
  "sha2 0.11.1",
+ "yori-golden",
  "yori-net",
  "zeroize",
 ]
@@ -3211,6 +3213,7 @@ dependencies = [
  "yori-chat",
  "yori-client",
  "yori-daemon",
+ "yori-golden",
  "yori-net",
  "yori-proto",
  "yori-relay-client",
@@ -3243,6 +3246,7 @@ dependencies = [
  "yori-build-id",
  "yori-chat",
  "yori-daemon",
+ "yori-golden",
  "yori-net",
  "yori-proto",
  "yori-relay-client",
@@ -3278,6 +3282,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "yori-golden"
+version = "0.1.1"
+dependencies = [
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "yori-install-folders"
 version = "0.1.1"
 dependencies = [
@@ -3309,6 +3321,7 @@ dependencies = [
  "socket2",
  "subtle",
  "tokio",
+ "yori-golden",
  "yori-net",
  "yori-proto",
  "yori-relay-client",
@@ -3337,6 +3350,7 @@ dependencies = [
  "serde",
  "tokio",
  "tokio-util",
+ "yori-golden",
 ]
 
 [[package]]

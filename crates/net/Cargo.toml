@@ -54,6 +54,8 @@ subtle.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+# Golden bytes: 0.1.1's encodings, which `legacy` is held to.
+yori-golden.workspace = true
 proptest.workspace = true
 # Paused time, for what waits out timers.
 tokio = { workspace = true, features = ["test-util"] }

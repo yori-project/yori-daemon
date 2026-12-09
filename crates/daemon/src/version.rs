@@ -139,6 +139,12 @@ pub fn refusal(running: &BuildInfo, successor: &BuildInfo) -> Option<String> {
     None
 }
 
+/// What a daemon says as it refuses to hand over or restart onto
+/// `successor`: why ([`refusal`]), and that `--force` restarts anyway.
+pub fn refused(running: &BuildInfo, successor: &BuildInfo) -> Option<String> {
+    refusal(running, successor).map(|why| format!("{why}; use --force to restart onto it anyway"))
+}
+
 /// `1.2.3` as numbers; anything after `-` or `+` is ignored, and a part
 /// that isn't a number counts as 0.
 fn semver(v: &str) -> (u64, u64, u64) {

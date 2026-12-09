@@ -1,0 +1,117 @@
+{
+  "format": 1,
+  "devices": [
+    {
+      "key": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+      "name": "laptop",
+      "added": "pair",
+      "since": 1764000000,
+      "last_seen": 1764000050,
+      "through_relay": true
+    },
+    {
+      "key": "5g657z2i3ijyicq55kbpenl5fzf4oy7xxvhapen6ltkdscssri2q",
+      "name": "desk",
+      "added": "ssh",
+      "since": 1764000100,
+      "last_seen": null
+    }
+  ],
+  "members": [
+    {
+      "key": "fc6su576taivfnbvbqqzbietp2ikqcg6z3c2mbgkmpvggehsb3iq",
+      "name": "kai",
+      "since": 1764000200,
+      "sessions": [
+        {
+          "session": "40f0cef5f46ebf9d",
+          "role": "viewer",
+          "invite": "8262c1a3ba384f28",
+          "since": 1
+        },
+        {
+          "session": "0000000000000007",
+          "role": "editor",
+          "invite": null,
+          "since": 2
+        }
+      ],
+      "through_relay": true
+    }
+  ],
+  "machines": [
+    {
+      "key": "xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda",
+      "name": "studio",
+      "addresses": [
+        "studio.example:4710"
+      ],
+      "gives": {
+        "sessions": [
+          {
+            "session": "40f0cef5f46ebf9d",
+            "name": "pair",
+            "role": "editor"
+          }
+        ]
+      },
+      "since": 1764000300,
+      "refused": {
+        "why": "this machine doesn't trust your key",
+        "since": 1764000350
+      },
+      "ssh": {
+        "address": "alice@studio.example",
+        "port": 2222
+      },
+      "last_seen": 1764000400,
+      "let_in": [
+        {
+          "device": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+          "covers": "Every",
+          "machine_itself": false
+        },
+        {
+          "device": "xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda",
+          "covers": {
+            "Session": 4679467568601153437
+          },
+          "machine_itself": true
+        }
+      ],
+      "relay": {
+        "at": "203.0.113.7:8443#sha256:abababababababababababababababababababababababababababababababab",
+        "on": true
+      },
+      "told": [
+        "192.0.2.7:4710"
+      ]
+    },
+    {
+      "key": "c5krvmn2r3px5jxrl7gge7tgthy6oetqfjjy4iadba5dtcfuyiuq",
+      "name": "lab",
+      "addresses": [
+        "lab.example:4710"
+      ],
+      "gives": "owner",
+      "since": 1764000500,
+      "no_relay": "off"
+    }
+  ],
+  "invites": [
+    {
+      "id": "8262c1a3ba384f28",
+      "session": "40f0cef5f46ebf9d",
+      "role": "viewer",
+      "expires": 4102444800,
+      "uses": 1,
+      "code": "dadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadada",
+      "salt": "9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b",
+      "tag": 60916,
+      "failures": 1,
+      "anywhere": true
+    }
+  ],
+  "decoys": "cececececececececececececececececececececececececececececececece",
+  "aside": 1
+}

@@ -128,7 +128,7 @@ today's once ([versioning-files.md](versioning-files.md)).
 | Fields and list items not understood | the release that read the file | memory, beside what it loaded | the next write of that file writes them back; no larger than the file's own limit |
 | Each release's schemas | the repository | `crates/proto/released/descriptors.binpb` | replaced at each release |
 | Capabilities and the release each came in | the repository | `crates/proto/capabilities.toml` | removed only with a new major |
-| Golden bytes of every message and file | the repository | `crates/proto/golden/<release>/` | a major's go with it |
+| Golden bytes of every message and file | the repository | `golden/<release>/` in the crate that owns each (`crates/proto/golden/<release>/` for the protocols' messages) | a major's go with it |
 
 ## Messages
 

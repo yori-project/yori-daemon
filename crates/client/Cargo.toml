@@ -37,6 +37,8 @@ tokio.workspace = true
 test-hooks = []
 
 [dev-dependencies]
+# Golden bytes: 0.1.1's chat files, which `legacy` is held to.
+yori-golden.workspace = true
 # Paused time, for a timer's unit test (`tokio::test(start_paused = true)`).
 tokio = { workspace = true, features = ["test-util"] }
 serde_json.workspace = true

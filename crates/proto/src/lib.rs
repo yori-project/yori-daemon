@@ -58,6 +58,7 @@ pub mod chat;
 pub mod chat_id;
 pub mod conversation;
 pub mod holder;
+pub mod legacy;
 pub mod letter;
 pub mod relay;
 pub mod release;

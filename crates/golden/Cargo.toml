@@ -1,0 +1,13 @@
+[package]
+name = "yori-golden"
+description = "Golden bytes for tests: a released build's encodings kept as files, samples of any serde type to encode, and the tests that hold a frozen copy of a release's types to them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Only tests depend on it (a dev-dependency without a version, so it is left
+# out of what the published crates say they need).
+[dependencies]
+postcard.workspace = true
+serde.workspace = true
