@@ -11,9 +11,11 @@
 //! - **kept as they are** (`as_is_*`): a kind whose format never changes,
 //!   written and read back alike, for good.
 //!
-//! The history files and the chat relay's files are held beside their
-//! writers, which only their own modules reach (`history`'s and
-//! `chat_relay`'s tests); every other kind is here.
+//! The history files, the chat relay's files and the state files (the
+//! restart file, the terminals' records, the sessions and the last screens)
+//! are held beside their writers, which only their own modules reach
+//! (`history`'s, `chat_relay`'s and `state`'s tests); every other kind is
+//! here.
 
 use crate::worktrees::scratch::Scratch;
 use serde::de::DeserializeOwned;
@@ -46,36 +48,6 @@ fn home() -> Scratch {
 }
 
 #[test]
-fn release_writes_restart_state() {
-    release_writes(&restart());
-}
-
-#[test]
-fn reads_restart_state_until_legacy_goes() {
-    reads_until_legacy_goes(&restart());
-}
-
-#[test]
-fn release_writes_terminals_state() {
-    release_writes(&terminals());
-}
-
-#[test]
-fn reads_terminals_state_until_legacy_goes() {
-    reads_until_legacy_goes(&terminals());
-}
-
-#[test]
-fn release_writes_sessions_state() {
-    release_writes(&sessions());
-}
-
-#[test]
-fn reads_sessions_state_until_legacy_goes() {
-    reads_until_legacy_goes(&sessions());
-}
-
-#[test]
 fn release_writes_structure_state() {
     release_writes(&structure());
 }
@@ -83,29 +55,6 @@ fn release_writes_structure_state() {
 #[test]
 fn reads_structure_state_until_legacy_goes() {
     reads_until_legacy_goes(&structure());
-}
-
-/// The exited terminal whose last screen is kept, and the screen.
-const SCREEN_TERMINAL: u64 = 7;
-const REDRAW: &[u8] = b"\x1b[H\x1b[2Jcargo test\r\n\x1b[32mok\x1b[0m";
-
-#[test]
-fn release_writes_a_screen() {
-    let home = home();
-    crate::state::save_screen(home.path(), SCREEN_TERMINAL, REDRAW).unwrap();
-    holds(&screen_file(home.path()), &format!("screen/{SCREEN_TERMINAL:016x}.screen"));
-}
-
-#[test]
-fn reads_a_screen_until_legacy_goes() {
-    let home = home();
-    std::fs::create_dir_all(crate::state::screens_dir(home.path())).unwrap();
-    put(&format!("screen/{SCREEN_TERMINAL:016x}.screen"), &screen_file(home.path()));
-    assert_eq!(crate::state::load_screen(home.path(), SCREEN_TERMINAL).as_deref(), Some(REDRAW), "read otherwise");
-}
-
-fn screen_file(home: &Path) -> PathBuf {
-    crate::state::screens_dir(home).join(format!("{SCREEN_TERMINAL:016x}.screen"))
 }
 
 /// One `update.json` for each way an update ends, by its name: written,
@@ -179,28 +128,6 @@ fn reads_until_legacy_goes<T: DeserializeOwned + PartialEq + Debug>(kind: &Kind<
         assert_eq!(&(kind.load)(home.path()), sample, "{}: read otherwise", kind.file(number));
     }
     assert_eq!(folder().names(kind.name).len(), samples.len(), "{}: golden files without a sample", kind.name);
-}
-
-fn restart() -> Kind<crate::state::Restart> {
-    let load = |home: &Path| match crate::state::load_restart(home).unwrap() {
-        crate::state::Loaded::Restart(read) => read,
-        other => panic!("read as {other:?}"),
-    };
-    Kind { name: "restart", path: crate::state::restart_file, save: crate::state::save_restart, load }
-}
-
-fn terminals() -> Kind<crate::state::Terminals> {
-    let load = |home: &Path| {
-        let (read, moved) = crate::state::load_terminals(home).unwrap().expect("its own format");
-        assert!(moved.is_empty(), "sessions moved out of it");
-        read
-    };
-    Kind { name: "terminals", path: crate::state::terminals_file, save: crate::state::save_terminals, load }
-}
-
-fn sessions() -> Kind<crate::state::SessionsFile> {
-    let load = |home: &Path| crate::state::load_sessions(home).unwrap().expect("its own format");
-    Kind { name: "sessions", path: crate::state::sessions_file, save: crate::state::save_sessions, load }
 }
 
 fn structure() -> Kind<crate::structure::File> {

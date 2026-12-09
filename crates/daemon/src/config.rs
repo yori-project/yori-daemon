@@ -54,6 +54,11 @@ pub struct Config {
     /// been tried and before it prunes the exited screens, until let go.
     #[cfg(feature = "test-hooks")]
     pub before_pruning: Option<std::sync::Arc<crate::test_hooks::holds::HoldEnded>>,
+    /// Tests only: the terminals' records and the sessions are written
+    /// only where the daemon waits for the write, never behind a change, so
+    /// a test sees what those writes alone leave.
+    #[cfg(feature = "test-hooks")]
+    pub only_awaited_writes: bool,
     /// Where file requests and execs start, and where puts go.
     pub places: Places,
     /// Where its device key, trust store and `config.toml` are kept when
@@ -244,6 +249,8 @@ impl Config {
             no_screens: false,
             #[cfg(feature = "test-hooks")]
             before_pruning: None,
+            #[cfg(feature = "test-hooks")]
+            only_awaited_writes: false,
             places,
             identity: None,
             any_port: false,

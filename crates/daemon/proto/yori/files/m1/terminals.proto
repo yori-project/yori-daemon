@@ -1,0 +1,69 @@
+// The running terminals' records, `state/terminals.state`: what a daemon
+// needs to know about a terminal after a restart or a crash, once its
+// holder may be gone.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// The body of the terminals' records.
+message TerminalsFile {
+  option (yori.file) = "terminals";
+  repeated string required = 1;
+  repeated TerminalRecord records = 2;
+
+  // One running terminal, known by the token in its program's
+  // environment, which no two terminals share.
+  message TerminalRecord {
+    string token = 1 [(yori.key) = true];
+    // Its holder's instance id and the terminal's id there.
+    uint64 instance = 2;
+    uint64 terminal = 3;
+    // The file name of its holder's socket, if it has one.
+    optional string socket = 4;
+    string name = 5;
+    // Present when its program's Unix session is known.
+    ProgramSession program_session = 6;
+    optional string cgroup = 7;
+    // Present when it belongs to a Yori session.
+    InSession session = 8;
+    // The highest of its agent's turns this machine's owners have seen.
+    optional uint64 owners_seen = 9;
+    // The highest each member has seen.
+    repeated MemberSeen members_seen = 10;
+    uint64 turns = 11;
+    Conversation conversation = 12;
+    // The protocol major its holder speaks: 0 for legacy.
+    uint32 holder_major = 13;
+
+    // A program's Unix session: its leader's pid, and when the leader
+    // started.
+    message ProgramSession {
+      uint32 id = 1;
+      optional uint64 started = 2;
+    }
+
+    // Where a terminal belongs, and what it is called.
+    message InSession {
+      uint64 session = 1;
+      uint64 id = 2;
+      uint32 number = 3;
+      optional string name = 4;
+    }
+
+    // The highest of a terminal's agent's turns a member has seen, by
+    // their key.
+    message MemberSeen {
+      bytes key = 1 [(yori.key) = true];
+      uint64 turn = 2;
+    }
+
+    // The agent's conversation its program runs: its catalog id and the
+    // id the agent keeps it under.
+    message Conversation {
+      string program = 1;
+      string id = 2;
+    }
+  }
+}

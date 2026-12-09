@@ -15,7 +15,7 @@ pub struct TerminalRecord {
     pub terminal: u64,
     pub name: String,
     pub token: String,
-    pub program_session: Option<crate::holder::sweep::Session>,
+    pub program_session: Option<super::v15_terminals::Session>,
     pub cgroup: Option<String>,
     pub session: Option<InSession>,
 }
@@ -37,7 +37,7 @@ pub struct InSession {
 /// format 4 didn't have), and the sessions they held, each once, in the
 /// order they first came. (Format 4 sessions' ids were counts; they
 /// stay as they are, still unique on the machine.)
-pub fn migrate(t: Terminals) -> (super::Terminals, Vec<super::SessionRecord>) {
+pub fn migrate(t: Terminals) -> (super::v15_terminals::Terminals, Vec<super::SessionRecord>) {
     let mut sessions: Vec<super::SessionRecord> = Vec::new();
     let records = t
         .records
@@ -48,9 +48,9 @@ pub fn migrate(t: Terminals) -> (super::Terminals, Vec<super::SessionRecord>) {
                     sessions.push(super::SessionRecord { id: s.id, name: s.name, terminals: Vec::new() });
                 }
                 let id = crate::session::random_id();
-                super::InSession { session: s.id, id, number: s.number, name: s.terminal }
+                super::v15_terminals::InSession { session: s.id, id, number: s.number, name: s.terminal }
             });
-            super::TerminalRecord {
+            super::v15_terminals::TerminalRecord {
                 socket: r.socket,
                 instance: r.instance,
                 terminal: r.terminal,
@@ -65,5 +65,5 @@ pub fn migrate(t: Terminals) -> (super::Terminals, Vec<super::SessionRecord>) {
             }
         })
         .collect();
-    (super::Terminals { records }, sessions)
+    (super::v15_terminals::Terminals { records }, sessions)
 }

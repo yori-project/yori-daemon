@@ -474,10 +474,10 @@ async fn an_adopted_start_the_old_daemon_recorded_is_never_recorded_again() {
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     // As a handover that came before its record and its entry's last
     // write left them: no record, the entry pending.
-    let mut file = state::load_sessions(&home.0).unwrap().unwrap();
+    let mut file = state::load_sessions(&home.0).unwrap().value().unwrap();
     file.sessions.iter_mut().flat_map(|s| &mut s.terminals).for_each(|e| e.pending = true);
-    state::save_sessions(&home.0, &file).unwrap();
-    state::save_terminals(&home.0, &state::Terminals::default()).unwrap();
+    state::save_sessions(&home.0, &file, &mut Default::default()).unwrap();
+    state::save_terminals(&home.0, &state::Terminals::default(), &mut Default::default()).unwrap();
 
     let new = daemon(&home, "bbbbbbbbbbbb").await;
     let mut bob = Client::owner(&new).await;
@@ -546,7 +546,7 @@ async fn a_planned_restart_between_a_starts_record_and_its_listing_records_it_on
 
 /// The terminals the sessions file has written down as pending.
 fn pending_on_disk(home: &Scratch) -> Vec<u64> {
-    let file = state::load_sessions(&home.0).unwrap().unwrap();
+    let file = state::load_sessions(&home.0).unwrap().value().unwrap();
     file.sessions.iter().flat_map(|s| &s.terminals).filter(|e| e.pending).map(|e| e.id).collect()
 }
 
@@ -713,7 +713,7 @@ async fn a_start_finished_after_its_daemon_handed_over_leaves_the_next_daemons_r
     held.let_go();
     kai.answer(overtaken).await;
 
-    let (records, _) = state::load_terminals(&home.0).unwrap().unwrap();
+    let (records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
     let names: Vec<String> = records.records.iter().map(|r| r.name.clone()).collect();
     assert!(names.contains(&third), "{third} isn't recorded: {names:?}");
     for address in [first, format!("{session}/2"), third] {

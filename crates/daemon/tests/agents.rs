@@ -299,7 +299,7 @@ async fn homed() -> (Scratch, Arc<Daemon>) {
 /// they say `want`, with the turns counted then.
 async fn records_say(home: &std::path::Path, want: &[(yori_daemon::state::Seer, u64)], turns: u64) {
     eventually(WAIT, async || {
-        let read = yori_daemon::state::load_terminals(home).unwrap().unwrap().0;
+        let read = yori_daemon::state::load_terminals(home).unwrap().value().unwrap().0;
         let kept: Vec<_> = read.records.iter().map(|r| (r.seen.clone(), r.turns)).collect();
         if kept.iter().any(|(seen, t)| seen == want && *t == turns) { Ok(()) } else { Err(kept) }
     })

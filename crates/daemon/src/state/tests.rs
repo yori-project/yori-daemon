@@ -1,13 +1,18 @@
-//! The state files' tests: each file written and read back, older formats
-//! read, newer ones left alone, damaged ones set aside, and atomic writes.
+//! The state files' tests: each file written and read back, legacy's
+//! formats read, newer ones left alone, damaged ones set aside, and atomic
+//! writes.
 
+mod at_start;
+mod kept;
+
+use super::restart::v15;
 use super::screens::screen_file;
-use super::sessions::CUT;
+use super::sessions::{CUT, v15_sessions};
+use super::terminals::v15_terminals;
 use super::*;
-use crate::version::STATE_FORMAT;
 use serde::Serialize;
 use std::path::PathBuf;
-use yori_proto::BuildInfo;
+use yori_proto::legacy::BuildInfo;
 
 fn scratch() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("yori-state-{}-{:?}", std::process::id(), std::thread::current().id()));
@@ -18,10 +23,18 @@ fn scratch() -> PathBuf {
     dir
 }
 
-fn restart() -> Restart {
-    Restart {
-        saved_by: crate::version::info("aaaaaaaaaaaa"),
-        screens: vec![SavedScreen {
+/// A restart file as legacy's last format holds it.
+fn legacy_restart() -> v15::Restart {
+    let build = crate::version::info("aaaaaaaaaaaa");
+    v15::Restart {
+        saved_by: BuildInfo {
+            version: build.version,
+            build: build.build,
+            generation: build.generation,
+            holder_revision: build.holder_revision,
+            state_format: build.state_format,
+        },
+        screens: vec![v15::SavedScreen {
             holder: "aaaaaaaaaaaa".into(),
             instance: 77,
             terminal: 1,
@@ -29,16 +42,16 @@ fn restart() -> Restart {
             cols: 80,
             rows: 24,
             offset: 1234,
-            screen: SavedImage::Snapshot { format: 1, ghostty: "abc".into(), bytes: b"GHOSTSNP".to_vec() },
+            screen: v15::SavedImage::Snapshot { format: 1, ghostty: "abc".into(), bytes: b"GHOSTSNP".to_vec() },
             approximate: None,
             command: "top".into(),
             socket: Some("1234.sock".into()),
-            agent: crate::agent::SavedRecords {
+            agent: v15::SavedRecords {
                 records: vec![(
                     String::new(),
-                    crate::agent::Record {
-                        state: yori_proto::AgentState::Blocked,
-                        needs: Some(yori_proto::AgentNeeds::Question),
+                    v15::Record {
+                        state: yori_proto::legacy::AgentState::Blocked,
+                        needs: Some(yori_proto::legacy::AgentNeeds::Question),
                         app: Some("cargo".into()),
                         title: Some("Fix the login bug".into()),
                         msg: Some("Which branch?".into()),
@@ -47,13 +60,33 @@ fn restart() -> Restart {
                 )],
                 turn: 4,
                 held_from: Some(1_800_000_000),
-                writer: Some(crate::agent::Writer { pid: 4321, started: Some(99) }),
+                writer: Some(v15::Writer { pid: 4321, started: Some(99) }),
                 asked_at: Some(3),
                 moved: true,
             },
         }],
-        events: Some(Carried { epoch: 0x5eed, seq: 4321 }),
+        events: Some(v15::Carried { epoch: 0x5eed, seq: 4321 }),
     }
+}
+
+/// [`legacy_restart`] as this release has it.
+fn restart() -> Restart {
+    legacy_restart().into()
+}
+
+/// A file read: its value, whatever it kept.
+fn read_value<T: std::fmt::Debug, K: std::fmt::Debug>(loaded: Result<Loaded<T, K>>) -> T {
+    match loaded.unwrap() {
+        Loaded::Read { value, .. } => value,
+        other => panic!("read as {other:?}"),
+    }
+}
+
+/// Write `body` in legacy's state `format` to `path`.
+fn write_legacy(path: &Path, format: u32, body: &impl Serialize) {
+    let mut bytes = format.to_be_bytes().to_vec();
+    bytes.extend(postcard::to_stdvec(body).unwrap());
+    write_atomic(path, &bytes).unwrap();
 }
 
 /// A screen as formats 2 to 9 wrote it: without status records.
@@ -66,13 +99,13 @@ struct V9Screen {
     cols: u16,
     rows: u16,
     offset: u64,
-    screen: SavedImage,
+    screen: v15::SavedImage,
     approximate: Option<String>,
     command: String,
     socket: Option<String>,
 }
 
-fn v9_screens(screens: Vec<SavedScreen>) -> Vec<V9Screen> {
+fn v9_screens(screens: Vec<v15::SavedScreen>) -> Vec<V9Screen> {
     screens
         .into_iter()
         .map(|s| V9Screen {
@@ -108,11 +141,9 @@ fn a_format_5_file_carries_no_events_and_its_screens_load_as_they_were() {
         screens: Vec<V9Screen>,
     }
     let home = scratch();
-    let Restart { saved_by, screens, .. } = restart();
-    let mut bytes = 5u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&V5 { saved_by, screens: v9_screens(screens) }).unwrap());
-    write_atomic(&restart_file(&home), &bytes).unwrap();
-    let Loaded::Restart(r) = load_restart(&home).unwrap() else { panic!("not migrated") };
+    let v15::Restart { saved_by, screens, .. } = legacy_restart();
+    write_legacy(&restart_file(&home), 5, &V5 { saved_by, screens: v9_screens(screens) });
+    let r = read_value(load_restart(&home));
     assert_eq!(r, Restart { events: None, ..without_records() });
     std::fs::remove_dir_all(&home).unwrap();
 }
@@ -122,11 +153,8 @@ fn saved_screens_load_back_and_are_private() {
     use std::os::unix::fs::PermissionsExt as _;
     let home = scratch();
     assert!(matches!(load_restart(&home).unwrap(), Loaded::None));
-    save_restart(&home, &restart()).unwrap();
-    match load_restart(&home).unwrap() {
-        Loaded::Restart(r) => assert_eq!(r, restart()),
-        other => panic!("{other:?}"),
-    }
+    save_restart(&home, &restart(), &mut RestartKept::default()).unwrap();
+    assert_eq!(read_value(load_restart(&home)), restart());
     let mode = std::fs::metadata(restart_file(&home)).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     let mode = std::fs::metadata(home.join("state")).unwrap().permissions().mode();
@@ -149,11 +177,9 @@ fn a_format_1_file_is_migrated_forward_its_redraws_kept() {
     }
     let home = scratch();
     let screen: V1Screen = ("aaaaaaaaaaaa".to_string(), 7, 1, "old".to_string(), 80, 24, 99, b"redrawn".to_vec(), None);
-    let v1 = V1 { saved_by: crate::version::info("aaaaaaaaaaaa"), screens: vec![screen] };
-    let mut bytes = 1u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&v1).unwrap());
-    write_atomic(&restart_file(&home), &bytes).unwrap();
-    let Loaded::Restart(r) = load_restart(&home).unwrap() else { panic!("not migrated") };
+    let v1 = V1 { saved_by: legacy_restart().saved_by, screens: vec![screen] };
+    write_legacy(&restart_file(&home), 1, &v1);
+    let r = read_value(load_restart(&home));
     assert_eq!(r.screens[0].name, "old");
     assert_eq!((r.screens[0].instance, r.screens[0].offset), (7, 99));
     assert_eq!(r.screens[0].screen, SavedImage::Redraw(b"redrawn".to_vec()));
@@ -164,50 +190,78 @@ fn a_format_1_file_is_migrated_forward_its_redraws_kept() {
 fn a_late_write_never_makes_a_home_or_its_state_folder_again() {
     let home = scratch();
     std::fs::remove_dir(home.join("state")).unwrap();
-    assert!(save_terminals(&home, &Terminals::default()).is_err());
-    assert!(save_sessions(&home, &SessionsFile::default()).is_err());
-    assert!(save_restart(&home, &restart()).is_err());
+    assert!(save_terminals(&home, &Terminals::default(), &mut TerminalsKept::default()).is_err());
+    assert!(save_sessions(&home, &SessionsFile::default(), &mut SessionsKept::default()).is_err());
+    assert!(save_restart(&home, &restart(), &mut RestartKept::default()).is_err());
     assert!(!home.join("state").exists());
     std::fs::remove_dir_all(&home).unwrap();
-    assert!(save_terminals(&home, &Terminals::default()).is_err());
+    assert!(save_terminals(&home, &Terminals::default(), &mut TerminalsKept::default()).is_err());
     assert!(!home.exists());
 }
 
-#[test]
-fn a_newer_format_is_left_alone() {
-    let home = scratch();
-    let mut bytes = (STATE_FORMAT + 1).to_be_bytes().to_vec();
-    bytes.extend(b"whatever a newer build writes");
-    write_atomic(&restart_file(&home), &bytes).unwrap();
-    assert!(matches!(load_restart(&home).unwrap(), Loaded::TooNew(f) if f == STATE_FORMAT + 1));
-    assert_eq!(std::fs::read(restart_file(&home)).unwrap(), bytes, "never reset or rewritten");
-    std::fs::remove_dir_all(&home).unwrap();
+/// A file of the next file major, whatever its body.
+fn newer() -> Vec<u8> {
+    let mut bytes = (FILE_MAJOR + 1).to_be_bytes().to_vec();
+    bytes.extend(b"whatever a later file major holds");
+    bytes
+}
+
+/// What a file left alone says.
+fn left_alone<T: std::fmt::Debug, K: std::fmt::Debug>(loaded: Result<Loaded<T, K>>) -> String {
+    match loaded.unwrap() {
+        Loaded::LeftAlone(why) => why,
+        other => panic!("read as {other:?}"),
+    }
 }
 
 #[test]
-fn terminal_records_load_back_and_a_newer_format_is_left_alone() {
+fn a_newer_file_major_is_left_alone() {
+    let home = scratch();
+    write_atomic(&restart_file(&home), &newer()).unwrap();
+    let why = left_alone(load_restart(&home));
+    assert!(why.contains(&format!("file major {}", FILE_MAJOR + 1)), "{why}");
+    assert_eq!(std::fs::read(restart_file(&home)).unwrap(), newer(), "never reset or rewritten");
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A terminal's record as legacy's last format holds it.
+fn legacy_record() -> v15_terminals::TerminalRecord {
+    v15_terminals::TerminalRecord {
+        socket: Some("12.sock".into()),
+        instance: 7,
+        terminal: 1,
+        name: "api/tests".into(),
+        token: "0123456789abcdef0123456789abcdef".into(),
+        program_session: Some(v15_terminals::Session { id: 4242, started: Some(99) }),
+        cgroup: Some("/sys/fs/cgroup/a/yori-holder-1.scope/terminal-1-ab".into()),
+        session: Some(v15_terminals::InSession {
+            session: 0x9e37_79b9_7f4a_7c15,
+            id: 77,
+            number: 2,
+            name: Some("tests".into()),
+        }),
+        seen: vec![(v15_terminals::Seer::Owners, 3), (v15_terminals::Seer::Key([7; 32]), 1)],
+        turns: 4,
+        conversation: Some(yori_proto::legacy::conversation::Conversation {
+            program: "an-agent".into(),
+            id: "0f3a".into(),
+        }),
+    }
+}
+
+#[test]
+fn terminal_records_load_back_and_a_newer_file_major_is_left_alone() {
     let home = scratch();
     make_dir(&home).unwrap();
-    assert_eq!(load_terminals(&home).unwrap(), Some((Terminals::default(), vec![])));
-    let records = Terminals {
-        records: vec![TerminalRecord {
-            socket: Some("12.sock".into()),
-            instance: 7,
-            terminal: 1,
-            name: "api/tests".into(),
-            token: "0123456789abcdef0123456789abcdef".into(),
-            program_session: Some(crate::holder::sweep::Session { id: 4242, started: Some(99) }),
-            cgroup: Some("/sys/fs/cgroup/a/yori-holder-1.scope/terminal-1-ab".into()),
-            session: Some(InSession { session: 0x9e37_79b9_7f4a_7c15, id: 77, number: 2, name: Some("tests".into()) }),
-            seen: vec![(Seer::Owners, 3), (Seer::Key([7; 32]), 1)],
-            turns: 4,
-            conversation: Some(yori_proto::Conversation { program: "an-agent".into(), id: "0f3a".into() }),
-        }],
-    };
-    save_terminals(&home, &records).unwrap();
-    assert_eq!(load_terminals(&home).unwrap(), Some((records.clone(), vec![])));
+    assert!(matches!(load_terminals(&home).unwrap(), Loaded::None));
+    let mut records = Terminals { records: vec![legacy_record().into()] };
+    records.records[0].holder_major = 1;
+    save_terminals(&home, &records, &mut TerminalsKept::default()).unwrap();
+    assert_eq!(read_value(load_terminals(&home)), (records.clone(), vec![]));
+    // Legacy's records are all of holders of legacy.
+    let legacy = |r: TerminalRecord| TerminalRecord { holder_major: LEGACY_MAJOR, ..r };
     // Formats 12 and 13 wrote each record without its conversation.
-    let r = &records.records[0];
+    let r = legacy_record();
     let before = (vec![(
         r.socket.clone(),
         r.instance,
@@ -220,25 +274,21 @@ fn terminal_records_load_back_and_a_newer_format_is_left_alone() {
         r.seen.clone(),
         r.turns,
     )],);
-    let without = Terminals { records: vec![TerminalRecord { conversation: None, ..r.clone() }] };
+    let without =
+        Terminals { records: vec![TerminalRecord { conversation: None, ..legacy(records.records[0].clone()) }] };
     for format in [12u32, 13] {
-        let mut bytes = format.to_be_bytes().to_vec();
-        bytes.extend(postcard::to_stdvec(&before).unwrap());
-        write_atomic(&terminals_file(&home), &bytes).unwrap();
-        assert_eq!(load_terminals(&home).unwrap(), Some((without.clone(), vec![])), "format {format}");
+        write_legacy(&terminals_file(&home), format, &before);
+        assert_eq!(read_value(load_terminals(&home)), (without.clone(), vec![]), "format {format}");
     }
     // Format 2 (no program sessions) is read and migrated forward.
-    let old = (vec![(Some("12.sock".to_string()), 7u64, 1u64, "work".to_string(), records.records[0].token.clone())],);
-    let mut bytes = 2u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&old).unwrap());
-    write_atomic(&terminals_file(&home), &bytes).unwrap();
-    let (migrated, sessions) = load_terminals(&home).unwrap().unwrap();
+    let old = (vec![(Some("12.sock".to_string()), 7u64, 1u64, "work".to_string(), r.token.clone())],);
+    write_legacy(&terminals_file(&home), 2, &old);
+    let (migrated, sessions) = read_value(load_terminals(&home));
     assert_eq!((migrated.records[0].program_session, migrated.records[0].cgroup.as_deref()), (None, None));
-    assert_eq!(migrated.records[0].token, records.records[0].token);
+    assert_eq!(migrated.records[0].token, r.token);
     assert_eq!((migrated.records[0].session.as_ref(), sessions.len()), (None, 0));
     // Format 3 (M2's: no Yori sessions) too: each such terminal comes
     // back in a session of its own.
-    let r = &records.records[0];
     let old = (vec![(
         r.socket.clone(),
         r.instance,
@@ -248,18 +298,36 @@ fn terminal_records_load_back_and_a_newer_format_is_left_alone() {
         r.program_session,
         r.cgroup.clone(),
     )],);
-    let mut bytes = 3u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&old).unwrap());
-    write_atomic(&terminals_file(&home), &bytes).unwrap();
-    let (migrated, sessions) = load_terminals(&home).unwrap().unwrap();
-    let format_3 = TerminalRecord { session: None, seen: Vec::new(), turns: 0, conversation: None, ..r.clone() };
+    write_legacy(&terminals_file(&home), 3, &old);
+    let (migrated, sessions) = read_value(load_terminals(&home));
+    let format_3 = TerminalRecord {
+        session: None,
+        seen: Vec::new(),
+        turns: 0,
+        conversation: None,
+        ..legacy(records.records[0].clone())
+    };
     assert_eq!(migrated.records[0], format_3);
     assert!(sessions.is_empty());
-    save_terminals(&home, &records).unwrap();
-    let mut newer = (STATE_FORMAT + 1).to_be_bytes().to_vec();
-    newer.extend(b"whatever a newer build writes");
-    write_atomic(&terminals_file(&home), &newer).unwrap();
-    assert_eq!(load_terminals(&home).unwrap(), None);
+    write_atomic(&terminals_file(&home), &newer()).unwrap();
+    assert!(left_alone(load_terminals(&home)).contains("file major"));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn legacys_seen_turns_are_read_as_the_highest_each_person_saw() {
+    use v15_terminals::Seer as Legacy;
+    let home = scratch();
+    let (ann, ben) = ([7; 32], [9; 32]);
+    let mut record = legacy_record();
+    // Legacy kept a list, which might name a person twice.
+    record.seen = vec![(Legacy::Key(ben), 3), (Legacy::Owners, 2), (Legacy::Key(ben), 5), (Legacy::Owners, 1)];
+    record.seen.push((Legacy::Key(ann), 4));
+    write_legacy(&terminals_file(&home), 15, &v15_terminals::Terminals { records: vec![record] });
+    let (read, _) = read_value(load_terminals(&home));
+    assert_eq!(read.records[0].seen, [(Seer::Owners, 2), (Seer::Key(ann), 4), (Seer::Key(ben), 5)]);
+    save_terminals(&home, &read, &mut TerminalsKept::default()).unwrap();
+    assert_eq!(read_value(load_terminals(&home)).0, read, "written in the file major as read");
     std::fs::remove_dir_all(&home).unwrap();
 }
 
@@ -267,16 +335,8 @@ fn terminal_records_load_back_and_a_newer_format_is_left_alone() {
 fn format_4_records_give_their_sessions_to_the_sessions_file() {
     // Format 4 kept each terminal's whole session in its record.
     type V4Session = (u64, String, bool, String, u32, Option<String>);
-    type V4Record = (
-        Option<String>,
-        u64,
-        u64,
-        String,
-        String,
-        Option<crate::holder::sweep::Session>,
-        Option<String>,
-        Option<V4Session>,
-    );
+    type V4Record =
+        (Option<String>, u64, u64, String, String, Option<v15_terminals::Session>, Option<String>, Option<V4Session>);
     let record = |terminal: u64, session: Option<V4Session>| -> V4Record {
         (None, 7, terminal, "x".into(), "0123456789abcdef0123456789abcdef".into(), None, None, session)
     };
@@ -291,10 +351,8 @@ fn format_4_records_give_their_sessions_to_the_sessions_file() {
         record(4, None),
     ],);
     let home = scratch();
-    let mut bytes = 4u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&old).unwrap());
-    write_atomic(&terminals_file(&home), &bytes).unwrap();
-    let (t, sessions) = load_terminals(&home).unwrap().unwrap();
+    write_legacy(&terminals_file(&home), 4, &old);
+    let (t, sessions) = read_value(load_terminals(&home));
     let placed: Vec<_> =
         t.records.iter().map(|r| r.session.as_ref().map(|s| (s.session, s.number, s.name.clone()))).collect();
     assert_eq!(placed, [Some((11, 1, None)), Some((5, 1, None)), Some((11, 3, Some("tests".into()))), None]);
@@ -313,24 +371,28 @@ fn sessions_load_back_are_private_and_a_newer_format_is_left_alone() {
     use std::os::unix::fs::PermissionsExt as _;
     let home = scratch();
     make_dir(&home).unwrap();
-    assert_eq!(load_sessions(&home).unwrap(), Some(SessionsFile::default()));
+    assert!(matches!(load_sessions(&home).unwrap(), Loaded::None));
     let file = sessions();
-    save_sessions(&home, &file).unwrap();
-    assert_eq!(load_sessions(&home).unwrap(), Some(file));
+    save_sessions(&home, &file, &mut SessionsKept::default()).unwrap();
+    assert_eq!(read_value(load_sessions(&home)), file);
     let mode = std::fs::metadata(sessions_file(&home)).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     let mode = std::fs::metadata(home.join("state")).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
-    let mut newer = (STATE_FORMAT + 1).to_be_bytes().to_vec();
-    newer.extend(b"whatever a newer build writes");
-    write_atomic(&sessions_file(&home), &newer).unwrap();
-    assert_eq!(load_sessions(&home).unwrap(), None);
+    write_atomic(&sessions_file(&home), &newer()).unwrap();
+    assert!(left_alone(load_sessions(&home)).contains("file major"));
     std::fs::remove_dir_all(&home).unwrap();
 }
 
 /// Two sessions: `api` with a kept terminal, an exited one and one
 /// called `tests`; `web` with none listed.
 fn sessions() -> SessionsFile {
+    legacy_sessions().into()
+}
+
+/// [`sessions`] as legacy's last format holds them.
+fn legacy_sessions() -> v15_sessions::SessionsFile {
+    use v15_sessions::{ExitedEntry, SessionRecord, SessionsFile, TerminalEntry};
     let entry = |id: u64, number: u32| TerminalEntry {
         id,
         number,
@@ -367,14 +429,14 @@ fn sessions() -> SessionsFile {
 fn sessions_in_formats_13_and_14_are_read_with_no_conversation() {
     let home = scratch();
     make_dir(&home).unwrap();
-    // Format 15 keeps a written-down start's conversation.
-    let mut file = sessions();
-    let conversation = yori_proto::Conversation { program: "an-agent".into(), id: "c-1".into() };
+    // Format 15 kept a written-down start's conversation.
+    let mut file = legacy_sessions();
+    let conversation = yori_proto::legacy::conversation::Conversation { program: "an-agent".into(), id: "c-1".into() };
     file.sessions[0].terminals[0].conversation = Some(conversation);
-    save_sessions(&home, &file).unwrap();
-    assert_eq!(load_sessions(&home).unwrap(), Some(file.clone()));
+    write_legacy(&sessions_file(&home), 15, &file);
+    assert_eq!(read_value(load_sessions(&home)), SessionsFile::from(file.clone()));
     // Formats 13 and 14 wrote each entry without it.
-    let entry = |t: &TerminalEntry| {
+    let entry = |t: &v15_sessions::TerminalEntry| {
         let place = (t.id, t.number, t.name.clone(), t.command.clone(), t.keep, t.folder.clone());
         (place, t.ended.clone(), t.pending, t.started_by, t.started_name.clone(), t.parent, t.outlive)
     };
@@ -383,21 +445,11 @@ fn sessions_in_formats_13_and_14_are_read_with_no_conversation() {
         .iter()
         .map(|s| (s.id, s.name.clone(), s.terminals.iter().map(entry).collect::<Vec<_>>()))
         .collect();
-    let without = SessionsFile {
-        sessions: file
-            .sessions
-            .iter()
-            .map(|s| SessionRecord {
-                terminals: s.terminals.iter().map(|t| TerminalEntry { conversation: None, ..t.clone() }).collect(),
-                ..s.clone()
-            })
-            .collect(),
-    };
+    let mut without = SessionsFile::from(file);
+    without.sessions.iter_mut().flat_map(|s| &mut s.terminals).for_each(|t| t.conversation = None);
     for format in [13u32, 14] {
-        let mut bytes = format.to_be_bytes().to_vec();
-        bytes.extend(postcard::to_stdvec(&(old.clone(),)).unwrap());
-        write_atomic(&sessions_file(&home), &bytes).unwrap();
-        assert_eq!(load_sessions(&home).unwrap(), Some(without.clone()), "format {format}");
+        write_legacy(&sessions_file(&home), format, &(old.clone(),));
+        assert_eq!(read_value(load_sessions(&home)), without, "format {format}");
     }
     std::fs::remove_dir_all(&home).unwrap();
 }
@@ -405,19 +457,19 @@ fn sessions_in_formats_13_and_14_are_read_with_no_conversation() {
 #[test]
 fn sessions_in_format_7_are_migrated_with_no_terminal_pending() {
     // Format 7 wrote each terminal as format 8 does, without `pending`.
-    let exited = ExitedEntry { code: Some(3), order: 7, cols: 100, rows: 30, approximate: true };
-    let kept = (1u64, 1u32, None::<String>, "shell".to_string(), true, Some("/src".to_string()), None::<ExitedEntry>);
+    use v15_sessions::ExitedEntry as Exited;
+    let exited = Exited { code: Some(3), order: 7, cols: 100, rows: 30, approximate: true };
+    let kept = (1u64, 1u32, None::<String>, "shell".to_string(), true, Some("/src".to_string()), None::<Exited>);
     let gone = (2u64, 2u32, Some("tests".to_string()), "cat".to_string(), false, None::<String>, Some(exited.clone()));
     let old = (vec![(42u64, "api".to_string(), vec![kept, gone])],);
     let home = scratch();
-    let mut bytes = 7u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&old).unwrap());
-    write_atomic(&sessions_file(&home), &bytes).unwrap();
-    let loaded = load_sessions(&home).unwrap().unwrap();
+    write_legacy(&sessions_file(&home), 7, &old);
+    let loaded = read_value(load_sessions(&home));
     std::fs::remove_dir_all(&home).unwrap();
     let terminals = &loaded.sessions[0].terminals;
     assert_eq!((loaded.sessions[0].id, loaded.sessions[0].name.as_str(), terminals.len()), (42, "api", 2));
     assert!(terminals[0].keep && terminals[0].folder.as_deref() == Some("/src") && !terminals[0].pending);
+    let exited = ExitedEntry { code: Some(3), order: 7, cols: 100, rows: 30, approximate: true };
     assert_eq!(terminals[1].ended, Some(exited));
     assert!(!terminals[1].pending, "no format-7 build wrote a start down before it");
 }
@@ -425,15 +477,21 @@ fn sessions_in_format_7_are_migrated_with_no_terminal_pending() {
 #[test]
 fn sessions_in_format_8_are_migrated_with_pending_kept_and_no_starter() {
     // Format 8 wrote each terminal as format 9 does, without `started_by`.
-    let pending =
-        (1u64, 1u32, None::<String>, "shell".to_string(), true, Some("/src".to_string()), None::<ExitedEntry>, true);
+    let pending = (
+        1u64,
+        1u32,
+        None::<String>,
+        "shell".to_string(),
+        true,
+        Some("/src".to_string()),
+        None::<v15_sessions::ExitedEntry>,
+        true,
+    );
     let settled = (2u64, 2u32, Some("tests".to_string()), "cat".to_string(), false, None::<String>, None, false);
     let old = (vec![(42u64, "api".to_string(), vec![pending, settled])],);
     let home = scratch();
-    let mut bytes = 8u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&old).unwrap());
-    write_atomic(&sessions_file(&home), &bytes).unwrap();
-    let loaded = load_sessions(&home).unwrap().unwrap();
+    write_legacy(&sessions_file(&home), 8, &old);
+    let loaded = read_value(load_sessions(&home));
     std::fs::remove_dir_all(&home).unwrap();
     let terminals = &loaded.sessions[0].terminals;
     assert_eq!(terminals.len(), 2);
@@ -446,8 +504,8 @@ fn sessions_in_format_8_are_migrated_with_pending_kept_and_no_starter() {
     file.sessions[0].terminals[1].started_by = Some(crate::grant::Starter::ThisMachine);
     file.sessions[0].terminals[1].started_name = Some("alice".into());
     let home = scratch();
-    save_sessions(&home, &file).unwrap();
-    assert_eq!(load_sessions(&home).unwrap().unwrap(), file);
+    save_sessions(&home, &file, &mut SessionsKept::default()).unwrap();
+    assert_eq!(read_value(load_sessions(&home)), file);
     std::fs::remove_dir_all(&home).unwrap();
 }
 
@@ -456,23 +514,22 @@ fn sessions_in_formats_9_and_10_are_migrated_with_their_starters_and_no_name_for
     // Formats 9 and 10 wrote each terminal as 11 does, without the name
     // its starter went by.
     let entry = |id: u64, starter| {
-        (id, id as u32, None::<String>, "sh".to_string(), false, None::<String>, None::<ExitedEntry>, false, starter)
+        let ended = None::<v15_sessions::ExitedEntry>;
+        (id, id as u32, None::<String>, "sh".to_string(), false, None::<String>, ended, false, starter)
     };
     let old = (vec![(
         42u64,
         "api".to_string(),
         vec![
-            entry(1, Some(crate::grant::Starter::ThisMachine)),
-            entry(2, Some(crate::grant::Starter::Key([7; 32]))),
+            entry(1, Some(v15_sessions::Starter::ThisMachine)),
+            entry(2, Some(v15_sessions::Starter::Key([7; 32]))),
             entry(3, None),
         ],
     )],);
     for format in [9u32, 10] {
         let home = scratch();
-        let mut bytes = format.to_be_bytes().to_vec();
-        bytes.extend(postcard::to_stdvec(&old).unwrap());
-        write_atomic(&sessions_file(&home), &bytes).unwrap();
-        let loaded = load_sessions(&home).unwrap().unwrap();
+        write_legacy(&sessions_file(&home), format, &old);
+        let loaded = read_value(load_sessions(&home));
         std::fs::remove_dir_all(&home).unwrap();
         let got: Vec<_> = loaded.sessions[0].terminals.iter().map(|t| (t.started_by, t.started_name.clone())).collect();
         assert_eq!(
@@ -498,9 +555,9 @@ fn a_format_10_restart_file_keeps_its_records_without_words_and_from_now() {
     struct V10 {
         saved_by: BuildInfo,
         screens: Vec<V10Screen>,
-        events: Option<Carried>,
+        events: Option<v15::Carried>,
     }
-    let Restart { saved_by, screens, events } = restart();
+    let v15::Restart { saved_by, screens, events } = legacy_restart();
     let screens = v9_screens(screens)
         .into_iter()
         .map(|s| {
@@ -511,10 +568,8 @@ fn a_format_10_restart_file_keeps_its_records_without_words_and_from_now() {
         })
         .collect();
     let home = scratch();
-    let mut bytes = 10u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&V10 { saved_by, screens, events }).unwrap());
-    write_atomic(&restart_file(&home), &bytes).unwrap();
-    let Loaded::Restart(r) = load_restart(&home).unwrap() else { panic!("not read") };
+    write_legacy(&restart_file(&home), 10, &V10 { saved_by, screens, events });
+    let r = read_value(load_restart(&home));
     std::fs::remove_dir_all(&home).unwrap();
     let agent = &r.screens[0].agent;
     let own = crate::agent::Record {
@@ -553,18 +608,16 @@ fn sessions_in_formats_11_and_12_are_migrated_with_no_helpers() {
             "sh".to_string(),
             false,
             None::<String>,
-            None::<ExitedEntry>,
+            None::<v15_sessions::ExitedEntry>,
             false,
-            Some(crate::grant::Starter::ThisMachine),
+            Some(v15_sessions::Starter::ThisMachine),
             Some("alice".to_string()),
         )
     };
     let old = (vec![(42u64, "api".to_string(), vec![entry(1), entry(2)])],);
     let home = scratch();
-    let mut bytes = 11u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&old).unwrap());
-    write_atomic(&sessions_file(&home), &bytes).unwrap();
-    let loaded = load_sessions(&home).unwrap().unwrap();
+    write_legacy(&sessions_file(&home), 11, &old);
+    let loaded = read_value(load_sessions(&home));
     let got: Vec<_> =
         loaded.sessions[0].terminals.iter().map(|t| (t.started_name.clone(), t.parent, t.outlive)).collect();
     assert_eq!(got, [(Some("alice".into()), None, false), (Some("alice".into()), None, false)]);
@@ -572,14 +625,12 @@ fn sessions_in_formats_11_and_12_are_migrated_with_no_helpers() {
     let mut file = loaded;
     file.sessions[0].terminals[1].parent = Some(1);
     file.sessions[0].terminals[1].outlive = true;
-    save_sessions(&home, &file).unwrap();
-    assert_eq!(load_sessions(&home).unwrap().unwrap(), file);
+    save_sessions(&home, &file, &mut SessionsKept::default()).unwrap();
+    assert_eq!(read_value(load_sessions(&home)), file);
     // Format 12 wrote this file as 11 did: migrated
     // the same way.
-    let mut bytes = 12u32.to_be_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(&old).unwrap());
-    write_atomic(&sessions_file(&home), &bytes).unwrap();
-    let loaded = load_sessions(&home).unwrap().unwrap();
+    write_legacy(&sessions_file(&home), 12, &old);
+    let loaded = read_value(load_sessions(&home));
     let got: Vec<_> = loaded.sessions[0].terminals.iter().map(|t| (t.parent, t.outlive)).collect();
     assert_eq!(got, [(None, false), (None, false)]);
     std::fs::remove_dir_all(&home).unwrap();
@@ -589,14 +640,14 @@ fn sessions_in_formats_11_and_12_are_migrated_with_no_helpers() {
 fn a_format_11_or_12_restart_file_keeps_its_records_and_was_never_asked() {
     // Format 11 kept each terminal's records as 13 does, without the
     // turn it was last asked at.
-    type V11Records = (Vec<(String, crate::agent::Record)>, u64, Option<u64>, Option<crate::agent::Writer>);
+    type V11Records = (Vec<(String, v15::Record)>, u64, Option<u64>, Option<v15::Writer>);
     #[derive(Serialize)]
     struct V11 {
         saved_by: BuildInfo,
         screens: Vec<(V9Screen, V11Records)>,
-        events: Option<Carried>,
+        events: Option<v15::Carried>,
     }
-    let Restart { saved_by, screens, events } = restart();
+    let v15::Restart { saved_by, screens, events } = legacy_restart();
     let kept = screens[0].agent.clone();
     let screens = v9_screens(screens)
         .into_iter()
@@ -609,9 +660,9 @@ fn a_format_11_or_12_restart_file_keeps_its_records_and_was_never_asked() {
         let mut bytes = format.to_be_bytes().to_vec();
         bytes.extend(&body);
         write_atomic(&restart_file(&home), &bytes).unwrap();
-        let Loaded::Restart(r) = load_restart(&home).unwrap() else { panic!("format {format} not read") };
+        let r = read_value(load_restart(&home));
         std::fs::remove_dir_all(&home).unwrap();
-        let want = crate::agent::SavedRecords { asked_at: None, moved: false, ..kept.clone() };
+        let want = crate::agent::SavedRecords { asked_at: None, moved: false, ..kept.clone().into() };
         assert_eq!(r.screens[0].agent, want, "format {format}");
     }
 }
@@ -622,17 +673,13 @@ fn sessions_in_formats_5_and_6_are_migrated_with_no_terminals() {
     let old = (vec![(u64::MAX - 3, "api-2".to_string()), (42u64, "web".to_string())],);
     for format in [5u32, 6] {
         let home = scratch();
-        let mut bytes = format.to_be_bytes().to_vec();
-        bytes.extend(postcard::to_stdvec(&old).unwrap());
-        write_atomic(&sessions_file(&home), &bytes).unwrap();
-        let loaded = load_sessions(&home).unwrap().unwrap();
+        write_legacy(&sessions_file(&home), format, &old);
+        let loaded = read_value(load_sessions(&home));
         let names: Vec<(u64, &str, usize)> =
             loaded.sessions.iter().map(|s| (s.id, s.name.as_str(), s.terminals.len())).collect();
         assert_eq!(names, [(u64::MAX - 3, "api-2", 0), (42, "web", 0)], "format {format}");
         // No build wrote the file before format 5.
-        let mut bytes = 4u32.to_be_bytes().to_vec();
-        bytes.extend(postcard::to_stdvec(&old).unwrap());
-        write_atomic(&sessions_file(&home), &bytes).unwrap();
+        write_legacy(&sessions_file(&home), 4, &old);
         assert!(load_sessions(&home).is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -646,33 +693,27 @@ fn restart_and_terminal_files_of_formats_5_and_6_read_as_they_were() {
     struct V9 {
         saved_by: BuildInfo,
         screens: Vec<V9Screen>,
-        events: Option<Carried>,
+        events: Option<v15::Carried>,
     }
     let home = scratch();
-    let Restart { saved_by, screens, events } = restart();
-    let encoded = postcard::to_stdvec(&V9 { saved_by, screens: v9_screens(screens), events }).unwrap();
-    let mut bytes = 6u32.to_be_bytes().to_vec();
-    bytes.extend(&encoded);
-    write_atomic(&restart_file(&home), &bytes).unwrap();
-    let Loaded::Restart(r) = load_restart(&home).unwrap() else { panic!("not read") };
-    assert_eq!(r, without_records());
-    let records = Terminals {
-        records: vec![TerminalRecord {
-            socket: None,
-            instance: 7,
-            terminal: 1,
-            name: "api/1".into(),
-            token: "0123456789abcdef0123456789abcdef".into(),
-            program_session: None,
-            cgroup: None,
-            session: Some(InSession { session: 5, id: 10, number: 1, name: None }),
-            seen: Vec::new(),
-            turns: 0,
-            conversation: None,
-        }],
+    let v15::Restart { saved_by, screens, events } = legacy_restart();
+    write_legacy(&restart_file(&home), 6, &V9 { saved_by, screens: v9_screens(screens), events });
+    assert_eq!(read_value(load_restart(&home)), without_records());
+    let r = v15_terminals::TerminalRecord {
+        socket: None,
+        instance: 7,
+        terminal: 1,
+        name: "api/1".into(),
+        token: "0123456789abcdef0123456789abcdef".into(),
+        program_session: None,
+        cgroup: None,
+        session: Some(v15_terminals::InSession { session: 5, id: 10, number: 1, name: None }),
+        seen: Vec::new(),
+        turns: 0,
+        conversation: None,
     };
+    let records = Terminals { records: vec![r.clone().into()] };
     // Formats 5 to 11 wrote each record without what was seen.
-    let r = &records.records[0];
     let old = (vec![(
         r.socket.clone(),
         r.instance,
@@ -684,10 +725,8 @@ fn restart_and_terminal_files_of_formats_5_and_6_read_as_they_were() {
         r.session.clone(),
     )],);
     for format in [5u32, 6, 11] {
-        let mut bytes = format.to_be_bytes().to_vec();
-        bytes.extend(postcard::to_stdvec(&old).unwrap());
-        write_atomic(&terminals_file(&home), &bytes).unwrap();
-        assert_eq!(load_terminals(&home).unwrap(), Some((records.clone(), vec![])), "format {format}");
+        write_legacy(&terminals_file(&home), format, &old);
+        assert_eq!(read_value(load_terminals(&home)), (records.clone(), vec![]), "format {format}");
     }
     std::fs::remove_dir_all(&home).unwrap();
 }
@@ -704,7 +743,7 @@ fn a_huge_command_or_folder_is_cut_on_a_character_boundary_and_marked() {
     assert_eq!(file.bound(MAX_SESSIONS_WRITTEN).unwrap(), 0);
     let t = &file.sessions[0].terminals[0];
     assert!(t.command.len() <= MAX_STRING && t.folder.as_ref().unwrap().len() <= MAX_STRING);
-    assert!(postcard::to_stdvec(&file).unwrap().len() < 4 * MAX_STRING, "a bounded file");
+    assert!(file.encoded_len() < 4 * MAX_STRING, "a bounded file");
 }
 
 #[test]
@@ -741,7 +780,7 @@ fn the_file_stays_within_its_limit_leaving_out_exited_terminals_first_and_never_
     let max = 1 << 20;
     let left_out = file.bound(max).unwrap();
     assert!(left_out > 0);
-    assert!(postcard::to_stdvec(&file).unwrap().len() <= max);
+    assert!(file.encoded_len() <= max);
     let kept = file.sessions.iter().flat_map(|s| &s.terminals).filter(|t| t.keep).count();
     assert_eq!(kept, 40, "every kept terminal stays");
     // Those that exited last stay; those that exited first went.
@@ -809,10 +848,10 @@ fn a_write_after_its_state_folder_is_gone_writes_nothing() {
     // home: they must leave nothing behind.
     let home = scratch();
     make_dir(&home).unwrap();
-    save_terminals(&home, &Terminals::default()).unwrap();
+    save_terminals(&home, &Terminals::default(), &mut TerminalsKept::default()).unwrap();
     std::fs::remove_dir_all(home.join("state")).unwrap();
-    assert!(save_terminals(&home, &Terminals::default()).is_err());
-    assert!(save_sessions(&home, &SessionsFile::default()).is_err());
+    assert!(save_terminals(&home, &Terminals::default(), &mut TerminalsKept::default()).is_err());
+    assert!(save_sessions(&home, &SessionsFile::default(), &mut SessionsKept::default()).is_err());
     assert!(!home.join("state").exists(), "the folder isn't made again");
     std::fs::remove_dir_all(&home).unwrap();
 }

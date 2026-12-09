@@ -7,7 +7,7 @@ use crate::link::Link;
 use crate::log::log;
 use crate::state::{InSession, TerminalRecord};
 use crate::terminal::Terminal;
-use crate::{Daemon, holder, platform, state, terminal};
+use crate::{Daemon, holder, platform, state, terminal, test_hooks};
 use anyhow::{Context as _, Result, bail};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -21,21 +21,24 @@ impl Daemon {
         let loaded = tokio::task::spawn_blocking(move || state::load_terminals(&reading)).await;
         let mut migrated = Vec::new();
         match loaded.map_err(anyhow::Error::from).and_then(|r| r) {
-            Ok(Some((t, sessions))) => {
+            Ok(state::Loaded::None) => {}
+            Ok(state::Loaded::Read { value: (t, sessions), kept, .. }) => {
                 // The sessions and terminals these come back as keep their
                 // ids: nothing new takes one.
                 let ids = t.records.iter().filter_map(|r| r.session.as_ref()).flat_map(|s| [s.session, s.id]);
                 self.sessions.lock().unwrap().reserve(ids);
                 *self.records.lock().unwrap() = t.records.into_iter().map(|r| ((r.instance, r.terminal), r)).collect();
-                // A format 4 file held the sessions themselves.
+                self.say_not_understood(&state::terminals_file(home), kept.not_understood());
+                *self.records_kept.lock().unwrap() = kept;
+                // A legacy format 4 file held the sessions themselves.
                 migrated = sessions;
             }
-            Ok(None) => {
+            Ok(state::Loaded::LeftAlone(why)) => {
                 self.records_left_alone.store(true, Ordering::SeqCst);
                 log!(
                     self.config.log,
-                    "yori: {} is in a newer state format than this build reads; it is left as it is, and what \
-                     the programs of terminals already running started can't be ended if their holder dies",
+                    "yori: {} is left as it is ({why}), and what the programs of terminals already running \
+                     started can't be ended if their holder dies",
                     state::terminals_file(home).display()
                 );
             }
@@ -59,6 +62,15 @@ impl Daemon {
             },
         }
         self.load_sessions(home, migrated).await;
+    }
+
+    /// On start: `items` of the state file at `path` are a later release's
+    /// that this one can't understand, kept as they are and never acted on.
+    pub(crate) fn say_not_understood(&self, path: &Path, items: usize) {
+        if items > 0 {
+            let what = "this release can't understand: they are kept as they are, and never acted on";
+            log!(self.config.log, "yori: {} holds {items} item(s) {what}", path.display());
+        }
     }
 
     /// On start, once every holder has been tried: a record of a terminal
@@ -107,6 +119,7 @@ impl Daemon {
             seen: Vec::new(),
             turns: 0,
             conversation: t.conversation(),
+            holder_major: link.major,
         };
         self.records.lock().unwrap().insert((record.instance, id), record);
     }
@@ -250,7 +263,10 @@ impl Daemon {
     /// Write the terminals' records (off the async threads), unless this
     /// daemon has no home or the file is a newer build's.
     pub(crate) fn save_records(&self) {
-        if self.config.home.is_none() || self.records_left_alone.load(Ordering::SeqCst) {
+        if self.config.home.is_none()
+            || self.records_left_alone.load(Ordering::SeqCst)
+            || !test_hooks::settings::background_writes(&self.config)
+        {
             return;
         }
         let me = self.me.clone();
@@ -307,7 +323,7 @@ impl Daemon {
         let Some(home) = &self.config.home else { return Ok(()) };
         self.stops.before_writing_records();
         let records = state::Terminals { records: self.records.lock().unwrap().values().cloned().collect() };
-        let saved = state::save_terminals(home, &records);
+        let saved = state::save_terminals(home, &records, &mut self.records_kept.lock().unwrap());
         if let Err(e) = &saved {
             log!(self.config.log, "yori: the terminals' records couldn't be kept: {e:#}");
         }

@@ -15,19 +15,19 @@ pub struct TerminalRecord {
     pub terminal: u64,
     pub name: String,
     pub token: String,
-    pub program_session: Option<crate::holder::sweep::Session>,
+    pub program_session: Option<super::v15_terminals::Session>,
     pub cgroup: Option<String>,
-    pub session: Option<super::InSession>,
-    pub seen: Vec<(super::Seer, u64)>,
+    pub session: Option<super::v15_terminals::InSession>,
+    pub seen: Vec<(super::v15_terminals::Seer, u64)>,
     pub turns: u64,
 }
 
-impl From<Terminals> for super::Terminals {
-    fn from(t: Terminals) -> super::Terminals {
+impl From<Terminals> for super::v15_terminals::Terminals {
+    fn from(t: Terminals) -> super::v15_terminals::Terminals {
         let records = t
             .records
             .into_iter()
-            .map(|r| super::TerminalRecord {
+            .map(|r| super::v15_terminals::TerminalRecord {
                 socket: r.socket,
                 instance: r.instance,
                 terminal: r.terminal,
@@ -41,6 +41,6 @@ impl From<Terminals> for super::Terminals {
                 conversation: None,
             })
             .collect();
-        super::Terminals { records }
+        super::v15_terminals::Terminals { records }
     }
 }

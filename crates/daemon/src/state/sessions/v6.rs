@@ -14,13 +14,13 @@ pub struct SessionRecord {
     pub name: String,
 }
 
-impl From<SessionsFile> for super::SessionsFile {
-    fn from(f: SessionsFile) -> super::SessionsFile {
+impl From<SessionsFile> for super::v15_sessions::SessionsFile {
+    fn from(f: SessionsFile) -> super::v15_sessions::SessionsFile {
         let sessions = f
             .sessions
             .into_iter()
-            .map(|s| super::SessionRecord { id: s.id, name: s.name, terminals: Vec::new() })
+            .map(|s| super::v15_sessions::SessionRecord { id: s.id, name: s.name, terminals: Vec::new() })
             .collect();
-        super::SessionsFile { sessions }
+        super::v15_sessions::SessionsFile { sessions }
     }
 }

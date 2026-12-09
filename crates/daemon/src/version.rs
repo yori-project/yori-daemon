@@ -10,8 +10,11 @@ use anyhow::{Context as _, Result};
 use std::path::Path;
 use yori_proto::{BuildInfo, holder};
 
-/// The format of the files in `YORI_HOME/state/` this build writes and reads.
-/// Format 3 added each terminal record's program session; format 4 its Yori
+/// The last of legacy's formats of the files in `YORI_HOME/state/`, which
+/// this build reads and says in its build info, as 0.1.1's hand-over check
+/// asks; every file it writes is in its file major
+/// ([`crate::state::FILE_MAJOR`]). Format 3 added each terminal record's
+/// program session; format 4 its Yori
 /// session, number and name, and format 5 moved the sessions themselves to
 /// `sessions.state`. Format 6 carries the event epoch and `seq` in
 /// `restart.state`. Format 7 keeps each session's terminals in

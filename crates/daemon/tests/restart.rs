@@ -17,6 +17,8 @@ use yori_proto::{
 };
 
 use crate::support;
+
+mod state_files;
 use support::{eventually, holds};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -605,7 +607,7 @@ async fn saved_screens_whose_holder_is_gone_are_lost_terminals() {
     let home = Scratch::new();
     let saved = state::Restart {
         events: None,
-        saved_by: build("aaaaaaaaaaaa"),
+        saved_by: (&build("aaaaaaaaaaaa")).into(),
         screens: vec![state::SavedScreen {
             holder: "aaaaaaaaaaaa".into(),
             instance: 5,
@@ -623,7 +625,7 @@ async fn saved_screens_whose_holder_is_gone_are_lost_terminals() {
     };
     // As a daemon makes it when it starts.
     state::make_dir(&home.0).unwrap();
-    state::save_restart(&home.0, &saved).unwrap();
+    state::save_restart(&home.0, &saved, &mut Default::default()).unwrap();
     // And a socket whose holder died: nobody listens on it.
     std::fs::create_dir_all(home.0.join("holders")).unwrap();
     let dead = home.0.join("holders").join("4243.sock");
@@ -1448,7 +1450,7 @@ async fn a_holder_that_keeps_hanging_up_is_reached_again_with_a_growing_wait() {
 
 /// The saved screen of terminal `name` in `home`'s restart.state, decoded.
 fn saved_screen(home: &Path, name: &str) -> yori_vt::Screen {
-    let state::Loaded::Restart(r) = state::load_restart(home).unwrap() else { panic!("nothing saved") };
+    let Some(r) = state::load_restart(home).unwrap().value() else { panic!("nothing saved") };
     let s = r.screens.into_iter().find(|s| s.name == format!("{name}/1")).expect("its screen was saved");
     let state::SavedImage::Snapshot { format, ghostty, bytes } = s.screen else { panic!("saved as a redraw") };
     assert_eq!(Some(format), yori_vt::snapshot_format(&bytes));
@@ -1521,14 +1523,14 @@ async fn a_saved_screen_that_cant_be_restored_is_rebuilt_never_ended() {
     let ours = yori_vt::snapshot_format(&good.snapshot().unwrap()).unwrap();
     let saved = state::Restart {
         events: None,
-        saved_by: build("aaaaaaaaaaaa"),
+        saved_by: (&build("aaaaaaaaaaaa")).into(),
         screens: vec![
             screen("damaged", h1.instance(), snapshot(ours, b"GHOSTSNP\x01\x00 not records")),
             screen("foreign", h2.instance(), snapshot(ours + 1, &good.snapshot().unwrap())),
         ],
     };
     state::make_dir(&home.0).unwrap();
-    state::save_restart(&home.0, &saved).unwrap();
+    state::save_restart(&home.0, &saved, &mut Default::default()).unwrap();
 
     let d = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut alice = Client::connect(&d).await;
@@ -1711,7 +1713,7 @@ type Kept = Vec<(u64, String, Vec<(u64, u32, Option<String>)>)>;
 async fn saved_sessions(home: &Path, n: usize) -> state::SessionsFile {
     // Once the time is up, what it keeps then (the caller's check says how it differs).
     let saved = eventually(WAIT, async || {
-        let saved = state::load_sessions(home).unwrap().unwrap();
+        let saved = state::load_sessions(home).unwrap().value().unwrap();
         if saved.sessions.len() == n { Ok(saved) } else { Err(saved) }
     })
     .await;
@@ -1830,7 +1832,7 @@ async fn format_4_state_from_the_first_sessions_builds_comes_back_in_sessions_st
     let mut alice = Client::connect(&old).await;
     alice.create("pair", &["cat"]).await;
     assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
-    let (records, _) = state::load_terminals(&home.0).unwrap().unwrap();
+    let (records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
     let r = &records.records[0];
     let session = r.session.clone().unwrap();
     type V4 = (
@@ -1839,7 +1841,8 @@ async fn format_4_state_from_the_first_sessions_builds_comes_back_in_sessions_st
         u64,
         String,
         String,
-        Option<yori_daemon::holder::sweep::Session>,
+        // The program's session as legacy wrote it: its id, when it started.
+        Option<(u32, Option<u64>)>,
         Option<String>,
         Option<(u64, String, bool, String, u32, Option<String>)>,
     );
@@ -1849,7 +1852,7 @@ async fn format_4_state_from_the_first_sessions_builds_comes_back_in_sessions_st
         r.terminal,
         r.name.clone(),
         r.token.clone(),
-        r.program_session,
+        r.program_session.map(|p| (p.id, p.started)),
         r.cgroup.clone(),
         Some((session.session, "pair".into(), false, "pair".into(), 1, None)),
     )],);
@@ -2094,7 +2097,7 @@ async fn listed(c: &mut Client) -> Vec<(String, u32, yori_proto::TerminalState, 
 
 /// The terminals `sessions.state` names, by session and number, with their keep flag and whether they exited.
 fn on_disk(home: &Path) -> Vec<(String, u32, bool, bool)> {
-    let file = state::load_sessions(home).unwrap().unwrap();
+    let file = state::load_sessions(home).unwrap().value().unwrap();
     file.sessions
         .into_iter()
         .flat_map(|s| s.terminals.into_iter().map(move |t| (s.name.clone(), t.number, t.keep, t.ended.is_some())))
@@ -2189,7 +2192,7 @@ async fn a_kept_start_is_answered_only_once_the_file_says_it_started() {
         }
     };
     // Read the moment `Created` came: not pending, kept.
-    let file = state::load_sessions(&home.0).unwrap().unwrap();
+    let file = state::load_sessions(&home.0).unwrap().value().unwrap();
     assert_eq!(answer, ServerMsg::Created { id: 0, terminal: "pair/1".into() });
     second.let_go();
     let entry = file.sessions.iter().flat_map(|s| &s.terminals).find(|e| e.keep && e.command == "cat").cloned();
@@ -2241,7 +2244,7 @@ async fn a_kept_start_whose_start_cant_be_written_down_is_refused_and_leaves_not
     // so no daemon brings it back.
     assert!(listed(&mut alice).await.is_empty());
     assert!(alice.status().await.terminals.is_empty(), "the started program is still there");
-    let file = state::load_sessions(&home.0).unwrap().unwrap();
+    let file = state::load_sessions(&home.0).unwrap().value().unwrap();
     assert!(file.sessions.iter().flat_map(|s| &s.terminals).all(|e| e.pending), "{file:?}");
 }
 
@@ -2251,7 +2254,7 @@ async fn a_remove_that_comes_as_the_terminal_exits_leaves_no_screen_behind() {
     let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut alice = Client::connect(&d).await;
     alice.create("pair", &["cat"]).await;
-    let id = state::load_sessions(&home.0).unwrap().unwrap().sessions[0].terminals[0].id;
+    let id = state::load_sessions(&home.0).unwrap().value().unwrap().sessions[0].terminals[0].id;
     // It exits, and is removed before its last screen is written down.
     let mut settled = d.last_screens_settled();
     let hold = d.pause_before_removing_ended();
@@ -2286,7 +2289,7 @@ async fn a_program_that_exits_as_a_daemon_starts_keeps_its_screen() {
     alice.create("pair", &["/bin/sh", "-c", &script]).await;
     alice.attach("pair").await;
     alice.until_screen_shows("last-words").await;
-    let id = state::load_sessions(&home.0).unwrap().unwrap().sessions[0].terminals[0].id;
+    let id = state::load_sessions(&home.0).unwrap().value().unwrap().sessions[0].terminals[0].id;
     // A restart, whose next daemon stops just before it prunes the
     // screens; the program exits then.
     assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
@@ -2424,7 +2427,7 @@ async fn a_refused_kept_start_never_comes_back_after_a_crash_nor_does_one_left_p
         conversation: None,
     };
     let session = state::SessionRecord { id: 0x99, name: "tmp".into(), terminals: vec![pending] };
-    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![session] }).unwrap();
+    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![session] }, &mut Default::default()).unwrap();
     let last = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut carol = Client::connect(&last).await;
     assert!(listed(&mut carol).await.is_empty(), "a pending entry came back as a shell");
@@ -2599,7 +2602,7 @@ async fn a_terminal_whose_record_never_landed_before_a_crash_comes_back_with_its
     let late = [before[0].2[1].0, before[1].2[0].0];
     // Answered only once its record is on disk: a crash right after the
     // answer finds which holder has it.
-    let (records, _) = state::load_terminals(&home.0).unwrap().unwrap();
+    let (records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
     let recorded = |id: u64| records.records.iter().any(|r| r.session.as_ref().is_some_and(|s| s.id == id));
     assert!(late.iter().all(|&id| recorded(id)), "{records:?}");
 
@@ -2609,15 +2612,15 @@ async fn a_terminal_whose_record_never_landed_before_a_crash_comes_back_with_its
     // `pair/tests` still pending (written down before its start).
     assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
     std::fs::remove_file(state::restart_file(&home.0)).unwrap();
-    let (mut records, _) = state::load_terminals(&home.0).unwrap().unwrap();
+    let (mut records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
     records.records.retain(|r| !r.session.as_ref().is_some_and(|s| late.contains(&s.id)));
     assert_eq!(records.records.len(), 1, "{records:?}");
-    state::save_terminals(&home.0, &records).unwrap();
-    let mut file = state::load_sessions(&home.0).unwrap().unwrap();
+    state::save_terminals(&home.0, &records, &mut Default::default()).unwrap();
+    let mut file = state::load_sessions(&home.0).unwrap().value().unwrap();
     for e in file.sessions.iter_mut().flat_map(|s| &mut s.terminals).filter(|e| e.id == late[0]) {
         e.pending = true;
     }
-    state::save_sessions(&home.0, &file).unwrap();
+    state::save_sessions(&home.0, &file, &mut Default::default()).unwrap();
 
     // Each comes back as itself: its id, number and name, in its session,
     // kept if it was, and the kept one only once (no fresh shell beside it).
@@ -2644,7 +2647,7 @@ async fn a_terminal_whose_record_never_landed_before_a_crash_comes_back_with_its
 async fn crash_with_no_records(home: &Path, c: &mut Client) {
     assert!(matches!(c.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
     std::fs::remove_file(state::restart_file(home)).unwrap();
-    state::save_terminals(home, &state::Terminals::default()).unwrap();
+    state::save_terminals(home, &state::Terminals::default(), &mut Default::default()).unwrap();
 }
 
 /// A holder that doesn't answer until the test says so, but may yet (as
@@ -2919,7 +2922,7 @@ async fn a_start_is_answered_only_once_its_record_is_written() {
     let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut alice = Client::connect(&d).await;
     alice.create("first", &["cat"]).await;
-    let records = |home: &Path| state::load_terminals(home).unwrap().unwrap().0.records.len();
+    let records = |home: &Path| state::load_terminals(home).unwrap().value().unwrap().0.records.len();
     for (name, keep) in [("plain", false), ("kept", true)] {
         // Settled first: only `first` runs, and the write that drops the
         // last one's record (it ended) has landed, so no other write lands
@@ -3082,7 +3085,7 @@ async fn what_a_person_has_seen_survives_a_planned_restart() {
         .expect("the turn never ended");
     alice.send(ClientMsg::Seen { turn: 1 }).await;
     eventually(WAIT, async || {
-        let kept = state::load_terminals(&home.0).unwrap().unwrap().0;
+        let kept = state::load_terminals(&home.0).unwrap().value().unwrap().0;
         if kept.records.iter().any(|r| r.seen == [(state::Seer::Owners, 1)] && r.turns == 1) {
             Ok(())
         } else {
@@ -3172,7 +3175,7 @@ async fn a_holder_that_hangs_up_before_saying_where_its_terminals_started_is_rea
         conversation: Some(c.clone()),
     };
     let record = state::SessionRecord { id: 0x0000_0000_0000_0a0a, name: "work".into(), terminals: vec![entry] };
-    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![record] }).unwrap();
+    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![record] }, &mut Default::default()).unwrap();
     // Its holder hangs up after its terminal list the first time, and
     // answers whole after.
     let path = home.0.join("holders").join("in-process-late.sock");

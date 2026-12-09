@@ -3237,6 +3237,7 @@ dependencies = [
  "mls-rs-crypto-rustcrypto",
  "portable-pty",
  "postcard",
+ "prost",
  "rustix",
  "rustls",
  "serde",

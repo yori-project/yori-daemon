@@ -22,12 +22,12 @@ pub struct SavedScreen {
     pub approximate: Option<String>,
 }
 
-impl From<Restart> for super::Restart {
-    fn from(r: Restart) -> super::Restart {
+impl From<Restart> for super::v15::Restart {
+    fn from(r: Restart) -> super::v15::Restart {
         let screens = r
             .screens
             .into_iter()
-            .map(|s| super::SavedScreen {
+            .map(|s| super::v15::SavedScreen {
                 holder: s.holder,
                 instance: s.instance,
                 terminal: s.terminal,
@@ -35,13 +35,13 @@ impl From<Restart> for super::Restart {
                 cols: s.cols,
                 rows: s.rows,
                 offset: s.offset,
-                screen: super::SavedImage::Redraw(s.screen),
+                screen: super::v15::SavedImage::Redraw(s.screen),
                 approximate: s.approximate,
                 command: "?".into(),
                 socket: None,
                 agent: Default::default(),
             })
             .collect();
-        super::Restart { saved_by: r.saved_by.into(), screens, events: None }
+        super::v15::Restart { saved_by: r.saved_by, screens, events: None }
     }
 }

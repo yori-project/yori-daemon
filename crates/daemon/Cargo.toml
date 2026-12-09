@@ -27,6 +27,8 @@ libc.workspace = true
 memchr.workspace = true
 rustix.workspace = true
 postcard.workspace = true
+# The generated Protocol Buffers types of the state files' bodies.
+prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 portable-pty.workspace = true

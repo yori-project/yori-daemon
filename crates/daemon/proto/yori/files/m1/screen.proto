@@ -1,0 +1,15 @@
+// An exited terminal's last screen, `state/screens/<id>.screen`: written
+// once, when the terminal exits, and never rewritten.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// The body of a last screen's file.
+message SavedScreen {
+  option (yori.file) = "screen";
+  repeated string required = 1;
+  // A redraw of its visible screen, as the terminal library made it.
+  bytes redraw = 2;
+}

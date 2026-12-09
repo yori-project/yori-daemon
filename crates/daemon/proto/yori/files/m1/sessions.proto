@@ -1,0 +1,70 @@
+// The sessions and their terminals, `state/sessions.state`, as a restart,
+// a crash or a reboot finds them.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// The body of the sessions file: every session, in the order they were
+// started.
+message SessionsFile {
+  option (yori.file) = "sessions";
+  repeated string required = 1;
+  repeated SessionRecord sessions = 2;
+
+  // One session.
+  message SessionRecord {
+    uint64 id = 1 [(yori.key) = true];
+    string name = 2;
+    // In start order.
+    repeated TerminalEntry terminals = 3;
+
+    // One terminal of a session.
+    message TerminalEntry {
+      uint64 id = 1 [(yori.key) = true];
+      uint32 number = 2;
+      optional string name = 3;
+      string command = 4;
+      bool keep = 5;
+      optional string folder = 6;
+      // Present once it has exited.
+      ExitedEntry ended = 7;
+      bool pending = 8;
+      // Present when who started it is known.
+      Starter started_by = 9;
+      optional string started_name = 10;
+      optional uint64 parent = 11;
+      bool outlive = 12;
+      Conversation conversation = 13;
+
+      // How an exited terminal ended.
+      message ExitedEntry {
+        optional uint32 code = 1;
+        uint64 order = 2;
+        uint32 cols = 3;
+        uint32 rows = 4;
+        bool approximate = 5;
+      }
+
+      // Who started a terminal.
+      message Starter {
+        oneof starter {
+          ThisMachine this_machine = 1;
+          // A device key's 32 bytes.
+          bytes key = 2;
+        }
+
+        // This machine's own socket.
+        message ThisMachine {}
+      }
+
+      // The agent's conversation its program runs: its catalog id and the
+      // id the agent keeps it under.
+      message Conversation {
+        string program = 1;
+        string id = 2;
+      }
+    }
+  }
+}
