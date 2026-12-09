@@ -8,7 +8,7 @@ use crate::machine::Machine;
 use crate::person::{Person, Terminal, an};
 use crate::wait::{CHECK_TIMEOUT, Expect};
 use anyhow::{Context as _, Result, bail};
-use yori_proto::{ClientMsg, Role, ServerMsg};
+use yori_proto::{ClientMsg, Role, ServerMsg, TrustedMember};
 
 impl Person {
     /// Stop trusting `who` here (`Untrust` by their name, as `yori trust rm
@@ -55,27 +55,47 @@ impl Person {
         Expect::new(self.0.steps.clone(), &self.0.name, what.clone(), move |within| async move {
             let c = self.protocol()?;
             let trusted = || async {
-                let asked = match c.request(|id| ClientMsg::Trust { id }, CHECK_TIMEOUT).await {
-                    Ok(asked) => asked,
+                let members = match trusted_members(&c).await {
+                    Ok(members) => members,
                     Err(e) => return Ok(Err(e)),
                 };
-                if let Some(Reply::Answer(a)) = asked
-                    && let ServerMsg::Trust { trust, .. } = *a
-                {
-                    let mut names: Vec<String> = trust.members.iter().map(|m| m.name.clone()).collect();
-                    names.sort();
-                    let mut wanted = want.clone();
-                    wanted.sort();
-                    if names == wanted {
-                        return Ok(Ok(()));
-                    }
-                    return Err(names);
+                let mut names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();
+                names.sort();
+                let mut wanted = want.clone();
+                wanted.sort();
+                if names == wanted {
+                    return Ok(Ok(()));
                 }
-                Err(Vec::new())
+                Err(names)
             };
             match crate::wait::poll(within, trusted).await {
                 Ok(trusted) => trusted,
                 Err(last) => bail!("expected: {self} {what}\nthe members trusted: {last:?}"),
+            }
+        })
+    }
+
+    /// The machine they own trusts `who` as `role` in `t`'s session (`yori
+    /// trust ls`).
+    pub fn sees_member_trusted_as(&self, who: &Person, t: &Terminal, role: Role) -> Expect<'_> {
+        let what = format!("sees {who} trusted as {} in {}", an(role), t.session);
+        let (name, session) = (who.0.name.clone(), t.session.clone());
+        Expect::new(self.0.steps.clone(), &self.0.name, what.clone(), move |within| async move {
+            let c = self.protocol()?;
+            let trusted = || async {
+                let members = match trusted_members(&c).await {
+                    Ok(members) => members,
+                    Err(e) => return Ok(Err(e)),
+                };
+                let roles: Vec<_> = members.iter().filter(|m| m.name == name).flat_map(|m| &m.sessions).collect();
+                if roles.iter().any(|s| s.name.as_deref() == Some(session.as_str()) && s.role == role) {
+                    return Ok(Ok(()));
+                }
+                Err(format!("{roles:?}"))
+            };
+            match crate::wait::poll(within, trusted).await {
+                Ok(trusted) => trusted,
+                Err(last) => bail!("expected: {self} {what}\n{name}'s roles: {last}"),
             }
         })
     }
@@ -108,5 +128,17 @@ impl Person {
             }
         })
         .await
+    }
+}
+
+/// The members the machine `c` is connected to trusts (`Trust`).
+async fn trusted_members(c: &Client) -> Result<Vec<TrustedMember>> {
+    match c.request(|id| ClientMsg::Trust { id }, CHECK_TIMEOUT).await? {
+        Some(Reply::Answer(answer)) => match *answer {
+            ServerMsg::Trust { trust, .. } => Ok(trust.members),
+            other => bail!("`Trust` was answered {other:?}"),
+        },
+        Some(other) => bail!("`Trust` was answered {other:?}"),
+        None => bail!("`Trust` wasn't answered within {}", client::secs(CHECK_TIMEOUT)),
     }
 }

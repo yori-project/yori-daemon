@@ -2,6 +2,7 @@
 //! terminals and what is kept survive the daemon restarting or crashing,
 //! and a kept terminal comes back as a fresh shell after a reboot.
 
+use super::printed_pid::pid_after;
 use crate::prelude::*;
 
 /// S-024: state survives a daemon restart; files are private.
@@ -121,14 +122,4 @@ fn same_ids(before: ((u64, u64), (u64, u64)), after: ((u64, u64), (u64, u64))) -
         anyhow::bail!("the ids changed: before {before:x?}, after {after:x?}");
     }
     Ok(())
-}
-
-/// The pid printed after `marker` on `screen`.
-fn pid_after(screen: &str, marker: &str) -> Result<String> {
-    let after = screen.split(marker).nth(1).unwrap_or_default();
-    let pid: String = after.chars().take_while(char::is_ascii_digit).collect();
-    if pid.is_empty() {
-        anyhow::bail!("no pid after {marker:?} on the screen: {screen:?}");
-    }
-    Ok(pid)
 }

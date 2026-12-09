@@ -6,7 +6,6 @@ use super::window::{Purpose, View, Window};
 use super::{Cli, Handle};
 use crate::answers::{Answer, Questions};
 use crate::client::{COLS, ROWS};
-use crate::paths;
 use crate::wait::PROCESS_TIMEOUT;
 use anyhow::{Context as _, Result, bail};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -33,7 +32,10 @@ impl Cli {
             // didn't start and couldn't stop.
             bail!("{}'s daemon isn't running, so {} can't use yori there", self.machine.name(), self.person);
         }
-        let bin = paths::yori_binary().await?;
+        let bin = match &self.yori {
+            Some(yori) => yori.clone(),
+            None => self.machine.command_line_yori().await?,
+        };
         let home = self.machine.home();
         let pair = native_pty_system()
             .openpty(PtySize { cols: COLS, rows: ROWS, pixel_width: 0, pixel_height: 0 })

@@ -5,6 +5,7 @@
 //! keeping nothing of it. Protocol people only: the app's half is in
 //! `at_app/private_panes.rs`.
 
+use super::session_history::session_history;
 use super::{Person, Terminal};
 use crate::client::{self, Reply};
 use crate::wait::{CHECK_TIMEOUT, Expect};
@@ -121,15 +122,7 @@ impl Person {
         let what = format!("reads nothing of a private move in {session}'s history");
         Expect::new(self.0.steps.clone(), &self.0.name, what.clone(), move |_| async move {
             let c = self.protocol()?;
-            let read = |id| ClientMsg::SessionHistory { id, session: session.clone(), before: None, limit: 200 };
-            let entries = match c.request(read, CHECK_TIMEOUT).await? {
-                Some(Reply::Answer(answer)) => match *answer {
-                    ServerMsg::SessionHistory { entries, .. } => entries,
-                    other => bail!("{self}'s read of {session}'s history was answered {other:?}"),
-                },
-                Some(other) => bail!("{self}'s read of {session}'s history was answered {other:?}"),
-                None => bail!("{self}'s read of {session}'s history wasn't answered"),
-            };
+            let entries = session_history(&c, self, &session).await?;
             let of_a_move = |what: &Happened| match what {
                 Happened::TakenPrivate { .. } => true,
                 Happened::Control { moved, .. } => matches!(moved.how, yori_proto::ControlHow::TakenPrivate { .. }),

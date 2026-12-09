@@ -61,11 +61,17 @@ impl std::fmt::Display for Invite {
 }
 
 /// The verifier `machine`'s `trust.json` keeps for the live invite of
-/// `code`, found by the code's tag.
+/// `code`.
 fn verifier_of(machine: &Machine, code: &str) -> Option<String> {
+    kept_invite(machine, code).map(|i| i.code.expose().clone())
+}
+
+/// What `machine`'s `trust.json` keeps of the live invite of `code`, found
+/// by the code's tag.
+fn kept_invite(machine: &Machine, code: &str) -> Option<yori_net::trust::Invite> {
     let tag = KeyCode::parse(code).ok()?.tag();
     match yori_net::trust::load(machine.home()) {
-        yori_net::trust::TrustLoad::Read(t) => t.invites.iter().find(|i| i.tag == tag).map(|i| i.code.expose().clone()),
+        yori_net::trust::TrustLoad::Read(t) => t.invites.into_iter().find(|i| i.tag == tag),
         _ => None,
     }
 }
@@ -145,6 +151,27 @@ impl Person {
                 role,
                 at: Waits::Channel(channel),
             })
+        })
+        .await
+    }
+
+    /// They confirm who joins with `invite` from now on (`InviteWait`), as
+    /// an owner of its machine does once the connection that invited has
+    /// gone (a daemon restart): the invite, waited on by them. Fails if it
+    /// isn't live there any more.
+    pub async fn waits_on(&self, invite: &Invite) -> Result<Invite> {
+        self.step(format!("waits on {invite} to confirm who joins with it"), async {
+            let kept = kept_invite(&invite.machine, &invite.code);
+            let id = kept.with_context(|| format!("{} keeps no live {invite}", invite.machine.name()))?.id;
+            let c = self.protocol()?;
+            self.begin_step();
+            let channel = match c.request(|ask| ClientMsg::InviteWait { id: ask, invite: id }, CHECK_TIMEOUT).await? {
+                Some(Reply::Inviting(channel)) => channel,
+                Some(Reply::Error(e)) => bail!("{self} couldn't wait on {invite}: {e}"),
+                Some(other) => bail!("{self} was answered {other:?} on waiting on {invite}"),
+                None => bail!("{self} got no answer to waiting on {invite} within {}", client::secs(CHECK_TIMEOUT)),
+            };
+            Ok(Invite { by: self.clone(), at: Waits::Channel(channel), ..invite.clone() })
         })
         .await
     }

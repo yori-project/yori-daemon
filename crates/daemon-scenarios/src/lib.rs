@@ -33,7 +33,8 @@ pub use builds::build_server_yori;
 pub use end::{end, hooks};
 pub use in_process::InProcessMachines;
 pub use machine::{
-    MachineAtRelay, MachineInstall, MachineKeptFolders, MachineNetworkSettings, MachineProcesses, TerminalProcesses,
+    FileNumbers, MachineAtRelay, MachineFileNumbers, MachineInstall, MachineKeptFolders, MachineNetworkSettings,
+    MachineProcesses, TerminalProcesses,
 };
 pub use meddling_relay::{MeddlingRelay, WithMeddlingRelay};
 pub use relay::{Passed, Relay, WithRelay};
@@ -62,8 +63,9 @@ pub const WAITING: Waiting = Waiting { unbuilt: UNBUILT, may_pend: MAY_PEND };
 /// the core's prelude with the daemon's end's steps.
 pub mod prelude {
     pub use crate::{
-        InProcessMachines as _, MachineAtRelay as _, MachineInstall as _, MachineKeptFolders as _,
-        MachineNetworkSettings as _, MachineProcesses as _, WithMeddlingRelay as _, WithRelay as _, WithStrangers as _,
+        InProcessMachines as _, MachineAtRelay as _, MachineFileNumbers as _, MachineInstall as _,
+        MachineKeptFolders as _, MachineNetworkSettings as _, MachineProcesses as _, WithMeddlingRelay as _,
+        WithRelay as _, WithStrangers as _,
     };
     pub use yori_scenario::prelude::*;
 }

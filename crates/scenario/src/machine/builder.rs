@@ -4,6 +4,7 @@
 
 use super::runtime::AddedKind;
 use super::settings::Settings;
+use super::starting::StartedBy;
 use super::{Machine, MachineBuilder};
 use crate::World;
 use anyhow::Result;
@@ -14,7 +15,15 @@ use std::time::Duration;
 
 impl<'w> MachineBuilder<'w> {
     pub(crate) fn new(world: &'w mut World, name: &str) -> Self {
-        MachineBuilder { world, name: name.into(), added: None, idle_timeout: None, without: Vec::new(), binary: None }
+        MachineBuilder {
+            world,
+            name: name.into(),
+            added: None,
+            idle_timeout: None,
+            without: Vec::new(),
+            binary: None,
+            started_by: StartedBy::Yori,
+        }
     }
 
     /// A machine without `tool` (`"git"`): its daemon's
@@ -41,9 +50,21 @@ impl<'w> MachineBuilder<'w> {
     }
 
     /// Its daemon, and so its holders, run `yori` (a release's, fetched and
-    /// checked by its end) in place of this build's.
+    /// checked by its end) in place of this build's: a copy installed in
+    /// the machine's scratch install folder, as a person installs a
+    /// release, which an update may replace
+    /// (`Machine::installs_as_an_update`).
     pub fn running(mut self, yori: &Path) -> Self {
         self.binary = Some(yori.to_path_buf());
+        self
+    }
+
+    /// Its daemon is started as its service manager starts it (`yori daemon
+    /// --service`, as the user unit or launch agent `yori connect` writes
+    /// runs it), the first time and every time after: asked to restart,
+    /// it restarts in place, keeping its pid.
+    pub fn started_by_its_service_manager(mut self) -> Self {
+        self.started_by = StartedBy::ServiceManager;
         self
     }
 
@@ -60,7 +81,7 @@ impl<'w> IntoFuture for MachineBuilder<'w> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let MachineBuilder { world, name, added, idle_timeout, without, binary } = self;
+            let MachineBuilder { world, name, added, idle_timeout, without, binary, started_by } = self;
             let mut what =
                 added.as_ref().map_or_else(|| "starts (yori daemon)".to_string(), |added| added.says.clone());
             if let Some(d) = idle_timeout {
@@ -72,8 +93,12 @@ impl<'w> IntoFuture for MachineBuilder<'w> {
             if let Some(yori) = &binary {
                 what.push_str(&format!(", its daemon running {}", yori.display()));
             }
+            if started_by == StartedBy::ServiceManager {
+                what.push_str(", started by its service manager (yori daemon --service)");
+            }
             let steps = world.steps();
-            let settings = Settings { idle_timeout, lan: None, without, relay: None, releases: None, binary };
+            let settings =
+                Settings { idle_timeout, lan: None, without, relay: None, releases: None, binary, started_by };
             steps.record(&name, what, world.add_machine(&name, added, settings)).await
         })
     }

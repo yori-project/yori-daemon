@@ -4,7 +4,9 @@
 //! Every command they run (`yori new`, `yori attach`, `yori ls`, `yori
 //! kill`) gets its own window: a PTY of 80x24 (until they resize it)
 //! running the real binary with the machine's `YORI_HOME` and a clean
-//! environment. What the PTY shows
+//! environment: the `yori` the person was given
+//! (`PersonBuilder::cli_running`), else the machine's own (a release's, on
+//! a machine running one), else this build's. What the PTY shows
 //! feeds a `yori_vt::Screen`, so the harness reads their screen and
 //! window title exactly as a person would see them. Their keys are the
 //! CLI's real keys: Ctrl-] then a letter.
@@ -30,6 +32,7 @@ use crate::transcript::Steps;
 use crate::watchdog::Tracker;
 use anyhow::{Context as _, Result, bail};
 use portable_pty::{MasterPty, PtySize};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -53,6 +56,15 @@ struct Handle {
     threads: Vec<JoinHandle<()>>,
 }
 
+/// How a person's command line is set up: whether their terminal answers
+/// what it is asked, and the `yori` they run, when it isn't the machine's
+/// own.
+#[derive(Default)]
+pub(crate) struct CommandLineSetup {
+    pub answering: Option<Answering>,
+    pub yori: Option<PathBuf>,
+}
+
 /// One person's command line on one machine.
 pub(crate) struct Cli {
     person: String,
@@ -67,19 +79,15 @@ pub(crate) struct Cli {
     last_step: Mutex<Duration>,
     /// Their terminal answers what it is asked, and how slowly.
     answering: Option<Answering>,
+    /// The `yori` they run, when it isn't the machine's own.
+    yori: Option<PathBuf>,
     /// The machine their commands are for, when it isn't the one they're at
     /// (they joined it with a key code): each such command says `--on` it.
     on: Mutex<Option<String>>,
 }
 
 impl Cli {
-    pub fn new(
-        person: &str,
-        machine: &Machine,
-        steps: Arc<Steps>,
-        tracker: Tracker,
-        answering: Option<Answering>,
-    ) -> Cli {
+    pub fn new(person: &str, machine: &Machine, steps: Arc<Steps>, tracker: Tracker, setup: CommandLineSetup) -> Cli {
         let (bump, changed) = watch::channel(0u64);
         Cli {
             person: person.into(),
@@ -91,7 +99,8 @@ impl Cli {
             changed,
             handles: Mutex::new(Vec::new()),
             last_step: Mutex::new(Duration::ZERO),
-            answering,
+            answering: setup.answering,
+            yori: setup.yori,
             on: Mutex::new(None),
         }
     }

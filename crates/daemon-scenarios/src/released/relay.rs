@@ -29,7 +29,7 @@ impl Released {
     /// This release's relay, started for `w`'s run.
     pub async fn relay(&self, w: &World) -> Result<ReleasedRelay> {
         let home = w.root().join("released-relay");
-        let what = format!("starts `yori relay` of release {} on loopback", self.version);
+        let what = format!("starts `yori relay` of release {} on loopback", self.version());
         w.steps().record(WHO, what, self.starts_relay(&home)).await
     }
 

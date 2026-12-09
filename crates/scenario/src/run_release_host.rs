@@ -84,6 +84,20 @@ impl RunReleaseHost {
         self.0.serving.releases_for(machine)
     }
 
+    /// It serves `release` too, one a story fetched and checked, as the
+    /// releases' host serves every published release: under its version,
+    /// where a `yori` of that release fetches its files from (its `yori
+    /// connect`, the build it sends a server).
+    pub async fn serves(&self, release: &Fetched) -> Result<()> {
+        let what = format!("serves release {} ({})", release.sums.version, short(&release.sums.commit));
+        let (folder, names) = (release.folder().to_path_buf(), release.names().map(str::to_string).collect::<Vec<_>>());
+        let at = self.0.root.join(format!("download/v{}", release.sums.version));
+        let linking = async {
+            tokio::task::spawn_blocking(move || linked(&folder, names.iter().map(String::as_str), &at)).await?
+        };
+        self.0.steps.record(WHO, what, linking).await
+    }
+
     /// The latest release the runner fetched becomes this host's latest,
     /// as the releases' host shows a release once it is published. Its
     /// version.
