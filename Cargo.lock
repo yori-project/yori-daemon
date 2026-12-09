@@ -3334,7 +3334,10 @@ dependencies = [
  "getrandom 0.4.3",
  "postcard",
  "proptest",
+ "prost",
+ "prost-reflect",
  "serde",
+ "serde_json",
  "tokio",
  "tokio-util",
 ]

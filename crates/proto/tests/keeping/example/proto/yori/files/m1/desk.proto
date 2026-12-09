@@ -1,0 +1,74 @@
+// A desk, the example's one kind of file, as this release knows it.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// A desk file's body.
+message Desk {
+  option (yori.file) = "desk";
+  repeated string required = 1;
+  string name = 2;
+  Lamp lamp = 3;
+  // In order: a drawer kept whole keeps its place.
+  repeated Drawer drawers = 4;
+  map<string, Drawer> spares = 5;
+  Finish finish = 6;
+  Mount mount = 7;
+  repeated Finish finishes = 8;
+  map<string, Finish> legs = 9;
+  map<string, Content> contents = 10;
+}
+
+// The desk's lamp, held singly.
+message Lamp {
+  uint32 watts = 1;
+}
+
+// A drawer, matched by its id when the file is rewritten.
+message Drawer {
+  uint64 id = 1 [(yori.key) = true];
+  string label = 2;
+  Finish finish = 3;
+  Content content = 4;
+  repeated Tray trays = 5;
+  repeated Finish coats = 6;
+}
+
+// What a drawer holds: a oneof inside a list's items, a map's values and
+// a record.
+message Content {
+  oneof content {
+    string papers = 1;
+    uint32 pens = 2 [(yori.requires) = "pens"];
+  }
+}
+
+// A tray in a drawer, matched by its name.
+message Tray {
+  string name = 1 [(yori.key) = true];
+  Finish finish = 2;
+}
+
+// How the desk stands: a oneof outside any list's items.
+message Mount {
+  oneof mount {
+    string wall = 1;
+    string floor = 2;
+    Finish painted = 3;
+  }
+}
+
+// A note, written on its own inside a desk file after its body.
+message Note {
+  option (yori.record) = "desk";
+  Content content = 1;
+  string text = 2;
+}
+
+enum Finish {
+  FINISH_UNSPECIFIED = 0;
+  FINISH_OAK = 1;
+  FINISH_GLASS = 2 [(yori.value_requires) = "glass"];
+}

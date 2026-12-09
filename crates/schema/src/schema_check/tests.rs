@@ -216,9 +216,8 @@ fn a_oneof_case_added_outside_file_schemas_or_to_a_new_oneof_passes() {
     let released = "message Kind { oneof kind { string shell = 1; } }";
     let grown = "message Kind { oneof kind { string shell = 1; string agent = 2; } }";
     assert_eq!(breaches(CLIENT, released, grown), [], "a message schema's oneof grows freely");
-    let released = format!("{FILE_TOP} Kind kind = 2; }} message Kind {{ string shell = 1; }}");
-    let current =
-        format!("{FILE_TOP} Kind kind = 2; }} message Kind {{ string shell = 1; oneof more {{ string a = 2; }} }}");
+    let released = format!("{FILE_TOP} Kind kind = 2; }} message Kind {{}}");
+    let current = format!("{FILE_TOP} Kind kind = 2; }} message Kind {{ oneof more {{ string a = 1; }} }}");
     assert_eq!(breaches(FILES, &released, &current), [], "a oneof new to the message");
 }
 
@@ -281,6 +280,81 @@ fn a_file_schema_s_message_nothing_holds_and_no_kind_marks_or_an_empty_kind_is_r
     assert_eq!(breaches_between(&[], &[(FILES, &held)]), [], "a message a top message holds");
 }
 
+/// A file schema with a top message of kind "saved" and a record, `Entry`,
+/// marked with `option`.
+fn with_record(option: &str) -> String {
+    format!("{FILE_TOP} }} message Entry {{ {option} string text = 1; }}")
+}
+
+#[test]
+fn a_record_of_its_package_s_kind_of_file_needs_nothing_to_hold_it() {
+    let record = with_record("option (yori.record) = \"saved\";");
+    assert_eq!(breaches_between(&[], &[(FILES, &record)]), []);
+}
+
+#[test]
+fn a_record_naming_no_kind_or_a_kind_its_package_lacks_or_outside_a_file_schema_is_refused() {
+    for kind in ["", "other"] {
+        let record = with_record(&format!("option (yori.record) = \"{kind}\";"));
+        let found = breaches_between(&[], &[(FILES, &record)]);
+        assert!(refused(&found, Rule::FileRecord, "yori.files.m1.Entry"), "{kind:?}: {found:?}");
+    }
+    let elsewhere = with_record("option (yori.record) = \"saved\";").replace(FILE_TOP, "message Saved { ");
+    let other_major = "message Saved { option (yori.file) = \"saved\"; repeated string required = 1; }";
+    let found = breaches_between(&[], &[(FILES, other_major), ("yori.files.m2", &elsewhere)]);
+    assert!(refused(&found, Rule::FileRecord, "yori.files.m2.Entry"), "another major's kind: {found:?}");
+    let outside = "message Entry { option (yori.record) = \"saved\"; string text = 1; }";
+    let found = breaches_between(&[], &[(CLIENT, outside)]);
+    assert!(refused(&found, Rule::FileRecord, "yori.client.m1.Entry"), "{found:?}");
+}
+
+#[test]
+fn a_record_s_oneof_may_gain_a_case_with_no_required_feature() {
+    let record = |case: &str| {
+        format!(
+            "{FILE_TOP} }} message Entry {{ option (yori.record) = \"saved\"; Kind kind = 1; }} \
+             message Kind {{ oneof kind {{ string shell = 1; {case} }} }}"
+        )
+    };
+    assert_eq!(breaches(FILES, &record(""), &record("string agent = 2;")), []);
+}
+
+#[test]
+fn a_message_marked_both_a_file_s_top_message_and_a_record_is_refused() {
+    let both = "message Saved { option (yori.file) = \"saved\"; option (yori.record) = \"saved\"; \
+                repeated string required = 1; }";
+    let found = breaches_between(&[], &[(FILES, both)]);
+    assert!(refused(&found, Rule::FileRecord, "yori.files.m1.Saved"), "{found:?}");
+}
+
+#[test]
+fn a_record_s_kind_changed_within_a_major_is_refused() {
+    let two_kinds = "message Other { option (yori.file) = \"other\"; repeated string required = 1; }";
+    let released = format!("{two_kinds} {}", with_record("option (yori.record) = \"saved\";"));
+    for option in ["option (yori.record) = \"other\";", ""] {
+        let current = format!(
+            "{two_kinds} {} message Holder {{ option (yori.file) = \"held\"; repeated string required = 1; Entry entry = 2; }}",
+            with_record(option)
+        );
+        let found = breaches(FILES, &released, &current);
+        assert!(refused(&found, Rule::OptionChanged, "yori.files.m1.Entry"), "{option:?}: {found:?}");
+    }
+}
+
+#[test]
+fn a_oneof_with_a_field_beside_it_in_a_file_schema_is_refused() {
+    let beside = |field: &str| {
+        format!("{FILE_TOP} Kind kind = 2; }} message Kind {{ {field} oneof kind {{ string shell = 1; }} }}")
+    };
+    for field in ["string name = 2;", "optional string name = 2;", "oneof other { string name = 2; }"] {
+        let found = breaches_between(&[], &[(FILES, &beside(field))]);
+        assert!(refused(&found, Rule::OneofNotAlone, "yori.files.m1.Kind"), "{field}: {found:?}");
+    }
+    assert_eq!(breaches_between(&[], &[(FILES, &beside(""))]), [], "a oneof alone");
+    let in_a_message = "message Kind { string name = 2; oneof kind { string shell = 1; } }";
+    assert_eq!(breaches_between(&[], &[(CLIENT, in_a_message)]), [], "a message schema's oneof may share");
+}
+
 #[test]
 fn a_reserved_range_or_name_given_up_or_narrowed_is_refused_and_one_split_passes() {
     let released = "message Note { reserved 2 to 4; reserved \"old\"; uint32 id = 1; }";
@@ -327,13 +401,14 @@ fn a_released_list_s_key_moved_is_refused_and_a_message_without_one_may_gain_it(
 #[test]
 fn a_required_feature_added_removed_or_changed_on_a_released_case_or_value_is_refused() {
     let case = |option: &str| {
-        keyed_file(&format!("uint64 id = 1 [(yori.key) = true]; oneof what {{ string a = 2 {option}; }}"), "")
+        let item = "uint64 id = 1 [(yori.key) = true]; What what = 2;";
+        format!("{} message What {{ oneof what {{ string a = 1 {option}; }} }}", keyed_file(item, ""))
     };
     let value = |option: &str| keyed_file("uint64 id = 1 [(yori.key) = true];", &format!("KIND_A = 1 {option};"));
     let pairs = [
-        (case(""), case("[(yori.requires) = \"a\"]"), "yori.files.m1.Item.a"),
-        (case("[(yori.requires) = \"a\"]"), case(""), "yori.files.m1.Item.a"),
-        (case("[(yori.requires) = \"a\"]"), case("[(yori.requires) = \"b\"]"), "yori.files.m1.Item.a"),
+        (case(""), case("[(yori.requires) = \"a\"]"), "yori.files.m1.What.a"),
+        (case("[(yori.requires) = \"a\"]"), case(""), "yori.files.m1.What.a"),
+        (case("[(yori.requires) = \"a\"]"), case("[(yori.requires) = \"b\"]"), "yori.files.m1.What.a"),
         (value(""), value("[(yori.value_requires) = \"a\"]"), "yori.files.m1.KIND_A"),
         (value("[(yori.value_requires) = \"a\"]"), value(""), "yori.files.m1.KIND_A"),
     ];

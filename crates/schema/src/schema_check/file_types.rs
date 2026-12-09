@@ -17,6 +17,9 @@ pub(super) struct FileTypes {
     messages: BTreeMap<String, MessageDescriptor>,
     enums: BTreeMap<String, EnumDescriptor>,
     uses: HashMap<String, Vec<FieldDescriptor>>,
+    /// The records: each kept whole by a release that can't understand it,
+    /// like a keyed list's item.
+    records: HashSet<String>,
     options: YoriOptions,
 }
 
@@ -32,6 +35,7 @@ impl FileTypes {
             messages: BTreeMap::new(),
             enums: BTreeMap::new(),
             uses: HashMap::new(),
+            records: HashSet::new(),
             options: YoriOptions::of(pool),
         };
         for enumeration in pool.all_enums().filter(|enumeration| file_packages.contains(enumeration.package_name())) {
@@ -44,6 +48,9 @@ impl FileTypes {
                 continue;
             }
             waiting.extend(types.note_uses(&message));
+            if types.options.record_kind(&message).is_some() {
+                types.records.insert(message.full_name().to_string());
+            }
             types.messages.insert(message.full_name().to_string(), message);
         }
         types
@@ -97,9 +104,10 @@ impl FileTypes {
     }
 
     /// Whether every place a message is held is inside a keyed list's
-    /// items: it is the items (or a map's entries), or held only by
-    /// messages that are inside.
-    /// A message held nowhere is a file's top message, so not inside.
+    /// items: it is the items (or a map's entries), a record, or held only
+    /// by messages that are inside.
+    /// Any other message held nowhere is a file's top message, so not
+    /// inside.
     pub fn inside_keyed_items(&self, message: &str) -> bool {
         self.inside(message, &mut HashSet::new())
     }
@@ -115,6 +123,9 @@ impl FileTypes {
     /// again on it counts as not inside, which only makes the answer
     /// stricter.
     fn inside(&self, message: &str, visiting: &mut HashSet<String>) -> bool {
+        if self.records.contains(message) {
+            return true;
+        }
         let Some(uses) = self.uses.get(message) else { return false };
         if !visiting.insert(message.to_string()) {
             return false;

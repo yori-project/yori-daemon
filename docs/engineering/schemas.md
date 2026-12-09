@@ -31,6 +31,8 @@ yori-schema@<version>`, at the version it pins);
 - A schema imports `yori/options.proto` for Yori's options. yori-schema
   gives it to every schema (`crates/schema/proto/yori/options.proto`); no
   repository keeps a copy.
+- Every generated message names itself (`prost::Name`), by which the
+  keeping helpers find its descriptor.
 
 ## Changing a schema
 
@@ -96,18 +98,26 @@ rules more:
   is in a `yori.files.m<major>` package, and has field 1 `repeated string
   required`: the required features a release must know to read the file
   at all;
-- every other message of a `yori.files.*` package is held by another:
-  one nothing holds is a top message, so it is marked;
+- every other message of a `yori.files.*` package is held by another,
+  or is a **record**: a message written on its own inside a file of its
+  kind, after the file's top message (a history entry, appended one by
+  one), marked `option (yori.record) = "<kind>";` with a kind a top
+  message of its package has, never also marked `(yori.file)`, and whose
+  kind never changes within a major. One nothing holds that is neither is
+  refused;
 - every list of messages has exactly one key in its items, the field
   marked `[(yori.key) = true]`, so a rewrite matches each item it read to
   the one it writes (a map is matched by its key);
+- a `oneof` has its message to itself: no other field, nor another
+  `oneof`, beside it, so a field a release doesn't know beside an unset
+  `oneof` is always a case it doesn't know;
 - a `oneof` gains a case, or an enum a value, only inside a keyed list's
-  items or a map's values (an older release keeps an item it can't
+  items, a map's values or a record (an older release keeps one it can't
   understand whole), or marked with the feature it needs,
   `[(yori.requires) = "<feature>"]` on a case and
   `[(yori.value_requires) = "<feature>"]` on an enum value (an older
-  release then leaves the file alone). Whoever writes such a case puts its
-  feature in the file's `required`.
+  release then leaves the file alone). The keeping helpers put such a
+  feature in the file's `required` whenever what they write sets it.
 
 A package of a new major is compared with nothing. A major's package stays
 until the release after the next major's: only then may it go.
@@ -118,6 +128,75 @@ schema folder, or holds a folder: it holds generated files alone), and a
 capability removed, or moved to another protocol, within a major. Each
 rule has a test that a change breaking it fails and the change it allows
 passes (`crates/schema`).
+
+## Keeping what a release doesn't understand
+
+A release reads files a later release of the same file major wrote, and
+rewrites them keeping every field and list item it doesn't understand
+(a field it doesn't know as the bytes it read). The helpers that do it are `yori_proto::keeping`'s,
+and every kind of file is read and written through them:
+
+- **A binary file's body** is its kind's top message. The kind makes one
+  `FileBody<T>` for it from its crate's descriptors (the bytes of the
+  generated `descriptors.binpb`) and the required features this release
+  knows of it; a schema with a list of messages whose items have no key
+  is refused there. `read` first reads `required` alone and refuses a
+  body that requires a feature this release lacks
+  (`NotRead::NeedsFeatures`: leave the file alone, say so, never write
+  it), then a body that doesn't decode or whose list holds two items with
+  one key (`NotRead::Malformed`). It gives the generated value and a
+  `Kept<T>` of what it couldn't put in the value:
+  - fields it doesn't know, at every level, kept as the bytes read and
+    written back as they were, after what this release writes;
+  - an item of a keyed list, or a map's value, it can't understand: an
+    enum number or a `oneof` case it doesn't know in it (outside its own
+    lists and maps, which are matched on their own), or its `oneof`
+    unset beside fields it doesn't know. It is left out of the value,
+    listed by `Kept::not_understood` (its list, its key, and the keys of
+    the items it is inside) for the kind to show and never act on, and
+    written back as the bytes read, after the item it followed when
+    read, or the nearest earlier one still there, else first.
+
+  `Kept::write` encodes the next value with all of that put back: each
+  item matched to the one read by its `(yori.key)`, each map value by its
+  key, so an item removed is gone with what it had and a new one has
+  nothing. A write never drops a change silently: a new item with the key
+  of one kept whole, or two items with one key, fail it
+  (`NotWritten`). Outside lists and maps, a message is read as any other:
+  a new `oneof` case there needs a required feature, so a release past
+  `required` knows every case. Enums are open: a number this release
+  doesn't know stays in the value as that number and is written back.
+  `FileBody::write_new` writes a new file the same way, with nothing
+  kept. Both write `required` themselves: every feature marked on a case
+  or value the body sets, kept parts included, so a kind never works it
+  out.
+- **A record** (`FileRecord<T>`, for a message marked `(yori.record)`)
+  is read on its own: `Record::Understood` with its value, or
+  `Record::NotUnderstood` with the bytes read, for the kind to skip and
+  copy while it reads the file's other records. Records may grow within
+  a major as a list's items do. A record never changes once written, so
+  a rewrite copies the bytes it read. `FileRecord::write` encodes a new
+  one and gives, with its bytes, the features it requires, worked out as
+  a body's are. Its file's `required` must hold them all before the
+  record goes in: the kind adds any it lacks to the file's `required`,
+  which sits in the top message before the records, so it may mean writing
+  the file's top message again, through `Kept::write`, before appending.
+- **A text file** (JSON) carries `"required": [...]` beside its own keys;
+  `read_json` reads it first and refuses the file, so it is left alone,
+  when this release lacks one, before reading the rest. Every struct of a
+  file that is rewritten, and every struct variant of its enums, has
+  `#[serde(flatten)] other: OtherKeys`, the keys it doesn't know, and
+  every enum is an `OrUnknown<T>`: a variant it
+  doesn't know, or a known one that is malformed, is kept as it was,
+  written back unchanged and never acted on. A number in a key it doesn't
+  know comes back as the value read: every float exactly, and every
+  integer within 64 bits (`i64` or `u64`). So Yori's text files hold no
+  integer past 64 bits, a rule held in review rather than by a check:
+  one past it would come back as the nearest float.
+
+A file's header and its file major (the number after its magic, or alone)
+are each kind's, read before its body as today: a newer one leaves the
+file alone.
 
 ## Capabilities
 

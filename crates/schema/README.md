@@ -37,7 +37,8 @@ A generated folder that is or holds a schema folder, or that holds a
 folder, is refused: it holds generated files alone.
 
 - `generate` compiles every `.proto` file under each `source` (protox,
-  in Rust: no `protoc`), writes the Rust prost-build makes, a `mod.rs`
+  in Rust: no `protoc`), writes the Rust prost-build makes (each message
+  naming itself, `prost::Name`), a `mod.rs`
   that includes each package's file, and `descriptors.binpb` (every schema
   and what it imports, with every option, without comments) into
   `generated`, and the registry's constants into the capabilities'
@@ -62,7 +63,9 @@ The rules it holds, how to change a schema and how to add a capability:
 `proto/yori/options.proto` is built in and given to every schema as
 `import "yori/options.proto";` (a repository's own file of that name is
 refused): `(yori.file)` marks a file's top message with its kind's
-name, `(yori.key)` the key of a keyed list's items,
+name, `(yori.record)` a message written on its own inside a file of the
+kind it names (nothing holds it, it is never also a top message, and its
+kind holds within a major), `(yori.key)` the key of a keyed list's items,
 `(yori.requires)` the required feature a `oneof` case needs and
 `(yori.value_requires)` an enum value's (two options, as an extension's
 name is one per package).
@@ -73,8 +76,10 @@ A rule of the schema check goes in `src/schema_check/`: one compared with
 the baseline in `compare.rs` (reserved entries in `reserved.rs`, Yori's
 options in `option_changes.rs`), one that holds for every schema in
 `every_schema.rs` (where a key may be, `keys.rs`), one for file schemas
-in `file_rules.rs` (with `file_types.rs`, what a file body can hold, and
-`top_messages.rs`, each file's top message). Yori's options are read
+in `file_rules.rs` (a `oneof` alone in its message, growth only where
+it is kept, with `file_types.rs`, what a file body can hold,
+`top_messages.rs`, each file's top message, and `records.rs`, each
+record). Yori's options are read
 through `options.rs` alone. Give it a `Rule` in
 `src/breach.rs`, and a test in `src/schema_check/tests.rs` that a schema
 breaking it is refused and the change it allows passes. A rule of the

@@ -1,0 +1,48 @@
+//! Keeping what a release doesn't understand of the files Yori keeps: the
+//! helpers every kind of file is read and written through, so a release
+//! that reads a file a later release of its file major wrote writes back
+//! every field, item and key it doesn't know, and one that lacks a feature
+//! the file requires leaves the file alone.
+//!
+//! - **Binary files**, whose bodies are Protocol Buffers: a kind's
+//!   [`FileBody`] reads a body as its generated type, without the items it
+//!   can't understand, and keeps what it read in a [`Kept`]. [`Kept::write`]
+//!   (and [`FileBody::write_new`] for a new file) writes the next value
+//!   with everything not understood carried in as the bytes read: fields
+//!   it doesn't know, recursively; a keyed list's items matched by their
+//!   `(yori.key)` and a map's values by their key; an item it can't
+//!   understand written back whole, in its place. It works out the body's
+//!   `required` itself, and refuses ([`NotWritten`]) a change it can't
+//!   apply rather than drop it. A [`FileRecord`] reads a record, or keeps
+//!   the bytes of one it can't understand, and writes a new one with the
+//!   features it requires, for the kind to add to its file's `required`.
+//! - **Text files**, in JSON: [`OtherKeys`] on every struct that is
+//!   rewritten and [`OrUnknown`] on every enum, read through
+//!   [`read_json`].
+//!
+//! Both say why a file isn't read in a [`NotRead`]: a feature it requires
+//! that this release lacks ([`NeedsFeatures`]: leave the file alone, say
+//! so, never write it), or a body that doesn't decode. A file's header
+//! and its file major are each kind's own, read before its body.
+
+mod body;
+mod keys;
+mod not_read;
+mod not_understood;
+mod not_written;
+mod read;
+mod record;
+mod required;
+mod schema;
+mod text;
+mod understood;
+mod wire;
+mod write;
+
+pub use body::{FileBody, Kept};
+pub use keys::ItemKey;
+pub use not_read::{NeedsFeatures, NotRead};
+pub use not_understood::NotUnderstood;
+pub use not_written::NotWritten;
+pub use record::{FileRecord, Record, WrittenRecord};
+pub use text::{OrUnknown, OtherKeys, read_json};

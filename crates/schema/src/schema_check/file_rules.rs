@@ -7,17 +7,20 @@ use prost_reflect::{DescriptorPool, EnumDescriptor, Kind, MessageDescriptor};
 
 use super::file_types::FileTypes;
 use super::options::names_feature;
-use super::top_messages;
+use super::{records, top_messages};
 use crate::breach::{Breach, Rule};
 
-/// Every breach of a file's top message, every list of messages in a file
+/// Every breach of a file's top message or a record, every `oneof` sharing
+/// its message, every list of messages in a file
 /// schema whose items haven't exactly one key, and every `oneof` case or
 /// enum value added since `released` to a `oneof` or enum it had that is
 /// neither inside a keyed list's items nor behind a required feature.
 pub(super) fn check_file_rules(released: &DescriptorPool, current: &DescriptorPool) -> Vec<Breach> {
     let types = FileTypes::of(current);
     let mut breaches = top_messages::check_top_messages(current, &types);
+    breaches.extend(records::check_records(current, &types));
     breaches.extend(lists_without_key(&types));
+    breaches.extend(types.messages().filter_map(oneof_not_alone));
     for message in types.messages() {
         if let Some(old) = released.get_message_by_name(message.full_name()) {
             breaches.extend(grown_oneofs(&types, &old, message));
@@ -44,6 +47,21 @@ fn lists_without_key(types: &FileTypes) -> Vec<Breach> {
         }
     }
     breaches
+}
+
+/// A `oneof` has its message to itself, so an unknown field beside one
+/// that arrived unset is always a case the reader doesn't know.
+fn oneof_not_alone(message: &MessageDescriptor) -> Option<Breach> {
+    let mut oneofs = message.oneofs().filter(|oneof| !oneof.is_synthetic());
+    let oneof = oneofs.next()?;
+    let beside = message.fields().filter(|field| field.containing_oneof().is_none_or(|of| of.name() != oneof.name()));
+    let beside: Vec<String> = beside.map(|field| field.name().to_string()).collect();
+    if beside.is_empty() {
+        return None;
+    }
+    let found =
+        format!("oneof {} has {} beside it: a oneof has its message to itself", oneof.name(), beside.join(", "));
+    Some(Breach::new(Rule::OneofNotAlone, message.full_name(), found))
 }
 
 fn grown_oneofs(types: &FileTypes, old: &MessageDescriptor, new: &MessageDescriptor) -> Vec<Breach> {

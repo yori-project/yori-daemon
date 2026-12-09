@@ -21,26 +21,32 @@
 # reads, which warns only in that build, fails it. The generated
 # Protocol Buffers code and capability constants are what the schemas and
 # the registry make, and every change since the last release's baseline
-# is an addition within its protocol major (`yori-schema check`).
+# is an addition within its protocol major (`yori-schema check`), the
+# keeping helpers' example's too.
 # The daemon's rules, which its `check` runs.
-daemon-rules: pins-stand-alone zig-stand-alone daemon-scenario-ends-apart (ships-without-harness "yori") (daemon-yori-schema "check")
+daemon-rules: pins-stand-alone zig-stand-alone daemon-scenario-ends-apart (ships-without-harness "yori") (daemon-yori-schema "check") (daemon-yori-schema "check" keeping-example)
     cargo run --locked --quiet --bin yori-pins -- check
     cargo run --locked --quiet --bin yori-pins -- package
     cargo clippy --locked -p yori -- -D warnings
 
 # yori-schema, built as `just check` builds it (docs/engineering/testing.md,
-# "One build"), run here, where `schemas.toml` says what it generates and
-# checks (crates/schema/README.md).
+# "One build"), run in `folder`, where `schemas.toml` says what it
+# generates and checks (crates/schema/README.md): here, or the keeping
+# helpers' example.
 [private]
-daemon-yori-schema command:
+daemon-yori-schema command folder=".":
     cargo build --quiet --locked --workspace --bin yori-schema
-    "${CARGO_TARGET_DIR:-target}/debug/yori-schema" {{ command }}
+    binary="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/yori-schema" && cd {{ folder }} && "$binary" {{ command }}
+
+# The keeping helpers' example (crates/proto/tests/keeping/example): its
+# schemas, generated and checked as this repository's are.
+keeping-example := "crates/proto/tests/keeping/example"
 
 # Every schema's generated Rust and descriptors, and the capability
 # constants, written again from the schemas and the registry. Never edit
 # them by hand; after a rebase, run this rather than merge them.
 # Generate the Protocol Buffers code and the capability constants.
-daemon-protos: (daemon-yori-schema "generate")
+daemon-protos: (daemon-yori-schema "generate") (daemon-yori-schema "generate" keeping-example)
 
 # Run at each release, before its version is committed
 # (docs/engineering/releases.md, "Each release"): `just check` compares

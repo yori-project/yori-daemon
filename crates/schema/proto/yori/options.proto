@@ -26,6 +26,10 @@ extend google.protobuf.MessageOptions {
   // and what a daemon says about a file use. Its field 1 is `repeated
   // string required`, the features a reader must know to read the file.
   string file = 50004;
+  // Marks a message written on its own inside a file of the kind it names
+  // (a history file's entries, each appended after its header): nothing
+  // holds it, so it is no top message, yet it belongs to that file.
+  string record = 50005;
 }
 
 extend google.protobuf.EnumValueOptions {

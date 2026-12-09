@@ -47,6 +47,8 @@
 //! still speaks, to ask a daemon of an older build to hand over.
 //! [`structure`] is the structure documents: each
 //! session's tabs and splits, and each machine's pins and groups.
+//! [`keeping`] is how each kind of file Yori keeps is read and rewritten
+//! keeping what a release doesn't understand of it.
 
 pub mod bridge;
 /// Every capability's name, by the constant code names it with: generated
@@ -58,6 +60,7 @@ pub mod chat;
 pub mod chat_id;
 pub mod conversation;
 pub mod holder;
+pub mod keeping;
 pub mod letter;
 pub mod relay;
 pub mod release;

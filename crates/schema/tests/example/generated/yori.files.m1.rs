@@ -7,6 +7,16 @@ pub struct Notebook {
     #[prost(message, repeated, tag = "2")]
     pub pages: ::prost::alloc::vec::Vec<Page>,
 }
+impl ::prost::Name for Notebook {
+    const NAME: &'static str = "Notebook";
+    const PACKAGE: &'static str = "yori.files.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.files.m1.Notebook".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.files.m1.Notebook".into()
+    }
+}
 /// One page, matched by its id when the file is rewritten.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Page {
@@ -14,4 +24,14 @@ pub struct Page {
     pub id: u64,
     #[prost(string, tag = "2")]
     pub text: ::prost::alloc::string::String,
+}
+impl ::prost::Name for Page {
+    const NAME: &'static str = "Page";
+    const PACKAGE: &'static str = "yori.files.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.files.m1.Page".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.files.m1.Page".into()
+    }
 }

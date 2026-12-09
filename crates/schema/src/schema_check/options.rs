@@ -9,6 +9,7 @@ use prost_reflect::{
 /// schema imports `yori/options.proto`) is set nowhere.
 pub(super) struct YoriOptions {
     file: Option<ExtensionDescriptor>,
+    record: Option<ExtensionDescriptor>,
     key: Option<ExtensionDescriptor>,
     requires: Option<ExtensionDescriptor>,
     value_requires: Option<ExtensionDescriptor>,
@@ -18,6 +19,7 @@ impl YoriOptions {
     pub fn of(pool: &DescriptorPool) -> YoriOptions {
         YoriOptions {
             file: pool.get_extension_by_name("yori.file"),
+            record: pool.get_extension_by_name("yori.record"),
             key: pool.get_extension_by_name("yori.key"),
             requires: pool.get_extension_by_name("yori.requires"),
             value_requires: pool.get_extension_by_name("yori.value_requires"),
@@ -28,6 +30,12 @@ impl YoriOptions {
     /// empty kind included).
     pub fn file_kind(&self, message: &MessageDescriptor) -> Option<String> {
         text(&message.options(), self.file.as_ref())
+    }
+
+    /// The kind `(yori.record)` gives a message, if it is set at all (an
+    /// empty kind included).
+    pub fn record_kind(&self, message: &MessageDescriptor) -> Option<String> {
+        text(&message.options(), self.record.as_ref())
     }
 
     /// Whether `(yori.key)` marks a field.

@@ -2,7 +2,7 @@
 //! schema's package, the only one of its kind in that package, and its
 //! field 1 `repeated string required`, the features a reader must know to
 //! read the file. Every other message of a file schema's package is held
-//! by one.
+//! by one, or is a record of a file's kind (`records.rs`).
 
 use std::collections::HashMap;
 
@@ -18,13 +18,15 @@ const REQUIRED_FIELD: &str = "required";
 /// Every top message out of place, with no kind, of a kind another of its
 /// package has, or whose field 1 isn't `repeated string required`; and
 /// every message of a file schema's package that nothing holds and that
-/// isn't a top message.
+/// is neither a top message nor a record.
 pub(super) fn check_top_messages(pool: &DescriptorPool, types: &FileTypes) -> Vec<Breach> {
     let mut kinds: HashMap<(String, String), String> = HashMap::new();
     let mut breaches = Vec::new();
     for message in pool.all_messages() {
         let Some(kind) = types.options().file_kind(&message) else {
-            breaches.extend(unheld(types, &message));
+            if types.options().record_kind(&message).is_none() {
+                breaches.extend(unheld(types, &message));
+            }
             continue;
         };
         let place = (message.package_name().to_string(), kind.clone());
@@ -37,7 +39,8 @@ pub(super) fn check_top_messages(pool: &DescriptorPool, types: &FileTypes) -> Ve
     breaches
 }
 
-fn holds_files(message: &MessageDescriptor) -> bool {
+/// Whether a message is in a file schema's package, `yori.files.m<major>`.
+pub(super) fn holds_files(message: &MessageDescriptor) -> bool {
     Package::parse(message.package_name()).is_some_and(|package| package.holds_files())
 }
 
@@ -45,7 +48,7 @@ fn unheld(types: &FileTypes, message: &MessageDescriptor) -> Option<Breach> {
     if !holds_files(message) || types.is_held(message.full_name()) {
         return None;
     }
-    let found = "nothing holds it and it isn't a file's top message: mark it (yori.file) or hold it";
+    let found = "nothing holds it and it isn't a file's top message: mark it (yori.file) or (yori.record), or hold it";
     Some(Breach::new(Rule::FileTopMessage, message.full_name(), found))
 }
 

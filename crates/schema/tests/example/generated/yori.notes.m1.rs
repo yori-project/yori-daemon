@@ -9,6 +9,16 @@ pub struct Note {
     #[prost(enumeration = "Colour", tag = "3")]
     pub colour: i32,
 }
+impl ::prost::Name for Note {
+    const NAME: &'static str = "Note";
+    const PACKAGE: &'static str = "yori.notes.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.notes.m1.Note".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.notes.m1.Note".into()
+    }
+}
 /// What colour a note is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
