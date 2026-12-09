@@ -1,0 +1,2 @@
+HistoryEntry { number: 37, at: 1765000000000, what: TypedInto { terminal: 18446744073709551614, address: "s2", by: Person { name: "s3", fingerprint: Some(Fingerprint([251, 250, 249, 248, 247, 246, 245, 244])), you: false }, from: Some(18446744073709551602), from_address: Some("s14"), times: 18446744073709551600, last: 18446744073709551599 } }
+HistoryEntry { number: 38, at: 1765000000000, what: TypingDropped { entries: 18446744073709551614 } }

@@ -46,3 +46,13 @@ fn a_record_written_says_the_features_its_cases_require() {
     let plain = notes().write(&this::Note { content: Some(papers), text: "met".into() });
     assert!(plain.required.is_empty(), "{:?}", plain.required);
 }
+
+#[test]
+fn a_record_s_bytes_say_the_features_it_requires_as_its_writer_did() {
+    let pens = later::Content { content: Some(later::content::Content::Pens(3)) };
+    let later_note = later::Note { content: Some(pens), text: "stocked".into(), page: 9 }.encode_to_vec();
+    assert_eq!(notes().required(&later_note).unwrap(), BTreeSet::from(["pens".to_string()]));
+    let papers = this::Content { content: Some(this::content::Content::Papers("minutes".into())) };
+    let plain = notes().write(&this::Note { content: Some(papers), text: "met".into() });
+    assert_eq!(notes().required(&plain.bytes).unwrap(), plain.required);
+}

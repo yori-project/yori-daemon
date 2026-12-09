@@ -2,6 +2,7 @@
 //! release works with and as what a rewrite carries, and written, `required`
 //! and all, only through here.
 
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use anyhow::{Context, bail};
@@ -21,6 +22,15 @@ use super::write::{encode_without, write};
 /// Field 1 of every file's top message: the features a reader must know.
 const REQUIRED_FIELD: u32 = 1;
 
+/// A body written again: its bytes, and each item kept whole that an item
+/// this release wrote at its key replaced (a key names one fact, so the
+/// newest wins), for the kind to say rather than drop it silently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rewritten {
+    pub bytes: Vec<u8>,
+    pub replaced: Vec<NotUnderstood>,
+}
+
 /// A kind of binary file's body, `T`, its top message, and the features
 /// this release knows of it.
 #[derive(Debug, Clone)]
@@ -29,16 +39,6 @@ pub struct FileBody<T> {
     descriptor: MessageDescriptor,
     kind: String,
     knows: &'static [&'static str],
-    body: PhantomData<fn() -> T>,
-}
-
-/// What a body read had that this release doesn't understand, for the
-/// next write of its file to carry.
-#[derive(Debug, Clone)]
-pub struct Kept<T> {
-    schema: Schema,
-    descriptor: MessageDescriptor,
-    read: ReadMessage,
     body: PhantomData<fn() -> T>,
 }
 
@@ -74,7 +74,8 @@ impl<T: Message + Name + Default> FileBody<T> {
     /// `required` is read first, alone: a body needing a feature this
     /// release lacks is refused before anything else of it is read.
     pub fn read(&self, body: &[u8]) -> Result<(T, Kept<T>), NotRead> {
-        NeedsFeatures::check(&required(body)?, self.knows).map_err(NotRead::NeedsFeatures)?;
+        let required = required(body)?;
+        NeedsFeatures::check(&required, self.knows).map_err(NotRead::NeedsFeatures)?;
         let parsed =
             parse(&self.schema, &self.descriptor, &Bytes::copy_from_slice(body)).map_err(NotRead::Malformed)?;
         let value = T::decode(parsed.understood.as_slice()).map_err(|error| NotRead::Malformed(error.to_string()))?;
@@ -82,6 +83,7 @@ impl<T: Message + Name + Default> FileBody<T> {
             schema: self.schema.clone(),
             descriptor: self.descriptor.clone(),
             read: parsed.read,
+            required: required.into_iter().collect(),
             body: PhantomData,
         };
         Ok((value, kept))
@@ -89,16 +91,49 @@ impl<T: Message + Name + Default> FileBody<T> {
 
     /// `value` as a new file's body.
     pub fn write_new(&self, value: &T) -> Result<Vec<u8>, NotWritten> {
-        write_body(&self.schema, &self.descriptor, &ReadMessage::default(), value)
+        self.write_new_requiring(value, &BTreeSet::new())
     }
+
+    /// As [`write_new`](Self::write_new), its `required` holding `also`
+    /// too: the features of the records that follow the body in its file.
+    pub fn write_new_requiring(&self, value: &T, also: &BTreeSet<String>) -> Result<Vec<u8>, NotWritten> {
+        // Nothing was read, so nothing kept is replaced.
+        write_body(&self.schema, &self.descriptor, &ReadMessage::default(), value, also).map(|body| body.bytes)
+    }
+}
+
+/// What a body read had that this release doesn't understand, for the
+/// next write of its file to carry, and the features it said it requires.
+#[derive(Debug, Clone)]
+pub struct Kept<T> {
+    schema: Schema,
+    descriptor: MessageDescriptor,
+    read: ReadMessage,
+    required: BTreeSet<String>,
+    body: PhantomData<fn() -> T>,
 }
 
 impl<T: Message> Kept<T> {
     /// `value` as its file's body, with everything this release read and
-    /// doesn't understand carried in, as the bytes it read. Refused, so
-    /// nothing is written, when it holds a change this can't apply.
-    pub fn write(&self, value: &T) -> Result<Vec<u8>, NotWritten> {
-        write_body(&self.schema, &self.descriptor, &self.read, value)
+    /// doesn't understand carried in, as the bytes it read, but for an item
+    /// kept whole whose key an item in `value` holds: replaced by it, and
+    /// reported. Refused, so nothing is written, when it holds a change
+    /// this can't apply.
+    pub fn write(&self, value: &T) -> Result<Rewritten, NotWritten> {
+        self.write_requiring(value, &BTreeSet::new())
+    }
+
+    /// As [`write`](Self::write), its `required` holding `also` too: the
+    /// features of the records that follow the body in its file.
+    pub fn write_requiring(&self, value: &T, also: &BTreeSet<String>) -> Result<Rewritten, NotWritten> {
+        write_body(&self.schema, &self.descriptor, &self.read, value, also)
+    }
+
+    /// The features the body said it requires when it was read: what its
+    /// file holds now, which a record appended to it must need no more
+    /// than.
+    pub fn required(&self) -> &BTreeSet<String> {
+        &self.required
     }
 
     /// Every item this release read and can't understand: a kind lists
@@ -108,22 +143,25 @@ impl<T: Message> Kept<T> {
     }
 }
 
-/// The body: `required` worked out from everything written, then `value`
-/// with what was read carried in.
+/// The body: `required` worked out from everything written, with `also`,
+/// then `value` with what was read carried in.
 fn write_body(
     schema: &Schema,
     descriptor: &MessageDescriptor,
     read: &ReadMessage,
     value: &impl Message,
-) -> Result<Vec<u8>, NotWritten> {
-    let rest = write(schema, descriptor, read, &encode_without(value, REQUIRED_FIELD))?;
+    also: &BTreeSet<String>,
+) -> Result<Rewritten, NotWritten> {
+    let (rest, replaced) = write(schema, descriptor, read, &encode_without(value, REQUIRED_FIELD))?;
     let written = DynamicMessage::decode(descriptor.clone(), rest.as_slice()).expect("a body written reads");
+    let mut required = required_features(schema, &written);
+    required.extend(also.iter().cloned());
     let mut body = Vec::new();
-    for feature in required_features(schema, &written) {
+    for feature in required {
         body.extend(delimited(REQUIRED_FIELD, feature.as_bytes()));
     }
     body.extend(rest);
-    Ok(body)
+    Ok(Rewritten { bytes: body, replaced })
 }
 
 /// The features a body requires: its field 1 alone, read before anything

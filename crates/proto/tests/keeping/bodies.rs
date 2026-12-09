@@ -76,6 +76,18 @@ fn a_body_s_required_features_are_those_of_what_is_written_kept_parts_included()
 }
 
 #[test]
+fn a_body_s_required_features_take_those_of_the_records_after_it() {
+    let pens_and_glass = ["glass".to_string(), "pens".to_string()].into();
+    let new = desk_body().write_new_requiring(&this::Desk::default(), &pens_and_glass).unwrap();
+    assert_eq!(this::Desk::decode(new.as_slice()).unwrap().required, ["glass", "pens"]);
+    let (_, kept) = desk_body().read(&new).unwrap();
+    assert_eq!(kept.required(), &pens_and_glass, "what the body read said it requires");
+    let glass = ["glass".to_string()].into();
+    let again = kept.write_requiring(&this::Desk::default(), &glass).unwrap().bytes;
+    assert_eq!(this::Desk::decode(again.as_slice()).unwrap().required, ["glass"], "worked out again, not kept");
+}
+
+#[test]
 fn a_body_requiring_a_feature_this_release_lacks_is_refused_before_the_rest_is_read() {
     let needs = later::Desk { required: vec!["pens".into(), "brass".into()], ..later_desk(vec![]) };
     let mut bytes = needs.encode_to_vec();

@@ -2,7 +2,8 @@
 //! session's or the machine's bound, removed sessions' histories deleted
 //! once kept long enough, and the timer for whatever is due next.
 
-use super::on_disk::{encode, typing_whole, whole_file};
+use super::on_disk::typing_whole;
+use super::stored::Stored;
 use super::typing::drop_typing;
 use super::writer::Op;
 use super::{History, Inner, KEPT_FOR, MACHINE_BYTES, MAX_BYTES, MAX_ENTRIES, Pending, SessionLog, is_note};
@@ -57,7 +58,7 @@ impl History {
             }
             // An ended history may go whole; a live one keeps its newest
             // entry (and its numbering and who is in it).
-            let real = |s: &SessionLog| s.entries.iter().filter(|(e, _)| !is_note(e)).count();
+            let real = |s: &SessionLog| s.entries.iter().filter(|e| !is_note(e)).count();
             let pick = inner
                 .sessions
                 .iter()
@@ -77,8 +78,7 @@ impl History {
             let gone = drop_tenth(log);
             inner.total = inner.total.saturating_sub(gone);
             if self.dir.is_some() {
-                let whole = whole_file(log);
-                self.send(Op::Whole { id, bytes: whole });
+                self.send_whole(id, log);
             }
         }
     }
@@ -134,17 +134,17 @@ pub(super) fn drop_tenth(log: &mut SessionLog) -> usize {
     const NOTE: usize = 32;
     let before = log.bytes;
     let mut dropped = 0u64;
-    let mut last: Option<HistoryEntry> = None;
-    let pop = |log: &mut SessionLog| -> Option<HistoryEntry> {
-        let (e, len) = log.entries.pop_front()?;
-        log.bytes = log.bytes.saturating_sub(len);
+    let mut last: Option<Stored> = None;
+    let pop = |log: &mut SessionLog| -> Option<Stored> {
+        let e = log.entries.pop_front()?;
+        log.bytes = log.bytes.saturating_sub(e.size());
         Some(e)
     };
     // The note of an earlier drop goes too, its count carried on.
-    if log.entries.front().is_some_and(|(e, _)| is_note(e))
+    if log.entries.front().is_some_and(is_note)
         && let Some(note) = pop(log)
     {
-        if let Happened::Dropped { entries } = note.what {
+        if let Some(HistoryEntry { what: Happened::Dropped { entries }, .. }) = note.understood() {
             dropped += entries;
         }
         last = Some(note);
@@ -162,10 +162,10 @@ pub(super) fn drop_tenth(log: &mut SessionLog) -> usize {
         }
     }
     if let Some(last) = last {
-        let note = HistoryEntry { number: last.number, at: last.at, what: Happened::Dropped { entries: dropped } };
-        let bytes = encode(&note).len();
-        log.bytes += bytes;
-        log.entries.push_front((note, bytes));
+        let what = Happened::Dropped { entries: dropped };
+        let note = Stored::new(HistoryEntry { number: last.number(), at: last.at(), what });
+        log.bytes += note.size();
+        log.entries.push_front(note);
     }
     before.saturating_sub(log.bytes)
 }

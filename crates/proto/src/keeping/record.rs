@@ -67,6 +67,16 @@ impl<T: Message + Name + Default> FileRecord<T> {
         T::decode(parsed.understood.as_slice()).map(Record::Understood).map_err(|e| malformed(e.to_string()))
     }
 
+    /// The features a record's bytes require, worked out as a body's are:
+    /// every feature this release's schema marks on a case or value it
+    /// sets, in a record it can't understand too. A kind joins its
+    /// records' for its file's `required` when it writes the file whole.
+    pub fn required(&self, record: &[u8]) -> Result<BTreeSet<String>, NotRead> {
+        let dynamic = DynamicMessage::decode(self.descriptor.clone(), record)
+            .map_err(|error| NotRead::Malformed(error.to_string()))?;
+        Ok(required_features(&self.schema, &dynamic))
+    }
+
     /// A new record, written once and never encoded again, with every
     /// feature marked on a case or value it sets.
     pub fn write(&self, value: &T) -> WrittenRecord {

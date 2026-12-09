@@ -1,5 +1,14 @@
 //! Legacy's types as Yori's own, in this one place: what the daemon's
-//! readers of older state formats turn into the state they load.
+//! readers of older state formats turn into the state they load, and its
+//! readers of legacy history files into the entries they keep.
+
+mod control;
+mod conversation;
+mod history;
+mod history_format_1;
+mod invites;
+mod role;
+mod trust;
 
 use super::{AgentNeeds, AgentState, BuildInfo};
 
@@ -36,3 +45,6 @@ impl From<AgentNeeds> for crate::AgentNeeds {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

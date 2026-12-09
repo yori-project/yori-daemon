@@ -11,11 +11,13 @@
 //!   with everything not understood carried in as the bytes read: fields
 //!   it doesn't know, recursively; a keyed list's items matched by their
 //!   `(yori.key)` and a map's values by their key; an item it can't
-//!   understand written back whole, in its place. It works out the body's
-//!   `required` itself, and refuses ([`NotWritten`]) a change it can't
-//!   apply rather than drop it. A [`FileRecord`] reads a record, or keeps
+//!   understand written back whole, in its place, unless an item this
+//!   release writes at its key replaces it, reported in [`Rewritten`]. It
+//!   works out the body's `required` itself, and refuses ([`NotWritten`])
+//!   a change it can't apply rather than drop it. A [`FileRecord`] reads a record, or keeps
 //!   the bytes of one it can't understand, and writes a new one with the
-//!   features it requires, for the kind to add to its file's `required`.
+//!   features it requires, for the kind to add to its file's `required`
+//!   ([`Kept::write_requiring`]), as it works out a kept one's.
 //! - **Text files**, in JSON: [`OtherKeys`] on every struct that is
 //!   rewritten and [`OrUnknown`] on every enum, read through
 //!   [`read_json`].
@@ -39,7 +41,7 @@ mod understood;
 mod wire;
 mod write;
 
-pub use body::{FileBody, Kept};
+pub use body::{FileBody, Kept, Rewritten};
 pub use keys::ItemKey;
 pub use not_read::{NeedsFeatures, NotRead};
 pub use not_understood::NotUnderstood;

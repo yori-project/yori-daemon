@@ -1,19 +1,26 @@
-//! A session's history files as 0.1.1 keeps them, held to golden bytes
-//! (`history/`): format 2's, which its writer writes, made from samples
-//! of an entry of every kind as legacy has them; and format 1's, which
-//! 0.1.1 never writes but reads, made from history format 1's entries and
-//! framed as its reader expects, then read and written again in format 2
-//! by a starting daemon. Typing entries are in a file of their own, as a
-//! daemon keeps them. The writing tests (`release_*`) go once the writer
-//! stops being 0.1.1's; the reading ones stay while a daemon reads 0.1.1's
-//! files.
+//! A session's history files held to golden bytes, in a file and a typing
+//! entries' file each, as a daemon keeps them:
+//!
+//! - **0.1.1's** (`golden/0.1.1/history/`): format 2's, which its writer
+//!   wrote, and format 1's, which it read but never wrote, framed here
+//!   from legacy's entries as its reader expects. A starting daemon reads
+//!   each and writes it again in this build's format, holding the same.
+//!   These stay while a daemon reads 0.1.1's files.
+//! - **0.1.2's** (`golden/0.1.2/history/`): an entry of every kind as this
+//!   build writes it (until its writer stops being 0.1.2's), read back by
+//!   every later release of its file major.
+//!
+//! What each is read as is held by its own golden file, its entries'
+//! `Debug` (`<file>.txt`), so a later change to Yori's own types can't
+//! change what an old file reads as unseen.
 
 use super::*;
-use crate::golden::{holds, put};
+use crate::golden::put;
 use crate::history::on_disk::{typing_whole, whole_file};
-use yori_golden::{samples_of_variant, variant_names};
+use yori_golden::{GoldenFolder, samples_of_variant, variant_names};
 use yori_net::file_format::FileFormat;
-use yori_proto::legacy::{self, history_format_1};
+use yori_proto::InviteEnd;
+use yori_proto::legacy::{self as frozen, history_format_1};
 
 /// The session the files are of, and its name.
 const SESSION: u64 = 7;
@@ -23,124 +30,171 @@ const NAME: &str = "api";
 /// so a session they say ended hasn't expired.
 const AT: u64 = 1_765_000_000_000;
 
-#[tokio::test]
-async fn release_writes_a_history_and_its_typing_entries() {
-    let (typing, rest) = entries().into_iter().partition::<Vec<HistoryEntry>, _>(is_typing);
-    let mut log = SessionLog::new(NAME);
-    log.entries = rest.iter().map(|e| (e.clone(), encode(e).len())).collect();
-    log.typing = typing.iter().map(|e| (e.clone(), encode(e).len())).collect();
-    let home = Scratch::new();
-    let h = History::new(Some(&home.0), Events::new(), quiet(), test_clock(AT).0);
-    h.send(Op::Whole { id: SESSION, bytes: whole_file(&log) });
-    h.send(Op::Typing { id: SESSION, bytes: typing_whole(&log) });
-    written(&h).await;
-    holds(&file(&dir(&home.0), SESSION), &format_2_file(LOG));
-    holds(&typing_file(&dir(&home.0), SESSION), &format_2_file(TYPING_LOG));
-}
-
-#[test]
-fn reads_a_history_and_its_typing_entries_until_legacy_goes() {
-    let (typing, rest) = entries().into_iter().partition::<Vec<HistoryEntry>, _>(is_typing);
-    let home = Scratch::new();
-    std::fs::create_dir_all(dir(&home.0)).unwrap();
-    let (history, typed) = (file(&dir(&home.0), SESSION), typing_file(&dir(&home.0), SESSION));
-    put(&format_2_file(LOG), &history);
-    put(&format_2_file(TYPING_LOG), &typed);
-    for (path, kept) in [(history, rest), (typed, typing)] {
-        let read = read_file(&path).unwrap();
-        assert_eq!((read.name.as_str(), read.torn, read.older), (NAME, false, false), "{}", path.display());
-        assert_eq!(read.entries, kept, "{}: read otherwise", path.display());
-    }
-}
-
-/// Format 1 as 0.1.1's file format frames it, which 0.1.1 reads but
-/// never writes: the entries framed by hand, the header by its own code.
-#[test]
-fn release_frames_a_format_1_history() {
-    let (typing, rest) = format_1_entries().into_iter().partition::<Vec<_>, _>(is_format_1_typing);
-    let golden = crate::golden::folder();
-    golden.check(&format_1_file(LOG), &format_1_bytes(&rest));
-    golden.check(&format_1_file(TYPING_LOG), &format_1_bytes(&typing));
-}
-
-#[tokio::test]
-async fn reads_a_format_1_history_and_writes_it_again_in_format_2_until_legacy_goes() {
-    let (typing, rest) = format_1_entries().into_iter().partition::<Vec<_>, _>(is_format_1_typing);
-    let home = Scratch::new();
-    std::fs::create_dir_all(dir(&home.0)).unwrap();
-    let (history, typed) = (file(&dir(&home.0), SESSION), typing_file(&dir(&home.0), SESSION));
-    put(&format_1_file(LOG), &history);
-    put(&format_1_file(TYPING_LOG), &typed);
-    let mut read_as_format_1 = Vec::new();
-    for (path, kept) in [(&history, rest), (&typed, typing)] {
-        let read = read_file(path).unwrap();
-        assert_eq!((read.name.as_str(), read.torn, read.older), (NAME, false, true), "{}", path.display());
-        // Each start without the conversation and folder format 1 lacks.
-        let said = format!("{:?}", read.entries).replace(", conversation: None, folder: None", "");
-        assert_eq!(said, format!("{kept:?}"), "{}: read otherwise", path.display());
-        read_as_format_1.push(read.entries);
-    }
-    let h = History::new(Some(&home.0), Events::new(), quiet(), test_clock(AT).0);
-    h.load();
-    written(&h).await;
-    for (path, before) in [&history, &typed].into_iter().zip(read_as_format_1) {
-        let again = read_file(path).unwrap();
-        assert!(!again.older, "{}: written again in format {FORMAT}", path.display());
-        assert_eq!(again.entries, before, "{}: holding the same", path.display());
-    }
-}
+/// History format 2, 0.1.1's.
+const FORMAT_2: u32 = 2;
 
 /// A session's history file, and its typing entries' file.
 const LOG: &str = "log";
 const TYPING_LOG: &str = "typing.log";
 
-fn format_2_file(kind: &str) -> String {
-    format!("history/format-2/{SESSION:016x}.{kind}")
+#[tokio::test]
+async fn reads_a_format_2_history_and_writes_it_again_in_this_builds_format_until_legacy_goes() {
+    reads_and_writes_again(&crate::golden::folder(), "history/format-2").await;
 }
 
-fn format_1_file(kind: &str) -> String {
-    format!("history/format-1/{SESSION:016x}.{kind}")
+#[tokio::test]
+async fn reads_a_format_1_history_and_writes_it_again_in_this_builds_format_until_legacy_goes() {
+    reads_and_writes_again(&crate::golden::folder(), "history/format-1").await;
 }
 
-/// The samples of an entry of every kind, numbered in order, as legacy has them, and as
-/// this build reads legacy's bytes: field by field the same (their
-/// `Debug`).
-fn entries() -> Vec<HistoryEntry> {
-    let happened = (0..variant_names::<legacy::Happened>().len()).flat_map(samples_of_variant);
-    let sampled = (1..).zip(happened).map(|(number, what)| legacy::HistoryEntry { number, at: AT, what });
-    sampled.map(|sample| as_release(&sample)).collect()
+/// Formats 1 and 2 as 0.1.1's file format frames them, from legacy's
+/// entries of every kind: the bytes the reading tests above read. 0.1.1
+/// wrote format 2 and read format 1 but never wrote it. Compared only:
+/// 0.1.1's files are never written again.
+#[test]
+fn legacy_frames_a_format_1_and_a_format_2_history() {
+    let format_1 = (0..variant_names::<history_format_1::Happened>().len()).flat_map(samples_of_variant);
+    let format_1 = (1..).zip(format_1).map(|(number, what)| history_format_1::HistoryEntry { number, at: AT, what });
+    let (typing, rest): (Vec<_>, Vec<_>) = format_1.partition(|e| {
+        matches!(
+            e.what,
+            history_format_1::Happened::TypedInto { .. } | history_format_1::Happened::TypingDropped { .. }
+        )
+    });
+    legacy_frames("history/format-1", legacy::OLDEST, &rest, &typing);
+    let format_2 = (0..variant_names::<frozen::Happened>().len()).flat_map(samples_of_variant);
+    let format_2 = (1..).zip(format_2).map(|(number, what)| frozen::HistoryEntry { number, at: AT, what });
+    let (typing, rest): (Vec<_>, Vec<_>) = format_2
+        .partition(|e| matches!(e.what, frozen::Happened::TypedInto { .. } | frozen::Happened::TypingDropped { .. }));
+    legacy_frames("history/format-2", FORMAT_2, &rest, &typing);
 }
 
-/// `sample` as this build reads legacy's bytes of it.
-fn as_release(sample: &legacy::HistoryEntry) -> HistoryEntry {
-    let bytes = postcard::to_stdvec(sample).unwrap();
-    let read: HistoryEntry = postcard::from_bytes(&bytes).unwrap();
-    assert_eq!(format!("{read:?}"), format!("{sample:?}"), "this build reads legacy's entry otherwise");
-    read
+#[tokio::test]
+async fn release_writes_a_history_and_its_typing_entries() {
+    let (typing, rest) = every_entry().into_iter().partition::<Vec<HistoryEntry>, _>(is_typing);
+    let mut log = SessionLog::new(NAME);
+    log.entries = rest.into_iter().map(Stored::new).collect();
+    log.typing = typing.into_iter().map(Stored::new).collect();
+    let home = Scratch::new();
+    let h = History::new(Some(&home.0), Events::new(), quiet(), test_clock(AT).0);
+    h.send(Op::Whole { id: SESSION, bytes: whole_file(&log) });
+    h.send(Op::Typing { id: SESSION, bytes: typing_whole(&log) });
+    written(&h).await;
+    let golden = this_release();
+    golden.check(&format!("history/{}", file_name(LOG)), &std::fs::read(file(&dir(&home.0), SESSION)).unwrap());
+    let typed = std::fs::read(typing_file(&dir(&home.0), SESSION)).unwrap();
+    golden.check(&format!("history/{}", file_name(TYPING_LOG)), &typed);
 }
 
-/// The samples of a format 1 entry of every kind, numbered in order.
-fn format_1_entries() -> Vec<history_format_1::HistoryEntry> {
-    let happened = (0..variant_names::<history_format_1::Happened>().len()).flat_map(samples_of_variant);
-    (1..).zip(happened).map(|(number, what)| history_format_1::HistoryEntry { number, at: AT, what }).collect()
-}
-
-fn is_format_1_typing(e: &history_format_1::HistoryEntry) -> bool {
-    use history_format_1::Happened;
-    matches!(e.what, Happened::TypedInto { .. } | Happened::TypingDropped { .. })
-}
-
-/// A history file in format 1 holding `entries`: the header (the magic,
-/// format 1, the session's name, its length a big-endian `u16` first),
-/// then each entry, its length a big-endian `u32` first.
-fn format_1_bytes(entries: &[history_format_1::HistoryEntry]) -> Vec<u8> {
-    let mut bytes = FileFormat { writes: BEFORE_CONVERSATION, ..FILE_FORMAT }.frame(&[]);
-    bytes.extend(u16::try_from(NAME.len()).unwrap().to_be_bytes());
-    bytes.extend(NAME.as_bytes());
-    for entry in entries {
-        let body = postcard::to_stdvec(entry).unwrap();
-        bytes.extend(u32::try_from(body.len()).unwrap().to_be_bytes());
-        bytes.extend(body);
+#[test]
+fn reads_a_0_1_2_history_and_its_typing_entries_while_its_file_major_lasts() {
+    let golden = this_release();
+    let home = Scratch::new();
+    std::fs::create_dir_all(dir(&home.0)).unwrap();
+    for (path, kind) in [(file(&dir(&home.0), SESSION), LOG), (typing_file(&dir(&home.0), SESSION), TYPING_LOG)] {
+        let name = format!("history/{}", file_name(kind));
+        std::fs::write(&path, golden.read(&name)).unwrap();
+        let read = read_file(&path).unwrap();
+        assert_eq!((read.name.as_str(), read.torn, read.older), (NAME, false, false), "{name}");
+        golden.check(&format!("{name}.txt"), said(&understood(&read.entries)).as_bytes());
     }
-    bytes
+}
+
+/// The golden files of this release.
+fn this_release() -> GoldenFolder {
+    GoldenFolder::new(concat!(env!("CARGO_MANIFEST_DIR"), "/golden/0.1.2"))
+}
+
+/// The files in `golden`'s `folder`, each read as its `Debug` golden
+/// file says, then written again in [`FORMAT`] by a starting daemon,
+/// holding the same.
+async fn reads_and_writes_again(golden: &GoldenFolder, folder: &str) {
+    let home = Scratch::new();
+    std::fs::create_dir_all(dir(&home.0)).unwrap();
+    let (history, typed) = (file(&dir(&home.0), SESSION), typing_file(&dir(&home.0), SESSION));
+    let mut read_before = Vec::new();
+    for (path, kind) in [(&history, LOG), (&typed, TYPING_LOG)] {
+        let name = format!("{folder}/{}", file_name(kind));
+        put(&name, path);
+        let read = read_file(path).unwrap();
+        assert_eq!((read.name.as_str(), read.torn, read.older), (NAME, false, true), "{name}");
+        let entries = understood(&read.entries);
+        golden.check(&format!("{name}.txt"), said(&entries).as_bytes());
+        read_before.push(entries);
+    }
+    // Its writer thread stopped first: what load writes again is on disk
+    // when load returns, before the daemon answers anyone, written by load
+    // itself.
+    let h = History::new(Some(&home.0), Events::new(), quiet(), test_clock(AT).0);
+    h.stop();
+    h.load();
+    for (path, before) in [&history, &typed].into_iter().zip(read_before) {
+        let again = read_file(path).unwrap();
+        assert!(!again.older, "{}: written again in format {FORMAT}", path.display());
+        assert_eq!(understood(&again.entries), before, "{}: holding the same", path.display());
+    }
+}
+
+/// `entries` as their `Debug` golden file holds them: one a line.
+fn said(entries: &[HistoryEntry]) -> String {
+    entries.iter().map(|e| format!("{e:?}\n")).collect()
+}
+
+fn file_name(kind: &str) -> String {
+    format!("{SESSION:016x}.{kind}")
+}
+
+/// The samples of an entry of every kind, then each kind that may leave a
+/// value out leaving out all it may, numbered in order, as this build has
+/// them.
+fn every_entry() -> Vec<HistoryEntry> {
+    let happened = (0..variant_names::<Happened>().len()).flat_map(samples_of_variant::<Happened>);
+    let happened = happened.chain(leaving_out());
+    (1..).zip(happened).map(|(number, what)| HistoryEntry { number, at: AT, what }).collect()
+}
+
+/// Each kind of entry that may leave a value out, leaving out all it may:
+/// the machine's own socket (no fingerprint), nobody who did it, no exit
+/// code, invite, role, caller, conversation or folder.
+fn leaving_out() -> Vec<Happened> {
+    let socket = || Person { name: "socket".into(), fingerprint: None, you: true };
+    let (terminal, address) = (1, String::from("api/1"));
+    let lowered = ControlMove { from: None, to: None, how: ControlHow::Lowered { by: None, owner: true } };
+    vec![
+        Happened::Joined { who: socket(), role: Role::Viewer, invite: None },
+        Happened::Role { who: socket(), was: None, now: None, by: None },
+        Happened::InviteEnded { invite: 4, how: InviteEnd::Expired, by: None },
+        Happened::Control { terminal, address: address.clone(), moved: lowered },
+        Happened::TerminalStarted {
+            terminal,
+            address: address.clone(),
+            by: None,
+            command: "make".into(),
+            conversation: None,
+            folder: None,
+        },
+        Happened::TerminalEnded { terminal, address: address.clone(), code: None },
+        Happened::TerminalRemoved { terminal, address: address.clone(), by: None },
+        Happened::TypedInto { terminal, address, by: socket(), from: None, from_address: None, times: 1, last: AT },
+    ]
+}
+
+/// A history file and a typing entries' file in legacy `format`, holding
+/// `entries` and `typing`, are the golden files in `folder`: each the
+/// header (the magic, the format, the session's name, its length a
+/// big-endian `u16` first), then each entry, its length a big-endian
+/// `u32` first.
+fn legacy_frames<E: serde::Serialize>(folder: &str, format: u32, entries: &[E], typing: &[E]) {
+    for (entries, kind) in [(entries, LOG), (typing, TYPING_LOG)] {
+        let mut bytes = FileFormat { writes: format, ..FILE_FORMAT }.frame(&[]);
+        bytes.extend(u16::try_from(NAME.len()).unwrap().to_be_bytes());
+        bytes.extend(NAME.as_bytes());
+        for entry in entries {
+            let body = postcard::to_stdvec(entry).unwrap();
+            bytes.extend(u32::try_from(body.len()).unwrap().to_be_bytes());
+            bytes.extend(body);
+        }
+        let name = format!("{folder}/{}", file_name(kind));
+        assert!(crate::golden::folder().read(&name) == bytes, "{name} differs from what legacy frames");
+    }
 }

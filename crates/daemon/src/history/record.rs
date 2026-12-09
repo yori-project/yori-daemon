@@ -2,14 +2,16 @@
 //! recorded as neither), control moves, everything else that happens, and a
 //! session's end, each entry numbered and kept within its session's bounds.
 
+use super::body;
 use super::bounds::drop_tenth;
-use super::on_disk::{encode, whole_file};
+use super::stored::Stored;
 use super::writer::Op;
 use super::{
     Held, History, Inner, Key, MAX_BYTES, MAX_COMMAND, MAX_ENTRIES, MAX_FOLDER, Pending, RECONNECT, SessionLog, cut,
     same_driver, terminal_of,
 };
 use std::collections::BTreeMap;
+use yori_proto::keeping::WrittenRecord;
 use yori_proto::{ControlHow, ControlMove, Happened, HistoryEntry, Person, Role};
 
 impl History {
@@ -202,20 +204,31 @@ impl History {
         };
         let entry = HistoryEntry { number: log.next, at, what };
         log.next += 1;
-        let bytes = encode(&entry);
-        log.bytes += bytes.len();
-        inner.total += bytes.len();
-        log.entries.push_back((entry.clone(), bytes.len()));
+        let written = body::write_entry(&entry);
+        self.keep(inner, id, entry, written);
+    }
+
+    /// Keep `entry`, session `id`'s newest, numbered already and
+    /// `written`: kept, written to its file and told, within the bounds.
+    /// The file's header comes before its entries, so an entry needing a
+    /// feature the header lacks is written with the whole file again.
+    pub(super) fn keep(&self, inner: &mut Inner, id: u64, entry: HistoryEntry, written: WrittenRecord) {
+        let Some(log) = inner.sessions.get_mut(&id) else { return };
+        let stored = Stored::written(entry.clone(), written);
+        let bytes = stored.framed();
+        let header_holds = stored.required.is_subset(&log.required);
+        log.bytes += stored.size();
+        inner.total += stored.size();
+        log.entries.push_back(stored);
         let over = log.entries.len() > MAX_ENTRIES || log.bytes > MAX_BYTES;
         if over {
             let gone = drop_tenth(log);
             inner.total = inner.total.saturating_sub(gone);
         }
         if self.dir.is_some() {
-            if log.whole || over {
+            if log.whole || over || !header_holds || self.unwritten.holds(id) {
                 log.whole = false;
-                let whole = whole_file(log);
-                self.send(Op::Whole { id, bytes: whole });
+                self.send_whole(id, log);
             } else {
                 self.send(Op::Append { id, bytes });
             }
