@@ -14,6 +14,7 @@ mod heal;
 mod heard;
 mod host;
 mod long_lived;
+mod majors;
 mod moves;
 mod namespace;
 mod network;

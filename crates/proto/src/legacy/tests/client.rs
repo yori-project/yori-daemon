@@ -77,57 +77,29 @@ fn release_agrees_on_every_change() {
     release_agrees_on_every_variant::<legacy::Change, crate::Change>("client/Change", PROTOCOL_VERSION);
 }
 
+/// This build says its hello and greetings through legacy's own
+/// encoding, so they are 0.1.1's whatever this build's types: each of
+/// legacy's converts to this build's and back unchanged, and this build
+/// says it in legacy's bytes. Read-only: nothing here writes a golden
+/// file, which only 0.1.1's own encoding may.
 #[tokio::test]
-async fn release_agrees_on_the_hello() {
-    let golden = golden();
-    let kept = legacy::frame(&legacy::encode_hello(&sample_hello()).expect("the hello")).expect("its frame");
-    let read = crate::recv_hello(&mut crate::reader(&kept[..])).await.expect("the hello").expect("a hello");
-    assert_eq!(debug(&read), debug(&sample_hello()), "0.1.1 reads the hello otherwise");
+async fn this_builds_hello_and_greetings_convert_to_legacys_and_back() {
+    let hello = sample_hello();
+    let own: crate::Hello = hello.clone().into();
+    assert_eq!(debug(&legacy::Hello::from(own.clone())), debug(&hello), "the hello converts otherwise");
     let mut sent = crate::writer(Vec::new());
-    crate::send_hello(&mut sent, &read).await.expect("the hello");
-    assert_eq!(sent.get_ref(), &kept, "0.1.1 says hello otherwise");
-    golden.check(HELLO_FILE, sent.get_ref());
-}
-
-#[tokio::test]
-async fn release_agrees_on_every_greeting() {
-    let golden = golden();
+    crate::send_hello(&mut sent, &own).await.expect("the hello");
+    let kept = legacy::frame(&legacy::encode_hello(&hello).expect("the hello")).expect("its frame");
+    assert_eq!(sent.get_ref(), &kept, "this build says hello otherwise");
+    assert_eq!(crate::CAPABILITIES, legacy::CAPABILITIES, "this build lists its capabilities otherwise");
     for (file, greetings) in greetings() {
-        let kept = legacy_framed(&greetings);
-        let mut reader = crate::reader(&kept[..]);
-        let mut sent = crate::writer(Vec::new());
-        for greeting in &greetings {
-            let read = crate::recv_greeting(&mut reader).await.expect(file).expect("a greeting");
-            assert_eq!(debug(&read), debug(greeting), "{file}: 0.1.1 reads otherwise");
-            crate::send_greeting(&mut sent, &read).await.expect(file);
+        for greeting in greetings {
+            let own: crate::Greeting = greeting.clone().into();
+            assert_eq!(debug(&legacy::Greeting::from(own.clone())), debug(&greeting), "{file}: converts otherwise");
+            let said = crate::encode_greeting(&own).expect(file);
+            assert_eq!(said, legacy::encode_greeting(&greeting).expect(file), "{file}: said otherwise");
         }
-        assert_eq!(sent.get_ref(), &kept, "{file}: 0.1.1 encodes otherwise");
-        golden.check(file, sent.get_ref());
     }
-}
-
-/// Legacy reads every welcome 0.1.1's own `Welcome` can be alike.
-#[test]
-fn release_agrees_on_every_welcome_the_other_way() {
-    for welcome in samples::<crate::Welcome>() {
-        let greeting = crate::Greeting::Welcome(welcome);
-        let encoded = crate::encode_greeting(&greeting).expect("the welcome");
-        let read = legacy::decode_greeting(&encoded).expect("legacy reads 0.1.1's welcome");
-        assert_eq!(debug(&read), debug(&greeting), "legacy reads 0.1.1's welcome otherwise");
-        assert_eq!(legacy::encode_greeting(&read).expect("the welcome"), encoded);
-    }
-}
-
-/// 0.1.1's daemon welcomes a client with its own capabilities, legacy's
-/// list, and its clients take that list to mean version 39 alike.
-#[tokio::test]
-async fn release_agrees_on_the_welcome_as_sent() {
-    assert_eq!(crate::CAPABILITIES, legacy::CAPABILITIES, "0.1.1 lists its capabilities otherwise");
-    let capabilities = crate::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-    let welcome = crate::Welcome { client_id: FIRST_CLIENT, role: crate::Role::Owner, capabilities };
-    let mut sent = crate::writer(Vec::new());
-    crate::send_greeting(&mut sent, &crate::Greeting::Welcome(welcome)).await.expect("the welcome");
-    golden().check(WELCOME_AS_SENT_FILE, sent.get_ref());
 }
 
 /// The version a client takes each list of capabilities to mean, legacy's

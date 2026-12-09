@@ -3252,6 +3252,7 @@ dependencies = [
  "yori-relay-client",
  "yori-relay-protocol",
  "yori-test-relay",
+ "yori-version",
  "yori-vt",
 ]
 

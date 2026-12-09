@@ -25,6 +25,15 @@ impl std::fmt::Display for BuildInfo {
     }
 }
 
+/// Which build a daemon is, as major 1 says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Build {
+    /// Its release, `0.1.2`.
+    pub release: String,
+    /// A hash of its binary, which tells two builds of one release apart.
+    pub build: String,
+}
+
 /// The reply to `Status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonStatus {

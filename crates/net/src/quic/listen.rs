@@ -2,11 +2,9 @@
 //! UDP socket, its TLS and QUIC server settings, and the accept loop and
 //! place at a relay that go with it.
 
+use super::alpn::LISTED;
 use super::arriving::Arriving;
-use super::{
-    ALPN, ALPN_MOVABLE, ALPN_MOVE, ALPN_PAIR, ARRIVING, HANDSHAKES, Listener, Said, Timers, accept, canonical,
-    transport, udp,
-};
+use super::{ARRIVING, HANDSHAKES, Listener, Said, Timers, accept, canonical, transport, udp};
 use crate::key::DeviceKey;
 use crate::relay::SystemNetworks;
 use crate::tls;
@@ -67,7 +65,7 @@ impl Listener {
         log: Arc<dyn Fn(String) + Send + Sync>,
         networks: Option<SystemNetworks>,
     ) -> Result<Listener> {
-        let tls = tls::server(key, &[ALPN_MOVABLE, ALPN, ALPN_PAIR, ALPN_MOVE]).context("setting up TLS")?;
+        let tls = tls::server(key, LISTED).context("setting up TLS")?;
         let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).context("setting up QUIC's TLS")?;
         let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
         server.transport_config(Arc::new(transport(timers, true, None)?));

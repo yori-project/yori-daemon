@@ -28,6 +28,7 @@ mod remote;
 mod restart;
 mod session_history;
 mod sessions;
+mod settling;
 mod sharing;
 mod structure;
 mod support;

@@ -1,11 +1,13 @@
 //! Dialing other machines as the holder of one key.
 
+use super::alpn::majors_offered;
 use super::answered::answered;
+use super::majors;
 use super::movable::dialed_straight;
 use super::race::{self, Attempt};
 use super::unreached;
 use super::{
-    Connection, DialError, How, NOT_LISTENING, NotListening, PORT, Timers, Tried, handshake_time, transport, udp,
+    Alpn, Connection, DialError, How, NOT_LISTENING, NotListening, PORT, Timers, Tried, handshake_time, transport, udp,
 };
 use crate::key::{DeviceKey, PublicKey};
 use crate::tls::{self, Expect};
@@ -99,7 +101,7 @@ impl Dialer {
         expect: Expect,
         alpn: &[u8],
     ) -> std::result::Result<Connection, DialError> {
-        self.dial_racing(name, addresses, None, Wanted { expect, alpns: &[alpn] }).await
+        self.dial_racing(name, addresses, None, Wanted { expect, alpns: Dialer::offered(&alpn) }).await
     }
 
     /// Dial `name` at `addresses` and by `at_once`, an attempt by another
@@ -128,6 +130,9 @@ impl Dialer {
         let direct =
             targets.into_iter().map(|(said, addr)| Box::pin(self.try_one(name, said, addr, wanted)) as Attempt<'a>);
         let unreached = match race::race(at_once, direct).await {
+            Ok(conn) if conn.alpn() == Alpn::Majors => {
+                return Err(majors::told(conn, name, majors_offered(wanted.alpns)).await);
+            }
             Ok(conn) => return Ok(conn),
             Err(unreached) => unreached,
         };

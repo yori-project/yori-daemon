@@ -16,8 +16,9 @@ bytes.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 postcard.workspace = true
-# The generated Protocol Buffers types' runtime, and their descriptors read
-# at run time to keep what a release doesn't understand of a file.
+# The generated Protocol Buffers types' runtime (major 1's frames and the
+# files' bodies), and their descriptors read at run time to keep what a
+# release doesn't understand of a file.
 prost.workspace = true
 prost-reflect.workspace = true
 serde.workspace = true

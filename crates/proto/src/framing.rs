@@ -7,7 +7,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
+use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec, LengthDelimitedCodecError};
 
 pub type Reader<R> = FramedRead<R, LengthDelimitedCodec>;
 pub type Writer<W> = FramedWrite<W, LengthDelimitedCodec>;
@@ -38,6 +38,33 @@ pub async fn recv_frame<R: AsyncRead + Unpin>(r: &mut Reader<R>) -> Result<Optio
         None => Ok(None),
         Some(frame) => Ok(Some(frame.context("reading a message")?.freeze())),
     }
+}
+
+/// The next frame, held to `most` bytes for it alone (a connection's
+/// first, before anything is known of its peer): [`Bounded::TooLong`] if
+/// its length says more, refused before anything is read for it; `None`
+/// when the other side closed the connection.
+pub async fn recv_frame_within<R: AsyncRead + Unpin>(r: &mut Reader<R>, most: usize) -> Result<Option<Bounded>> {
+    let usual = r.decoder().max_frame_length();
+    r.decoder_mut().set_max_frame_length(most);
+    let next = r.next().await;
+    r.decoder_mut().set_max_frame_length(usual);
+    match next {
+        None => Ok(None),
+        Some(Ok(frame)) => Ok(Some(Bounded::Frame(frame.freeze()))),
+        Some(Err(e)) if e.get_ref().is_some_and(|inner| inner.is::<LengthDelimitedCodecError>()) => {
+            Ok(Some(Bounded::TooLong))
+        }
+        Some(Err(e)) => Err(e).context("reading a message"),
+    }
+}
+
+/// A frame read within a bound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bounded {
+    Frame(Bytes),
+    /// Its length was past the bound.
+    TooLong,
 }
 
 /// Send `msg` in a frame of its own, without a channel: the holder

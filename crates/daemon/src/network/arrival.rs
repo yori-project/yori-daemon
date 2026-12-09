@@ -4,6 +4,7 @@
 //! in no more, its last message delivered first (#231).
 
 use crate::access::Closing;
+use crate::opening::Settling;
 use crate::served::{CutOff, LastMessage};
 use crate::{Daemon, hello_wait, log};
 use std::sync::Arc;
@@ -22,14 +23,15 @@ impl Daemon {
     /// refused saying why, before anything is read from it.
     pub(super) async fn arrived(self: Arc<Self>, conn: Connection, refusals: Arc<Said>) {
         let peer = conn.peer();
-        if conn.alpn() == Alpn::Pair {
+        let major = match conn.alpn() {
+            Alpn::Yori(major) => major,
             // Pairing or joining with a key code, by what
             // is open and what the dialer says it is for.
-            return self.yori_pair(conn).await;
-        }
-        if conn.alpn() == Alpn::Move {
-            return self.moved_in(conn, &refusals).await;
-        }
+            Alpn::Pair => return self.yori_pair(conn).await,
+            Alpn::Move => return self.moved_in(conn, &refusals).await,
+            // Answered by the listener, which never hands one on.
+            Alpn::Majors => return conn.close(),
+        };
         let admission = match self.admit(&peer) {
             // Let in: one through a relay may find a direct path now, and
             // never before (D27).
@@ -68,8 +70,9 @@ impl Daemon {
                 _ = conn.closed() => {}
             }
         };
-        let (ended, cut_off, _unread) = match self.clone().serve_to_its_end(recv, send, admission).await {
-            Ok(served) => (served.ended, served.cut_off, Some(served.reader)),
+        let settled = Settling::Agreed(major);
+        let (ended, cut_off, _unread) = match self.clone().serve_to_its_end(recv, send, admission, settled).await {
+            Ok(served) => (served.ended, served.cut_off, served.reader),
             Err(e) => (Err(e), None, None),
         };
         if let Err(e) = ended {

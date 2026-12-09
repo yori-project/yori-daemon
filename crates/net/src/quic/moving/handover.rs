@@ -106,7 +106,7 @@ impl Redial {
         };
         let transport = transport.map_err(|e| format!("{e:#}"))?;
         let by = Instant::now() + handshake_time();
-        let how = Handshake { key: &self.key, expect: Expect::Key(peer), alpn: ALPN_MOVE, transport, endpoint, by };
+        let how = Handshake { key: &self.key, expect: Expect::Key(peer), alpns: &[ALPN_MOVE], transport, endpoint, by };
         let (endpoint, answered) = dial_on(socket, to, how).await.map_err(|(_, why)| why)?;
         Ok(Underlying { conn: answered.conn, via, held: Held::dialed(endpoint, dial) })
     }

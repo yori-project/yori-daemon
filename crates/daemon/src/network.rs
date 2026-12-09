@@ -12,10 +12,13 @@
 //! dial. Whether it should listen is decided again at every change to the
 //! trust store, and it stops for good when the daemon hands over.
 //!
-//! Every connection on `yori` is let in by [`Daemon::admit`] alone (the
-//! peer's key, as TLS proved it, looked up in the trust store, D3 and
-//! D18), or refused with the reason before anything is read; then its one
-//! stream is served exactly as the Unix socket is ([`Daemon::serve_admitted`]).
+//! Every connection on the client protocol (`yori`, `yori/1` and their
+//! movable names) is let in by [`Daemon::admit`] alone (the peer's key, as
+//! TLS proved it, looked up in the trust store, D3 and D18), or refused
+//! with the reason before anything is read; then its one stream is served
+//! as the Unix socket's are, in the protocol major its name settled rather
+//! than by a preamble ([`Daemon::serve_admitted`]). One on `yori-majors` is
+//! answered by the listener and never reaches the daemon.
 //! `yori-pair` goes to the pairing window, which refuses it at once when none
 //! is open ([`crate::pairing`]). While it listens, it announces itself on the
 //! LAN if it may ([`Daemon::announce`]), and is at its home relay if someone

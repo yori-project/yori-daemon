@@ -37,6 +37,9 @@ pub enum DialError {
     Partly(String),
     /// An address answered with another key, and none with the right one.
     WrongKey(String),
+    /// Its machine shares no protocol major with this one (the handshake
+    /// settled on `yori-majors`): in words, naming the machine to update.
+    NoMajorShared(String),
     /// It went through a relay alone, and the relay wasn't reached: in
     /// words, and why, as a case.
     RelayUnreached { why: String, failed: ConnectFailed },
@@ -51,6 +54,7 @@ impl std::fmt::Display for DialError {
             | DialError::Unreachable(why)
             | DialError::Partly(why)
             | DialError::WrongKey(why)
+            | DialError::NoMajorShared(why)
             | DialError::RelayUnreached { why, .. } => f.write_str(why),
         }
     }

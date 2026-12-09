@@ -246,8 +246,71 @@ followed by that many bytes. A frame over 16 MiB is refused from its
 length alone, before anything is read for it. The framing does not depend
 on the transport.
 
-**The handshake** is the same in every version, so any build reads
-another's version:
+**The protocol major** is settled before the first message. Legacy, the
+protocol of 0.1.1 that the versions below describe, is major 0; major 1
+frames Protocol Buffers envelopes. This build speaks both. Its clients
+still say legacy's hello until major 1 carries every area's messages;
+its daemon answers either.
+
+- *On this machine's socket* the client writes a **preamble** first:
+  `YORI` (`59 4F 52 49`), then the lowest and the highest major it speaks
+  of those after legacy, one byte each. The daemon answers `YORI` and the
+  major chosen (the highest both speak), one byte, after which that
+  major's frames begin; or `YORI`, a zero byte, a big-endian `u16`
+  length and that many bytes of UTF-8 (at most 1024) saying which side to
+  update (`the daemon speaks protocol majors 0 to 1 and this client
+  protocol majors 2 to 3: update the daemon`), and closes. A malformed preamble
+  (a lowest major of 0, or above the highest) is refused the same way, so
+  a preamble is always answered. The daemon tells a preamble from a legacy
+  hello by its first four bytes: no legacy frame is over 16 MiB, so its
+  first byte is never `Y`; a legacy hello is read whole after them. A
+  daemon of 0.1.1 reads `YORI` as a frame too long and closes without a
+  word, and may write a legacy refusal before reading anything, so a
+  client reads an answer that doesn't begin `YORI`, or none (end of file,
+  a reset, a broken pipe), as a daemon of 0.1.1, and says its legacy hello
+  once on a new connection. A connection refused at its hello (a terminal
+  whose starter has lost access here) is refused in the major it settled.
+- *Over the network* the connection's ALPN carries the major (Transports,
+  below). A connection settled on `yori-majors` shares no major: the
+  listener opens one unidirectional stream at once, sends one frame on
+  it and closes the connection once the frame is acknowledged (a lost
+  packet resent meanwhile), or when a handshake's time runs out,
+  whichever comes first; it never waits on the dialer, which sends
+  nothing. The frame's
+  layout is the same for every major: a big-endian `u32` length, `YORI`,
+  the lowest and the highest major, one byte each (the lowest never past
+  the highest), a big-endian `u16` length and a release in UTF-8 (at most
+  64 bytes). Over the network the release is always empty: anyone may ask
+  before proving a key, and the majors name the side to update. The
+  dialer compares them with the majors of the names it offered and says
+  `studio speaks protocol majors 2 to 3, and this machine protocol major
+  0: update this machine` (or `update studio`). Only the client
+  protocol's dials offer `yori-majors` yet; pairing and joining don't.
+
+**Major 1's frames** are the same big-endian `u32` length and 16 MiB
+limit, then one Protocol Buffers message, the envelope (`yori.client.m1`
+in `crates/proto/proto`): `ToDaemon { channel = 1, id = 2, oneof message
+}` and `FromDaemon` alike. The first frames are `Hello { name,
+capabilities }` (no version: the major is settled) and `Welcome {
+client_id, role, capabilities, build { release, build } }` or `Refused {
+why }`; at most 256 capabilities of at most 64 bytes each. The hello's
+frame is held to 64 KiB, before anything in it is decoded: a longer one
+is answered `Refused` (`a hello is at most 65536 bytes`) and the
+connection ends. Since the
+channel and the id sit outside the `oneof`, a request whose message the
+daemon doesn't know (the `oneof` arrives unset) is answered on its channel
+and id with `Unsupported { field }`, the field number it skipped (0 for an
+envelope with no message at all), and the connection carries on. A
+request on a channel past 256 is refused alone: `RequestRefused { why }`
+on channel 0 with its id, and the connection carries on. `Refused` is
+only ever a connection's refusal, at its hello: after the greeting a
+client takes one as an error. A second hello, or a
+frame that isn't an envelope, ends the connection. Each area's
+messages join the `oneof`s as they move into major 1; until then every
+request in major 1 is answered `Unsupported`.
+
+**The handshake** in legacy is the same in every version, so any build
+reads another's version:
 
 1. The client's first frame is `Hello { version, name }`: postcard's
    variant 0, then the two fields, exactly as versions 1 to 3 sent it.
@@ -3088,8 +3151,20 @@ relay", "Who is at a relay, and who is dialed through one").
   - **No 0-RTT and no resumption**: the server issues no tickets
     and takes no early data, so every connection is a full handshake.
   - **ALPN**: `yori` for the client protocol, `yori-pair` for
-    pairing and joining (The pairing exchange, below). Any
-    other fails the handshake. A `yori-pair` connection is refused at once,
+    pairing and joining (The pairing exchange, below). The client
+    protocol's major is in its name: `yori/1` and `yori-movable/1` are
+    major 1's, `yori` and `yori-movable` legacy's. A listener lists
+    `yori-movable/1, yori/1, yori-movable, yori, yori-pair, yori-move,
+    yori-majors`, and its order decides (the first of its names the
+    dialer offered), so the newest major both speak wins with no retry.
+    A dialer offers its names newest first, then `yori-majors`, settled
+    on only when nothing else is shared (Framing, above); this build's
+    dialers offer legacy's names alone until major 1 carries every
+    area's messages. `yori-majors` connections have places of their
+    own: at most 8 open at once and 2 from one address, so strangers
+    asking never take pairing's or a trusted key's. A dialer allows the
+    listener the one unidirectional stream its frame needs. Any other
+    name fails the handshake. A `yori-pair` connection is refused at once,
     before anything is read, while no pairing window is open (`nobody is
     pairing with that machine now: run `yori pair` on it first`, in the
     dialer's words, as every refusal the pairing exchange tells is), and is
@@ -3137,8 +3212,11 @@ relay", "Who is at a relay, and who is dialed through one").
     dials it once).
   - **One stream**: the dialer opens one bidirectional stream and
     the frames go on it exactly as on the Unix socket. The server allows
-    one (a second can't be opened), no unidirectional streams and no
-    datagrams (except, on a connection that came through a relay or one
+    one (a second can't be opened) and no unidirectional streams; the
+    dialer allows the listener no bidirectional stream and one
+    unidirectional, for the frame on a connection settled on
+    `yori-majors` (Framing, above), which no other connection opens.
+    Neither allows datagrams (except, on a connection that came through a relay or one
     that took its place, the few `crates/net` itself sends and reads to
     go direct, never passed on: "Going direct", below; on those
     connections `crates/net` also frames the stream beneath the

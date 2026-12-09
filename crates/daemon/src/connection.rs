@@ -124,7 +124,7 @@ impl Daemon {
             self.conns.lock().unwrap().remove(&id);
             let cut_off = served::cut_off(&self, conn.hangup.borrow().clone(), network, false);
             ended.0.send_replace(true);
-            return Served { ended: Err(e), cut_off, reader: rd };
+            return Served { ended: Err(e), cut_off, reader: Some(rd) };
         }
 
         let flushed = flushes;
@@ -287,7 +287,7 @@ impl Daemon {
         if handed_over {
             self.handed_over.send_replace(true);
         }
-        Served { ended: result, cut_off, reader: rd }
+        Served { ended: result, cut_off, reader: Some(rd) }
     }
 
     /// One message on `channel` that isn't a request on channel 0 (those

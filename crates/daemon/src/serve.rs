@@ -4,6 +4,7 @@
 
 use crate::grant::{Admission, Grant, MadeFrom, Peer, Starter};
 use crate::log::log;
+use crate::opening::{self, Opened, Settling};
 use crate::served::{CutOff, Served};
 use crate::terminal::Terminal;
 use crate::{Daemon, flush_wait, hello_wait, holder, identity, session};
@@ -11,7 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
 use yori_net::PublicKey;
-use yori_proto::{self as proto, Greeting, Hello as ClientHello, PROTOCOL_VERSION};
+use yori_proto::PROTOCOL_VERSION;
 
 impl Daemon {
     /// Make this machine's private socket (mode 0600). Separate from
@@ -74,11 +75,12 @@ impl Daemon {
             Caller::Outside => Admission::local(Grant::Machine),
             Caller::In { terminal, admission } => Admission { caller: MadeFrom::Terminal(terminal), ..admission },
             Caller::NoLongerAllowed { terminal } => {
-                // Refused before anything is served: its starter has no
-                // access here any more.
+                // Refused at its hello, in its major, before anything is
+                // served: its starter has no access here any more.
                 let why = format!("{terminal} was started by someone who has no access to this machine now");
-                let mut wr = proto::writer(w);
-                let _ = proto::send_greeting(&mut wr, &Greeting::Refused(why.clone())).await;
+                if let Some(mut opened) = opening::open(r, w, Settling::ByPreamble).await? {
+                    let _ = opened.refuse(&why).await;
+                }
                 bail!(why);
             }
         };
@@ -210,96 +212,121 @@ impl Daemon {
     }
 
     /// Serve one connection as `admission` says: with its grant, as who it
-    /// is. Protocol version 11 only: a client saying hello
-    /// with any other version is told which this daemon speaks, and hung up
-    /// on.
+    /// is, its major settled by its first bytes (a preamble, or a legacy
+    /// hello).
     pub async fn serve_admitted<R, W>(self: Arc<Self>, r: R, w: W, admission: Admission) -> Result<()>
     where
         R: AsyncRead + Unpin,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        self.serve_to_its_end(r, w, admission).await?.ended
+        self.serve_to_its_end(r, w, admission, Settling::ByPreamble).await?.ended
     }
 
-    /// [`Daemon::serve_admitted`], saying how its serving ended: an error
-    /// if it never was (no hello, or refused at it).
-    pub(crate) async fn serve_to_its_end<R, W>(self: Arc<Self>, r: R, w: W, admission: Admission) -> Result<Served<R>>
+    /// [`Daemon::serve_admitted`], its major settled as `settling` says,
+    /// saying how its serving ended: an error if it never was (no hello,
+    /// or refused at it).
+    pub(crate) async fn serve_to_its_end<R, W>(
+        self: Arc<Self>,
+        r: R,
+        w: W,
+        admission: Admission,
+        settling: Settling,
+    ) -> Result<Served<R>>
     where
         R: AsyncRead + Unpin,
         W: AsyncWrite + Unpin + Send + 'static,
     {
         let Admission { grant, peer, name: trusted_name, by_trust, path, caller } = admission;
-        // A key a transport in this process chose (the harness): a call
-        // from a terminal it starts acts with its grant.
-        if let (false, Peer::Key { key, network: false }) = (by_trust, peer) {
-            {
-                let mut keyed = self.keyed.lock().unwrap();
-                if keyed.len() < MAX_KEYED || keyed.contains_key(key.as_bytes()) {
-                    keyed.insert(*key.as_bytes(), grant.clone());
-                }
-            }
-            // A person with a role in sessions: those are shared.
-            self.reshare();
-        }
-        let mut rd = proto::reader(r);
-        let mut wr = proto::writer(w);
+        self.keep_chosen_grant(by_trust, peer, &grant);
         // A peer over the network says hello within a bound, or is hung up on.
-        let hello = match peer.is_network() {
-            true => match tokio::time::timeout(hello_wait(), proto::recv_hello(&mut rd)).await {
-                Ok(hello) => hello?,
+        let opened = match peer.is_network() {
+            true => match tokio::time::timeout(hello_wait(), opening::open(r, w, settling)).await {
+                Ok(opened) => opened?,
                 Err(_) => bail!("no hello within {} s", hello_wait().as_secs()),
             },
-            false => proto::recv_hello(&mut rd).await?,
+            false => opening::open(r, w, settling).await?,
         };
-        let (name, version) = match hello {
-            // A name from the trust store wins over the one a peer says:
-            // Hello's is a label for the local socket only. Every version is
-            // let in: what the two share works, and a message one of them can't
-            // read fails alone, answered with an error, the connection kept.
-            // Roles come from the transport whatever version it says.
-            Some(ClientHello { version, name }) => {
-                if version != PROTOCOL_VERSION {
-                    log!(
-                        self.config.log,
-                        "yori: a client of protocol {version} connected (this daemon speaks {PROTOCOL_VERSION}): \
-                         what one of them can't read fails alone"
-                    );
-                }
-                (trusted_name.unwrap_or(name), version)
+        let Some(mut opened) = opened else { return Ok(Served { ended: Ok(()), cut_off: None, reader: None }) };
+        // A name from the trust store wins over the one a peer says:
+        // Hello's is a label for the local socket only. Roles come from the
+        // transport whatever the hello says.
+        let name = trusted_name.unwrap_or_else(|| opened.name().to_string());
+        let (grant, name, registering) = match self.admit_again(by_trust, peer, grant, name).await {
+            Ok(admitted) => admitted,
+            Err(why) => {
+                let refusing = opened.refuse(&why);
+                let sent = tokio::time::timeout(flush_wait(), refusing).await.is_ok_and(|s| s.is_ok());
+                let cut_off = path.as_ref().map(|_| CutOff::new(&self, why.clone(), sent));
+                let reader = Some(opened.into_reader());
+                return Ok(Served { ended: Err(anyhow::anyhow!(why)), cut_off, reader });
             }
-            None => return Ok(Served { ended: Ok(()), cut_off: None, reader: rd }),
         };
-        // Let in by the trust store: what it gives the key is read again now,
-        // under the lock every change to it takes, and the connection is
-        // registered for those changes before that lock goes, so a change
-        // made since `admit` (the key removed, a session taken) is never
-        // missed.
-        let (mut grant, mut name, mut registering) = (grant, name, None);
-        if let (true, Peer::Key { key, .. }) = (by_trust, peer) {
-            let guard = self.changing_trust.lock().await;
-            match self.identity.admit(&key) {
-                Ok(t) => {
-                    grant = if t.owner { Grant::Machine } else { Grant::sessions(t.sessions) };
-                    name = t.name;
-                    registering = Some(guard);
-                }
-                Err(e) => {
-                    // Never written to a peer under the trust store's lock:
-                    // one that doesn't read would hold every change up.
-                    drop(guard);
-                    let why = format!("{e:#}");
-                    let refusal = Greeting::Refused(why.clone());
-                    let refusing = proto::send_greeting(&mut wr, &refusal);
-                    let sent = tokio::time::timeout(flush_wait(), refusing).await.is_ok_and(|s| s.is_ok());
-                    let cut_off = path.as_ref().map(|_| CutOff::new(&self, why.clone(), sent));
-                    return Ok(Served { ended: Err(anyhow::anyhow!(why)), cut_off, reader: rd });
-                }
-            }
-        }
         let id = self.new_member_id();
-        let served = self.clone().serve_as(rd, wr, id, name, version, grant, peer, (path, caller), registering).await;
+        let served = match opened {
+            Opened::Legacy { rd, wr, hello } => {
+                self.note_legacy_version(hello.version);
+                let at = (path, caller);
+                self.clone().serve_as(rd, wr, id, name, hello.version, grant, peer, at, registering).await
+            }
+            Opened::One { rd, wr, .. } => {
+                drop(registering);
+                self.serve_major_one(rd, wr, id, &grant).await
+            }
+        };
         self.member_ids.lock().unwrap().remove(&id);
         Ok(served)
+    }
+
+    /// A key a transport in this process chose (the harness): a call from
+    /// a terminal it starts acts with its grant.
+    fn keep_chosen_grant(&self, by_trust: bool, peer: Peer, grant: &Grant) {
+        let (false, Peer::Key { key, network: false }) = (by_trust, peer) else { return };
+        {
+            let mut keyed = self.keyed.lock().unwrap();
+            if keyed.len() < MAX_KEYED || keyed.contains_key(key.as_bytes()) {
+                keyed.insert(*key.as_bytes(), grant.clone());
+            }
+        }
+        // A person with a role in sessions: those are shared.
+        self.reshare();
+    }
+
+    /// Let in by the trust store: what it gives the key is read again now,
+    /// under the lock every change to it takes, and the connection is
+    /// registered for those changes before that lock goes (the guard
+    /// returned), so a change made since `admit` (the key removed, a
+    /// session taken) is never missed. Refused, why.
+    async fn admit_again(
+        &self,
+        by_trust: bool,
+        peer: Peer,
+        grant: Grant,
+        name: String,
+    ) -> std::result::Result<(Grant, String, Option<tokio::sync::MutexGuard<'_, ()>>), String> {
+        let (true, Peer::Key { key, .. }) = (by_trust, peer) else { return Ok((grant, name, None)) };
+        let guard = self.changing_trust.lock().await;
+        match self.identity.admit(&key) {
+            Ok(t) => {
+                let grant = if t.owner { Grant::Machine } else { Grant::sessions(t.sessions) };
+                Ok((grant, t.name, Some(guard)))
+            }
+            // Never written to a peer under the trust store's lock: one
+            // that doesn't read would hold every change up.
+            Err(e) => Err(format!("{e:#}")),
+        }
+    }
+
+    /// Every version of a legacy hello is let in: what the two share works,
+    /// and a message one of them can't read fails alone, answered with an
+    /// error, the connection kept.
+    fn note_legacy_version(&self, version: u32) {
+        if version != PROTOCOL_VERSION {
+            log!(
+                self.config.log,
+                "yori: a client of protocol {version} connected (this daemon speaks {PROTOCOL_VERSION}): \
+                 what one of them can't read fails alone"
+            );
+        }
     }
 
     /// A member id no open connection has: random, never 0.
