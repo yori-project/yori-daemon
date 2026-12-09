@@ -48,7 +48,9 @@ version bridge.
   (`yori/options.proto`, which `yori-schema` owns and gives every schema
   as an import, so no repository keeps a copy): `yori.file = "<kind>"` on
   a message marks a file's top message with its kind's name (the name
-  `FileReading` and what a daemon says about a file use); `yori.key`
+  `FileReading` and what a daemon says about a file use); `yori.record =
+  "<kind>"` marks a message written on its own inside that kind's file (a
+  history entry); `yori.key`
   marks a keyed list item's key; `yori.requires = "<feature>"` marks a
   `oneof` case, and `yori.value_requires = "<feature>"` an enum value,
   that needs a required feature (two names, as protobuf allows one
@@ -89,7 +91,8 @@ Within a package of the same major it fails on:
 - an enum value removed or renumbered, an enum's zero not `UNSPECIFIED`;
 - a message, enum or `oneof` removed;
 - one of Yori's options changed on what the baseline had: a message's
-  `yori.file` kind renamed, added or removed; a list's items' `yori.key`
+  `yori.file` or `yori.record` kind renamed, added or removed; a list's
+  items' `yori.key`
   moved to another field or given up (a message with none may gain one);
   a `yori.requires` or `yori.value_requires` added, removed or changed on
   a released case or value;
@@ -97,11 +100,14 @@ Within a package of the same major it fails on:
   one `yori.key` field; a top message (marked `yori.file`) whose kind is
   empty, whose field 1 isn't `repeated string required`, that is outside
   a `yori.files.*` package, or whose kind another top message of its
-  package has; a message of a `yori.files.*` package that nothing holds
-  and that isn't a top message; a `oneof` case or
-  enum value added since the baseline that is neither reached only
-  through a keyed list's items (or a map's values) nor marked
-  `yori.requires` (`yori.value_requires`).
+  package has; a record (marked `yori.record`) whose kind is empty, that
+  is outside a `yori.files.*` package, whose kind no top message of its
+  package has, or that is also a top message; a message of a
+  `yori.files.*` package that nothing holds and that is neither a top
+  message nor a record; a `oneof` with another field beside it in its
+  message; a `oneof` case or enum value added since the baseline that is
+  neither reached only through a keyed list's items, a map's values or a
+  record, nor marked `yori.requires` (`yori.value_requires`).
 
 Every schema, new or not, also fails when it isn't `syntax = "proto3";`,
 on a package not named `yori.<protocol>.m<major>`, an enum whose zero

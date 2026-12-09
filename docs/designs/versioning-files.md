@@ -20,7 +20,9 @@ Part of [versioning.md](versioning.md) (promises 2, 8 and 10).
   (below; never empty), one per kind in a package (each major's package
   may hold the same kind), and the schema check holds its field 1. Every
   other message of a `yori.files.m<major>` package is held by another:
-  one nothing holds must be a top message. A reader
+  one nothing holds must be a top message or a **record**, marked
+  `option (yori.record) = "<kind>";`: a message written on its own inside
+  its kind's file (a history entry), never held by another. A reader
   lacking one leaves the file alone, says so, and never writes it; a
   successor lacking one is refused the hand-over (the design's check 2).
   A feature is required only for a change an older release must not
@@ -101,11 +103,21 @@ in, recursively, every unknown field of what was read:
   session's id); a map: by its key. An item removed since is gone with its
   unknown fields; a new item has none;
 - **an item this release can't turn into its own type** (an enum value or
-  a `oneof` case it doesn't know) is kept as its bytes, written back
-  unchanged, and never acted on: a terminal record of a kind this release
-  doesn't know is listed as not understood, not dropped;
+  a `oneof` case it doesn't know) is kept as the bytes it was read as,
+  written back unchanged, and never acted on: a terminal record of a kind
+  this release doesn't know is listed as not understood, not dropped;
 - **a record that never changes once written** (a history entry, a screen,
-  a kept chat message) is copied as its bytes, never encoded again.
+  a kept chat message) is copied as its bytes, never encoded again; a
+  record this release can't understand is skipped and copied the same
+  way, while every other record of the file is read.
+
+Keys are keys: a body whose list holds two items with the same key is
+refused as malformed, and a write whose new item has a kept item's key
+fails. A rewrite never drops a change silently: what it can't apply fails
+the write, saying why. The helper also writes `required`: every feature
+marked on a case or value set in what it writes, kept parts included, so a
+kind never works it out by hand, and a new file is written through the
+same helper.
 
 The schema check refuses a repeated message field in a file schema whose
 items have no key field, so every list can be matched.
@@ -118,11 +130,18 @@ can: an older release can't tell that an unknown field belongs to a
 `oneof` it changed. So, in file schemas, held by the schema check:
 
 - a `oneof` may gain a case, and an enum a value, within a major only
-  inside the items of a keyed list (an item an older release can't
-  understand is kept whole as bytes, so it never changes it), or behind a
-  required feature (an older release doesn't read the file at all);
-- a message whose `oneof` arrived unset while unknown fields are present is
-  read-only to that release: kept as its bytes, never changed;
+  inside the items of a keyed list, a map's values or a record (one an
+  older release can't understand is kept whole as bytes, so it never
+  changes it), or behind a required feature (an older release doesn't read
+  the file at all);
+- a `oneof` has its message to itself: no other field beside it, so an
+  unknown field next to an unset `oneof` is always a case not known;
+- there, inside a keyed list's item, a map's value or a record, an item
+  whose `oneof` arrived unset while unknown fields are present is not
+  understood: kept whole as its bytes, never changed. Elsewhere a new case
+  always needs a required feature, so a reader past `required` knows every
+  case, an unset `oneof` is really unset, and the message is read and
+  written as any other (owner, 2026-12-09);
 - enums are open in the library: a singular enum's number this release
   doesn't know is held as that number and written back as it was.
 
