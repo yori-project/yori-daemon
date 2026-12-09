@@ -181,7 +181,7 @@ impl Daemon {
             sessions_left_alone: AtomicBool::new(false),
             sessions_kept: Mutex::new(state::SessionsKept::default()),
             sessions_unread: AtomicBool::new(false),
-            writing_structure: Mutex::new(()),
+            writing_structure: Mutex::new(None),
             structure_due: AtomicBool::new(false),
             structure_sealed: AtomicBool::new(false),
             structure_left_alone: AtomicBool::new(false),

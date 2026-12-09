@@ -11,17 +11,15 @@
 //! - **kept as they are** (`as_is_*`): a kind whose format never changes,
 //!   written and read back alike, for good.
 //!
-//! The history files, the chat relay's files and the state files (the
+//! The history files, the chat relay's files, the state files (the
 //! restart file, the terminals' records, the sessions and the last screens)
-//! are held beside their writers, which only their own modules reach
-//! (`history`'s, `chat_relay`'s and `state`'s tests); every other kind is
-//! here.
+//! and the structure file are held beside their writers, which only their
+//! own modules reach (`history`'s, `chat_relay`'s, `state`'s and
+//! `structure`'s tests); every other kind is here.
 
 use crate::worktrees::scratch::Scratch;
-use serde::de::DeserializeOwned;
-use std::fmt::Debug;
-use std::path::{Path, PathBuf};
-use yori_golden::{GoldenFolder, sample, samples, samples_of_variant, variant_names};
+use std::path::Path;
+use yori_golden::{GoldenFolder, sample, samples_of_variant, variant_names};
 
 /// The golden files of the 0.1.1 release.
 pub(crate) fn folder() -> GoldenFolder {
@@ -45,16 +43,6 @@ fn home() -> Scratch {
     let home = Scratch::new();
     crate::state::make_dir(home.path()).unwrap();
     home
-}
-
-#[test]
-fn release_writes_structure_state() {
-    release_writes(&structure());
-}
-
-#[test]
-fn reads_structure_state_until_legacy_goes() {
-    reads_until_legacy_goes(&structure());
 }
 
 /// One `update.json` for each way an update ends, by its name: written,
@@ -90,50 +78,4 @@ fn as_is_daemon_lock() {
     put("daemon-lock/daemon.lock", &crate::lock::path(home.path()));
     assert_eq!(crate::lock::holder(home.path()), Some(GOLDEN_PID), "the lock read otherwise");
     drop(lock);
-}
-
-/// One kind of state file: its golden files' folder, where a daemon
-/// keeps it, and this build's writer and reader of it.
-struct Kind<T> {
-    name: &'static str,
-    path: fn(&Path) -> PathBuf,
-    save: fn(&Path, &T) -> anyhow::Result<()>,
-    load: fn(&Path) -> T,
-}
-
-impl<T> Kind<T> {
-    /// The golden file of the `number`th sample.
-    fn file(&self, number: usize) -> String {
-        format!("{0}/{0}-{number}.state", self.name)
-    }
-}
-
-/// Each of the kind's samples written by this build into a home of its
-/// own, as its golden file.
-fn release_writes<T: DeserializeOwned>(kind: &Kind<T>) {
-    for (number, sample) in (1..).zip(samples::<T>()) {
-        let home = home();
-        (kind.save)(home.path(), &sample).unwrap();
-        holds(&(kind.path)(home.path()), &kind.file(number));
-    }
-}
-
-/// Each of the kind's golden files, put in a home of its own, read by
-/// this build to its sample; and no golden file without one.
-fn reads_until_legacy_goes<T: DeserializeOwned + PartialEq + Debug>(kind: &Kind<T>) {
-    let samples = samples::<T>();
-    for (number, sample) in (1..).zip(&samples) {
-        let home = home();
-        put(&kind.file(number), &(kind.path)(home.path()));
-        assert_eq!(&(kind.load)(home.path()), sample, "{}: read otherwise", kind.file(number));
-    }
-    assert_eq!(folder().names(kind.name).len(), samples.len(), "{}: golden files without a sample", kind.name);
-}
-
-fn structure() -> Kind<crate::structure::File> {
-    let load = |home: &Path| match crate::structure::load(home).unwrap() {
-        crate::structure::Loaded::Read(read) => read,
-        other => panic!("read as {other:?}"),
-    };
-    Kind { name: "structure", path: crate::structure::file, save: crate::structure::save, load }
 }

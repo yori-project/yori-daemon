@@ -293,14 +293,16 @@ pub struct Daemon {
     /// screens in `state/screens/` belong to isn't known, so none is pruned.
     sessions_unread: AtomicBool,
     /// One write of `structure.state` at a time, each of the newest
-    /// structure.
-    writing_structure: Mutex<()>,
+    /// structure, carrying what the file last read or written held that
+    /// this release doesn't understand (none before a file is read).
+    writing_structure: Mutex<Option<structure::body::KeptStructure>>,
     /// A write of `structure.state` is on its way and will write the newest.
     structure_due: AtomicBool,
     /// This daemon handed over and wrote `structure.state` for the last
     /// time: the next daemon owns it.
     structure_sealed: AtomicBool,
-    /// `structure.state` is a newer build's, or a damaged one that
+    /// `structure.state` is a newer build's, needs a feature this build
+    /// lacks, or is a damaged one that
     /// couldn't be moved aside: never written over, and every edit refused.
     structure_left_alone: AtomicBool,
     /// In-process holders (tests and in-process machines). Owned here but

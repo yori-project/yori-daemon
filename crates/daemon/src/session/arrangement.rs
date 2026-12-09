@@ -4,6 +4,7 @@
 //! shared.
 
 use super::Sessions;
+use crate::structure::body::{FilePins, SessionTabs, StructureFile};
 use crate::structure::{self, Editing};
 use anyhow::bail;
 use std::collections::BTreeSet;
@@ -37,9 +38,11 @@ impl Sessions {
         for id in changed {
             if !self.shared.contains(&id)
                 && let Some(s) = self.by_id.get_mut(&id)
-                && !s.tabs.is_empty()
+                && (!s.tabs.is_empty() || !s.kept_tabs.is_empty())
             {
                 s.tabs.clear();
+                s.kept_tabs = Default::default();
+                self.structure_dropped.note(id);
                 dropped = true;
             }
             self.publish(id);
@@ -68,13 +71,13 @@ impl Sessions {
     /// sessions take theirs: a solo session's are dropped, nothing copied,
     /// and the file is
     /// written again without them once the daemon has settled.
-    pub fn kept_structure(&mut self, file: structure::File) {
-        let (mut tabs, pins) = file.by_session();
-        let before = tabs.len();
-        tabs.retain(|id, _| self.shared.contains(id));
-        self.dropped_solo = before - tabs.len();
-        self.waiting_tabs = tabs;
-        self.pins = pins;
+    pub fn kept_structure(&mut self, file: StructureFile) {
+        let (shared, solo): (Vec<_>, Vec<_>) = file.sessions.into_iter().partition(|(id, _)| self.shared.contains(id));
+        solo.iter().for_each(|(id, _)| self.structure_dropped.note(*id));
+        self.dropped_solo = solo.len();
+        self.waiting_tabs = shared.into_iter().collect();
+        self.pins = file.pins.shown;
+        self.kept_pins = file.pins.kept;
         self.bringing_back = true;
         self.events.pins(self.pins_info());
     }
@@ -95,7 +98,9 @@ impl Sessions {
     /// panes of terminals it doesn't have leave its tabs.
     pub fn settle_structure(&mut self) {
         self.bringing_back = false;
-        let forgotten = !std::mem::take(&mut self.waiting_tabs).is_empty() || self.dropped_solo > 0;
+        let waiting = std::mem::take(&mut self.waiting_tabs);
+        waiting.keys().for_each(|id| self.structure_dropped.note(*id));
+        let forgotten = !waiting.is_empty() || self.dropped_solo > 0;
         let ids: Vec<u64> = self.by_id.keys().copied().collect();
         for id in ids {
             self.publish(id);
@@ -106,10 +111,21 @@ impl Sessions {
     }
 
     /// What the structure file keeps now: every session's tabs (those that
-    /// have any) in the order sessions started, and the pins.
-    pub fn structure_file(&self) -> structure::File {
-        let sessions = self.iter().filter(|s| !s.tabs.is_empty()).map(|s| (s.id, s.tabs.clone())).collect();
-        structure::File { sessions, pins: self.pins.clone() }
+    /// have any, shown or kept unseen) in the order sessions started, the
+    /// pins, and the sessions dropped since a write took that in; and the
+    /// mark to give [`Sessions::structure_written`] once it is written.
+    pub fn structure_file(&self) -> (StructureFile, u64) {
+        let sessions = self.iter().filter(|s| !s.tabs.is_empty() || !s.kept_tabs.is_empty());
+        let sessions = sessions.map(|s| (s.id, SessionTabs { shown: s.tabs.clone(), kept: s.kept_tabs.clone() }));
+        let pins = FilePins { shown: self.pins.clone(), kept: self.kept_pins.clone() };
+        let (dropped, mark) = self.structure_dropped.noted();
+        (StructureFile { sessions: sessions.collect(), pins, dropped }, mark)
+    }
+
+    /// A structure file taken at `mark` ([`Sessions::structure_file`]) was
+    /// written: the sessions it dropped are forgotten.
+    pub fn structure_written(&mut self, mark: u64) {
+        self.structure_dropped.written(mark);
     }
 
     /// Edits are refused from now on (the daemon is handing over): what
@@ -158,13 +174,16 @@ impl Sessions {
         if !self.shared.contains(&id) {
             bail!("{} isn't shared: its tabs are each device's own", s.name);
         }
+        if s.kept_tabs.whole() {
+            bail!("{}'s tabs are a newer build's: they are kept as they are", s.name);
+        }
         if s.tabs.is_empty() && role != Role::Owner {
             bail!("{}'s tabs come from its owner's device first", s.name);
         }
         let Some(s) = self.by_id.get_mut(&id) else { bail!("the session ended meanwhile") };
         let terminals = &s.terminals;
         let address = |t: u64| terminals.iter().find(|x| x.id() == t).map(|x| x.address());
-        let by = Editing { session: &s.name, terminal: &address, on };
+        let by = Editing { session: &s.name, terminal: &address, on, kept: &s.kept_tabs };
         let tabs = structure::arrange(&s.tabs, &mut s.gone, edit, &by)?;
         s.tabs = tabs;
         self.publish(id);
@@ -177,7 +196,7 @@ impl Sessions {
     /// grant (an Owner of the machine) and resolved a new pin's folder.
     pub fn edit_pins(&mut self, edit: &PinEdit, on: &str) -> anyhow::Result<()> {
         self.refusing("pins")?;
-        self.pins = structure::edit_pins(&self.pins, &mut self.pins_gone, edit, on)?;
+        self.pins = structure::edit_pins(&self.pins, &self.kept_pins, &mut self.pins_gone, edit, on)?;
         self.events.pins(self.pins_info());
         self.structure_changed();
         Ok(())

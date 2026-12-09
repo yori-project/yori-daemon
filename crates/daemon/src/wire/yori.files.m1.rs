@@ -1217,6 +1217,289 @@ impl ::prost::Name for SessionsFile {
         "/yori.files.m1.SessionsFile".into()
     }
 }
+/// The structure file's body.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct StructureFile {
+    #[prost(string, repeated, tag = "1")]
+    pub required: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Each session's tabs, in the order sessions were started.
+    #[prost(message, repeated, tag = "2")]
+    pub sessions: ::prost::alloc::vec::Vec<structure_file::SessionTabs>,
+    /// The machine's pins and groups, in the order it lists them, each
+    /// group's pins after it. An item a release can't understand is kept in
+    /// its place.
+    #[prost(message, repeated, tag = "3")]
+    pub pins: ::prost::alloc::vec::Vec<structure_file::Pinned>,
+}
+/// Nested message and enum types in `StructureFile`.
+pub mod structure_file {
+    /// One session's tabs, matched by the session's id.
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct SessionTabs {
+        #[prost(uint64, tag = "1")]
+        pub session: u64,
+        /// In order. A tab a release can't understand, or that holds a part it
+        /// can't, is kept whole in its place, and not shown.
+        #[prost(message, repeated, tag = "2")]
+        pub tabs: ::prost::alloc::vec::Vec<Tab>,
+    }
+    impl ::prost::Name for SessionTabs {
+        const NAME: &'static str = "SessionTabs";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.SessionTabs".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.SessionTabs".into()
+        }
+    }
+    /// One tab, matched by its id: its layout as its parts, each matched by
+    /// its id. The one part no split names is the layout's root; every other
+    /// is named by exactly one split.
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Tab {
+        #[prost(uint64, tag = "1")]
+        pub id: u64,
+        /// In preorder, as this release writes them; read in any order.
+        #[prost(message, repeated, tag = "2")]
+        pub parts: ::prost::alloc::vec::Vec<Part>,
+    }
+    impl ::prost::Name for Tab {
+        const NAME: &'static str = "Tab";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.Tab".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.Tab".into()
+        }
+    }
+    /// One part of a tab's layout, matched by its id.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Part {
+        #[prost(uint64, tag = "1")]
+        pub id: u64,
+        /// Always set.
+        #[prost(message, optional, tag = "2")]
+        pub kind: ::core::option::Option<PartKind>,
+    }
+    impl ::prost::Name for Part {
+        const NAME: &'static str = "Part";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.Part".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.Part".into()
+        }
+    }
+    /// What a part is. A new kind of part is a new case here, never a new
+    /// field of `Part`, so a release that doesn't know it keeps the part as
+    /// it was.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct PartKind {
+        #[prost(oneof = "part_kind::Kind", tags = "1, 2")]
+        pub kind: ::core::option::Option<part_kind::Kind>,
+    }
+    /// Nested message and enum types in `PartKind`.
+    pub mod part_kind {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Kind {
+            #[prost(message, tag = "1")]
+            Pane(super::Pane),
+            #[prost(message, tag = "2")]
+            Split(super::Split),
+        }
+    }
+    impl ::prost::Name for PartKind {
+        const NAME: &'static str = "PartKind";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.PartKind".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.PartKind".into()
+        }
+    }
+    /// A pane, showing a terminal of the session, by its id.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Pane {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+    }
+    impl ::prost::Name for Pane {
+        const NAME: &'static str = "Pane";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.Pane".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.Pane".into()
+        }
+    }
+    /// A split of two parts, side by side or one above the other.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Split {
+        #[prost(enumeration = "Axis", tag = "1")]
+        pub axis: i32,
+        /// The first part's share, in ten-thousandths.
+        #[prost(uint32, tag = "2")]
+        pub ratio: u32,
+        /// Left or top, by its id.
+        #[prost(uint64, tag = "3")]
+        pub first: u64,
+        /// Right or below, by its id.
+        #[prost(uint64, tag = "4")]
+        pub second: u64,
+    }
+    impl ::prost::Name for Split {
+        const NAME: &'static str = "Split";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.Split".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.Split".into()
+        }
+    }
+    /// One of the machine's pinned items, matched by its id, which is what
+    /// the protocol's pin edits name it by: a folder at the top or in a
+    /// group, or a group.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Pinned {
+        #[prost(uint64, tag = "1")]
+        pub id: u64,
+        /// The group it is in, by its id; 0 at the top. Only a folder is in a
+        /// group.
+        #[prost(uint64, tag = "2")]
+        pub group: u64,
+        /// Always set.
+        #[prost(message, optional, tag = "3")]
+        pub kind: ::core::option::Option<PinnedKind>,
+    }
+    impl ::prost::Name for Pinned {
+        const NAME: &'static str = "Pinned";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.Pinned".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.Pinned".into()
+        }
+    }
+    /// What a pinned item is. A new kind of item is a new case here, never a
+    /// new field of `Pinned`, so a release that doesn't know it keeps the
+    /// item as it was.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct PinnedKind {
+        #[prost(oneof = "pinned_kind::Kind", tags = "1, 2")]
+        pub kind: ::core::option::Option<pinned_kind::Kind>,
+    }
+    /// Nested message and enum types in `PinnedKind`.
+    pub mod pinned_kind {
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Kind {
+            #[prost(message, tag = "1")]
+            Folder(super::Folder),
+            #[prost(message, tag = "2")]
+            Group(super::Group),
+        }
+    }
+    impl ::prost::Name for PinnedKind {
+        const NAME: &'static str = "PinnedKind";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.PinnedKind".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.PinnedKind".into()
+        }
+    }
+    /// A pinned folder: its path on the machine, as resolved.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Folder {
+        #[prost(string, tag = "1")]
+        pub path: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Folder {
+        const NAME: &'static str = "Folder";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.Folder".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.Folder".into()
+        }
+    }
+    /// A named group of pins: those whose `group` is its id.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Group {
+        #[prost(string, tag = "1")]
+        pub name: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Group {
+        const NAME: &'static str = "Group";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.StructureFile.Group".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.StructureFile.Group".into()
+        }
+    }
+    /// Which way a split puts its two parts.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Axis {
+        Unspecified = 0,
+        /// Side by side: the second part right of the first.
+        Right = 1,
+        /// One above the other: the second part below the first.
+        Down = 2,
+    }
+    impl Axis {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "AXIS_UNSPECIFIED",
+                Self::Right => "AXIS_RIGHT",
+                Self::Down => "AXIS_DOWN",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "AXIS_UNSPECIFIED" => Some(Self::Unspecified),
+                "AXIS_RIGHT" => Some(Self::Right),
+                "AXIS_DOWN" => Some(Self::Down),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for StructureFile {
+    const NAME: &'static str = "StructureFile";
+    const PACKAGE: &'static str = "yori.files.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.files.m1.StructureFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.files.m1.StructureFile".into()
+    }
+}
 /// The body of the terminals' records.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct TerminalsFile {

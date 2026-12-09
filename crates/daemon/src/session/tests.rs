@@ -215,3 +215,44 @@ fn the_automatic_name_is_the_repository_else_the_folder() {
     assert_eq!(clean_name("##"), "session");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Tab 500 kept unseen, as a later release wrote it: a pane of `terminal`
+/// beside a part of a later kind.
+fn kept_tab_showing(terminal: u64) -> crate::structure::body::KeptTabs {
+    use crate::structure::body::{self, later};
+    let parts = [later::split(501, 1, 5000, 502, 503), later::pane(502, terminal, &[]), later::later_part(503)];
+    let read = body::read(&later::body(&[later::session(7, &[later::tab(500, &parts, &[])])], &[], &[])).unwrap();
+    read.file.sessions[0].1.kept.clone()
+}
+
+#[test]
+fn a_session_keeps_its_tabs_kept_unseen_until_its_structure_goes() {
+    use yori_proto::{Arrange, Part, Role, Tab};
+    let mut s = Sessions::default();
+    let one = start_new(&mut s, "api", None);
+    let id = one.session();
+    let two = start_in(&mut s, id, None);
+    s.set_shared([id].into());
+    let kept = kept_tab_showing(two.id());
+    s.by_id.get_mut(&id).unwrap().kept_tabs = kept.clone();
+    let written =
+        |s: &Sessions| s.structure_file().0.sessions.into_iter().map(|(id, tabs)| (id, tabs.shown, tabs.kept));
+    assert_eq!(written(&s).collect::<Vec<_>>(), [(id, vec![], kept.clone())], "only kept tabs: written");
+    // Its first tabs from its owner, which can't show what a kept tab does.
+    let owner = |_: &str| Ok(Role::Owner);
+    let tab = |terminal| Tab { id: 100, parts: vec![Part::Pane { id: 101, terminal }] };
+    let refused = s.arrange(id, &Arrange::Begin { tabs: vec![tab(two.id())] }, "desktop", owner).unwrap_err();
+    assert!(refused.to_string().contains("in a pane of a newer build's tab"), "{refused}");
+    s.arrange(id, &Arrange::Begin { tabs: vec![tab(one.id())] }, "desktop", owner).unwrap();
+    // Its last tab shown closed: the kept one stays.
+    s.arrange(id, &Arrange::CloseTab { tab: 100 }, "desktop", owner).unwrap();
+    assert_eq!(written(&s).collect::<Vec<_>>(), [(id, vec![], kept)], "closing every tab shown");
+    // Gone solo: its structure goes, kept tabs too, and the next write
+    // carries nothing of its entry, until one has.
+    s.set_shared(BTreeSet::new());
+    assert_eq!(written(&s).count(), 0);
+    let (file, mark) = s.structure_file();
+    assert_eq!(file.dropped, [id].into());
+    s.structure_written(mark);
+    assert!(s.structure_file().0.dropped.is_empty());
+}

@@ -1199,10 +1199,14 @@ What follows is the structure of a shared session.
   session its tabs as its terminals come back. A pane of a kept terminal
   whose holder isn't answering yet stays; once every holder has been
   tried, the panes of terminals that didn't come back leave their tabs. A
-  file in a newer format is left alone, and every session's structure
-  then says why it can't be changed (`read_only`), every edit refused
-  with that reason; a damaged one is moved aside, and sessions start with
-  no tabs.
+  file a later release of its file major wrote is read, and a tab or
+  pinned item this build can't show (one holding a kind it doesn't know,
+  or past this build's bounds) is kept in its place, unseen, and written
+  back as it was; no edit takes a terminal, path or id one holds. A file of a newer file major, or
+  needing a feature this build lacks, is left alone, and every session's
+  structure then says why it can't be changed (`read_only`), every edit
+  refused with that reason; a damaged one is moved aside, and sessions
+  start with no tabs.
 
 ### Exited and kept terminals
 
