@@ -15,12 +15,18 @@ yori-schema@<version>`, at the version it pins);
 
 ## Where schemas are
 
-- Each crate that owns a protocol keeps its schemas in `proto/` beside its
-  `src/` (`crates/proto/proto/`), each file at the path of its package:
-  `yori/client/m1/sessions.proto` for package `yori.client.m1`.
+- Each crate that owns a protocol or a file kind keeps its schemas in
+  `proto/` beside its `src/` (`crates/proto/proto/`; the daemon's state
+  files and last screens in `crates/daemon/proto/`), each file at the path
+  of its package: `yori/client/m1/sessions.proto` for package
+  `yori.client.m1`.
 - A package is named by its protocol and its major,
   `yori.<protocol>.m<major>`: `yori.client.m1`, `yori.holder.m1`,
-  `yori.pair.m1`, `yori.move.m1`. File schemas are in `yori.files.m<major>`.
+  `yori.pair.m1`, `yori.move.m1`. File schemas are in `yori.files.m<major>`,
+  shared by every crate that owns a file kind: only a file's top message
+  and its records sit at the package's top level, and every other message
+  is nested inside the message that uses it, so two kinds' names never
+  clash (a message two kinds both use is defined in each).
 - The generated Rust and the schemas' descriptors (`descriptors.binpb`,
   which the keeping of fields a release doesn't understand reads) are
   checked in, in the crate's `src/wire/`, a private module, so building a

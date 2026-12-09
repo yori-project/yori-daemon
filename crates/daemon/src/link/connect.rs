@@ -113,6 +113,8 @@ impl Link {
         let link = Arc::new(Link {
             hello,
             revision,
+            // Only a legacy hello is spoken so far.
+            major: crate::state::LEGACY_MAJOR,
             socket,
             out,
             inner: Mutex::new(Inner { next_id, ..Inner::default() }),
@@ -136,6 +138,7 @@ impl Link {
         Arc::new(Link {
             revision: hello.revision.min(hp::REVISION),
             hello,
+            major: crate::state::LEGACY_MAJOR,
             socket: Some(socket),
             out,
             inner: Mutex::new(Inner { closed: true, gone: true, ..Inner::default() }),
@@ -156,6 +159,7 @@ impl Link {
         Arc::new(Link {
             revision: hp::REVISION,
             hello: Hello::new(crate::version::current(), "-"),
+            major: crate::state::LEGACY_MAJOR,
             socket: None,
             out,
             inner: Mutex::new(Inner { closed: true, gone: true, ..Inner::default() }),

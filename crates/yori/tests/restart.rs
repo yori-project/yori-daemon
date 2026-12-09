@@ -2150,10 +2150,12 @@ async fn a_kept_terminal_back_after_a_reboot_takes_exec_file_and_put_and_an_exit
     // Written down before the reboot, as the daemon does in the background.
     assert!(
         eventually(WAIT, async || holds({
-            yori_daemon::state::load_sessions(&m.home).ok().flatten().is_some_and(|f| {
-                f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.id == work_id && t.keep)
-                    && f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.ended.is_some())
-            })
+            yori_daemon::state::load_sessions(&m.home).ok().and_then(yori_daemon::state::Loaded::value).is_some_and(
+                |f| {
+                    f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.id == work_id && t.keep)
+                        && f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.ended.is_some())
+                },
+            )
         }))
         .await
         .is_ok(),

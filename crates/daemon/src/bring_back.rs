@@ -99,7 +99,7 @@ impl Daemon {
                 self.forget_put_folder(gone.id());
             }
         }
-        test_hooks::before_pruning(&self.config);
+        test_hooks::settings::before_pruning(&self.config);
         if !self.sessions_unread.load(Ordering::SeqCst)
             && let Some(me) = self.me.upgrade()
         {
@@ -108,7 +108,7 @@ impl Daemon {
             let _ = tokio::task::spawn_blocking(move || {
                 let Some(_writing) = me.writes.begin() else { return };
                 let _one = me.writing_sessions.lock().unwrap();
-                let listed: BTreeSet<u64> = me
+                let mut listed: BTreeSet<u64> = me
                     .sessions
                     .lock()
                     .unwrap()
@@ -117,6 +117,9 @@ impl Daemon {
                     .filter(|t| t.ending().is_some())
                     .map(|t| t.id())
                     .collect();
+                // A later release's entries this one keeps whole may be of
+                // exited terminals: their screens are that release's.
+                listed.extend(me.sessions_kept.lock().unwrap().terminals_kept_whole());
                 state::prune_screens(&home, &listed);
             })
             .await;

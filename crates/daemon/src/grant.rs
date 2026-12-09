@@ -2,7 +2,6 @@
 //! **peer**, handed to [`crate::Daemon::serve`] by the transport that
 //! accepted it (D3, D18), never taken from anything the client says.
 
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use yori_net::PublicKey;
@@ -148,7 +147,7 @@ impl Peer {
 /// Who started a terminal: a key, so every connection with
 /// it counts (another window of the same device, a reconnect, after a
 /// restart), or this machine's own socket. Kept in `sessions.state`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Starter {
     ThisMachine,
     /// The device key's 32 bytes: decided by the key itself, never by its

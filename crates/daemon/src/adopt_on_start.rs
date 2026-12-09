@@ -8,7 +8,7 @@ use crate::log::log;
 use crate::reaching::FIRST_RETRY;
 use crate::state::SavedScreen;
 use crate::terminal::{Terminal, new_screen};
-use crate::{Daemon, holder, state, version};
+use crate::{Daemon, holder, state};
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -22,33 +22,7 @@ impl Daemon {
     /// terminals' screens.
     pub(crate) async fn adopt_all(&self, home: &Path) -> Result<()> {
         self.load_records(home).await;
-        let mut had_file = false;
-        let mut saved: BTreeMap<(u64, u64), SavedScreen> = BTreeMap::new();
-        let reading = home.to_path_buf();
-        let loaded = tokio::task::spawn_blocking(move || state::load_restart(&reading)).await?;
-        match loaded {
-            Ok(state::Loaded::None) => {}
-            Ok(state::Loaded::Restart(r)) => {
-                had_file = true;
-                // A planned restart: the same epoch, and seqs after the last
-                // daemon's. (After a crash the file carries none.)
-                if let Some(c) = r.events {
-                    self.events.carry_on(c.epoch, c.seq);
-                }
-                saved = r.screens.into_iter().map(|s| ((s.instance, s.terminal), s)).collect();
-            }
-            Ok(state::Loaded::TooNew(format)) => {
-                self.state_too_new.store(true, Ordering::SeqCst);
-                log!(
-                    self.config.log,
-                    "yori: {} is in state format {format}, newer than this build reads ({}); \
-                     it is left as it is and screens are rebuilt from the holders' output",
-                    state::restart_file(home).display(),
-                    version::STATE_FORMAT
-                )
-            }
-            Err(e) => log!(self.config.log, "yori: the saved screens can't be read, so screens are rebuilt: {e:#}"),
-        }
+        let (had_file, mut saved) = self.load_saved_screens(home).await?;
         let dir = holder::dir(home);
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e.filter_map(|e| e.ok()).map(|e| e.path()).collect(),
@@ -115,7 +89,7 @@ impl Daemon {
         }
         self.bring_back().await;
         self.reconcile_records(home, &holding);
-        self.save_sessions();
+        self.state_written_at_start().await;
         self.prune_builds();
         let (sessions, terminals) = {
             let s = self.sessions.lock().unwrap();
@@ -132,6 +106,49 @@ impl Daemon {
             self.start_reaching(path, FIRST_RETRY, true);
         }
         Ok(())
+    }
+
+    /// On start: the screens the last daemon saved, by holder instance and
+    /// terminal, and whether it left a file of them.
+    async fn load_saved_screens(&self, home: &Path) -> Result<(bool, BTreeMap<(u64, u64), SavedScreen>)> {
+        let reading = home.to_path_buf();
+        let loaded = tokio::task::spawn_blocking(move || state::load_restart(&reading)).await?;
+        let r = match loaded {
+            Ok(state::Loaded::None) => return Ok((false, BTreeMap::new())),
+            Ok(state::Loaded::Read { value, kept, .. }) => {
+                self.say_not_understood(&state::restart_file(home), kept.not_understood());
+                *self.restart_kept.lock().unwrap() = kept;
+                value
+            }
+            Ok(state::Loaded::LeftAlone(why)) => {
+                self.restart_left_alone.store(true, Ordering::SeqCst);
+                let path = state::restart_file(home);
+                let rebuilt = "screens are rebuilt from the holders' output";
+                log!(self.config.log, "yori: {} is left as it is ({why}), and {rebuilt}", path.display());
+                return Ok((false, BTreeMap::new()));
+            }
+            Err(e) => {
+                log!(self.config.log, "yori: the saved screens can't be read, so screens are rebuilt: {e:#}");
+                return Ok((false, BTreeMap::new()));
+            }
+        };
+        // A planned restart: the same epoch, and seqs after the last
+        // daemon's. (After a crash the file carries none.)
+        if let Some(c) = r.events {
+            self.events.carry_on(c.epoch, c.seq);
+        }
+        Ok((true, r.screens.into_iter().map(|s| ((s.instance, s.terminal), s)).collect()))
+    }
+
+    /// On start, once the terminals are back: the terminals' records and
+    /// the sessions written, before the daemon answers anyone, so a file
+    /// read in a legacy format is in its file major from then on.
+    async fn state_written_at_start(&self) {
+        // Each write says in the log why it failed, and the daemon carries
+        // on: what it couldn't write is written with the next change.
+        let _ = self.records_written().await;
+        let Some(me) = self.me.upgrade() else { return };
+        let _ = tokio::task::spawn_blocking(move || me.save_sessions_now()).await;
     }
 
     /// On start: the holder on `path` listens but isn't answering (`hello`:
@@ -180,6 +197,9 @@ impl Daemon {
         };
         let mut links: BTreeMap<PathBuf, Arc<Link>> = BTreeMap::new();
         for (path, s, image) in restored {
+            if self.left_to_a_later_release(s.instance, s.terminal, &s.name) {
+                continue;
+            }
             // Its status records go with the screen they were saved with.
             let agent = if image.is_ok() { s.agent.clone() } else { Default::default() };
             let (screen, from, approximate) = match image {
@@ -236,27 +256,32 @@ impl Daemon {
     /// whichever daemon reaches their holders (this one later, or the next
     /// after a crash), leaving out `reached` (whose holder just answered);
     /// with none, the file is done with and removed. Never while handing
-    /// over (that writes every screen), never over a newer build's file.
+    /// over (that writes every screen), never over a file left alone. Only
+    /// this write carries what the file read had that this release doesn't
+    /// understand: its screens are the ones read.
     pub(crate) async fn write_unreachable_screens(&self, reached: &[Arc<Terminal>]) {
         let Some(home) = self.config.home.clone() else { return };
-        if self.handing_over.load(Ordering::SeqCst) || self.state_too_new.load(Ordering::SeqCst) {
+        if self.handing_over.load(Ordering::SeqCst) || self.restart_left_alone.load(Ordering::SeqCst) {
             return;
         }
         let all = self.sessions.lock().unwrap().terminals();
         let unreachable: Vec<Arc<Terminal>> =
             all.into_iter().filter(|t| t.is_unreachable() && !reached.iter().any(|r| Arc::ptr_eq(r, t))).collect();
-        let saved_by = self.config.build.clone();
+        let saved_by = state::SavedBy::from(&self.config.build);
         let Some(me) = self.me.upgrade() else { return };
         let written = tokio::task::spawn_blocking(move || {
             let Some(_writing) = me.writes.begin() else { return Ok(()) };
             if unreachable.is_empty() {
                 state::consumed_restart(&home);
+                // Gone with the file: the next one is a new file.
+                *me.restart_kept.lock().unwrap() = state::RestartKept::default();
                 return Ok(());
             }
             let screens = unreachable.iter().map(|s| s.saved()).collect();
             // Not the events: a daemon that starts after this one crashed
             // starts a new epoch.
-            state::save_restart(&home, &state::Restart { saved_by, screens, events: None })
+            let mut kept = me.restart_kept.lock().unwrap();
+            state::save_restart(&home, &state::Restart { saved_by, screens, events: None }, &mut kept)
         })
         .await;
         if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {

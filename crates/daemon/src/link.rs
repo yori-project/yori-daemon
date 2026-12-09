@@ -103,6 +103,10 @@ pub struct Link {
     /// in later revisions are only sent when this allows (`Nudge`: 2,
     /// `Release`: 4).
     pub revision: u32,
+    /// The protocol major the holder speaks, as its handshake said: a
+    /// legacy hello is legacy's. Each of its terminals' records keeps it,
+    /// so a daemon knows how to reach the holder before saying anything.
+    pub major: u32,
     /// Where the holder listens (not for in-memory holders): checked when
     /// the connection ends, to tell a holder that died from one that
     /// stopped answering.

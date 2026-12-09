@@ -69,7 +69,7 @@ impl Daemon {
         // Each screen with the output position it reflects; the holders
         // keep everything after it for the next daemon to replay.
         let all = self.sessions.lock().unwrap().running();
-        let saved_by = self.config.build.clone();
+        let saved_by = state::SavedBy::from(&self.config.build);
         // The next daemon carries the events on from here:
         // sealed, so this one numbers and sends no event past it (they
         // would be numbered again by the next), unless the handover fails.
@@ -85,7 +85,15 @@ impl Daemon {
         let written = tokio::task::spawn_blocking(move || {
             let _writing = me.writes.begin().context("the daemon has stopped writing its state")?;
             let screens = all.iter().map(|t| t.saved()).collect();
-            state::save_restart(&home, &state::Restart { saved_by, screens, events })
+            // A new file: it describes the terminals running now, so
+            // nothing of a file read at start is carried, and a file left
+            // alone then is written over. Until it is written, the file
+            // read stays as it was, and so does what is kept of it.
+            let restart = state::Restart { saved_by, screens, events };
+            state::save_restart(&home, &restart, &mut state::RestartKept::default())?;
+            *me.restart_kept.lock().unwrap() = state::RestartKept::default();
+            me.restart_left_alone.store(false, Ordering::SeqCst);
+            Ok(())
         })
         .await;
         if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {

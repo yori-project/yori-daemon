@@ -7,7 +7,7 @@ use crate::log::log;
 use crate::start_terminal::shown;
 use crate::state::TerminalEntry;
 use crate::terminal::Place;
-use crate::{Daemon, state};
+use crate::{Daemon, state, test_hooks};
 use anyhow::{Context as _, Result, bail};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -136,17 +136,36 @@ impl Daemon {
         }
         if self.sessions_left_alone.load(Ordering::SeqCst) {
             bail!(
-                "{} is a newer build's or couldn't be read, so it is left as it is: nothing is written to it",
+                "{} is left as it is (another release's, or it couldn't be read): nothing is written to it",
                 state::sessions_file(home).display()
             );
         }
         let mut file = state::SessionsFile { sessions: self.sessions.lock().unwrap().records() };
+        self.hold_later_releases_sessions(&mut file);
         patch(&mut file);
         let left_out = file.bound(state::MAX_SESSIONS_WRITTEN)?;
         if left_out > 0 {
             log!(self.config.log, "yori: the sessions file is full: {left_out} terminal(s) aren't kept in it");
         }
-        state::save_sessions(home, &file).context("the sessions couldn't be written down")
+        state::save_sessions(home, &file, &mut self.sessions_kept.lock().unwrap())
+            .context("the sessions couldn't be written down")
+    }
+
+    /// Every session the file read holds a later release's entry in,
+    /// which this release keeps whole, written into `file` if this daemon
+    /// has no terminal of it: after the others, in the order read, with
+    /// its name, and none of this release's terminals.
+    fn hold_later_releases_sessions(&self, file: &mut state::SessionsFile) {
+        let holding = self.sessions_kept.lock().unwrap().sessions_holding_kept_whole().clone();
+        let read = self.kept_sessions.lock().unwrap();
+        let mut held: Vec<_> = holding
+            .into_iter()
+            .filter(|id| !file.sessions.iter().any(|s| s.id == *id))
+            .filter_map(|id| read.get(&id).map(|(rank, name)| (*rank, id, name.clone())))
+            .collect();
+        held.sort();
+        let records = held.into_iter().map(|(_, id, name)| state::SessionRecord { id, name, terminals: Vec::new() });
+        file.sessions.extend(records);
     }
 
     /// A handing-over daemon writes the sessions for the last time: from
@@ -169,7 +188,10 @@ impl Daemon {
     /// write is waiting to start need none of their own: it writes the
     /// newest.
     pub(crate) fn save_sessions(&self) {
-        if self.config.home.is_none() || self.sessions_left_alone.load(Ordering::SeqCst) {
+        if self.config.home.is_none()
+            || self.sessions_left_alone.load(Ordering::SeqCst)
+            || !test_hooks::settings::background_writes(&self.config)
+        {
             return;
         }
         if self.sessions_due.swap(true, Ordering::SeqCst) {
@@ -211,15 +233,18 @@ impl Daemon {
         let reading = home.to_path_buf();
         let loaded = tokio::task::spawn_blocking(move || state::load_sessions(&reading)).await;
         let sessions = match loaded.map_err(anyhow::Error::from).and_then(|r| r) {
-            Ok(Some(file)) if file.sessions.is_empty() => migrated,
-            Ok(Some(file)) => file.sessions,
-            Ok(None) => {
+            Ok(state::Loaded::None) => migrated,
+            Ok(state::Loaded::Read { value, kept, .. }) => {
+                self.say_not_understood(&state::sessions_file(home), kept.not_understood());
+                *self.sessions_kept.lock().unwrap() = kept;
+                if value.sessions.is_empty() { migrated } else { value.sessions }
+            }
+            Ok(state::Loaded::LeftAlone(why)) => {
                 self.sessions_left_alone.store(true, Ordering::SeqCst);
                 self.sessions_unread.store(true, Ordering::SeqCst);
                 log!(
                     self.config.log,
-                    "yori: {} is in a newer state format than this build reads; it is left as it is, and \
-                     terminals come back in sessions named after them",
+                    "yori: {} is left as it is ({why}), and terminals come back in sessions named after them",
                     state::sessions_file(home).display()
                 );
                 Vec::new()

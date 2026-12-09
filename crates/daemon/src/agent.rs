@@ -12,7 +12,6 @@
 //! its state began, and which foreground program wrote it: the records go once
 //! that program has.
 
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use yori_proto::{AgentInfo, AgentNeeds, AgentState, AgentStatus, MAX_AGENT_MSG, MAX_AGENT_TITLE, agent_text};
 use yori_vt::{BlockedKind, Report, ReportState};
@@ -22,7 +21,7 @@ use yori_vt::{BlockedKind, Report, ReportState};
 pub const MAX_RECORDS: usize = 256;
 
 /// One record, as its last report left it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub state: AgentState,
     pub needs: Option<AgentNeeds>,
@@ -36,7 +35,7 @@ pub struct Record {
 /// The process that leads a foreground process group of a terminal's
 /// program, as the system numbers it now, with when it
 /// started, so a number used again is never taken for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Writer {
     pub pid: u32,
     pub started: Option<u64>,
@@ -76,10 +75,10 @@ pub struct Records {
     moved: bool,
 }
 
-/// What `restart.state` keeps of a terminal's records (format 11): the
-/// next daemon carries them on, with when the own state began and
-/// which program wrote it; and (format 13) the turn it was last asked at.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What `restart.state` keeps of a terminal's records: the next daemon
+/// carries them on, with when the own state began, which program wrote
+/// it, and the turn it was last asked at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedRecords {
     /// Oldest updated first.
     pub records: Vec<(String, Record)>,

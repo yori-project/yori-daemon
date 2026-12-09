@@ -23,13 +23,13 @@ pub struct TerminalEntry {
     pub command: String,
     pub keep: bool,
     pub folder: Option<String>,
-    pub ended: Option<super::ExitedEntry>,
+    pub ended: Option<super::v15_sessions::ExitedEntry>,
     pub pending: bool,
 }
 
-impl From<SessionsFile> for super::SessionsFile {
-    fn from(f: SessionsFile) -> super::SessionsFile {
-        let entry = |t: TerminalEntry| super::TerminalEntry {
+impl From<SessionsFile> for super::v15_sessions::SessionsFile {
+    fn from(f: SessionsFile) -> super::v15_sessions::SessionsFile {
+        let entry = |t: TerminalEntry| super::v15_sessions::TerminalEntry {
             id: t.id,
             number: t.number,
             name: t.name,
@@ -47,12 +47,12 @@ impl From<SessionsFile> for super::SessionsFile {
         let sessions = f
             .sessions
             .into_iter()
-            .map(|s| super::SessionRecord {
+            .map(|s| super::v15_sessions::SessionRecord {
                 id: s.id,
                 name: s.name,
                 terminals: s.terminals.into_iter().map(entry).collect(),
             })
             .collect();
-        super::SessionsFile { sessions }
+        super::v15_sessions::SessionsFile { sessions }
     }
 }

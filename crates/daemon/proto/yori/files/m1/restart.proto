@@ -1,0 +1,124 @@
+// What a daemon saves for the next one as it hands over,
+// `state/restart.state`: every terminal's screen, and where its events
+// were.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// The body of the restart file.
+message RestartFile {
+  option (yori.file) = "restart";
+  repeated string required = 1;
+  Build saved_by = 2;
+  // Each holder's terminals' screens.
+  repeated HolderScreens holders = 3;
+  // Present when the next daemon carries the events on.
+  Carried events = 4;
+
+  // The build that saved the file.
+  message Build {
+    string release = 1;
+    string build = 2;
+  }
+
+  // A daemon's event epoch and the seq of its last event.
+  message Carried {
+    uint64 epoch = 1;
+    uint64 seq = 2;
+  }
+
+  // The screens of one holder's terminals, by its instance id.
+  message HolderScreens {
+    uint64 instance = 1 [(yori.key) = true];
+    repeated TerminalScreen terminals = 2;
+
+    // One terminal's screen, by its id in its holder, and the output
+    // position it reflects.
+    message TerminalScreen {
+      uint64 terminal = 1 [(yori.key) = true];
+      // The build of its holder.
+      string holder = 2;
+      string name = 3;
+      uint32 cols = 4;
+      uint32 rows = 5;
+      uint64 offset = 6;
+      Image image = 7;
+      optional string approximate = 8;
+      string command = 9;
+      optional string socket = 10;
+      AgentRecords agent = 11;
+
+      // How a screen is saved. A snapshot is the terminal library's own
+      // bytes beside their own number: a library change an earlier
+      // release can't read is a new case here, marked with the feature it
+      // requires.
+      message Image {
+        oneof image {
+          Snapshot snapshot = 1;
+          // A redraw of the visible screen alone.
+          bytes redraw = 2;
+        }
+
+        // The terminal library's full snapshot, its format version and
+        // the library's commit.
+        message Snapshot {
+          uint32 format = 1;
+          string ghostty = 2;
+          bytes bytes = 3;
+        }
+      }
+
+      // A terminal's program's status records and turns.
+      message AgentRecords {
+        // Oldest updated first.
+        repeated AgentRecord records = 1;
+        uint64 turn = 2;
+        optional uint64 held_from = 3;
+        // Present when another program than the terminal's own wrote the
+        // own record.
+        Writer writer = 4;
+        optional uint64 asked_at = 5;
+        bool moved = 6;
+
+        // One status record, by its id (the program's own is the empty
+        // one).
+        message AgentRecord {
+          string id = 1 [(yori.key) = true];
+          AgentState state = 2;
+          optional AgentNeeds needs = 3;
+          optional string app = 4;
+          optional string title = 5;
+          optional string msg = 6;
+          optional uint32 progress = 7;
+
+          // What an agent says it is doing.
+          enum AgentState {
+            AGENT_STATE_UNSPECIFIED = 0;
+            AGENT_STATE_IDLE = 1;
+            AGENT_STATE_WORKING = 2;
+            AGENT_STATE_DONE = 3;
+            AGENT_STATE_BLOCKED = 4;
+            AGENT_STATE_ERROR = 5;
+          }
+
+          // What a blocked agent needs from a person.
+          enum AgentNeeds {
+            AGENT_NEEDS_UNSPECIFIED = 0;
+            AGENT_NEEDS_PERMISSION = 1;
+            AGENT_NEEDS_QUESTION = 2;
+            AGENT_NEEDS_AUTH = 3;
+          }
+        }
+
+        // The process that wrote the own record: its pid, and when it
+        // started.
+        message Writer {
+          uint32 pid = 1;
+          optional uint64 started = 2;
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,176 @@
+SessionsFile {
+    sessions: [
+        SessionRecord {
+            id: 18446744073709551614,
+            name: "s2",
+            terminals: [
+                TerminalEntry {
+                    id: 18446744073709551612,
+                    number: 4294967291,
+                    name: Some(
+                        "s5",
+                    ),
+                    command: "s6",
+                    keep: true,
+                    folder: Some(
+                        "s8",
+                    ),
+                    ended: Some(
+                        ExitedEntry {
+                            code: Some(
+                                4294967286,
+                            ),
+                            order: 18446744073709551605,
+                            cols: 65524,
+                            rows: 65523,
+                            approximate: true,
+                        },
+                    ),
+                    pending: false,
+                    started_by: Some(
+                        ThisMachine,
+                    ),
+                    started_name: Some(
+                        "s15",
+                    ),
+                    parent: Some(
+                        18446744073709551599,
+                    ),
+                    outlive: true,
+                    conversation: Some(
+                        Conversation {
+                            program: "s18",
+                            id: "s19",
+                        },
+                    ),
+                },
+                TerminalEntry {
+                    id: 18446744073709551595,
+                    number: 4294967274,
+                    name: Some(
+                        "s22",
+                    ),
+                    command: "s23",
+                    keep: false,
+                    folder: Some(
+                        "s25",
+                    ),
+                    ended: Some(
+                        ExitedEntry {
+                            code: Some(
+                                4294967269,
+                            ),
+                            order: 18446744073709551588,
+                            cols: 65507,
+                            rows: 65506,
+                            approximate: false,
+                        },
+                    ),
+                    pending: true,
+                    started_by: Some(
+                        ThisMachine,
+                    ),
+                    started_name: Some(
+                        "s32",
+                    ),
+                    parent: Some(
+                        18446744073709551582,
+                    ),
+                    outlive: false,
+                    conversation: Some(
+                        Conversation {
+                            program: "s35",
+                            id: "s36",
+                        },
+                    ),
+                },
+            ],
+        },
+        SessionRecord {
+            id: 18446744073709551578,
+            name: "s38",
+            terminals: [
+                TerminalEntry {
+                    id: 18446744073709551576,
+                    number: 4294967255,
+                    name: Some(
+                        "s41",
+                    ),
+                    command: "s42",
+                    keep: true,
+                    folder: Some(
+                        "s44",
+                    ),
+                    ended: Some(
+                        ExitedEntry {
+                            code: Some(
+                                4294967250,
+                            ),
+                            order: 18446744073709551569,
+                            cols: 65488,
+                            rows: 65487,
+                            approximate: true,
+                        },
+                    ),
+                    pending: false,
+                    started_by: Some(
+                        ThisMachine,
+                    ),
+                    started_name: Some(
+                        "s51",
+                    ),
+                    parent: Some(
+                        18446744073709551563,
+                    ),
+                    outlive: true,
+                    conversation: Some(
+                        Conversation {
+                            program: "s54",
+                            id: "s55",
+                        },
+                    ),
+                },
+                TerminalEntry {
+                    id: 18446744073709551559,
+                    number: 4294967238,
+                    name: Some(
+                        "s58",
+                    ),
+                    command: "s59",
+                    keep: false,
+                    folder: Some(
+                        "s61",
+                    ),
+                    ended: Some(
+                        ExitedEntry {
+                            code: Some(
+                                4294967233,
+                            ),
+                            order: 18446744073709551552,
+                            cols: 65471,
+                            rows: 65470,
+                            approximate: false,
+                        },
+                    ),
+                    pending: true,
+                    started_by: Some(
+                        ThisMachine,
+                    ),
+                    started_name: Some(
+                        "s68",
+                    ),
+                    parent: Some(
+                        18446744073709551546,
+                    ),
+                    outlive: false,
+                    conversation: Some(
+                        Conversation {
+                            program: "s71",
+                            id: "s72",
+                        },
+                    ),
+                },
+            ],
+        },
+    ],
+}

@@ -16,6 +16,7 @@ fn link_to(revision: u32) -> (Arc<Link>, mpsc::UnboundedReceiver<ToHolder>) {
     let link = Arc::new(Link {
         revision,
         hello: Hello { revision, ..Hello::new("0.1.0", "aaaaaaaaaaaa") },
+        major: crate::state::LEGACY_MAJOR,
         socket: None,
         out,
         inner: Mutex::new(Inner { next_id: Some(1), ..Inner::default() }),

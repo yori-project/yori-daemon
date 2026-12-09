@@ -6,9 +6,8 @@
 //! build nothing is kept here, and every stop passes at once. So are what
 //! tests see of the daemon that nothing else may (how many ended
 //! terminals' last screens have settled) and the settings only a test
-//! gives it (`Config::no_screens`, `Config::before_pruning`).
+//! gives it in its `Config` ([`settings`]).
 
-use crate::Config;
 #[cfg(feature = "test-hooks")]
 use crate::Daemon;
 #[cfg(feature = "test-hooks")]
@@ -18,6 +17,7 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "test-hooks")]
 pub mod holds;
+pub(crate) mod settings;
 
 /// Where the daemon stops, as a test asked.
 #[derive(Default)]
@@ -29,30 +29,6 @@ pub(crate) struct Stops {
     #[cfg(feature = "test-hooks")]
     last_screens: tokio::sync::watch::Sender<u64>,
 }
-
-/// Whether no screen may be made for any terminal the daemon adopts
-/// (`Config::no_screens`).
-#[cfg(feature = "test-hooks")]
-pub(crate) fn no_screens(config: &Config) -> bool {
-    config.no_screens
-}
-
-#[cfg(not(feature = "test-hooks"))]
-pub(crate) fn no_screens(_: &Config) -> bool {
-    false
-}
-
-/// A starting daemon, once every holder has been tried and before it
-/// prunes the exited screens (`Config::before_pruning`).
-#[cfg(feature = "test-hooks")]
-pub(crate) fn before_pruning(config: &Config) {
-    if let Some(hold) = &config.before_pruning {
-        hold.hold();
-    }
-}
-
-#[cfg(not(feature = "test-hooks"))]
-pub(crate) fn before_pruning(_: &Config) {}
 
 /// What a test asked for, each slot set by its `Daemon::pause_*`.
 #[cfg(feature = "test-hooks")]

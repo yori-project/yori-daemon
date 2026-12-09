@@ -32,7 +32,6 @@
 //! object instead.
 
 use anyhow::{Context as _, Result};
-use serde::{Deserialize, Serialize};
 use std::io::Read as _;
 use std::time::{Duration, Instant};
 
@@ -134,7 +133,7 @@ fn parent() -> u32 {
 /// A terminal program's session: the
 /// program leads a session of its own (the holder starts it so), whose id
 /// is its pid, and everything it starts is in it unless it left.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Session {
     /// The session id: the program's pid.
     pub id: u32,

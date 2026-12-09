@@ -44,6 +44,11 @@ impl Daemon {
             state::clean_temps(&home.join("state"));
             state::clean_temps(&state::screens_dir(&home));
             state::clean_temps(&history::dir(&home));
+            // Every last screen in its file major before anyone is answered.
+            let screens = home.clone();
+            for left in tokio::task::spawn_blocking(move || state::write_legacy_screens_again(&screens)).await? {
+                log!(daemon.config.log, "yori: {left}");
+            }
             // Each session takes its tabs back as it comes back.
             daemon.load_structure(&home).await;
             // Each session's history, before any comes back.
@@ -157,7 +162,8 @@ impl Daemon {
             repositories,
             worktree_generations,
             worktree_sizes,
-            state_too_new: AtomicBool::new(false),
+            restart_left_alone: AtomicBool::new(false),
+            restart_kept: Mutex::new(state::RestartKept::default()),
             lost: Mutex::new(Vec::new()),
             ended: Mutex::new(Vec::new()),
             records: Mutex::new(BTreeMap::new()),
@@ -165,6 +171,7 @@ impl Daemon {
             seen_owed: AtomicBool::new(false),
             seen_writing: AtomicBool::new(false),
             records_left_alone: AtomicBool::new(false),
+            records_kept: Mutex::new(state::TerminalsKept::default()),
             records_sealed: AtomicBool::new(false),
             kept_sessions: Mutex::new(BTreeMap::new()),
             kept_terminals: Mutex::new(BTreeMap::new()),
@@ -172,6 +179,7 @@ impl Daemon {
             sessions_due: AtomicBool::new(false),
             sessions_sealed: AtomicBool::new(false),
             sessions_left_alone: AtomicBool::new(false),
+            sessions_kept: Mutex::new(state::SessionsKept::default()),
             sessions_unread: AtomicBool::new(false),
             writing_structure: Mutex::new(()),
             structure_due: AtomicBool::new(false),

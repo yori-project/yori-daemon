@@ -398,7 +398,7 @@ async fn a_move_dropped_part_way_leaves_the_records_and_the_new_sessions_name_as
     let added = alice.ask(|id| ClientMsg::TrustAdd { id, key: *key.as_bytes(), name: "laptop".into() }).await;
     assert!(matches!(added, ServerMsg::Trusted { .. }), "{added:?}");
     let mut laptop = Client::keyed(&d, "laptop", &key).await;
-    let before = state::load_terminals(&home.0).unwrap();
+    let before = state::load_terminals(&home.0).unwrap().value();
 
     // The laptop's move, stopped as it writes the records; then its key
     // is no longer trusted, which drops the move with its connection.
@@ -422,7 +422,7 @@ async fn a_move_dropped_part_way_leaves_the_records_and_the_new_sessions_name_as
     let next = LetGo(d.pause_before_writing_records());
     drop(held);
     timeout(WAIT, next.0.reached.notified()).await.expect("the records are written again");
-    assert_eq!(state::load_terminals(&home.0).unwrap(), before, "the records as they were");
+    assert_eq!(state::load_terminals(&home.0).unwrap().value(), before, "the records as they were");
     drop(next);
     let terminal = "api/2".to_string();
     proto::send_on(&mut alice.wr, 0, &ClientMsg::MovePrivate { id: 99, terminal }).await.unwrap();
