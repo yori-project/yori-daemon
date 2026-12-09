@@ -1,5 +1,5 @@
 //! Yori's options compared with the last release's, within a major: a
-//! file's kind, a list item's key and a required feature never change,
+//! file's or a record's kind, a list item's key and a required feature never change,
 //! since releases of the major match items and leave files alone by them.
 
 use prost_reflect::{EnumDescriptor, MessageDescriptor};
@@ -13,7 +13,7 @@ pub(super) struct BothOptions {
     pub current: YoriOptions,
 }
 
-/// A message's `(yori.file)` changed, its key moved or given up (a
+/// A message's `(yori.file)` or `(yori.record)` changed, its key moved or given up (a
 /// message with none may gain one), or a field's `(yori.requires)`
 /// added, removed or changed.
 pub(super) fn message_options_changed(
@@ -25,6 +25,10 @@ pub(super) fn message_options_changed(
     let (was, now) = (options.released.file_kind(old), options.current.file_kind(new));
     if was != now {
         breaches.push(changed(old.full_name(), "(yori.file)", &was, &now));
+    }
+    let (was, now) = (options.released.record_kind(old), options.current.record_kind(new));
+    if was != now {
+        breaches.push(changed(old.full_name(), "(yori.record)", &was, &now));
     }
     let had_key = old.fields().any(|field| options.released.is_key(&field));
     for old_field in old.fields() {

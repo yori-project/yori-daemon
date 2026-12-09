@@ -87,6 +87,17 @@ fn the_generated_descriptors_keep_yori_s_options() {
 }
 
 #[test]
+fn each_generated_message_names_its_descriptor() {
+    use generated::yori::files::m1::{Notebook, Page};
+    use prost::Name;
+    let pool = DescriptorPool::decode(include_bytes!("example/generated/descriptors.binpb").as_slice()).unwrap();
+    for name in [Notebook::full_name(), Page::full_name()] {
+        assert!(pool.get_message_by_name(&name).is_some(), "{name} isn't in the descriptors");
+    }
+    assert_eq!(Page::full_name(), "yori.files.m1.Page");
+}
+
+#[test]
 fn a_generated_file_edited_added_or_removed_by_hand_is_refused() {
     let copy = example_copy();
     let generated = copy.path().join("generated");

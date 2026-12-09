@@ -10,6 +10,7 @@ mod keys;
 mod option_changes;
 mod options;
 pub(crate) mod package;
+mod records;
 mod reserved;
 #[cfg(test)]
 mod tests;

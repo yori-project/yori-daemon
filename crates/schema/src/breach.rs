@@ -25,7 +25,8 @@ pub enum Rule {
     ReservedReused,
     /// A reserved number or name stays reserved within a major.
     ReservedRemoved,
-    /// Within a major, a file's `(yori.file)` kind, a released list's
+    /// Within a major, a file's `(yori.file)` kind, a record's
+    /// `(yori.record)` kind, a released list's
     /// `(yori.key)` and a `(yori.requires)` or `(yori.value_requires)`
     /// never change.
     OptionChanged,
@@ -44,10 +45,17 @@ pub enum Rule {
     /// package, names a kind no other does, and its field 1 is `repeated
     /// string required`.
     FileTopMessage,
+    /// A record, marked `(yori.record)`, is in a file schema's package,
+    /// names a kind of file a top message of its package has, and isn't a
+    /// top message itself.
+    FileRecord,
+    /// In a file schema, a `oneof` has its message to itself.
+    OneofNotAlone,
     /// In a file schema, every list of messages has one key, in its items.
     ListWithoutKey,
     /// In a file schema, a `oneof` gains a case, or an enum a value, only
-    /// inside a keyed list's items or behind a required feature.
+    /// inside a keyed list's items, a map's values or a record, or behind a
+    /// required feature.
     GrowthOutsideKeyedItems,
     /// A capability is never removed within a major.
     CapabilityRemoved,

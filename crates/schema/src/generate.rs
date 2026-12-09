@@ -49,11 +49,14 @@ pub(crate) fn stale_generated(config: &Config, compiled: &[Compiled]) -> anyhow:
 
 /// The Rust prost-build writes for a folder's schemas, with its module
 /// file, and their descriptors, in a scratch folder removed when dropped.
+/// Every message is given its full name (`prost::Name`), by which code
+/// finds its descriptor among the folder's.
 fn generate_in_scratch(schemas: &Compiled) -> anyhow::Result<tempfile::TempDir> {
     let scratch = tempfile::tempdir().context("making a scratch folder")?;
     prost_build::Config::new()
         .out_dir(scratch.path())
         .include_file(MODULE_FILE)
+        .enable_type_names()
         .compile_fds(schemas.for_code.clone())
         .context("generating Rust from the schemas")?;
     write_file(&scratch.path().join(DESCRIPTORS_FILE), &schemas.descriptors)?;

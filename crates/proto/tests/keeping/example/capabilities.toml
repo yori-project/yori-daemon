@@ -1,0 +1,2 @@
+# The example has no protocol, so no capability.
+capability = []

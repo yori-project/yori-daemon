@@ -1,0 +1,83 @@
+// The desk as a later release of its major writes it: every message of
+// `yori.files.m1` at the same numbers, with fields, oneof cases and an
+// enum value this release doesn't know, numbered after every field it
+// does, as a later release's additions are. Only its bytes matter, so it
+// is in a package of its own, where it can sit beside this release's.
+syntax = "proto3";
+
+package yori.later.m1;
+
+// A desk file's body.
+message Desk {
+  repeated string required = 1;
+  string name = 2;
+  Lamp lamp = 3;
+  repeated Drawer drawers = 4;
+  map<string, Drawer> spares = 5;
+  Finish finish = 6;
+  Mount mount = 7;
+  repeated Finish finishes = 8;
+  map<string, Finish> legs = 9;
+  map<string, Content> contents = 10;
+  string colour = 20;
+  repeated uint32 sizes = 21;
+  repeated uint32 marks = 22 [packed = false];
+  Lamp spare_lamp = 23;
+}
+
+// The desk's lamp.
+message Lamp {
+  uint32 watts = 1;
+  bool dimmable = 20;
+}
+
+// A drawer.
+message Drawer {
+  uint64 id = 1;
+  string label = 2;
+  Finish finish = 3;
+  Content content = 4;
+  repeated Tray trays = 5;
+  repeated Finish coats = 6;
+  uint32 depth = 20;
+}
+
+// What a drawer holds.
+message Content {
+  oneof content {
+    string papers = 1;
+    uint32 pens = 2;
+    string stamps = 20;
+  }
+}
+
+// A tray in a drawer.
+message Tray {
+  string name = 1;
+  Finish finish = 2;
+  uint32 slots = 20;
+}
+
+// How the desk stands.
+message Mount {
+  oneof mount {
+    string wall = 1;
+    string floor = 2;
+    Finish painted = 3;
+    string ceiling = 20;
+  }
+}
+
+// A note.
+message Note {
+  Content content = 1;
+  string text = 2;
+  uint32 page = 20;
+}
+
+enum Finish {
+  FINISH_UNSPECIFIED = 0;
+  FINISH_OAK = 1;
+  FINISH_GLASS = 2;
+  FINISH_STEEL = 3;
+}
