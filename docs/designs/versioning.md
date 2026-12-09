@@ -151,8 +151,11 @@ common: the listener sends one frame, `Majors { lowest, highest, release }`,
 and closes. That frame's layout is frozen for every major, so any two
 releases can read it: a big-endian `u32` length, `YORI`, the lowest and the
 highest major as one byte each, a big-endian `u16` length and the release
-in UTF-8 (at most 64 bytes). The dialer says "machine X speaks protocol majors 2 to 3
-(release …); this one speaks 1: update this machine" (or the other one). A
+in UTF-8 (at most 64 bytes). Over the network the release is always sent
+empty, since anyone can ask for `yori-majors` before proving a key (owner,
+2026-12-09): the majors are enough to name the side to update. The dialer
+says "machine X speaks protocol majors 2 to 3; this one speaks 1: update
+this machine" (or the other one). A
 legacy listener never offers `yori-majors`; every release from 0.1.2 on
 speaks legacy or a later major, so it never meets one with no name in
 common until legacy is dropped. A moved connection keeps the major its
