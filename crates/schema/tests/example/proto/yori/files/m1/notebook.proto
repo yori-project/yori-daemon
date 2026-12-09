@@ -1,0 +1,19 @@
+// An example file schema.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// A notebook file's body.
+message Notebook {
+  option (yori.file) = "notebook";
+  repeated string required = 1;
+  repeated Page pages = 2;
+}
+
+// One page, matched by its id when the file is rewritten.
+message Page {
+  uint64 id = 1 [(yori.key) = true];
+  string text = 2;
+}

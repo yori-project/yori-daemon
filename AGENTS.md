@@ -68,6 +68,8 @@ just quick          # while working: fmt, clippy and tests for the crates change
 just check          # fmt check, clippy -D warnings, tests, cargo deny, the pins, what each crate may reach: once before merging
 just scenarios      # every scenario in scratch homes (`just scenarios fast`: only the fast ones)
 just scenario run <id> --json   # the runner with any arguments (`just scenario list`)
+just protos         # the generated Protocol Buffers code and capability constants, written again
+just schema-baseline   # at each release: the schemas and capabilities as they are become the baseline
 just slow-tests     # the tests too slow for `just check`
 just root-tests     # the tests that need root, through passwordless sudo
 just m2-bridge      # a real M2 build's daemon restarted onto this build, every terminal kept

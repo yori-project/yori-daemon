@@ -23,6 +23,8 @@ alias slow-tests := daemon-slow-tests
 alias root-tests := daemon-root-tests
 alias m2-bridge := daemon-m2-bridge
 alias server-builds := daemon-server-builds
+alias protos := daemon-protos
+alias schema-baseline := daemon-schema-baseline
 
 # Every recipe that compiles runs `zig` first (just/daemon.just says why).
 [private]

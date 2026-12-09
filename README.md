@@ -29,7 +29,9 @@ The desktop app and the relay are built in repositories of their own,
   `yori-client` (a client's only way to a daemon), `yori-vt` (the terminal
   core, over libghostty-vt), the crates they depend on, and the scenario
   harness's core (`yori-scenario`, its macro and `yori-release`), which
-  the app's scenarios build on.
+  the app's scenarios build on; and `yori-schema`, the Protocol Buffers
+  tooling every Yori repository generates and checks its schemas with
+  ([schemas](docs/engineering/schemas.md)).
 
 ## Try it
 

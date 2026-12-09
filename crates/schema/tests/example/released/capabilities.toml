@@ -1,0 +1,4 @@
+capability = [
+    { name = "notes", protocol = "notes", release = "1.0.0" },
+    { name = "note-colours", protocol = "notes", release = "1.1.0" },
+]

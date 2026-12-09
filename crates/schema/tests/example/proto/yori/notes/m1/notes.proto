@@ -1,0 +1,17 @@
+// An example protocol's messages.
+syntax = "proto3";
+
+package yori.notes.m1;
+
+// A note someone wrote.
+message Note {
+  uint64 id = 1;
+  string text = 2;
+  Colour colour = 3;
+}
+
+// What colour a note is.
+enum Colour {
+  COLOUR_UNSPECIFIED = 0;
+  COLOUR_YELLOW = 1;
+}

@@ -49,7 +49,12 @@ fails those runs, naming it.
 ## The pipeline
 
 1. **This repository's tag** (`v0.2.0`, the workspace's version: the
-   build refuses any other) builds `yori` for Linux (static, x86_64 and
+   build refuses any other) first checks its schemas and capabilities
+   against the previous release's baseline (`yori-schema check` with
+   that tag's `crates/proto/released/`: every change since it an addition
+   within its major) and refuses a tag whose committed baseline isn't its
+   own (`yori-schema baseline` written again must change nothing;
+   [schemas](schemas.md), "At a release"), then builds `yori` for Linux (static, x86_64 and
    aarch64) and macOS (Apple silicon), each checked to say the tagged
    version and this commit. Its last job puts the three in the draft of
    release `v0.2.0` in `yori-project/yori`, made if there is none, with
@@ -170,7 +175,11 @@ Run these yourself (they change things outside this repository).
 ## Each release
 
 1. Set the version in `Cargo.toml` (`[workspace.package] version =
-   "0.2.0"`) here, commit, and push `main`. Each tag must be its
+   "0.2.0"`) here, then run `just schema-baseline`: it runs `yori-schema
+   check` against the previous baseline first and writes nothing if that
+   refuses anything; otherwise this release's schemas and capabilities
+   become what every later change is compared with ([schemas](schemas.md)).
+   Commit both, and push `main`. Each tag must be its
    repository's version: the build refuses any other.
 2. Tag the commit here and push the tag (`git tag v0.2.0 && git push
    origin v0.2.0`). Watch it (`gh run watch`) and approve its crates job.

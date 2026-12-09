@@ -4539,5 +4539,11 @@ Settled on 2026-11-04, and built after M3.
   left `yori restart` unable to ask a version 8 daemon to hand over at
   all (the bridge speaks only version 2). Like every number here, it goes
   when the protocol is reset to version 1 before the first release.
+- Every capability is in the capability registry,
+  `crates/proto/capabilities.toml`, once, with the protocol it belongs to
+  and the release it came in; code names it by its generated constant
+  (`yori_proto::capability`, whose `CLIENT_PROTOCOL` is the list a daemon
+  sends, `CAPABILITIES`), and `just check` refuses removing one within a
+  major ([engineering/schemas.md](engineering/schemas.md)).
 - Never put authorisation in the protocol. Roles come from the transport.
 - Document every message here, in the same PR.
