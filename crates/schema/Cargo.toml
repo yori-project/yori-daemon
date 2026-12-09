@@ -1,0 +1,29 @@
+[package]
+name = "yori-schema"
+description = "Yori's Protocol Buffers tooling: generates Rust from a repository's schemas and checks every change to them is an addition within its protocol major."
+version.workspace = true
+edition.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+# One integration test binary, tests/main.rs, with each file in tests/ a
+# module of it (docs/engineering/testing.md, "One test binary for each crate").
+autotests = false
+
+[dependencies]
+anyhow.workspace = true
+# The runtime of the example's generated code, in the tests: a dependency
+# here rather than a dev-dependency, so the plain build and the test build
+# resolve it alike (docs/engineering/testing.md, "One build").
+prost.workspace = true
+prost-build.workspace = true
+prost-reflect.workspace = true
+prost-types.workspace = true
+protox.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

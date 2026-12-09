@@ -18,12 +18,35 @@
 # the scenario harness turn on (the daemon's `harness` and `test-hooks`,
 # the client's and the network crate's `test-hooks`), so nothing shipped
 # can use `Admission::keyed` or a test hook, and what only a test hook
-# reads, which warns only in that build, fails it.
+# reads, which warns only in that build, fails it. The generated
+# Protocol Buffers code and capability constants are what the schemas and
+# the registry make, and every change since the last release's baseline
+# is an addition within its protocol major (`yori-schema check`).
 # The daemon's rules, which its `check` runs.
-daemon-rules: pins-stand-alone zig-stand-alone daemon-scenario-ends-apart (ships-without-harness "yori")
+daemon-rules: pins-stand-alone zig-stand-alone daemon-scenario-ends-apart (ships-without-harness "yori") (daemon-yori-schema "check")
     cargo run --locked --quiet --bin yori-pins -- check
     cargo run --locked --quiet --bin yori-pins -- package
     cargo clippy --locked -p yori -- -D warnings
+
+# yori-schema, built as `just check` builds it (docs/engineering/testing.md,
+# "One build"), run here, where `schemas.toml` says what it generates and
+# checks (crates/schema/README.md).
+[private]
+daemon-yori-schema command:
+    cargo build --quiet --locked --workspace --bin yori-schema
+    "${CARGO_TARGET_DIR:-target}/debug/yori-schema" {{ command }}
+
+# Every schema's generated Rust and descriptors, and the capability
+# constants, written again from the schemas and the registry. Never edit
+# them by hand; after a rebase, run this rather than merge them.
+# Generate the Protocol Buffers code and the capability constants.
+daemon-protos: (daemon-yori-schema "generate")
+
+# Run at each release, before its version is committed
+# (docs/engineering/releases.md, "Each release"): `just check` compares
+# every later change with what this writes.
+# Make the schemas and capabilities as they are now the baseline.
+daemon-schema-baseline: (daemon-yori-schema "baseline")
 
 # Fail if `yori-pins` reaches any Yori crate, through a normal, build or
 # dev dependency alike: its checks must never build `yori-vt`.

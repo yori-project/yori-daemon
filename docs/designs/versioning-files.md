@@ -15,7 +15,12 @@ Part of [versioning.md](versioning.md) (promises 2, 8 and 10).
   Reusing 1 would collide: eight chat files and the structure file are at
   1 today, and history reads 1 as its first format.
 - **Field 1 of every file's top message is `repeated string required`**:
-  the features a reader must know to read the file at all. A reader
+  the features a reader must know to read the file at all. The top
+  message is marked `option (yori.file) = "<kind>";` with its kind's name
+  (below; never empty), one per kind in a package (each major's package
+  may hold the same kind), and the schema check holds its field 1. Every
+  other message of a `yori.files.m<major>` package is held by another:
+  one nothing holds must be a top message. A reader
   lacking one leaves the file alone, says so, and never writes it; a
   successor lacking one is refused the hand-over (the design's check 2).
   A feature is required only for a change an older release must not
@@ -33,7 +38,7 @@ Part of [versioning.md](versioning.md) (promises 2, 8 and 10).
   changes, caches rebuilt when unreadable, and files people write.
 - **Every file kind has a name** (`sessions`, `history`, …), used in
   `Successor`'s `FileReading` and in what a daemon says about a file it
-  left alone.
+  left alone: its top message's `yori.file`.
 
 ## Every file kind
 

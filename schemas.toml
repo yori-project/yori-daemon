@@ -1,0 +1,19 @@
+# What `yori-schema` generates and checks in this repository: `just
+# protos` generates, `just check` checks, `just schema-baseline` writes
+# the baseline at each release (crates/schema/README.md). Paths are from
+# this folder.
+
+# The last release's schemas and capability registry, which every change
+# is compared with.
+released = "crates/proto/released"
+
+# Each crate's schemas, and the folder their generated Rust and
+# descriptors are written to, which holds nothing else.
+[[schemas]]
+source = "crates/proto/proto"
+generated = "crates/proto/src/wire"
+
+# The capability registry, and the Rust file of its constants.
+[capabilities]
+registry = "crates/proto/capabilities.toml"
+generated = "crates/proto/src/capability.rs"

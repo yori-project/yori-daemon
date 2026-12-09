@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client"]
+members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema"]
 
 [workspace.package]
 version = "0.1.1"
@@ -48,6 +48,15 @@ portable-pty = "0.9"
 postcard = { version = "1", features = ["use-std"] }
 proc-macro2 = "1"
 proptest = "1"
+# Protocol Buffers: the generated code's runtime (prost) and the schemas'
+# descriptors read at run time (prost-reflect), in the crates that own a
+# protocol; the compiler of schemas (protox, pure Rust, no protoc) and the
+# code generator (prost-build) in yori-schema alone.
+prost = "0.14"
+prost-build = "0.14"
+prost-reflect = "0.16"
+prost-types = "0.14"
+protox = "0.10"
 # Chat's group cryptography: MLS (RFC 9420) by mls-rs with
 # its RustCrypto provider. Pinned exactly, as the QUIC stack is. Without
 # the thread pool for large groups and X.509 identities
@@ -85,6 +94,8 @@ serde_json = "1"
 # Fingerprints.
 sha2 = "0.11"
 syn = { version = "2", features = ["full"] }
+# yori-schema's scratch folder, which `check` generates into.
+tempfile = "3"
 tokio = { version = "1.54", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 # TOML: configs, catalogs and manifests.

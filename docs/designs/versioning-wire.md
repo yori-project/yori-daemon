@@ -44,11 +44,17 @@ version bridge.
   bindings, the relay proof.
 - Packages are named by protocol and major: `yori.client.m1`,
   `yori.holder.m1`, `yori.pair.m1`, `yori.move.m1`, `yori.files.m1`,
-  `yori.relay.m1`. File schemas are in `yori.files.*`. Two field options
-  (`yori/options.proto`): `yori.key` marks a keyed list item's key, and
-  `yori.requires = "<feature>"` marks a `oneof` case or enum value that
-  needs a required feature; whoever writes that case puts the feature in
-  the file's `required`, through the one encoding function of that file.
+  `yori.relay.m1`. File schemas are in `yori.files.*`. Yori's options
+  (`yori/options.proto`, which `yori-schema` owns and gives every schema
+  as an import, so no repository keeps a copy): `yori.file = "<kind>"` on
+  a message marks a file's top message with its kind's name (the name
+  `FileReading` and what a daemon says about a file use); `yori.key`
+  marks a keyed list item's key; `yori.requires = "<feature>"` marks a
+  `oneof` case, and `yori.value_requires = "<feature>"` an enum value,
+  that needs a required feature (two names, as protobuf allows one
+  extension of a name per package); whoever writes that case puts the
+  feature in the file's `required`, through the one encoding function of
+  that file.
 
 ## Generated code
 
@@ -75,28 +81,54 @@ schema with a baseline committed at each release,
 `crates/proto/released/descriptors.binpb` (no network, no tag needed).
 Within a package of the same major it fails on:
 
-- a field removed (it may only be marked `deprecated`), or a reserved
-  number or name reused;
+- a field removed (it may only be marked `deprecated`);
+- a number or name a message or an enum reserved used again, or no
+  longer reserved (a range split in two is kept);
 - a field's number, type, label or `oneof` changed, or a field moved into
   or out of a `oneof`;
 - an enum value removed or renumbered, an enum's zero not `UNSPECIFIED`;
 - a message, enum or `oneof` removed;
-- in a file schema: a repeated message field whose items have no
-  `yori.key` field; field 1 of a file's top message not `required`; a
-  `oneof` case or enum value added since the baseline that is neither
-  reached only through a keyed list's items nor marked `yori.requires`.
+- one of Yori's options changed on what the baseline had: a message's
+  `yori.file` kind renamed, added or removed; a list's items' `yori.key`
+  moved to another field or given up (a message with none may gain one);
+  a `yori.requires` or `yori.value_requires` added, removed or changed on
+  a released case or value;
+- in a file schema: a repeated message field whose items haven't exactly
+  one `yori.key` field; a top message (marked `yori.file`) whose kind is
+  empty, whose field 1 isn't `repeated string required`, that is outside
+  a `yori.files.*` package, or whose kind another top message of its
+  package has; a message of a `yori.files.*` package that nothing holds
+  and that isn't a top message; a `oneof` case or
+  enum value added since the baseline that is neither reached only
+  through a keyed list's items (or a map's values) nor marked
+  `yori.requires` (`yori.value_requires`).
+
+Every schema, new or not, also fails when it isn't `syntax = "proto3";`,
+on a package not named `yori.<protocol>.m<major>`, an enum whose zero
+isn't `…_UNSPECIFIED`, and a `yori.key` anywhere but a singular integer,
+string or bytes field, in no `oneof` (nor `optional`), of a message that
+is a list's items or a map's values.
 
 A package of a new major is compared with nothing; the major before must
-still be there until the release after it. The release recipe writes the
-new baseline. Each rule has a test that makes the check fail.
+still be there until the release after it (the baseline already holds
+a later major of its protocol). `just schema-baseline` runs the check
+first, writing nothing if it fails, then writes the new baseline at each
+release, committed with the version, beside a copy of
+the capability registry (`crates/proto/released/capabilities.toml`),
+which the capability check compares with; the tag's release workflow
+runs the check against the previous tag's baseline, then writes its own
+again and fails the tag if anything changes. Each rule has a
+test that makes the check fail.
 
 ## Capabilities
 
 `crates/proto/capabilities.toml` lists each capability once: its name,
 the protocol it belongs to, and the release it came in. Code names a
 capability through the constant generated from it, so a name used is a
-name registered. The schema check refuses removing an entry within a
-major. Whether each fallback still works is not a thing a tool can see in
+name registered (`yori_proto::capability`). The schema check refuses
+removing an entry, or moving it to another protocol, within a major: it may
+go only once its protocol has dropped a major (the baseline holds two of
+its protocol's majors, and the schemas no longer hold the earlier). Whether each fallback still works is not a thing a tool can see in
 the code: it is proven by the released runs, every scenario tagged
 `released` against the major's first release and its latest one, before
 each release. The capabilities 0.1.1's daemon lists today stay registered

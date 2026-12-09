@@ -1,0 +1,12 @@
+# An example repository's schemas, which the tests generate and check as
+# `yori-schema` does a real one's. Its generated files are made by
+# `yori-schema generate` run here.
+released = "released"
+
+[[schemas]]
+source = "proto"
+generated = "generated"
+
+[capabilities]
+registry = "capabilities.toml"
+generated = "capability.rs"
