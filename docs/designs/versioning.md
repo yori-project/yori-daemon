@@ -1,6 +1,6 @@
 # Design T9d.1: Versioning and compatibility
 
-Gate: [M9d](../gates/M9d.md) · Status: **Draft** (after reviews 1 and 2),
+Gate: [M9d](../gates/M9d.md) · Status: **Signed off** by the owner, 2026-12-09 (after reviews 1 and 2),
 replacing [the reset to 1](versions-reset.md).
 
 Written before the task's first line of code, reviewed by someone who didn't

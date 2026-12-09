@@ -127,7 +127,7 @@ before the reset.
 
 The stage is done when all of these hold:
 
-- [ ] T9d.1's design in `docs/designs/` reviewed before it was built
+- [x] T9d.1's design in `docs/designs/` reviewed before it was built (signed off 2026-12-09)
 - [ ] The workspace's tests, and every scenario, pass under the versioning flow
 - [ ] Scenarios: S-139 (0.1.1 updates and keeps everything) and S-140
   (0.1.1 and 0.1.2 work together) pass (`--json` report attached)
@@ -153,6 +153,10 @@ looks like"); what was built while waiting goes in its own column.
 | 5 | The app repository's own state file is at version 3: in this gate's "every state file"? | Recommended: in, as the app's part of T9d.1, read at 3 once as 1 by the same one-release crossing. | nothing | design review, 2026-12-08 | In (2026-12-08). |
 | 6 | Holders started before revision 9 still run under 0.1.1's daemon, which speaks their revision; the reset daemon speaks only 9's, so their terminals would be unreachable after the crossing. | Recommended: the crossing keeps 0.1.1's daemon-side handling of revisions 1 to 8 for this release, so every running terminal is kept (Q2). Or: `yori restart` refuses the crossing while one runs, naming its terminals. | nothing | code review, 2026-12-08 | Keep speaking to them (2026-12-09). |
 | 7 | A later daemon that no longer reads hello 39 and pairing 3 as 1 takes a 0.1.2 client or machine for a newer one. Can the next release delete the crossing whole (Q7)? | Recommended: keep reading those two numbers as 1 until no 0.1.2 machine or app is left. Or: delete it all; a 0.1.2 machine or app updates before it talks to the next release. | nothing | code review, 2026-12-08 | Delete it all with the next release (2026-12-09): its gate requires every machine and app past 0.1.2 first. |
+| 8 | The schema check can't tell a file's top message, where field 1 must be `repeated string required`. | Recommended: a message option `(yori.file) = "<kind>"` on each file's top message, the one place each file kind's name lives. Or: list them in the tool's config. | nothing | T9d.1b's build, 2026-12-09 | The option in the schema (2026-12-09). |
+| 9 | Should a release's tag be refused when its committed schema baseline isn't its own schemas? | Recommended: yes, a step in the release workflow, so a forgotten baseline never loosens the next release's check. Or: the release steps alone. | nothing | T9d.1b's build, 2026-12-09 | Yes (2026-12-09). |
+| 10 | `yori-schema` must be published before the relay's task can pin it, and a new crate's first publish needs the owner's token. | Recommended: the owner publishes it by hand at 0.1.1 once its task merges; then its trusted publisher is set up and required. Or: a version line of its own. | nothing | T9d.1b's build, 2026-12-09 | 0.1.1, by hand (2026-12-09). |
+| 11 | The history file is a header then entries written one by one; the schema check refuses a file-schema message nothing holds that isn't a file's top message. How is such a record marked? | Recommended: a message option `(yori.record) = "<kind>"`, exempt from the held rule. Or: a wrapper message never written. | nothing | T9d.1b's build, 2026-12-09 | The record option (2026-12-09); built with the history file's task. |
 
 ## Changes to locked answers
 
