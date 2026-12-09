@@ -118,7 +118,21 @@ impl Machine {
         }
     }
 
+    /// Relays that read what `scratch` keeps, then put every chat in
+    /// order, as a daemon does as it starts.
     fn load(
+        scratch: &Scratch,
+        device_key: Result<DeviceKey, String>,
+        (parts, disk): (Parts, Arc<dyn Disk>),
+        bounds: Bounds,
+    ) -> Arc<ChatRelays> {
+        let relays = Machine::read(scratch, device_key, (parts, disk), bounds);
+        relays.tend();
+        relays
+    }
+
+    /// Relays that read what `scratch` keeps, and have done nothing else.
+    fn read(
         scratch: &Scratch,
         device_key: Result<DeviceKey, String>,
         (parts, disk): (Parts, Arc<dyn Disk>),
@@ -131,7 +145,6 @@ impl Machine {
         let setup = Setup { clock, bounds, roles, lives, log, disk };
         let relays = ChatRelays::new(Some(scratch.path()), device_key.clone(), setup);
         relays.load(device_key);
-        relays.tend();
         relays
     }
 
@@ -146,6 +159,15 @@ impl Machine {
         self.relays.seal();
         let relays = Machine::load(&self.scratch, Ok(self.device_key.clone()), (self.parts(), disk.clone()), bounds);
         Machine { relays, disk, ..self }
+    }
+
+    /// The same home read by the next daemon, which has answered nobody
+    /// and put nothing in order yet.
+    pub fn restarted_unanswered(self) -> Machine {
+        self.relays.seal();
+        let parts = (self.parts(), self.disk.clone());
+        let relays = Machine::read(&self.scratch, Ok(self.device_key.clone()), parts, ROOMY);
+        Machine { relays, ..self }
     }
 
     /// The same home read by the next daemon, which can't read its device

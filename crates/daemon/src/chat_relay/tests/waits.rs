@@ -82,7 +82,7 @@ fn while_the_roles_cant_be_read_the_chat_waits_and_a_newer_builds_chat_waits_for
     *machine.roles.lock().unwrap() = known;
     let hot = machine.folder(SESSION).join("hot");
     let crate::chat_relay::disk::Read::Bytes(mut newer) = disk.read(&hot, 1 << 20) else { panic!("no hot file") };
-    newer[8..12].copy_from_slice(&2u32.to_be_bytes());
+    newer[8..12].copy_from_slice(&3u32.to_be_bytes());
     disk.put(&hot, &newer);
     let machine = machine.restarted(ROOMY);
     assert_eq!(machine.look(SESSION, &ana.key).status.chat, ChatNow::Waits { why: WhyWaits::NewerBuild, waited: 0 });

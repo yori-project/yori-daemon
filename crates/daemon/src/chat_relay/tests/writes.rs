@@ -110,8 +110,8 @@ type Kept = Option<((Vec<u8>, Vec<u8>), Vec<u64>)>;
 fn kept(machine: &Machine, session: u64) -> Kept {
     let inner = machine.relays.inner.lock().unwrap();
     let chat = inner.chats.get(&session)?;
-    let hot = store::encode_hot(&chat.hot_file()).unwrap();
-    let cold = store::encode_cold(&chat.cold_file()).unwrap();
+    let hot = store::encode_hot(&chat.hot_file(), chat.carried().hot.as_ref()).unwrap().bytes;
+    let cold = store::encode_cold(&chat.cold_file(), chat.carried().cold.as_ref()).unwrap().bytes;
     let mut items = chat.held_orders();
     items.sort_unstable();
     Some(((hot, cold), items))

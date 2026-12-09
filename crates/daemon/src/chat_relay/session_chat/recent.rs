@@ -21,7 +21,8 @@
 //! a client takes a refusal of a message it posts again as no answer.
 
 use super::Posted;
-use serde::{Deserialize, Serialize};
+use crate::chat_relay::file_values::exact;
+use crate::wire::yori::files::m1 as wire;
 use std::collections::VecDeque;
 use yori_chat::MessageId;
 
@@ -32,7 +33,7 @@ use yori_chat::MessageId;
 const REMEMBERED: usize = 256;
 
 /// The latest messages a chat took, oldest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Recent(VecDeque<([u8; 32], Posted)>);
 
 impl Recent {
@@ -43,10 +44,29 @@ impl Recent {
 
     /// The message `id` was taken, and put where `posted` says.
     pub fn remember(&mut self, id: &MessageId, posted: Posted) {
-        if self.0.len() == REMEMBERED {
+        // A list a later release kept longer is cut to this one's length.
+        while self.0.len() >= REMEMBERED {
             self.0.pop_front();
         }
         self.0.push_back((*id.as_bytes(), posted));
+    }
+
+    /// Its hot file's list, oldest first.
+    pub fn to_wire(&self) -> Vec<wire::chat_relay_hot::Taken> {
+        let taken = |(message, posted): &([u8; 32], Posted)| wire::chat_relay_hot::Taken {
+            order: posted.order,
+            message: message.to_vec(),
+            at: posted.at,
+        };
+        self.0.iter().map(taken).collect()
+    }
+
+    /// What its hot file's list holds.
+    pub fn from_wire(recent: Vec<wire::chat_relay_hot::Taken>) -> Result<Recent, String> {
+        let taken = |taken: wire::chat_relay_hot::Taken| {
+            Ok((exact(taken.message, "message id")?, Posted { order: taken.order, at: taken.at }))
+        };
+        recent.into_iter().map(taken).collect::<Result<_, String>>().map(Recent)
     }
 }
 
@@ -67,5 +87,17 @@ mod tests {
         assert_eq!(recent.posted(&id(1)), Some(Posted { order: 1, at: 7 }));
         assert_eq!(recent.posted(&id(0)), None, "the oldest went");
         assert_eq!(recent.0.len(), REMEMBERED);
+    }
+
+    #[test]
+    fn a_list_longer_than_this_release_remembers_is_cut_to_its_length_by_the_next_message() {
+        let id = |n: usize| MessageId::of(&n.to_be_bytes());
+        let mut longer = Recent::default();
+        longer.0.extend((0..REMEMBERED + 5).map(|n| (*id(n).as_bytes(), Posted { order: n as u64, at: 7 })));
+        let mut recent = Recent::from_wire(longer.to_wire()).unwrap();
+        recent.remember(&id(999), Posted { order: 999, at: 7 });
+        assert_eq!(recent.0.len(), REMEMBERED);
+        assert_eq!(recent.posted(&id(5)), None, "the oldest went");
+        assert_eq!(recent.posted(&id(6)), Some(Posted { order: 6, at: 7 }));
     }
 }

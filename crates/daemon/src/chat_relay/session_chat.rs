@@ -20,10 +20,9 @@ mod unfollowable;
 use super::bounds::Bounds;
 use super::held::{Held, Holding, To, Window};
 use bytes::Bytes;
-pub(super) use files::{Changed, ColdFile, HotFile, ReadBack};
+pub(super) use files::{Carried, Changed, ColdFile, HotFile, Legacy, ReadBack};
 use reads::{Reader, Reads};
 use recent::Recent;
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tracked::Tracked;
@@ -86,7 +85,7 @@ pub(super) enum Followed {
 }
 
 /// A post that was taken: where it comes in the chat, and when.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Posted {
     pub order: u64,
     pub at: u64,
@@ -105,7 +104,7 @@ pub(super) struct Unsaved {
 
 /// What of a chat changes only on commits, asks, reports and key
 /// packages: its cold file's, written as a new generation when it changed.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Cold {
     /// The relay's state as last taken from it: its public state and the
     /// proposals that wait.
@@ -141,6 +140,13 @@ pub(super) struct SessionChat {
     reads: Reads,
     cold: Tracked<Cold>,
     unsaved: Unsaved,
+    /// What its files had that this release doesn't understand, as they
+    /// were last read or written: shared with every copy, as only a write
+    /// changes it.
+    carried: Arc<Carried>,
+    /// What of its files a legacy reader read and its next write writes
+    /// again in this release's formats.
+    legacy: Legacy,
 }
 
 impl SessionChat {
@@ -176,6 +182,8 @@ impl SessionChat {
             reads,
             cold: Tracked::new(Cold { relay_state, ..Cold::default() }),
             unsaved: Unsaved::default(),
+            carried: Arc::default(),
+            legacy: Legacy::default(),
         })
     }
 

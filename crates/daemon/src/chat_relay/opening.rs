@@ -8,7 +8,7 @@
 //! is in place, else `NotKept`, its `next` kept so the same open may be
 //! asked again.
 
-use super::session_chat::SessionChat;
+use super::session_chat::{Carried, SessionChat};
 use super::store::Store;
 use super::store::switch::Switched;
 use super::{Answer, ChatRelays, Inner, store};
@@ -71,13 +71,17 @@ impl Inner {
     /// memory stands for moved aside first, then it is made whole out of
     /// place and renamed into it. In memory, its `next` forgotten, only
     /// once it is in place; else `NotKept`.
-    fn opened(&mut self, session: u64, chat: SessionChat, log: &Log) -> Result<(), ChatRefusal> {
+    fn opened(&mut self, session: u64, mut chat: SessionChat, log: &Log) -> Result<(), ChatRefusal> {
         let written = match &self.store {
             Some(store) => clear_place(store, session, log).and_then(|()| open_files(store, session, &chat)).map(Some),
             None => Ok(None),
         };
         match written {
-            Ok(switched) => {
+            Ok(written) => {
+                let switched = written.map(|(switched, carried)| {
+                    chat.wrote(carried);
+                    switched
+                });
                 self.unsynced(session, switched, log);
                 self.chats.insert(session, chat);
                 self.next.remove(&session);
@@ -105,9 +109,11 @@ fn clear_place(store: &Store, session: u64, log: &Log) -> Result<()> {
     Ok(())
 }
 
-/// A new chat's files, `session`'s from the rename on.
-fn open_files(store: &Store, session: u64, chat: &SessionChat) -> Result<Switched> {
-    let hot = store::encode_hot(&chat.hot_file())?;
-    let cold = store::encode_cold(&chat.cold_file())?;
-    store.open(session, &cold, &hot)
+/// A new chat's files, `session`'s from the rename on, and what they
+/// carry.
+fn open_files(store: &Store, session: u64, chat: &SessionChat) -> Result<(Switched, Carried)> {
+    let hot = store::encode_hot(&chat.hot_file(), chat.carried().hot.as_ref())?;
+    let cold = store::encode_cold(&chat.cold_file(), chat.carried().cold.as_ref())?;
+    let switched = store.open(session, &cold.bytes, &hot.bytes)?;
+    Ok((switched, Carried { hot: Some(hot.kept), cold: Some(cold.kept) }))
 }

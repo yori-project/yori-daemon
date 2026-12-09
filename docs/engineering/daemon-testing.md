@@ -431,7 +431,9 @@ to mean, the holder protocol at revision 9 and history format 1's older
 entries; public, for the daemon's and the client crate's legacy speakers
 and readers and for `yori_net::legacy`), `yori_net::legacy` (pairing's and moving's messages, the
 direct-path datagrams and those fixed values; this crate's own) and
-`yori_client::legacy` (the chat files at format 1; this crate's own).
+`yori_client::legacy` (the chat files at format 1; this crate's own),
+and the daemon's `chat_relay::store::legacy` (the chat relay's files at
+format 1 and their items; its own).
 Nothing in them ever changes, the golden bytes prove it, and they go with
 legacy.
 
