@@ -168,13 +168,6 @@ impl Mapper {
             ServerMsg::Error { message, .. } => events.push(Event::Error(message)),
             ServerMsg::Notice(notice) => self.notice_told(notice, events),
             ServerMsg::AgentStatus(status) => events.push(Event::Agent(status)),
-            // Taken private: its `Closed` follows, and the
-            // attachment's `Detached` says so in words too.
-            ServerMsg::TakenPrivate { by } => {
-                let by = person(by);
-                self.notice = Some(format!("{} moved {} to a private session", by.name, self.address));
-                events.push(Event::TakenPrivate { by });
-            }
             ServerMsg::Exited { code } => {
                 events.push(Event::Exited(code));
                 return After::End;

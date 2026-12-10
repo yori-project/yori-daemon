@@ -1201,7 +1201,9 @@ What follows is the structure of a shared session.
   file a later release of its file major wrote is read, and a tab or
   pinned item this build can't show (one holding a kind it doesn't know,
   or past this build's bounds) is kept in its place, unseen, and written
-  back as it was; no edit takes a terminal, path or id one holds. A file of a newer file major, or
+  back as it was; no edit takes a terminal, path or id one holds. How many
+  tabs a session keeps unseen, and how many pinned items the machine does,
+  is told to clients in major 1 (`kept_unseen`), so an app says so. A file of a newer file major, or
   needing a feature this build lacks, is left alone, and every session's
   structure then says why it can't be changed (`read_only`), every edit
   refused with that reason; a damaged one is moved aside, and sessions

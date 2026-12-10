@@ -57,7 +57,7 @@ pub(crate) fn structure(s: &proto::Structure) -> Structure {
         .iter()
         .filter_map(|t| tree(&t.parts).ok().map(|root| Tab { id: TabId(t.id), root: node(&root) }))
         .collect();
-    Structure { tabs, read_only: s.read_only.clone() }
+    Structure { tabs, read_only: s.read_only.clone(), kept_unseen: s.kept_unseen }
 }
 
 fn node_to_wire(n: &Node) -> Result<proto::structure::Node, Error> {
@@ -121,7 +121,7 @@ pub(crate) fn pins(p: &proto::Pins) -> Pins {
             }
         })
         .collect();
-    Pins { pinned, read_only: p.read_only.clone() }
+    Pins { pinned, read_only: p.read_only.clone(), kept_unseen: p.kept_unseen }
 }
 
 /// The app's pin edit as the protocol's.
@@ -198,9 +198,10 @@ mod tests {
                 proto::Tab { id: 5, parts: vec![proto::Part::Split { id: 6, axis: proto::Axis::Right, ratio: 1 }] },
             ],
             read_only: None,
+            kept_unseen: 2,
         };
         let s = structure(&wire);
-        assert_eq!(s.tabs.len(), 1);
+        assert_eq!((s.tabs.len(), s.kept_unseen), (1, 2), "the tabs its machine keeps unseen said too");
         assert_eq!(s.pane_of(&terminal(40)), Some(PaneId(4)));
         assert_eq!(s.tab_of(PaneId(3)).map(|t| t.id), Some(TabId(1)));
         let begin = arrange_to_wire(&Arrange::Begin(s.tabs.clone())).unwrap();

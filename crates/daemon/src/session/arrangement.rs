@@ -3,7 +3,7 @@
 //! structure file's contents taken and given back, and which sessions are
 //! shared.
 
-use super::Sessions;
+use super::{Session, Sessions};
 use crate::structure::body::{FilePins, SessionTabs, StructureFile};
 use crate::structure::{self, Editing};
 use anyhow::bail;
@@ -19,7 +19,7 @@ impl Sessions {
 
     /// The pins, as listings show them.
     fn pins_info(&self) -> Pins {
-        Pins { pinned: self.pins.clone(), read_only: self.read_only.clone() }
+        Pins { pinned: self.pins.clone(), read_only: self.read_only.clone(), kept_unseen: self.kept_pins.unseen() }
     }
 
     /// The sessions shared now are `shared`: each that went
@@ -184,8 +184,8 @@ impl Sessions {
             Some(shared) if !shared.contains(&id) => bail!("{} isn't shared: its tabs are each device's own", s.name),
             Some(_) => {}
         }
-        if s.kept_tabs.whole() {
-            bail!("{}'s tabs are a newer build's: they are kept as they are", s.name);
+        if let Some(why) = s.kept_whole() {
+            bail!(why);
         }
         if s.tabs.is_empty() && role != Role::Owner {
             bail!("{}'s tabs come from its owner's device first", s.name);
@@ -210,5 +210,14 @@ impl Sessions {
         self.events.pins(self.pins_info());
         self.structure_changed();
         Ok(())
+    }
+}
+
+impl Session {
+    /// Why its tabs can't be changed when its whole entry in the structure
+    /// file is a later release's, kept as it is: its listing says so, and
+    /// every edit is refused saying it.
+    pub(super) fn kept_whole(&self) -> Option<String> {
+        self.kept_tabs.whole().then(|| format!("{}'s tabs are a newer build's: they are kept as they are", self.name))
     }
 }

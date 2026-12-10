@@ -73,8 +73,7 @@ pub enum Change {
     /// subscriber who may see it (it is listed first, by a
     /// `SessionAdded`). Sent only to them: anyone else is told
     /// `TerminalRemoved`, nobody named (`None` is read from a daemon built
-    /// before that). Version 27 ([`PRIVATE_MOVE_SINCE`]): an older subscriber
-    /// is told `TerminalRemoved` too.
+    /// before that).
     TakenPrivate { session: u64, terminal: u64, by: Person, to: Option<u64> },
 }
 

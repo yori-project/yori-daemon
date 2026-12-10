@@ -19,6 +19,7 @@ import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
 import "yori/client/m1/sessions.proto";
 import "yori/client/m1/status.proto";
+import "yori/client/m1/structure.proto";
 import "yori/client/m1/terminals.proto";
 
 // A frame a client sends its daemon.
@@ -68,6 +69,11 @@ message ToDaemon {
     ChatCannotFollow chat_cannot_follow = 116;
     ChatDrop chat_drop = 117;
     ChatRead chat_read = 118;
+
+    // Structure and pins, and the private move: requests on channel 0.
+    Arrange arrange = 160;
+    EditPins edit_pins = 161;
+    MovePrivate move_private = 162;
   }
 }
 
@@ -129,5 +135,8 @@ message FromDaemon {
     ChatKeyPackageGiven chat_key_package = 115;
     ChatRefused chat_refused = 116;
     ChatAgain chat_again = 117;
+
+    // Structure and pins, and the private move: channel 0.
+    MovedPrivate moved_private = 160;
   }
 }

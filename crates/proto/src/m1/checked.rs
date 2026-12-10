@@ -15,6 +15,11 @@ pub(super) fn u8_of(name: &str, value: u32) -> Result<u8> {
     u8::try_from(value).ok().with_context(|| format!("{name} {value} is past {}", u8::MAX))
 }
 
+/// `value`, the field `name`, as a `usize`.
+pub(super) fn usize_of(name: &str, value: u64) -> Result<usize> {
+    usize::try_from(value).ok().with_context(|| format!("{name} {value} is past {}", usize::MAX))
+}
+
 /// `value`, the field `name`, which the domain requires: missing refuses
 /// the message, naming it.
 pub(super) fn required<T>(name: &str, value: Option<T>) -> Result<T> {

@@ -82,8 +82,11 @@ pub struct Tab {
 /// No tabs yet for a session started at the command line: the first app
 /// that opens it gives it one ([`Arrange::Begin`]). Names are not in it
 /// (a tab's title is its focused pane's), and nobody's focus, zoom or
-/// scroll is either (each device keeps its own).
+/// scroll is either (each device keeps its own). Legacy says it as 0.1.1
+/// did, without the tabs kept unseen, which only major 1 carries: its bytes
+/// are legacy's own type's ([`crate::legacy::structure::Structure`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "crate::legacy::structure::Structure", from = "crate::legacy::structure::Structure")]
 pub struct Structure {
     pub tabs: Vec<Tab>,
     /// Edits are refused, and why: this machine's structure file is a
@@ -91,6 +94,9 @@ pub struct Structure {
     /// alone (and the session shows its terminals side by side,
     /// read-only). `None` normally.
     pub read_only: Option<String>,
+    /// How many of its tabs its machine's daemon keeps unseen: a later
+    /// release's, which that daemon can't show, none of them in `tabs`.
+    pub kept_unseen: usize,
 }
 
 /// An edit to a session's structure (`ClientMsg::Arrange`). Owners and
@@ -147,12 +153,19 @@ impl Pinned {
 }
 
 /// A machine's pins and groups, in a `Snapshot` for an
-/// Owner of the machine only, and in `Change::Pins` after it.
+/// Owner of the machine only, and in `Change::Pins` after it. Legacy says
+/// them as 0.1.1 did, without the items kept unseen
+/// ([`crate::legacy::structure::Pins`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "crate::legacy::structure::Pins", from = "crate::legacy::structure::Pins")]
 pub struct Pins {
     pub pinned: Vec<Pinned>,
     /// Edits are refused, and why (as [`Structure::read_only`]).
     pub read_only: Option<String>,
+    /// How many pinned items the daemon keeps unseen (as
+    /// [`Structure::kept_unseen`]): an item at the top, with its group's
+    /// pins, or a pin in no item there.
+    pub kept_unseen: usize,
 }
 
 impl Pins {

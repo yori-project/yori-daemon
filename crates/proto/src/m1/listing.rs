@@ -16,7 +16,7 @@ use anyhow::Result;
 use wire::terminal_state::State;
 
 /// A listed session; what other areas carry of it (its tabs) is theirs
-/// to read, and none until one does.
+/// to read.
 pub(super) fn session_of(mut s: wire::SessionInfo) -> Result<SessionInfo> {
     let members = std::mem::take(&mut s.members).into_iter().map(member_of).collect::<Result<_>>()?;
     let terminals = std::mem::take(&mut s.terminals).into_iter().map(terminal_of).collect::<Result<_>>()?;
@@ -41,6 +41,7 @@ pub(super) fn wire_session(s: &SessionInfo) -> wire::SessionInfo {
         terminals: s.terminals.iter().map(wire_terminal).collect(),
         role: s.role.map(|r| wire_role(r).into()),
         shared: s.shared,
+        structure: None,
     };
     areas::wire_session_parts(s, &mut session);
     session

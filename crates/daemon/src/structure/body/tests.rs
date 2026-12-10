@@ -5,7 +5,7 @@
 //! needing a feature this release lacks refused, and nothing removed ever
 //! coming back.
 
-use super::later::{body, folder, group, later_item, later_part, number, pane, session, split, tab, text};
+use super::later::{body, folder, group, later_item, later_part, message, number, pane, session, split, tab, text};
 use super::*;
 use crate::structure::{Editing, Gone, arrange, edit_pins};
 use crate::wire::yori::files::m1::structure_file::SessionTabs as SessionEntry;
@@ -93,6 +93,7 @@ fn a_later_releases_file_is_written_back_as_it_was_read() {
     assert_eq!(ids, [100, 200], "the tab holding a later part unseen");
     assert!(read.unseen[0].contains("tab #0000000000000096 is kept unseen"), "{:?}", read.unseen);
     assert_eq!(read.kept.not_understood(), 1, "the later part");
+    assert_eq!(read.file.sessions[0].1.kept.unseen(), 1, "the tab holding it, counted");
     assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later, "written back byte for byte");
 }
 
@@ -183,6 +184,7 @@ fn a_split_whose_axis_this_release_doesnt_know_keeps_its_tab_unseen_as_it_was() 
     let tabs = &read.file.sessions[0].1;
     assert_eq!(tabs.shown, [Tab { id: 200, parts: vec![own_pane(201, 3)] }]);
     assert!(tabs.kept.holds(101) && tabs.kept.shows(1) && tabs.kept.shows(2), "{:?}", tabs.kept);
+    assert_eq!(tabs.kept.unseen(), 1);
     assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later);
 }
 
@@ -231,6 +233,7 @@ fn tabs_and_pins_past_their_bounds_are_kept_unseen_and_written_back() {
     assert!(read.unseen[1].contains("at most 256 pins"), "{:?}", read.unseen);
     assert!(read.file.sessions[0].1.kept.shows(MAX_TABS as u64 + 1));
     assert!(read.file.pins.kept.pins(&format!("/p/{}", MAX_PINS + 1)));
+    assert_eq!((read.file.sessions[0].1.kept.unseen(), read.file.pins.kept.unseen()), (1, 1), "each counted");
     assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later);
 }
 
@@ -275,6 +278,7 @@ fn a_group_holding_an_item_this_release_doesnt_understand_is_kept_unseen_with_it
     assert!((2..=7).all(|id| kept.holds(id)), "{kept:?}");
     assert!(kept.pins("/src/web") && kept.pins("/src/lost") && kept.pins("relative"), "{kept:?}");
     assert_eq!(read.unseen.len(), 3, "group 2, pin 6 and pin 7: {:?}", read.unseen);
+    assert_eq!(kept.unseen(), 4, "group 2 with its pins, later item 5, pin 6 and pin 7");
     assert_eq!(write(&read.file, Some(&read.kept)).unwrap().bytes, later);
 }
 
@@ -282,14 +286,28 @@ fn a_group_holding_an_item_this_release_doesnt_understand_is_kept_unseen_with_it
 fn a_session_whose_own_entry_this_release_doesnt_understand_is_kept_whole() {
     let read = session_read_whole();
     assert!(read.1.shown.is_empty() && read.1.kept.whole() && read.1.kept.holds(150) && read.1.kept.shows(4));
+    assert_eq!(read.1.kept.unseen(), 1, "its one tab, counted");
     let file = StructureFile { sessions: vec![read], ..StructureFile::default() };
     assert_eq!(write::body(&file).unwrap().sessions, [], "the keeping helpers write it back, not this release");
+}
+
+#[test]
+fn a_session_kept_whole_whose_tabs_this_release_cant_read_is_counted_kept_unseen() {
+    // Its tabs in a field this release doesn't know (40), none in its own.
+    let read = read_whole(&[number(1, 7), message(40, &tab(150, &[pane(151, 4, &[])], &[]))].concat());
+    assert!(read.1.shown.is_empty() && read.1.kept.whole(), "{:?}", read.1.kept);
+    assert_eq!(read.1.kept.unseen(), 1, "the entry, counted");
 }
 
 /// Session 7 read as if its own entry were one this release doesn't
 /// understand, as a later release's could be.
 fn session_read_whole() -> (u64, SessionTabs) {
-    let entry: SessionEntry = prost::Message::decode(later_session(&[150]).as_slice()).unwrap();
+    read_whole(&later_session(&[150]))
+}
+
+/// `entry`, session 7's, read as one this release doesn't understand.
+fn read_whole(entry: &[u8]) -> (u64, SessionTabs) {
+    let entry: SessionEntry = prost::Message::decode(entry).unwrap();
     let not_understood = NotUnderstoodItems([("sessions".to_string(), vec![7])].into());
     read_tabs::session(entry, &not_understood, &mut Vec::new())
 }

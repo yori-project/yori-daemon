@@ -134,9 +134,7 @@ fn change(change: Case) -> Taken<Change, Case> {
         Case::TerminalRemoved(t) => Ok(Change::TerminalRemoved { session: t.session, terminal: t.terminal }),
         Case::Role(r) => role_of(r.role).map(|role| Change::Role { session: r.session, role }),
         Case::Shared(s) => Ok(Change::Shared { session: s.session, shared: s.shared }),
-        // Another area's change: none carries one yet, and each that does
-        // reads its own.
-        #[allow(unreachable_patterns)]
+        // Another area's change, which that area reads.
         other => return Taken::Not(other),
     };
     Taken::Mine(read)
@@ -145,8 +143,8 @@ fn change(change: Case) -> Taken<Change, Case> {
 fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
     Some(match msg {
         ServerMsg::Snapshot { epoch, seq, sessions, pins, .. } => {
-            let mut snapshot =
-                wire::Snapshot { epoch: *epoch, seq: *seq, sessions: sessions.iter().map(wire_session).collect() };
+            let sessions = sessions.iter().map(wire_session).collect();
+            let mut snapshot = wire::Snapshot { epoch: *epoch, seq: *seq, sessions, pins: None };
             areas::wire_snapshot_parts(pins, &mut snapshot);
             FromDaemon::Snapshot(snapshot)
         }

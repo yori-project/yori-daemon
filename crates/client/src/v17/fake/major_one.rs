@@ -1,7 +1,8 @@
 //! A daemon the test plays in major 1, saying what this client can't
 //! read: each is its request's error or ends whoever opened its channel,
-//! a channel an unreadable answer opened is closed again, and none ends
-//! the connection.
+//! a channel an unreadable answer opened is closed again, an event whose
+//! change it can't read has it subscribe again at once, its listing the
+//! fresh snapshot, and none ends the connection.
 
 use super::*;
 use crate::chat::{End, Event};
@@ -146,4 +147,34 @@ async fn an_unreadable_end_of_a_watch_ends_it_with_an_error_and_the_connection_c
     assert_eq!(next_event(&mut events).await, None, "nothing after its end: no `Away`");
     assert_eq!(d.next().await, (OPENED, ClientMsg::Close));
     assert!(core.current().is_ok(), "the connection carries on");
+}
+
+/// Event `seq` of a change no release has: `Change`'s field 900, a varint,
+/// in the envelope's `event` (field 12).
+fn event_of_a_change_no_release_has(seq: u8) -> Vec<u8> {
+    let change = [0xa0, 0x38, 0x01];
+    let event = [&[0x08, seq, 0x12, change.len() as u8][..], &change].concat();
+    [&[0x62, event.len() as u8][..], &event].concat()
+}
+
+#[tokio::test]
+async fn an_event_whose_change_it_cant_read_has_it_subscribe_again_and_list_the_fresh_snapshot() {
+    let (core, mut d) = connected_in_major_one().await;
+    d.send_frame(event_of_a_change_no_release_has(1)).await;
+    let (0, ClientMsg::Subscribe { id, .. }) = d.next().await else { panic!("no subscription again") };
+    let api = proto::SessionInfo {
+        id: 7,
+        name: "api".into(),
+        members: Vec::new(),
+        terminals: Vec::new(),
+        structure: Default::default(),
+        role: None,
+        shared: false,
+    };
+    d.send(0, &ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 1, sessions: vec![api], pins: None }).await;
+    let mut listing = core.subscribe();
+    let listed = tokio::time::timeout(Duration::from_secs(10), listing.wait_for(|s| !s.is_empty())).await;
+    let listed = listed.expect("the fresh snapshot never listed").unwrap();
+    let names: Vec<&str> = listed.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["api"], "the fresh snapshot's sessions");
 }

@@ -319,7 +319,12 @@ Moved so far: **sessions and terminals** (`answers`, `sessions`,
 snapshots and events, creating, starting, joining, leaving, attaching
 (with the history's lines as a field of `Attach`), input, resizing,
 credit, closing, ending, removing, keeping, looking, seen, control and
-asks, and status. The daemon serves both majors from one loop: the major
+asks, and status; and **structure and pins** (`structure`): a shared
+session's tabs in its listing, the machine's pins in an Owner's
+snapshot, their changes, `Arrange`, `EditPins`, and the private move
+(`MovePrivate`, answered `MovedPrivate`, told as the change
+`TakenPrivate`; the channel's `TakenPrivate`, no longer sent, isn't
+carried). The daemon serves both majors from one loop: the major
 only decides how a frame is read and written, and every permission
 check, role and grant is the same in both, as is a trust change or a
 hang-up reaching a connection. A request with a value Yori's types can't
@@ -339,9 +344,8 @@ whatever reads that channel, which ends a chat's watch with it (never
 as the connection ending, which would ask for the watch again). Any
 other is only logged. A message to a client that major 1
 doesn't carry yet is logged, by its kind, and not sent. An event whose
-change a client can't read (one major 1 doesn't carry yet, `Structure`,
-`Pins`, `Machines` or `TakenPrivate`, sent with its change unset; a later
-release's) is missed: whatever its role, the client moves its listing past
+change a client can't read (one major 1 doesn't carry yet, `Machines`,
+sent with its change unset; a later release's) is missed: whatever its role, the client moves its listing past
 the event's seq and subscribes again at once, taking a fresh snapshot.
 The daemon's last message to a key it lets in no more is `LetInNoMore {
 why }` on channel 0, as in legacy, and nothing follows it; a client that
@@ -1215,7 +1219,7 @@ Invites (Joining with a key code, below):
 | `Exited { code }` | The program ended. Its listing said so first (an event), and it stays listed, exited, until removed (`Remove`). Attaching an exited terminal sends its last screen (`Attached`), `Presence` (nobody drives it), then `Exited`. The channel then waits to be closed. |
 | `Lost` | The terminal was lost: its holder stopped without saying how the program ended. As `Exited`. |
 | `Closed` | The answer to `Close`: the channel's last message. Also sent unasked when the daemon closes the channel: its session taken from this connection (after an `Error` saying why), or the terminal taken private (with nothing before it). |
-| `TakenPrivate { by }` | Version 27: `by`, an Owner of the terminal's session, took it into a private session this connection may not see. Nothing more of it comes; `Closed` follows. **No longer sent** (the others are told nothing, their channel only closes); it stays in the format, and a client still reads it from a daemon built before that. |
+| `TakenPrivate { by }` | Version 27: `by`, an Owner of the terminal's session, took it into a private session this connection may not see. Nothing more of it comes; `Closed` follows. **No longer sent** (the others are told nothing, their channel only closes); it stays in legacy's format, and no client reads it. |
 
 **Unreachable.** An unreachable terminal's members get an `Error` notice
 saying so (`… is unreachable: its holder isn't answering …`) on its
@@ -2960,8 +2964,11 @@ moving a terminal of a shared session to a new private session (The
 private move, below).
 
 - **A session's structure** is in its `SessionInfo`: `structure:
-  Structure { tabs: [Tab { id, parts }], read_only? }`, its tabs in order;
-  no tabs for a session no app has opened. A tab's layout travels **flat,
+  Structure { tabs: [Tab { id, parts }], read_only?, kept_unseen }`, its
+  tabs in order; no tabs for a session no app has opened. `kept_unseen`
+  counts the tabs the daemon keeps without showing them (a later
+  release's, written back as they were), so a client says so; major 1
+  alone says it, legacy having no place for it. A tab's layout travels **flat,
   in preorder**: `parts` is `[Part]`, each `Pane { id, terminal }` (a
   terminal of the session, by id; each terminal in one pane at most) or
   `Split { id, axis, ratio }` (`axis` `Right`: the second part right of
@@ -2974,10 +2981,16 @@ private move, below).
   structure file is a newer build's, or needs a feature this build lacks;
   it names no path, since members are
   sent it too): every `Arrange` is then refused with
-  `the layout can't be changed: <why>`.
-- **A machine's pins** are `Pins { pinned: [Pinned], read_only? }`, each
-  `Pin(Pin { id, path })` or `Group { id, name, pins }` (two pins or more),
-  in order; `path` absolute, as resolved. They are in the `Snapshot` of an
+  `the layout can't be changed: <why>`. A session whose own entry in the
+  file is a later release's, kept as it is, says so the same way (`api's
+  tabs are a newer build's: they are kept as they are`), every edit of it
+  refused in those words, and counts one tab kept unseen at least.
+- **A machine's pins** are `Pins { pinned: [Pinned], read_only?,
+  kept_unseen }`, each `Pin(Pin { id, path })` or `Group { id, name, pins
+  }` (two pins or more), in order; `path` absolute, as resolved.
+  `kept_unseen` counts the pinned items the daemon keeps without showing
+  them, as a person would see each: an item at the top (a group with its
+  pins is one), or a pin in no item shown there; major 1 alone says it. They are in the `Snapshot` of an
   Owner of the machine subscribed to every session (`pins: Some`), never
   in a member's or in one of a single session, and each change is a
   `Pins` event to those.

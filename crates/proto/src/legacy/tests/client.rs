@@ -68,15 +68,17 @@ fn release_agrees_on_every_client_message() {
 }
 
 /// Every daemon message but `Status`, whose type is 0.1.1's no longer: its
-/// build is the release and build alone, and it says the files left alone.
-/// The golden bytes hold legacy's (`legacy_holds_every_daemon_message`),
-/// and the numbers this build says in it the test below.
+/// build is the release and build alone, and it says the files left alone;
+/// and but those holding a session's structure or the pins, whose types
+/// say what is kept unseen too. The golden bytes hold legacy's
+/// (`legacy_holds_every_daemon_message`), and the numbers this build says
+/// in a status, and what it leaves out of a structure, the tests below.
 #[test]
-fn release_agrees_on_every_daemon_message_but_status() {
+fn release_agrees_on_every_daemon_message_but_status_and_the_structures() {
     release_agrees_on_every_variant_but::<legacy::ServerMsg, crate::ServerMsg>(
         "client/ServerMsg",
         PROTOCOL_VERSION,
-        &["Status"],
+        &["Status", "Snapshot", "Joined", "Event"],
     );
 }
 
@@ -112,9 +114,55 @@ fn a_status_said_in_legacy_carries_0_1_1s_build_numbers() {
     assert_eq!(crate::DaemonStatus::from(from_0_1_1).build.release, "0.1.1", "the release alone");
 }
 
+/// What a daemon keeps unseen, which legacy has no place for, leaves the
+/// bytes legacy says as they are: a snapshot and a change whose structure
+/// and pins keep 3 unseen are said in legacy exactly as with none, and read
+/// back with none.
 #[test]
-fn release_agrees_on_every_change() {
-    release_agrees_on_every_variant::<legacy::Change, crate::Change>("client/Change", PROTOCOL_VERSION);
+fn what_is_kept_unseen_leaves_the_bytes_said_in_legacy_as_with_none() {
+    let tab = crate::Tab { id: 1, parts: vec![crate::Part::Pane { id: 2, terminal: 3 }] };
+    let structure = |kept_unseen| crate::Structure { tabs: vec![tab.clone()], read_only: None, kept_unseen };
+    let pinned = vec![crate::Pinned::Pin(crate::Pin { id: 4, path: "/src/api".into() })];
+    let pins = |kept_unseen| crate::Pins { pinned: pinned.clone(), read_only: None, kept_unseen };
+    let session = |kept_unseen| crate::SessionInfo {
+        id: 7,
+        name: "api".into(),
+        members: Vec::new(),
+        terminals: Vec::new(),
+        structure: structure(kept_unseen),
+        role: None,
+        shared: true,
+    };
+    let snapshot = |kept_unseen| crate::ServerMsg::Snapshot {
+        id: Some(1),
+        epoch: 1,
+        seq: 2,
+        sessions: vec![session(kept_unseen)],
+        pins: Some(pins(kept_unseen)),
+    };
+    let event = |kept_unseen| crate::ServerMsg::Event {
+        seq: 3,
+        change: crate::Change::Structure { session: 7, structure: structure(kept_unseen) },
+    };
+    let said_with: [&dyn Fn(usize) -> crate::ServerMsg; 2] = [&snapshot, &event];
+    for msg in said_with {
+        let said = crate::encode_server_on(0, &msg(3), PROTOCOL_VERSION).unwrap();
+        assert_eq!(said, crate::encode_server_on(0, &msg(0), PROTOCOL_VERSION).unwrap(), "{:?}", msg(3));
+        assert_eq!(crate::decode_server_on(&said, PROTOCOL_VERSION).unwrap(), (0, msg(0)));
+    }
+}
+
+/// Every change but those holding a session's structure or the pins,
+/// whose types say what is kept unseen too: the golden bytes hold legacy's
+/// (`legacy_holds_every_change`), and what this build leaves out of them
+/// the test below.
+#[test]
+fn release_agrees_on_every_change_but_the_structures() {
+    release_agrees_on_every_variant_but::<legacy::Change, crate::Change>(
+        "client/Change",
+        PROTOCOL_VERSION,
+        &["SessionAdded", "Structure", "Pins"],
+    );
 }
 
 /// This build says its hello and greetings through legacy's own

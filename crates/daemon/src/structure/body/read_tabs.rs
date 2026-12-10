@@ -24,7 +24,7 @@ pub(super) fn session(
     for mut tab in read.tabs {
         tabs.kept.read(tab.id);
         if not_understood.tab(session, tab.id) {
-            tabs.kept.hold(&tab);
+            tabs.kept.keep_whole(&tab);
             continue;
         }
         let Err(why) = take(&mut tabs.shown, &tab, |part| not_understood.part(session, tab.id, part)) else { continue };

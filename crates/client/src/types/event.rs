@@ -145,17 +145,6 @@ pub enum Event {
     /// key's role there was removed), saying why: the reason,
     /// if it gave one. The terminal keeps running. Nothing follows.
     Detached(Option<String>),
-    /// `by`, an owner of its session, took this terminal into a private
-    /// session of their own ([`Feature::PrivateMove`](crate::Feature::PrivateMove)): the
-    /// daemon closed this attachment, and a [`Event::Detached`] saying so
-    /// follows. The terminal keeps running there; this client may no
-    /// longer see it. Only from a daemon of the move's first build: since
-    /// then a daemon closes the attachment without saying why or who, and only
-    /// [`Event::Detached`] comes.
-    TakenPrivate {
-        /// Who took it.
-        by: Person,
-    },
     /// The connection to the daemon ended (it is restarting): the client
     /// is reconnecting by itself. A `Redraw` follows once it has.
     Reconnecting,

@@ -20,6 +20,9 @@ pub struct KeptTabs {
     /// the keeping helpers write it back whole, so nothing of the session
     /// is written here, and its tabs can't be changed.
     whole: bool,
+    /// How many tabs are kept, whichever way: the session's listing says
+    /// so, since none of them is shown.
+    unseen: usize,
 }
 
 impl KeptTabs {
@@ -44,10 +47,17 @@ impl KeptTabs {
         self.whole
     }
 
+    /// How many tabs are kept unseen.
+    pub fn unseen(&self) -> usize {
+        self.unseen
+    }
+
     /// The tabs of a session whose own entry is kept whole: held, none
-    /// written here.
-    pub(super) fn of_whole(tabs: &[body::Tab]) -> KeptTabs {
-        let mut kept = KeptTabs { whole: true, ..KeptTabs::default() };
+    /// written here. Counted one at least: a later release may keep its
+    /// tabs where this build can't read them, and the entry is unseen
+    /// still.
+    pub(crate) fn of_whole(tabs: &[body::Tab]) -> KeptTabs {
+        let mut kept = KeptTabs { whole: true, unseen: tabs.len().max(1), ..KeptTabs::default() };
         tabs.iter().for_each(|tab| kept.hold(tab));
         kept
     }
@@ -58,7 +68,14 @@ impl KeptTabs {
         self.tabs.read(id);
     }
 
-    /// What `tab` holds is taken: a tab the keeping helpers keep whole.
+    /// A tab the keeping helpers keep whole, and write back: what it holds
+    /// is taken.
+    pub(super) fn keep_whole(&mut self, tab: &body::Tab) {
+        self.hold(tab);
+        self.unseen += 1;
+    }
+
+    /// What `tab` holds is taken.
     pub(super) fn hold(&mut self, tab: &body::Tab) {
         self.ids.insert(tab.id);
         for part in &tab.parts {
@@ -73,6 +90,7 @@ impl KeptTabs {
     pub(super) fn keep(&mut self, tab: body::Tab) {
         self.hold(&tab);
         self.tabs.keep(tab);
+        self.unseen += 1;
     }
 
     /// `shown`, the tabs this release writes, with the kept ones in their
@@ -91,6 +109,10 @@ pub struct KeptPins {
     ids: BTreeSet<u64>,
     /// Every path their folders pin, where this release can read it.
     paths: BTreeSet<String>,
+    /// How many of them a person would see as an item of their own in
+    /// "Pinned" (one at the top, a group with its pins, or a pin in no item
+    /// there): the pins say so, since none of them is shown.
+    unseen: usize,
 }
 
 impl KeptPins {
@@ -102,6 +124,16 @@ impl KeptPins {
     /// Whether a kept item pins `path`.
     pub fn pins(&self, path: &str) -> bool {
         self.paths.contains(path)
+    }
+
+    /// How many items of their own are kept unseen.
+    pub fn unseen(&self) -> usize {
+        self.unseen
+    }
+
+    /// One more item of its own is kept unseen.
+    pub(super) fn count_unseen(&mut self) {
+        self.unseen += 1;
     }
 
     /// An item read, `id`, in the order read: a kept item goes back by

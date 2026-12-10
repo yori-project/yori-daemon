@@ -629,15 +629,16 @@ fn the_pins_go_only_to_an_owner_of_the_machine_watching_every_session_and_a_stru
     assert!(matches!(begun, Begun::Snapshot { pins: None, .. }), "a subscription of one session: no pins");
     let (member, begun) = e.subscribe(3, Grant::sessions([(10, Role::Viewer)]), None, None);
     assert!(matches!(begun, Begun::Snapshot { pins: None, .. }), "a member: no pins");
-    let pins = Pins { pinned: vec![Pinned::Pin(Pin { id: 1, path: "/src/api".into() })], read_only: None };
+    let pins =
+        Pins { pinned: vec![Pinned::Pin(Pin { id: 1, path: "/src/api".into() })], read_only: None, kept_unseen: 0 };
     e.pins(pins.clone());
     e.pins(pins.clone());
     assert_eq!(drain(&e, 1, &owner).into_iter().map(|(_, c)| c).collect::<Vec<_>>(), [Change::Pins(pins)]);
     assert!(drain(&e, 2, &one).is_empty());
     assert!(drain(&e, 3, &member).is_empty());
     // A session's structure changing is an event to whoever sees it.
-    let structure =
-        Structure { tabs: vec![Tab { id: 5, parts: vec![Part::Pane { id: 6, terminal: 100 }] }], read_only: None };
+    let tabs = vec![Tab { id: 5, parts: vec![Part::Pane { id: 6, terminal: 100 }] }];
+    let structure = Structure { tabs, read_only: None, kept_unseen: 0 };
     e.session(Shape { structure: structure.clone(), ..shape(10, &[100], &[]) });
     let told = Change::Structure { session: 10, structure };
     for (conn, wake) in [(1, &owner), (2, &one), (3, &member)] {
@@ -738,6 +739,7 @@ fn big_structures_waiting_for_a_subscriber_or_kept_for_resuming_are_bounded_by_w
             })
             .collect(),
         read_only: None,
+        kept_unseen: 0,
     };
     for n in 1..=400 {
         e.session(Shape { structure: big(n), ..shape(10, &[100], &[]) });

@@ -1,7 +1,8 @@
-//! The client in major 1, against a real daemon: sessions and terminals
-//! said in major 1 reach the same daemon, and the same terminals, as a
-//! legacy client's. Clients offer legacy until major 1 carries every
-//! message they send, so these connect through the crate's seam for tests.
+//! The client in major 1, against a real daemon: sessions and terminals,
+//! a session's layout, the pins and the private move said in major 1
+//! reach the same daemon, and the same terminals, as a legacy client's.
+//! Clients offer legacy until major 1 carries every message they send, so
+//! these connect through the crate's seam for tests.
 
 use crate::support;
 
@@ -95,27 +96,77 @@ fn lists(sessions: &[yori_client::Session], session: &yori_client::SessionId, te
     sessions.iter().any(|s| s.id == *session && s.terminals.iter().any(|t| t.id == *terminal))
 }
 
-/// A change major 1 doesn't carry yet (a terminal taken to a private
-/// session, as its owner is told it) comes as an event without one: the
-/// client reads it as missed and takes a fresh snapshot at once, so its
-/// listing has the terminal in its new session and no longer in its old,
-/// though nothing comes after it.
+/// A shared session with `/bin/cat` in two terminals, started by
+/// `legacy`: the first terminal started, and the member who shares it, to
+/// keep.
+async fn shared_with_two(m: &Machine, legacy: &Client) -> (Started, (Machine, String)) {
+    let started = start(legacy, &["/bin/cat"]).await;
+    let bob = support::member::joined_as_editor(m, legacy, &started.session, "bob").await;
+    let beside = StartTerminal { session: Some(started.session.clone()), ..starting(&["/bin/cat"]) };
+    within("starting another", legacy.start(beside)).await.expect("started");
+    let mut list = legacy.sessions().await.unwrap();
+    until_listed(&mut list, "the session to be shared", |s| {
+        s.iter().any(|x| x.id == started.session && x.shared == Some(true) && x.terminals.len() == 2)
+    })
+    .await;
+    (started, bob)
+}
+
+/// A terminal moved to a private session in major 1 is listed in its new
+/// session alone, to a client of either major.
 #[tokio::test]
-async fn a_change_major_one_doesnt_carry_yet_brings_a_fresh_snapshot_at_once() {
+async fn a_terminal_moved_private_in_major_one_is_listed_in_its_new_session_in_either_major() {
     let m = Machine::new();
     let legacy = m.connect("alice").await;
     let one = in_major_one(&m, "alice").await;
-    let started = start(&legacy, &["/bin/cat"]).await;
-    // Shared with another person, and not its session's only terminal, so
-    // it can be moved to a session of its own.
-    let _bobs = support::member::joined_as_editor(&m, &legacy, &started.session, "bob").await;
-    let beside = StartTerminal { session: Some(started.session.clone()), ..starting(&["/bin/cat"]) };
-    within("starting another", legacy.start(beside)).await.expect("started");
-    let mut list = one.sessions().await.unwrap();
-    until_listed(&mut list, "the terminal", |s| lists(s, &started.session, &started.terminal)).await;
-    let private = within("moving it", legacy.move_to_private(&started.terminal)).await.expect("moved");
-    until_listed(&mut list, "the terminal in its new session alone", |s| {
-        lists(s, &private, &started.terminal) && !lists(s, &started.session, &started.terminal)
+    let (started, _bob) = shared_with_two(&m, &legacy).await;
+    let mut listings = [one.sessions().await.unwrap(), legacy.sessions().await.unwrap()];
+    for list in &mut listings {
+        until_listed(list, "the terminal", |s| lists(s, &started.session, &started.terminal)).await;
+    }
+    let private = within("moving it in major 1", one.move_to_private(&started.terminal)).await.expect("moved");
+    for list in &mut listings {
+        until_listed(list, "the terminal in its new session alone", |s| {
+            lists(s, &private, &started.terminal) && !lists(s, &started.session, &started.terminal)
+        })
+        .await;
+    }
+}
+
+/// A layout and a pin edited in major 1 are shown to the client that asked
+/// as each call returns, and reach a legacy client of the same machine.
+#[tokio::test]
+async fn a_layout_and_a_pin_edited_in_major_one_reach_a_legacy_client() {
+    use yori_client::{Arrange, Node, PaneId, PinEdit, PinId, Pinned, Tab, TabId};
+    let m = Machine::new();
+    let legacy = m.connect("alice").await;
+    let one = in_major_one(&m, "alice").await;
+    let (started, _bob) = shared_with_two(&m, &legacy).await;
+    let pane = PaneId::fresh();
+    let begin = Arrange::Begin(vec![Tab {
+        id: TabId::fresh(),
+        root: Node::Pane { id: pane, terminal: started.terminal.clone() },
+    }]);
+    within("opening it in major 1", one.arrange(&started.session, begin)).await.expect("arranged");
+    let shown = one.sessions().await.unwrap().now();
+    let ours = shown.iter().find(|x| x.id == started.session).expect("listed");
+    assert_eq!(ours.structure.pane_of(&started.terminal), Some(pane), "shown to the client that asked, as it returns");
+    let mut list = legacy.sessions().await.unwrap();
+    until_listed(&mut list, "the tab to reach legacy", |s| {
+        s.iter().any(|x| x.id == started.session && x.structure.pane_of(&started.terminal) == Some(pane))
     })
     .await;
+
+    let folder = m.home.join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let pin = PinId::fresh();
+    within("pinning in major 1", one.edit_pins(PinEdit::Pin { pin, folder, before: None })).await.expect("pinned");
+    let pinned = |p: Option<yori_client::Pins>| {
+        p.is_some_and(|p| matches!(p.pinned.as_slice(), [Pinned::Pin(x)] if x.id == pin))
+    };
+    assert!(pinned(one.pins().now()), "shown to the client that asked, as it returns");
+    let mut pins = legacy.pins();
+    while !pinned(pins.now()) {
+        within("the pin to reach legacy", pins.next()).await.expect("the client shut down");
+    }
 }

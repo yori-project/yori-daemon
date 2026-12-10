@@ -238,6 +238,8 @@ fn a_session_keeps_its_tabs_kept_unseen_until_its_structure_goes() {
     let written =
         |s: &Sessions| s.structure_file().0.sessions.into_iter().map(|(id, tabs)| (id, tabs.shown, tabs.kept));
     assert_eq!(written(&s).collect::<Vec<_>>(), [(id, vec![], kept.clone())], "only kept tabs: written");
+    let listed = |s: &Sessions| s.by_id[&id].shape(&None, true).structure.kept_unseen;
+    assert_eq!(listed(&s), 1, "its listing counts the tab kept unseen");
     // Its first tabs from its owner, which can't show what a kept tab does.
     let owner = |_: &str| Ok(Role::Owner);
     let tab = |terminal| Tab { id: 100, parts: vec![Part::Pane { id: 101, terminal }] };
@@ -251,10 +253,26 @@ fn a_session_keeps_its_tabs_kept_unseen_until_its_structure_goes() {
     // carries nothing of its entry, until one has.
     s.set_shared(BTreeSet::new());
     assert_eq!(written(&s).count(), 0);
+    assert_eq!(listed(&s), 0);
     let (file, mark) = s.structure_file();
     assert_eq!(file.dropped, [id].into());
     s.structure_written(mark);
     assert!(s.structure_file().0.dropped.is_empty());
+}
+
+#[test]
+fn a_session_kept_whole_is_listed_read_only_saying_why_and_every_edit_is_refused_so() {
+    use yori_proto::{Arrange, Role};
+    let mut s = Sessions::default();
+    let id = start_new(&mut s, "api", None).session();
+    s.set_shared([id].into());
+    s.by_id.get_mut(&id).unwrap().kept_tabs = crate::structure::body::KeptTabs::of_whole(&[]);
+    let structure = s.by_id[&id].shape(&None, true).structure;
+    let why = "api's tabs are a newer build's: they are kept as they are";
+    assert_eq!((structure.read_only.as_deref(), structure.kept_unseen), (Some(why), 1));
+    let owner = |_: &str| Ok(Role::Owner);
+    let refused = s.arrange(id, &Arrange::CloseTab { tab: 1 }, "desktop", owner).unwrap_err();
+    assert_eq!(refused.to_string(), why);
 }
 
 #[test]
