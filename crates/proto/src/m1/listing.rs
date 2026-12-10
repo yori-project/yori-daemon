@@ -7,6 +7,7 @@
 use super::areas;
 use super::checked::{fingerprint_bytes, fingerprint_of, required, u8_of, u16_of};
 use super::people::{maybe_person_of, role_of, wire_person, wire_role};
+use crate::utf8_bytes::maybe_text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{
     AgentInfo, AgentNeeds, AgentState, Conversation, MemberInfo, Program, SessionInfo, Structure, TerminalInfo,
@@ -77,7 +78,7 @@ pub(super) fn terminal_of(t: wire::TerminalInfo) -> Result<TerminalInfo> {
         number: t.number,
         name: t.name,
         command: t.command,
-        folder: t.folder,
+        folder: maybe_text_of_bytes("the terminal's folder", t.folder)?,
         title: t.title,
         cols: u16_of("cols", t.cols)?,
         rows: u16_of("rows", t.rows)?,
@@ -99,7 +100,7 @@ pub(super) fn wire_terminal(t: &TerminalInfo) -> wire::TerminalInfo {
         number: t.number,
         name: t.name.clone(),
         command: t.command.clone(),
-        folder: t.folder.clone(),
+        folder: t.folder.clone().map(String::into_bytes),
         title: t.title.clone(),
         cols: t.cols.into(),
         rows: t.rows.into(),

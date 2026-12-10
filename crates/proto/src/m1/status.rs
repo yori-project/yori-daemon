@@ -4,6 +4,7 @@
 
 use super::areas::{Area, Taken};
 use super::checked::required;
+use crate::utf8_bytes::maybe_text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{
     Build, ClientMsg, DaemonStatus, EndedTerminal, FileLeftAlone, FileSetAside, HolderInfo, HolderLimits, LeftAlone,
@@ -61,9 +62,13 @@ fn status_of(s: wire::DaemonStatus) -> Result<(DaemonStatus, LimitsStatus)> {
         lost: s.lost,
         ended: s.ended.into_iter().map(|e| EndedTerminal { name: e.name, code: e.code }).collect(),
         left_alone: s.left_alone.into_iter().map(left_alone_of).collect::<Result<_>>()?,
-        set_aside: s.set_aside.into_iter().map(|f| FileSetAside { kind: f.kind, copy: f.copy }).collect(),
+        set_aside: s.set_aside.into_iter().map(set_aside_of).collect::<Result<_>>()?,
     };
     Ok((status, limits_of(required("the daemon's limits", s.limits)?)?))
+}
+
+fn set_aside_of(f: wire::FileSetAside) -> Result<FileSetAside> {
+    Ok(FileSetAside { kind: f.kind, copy: maybe_text_of_bytes("where the file's copy was moved", f.copy)? })
 }
 
 fn holder_of(h: wire::Holder) -> HolderInfo {
@@ -130,7 +135,7 @@ fn wire_status(s: &DaemonStatus, l: &LimitsStatus) -> wire::DaemonStatus {
         set_aside: s
             .set_aside
             .iter()
-            .map(|f| wire::FileSetAside { kind: f.kind.clone(), copy: f.copy.clone() })
+            .map(|f| wire::FileSetAside { kind: f.kind.clone(), copy: f.copy.clone().map(String::into_bytes) })
             .collect(),
     }
 }

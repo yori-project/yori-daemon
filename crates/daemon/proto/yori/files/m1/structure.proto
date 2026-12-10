@@ -107,7 +107,7 @@ message StructureFile {
 
   // A pinned folder: its path on the machine, as resolved.
   message Folder {
-    string path = 1;
+    bytes path = 1 [(yori.text) = true];
   }
 
   // A named group of pins: those whose `group` is its id.

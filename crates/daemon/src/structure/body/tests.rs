@@ -283,6 +283,20 @@ fn a_group_holding_an_item_this_release_doesnt_understand_is_kept_unseen_with_it
 }
 
 #[test]
+fn a_pin_whose_path_isnt_utf8_is_one_this_release_doesnt_understand_kept_unseen_and_written_back() {
+    let folder_not_utf8 = message(1, &message(1, b"/home/kai/caf\xe9"));
+    let not_utf8 = [number(1, 1), number(2, 0), message(3, &folder_not_utf8)].concat();
+    let later = body(&[], &[not_utf8, folder(2, 0, "/src/api", &[], &[])], &[]);
+    let read = read(&later).unwrap();
+    assert_eq!(read.file.pins.shown, [Pinned::Pin(Pin { id: 2, path: "/src/api".into() })]);
+    assert!(read.file.pins.kept.holds(1) && read.file.pins.kept.unseen() == 1);
+    assert_eq!(read.kept.not_understood(), 1, "said as an item this release can't understand");
+    let first = write(&read.file, Some(&read.kept)).unwrap().bytes;
+    let again = super::read(&first).unwrap();
+    assert_eq!([first.clone(), write(&again.file, Some(&again.kept)).unwrap().bytes], [later.clone(), later]);
+}
+
+#[test]
 fn a_session_whose_own_entry_this_release_doesnt_understand_is_kept_whole() {
     let read = session_read_whole();
     assert!(read.1.shown.is_empty() && read.1.kept.whole() && read.1.kept.holds(150) && read.1.kept.shows(4));

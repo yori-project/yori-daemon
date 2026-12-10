@@ -1213,8 +1213,8 @@ What follows is the structure of a shared session.
   back as they were read. A session removed while the daemon runs keeps
   its tabs by the same rule. A
   file a later release of its file major wrote is read, and a tab or
-  pinned item this build can't show (one holding a kind it doesn't know,
-  or past this build's bounds) is kept in its place, unseen, and written
+  pinned item this build can't show (one holding a kind it doesn't know
+  or a path that isn't UTF-8, or past this build's bounds) is kept in its place, unseen, and written
   back as it was; no edit takes a terminal, path or id one holds. How many
   tabs a session keeps unseen, and how many pinned items the machine does,
   is told to clients in major 1 (`kept_unseen`), so an app says so. A file of a newer file major, or
@@ -1383,8 +1383,9 @@ and no setting records it):
   Protocol Buffers, no part over 64 KiB (a rule of the file major). An
   entry is never encoded again once written: rewriting a file copies each
   entry as it was read, so an entry a later release of the file major
-  wrote that this build doesn't understand, or one saying what Yori
-  can't hold (said in the log), is kept in its place, never shown, and
+  wrote that this build doesn't understand (one holding a folder that
+  isn't UTF-8 too), or one saying what Yori can't hold (said in the
+  log), is kept in its place, never shown, and
   what a later release added to the header or to an entry this build
   does understand is kept too. An entry needing a feature the header
   lacks is written with the whole file again, the header then requiring

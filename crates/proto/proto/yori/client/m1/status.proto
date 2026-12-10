@@ -123,7 +123,7 @@ message FileSetAside {
   string kind = 1;
   // Where its copy was moved; none when it couldn't be moved, and it is
   // left as it is, never written.
-  optional string copy = 2;
+  optional bytes copy = 2;
 }
 
 message FileLeftAlone {

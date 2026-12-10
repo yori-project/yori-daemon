@@ -34,6 +34,14 @@ message Drawer {
   Content content = 4;
   repeated Tray trays = 5;
   repeated Finish coats = 6;
+  // Read as text: a drawer holding one that isn't UTF-8 is kept whole.
+  repeated bytes paths = 7 [(yori.text) = true];
+  Place place = 8;
+}
+
+// Where a drawer's things go: a field read as text, a message down.
+message Place {
+  bytes path = 1 [(yori.text) = true];
 }
 
 // What a drawer holds: a oneof inside a list's items, a map's values and

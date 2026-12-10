@@ -148,7 +148,7 @@ pub(super) fn spawn(
         id,
         pid,
         started: sweep::Session::of_program(pid).started,
-        cgroup: cgroup.as_ref().map(|c| c.dir().to_string_lossy().into_owned()),
+        cgroup: cgroup.as_ref().map(|c| c.dir().to_path_buf()),
     };
     // In the holder's execs before anything can end it (and take it out).
     holder.execs.lock().unwrap().insert(id, exec.clone());

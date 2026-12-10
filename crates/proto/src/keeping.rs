@@ -11,7 +11,10 @@
 //!   with everything not understood carried in as the bytes read: fields
 //!   it doesn't know, recursively; a keyed list's items matched by their
 //!   `(yori.key)` and a map's values by their key; an item it can't
-//!   understand written back whole, in its place, unless an item this
+//!   understand (an enum number or `oneof` case it doesn't know, or a
+//!   value of a field marked `(yori.text)` that isn't UTF-8, which
+//!   [`FileBody::utf8_of`] reads as text otherwise) written back whole, in
+//!   its place, unless an item this
 //!   release writes at its key replaces it, reported in [`Rewritten`]. It
 //!   works out the body's `required` itself, and refuses ([`NotWritten`])
 //!   a change it can't apply rather than drop it. A [`FileRecord`] reads a record, or keeps

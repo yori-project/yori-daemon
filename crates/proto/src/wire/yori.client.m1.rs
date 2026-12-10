@@ -210,8 +210,8 @@ pub struct Start {
     /// None: the user's shell.
     #[prost(message, optional, tag = "3")]
     pub command: ::core::option::Option<Command>,
-    #[prost(string, optional, tag = "4")]
-    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "4")]
+    pub cwd: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(uint32, tag = "5")]
     pub cols: u32,
     #[prost(uint32, tag = "6")]
@@ -236,8 +236,8 @@ impl ::prost::Name for Start {
 /// A program and its arguments.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Command {
-    #[prost(string, repeated, tag = "1")]
-    pub argv: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", repeated, tag = "1")]
+    pub argv: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
 }
 impl ::prost::Name for Command {
     const NAME: &'static str = "Command";
@@ -380,8 +380,8 @@ pub struct TerminalInfo {
     #[prost(string, tag = "4")]
     pub command: ::prost::alloc::string::String,
     /// The folder its program is in now.
-    #[prost(string, optional, tag = "5")]
-    pub folder: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "5")]
+    pub folder: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(string, optional, tag = "6")]
     pub title: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(uint32, tag = "7")]
@@ -2416,11 +2416,11 @@ impl ::prost::Name for Unsupported {
 /// `ExecStarted` on its channel, then `ExecOutput`, then `ExecEnded`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Exec {
-    #[prost(string, repeated, tag = "1")]
-    pub argv: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", repeated, tag = "1")]
+    pub argv: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
     /// Absolute, or relative to home; none: home.
-    #[prost(string, optional, tag = "2")]
-    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "2")]
+    pub cwd: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     /// Added to its environment, in order.
     #[prost(message, repeated, tag = "3")]
     pub env: ::prost::alloc::vec::Vec<exec::Variable>,
@@ -2435,10 +2435,10 @@ pub struct Exec {
 pub mod exec {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct Variable {
-        #[prost(string, tag = "1")]
-        pub name: ::prost::alloc::string::String,
-        #[prost(string, tag = "2")]
-        pub value: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "1")]
+        pub name: ::prost::alloc::vec::Vec<u8>,
+        #[prost(bytes = "vec", tag = "2")]
+        pub value: ::prost::alloc::vec::Vec<u8>,
     }
     impl ::prost::Name for Variable {
         const NAME: &'static str = "Variable";
@@ -2465,8 +2465,8 @@ impl ::prost::Name for Exec {
 /// on its channel, then its bytes as `ReadBytes`, then `ReadEnded`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReadFile {
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
 }
 impl ::prost::Name for ReadFile {
     const NAME: &'static str = "ReadFile";
@@ -2483,8 +2483,8 @@ impl ::prost::Name for ReadFile {
 /// `UploadBytes`, then `Written`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteFile {
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
     #[prost(uint64, tag = "2")]
     pub size: u64,
     /// Only if the file is still as this says.
@@ -2505,8 +2505,8 @@ impl ::prost::Name for WriteFile {
 /// order, all of them or none: answered `Edited`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct EditFile {
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, repeated, tag = "2")]
     pub edits: ::prost::alloc::vec::Vec<Replace>,
     #[prost(message, optional, tag = "3")]
@@ -2525,10 +2525,10 @@ impl ::prost::Name for EditFile {
 /// One replacement: `old`, which occurs exactly once, becomes `new`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Replace {
-    #[prost(string, tag = "1")]
-    pub old: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub new: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub old: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub new: ::prost::alloc::vec::Vec<u8>,
 }
 impl ::prost::Name for Replace {
     const NAME: &'static str = "Replace";
@@ -2544,8 +2544,8 @@ impl ::prost::Name for Replace {
 /// `FolderListing`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListFolder {
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
 }
 impl ::prost::Name for ListFolder {
     const NAME: &'static str = "ListFolder";
@@ -2564,8 +2564,8 @@ impl ::prost::Name for ListFolder {
 pub struct Put {
     #[prost(string, tag = "1")]
     pub terminal: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub name: ::prost::alloc::vec::Vec<u8>,
     #[prost(uint64, tag = "3")]
     pub size: u64,
 }
@@ -2641,8 +2641,8 @@ impl ::prost::Name for Stamp {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FileInfo {
     /// Absolute, symlinks followed.
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
     #[prost(uint64, tag = "2")]
     pub size: u64,
     #[prost(message, optional, tag = "3")]
@@ -2685,8 +2685,8 @@ impl ::prost::Name for Edited {
 /// and whether it had more than the most listed.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct FolderListing {
-    #[prost(string, tag = "1")]
-    pub folder: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub folder: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, repeated, tag = "2")]
     pub entries: ::prost::alloc::vec::Vec<FolderEntry>,
     #[prost(bool, tag = "3")]
@@ -2705,8 +2705,8 @@ impl ::prost::Name for FolderListing {
 /// One entry of a folder.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FolderEntry {
-    #[prost(string, tag = "1")]
-    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub name: ::prost::alloc::vec::Vec<u8>,
     #[prost(enumeration = "folder_entry::Kind", tag = "2")]
     pub kind: i32,
     /// The size of what it is (of what a symlink leads to).
@@ -3756,8 +3756,8 @@ pub mod happened {
         pub command: ::prost::alloc::string::String,
         #[prost(message, optional, tag = "5")]
         pub conversation: ::core::option::Option<super::Conversation>,
-        #[prost(string, optional, tag = "6")]
-        pub folder: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(bytes = "vec", optional, tag = "6")]
+        pub folder: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     }
     impl ::prost::Name for TerminalStarted {
         const NAME: &'static str = "TerminalStarted";
@@ -5079,11 +5079,11 @@ pub struct Run {
     #[prost(string, optional, tag = "1")]
     pub name: ::core::option::Option<::prost::alloc::string::String>,
     /// The program and its arguments, never empty.
-    #[prost(string, repeated, tag = "2")]
-    pub command: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", repeated, tag = "2")]
+    pub command: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
     /// Absolute; none: the daemon's home.
-    #[prost(string, optional, tag = "3")]
-    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "3")]
+    pub cwd: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     /// It keeps running once its parent's program ends.
     #[prost(bool, tag = "4")]
     pub outlive: bool,
@@ -5359,8 +5359,8 @@ pub struct ScreenText {
     pub rows: u32,
     #[prost(string, optional, tag = "7")]
     pub title: ::core::option::Option<::prost::alloc::string::String>,
-    #[prost(string, optional, tag = "8")]
-    pub folder: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "8")]
+    pub folder: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     /// A program is on the alternate screen.
     #[prost(bool, tag = "9")]
     pub alternate: bool,
@@ -6064,8 +6064,8 @@ pub mod pins {
     pub struct Pin {
         #[prost(uint64, tag = "1")]
         pub id: u64,
-        #[prost(string, tag = "2")]
-        pub path: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "2")]
+        pub path: ::prost::alloc::vec::Vec<u8>,
     }
     impl ::prost::Name for Pin {
         const NAME: &'static str = "Pin";
@@ -6312,8 +6312,8 @@ pub mod edit_pins {
     pub struct Pin {
         #[prost(uint64, tag = "1")]
         pub pin: u64,
-        #[prost(string, tag = "2")]
-        pub path: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "2")]
+        pub path: ::prost::alloc::vec::Vec<u8>,
         #[prost(uint64, optional, tag = "3")]
         pub before: ::core::option::Option<u64>,
     }
@@ -6572,8 +6572,8 @@ pub struct Create {
     pub name: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(message, optional, tag = "2")]
     pub command: ::core::option::Option<Command>,
-    #[prost(string, optional, tag = "3")]
-    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "3")]
+    pub cwd: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(uint32, tag = "4")]
     pub cols: u32,
     #[prost(uint32, tag = "5")]
@@ -7264,8 +7264,8 @@ pub struct FileSetAside {
     pub kind: ::prost::alloc::string::String,
     /// Where its copy was moved; none when it couldn't be moved, and it is
     /// left as it is, never written.
-    #[prost(string, optional, tag = "2")]
-    pub copy: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "2")]
+    pub copy: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
 }
 impl ::prost::Name for FileSetAside {
     const NAME: &'static str = "FileSetAside";
@@ -7459,8 +7459,8 @@ impl ::prost::Name for Worktrees {
 /// answered `WorktreeRemoved`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveWorktree {
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
     /// Git's `--force`, once.
     #[prost(bool, tag = "2")]
     pub force: bool,
@@ -7510,8 +7510,8 @@ impl ::prost::Name for WorktreeList {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Repository {
     /// Its main checkout's folder; a bare repository's own folder.
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
     #[prost(bool, tag = "2")]
     pub bare: bool,
     /// The branch every worktree is compared with, if it has one.
@@ -7533,8 +7533,8 @@ impl ::prost::Name for Repository {
 /// One worktree of a repository.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Worktree {
-    #[prost(string, tag = "1")]
-    pub path: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
     /// The repository's main checkout, never removed.
     #[prost(bool, tag = "2")]
     pub main: bool,

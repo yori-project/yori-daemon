@@ -51,7 +51,7 @@ impl Daemon {
                 .values()
                 .find(|r| r.session.as_ref().is_some_and(|s| s.id == entry.id))
                 .map(|r| r.socket.clone());
-            let waits = |socket: &Option<String>| {
+            let waits = |socket: &Option<PathBuf>| {
                 socket.as_ref().is_some_and(|s| waiting.contains(&holder::dir(&home).join(s)))
             };
             // One that may be in a holder that isn't answering yet (its

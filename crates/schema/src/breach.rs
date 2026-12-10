@@ -28,11 +28,15 @@ pub enum Rule {
     /// Within a major, a file's `(yori.file)` kind, a record's
     /// `(yori.record)` kind, a released list's
     /// `(yori.key)` and a `(yori.requires)` or `(yori.value_requires)`
-    /// never change.
+    /// never change, and `(yori.text)` is never added to a released field.
     OptionChanged,
     /// `(yori.key)` is on a singular integer, string or bytes field, in no
     /// `oneof`, of a list's items or a map's values.
     KeyMisplaced,
+    /// `(yori.text)` is on a `bytes` field of a file schema's message that
+    /// is inside a keyed list's items, a map's values or a record, so a
+    /// value that isn't UTF-8 has an item to be kept whole in.
+    TextMisplaced,
     /// Every schema is `syntax = "proto3";`.
     Syntax,
     /// An enum value is never removed within a major.

@@ -69,7 +69,7 @@ async fn crash(home: &Path, c: &mut Client, known: Known) {
         Known::MajorFile => crash_with_no_records(home, c).await,
         Known::MajorFileOverAnOlderRecord => {
             crash_with_no_records(home, c).await;
-            let socket = holder_socket(home).file_name().map(|n| n.to_string_lossy().into_owned());
+            let socket = holder_socket(home).file_name().map(std::path::PathBuf::from);
             let older = state::TerminalRecord {
                 socket,
                 instance: legacy_holder::INSTANCE,

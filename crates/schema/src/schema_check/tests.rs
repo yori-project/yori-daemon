@@ -451,3 +451,49 @@ fn a_key_on_a_list_its_items_or_a_message_or_in_a_oneof_or_off_a_list_s_items_is
         assert_eq!(breaches_between(&[], &[(FILES, &keyed_file(&item, ""))]), [], "{key}");
     }
 }
+
+#[test]
+fn text_off_a_bytes_field_outside_a_keyed_item_or_outside_file_schemas_is_refused() {
+    let (on_bytes, inside, files) = (
+        "(yori.text) is on a bytes field",
+        "(yori.text) is inside a keyed list's items, a map's values or a record",
+        "(yori.text) is for file schemas",
+    );
+    let key = "uint64 id = 1 [(yori.key) = true];";
+    let held_twice = format!(
+        "{FILE_TOP} repeated Item items = 2; Place place = 3; }} message Item {{ {key} Place place = 2; }} \
+         message Place {{ bytes path = 1 [(yori.text) = true]; }}"
+    );
+    let misplaced = [
+        (FILES, keyed_file(&format!("{key} string path = 2 [(yori.text) = true];"), ""), "Item.path", on_bytes),
+        (
+            FILES,
+            keyed_file(&format!("{key} map<string, bytes> paths = 2 [(yori.text) = true];"), ""),
+            "Item.paths",
+            on_bytes,
+        ),
+        (FILES, format!("{FILE_TOP} bytes path = 2 [(yori.text) = true]; }}"), "Saved.path", inside),
+        (FILES, held_twice, "Place.path", inside),
+        (CLIENT, "message Open { bytes path = 1 [(yori.text) = true]; }".to_string(), "Open.path", files),
+    ];
+    for (package, source, field, found) in misplaced {
+        let breaches = breaches_between(&[], &[(package, &source)]);
+        let at = format!("{package}.{field}");
+        let refusal = Breach { rule: Rule::TextMisplaced, at: at.clone(), found: found.to_string() };
+        assert!(breaches.contains(&refusal), "{at}: {breaches:?}");
+    }
+    let inner = format!("{key} Place place = 2; repeated bytes args = 3 [(yori.text) = true];");
+    let placed =
+        format!("{} message Place {{ optional bytes path = 1 [(yori.text) = true]; }}", keyed_file(&inner, ""));
+    assert_eq!(breaches_between(&[], &[(FILES, &placed)]), [], "in an item, and in a message only an item holds");
+}
+
+#[test]
+fn text_added_to_a_released_field_is_refused_and_taken_off_passes() {
+    let item = |option: &str| keyed_file(&format!("uint64 id = 1 [(yori.key) = true]; bytes path = 2 {option};"), "");
+    let (plain, text) = (item(""), item("[(yori.text) = true]"));
+    let found = breaches(FILES, &plain, &text);
+    assert!(refused(&found, Rule::OptionChanged, "yori.files.m1.Item.path"), "{found:?}");
+    assert_eq!(breaches(FILES, &text, &plain), []);
+    assert_eq!(breaches_between(&[], &[(FILES, &text)]), [], "a new field may have it");
+}

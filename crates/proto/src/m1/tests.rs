@@ -112,4 +112,5 @@ mod files;
 mod history;
 mod messages;
 mod orchestration;
+mod paths;
 mod structure;

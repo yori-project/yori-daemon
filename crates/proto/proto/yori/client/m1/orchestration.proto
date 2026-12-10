@@ -14,9 +14,9 @@ message Run {
   // Unique in the session, never a number; none: only numbered.
   optional string name = 1;
   // The program and its arguments, never empty.
-  repeated string command = 2;
+  repeated bytes command = 2;
   // Absolute; none: the daemon's home.
-  optional string cwd = 3;
+  optional bytes cwd = 3;
   // It keeps running once its parent's program ends.
   bool outlive = 4;
 }
@@ -111,7 +111,7 @@ message ScreenText {
   uint32 cols = 5;
   uint32 rows = 6;
   optional string title = 7;
-  optional string folder = 8;
+  optional bytes folder = 8;
   // A program is on the alternate screen.
   bool alternate = 9;
   // Its program's own status record, as its listing says it.

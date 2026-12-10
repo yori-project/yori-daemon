@@ -27,7 +27,7 @@ message SessionsFile {
       optional string name = 3;
       string command = 4;
       bool keep = 5;
-      optional string folder = 6;
+      optional bytes folder = 6 [(yori.text) = true];
       // Present once it has exited.
       ExitedEntry ended = 7;
       bool pending = 8;

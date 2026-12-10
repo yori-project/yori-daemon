@@ -89,7 +89,7 @@ impl From<SavedScreen> for super::SavedScreen {
             screen: s.screen.into(),
             approximate: s.approximate,
             command: s.command,
-            socket: s.socket,
+            socket: s.socket.map(std::path::PathBuf::from),
             agent: s.agent.into(),
         }
     }

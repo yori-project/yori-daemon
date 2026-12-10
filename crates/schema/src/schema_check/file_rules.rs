@@ -7,10 +7,11 @@ use prost_reflect::{DescriptorPool, EnumDescriptor, Kind, MessageDescriptor};
 
 use super::file_types::FileTypes;
 use super::options::names_feature;
-use super::{records, top_messages};
+use super::{records, texts, top_messages};
 use crate::breach::{Breach, Rule};
 
-/// Every breach of a file's top message or a record, every `oneof` sharing
+/// Every breach of a file's top message or a record, every `(yori.text)`
+/// out of place, every `oneof` sharing
 /// its message, every list of messages in a file
 /// schema whose items haven't exactly one key, and every `oneof` case or
 /// enum value added since `released` to a `oneof` or enum it had that is
@@ -19,6 +20,7 @@ pub(super) fn check_file_rules(released: &DescriptorPool, current: &DescriptorPo
     let types = FileTypes::of(current);
     let mut breaches = top_messages::check_top_messages(current, &types);
     breaches.extend(records::check_records(current, &types));
+    breaches.extend(texts::check_texts(current, &types));
     breaches.extend(lists_without_key(&types));
     breaches.extend(types.messages().filter_map(oneof_not_alone));
     for message in types.messages() {

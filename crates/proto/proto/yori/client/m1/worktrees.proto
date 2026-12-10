@@ -15,7 +15,7 @@ message Worktrees {}
 // Owner of the machine only. Remove the linked worktree at `path`:
 // answered `WorktreeRemoved`.
 message RemoveWorktree {
-  string path = 1;
+  bytes path = 1;
   // Git's `--force`, once.
   bool force = 2;
   // Then delete its branch if git finds it merged.
@@ -38,7 +38,7 @@ message WorktreeList {
 // One repository the daemon found, with its worktrees.
 message Repository {
   // Its main checkout's folder; a bare repository's own folder.
-  string path = 1;
+  bytes path = 1;
   bool bare = 2;
   // The branch every worktree is compared with, if it has one.
   optional string default_branch = 3;
@@ -47,7 +47,7 @@ message Repository {
 
 // One worktree of a repository.
 message Worktree {
-  string path = 1;
+  bytes path = 1;
   // The repository's main checkout, never removed.
   bool main = 2;
   WorktreeHead head = 3;

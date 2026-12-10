@@ -4,8 +4,10 @@
 //!
 //! The first frame each way is the [`Hello`]. After it a message the
 //! other side doesn't know (a later release's: its `oneof` arrives unset)
-//! is [`Received::Unknown`], and one with a value out of range or a field
-//! it needs missing is [`Received::Refused`]: either is passed over alone,
+//! is [`Received::Unknown`], and one with a value out of range, a field it
+//! needs missing, or a path, an argument or an environment variable that
+//! isn't UTF-8 (a cgroup's directory is taken as its bytes) is
+//! [`Received::Refused`]: either is passed over alone,
 //! and the connection carries on. Bytes that aren't an envelope, or a
 //! second hello, end it.
 

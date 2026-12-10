@@ -7,6 +7,7 @@ use super::{Carried, Restart, SavedBy, SavedImage, SavedScreen};
 use crate::agent::{Record, SavedRecords, Writer};
 use crate::file_body::{in_range, required};
 use anyhow::{Context as _, Result, bail};
+use yori_proto::path_bytes::{bytes_of_path, path_of_bytes};
 use yori_proto::{AgentNeeds, AgentState};
 
 /// `restart` as its file's body.
@@ -58,7 +59,7 @@ fn screen_to_wire(s: &SavedScreen) -> wire::TerminalScreen {
         image: Some(image_to_wire(&s.screen)),
         approximate: s.approximate.clone(),
         command: s.command.clone(),
-        socket: s.socket.clone(),
+        socket: s.socket.as_deref().map(bytes_of_path),
         agent: Some(agent_to_wire(&s.agent)),
     }
 }
@@ -75,7 +76,7 @@ fn screen_from_wire(instance: u64, s: wire::TerminalScreen) -> Result<SavedScree
         screen: image_from_wire(required(s.image, "image")?)?,
         approximate: s.approximate,
         command: s.command,
-        socket: s.socket,
+        socket: s.socket.map(path_of_bytes),
         agent: agent_from_wire(required(s.agent, "agent")?)?,
     })
 }

@@ -6,6 +6,7 @@
 use super::{InSession, Seer, TerminalRecord, Terminals};
 use crate::holder::sweep::Session;
 use anyhow::{Context as _, Result};
+use yori_proto::path_bytes::{bytes_of_path, path_of_bytes};
 
 /// `terminals` as their file's body.
 pub(super) fn to_wire(terminals: &Terminals) -> wire::TerminalsFile {
@@ -27,10 +28,10 @@ fn record_to_wire(r: &TerminalRecord) -> wire::TerminalRecord {
         token: r.token.clone(),
         instance: r.instance,
         terminal: r.terminal,
-        socket: r.socket.clone(),
+        socket: r.socket.as_deref().map(bytes_of_path),
         name: r.name.clone(),
         program_session: r.program_session.map(|s| wire::ProgramSession { id: s.id, started: s.started }),
-        cgroup: r.cgroup.clone(),
+        cgroup: r.cgroup.as_deref().map(bytes_of_path),
         session: r.session.as_ref().map(in_session_to_wire),
         owners_seen,
         members_seen,
@@ -67,13 +68,13 @@ fn record_from_wire(r: wire::TerminalRecord) -> Result<TerminalRecord> {
     });
     let seen = owners.into_iter().map(Ok).chain(members).collect::<Result<_>>()?;
     Ok(TerminalRecord {
-        socket: r.socket,
+        socket: r.socket.map(path_of_bytes),
         instance: r.instance,
         terminal: r.terminal,
         name: r.name,
         token: r.token,
         program_session: r.program_session.map(|s| Session { id: s.id, started: s.started }),
-        cgroup: r.cgroup,
+        cgroup: r.cgroup.map(path_of_bytes),
         session: r.session.map(in_session_from_wire),
         seen,
         turns: r.turns,

@@ -5,6 +5,7 @@
 use super::areas::{Area, Taken};
 use super::checked::{required, u8_of, u16_of};
 use super::listing::{agent_of, wire_agent};
+use crate::utf8_bytes::{bytes_of_texts, maybe_text_of_bytes, texts_of_bytes};
 use crate::wire::yori::client::m1 as wire;
 use crate::{ClientMsg, KeyPress, NamedKey, Placed, ScreenText, ServerMsg};
 use anyhow::{Context as _, Result, bail};
@@ -27,7 +28,7 @@ pub(super) const AREA: Area = Area {
 
 fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
     let read = match case {
-        ToDaemon::Run(r) => Ok(ClientMsg::Run { id, name: r.name, command: r.command, cwd: r.cwd, outlive: r.outlive }),
+        ToDaemon::Run(r) => run_of(id, r),
         ToDaemon::Send(s) => Ok(ClientMsg::Send { id, terminal: s.terminal, text: s.text, enter: s.enter }),
         ToDaemon::Keys(k) => k.keys.into_iter().map(key_press_of).collect::<Result<_>>().map(|keys| ClientMsg::Keys {
             id,
@@ -41,12 +42,22 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
     Taken::Mine(read)
 }
 
+fn run_of(id: u64, r: wire::Run) -> Result<ClientMsg> {
+    Ok(ClientMsg::Run {
+        id,
+        name: r.name,
+        command: texts_of_bytes("an argument", r.command)?,
+        cwd: maybe_text_of_bytes("the working folder", r.cwd)?,
+        outlive: r.outlive,
+    })
+}
+
 fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
     Some(match msg {
         ClientMsg::Run { name, command, cwd, outlive, .. } => ToDaemon::Run(wire::Run {
             name: name.clone(),
-            command: command.clone(),
-            cwd: cwd.clone(),
+            command: bytes_of_texts(command),
+            cwd: cwd.clone().map(String::into_bytes),
             outlive: *outlive,
         }),
         ClientMsg::Send { terminal, text, enter, .. } => {
@@ -149,7 +160,7 @@ fn screen_text_of(t: wire::ScreenText) -> Result<ScreenText> {
         cols: u16_of("cols", t.cols)?,
         rows: u16_of("rows", t.rows)?,
         title: t.title,
-        folder: t.folder,
+        folder: maybe_text_of_bytes("the terminal's folder", t.folder)?,
         alternate: t.alternate,
         agent: t.agent.map(agent_of).transpose()?.flatten(),
     })
@@ -164,7 +175,7 @@ fn wire_screen_text(t: &ScreenText) -> wire::ScreenText {
         cols: t.cols.into(),
         rows: t.rows.into(),
         title: t.title.clone(),
-        folder: t.folder.clone(),
+        folder: t.folder.clone().map(String::into_bytes),
         alternate: t.alternate,
         agent: t.agent.as_ref().map(wire_agent),
     }

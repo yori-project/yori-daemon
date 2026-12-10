@@ -105,9 +105,9 @@ impl Daemon {
         t: &Terminal,
         token: String,
         program_session: holder::sweep::Session,
-        cgroup: Option<String>,
+        cgroup: Option<PathBuf>,
     ) {
-        let socket = link.socket.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let socket = link.socket.as_ref().and_then(|p| p.file_name()).map(PathBuf::from);
         let instance = link.hello.instance;
         let record = TerminalRecord {
             socket,
@@ -238,7 +238,7 @@ impl Daemon {
                 // Its cgroup first, which nothing in it can escape or
                 // outrun; then whatever left it, by token and session.
                 if let Some(cgroup) = &r.cgroup {
-                    match platform::limits::kill_terminal_cgroup(std::path::Path::new(cgroup)) {
+                    match platform::limits::kill_terminal_cgroup(cgroup) {
                         Ok(true) => {}
                         Ok(false) => {
                             log!(log, "yori: terminal {}'s cgroup still had processes after it was killed", r.name)

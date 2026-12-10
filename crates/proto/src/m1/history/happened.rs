@@ -11,6 +11,7 @@ use super::super::checked::required;
 use super::super::control::{control_move_of, wire_control_move};
 use super::super::listing::{conversation_of, wire_conversation};
 use super::super::people::{maybe_person_of, person_of, role_of, wire_person, wire_role};
+use crate::utf8_bytes::maybe_text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Happened, Person, Role};
 use anyhow::{Context, Result, bail};
@@ -149,7 +150,7 @@ fn started_of(s: TerminalStarted) -> Result<Happened> {
         by: maybe_person_of(s.by)?,
         command: s.command,
         conversation: s.conversation.map(conversation_of),
-        folder: s.folder,
+        folder: maybe_text_of_bytes("the folder it started in", s.folder)?,
     })
 }
 
@@ -162,7 +163,7 @@ fn wire_terminals(happened: &Happened) -> Option<What> {
                 by: by.as_ref().map(wire_person),
                 command: command.clone(),
                 conversation: conversation.as_ref().map(wire_conversation),
-                folder: folder.clone(),
+                folder: folder.clone().map(String::into_bytes),
             })
         }
         Happened::TerminalEnded { terminal, address, code } => {

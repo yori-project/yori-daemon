@@ -83,7 +83,7 @@ message Pins {
   // A pinned folder, its path there as resolved.
   message Pin {
     uint64 id = 1;
-    string path = 2;
+    bytes path = 2;
   }
 
   message Group {
@@ -177,7 +177,7 @@ message EditPins {
   // `pin`, before item `before` at the top (none: at the end).
   message Pin {
     uint64 pin = 1;
-    string path = 2;
+    bytes path = 2;
     optional uint64 before = 3;
   }
 

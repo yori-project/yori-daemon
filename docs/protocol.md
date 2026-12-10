@@ -388,7 +388,18 @@ check, role and grant is the same in both, as is a trust change or a
 hang-up reaching a connection. A request with a value Yori's types can't
 hold (a size past 65535) or without a field it requires refuses that
 message alone: `RequestRefused { why }` on its id, naming the field
-(`rows 70000 is past 65535`), and the connection carries on. New behaviour is
+(`rows 70000 is past 65535`), and the connection carries on. A path (a
+file's or a folder's, a working folder, a worktree's, a socket's), a
+program's arguments, its environment variables, a folder entry's name and
+a file edit's text are `bytes`, here, in the holder protocol and in the
+daemon's files, since none need be UTF-8; this release refuses a message
+holding one that isn't as such a value (`the working folder isn't
+UTF-8`). In the daemon's files a holder's socket and a terminal's cgroup
+are read and written as their bytes, whatever they are; a field this
+release holds as text (a terminal's folder, a pin's path) is marked
+`(yori.text)`, and an item holding one that isn't UTF-8 is one this
+release doesn't understand: kept whole, written back as read, and never
+acted on. New behaviour is
 used only where the other side lists its capability: a daemon says a
 later release's case (of an enum or a `oneof`) only to a client that
 lists the capability it came with, so a message a client can't read (a
@@ -3211,9 +3222,11 @@ envelope, ends that connection (never the holder, its programs, or the
 daemon); so does a message its sender would make past the limit, which
 the sender logs rather than send. A message whose case the reader doesn't
 know (the `oneof` arrives unset: a later release's) is passed over, and
-the connection carries on; one with a size past 65535, or limits without
-a cap the reader knows, is refused alone where it is read (logged) and
-the connection carries on. A size the reader can hold but over 1000×500
+the connection carries on; one with a size past 65535, limits without
+a cap the reader knows, or a path, an argument or an environment
+variable that isn't UTF-8 (a terminal's cgroup directory is taken as its
+bytes, whatever they are), is refused alone where it is read (logged)
+and the connection carries on. A size the reader can hold but over 1000×500
 (`yori_vt::MAX_COLS`, `MAX_ROWS`) is the holder's to refuse: a `Spawn`
 answered `SpawnFailed`, a `Resize` ignored.
 

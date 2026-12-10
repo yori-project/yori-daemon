@@ -38,7 +38,7 @@ pub struct Terminals {
 pub struct TerminalRecord {
     /// The file name of its holder's socket in `YORI_HOME/holders/`
     /// (`None` for a holder with no socket).
-    pub socket: Option<String>,
+    pub socket: Option<PathBuf>,
     /// Its holder's instance id and its id there.
     pub instance: u64,
     pub terminal: u64,
@@ -51,7 +51,7 @@ pub struct TerminalRecord {
     pub program_session: Option<crate::holder::sweep::Session>,
     /// Its own cgroup's directory, if it had one: if its
     /// holder dies, the daemon kills everything in it (`cgroup.kill`).
-    pub cgroup: Option<String>,
+    pub cgroup: Option<PathBuf>,
     /// The Yori session it belongs to (its id, the session itself in
     /// `sessions.state`), and its number and name there: a restart puts it
     /// back in that session. `None` for a terminal of a build from before

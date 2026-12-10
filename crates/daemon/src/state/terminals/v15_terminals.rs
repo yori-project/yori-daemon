@@ -55,13 +55,13 @@ impl From<Terminals> for super::Terminals {
 impl From<TerminalRecord> for super::TerminalRecord {
     fn from(r: TerminalRecord) -> super::TerminalRecord {
         super::TerminalRecord {
-            socket: r.socket,
+            socket: r.socket.map(std::path::PathBuf::from),
             instance: r.instance,
             terminal: r.terminal,
             name: r.name,
             token: r.token,
             program_session: r.program_session.map(|s| crate::holder::sweep::Session { id: s.id, started: s.started }),
-            cgroup: r.cgroup,
+            cgroup: r.cgroup.map(std::path::PathBuf::from),
             session: r.session.map(|s| super::InSession {
                 session: s.session,
                 id: s.id,

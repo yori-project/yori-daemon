@@ -187,7 +187,7 @@ message HistoryEntry {
       Person by = 3;
       string command = 4;
       Conversation conversation = 5;
-      optional string folder = 6;
+      optional bytes folder = 6 [(yori.text) = true];
 
       // An agent's conversation: its catalog id, and the id it keeps it
       // under.

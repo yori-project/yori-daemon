@@ -55,12 +55,21 @@ impl<T: Message + Name + Default> FileRecord<T> {
         Ok(FileRecord { schema, descriptor, record: PhantomData })
     }
 
+    /// `bytes`, a value of `M`'s field `field` in an item this release
+    /// understood, as the UTF-8 text it is. Panics, whatever the value,
+    /// when the schema doesn't mark that field `(yori.text)`: only a marked
+    /// field's values that aren't UTF-8 are kept whole before they get
+    /// here.
+    pub fn utf8_of<M: Name>(&self, field: &str, bytes: Vec<u8>) -> String {
+        self.schema.utf8_of(&M::full_name(), field, bytes)
+    }
+
     /// A record as `T`, without the items inside it this release can't
     /// understand, or its bytes when it can't understand the record itself.
     pub fn read(&self, record: &[u8]) -> Result<Record<T>, NotRead> {
         let malformed = |why: String| NotRead::Malformed(why);
         let dynamic = DynamicMessage::decode(self.descriptor.clone(), record).map_err(|e| malformed(e.to_string()))?;
-        if !is_message_understood(&dynamic) {
+        if !is_message_understood(&self.schema, &dynamic) {
             return Ok(Record::NotUnderstood(record.to_vec()));
         }
         let parsed = parse(&self.schema, &self.descriptor, &Bytes::copy_from_slice(record)).map_err(malformed)?;

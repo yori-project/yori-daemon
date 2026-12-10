@@ -65,6 +65,11 @@ pub struct Drawer {
     pub trays: ::prost::alloc::vec::Vec<Tray>,
     #[prost(enumeration = "Finish", repeated, tag = "6")]
     pub coats: ::prost::alloc::vec::Vec<i32>,
+    /// Read as text: a drawer holding one that isn't UTF-8 is kept whole.
+    #[prost(bytes = "vec", repeated, tag = "7")]
+    pub paths: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+    #[prost(message, optional, tag = "8")]
+    pub place: ::core::option::Option<Place>,
 }
 impl ::prost::Name for Drawer {
     const NAME: &'static str = "Drawer";
@@ -74,6 +79,22 @@ impl ::prost::Name for Drawer {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.files.m1.Drawer".into()
+    }
+}
+/// Where a drawer's things go: a field read as text, a message down.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Place {
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for Place {
+    const NAME: &'static str = "Place";
+    const PACKAGE: &'static str = "yori.files.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.files.m1.Place".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.files.m1.Place".into()
     }
 }
 /// What a drawer holds: a oneof inside a list's items, a map's values and

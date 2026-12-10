@@ -9,7 +9,7 @@ use crate::log::log;
 use crate::state::LEGACY_MAJOR;
 use anyhow::Result;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedReadHalf;
 use yori_proto::holder::SPOKEN;
@@ -49,7 +49,7 @@ impl Daemon {
     /// taken: only a daemon of this flow writes a major in a record, and the
     /// later holder is the one this flow started.
     fn recorded_major(&self, path: &Path) -> Option<u32> {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map(PathBuf::from);
         let records = self.records.lock().unwrap();
         let majors: BTreeSet<u32> = records.values().filter(|r| r.socket == name).map(|r| r.holder_major).collect();
         let taken = majors.last().copied()?;

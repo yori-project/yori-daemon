@@ -41,7 +41,7 @@ pub(super) fn entry_to_wire(t: &TerminalEntry) -> wire::TerminalEntry {
         name: t.name.clone(),
         command: t.command.clone(),
         keep: t.keep,
-        folder: t.folder.clone(),
+        folder: t.folder.clone().map(String::into_bytes),
         ended: t.ended.as_ref().map(|e| wire::ExitedEntry {
             code: e.code,
             order: e.order,
@@ -77,7 +77,7 @@ fn entry_from_wire(t: wire::TerminalEntry) -> Result<TerminalEntry> {
         name: t.name,
         command: t.command,
         keep: t.keep,
-        folder: t.folder,
+        folder: t.folder.map(|folder| super::sessions_body().utf8_of::<wire::TerminalEntry>("folder", folder)),
         ended: ended.transpose()?,
         pending: t.pending,
         started_by: t.started_by.map(starter_from_wire).transpose()?,
