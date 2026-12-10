@@ -270,9 +270,11 @@ can't read the files (promise 7).
    disk before the daemon answers anyone); its own major → read, what isn't
    understood kept beside it; a newer major or a missing feature → left
    alone, said in the log and to the owner's clients, not written.
-6. **Reaching a holder.** Its major from its terminals' records, else from
-   `holders/<pid>.major`; neither → legacy hello at revision min(theirs,
-   9); a major → the preamble, then `HolderHello`. Never by trying.
+6. **Reaching a holder.** Its major from `holders/<pid>.major` (the
+   holder listening now wrote it), else from its terminals' records
+   (records that disagree: the highest, logged); neither → legacy hello
+   at revision min(theirs, 9); a major → the preamble, then
+   `HolderHello`. Never by trying.
 7. **Starting a holder.** The daemon's build starts one, which writes
    `holders/<pid>.major` and then listens at `holders/<pid>.sock`; the
    major goes in each terminal's record (to disk before the terminal is
