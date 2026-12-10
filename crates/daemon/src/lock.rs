@@ -64,27 +64,29 @@ impl DaemonLock {
         if !flock(&file, false).context("locking the daemon lock")? {
             return Ok(None);
         }
-        Ok(Some(DaemonLock { file }.with_pid()?))
+        Ok(Some(taken(file, home)?))
     }
 
     /// Take the lock of `home`, waiting up to `within` for the daemon that
-    /// holds it to exit (it is handing over). `None` if it didn't. Blocks
-    /// the calling thread: call it before an async runtime runs, or off it.
-    pub fn take_within(home: &Path, within: Duration) -> Result<Option<DaemonLock>> {
+    /// holds it to exit (it is handing over), and calling `waiting` once it
+    /// waits, the lock file open. `None` if it didn't let go. Blocks the
+    /// calling thread: call it before an async runtime runs, or off it.
+    pub fn take_within(home: &Path, within: Duration, waiting: impl FnOnce()) -> Result<Option<DaemonLock>> {
         let file = open(home)?;
         if flock(&file, false).context("locking the daemon lock")? {
-            return Ok(Some(DaemonLock { file }.with_pid()?));
+            return Ok(Some(taken(file, home)?));
         }
+        waiting();
         // A blocking flock on its own thread: woken by the kernel when the
         // lock is free, no polling. If the deadline passes first the
         // thread stays blocked, and the caller exits (it refuses to start).
-        let (took, taken) = std::sync::mpsc::channel();
-        let waiting = file.try_clone().context("waiting for the daemon lock")?;
+        let (took, lock) = std::sync::mpsc::channel();
+        let blocking = file.try_clone().context("waiting for the daemon lock")?;
         std::thread::Builder::new().name("yori daemon lock".into()).spawn(move || {
-            let _ = took.send(flock(&waiting, true).map(|_| waiting));
+            let _ = took.send(flock(&blocking, true).map(|_| blocking));
         })?;
-        match taken.recv_timeout(within) {
-            Ok(Ok(file)) => Ok(Some(DaemonLock { file }.with_pid()?)),
+        match lock.recv_timeout(within) {
+            Ok(Ok(file)) => Ok(Some(taken(file, home)?)),
             Ok(Err(e)) => Err(e).context("waiting for the daemon lock"),
             Err(_) => Ok(None),
         }
@@ -96,12 +98,10 @@ impl DaemonLock {
     /// succeeds at once only for its holder), and close-on-exec again.
     pub fn inherited(home: &Path, fd: std::os::fd::RawFd) -> Result<DaemonLock> {
         use std::os::fd::FromRawFd as _;
-        use std::os::unix::fs::MetadataExt as _;
         // SAFETY: the image before passed this descriptor for the lock, and
         // nothing else in this process owns it.
         let file = unsafe { File::from_raw_fd(fd) };
-        let (ours, theirs) = (file.metadata()?, std::fs::metadata(path(home))?);
-        if (ours.dev(), ours.ino()) != (theirs.dev(), theirs.ino()) {
+        if !is_the_lock_of(&file, home)? {
             anyhow::bail!("descriptor {fd} isn't {}", path(home).display());
         }
         if !flock(&file, false).context("locking the daemon lock")? {
@@ -128,6 +128,35 @@ impl DaemonLock {
         self.file.flush()?;
         Ok(self)
     }
+}
+
+/// The lock of `home` held on `file`, its pid written, once `file` is
+/// checked to be the file at `home`'s lock path still: a home removed, or
+/// removed and made again, while its next daemon waited has another (with
+/// a daemon of its own, perhaps) or none, so holding this one keeps no
+/// other daemon out, and its pid is written nowhere anyone looks.
+fn taken(file: File, home: &Path) -> Result<DaemonLock> {
+    if !is_the_lock_of(&file, home)? {
+        anyhow::bail!(
+            "the home {} was replaced while this daemon waited for its lock (removed, or removed and made again): \
+             not starting",
+            home.display()
+        );
+    }
+    DaemonLock { file }.with_pid()
+}
+
+/// Whether `file` is the file at `home`'s lock path now (the same device
+/// and inode); none there is another.
+fn is_the_lock_of(file: &File, home: &Path) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    let ours = file.metadata().context("reading the daemon lock")?;
+    let theirs = match std::fs::metadata(path(home)) {
+        Ok(theirs) => theirs,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path(home).display())),
+    };
+    Ok((ours.dev(), ours.ino()) == (theirs.dev(), theirs.ino()))
 }
 
 /// The pid of the daemon holding `home`'s lock, if one does (the pid it
@@ -178,7 +207,7 @@ mod tests {
     fn the_next_daemon_waits_for_the_lock_to_be_let_go() {
         let home = scratch();
         let old = DaemonLock::try_take(&home).unwrap().unwrap();
-        assert!(DaemonLock::take_within(&home, Duration::from_millis(50)).unwrap().is_none(), "not while held");
+        assert!(DaemonLock::take_within(&home, Duration::from_millis(50), || {}).unwrap().is_none(), "not while held");
         let (go, released) = std::sync::mpsc::channel::<()>();
         let releasing = std::thread::spawn(move || {
             released.recv().unwrap();
@@ -186,11 +215,35 @@ mod tests {
         });
         let waiter = {
             let home = home.clone();
-            std::thread::spawn(move || DaemonLock::take_within(&home, Duration::from_secs(10)).unwrap())
+            std::thread::spawn(move || DaemonLock::take_within(&home, Duration::from_secs(10), || {}).unwrap())
         };
         go.send(()).unwrap();
         releasing.join().unwrap();
         assert!(waiter.join().unwrap().is_some(), "taken once the old one let go");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_lock_let_go_after_its_home_was_made_again_is_refused_and_the_new_homes_kept() {
+        let home = scratch();
+        let old = DaemonLock::try_take(&home).unwrap().unwrap();
+        let (waits, waiting) = std::sync::mpsc::channel();
+        let waiter = {
+            let home = home.clone();
+            std::thread::spawn(move || {
+                DaemonLock::take_within(&home, Duration::from_secs(10), || waits.send(()).unwrap())
+            })
+        };
+        waiting.recv().unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let new = DaemonLock::try_take(&home).unwrap().expect("the new home's lock is free");
+        drop(old);
+        let refused = waiter.join().unwrap().expect_err("the old home's lock was taken");
+        assert!(format!("{refused:#}").contains("was replaced while this daemon waited for its lock"), "{refused:#}");
+        assert_eq!(holder(&home), Some(std::process::id()), "the new home's lock is still held");
+        assert_eq!(std::fs::read_to_string(path(&home)).unwrap(), format!("{}\n", std::process::id()));
+        drop(new);
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

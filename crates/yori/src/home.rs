@@ -2,6 +2,7 @@
 //! this binary is, and how the command line finds or starts the daemon.
 
 mod daemon_process;
+mod taking_home;
 
 pub use daemon_process::{Crossed, Start, crossed, run_daemon};
 

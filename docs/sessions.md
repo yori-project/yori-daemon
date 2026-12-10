@@ -446,7 +446,12 @@ it types or is resized while looked at.
   1 MiB.
 - **One daemon per home.** A daemon takes `YORI_HOME/daemon.lock` before
   anything else and holds it for its life; a second one refuses to start
-  ("a daemon is already running for this home"). A holder serves one
+  ("a daemon is already running for this home"). Holding it, a daemon
+  checks that the lock is still the home's lock file (a home removed, or
+  removed and made again, while it waited has another) and that nothing
+  answers on the home's socket before it takes that socket for a dead
+  daemon's; if either fails it refuses to start, so it never cuts off
+  another daemon, which would run on with nobody able to reach it. A holder serves one
   daemon at a time: anyone else who says hello to it is told it is busy.
 - **Planned restart** (`just install`, `yori restart`, updates): binaries
   are replaced atomically, and each build's holders run from that build's

@@ -3,6 +3,7 @@
 //! daemon, serves the socket, and restarts in place onto the next build
 //! when the daemon asks.
 
+use super::taking_home::{Held, take_home};
 use super::{dir, exe, running, socket};
 use crate::settings_for_tests::StartedBy;
 use anyhow::{Context as _, Result, bail};
@@ -10,14 +11,9 @@ use std::collections::BTreeSet;
 use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 use yori_daemon::platform::inherited_children::{self, ChildPid};
 use yori_daemon::platform::reexec::{self, Carried};
 use yori_daemon::{Config, Daemon, Launch};
-
-/// How long a daemon started by `yori restart` waits for the one handing
-/// over to it to exit and let go of the home.
-const HANDOVER_WAIT: Duration = Duration::from_secs(20);
 
 /// How `yori daemon` starts.
 pub enum Start {
@@ -166,53 +162,6 @@ pub async fn run_daemon(start: Start, service: bool, networks: Option<yori_net::
     // The last thing this daemon lets go of: the next one is waiting for it.
     drop(held.lock);
     served
-}
-
-/// What a daemon holds of its home while it runs: its lock and its
-/// listening socket, both of which cross a restart in place.
-struct Held {
-    lock: yori_daemon::lock::DaemonLock,
-    listener: std::os::unix::net::UnixListener,
-}
-
-/// Take the home at `home` of its own, with its socket at `path`: its lock,
-/// after a handover once the daemon handing over lets go of it, and a
-/// socket bound afresh. `None`: another daemon has it and keeps it, as
-/// this one, started by its service manager, says.
-async fn take_home(home: &Path, path: &Path, after_handover: bool, service: bool) -> Result<Option<Held>> {
-    let locking = home.to_path_buf();
-    let lock = tokio::task::spawn_blocking(move || match after_handover {
-        true => yori_daemon::lock::DaemonLock::take_within(&locking, HANDOVER_WAIT),
-        false => yori_daemon::lock::DaemonLock::try_take(&locking),
-    })
-    .await??;
-    let Some(lock) = lock else {
-        match after_handover {
-            true => bail!(
-                "the daemon handing over didn't let go of {} within {} s",
-                home.display(),
-                HANDOVER_WAIT.as_secs()
-            ),
-            // Its service manager started it (at login, or after a
-            // failure) while another daemon has the home: that one
-            // keeps it. Exiting 0 says so without the manager
-            // starting this one again and again.
-            false if service => {
-                eprintln!(
-                    "yori: a daemon is already running for this home ({}), so this one, started by its \
-                     service manager, isn't needed: exiting",
-                    home.display()
-                );
-                return Ok(None);
-            }
-            false => bail!("a daemon is already running for this home ({})", home.display()),
-        }
-    };
-    // With the lock held, any socket file is a dead daemon's.
-    if path.exists() {
-        std::fs::remove_file(path)?;
-    }
-    Ok(Some(Held { lock, listener: Daemon::bind_unix(path)?.into_std()? }))
 }
 
 /// The daemon started for `home`, at the socket `path`, from `exe`, and
