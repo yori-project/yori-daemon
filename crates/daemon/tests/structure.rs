@@ -532,19 +532,19 @@ async fn a_later_releases_pinned_item_and_field_are_written_back_around_an_edit(
 }
 
 /// A pinned folder as the structure file's body holds it (field 3).
-fn folder(id: u64, path: &str) -> Vec<u8> {
+pub(crate) fn folder(id: u64, path: &str) -> Vec<u8> {
     pinned(id, &message_field(1, &text_field(1, path)))
 }
 
 /// A pinned item `id` at the top whose kind is `kind`, its kind's fields.
-fn pinned(id: u64, kind: &[u8]) -> Vec<u8> {
+pub(crate) fn pinned(id: u64, kind: &[u8]) -> Vec<u8> {
     let mut fields = number_field(1, id);
     fields.extend(message_field(3, kind));
     message_field(3, &fields)
 }
 
 /// Field `number` of a Protocol Buffers message: text.
-fn text_field(number: u64, text: &str) -> Vec<u8> {
+pub(crate) fn text_field(number: u64, text: &str) -> Vec<u8> {
     message_field(number, text.as_bytes())
 }
 

@@ -26,6 +26,7 @@ mod people;
 mod request;
 mod sessions;
 mod status;
+mod structure;
 mod terminals;
 mod told;
 

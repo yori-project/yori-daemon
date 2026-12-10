@@ -144,8 +144,8 @@ impl Session {
         &self.tabs
     }
 
-    /// What its listing needs from it; `read_only`: why its structure
-    /// can't be changed, if it can't.
+    /// What its listing needs from it; `read_only`: why the machine's
+    /// structure can't be changed, if it can't, else why its own can't.
     fn shape(&self, read_only: &Option<String>, shared: bool) -> Shape {
         Shape {
             id: self.id,
@@ -158,7 +158,11 @@ impl Session {
                 .collect(),
             persons: self.members.iter().map(|(&id, who)| (id, who.person)).collect(),
             terminals: self.terminals.iter().map(|t| t.id()).collect(),
-            structure: Structure { tabs: self.tabs.clone(), read_only: read_only.clone() },
+            structure: Structure {
+                tabs: self.tabs.clone(),
+                read_only: read_only.clone().or_else(|| self.kept_whole()),
+                kept_unseen: self.kept_tabs.unseen(),
+            },
             shared,
         }
     }

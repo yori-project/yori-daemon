@@ -1389,6 +1389,665 @@ impl ::prost::Name for Unsupported {
         "/yori.client.m1.Unsupported".into()
     }
 }
+/// A session's structure, in its listing: its tabs in order.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Structure {
+    #[prost(message, repeated, tag = "1")]
+    pub tabs: ::prost::alloc::vec::Vec<structure::Tab>,
+    /// Why it can't be changed now, if it can't: every edit is then refused.
+    #[prost(string, optional, tag = "2")]
+    pub read_only: ::core::option::Option<::prost::alloc::string::String>,
+    /// How many of its tabs the daemon keeps without showing them (a later
+    /// release's, which this daemon can't show): none of them is in `tabs`.
+    #[prost(uint64, tag = "3")]
+    pub kept_unseen: u64,
+}
+/// Nested message and enum types in `Structure`.
+pub mod structure {
+    /// One tab: its panes and splits, flat, in preorder: a split is followed
+    /// by its first part, then its second.
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Tab {
+        #[prost(uint64, tag = "1")]
+        pub id: u64,
+        #[prost(message, repeated, tag = "2")]
+        pub parts: ::prost::alloc::vec::Vec<Part>,
+    }
+    impl ::prost::Name for Tab {
+        const NAME: &'static str = "Tab";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Structure.Tab".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Structure.Tab".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Part {
+        #[prost(oneof = "part::Kind", tags = "1, 2")]
+        pub kind: ::core::option::Option<part::Kind>,
+    }
+    /// Nested message and enum types in `Part`.
+    pub mod part {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+        pub struct Pane {
+            #[prost(uint64, tag = "1")]
+            pub id: u64,
+            #[prost(uint64, tag = "2")]
+            pub terminal: u64,
+        }
+        impl ::prost::Name for Pane {
+            const NAME: &'static str = "Pane";
+            const PACKAGE: &'static str = "yori.client.m1";
+            fn full_name() -> ::prost::alloc::string::String {
+                "yori.client.m1.Structure.Part.Pane".into()
+            }
+            fn type_url() -> ::prost::alloc::string::String {
+                "/yori.client.m1.Structure.Part.Pane".into()
+            }
+        }
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+        pub struct Split {
+            #[prost(uint64, tag = "1")]
+            pub id: u64,
+            #[prost(enumeration = "super::Axis", tag = "2")]
+            pub axis: i32,
+            /// The first part's share, in ten-thousandths.
+            #[prost(uint32, tag = "3")]
+            pub ratio: u32,
+        }
+        impl ::prost::Name for Split {
+            const NAME: &'static str = "Split";
+            const PACKAGE: &'static str = "yori.client.m1";
+            fn full_name() -> ::prost::alloc::string::String {
+                "yori.client.m1.Structure.Part.Split".into()
+            }
+            fn type_url() -> ::prost::alloc::string::String {
+                "/yori.client.m1.Structure.Part.Split".into()
+            }
+        }
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Kind {
+            /// A pane, showing a terminal of the session.
+            #[prost(message, tag = "1")]
+            Pane(Pane),
+            /// A split of the two parts after it.
+            #[prost(message, tag = "2")]
+            Split(Split),
+        }
+    }
+    impl ::prost::Name for Part {
+        const NAME: &'static str = "Part";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Structure.Part".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Structure.Part".into()
+        }
+    }
+    /// Which way a split puts its two parts.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Axis {
+        Unspecified = 0,
+        /// Side by side: the second part right of the first.
+        Right = 1,
+        /// One above the other: the second part below the first.
+        Down = 2,
+    }
+    impl Axis {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "AXIS_UNSPECIFIED",
+                Self::Right => "AXIS_RIGHT",
+                Self::Down => "AXIS_DOWN",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "AXIS_UNSPECIFIED" => Some(Self::Unspecified),
+                "AXIS_RIGHT" => Some(Self::Right),
+                "AXIS_DOWN" => Some(Self::Down),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for Structure {
+    const NAME: &'static str = "Structure";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Structure".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Structure".into()
+    }
+}
+/// This machine's pins and groups, in order: in the snapshot of an Owner of
+/// the machine subscribed to every session, and in each change after it.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Pins {
+    #[prost(message, repeated, tag = "1")]
+    pub pinned: ::prost::alloc::vec::Vec<pins::Pinned>,
+    /// Why they can't be changed now, if they can't.
+    #[prost(string, optional, tag = "2")]
+    pub read_only: ::core::option::Option<::prost::alloc::string::String>,
+    /// How many pinned items the daemon keeps without showing them (a later
+    /// release's): an item at the top, with its group's pins, or a pin in no
+    /// item there. None of them is in `pinned`.
+    #[prost(uint64, tag = "3")]
+    pub kept_unseen: u64,
+}
+/// Nested message and enum types in `Pins`.
+pub mod pins {
+    /// A pin, or a named group of pins (at least two).
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Pinned {
+        #[prost(oneof = "pinned::Item", tags = "1, 2")]
+        pub item: ::core::option::Option<pinned::Item>,
+    }
+    /// Nested message and enum types in `Pinned`.
+    pub mod pinned {
+        #[derive(Clone, PartialEq, ::prost::Oneof)]
+        pub enum Item {
+            #[prost(message, tag = "1")]
+            Pin(super::Pin),
+            #[prost(message, tag = "2")]
+            Group(super::Group),
+        }
+    }
+    impl ::prost::Name for Pinned {
+        const NAME: &'static str = "Pinned";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Pins.Pinned".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Pins.Pinned".into()
+        }
+    }
+    /// A pinned folder, its path there as resolved.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Pin {
+        #[prost(uint64, tag = "1")]
+        pub id: u64,
+        #[prost(string, tag = "2")]
+        pub path: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Pin {
+        const NAME: &'static str = "Pin";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Pins.Pin".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Pins.Pin".into()
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Group {
+        #[prost(uint64, tag = "1")]
+        pub id: u64,
+        #[prost(string, tag = "2")]
+        pub name: ::prost::alloc::string::String,
+        #[prost(message, repeated, tag = "3")]
+        pub pins: ::prost::alloc::vec::Vec<Pin>,
+    }
+    impl ::prost::Name for Group {
+        const NAME: &'static str = "Group";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Pins.Group".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Pins.Group".into()
+        }
+    }
+}
+impl ::prost::Name for Pins {
+    const NAME: &'static str = "Pins";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Pins".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Pins".into()
+    }
+}
+/// Owners and Editors of `session` (a name or `#<id>`): one edit to its
+/// structure. Answered `Done`; the change comes as an event.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Arrange {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(oneof = "arrange::Edit", tags = "2, 3, 4, 5, 6, 7, 8, 9")]
+    pub edit: ::core::option::Option<arrange::Edit>,
+}
+/// Nested message and enum types in `Arrange`.
+pub mod arrange {
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Begin {
+        #[prost(message, repeated, tag = "1")]
+        pub tabs: ::prost::alloc::vec::Vec<super::structure::Tab>,
+    }
+    impl ::prost::Name for Begin {
+        const NAME: &'static str = "Begin";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.Begin".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.Begin".into()
+        }
+    }
+    /// A new tab of one pane `pane` showing `terminal`, before tab `before`
+    /// (none: at the end).
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct AddTab {
+        #[prost(uint64, tag = "1")]
+        pub tab: u64,
+        #[prost(uint64, tag = "2")]
+        pub pane: u64,
+        #[prost(uint64, tag = "3")]
+        pub terminal: u64,
+        #[prost(uint64, optional, tag = "4")]
+        pub before: ::core::option::Option<u64>,
+    }
+    impl ::prost::Name for AddTab {
+        const NAME: &'static str = "AddTab";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.AddTab".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.AddTab".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct CloseTab {
+        #[prost(uint64, tag = "1")]
+        pub tab: u64,
+    }
+    impl ::prost::Name for CloseTab {
+        const NAME: &'static str = "CloseTab";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.CloseTab".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.CloseTab".into()
+        }
+    }
+    /// Move a tab before tab `before` (none: to the end).
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct MoveTab {
+        #[prost(uint64, tag = "1")]
+        pub tab: u64,
+        #[prost(uint64, optional, tag = "2")]
+        pub before: ::core::option::Option<u64>,
+    }
+    impl ::prost::Name for MoveTab {
+        const NAME: &'static str = "MoveTab";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.MoveTab".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.MoveTab".into()
+        }
+    }
+    /// Split `pane`: its place becomes split `split`, half each, of it and a
+    /// new pane `new` showing `terminal`.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Split {
+        #[prost(uint64, tag = "1")]
+        pub pane: u64,
+        #[prost(enumeration = "super::structure::Axis", tag = "2")]
+        pub axis: i32,
+        #[prost(uint64, tag = "3")]
+        pub split: u64,
+        #[prost(uint64, tag = "4")]
+        pub new: u64,
+        #[prost(uint64, tag = "5")]
+        pub terminal: u64,
+    }
+    impl ::prost::Name for Split {
+        const NAME: &'static str = "Split";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.Split".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.Split".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct ClosePane {
+        #[prost(uint64, tag = "1")]
+        pub pane: u64,
+    }
+    impl ::prost::Name for ClosePane {
+        const NAME: &'static str = "ClosePane";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.ClosePane".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.ClosePane".into()
+        }
+    }
+    /// Set a split's ratio, its first part's share in ten-thousandths.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct SetRatio {
+        #[prost(uint64, tag = "1")]
+        pub split: u64,
+        #[prost(uint32, tag = "2")]
+        pub ratio: u32,
+    }
+    impl ::prost::Name for SetRatio {
+        const NAME: &'static str = "SetRatio";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.SetRatio".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.SetRatio".into()
+        }
+    }
+    /// Show `terminal` in `pane` from now on.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Show {
+        #[prost(uint64, tag = "1")]
+        pub pane: u64,
+        #[prost(uint64, tag = "2")]
+        pub terminal: u64,
+    }
+    impl ::prost::Name for Show {
+        const NAME: &'static str = "Show";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Arrange.Show".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Arrange.Show".into()
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Edit {
+        /// Give a session with no tabs these.
+        #[prost(message, tag = "2")]
+        Begin(Begin),
+        #[prost(message, tag = "3")]
+        AddTab(AddTab),
+        /// Close a tab, with every pane in it.
+        #[prost(message, tag = "4")]
+        CloseTab(CloseTab),
+        #[prost(message, tag = "5")]
+        MoveTab(MoveTab),
+        #[prost(message, tag = "6")]
+        Split(Split),
+        #[prost(message, tag = "7")]
+        ClosePane(ClosePane),
+        #[prost(message, tag = "8")]
+        SetRatio(SetRatio),
+        #[prost(message, tag = "9")]
+        Show(Show),
+    }
+}
+impl ::prost::Name for Arrange {
+    const NAME: &'static str = "Arrange";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Arrange".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Arrange".into()
+    }
+}
+/// Owner of the machine only: one edit to its pins and groups. Answered
+/// `Done`; the change comes as an event.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EditPins {
+    #[prost(oneof = "edit_pins::Edit", tags = "1, 2, 3, 4, 5, 6")]
+    pub edit: ::core::option::Option<edit_pins::Edit>,
+}
+/// Nested message and enum types in `EditPins`.
+pub mod edit_pins {
+    /// Pin the folder at `path` (absolute, or under the daemon's home) as
+    /// `pin`, before item `before` at the top (none: at the end).
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Pin {
+        #[prost(uint64, tag = "1")]
+        pub pin: u64,
+        #[prost(string, tag = "2")]
+        pub path: ::prost::alloc::string::String,
+        #[prost(uint64, optional, tag = "3")]
+        pub before: ::core::option::Option<u64>,
+    }
+    impl ::prost::Name for Pin {
+        const NAME: &'static str = "Pin";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.EditPins.Pin".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.EditPins.Pin".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Unpin {
+        #[prost(uint64, tag = "1")]
+        pub item: u64,
+    }
+    impl ::prost::Name for Unpin {
+        const NAME: &'static str = "Unpin";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.EditPins.Unpin".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.EditPins.Unpin".into()
+        }
+    }
+    /// Drag `pin` onto `onto`: onto a lone pin, a new group `group` of the
+    /// two; onto a group or a pin in one, it joins that group.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Group {
+        #[prost(uint64, tag = "1")]
+        pub pin: u64,
+        #[prost(uint64, tag = "2")]
+        pub onto: u64,
+        #[prost(uint64, tag = "3")]
+        pub group: u64,
+    }
+    impl ::prost::Name for Group {
+        const NAME: &'static str = "Group";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.EditPins.Group".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.EditPins.Group".into()
+        }
+    }
+    /// Drag `pin` out of its group, to the top before `before` (none: at the
+    /// end).
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Ungroup {
+        #[prost(uint64, tag = "1")]
+        pub pin: u64,
+        #[prost(uint64, optional, tag = "2")]
+        pub before: ::core::option::Option<u64>,
+    }
+    impl ::prost::Name for Ungroup {
+        const NAME: &'static str = "Ungroup";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.EditPins.Ungroup".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.EditPins.Ungroup".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Rename {
+        #[prost(uint64, tag = "1")]
+        pub group: u64,
+        #[prost(string, tag = "2")]
+        pub name: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Rename {
+        const NAME: &'static str = "Rename";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.EditPins.Rename".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.EditPins.Rename".into()
+        }
+    }
+    /// Move a pin or a group within where it is, before `before` there (none:
+    /// at the end).
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Move {
+        #[prost(uint64, tag = "1")]
+        pub item: u64,
+        #[prost(uint64, optional, tag = "2")]
+        pub before: ::core::option::Option<u64>,
+    }
+    impl ::prost::Name for Move {
+        const NAME: &'static str = "Move";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.EditPins.Move".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.EditPins.Move".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Edit {
+        #[prost(message, tag = "1")]
+        Pin(Pin),
+        /// Unpin a pin, or a group with its pins.
+        #[prost(message, tag = "2")]
+        Unpin(Unpin),
+        #[prost(message, tag = "3")]
+        Group(Group),
+        #[prost(message, tag = "4")]
+        Ungroup(Ungroup),
+        #[prost(message, tag = "5")]
+        Rename(Rename),
+        #[prost(message, tag = "6")]
+        Move(Move),
+    }
+}
+impl ::prost::Name for EditPins {
+    const NAME: &'static str = "EditPins";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.EditPins".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.EditPins".into()
+    }
+}
+/// An Owner of its session: move `terminal`, of a shared session, to a new
+/// private session of the asker's own, with its helpers. Answered
+/// `MovedPrivate`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MovePrivate {
+    #[prost(string, tag = "1")]
+    pub terminal: ::prost::alloc::string::String,
+}
+impl ::prost::Name for MovePrivate {
+    const NAME: &'static str = "MovePrivate";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MovePrivate".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MovePrivate".into()
+    }
+}
+/// The answer to `MovePrivate`: the new session's id, and the terminal's
+/// address there.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MovedPrivate {
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    #[prost(string, tag = "2")]
+    pub terminal: ::prost::alloc::string::String,
+}
+impl ::prost::Name for MovedPrivate {
+    const NAME: &'static str = "MovedPrivate";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MovedPrivate".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MovedPrivate".into()
+    }
+}
+/// A change: `session`'s structure is this now, whole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SessionStructure {
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    #[prost(message, optional, tag = "2")]
+    pub structure: ::core::option::Option<Structure>,
+}
+impl ::prost::Name for SessionStructure {
+    const NAME: &'static str = "SessionStructure";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SessionStructure".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SessionStructure".into()
+    }
+}
+/// A change: `terminal` left `session`, taken by `by`, an Owner of it, into
+/// a private session of their own, in place of its removal. `to` is that
+/// session's id, listed first, for a subscriber who may see it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TakenPrivate {
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    #[prost(uint64, tag = "2")]
+    pub terminal: u64,
+    #[prost(message, optional, tag = "3")]
+    pub by: ::core::option::Option<Person>,
+    #[prost(uint64, optional, tag = "4")]
+    pub to: ::core::option::Option<u64>,
+}
+impl ::prost::Name for TakenPrivate {
+    const NAME: &'static str = "TakenPrivate";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TakenPrivate".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TakenPrivate".into()
+    }
+}
 /// Be told about the sessions this connection may see (only `session`, a
 /// name or `#<id>`, if given): answered `Snapshot`, then an `Event` for each
 /// change after it; with `after`, `Resumed` and the events after it while
@@ -1518,6 +2177,10 @@ pub struct Snapshot {
     pub seq: u64,
     #[prost(message, repeated, tag = "3")]
     pub sessions: ::prost::alloc::vec::Vec<SessionInfo>,
+    /// The machine's pins: only for an Owner of the machine subscribed to
+    /// every session.
+    #[prost(message, optional, tag = "4")]
+    pub pins: ::core::option::Option<Pins>,
 }
 impl ::prost::Name for Snapshot {
     const NAME: &'static str = "Snapshot";
@@ -1614,7 +2277,7 @@ impl ::prost::Name for Joined {
 /// One change to the sessions a subscription sees.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Change {
-    #[prost(oneof = "change::Change", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
+    #[prost(oneof = "change::Change", tags = "1, 2, 3, 4, 5, 6, 7, 8, 160, 161, 162")]
     pub change: ::core::option::Option<change::Change>,
 }
 /// Nested message and enum types in `Change`.
@@ -1745,6 +2408,15 @@ pub mod change {
         /// Whether a session is shared changed.
         #[prost(message, tag = "8")]
         Shared(Shared),
+        /// Structure and pins, and the private move.
+        #[prost(message, tag = "160")]
+        Structure(super::SessionStructure),
+        /// The machine's pins are these now, whole: only to a subscription that
+        /// was sent them in its snapshot.
+        #[prost(message, tag = "161")]
+        Pins(super::Pins),
+        #[prost(message, tag = "162")]
+        TakenPrivate(super::TakenPrivate),
     }
 }
 impl ::prost::Name for Change {
@@ -1774,6 +2446,9 @@ pub struct SessionInfo {
     /// A person other than this machine's owners has a role in it.
     #[prost(bool, tag = "6")]
     pub shared: bool,
+    /// Its tabs and splits: none but while it is shared.
+    #[prost(message, optional, tag = "7")]
+    pub structure: ::core::option::Option<Structure>,
 }
 impl ::prost::Name for SessionInfo {
     const NAME: &'static str = "SessionInfo";
@@ -2138,7 +2813,7 @@ impl ::prost::Name for FileLeftAlone {
     }
 }
 /// A frame a client sends its daemon.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToDaemon {
     /// 0 for requests and their answers, else a terminal's channel.
     #[prost(uint32, tag = "1")]
@@ -2148,13 +2823,13 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 160, 161, 162"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
 /// Nested message and enum types in `ToDaemon`.
 pub mod to_daemon {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Message {
         /// The first frame of every connection, and only that.
         #[prost(message, tag = "3")]
@@ -2209,6 +2884,13 @@ pub mod to_daemon {
         HandBack(super::HandBack),
         #[prost(message, tag = "33")]
         Seen(super::Seen),
+        /// Structure and pins, and the private move: requests on channel 0.
+        #[prost(message, tag = "160")]
+        Arrange(super::Arrange),
+        #[prost(message, tag = "161")]
+        EditPins(super::EditPins),
+        #[prost(message, tag = "162")]
+        MovePrivate(super::MovePrivate),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -2231,7 +2913,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 160"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -2309,6 +2991,9 @@ pub mod from_daemon {
         /// Channel 0, the last message before the daemon hangs up.
         #[prost(message, tag = "35")]
         LetInNoMore(super::LetInNoMore),
+        /// Structure and pins, and the private move: channel 0.
+        #[prost(message, tag = "160")]
+        MovedPrivate(super::MovedPrivate),
     }
 }
 impl ::prost::Name for FromDaemon {

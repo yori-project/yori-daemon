@@ -240,6 +240,7 @@ fn structure() -> yori_proto::Structure {
             Tab { id: 5, parts: vec![Part::Pane { id: 6, terminal: 11 }] },
         ],
         read_only: None,
+        kept_unseen: 0,
     }
 }
 
@@ -255,6 +256,7 @@ fn pins() -> yori_proto::Pins {
             Pinned::Pin(Pin { id: 4, path: "/src/api".into() }),
         ],
         read_only: None,
+        kept_unseen: 0,
     }
 }
 

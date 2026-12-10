@@ -21,17 +21,28 @@ pub(super) fn pins(read: Vec<body::Pinned>, not_understood: &NotUnderstoodItems,
         if shown_ids.contains(&item.id) {
             continue;
         }
+        // A pin of a group kept unseen is said and counted with its group.
+        let own = of_its_own(&item, &at_top, &shown_ids);
+        if own {
+            pins.kept.count_unseen();
+        }
         if not_understood.pinned(item.id) {
             pins.kept.hold(&item);
             continue;
         }
-        // A pin of a group kept unseen is said with its group.
-        if item.group != 0 && (!at_top.contains(&item.group) || shown_ids.contains(&item.group)) {
+        if own && item.group != 0 {
             unseen.push(format!("pin {} is kept unseen: it is in no group shown", id_address(item.id)));
         }
         pins.kept.keep(item);
     }
     pins
+}
+
+/// Whether `item`, kept, is an item of its own in "Pinned": one at the
+/// top, or a pin in no item there (`at_top`) that isn't shown
+/// (`shown_ids`), rather than one of a group kept with it.
+fn of_its_own(item: &body::Pinned, at_top: &HashSet<u64>, shown_ids: &HashSet<u64>) -> bool {
+    item.group == 0 || !at_top.contains(&item.group) || shown_ids.contains(&item.group)
 }
 
 /// The items this release shows, each at the top with its group's pins,

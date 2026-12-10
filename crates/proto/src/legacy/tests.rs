@@ -10,8 +10,12 @@
 //!   same bytes, which are the golden file's; and legacy reads 0.1.1's own
 //!   samples alike. With `YORI_GOLDEN=write` they write the golden files
 //!   instead. Run on the release's tag with this module, they make the
-//!   files again; once a live type stops being 0.1.1's, its test here
-//!   goes, and the golden bytes alone hold legacy.
+//!   files again. A live type that is 0.1.1's no longer (a status, a
+//!   structure or pins, which say more than legacy has a place for) is
+//!   said in legacy as legacy's own type, through conversions each way:
+//!   the variants holding it are left out of these tests, the golden bytes
+//!   alone hold legacy's, and a test of its own shows what this build
+//!   leaves out.
 
 mod client;
 mod constants;

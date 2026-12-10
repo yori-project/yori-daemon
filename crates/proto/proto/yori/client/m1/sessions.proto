@@ -6,6 +6,7 @@ syntax = "proto3";
 package yori.client.m1;
 
 import "yori/client/m1/people.proto";
+import "yori/client/m1/structure.proto";
 import "yori/client/m1/terminals.proto";
 
 // Be told about the sessions this connection may see (only `session`, a
@@ -59,6 +60,9 @@ message Snapshot {
   uint64 epoch = 1;
   uint64 seq = 2;
   repeated SessionInfo sessions = 3;
+  // The machine's pins: only for an Owner of the machine subscribed to
+  // every session.
+  Pins pins = 4;
 }
 
 // The answer to `Subscribe` with an `after` still kept: the events after it
@@ -105,6 +109,13 @@ message Change {
     OwnRole role = 7;
     // Whether a session is shared changed.
     Shared shared = 8;
+
+    // Structure and pins, and the private move.
+    SessionStructure structure = 160;
+    // The machine's pins are these now, whole: only to a subscription that
+    // was sent them in its snapshot.
+    Pins pins = 161;
+    TakenPrivate taken_private = 162;
   }
 
   message Member {
@@ -148,6 +159,8 @@ message SessionInfo {
   optional Role role = 5;
   // A person other than this machine's owners has a role in it.
   bool shared = 6;
+  // Its tabs and splits: none but while it is shared.
+  Structure structure = 7;
 }
 
 // One member of a session.

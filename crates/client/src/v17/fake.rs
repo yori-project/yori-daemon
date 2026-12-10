@@ -7,9 +7,9 @@
 mod asks;
 mod exec;
 mod keys;
+mod major_one;
 mod nearby;
 mod orchestration;
-mod private_move;
 mod reattaching;
 mod sharing;
 mod starting;

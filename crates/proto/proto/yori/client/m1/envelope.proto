@@ -18,6 +18,7 @@ import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
 import "yori/client/m1/sessions.proto";
 import "yori/client/m1/status.proto";
+import "yori/client/m1/structure.proto";
 import "yori/client/m1/terminals.proto";
 
 // A frame a client sends its daemon.
@@ -56,6 +57,11 @@ message ToDaemon {
     AskControl ask_control = 31;
     HandBack hand_back = 32;
     Seen seen = 33;
+
+    // Structure and pins, and the private move: requests on channel 0.
+    Arrange arrange = 160;
+    EditPins edit_pins = 161;
+    MovePrivate move_private = 162;
   }
 }
 
@@ -106,5 +112,8 @@ message FromDaemon {
     AgentStatus agent_status = 34;
     // Channel 0, the last message before the daemon hangs up.
     LetInNoMore let_in_no_more = 35;
+
+    // Structure and pins, and the private move: channel 0.
+    MovedPrivate moved_private = 160;
   }
 }

@@ -102,6 +102,7 @@ fn structure() -> Structure {
             ],
         }],
         read_only: None,
+        kept_unseen: 0,
     }
 }
 
@@ -113,6 +114,7 @@ fn pins() -> Pins {
             Pinned::Group { id: 22, name: "Client work".into(), pins: vec![pin(23, "/a"), pin(24, "/b")] },
         ],
         read_only: Some("structure.state is a newer build's".into()),
+        kept_unseen: 0,
     }
 }
 

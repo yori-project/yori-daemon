@@ -3,7 +3,8 @@
 //! the daemon's status; a value out of range refuses that message alone;
 //! a key removed from the trust store loses its grant at once and is told
 //! why, as in legacy; a client that closes its side gets every answer;
-//! and members are refused as in legacy (`roles`). Every home a scratch
+//! and members are refused as in legacy (`roles`); a session's layout,
+//! the pins and the private move (`structure`). Every home a scratch
 //! one.
 
 use bytes::Bytes;
@@ -22,6 +23,7 @@ use yori_proto::{
 };
 
 mod roles;
+mod structure;
 
 const WAIT: Duration = Duration::from_secs(30);
 

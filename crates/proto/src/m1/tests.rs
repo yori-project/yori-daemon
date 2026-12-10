@@ -106,3 +106,4 @@ fn capabilities_past_their_bounds_are_refused() {
 
 mod checks;
 mod messages;
+mod structure;

@@ -29,6 +29,7 @@ const AREAS: &[Area] = &[
     channel::AREA,
     control::AREA,
     status::AREA,
+    super::structure::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each
