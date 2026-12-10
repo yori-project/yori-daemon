@@ -9,7 +9,8 @@
 use super::cut::Cut;
 use super::tcp::{TcpFailed, over_tcp};
 use super::udp::{Udp, UdpFailed, over_udp};
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
+use futures_util::FutureExt as _;
 use race::Cached;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
@@ -26,8 +27,8 @@ use yori_relay_protocol::upgrade::answer::TurnedAway;
 pub(super) mod race;
 
 /// How long the relay's UDP port has to give a connection before TCP is
-/// tried: what [`RelayAt::udp_patience`] is, outside
-/// tests.
+/// tried, from the first handshake sent to it (never from the lookup of its
+/// name): what [`RelayAt::udp_patience`] is, outside tests.
 pub const UDP_PATIENCE: Duration = Duration::from_secs(1);
 
 /// Where a relay is, and how its certificate is checked.
@@ -155,7 +156,9 @@ pub async fn open_to(at: &RelayAt, addresses: &[IpAddr], outward: Outward<'_>) -
 /// [`open`], racing the addresses `cached` keeps for the relay with a
 /// fresh lookup's ([`race::first`]), the cache taking what the lookup
 /// finds; every wait cut to what is left before `by`, when there is one:
-/// the time the relay keeps the place a take-over is for.
+/// the time the relay keeps the place a take-over is for. The name is
+/// looked up once: TCP takes what UDP's lookup found, or waits on that same
+/// lookup.
 pub(super) async fn open_by(
     at: &RelayAt,
     outward: Outward<'_>,
@@ -166,13 +169,14 @@ pub(super) async fn open_by(
     let relays = Relays { cached, port: at.port, host: at.host.as_str(), by };
     let from = outward.local();
     let tls = check::tls(&at.check, ALPN).map_err(failed)?;
-    let over_udp = match over_udp(relays, &tls, outward, at.udp_patience).await {
+    let lookup = addresses(relays).map(|found| found.map_err(|e| Words::new(format!("{e:#}")))).shared();
+    let over_udp = match over_udp(relays, &tls, outward, at.udp_patience, lookup.clone()).await {
         Ok(opened) => return Ok(Opened { from, ..opened }),
         Err(UdpFailed::Ends(why)) => return Err(why),
         Err(UdpFailed::Unreached(udp)) => udp,
     };
     let tls = check::tls(&at.check, upgrade::ALPN).map_err(failed)?;
-    match over_tcp(relays, tls, outward).await {
+    match over_tcp(relays, tls, outward, lookup).await {
         Ok(opened) => Ok(Opened { from, ..opened }),
         Err(over_tcp) => Err(unreached(over_udp, over_tcp)),
     }
@@ -194,14 +198,26 @@ fn unreached(over_udp: Udp, over_tcp: TcpFailed) -> Why {
         (_, TcpFailed::Expired(why)) => Why::Expired(Words::new(why)),
         (Udp::Expired(udp), TcpFailed::Certificate(tcp)) => Why::Unreachable { udp, tcp: Words::new(tcp) },
         (Udp::Expired(why), _) => Why::Expired(why),
-        (Udp::Silent(udp), TcpFailed::Unconnected(tcp)) => Why::Blocked { udp, tcp: Words::new(tcp) },
-        (Udp::Silent(udp), TcpFailed::Stalled) => Why::Stalled { udp },
-        (Udp::Silent(udp), TcpFailed::Certificate(certificate)) => {
-            Why::NotItsCertificate { udp, certificate: Words::new(certificate) }
-        }
-        (Udp::Silent(udp) | Udp::Answered(udp), tcp) => Why::Unreachable { udp, tcp: Words::new(tcp.to_string()) },
+        (Udp::Silent(udp), tcp) => nothing_answered_over_udp(udp, tcp),
+        (Udp::Answered(udp), tcp) => Why::Unreachable { udp, tcp: Words::new(tcp.to_string()) },
     }
 }
+
+/// Why the relay wasn't reached when nothing answered over UDP (`udp`
+/// says how): what TCP met, where that names its cause.
+fn nothing_answered_over_udp(udp: Words, over_tcp: TcpFailed) -> Why {
+    match over_tcp {
+        TcpFailed::Unresolved(why) => Why::Unresolved(why),
+        TcpFailed::Unconnected(tcp) => Why::Blocked { udp, tcp: Words::new(tcp) },
+        TcpFailed::Stalled => Why::Stalled { udp },
+        TcpFailed::Certificate(certificate) => Why::NotItsCertificate { udp, certificate: Words::new(certificate) },
+        tcp => Why::Unreachable { udp, tcp: Words::new(tcp.to_string()) },
+    }
+}
+
+/// What the one lookup of a relay's name found: its addresses, or why it
+/// found none.
+pub(super) type Found = Result<Vec<IpAddr>, Words>;
 
 /// `most` from now, and never past `by`.
 pub(super) fn until(most: Duration, by: Option<Instant>) -> Instant {
@@ -221,27 +237,39 @@ pub(super) struct Relays<'a> {
 
 /// The addresses the relay has: its name's, or the address it is written
 /// as, and that address through the network's NAT64 where this machine
-/// reaches no IPv4 ([`synthesized`]).
-pub(super) async fn addresses(relays: Relays<'_>) -> Result<Vec<IpAddr>> {
+/// reaches no IPv4 ([`synthesized`]). Looked for no longer than the
+/// take-over can wait, or a TCP connection's patience, so a resolver that
+/// never answers is said as a name with no address and holds up nothing.
+async fn addresses(relays: Relays<'_>) -> Result<Vec<IpAddr>> {
     let host = relays.host;
-    let found = tokio::net::lookup_host((host, 0)).await.with_context(|| format!("looking up {host}"))?;
+    let by = relays.by.unwrap_or_else(|| Instant::now() + super::tcp::CONNECT_PATIENCE);
+    let found = found_by(host, by, tokio::net::lookup_host((host, 0))).await?;
     let mut addresses: Vec<IpAddr> = found.map(|address| address.ip()).collect();
-    addresses.extend(synthesized(relays).await);
+    addresses.extend(synthesized(relays, by).await);
     if addresses.is_empty() {
         bail!("{host} has no address");
     }
     Ok(addresses)
 }
 
+/// What `looking_up`, the system's lookup of `host`, found by `by`: a
+/// lookup with no answer then is one that found nothing.
+async fn found_by<I>(host: &str, by: Instant, looking_up: impl Future<Output = std::io::Result<I>>) -> Result<I> {
+    let found = tokio::time::timeout_at(by, looking_up).await;
+    let found = found.map_err(|_| anyhow!("looking up {host}: no answer in time"))?;
+    found.with_context(|| format!("looking up {host}"))
+}
+
 /// A relay written as an IPv4 address, as this machine reaches it through
 /// its network's NAT64 when it has no route for that address (an IPv6-only
-/// network), looked for no longer than the take-over can wait, or a TCP
-/// connection's patience.
-async fn synthesized(relays: Relays<'_>) -> Option<IpAddr> {
+/// network), looked for no later than `by`.
+async fn synthesized(relays: Relays<'_>, by: Instant) -> Option<IpAddr> {
     let IpAddr::V4(v4) = relays.host.parse().ok()? else { return None };
     if race::has_route(v4.into()) {
         return None;
     }
-    let by = relays.by.unwrap_or_else(|| Instant::now() + super::tcp::CONNECT_PATIENCE);
     relays.cached.networks()?.synthesize(v4, by).await.map(IpAddr::V6)
 }
+
+#[cfg(test)]
+mod tests;
