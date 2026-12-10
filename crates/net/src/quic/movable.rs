@@ -6,11 +6,11 @@
 //! path: when the path it was dialed on dies it moves back through the
 //! relay, or resumes there, nothing typed lost or doubled.
 
-use super::alpn::{OFFERED, OFFERED_MOVABLE};
+use super::alpn::{OFFERED, OFFERED_MOVABLE, OFFERED_PAIR};
 use super::answered::Answered;
 use super::moving::handover::{Redial, token_of};
 use super::moving::session::{Held, Session, Underlying};
-use super::{Connection, Dialer, NotListening, Through, Told, Via, Watching, agreed_to_move};
+use super::{Alpn, Connection, Dialer, NotListening, Through, Told, Via, Watching, agreed_to_move};
 use crate::relay::direct::resume::ResumeBackoff;
 use crate::relay::direct::upkeep::{self, Placed};
 use std::sync::Arc;
@@ -21,11 +21,14 @@ use std::sync::Arc;
 /// holds its endpoint from then on.
 pub(super) fn dialed_straight(answered: Answered, endpoint: quinn::Endpoint, listening: NotListening) -> Connection {
     let Answered { conn, peer, alpn } = answered;
-    let token = agreed_to_move(&conn).then(|| token_of(&conn)).flatten();
-    let (session, endpoint) = match token {
-        Some(token) => {
+    let started = match alpn {
+        Alpn::Yori(major) if agreed_to_move(&conn) => token_of(&conn).map(|token| (token, major)),
+        _ => None,
+    };
+    let (session, endpoint) = match started {
+        Some((token, major)) => {
             let first = Underlying { conn: conn.clone(), via: Via::Direct, held: Held::dialed(endpoint, None) };
-            (Some(Session::new(token, peer, first)), None)
+            (Some(Session::new(token, peer, major, first)), None)
         }
         None => (None, Some(endpoint)),
     };
@@ -56,26 +59,31 @@ pub(super) fn dialed_straight(answered: Answered, endpoint: quinn::Endpoint, lis
 }
 
 impl Dialer {
-    /// The ALPNs a dial for `alpn` offers: on the client protocol, its
-    /// names newest major first, then `yori-majors`; any other protocol
-    /// alone.
-    pub(super) fn offered<'a>(alpn: &'a &'a [u8]) -> &'a [&'a [u8]] {
-        Dialer::offered_from(alpn, OFFERED)
+    /// The ALPNs a dial for `alpn` offers: for legacy's name of the client
+    /// protocol or of pairing, each of that protocol's names, newest major
+    /// first, then `yori-majors`; any other name alone (a move's dial,
+    /// which offers every name of moving, is its session's own:
+    /// [`super::moving::handover`]). A test's dialer may offer others
+    /// ([`Dialer::offering`]).
+    pub(super) fn offers<'a>(&self, alpn: &'a &'a [u8]) -> &'a [&'a [u8]] {
+        self.offering.unwrap_or(Dialer::offered_from(alpn, OFFERED))
     }
 
-    /// [`Dialer::offered`] on a connection that can move (a dial through a
+    /// [`Dialer::offers`] on a connection that can move (a dial through a
     /// relay's straight attempts): the names of one that can move
     /// ([`ALPN_MOVABLE`](super::ALPN_MOVABLE)) first.
-    pub(super) fn offered_movable<'a>(alpn: &'a &'a [u8]) -> &'a [&'a [u8]] {
-        Dialer::offered_from(alpn, OFFERED_MOVABLE)
+    pub(super) fn offers_movable<'a>(&self, alpn: &'a &'a [u8]) -> &'a [&'a [u8]] {
+        self.offering.unwrap_or(Dialer::offered_from(alpn, OFFERED_MOVABLE))
     }
 
     /// `client`, the client protocol's names, for `alpn` if it is the
-    /// client protocol's; any other protocol alone.
+    /// client protocol's legacy name; pairing's names for pairing's; any
+    /// other name alone.
     fn offered_from<'a>(alpn: &'a &'a [u8], client: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
-        match *alpn == super::ALPN {
-            true => client,
-            false => std::slice::from_ref(alpn),
+        match *alpn {
+            super::ALPN => client,
+            super::ALPN_PAIR => OFFERED_PAIR,
+            _ => std::slice::from_ref(alpn),
         }
     }
 

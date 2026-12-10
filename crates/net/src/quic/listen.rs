@@ -40,9 +40,8 @@ impl Listener {
         log: Arc<dyn Fn(String) + Send + Sync>,
         networks: Option<SystemNetworks>,
     ) -> Result<Listener> {
-        let runtime = quinn::default_runtime().context("no async runtime")?;
-        let udp = runtime.wrap_udp_socket(socket).context("starting the QUIC endpoint")?;
-        Listener::on_udp(udp, key, timers, log, networks)
+        let udp = wrapped(socket)?;
+        Listener::on_udp(udp, key, Listening { timers, listed: LISTED, log, networks })
     }
 
     /// Tests: listen on a socket given whole (a test network's, whose
@@ -55,17 +54,26 @@ impl Listener {
         log: Arc<dyn Fn(String) + Send + Sync>,
         networks: Option<SystemNetworks>,
     ) -> Result<Listener> {
-        Listener::on_udp(udp, key, timers, log, networks)
+        Listener::on_udp(udp, key, Listening { timers, listed: LISTED, log, networks })
     }
 
-    fn on_udp(
-        udp: Arc<dyn quinn::AsyncUdpSocket>,
+    /// Tests: listen on `socket` as [`Listener::on`] does, listing `listed`
+    /// alone in its handshakes, as a listener of another release does
+    /// (0.1.1's names, or a later release's).
+    #[cfg(feature = "test-hooks")]
+    pub fn listing(
+        socket: UdpSocket,
         key: &DeviceKey,
         timers: Timers,
-        log: Arc<dyn Fn(String) + Send + Sync>,
-        networks: Option<SystemNetworks>,
+        listed: &'static [&'static [u8]],
     ) -> Result<Listener> {
-        let tls = tls::server(key, LISTED).context("setting up TLS")?;
+        let log = Arc::new(|_| {});
+        Listener::on_udp(wrapped(socket)?, key, Listening { timers, listed, log, networks: None })
+    }
+
+    fn on_udp(udp: Arc<dyn quinn::AsyncUdpSocket>, key: &DeviceKey, listening: Listening) -> Result<Listener> {
+        let Listening { timers, listed, log, networks } = listening;
+        let tls = tls::server(key, listed).context("setting up TLS")?;
         let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).context("setting up QUIC's TLS")?;
         let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
         server.transport_config(Arc::new(transport(timers, true, None)?));
@@ -87,4 +95,20 @@ impl Listener {
         let accepting = tokio::spawn(accept(arrives, tx, said));
         Ok(Listener { endpoint, local, arriving, accepting, relay })
     }
+}
+
+/// What a listener lists in its handshakes and is told, beside its key and
+/// its socket.
+struct Listening {
+    timers: Timers,
+    /// Its protocol names, in its order ([`LISTED`] but in tests).
+    listed: &'static [&'static [u8]],
+    log: Arc<dyn Fn(String) + Send + Sync>,
+    networks: Option<SystemNetworks>,
+}
+
+/// `socket` as the QUIC endpoint takes it.
+fn wrapped(socket: UdpSocket) -> Result<Arc<dyn quinn::AsyncUdpSocket>> {
+    let runtime = quinn::default_runtime().context("no async runtime")?;
+    runtime.wrap_udp_socket(socket).context("starting the QUIC endpoint")
 }

@@ -91,6 +91,7 @@ pub struct Exported {
 
 impl Exported {
     /// `None`: nothing could be exported (the session isn't there).
+    #[expect(dead_code, reason = "0.1.1's export, kept whole: the tests start from the exported secrets")]
     pub fn of(conn: &quinn::Connection) -> Option<Exported> {
         let mut key = zeroize::Zeroizing::new([0u8; 32]);
         let mut ids = zeroize::Zeroizing::new([0u8; 32]);

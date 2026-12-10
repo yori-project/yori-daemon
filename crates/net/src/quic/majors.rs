@@ -56,7 +56,7 @@ async fn hear_majors(conn: &Connection) -> Result<MajorsFrame> {
 /// `theirs`.
 fn words(name: &str, theirs: Majors, ours: Option<Majors>) -> String {
     let Some(ours) = ours else {
-        return format!("{name} speaks {theirs}, and this dial offered none of the client protocol's majors");
+        return format!("{name} speaks {theirs}, and this dial offered no protocol major");
     };
     match ours.meet(theirs) {
         Meeting::Update(Side::This) => format!("{name} speaks {theirs}, and this machine {ours}: update this machine"),

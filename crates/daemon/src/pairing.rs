@@ -38,7 +38,6 @@ mod dial;
 mod greeting;
 mod letter;
 mod nearby;
-pub(crate) mod other_version;
 mod unfinished;
 mod window;
 

@@ -117,6 +117,11 @@ impl Daemon {
     ) -> Result<Dialed> {
         let dialer =
             Dialer::new(me.clone(), self.pairing_timers()).patience(pair::message_time()).placed(self.relay_places());
+        #[cfg(feature = "test-hooks")]
+        let dialer = match self.config.pairing_offers {
+            Some(names) => dialer.offering(names),
+            None => dialer,
+        };
         let conn = address.dial(&dialer, expect).await?;
         let result = self.dialed(&me, (&conn, address), asked, telling, &mut answers).await;
         let result = match (result, conn.ended()) {
@@ -146,7 +151,7 @@ impl Daemon {
         // recorded this machine.
         self.store(|t| t.has_room_for(&peer, both))??;
         let (send, recv) = conn.open_stream().await?;
-        let mut wire = Wire::new(recv, send);
+        let mut wire = Wire::new(pair::major_of(conn)?, recv, send);
         let (welcome, told) = self.says_hello(&mut wire, both.then_some(by)).await?;
         // Where it says it is, else where it was found.
         let came = PeerRelay::of(conn, told.or_else(|| address.relay()));

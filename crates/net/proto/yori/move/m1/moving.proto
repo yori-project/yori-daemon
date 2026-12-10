@@ -1,0 +1,88 @@
+// Moving in major 1 (docs/protocol.md, "Transports"): the frames on the one
+// stream of a connection that can move, each a big-endian `u32` length then
+// one `MoveFrame`, on a `yori-movable/1` connection and on each `yori-move/1`
+// connection that takes its place; and what one end tells the other of its
+// addresses, inside a connection whose stream began in major 1, each a QUIC
+// datagram of the connection, one `Said`.
+syntax = "proto3";
+
+package yori.move.m1;
+
+message MoveFrame {
+  oneof frame {
+    // Bytes of the protocol carried, the first of them at `at` in it.
+    Data data = 1;
+    // How many of the other end's bytes this end has delivered.
+    Ack ack = 2;
+    // No more bytes come from this end: it wrote `at` of them.
+    Finish finish = 3;
+    // First on a connection that may take another's place, from the end
+    // that dialed it.
+    Resume resume = 4;
+    // The answer to `Resume`.
+    Resumed resumed = 5;
+    // From the end that dialed, after `Resumed`: it carries on here.
+    Moved moved = 6;
+  }
+}
+
+message Data {
+  uint64 at = 1;
+  // At most 16 KiB.
+  bytes bytes = 2;
+}
+
+message Ack {
+  uint64 delivered = 1;
+}
+
+message Finish {
+  uint64 at = 1;
+}
+
+message Resume {
+  // The connection it carries on: 16 bytes both ends exported.
+  bytes token = 1;
+  // Which of its moves this is.
+  uint64 number = 2;
+}
+
+message Resumed {
+  uint64 delivered = 1;
+}
+
+message Moved {
+  uint64 delivered = 1;
+}
+
+// One datagram's worth.
+message Said {
+  oneof said {
+    // Every address of the sender's, by the socket that answers there, as of
+    // its change `generation`.
+    Addresses addresses = 1;
+    // The sender has the other end's addresses of `generation`.
+    Have have = 2;
+  }
+}
+
+message Addresses {
+  uint32 generation = 1;
+  repeated ToldSocket sockets = 2;
+}
+
+// One socket of an end's, by its number, and the addresses it answers at.
+message ToldSocket {
+  uint32 socket = 1;
+  repeated SocketAddress addresses = 2;
+}
+
+message SocketAddress {
+  // 4 bytes for IPv4, 16 for IPv6.
+  bytes ip = 1;
+  uint32 port = 2;
+}
+
+message Have {
+  uint32 generation = 1;
+}

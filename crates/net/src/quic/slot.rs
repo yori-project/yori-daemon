@@ -42,9 +42,9 @@ impl Slot {
     /// `counts`, or why there is none.
     pub(super) fn take(counts: &Arc<Mutex<Counts>>, peer: PublicKey, from: Source, alpn: Alpn) -> Result<Slot, String> {
         let pool = match alpn {
-            Alpn::Pair => Pool::Pair,
+            Alpn::Pair(_) => Pool::Pair,
             Alpn::Yori(_) => Pool::Key(peer),
-            Alpn::Move => Pool::Move(peer),
+            Alpn::Move(_) => Pool::Move(peer),
             Alpn::Majors => Pool::Majors(from),
         };
         let mut c = counts.lock().unwrap();
@@ -115,6 +115,7 @@ mod tests {
     use super::*;
     use crate::key::DeviceKey;
     use std::net::{IpAddr, Ipv4Addr};
+    use yori_proto::major::Major;
 
     fn from(n: u8) -> Source {
         Source::Direct(IpAddr::V4(Ipv4Addr::new(192, 0, 2, n)))
@@ -134,7 +135,7 @@ mod tests {
         let others: Vec<_> =
             (2..).take(MAJORS_CONNECTIONS - MAJORS_PER_ADDRESS).map(|n| take(n, Alpn::Majors).unwrap()).collect();
         assert!(take(200, Alpn::Majors).is_err(), "past the most in all");
-        let pairings: Vec<_> = (0..PAIR_CONNECTIONS).map(|_| take(1, Alpn::Pair).unwrap()).collect();
+        let pairings: Vec<_> = (0..PAIR_CONNECTIONS).map(|_| take(1, Alpn::Pair(Major::One)).unwrap()).collect();
         drop(one_address);
         assert!(take(1, Alpn::Majors).is_ok(), "given back once dropped");
         drop((others, pairings));

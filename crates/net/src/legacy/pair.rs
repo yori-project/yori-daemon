@@ -5,8 +5,14 @@
 //!
 //! Frozen as 0.1.1 has it ([`crate::legacy`]).
 
+#[cfg(test)]
 mod session;
 
+#[cfg(test)]
+#[expect(
+    unused_imports,
+    reason = "0.1.1's paths, kept whole: the tests read a code's digits, never its type by name"
+)]
 pub use session::{Code, Session, code, commitment};
 
 use super::relay::RelayAddress;
@@ -15,15 +21,19 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 /// The label the exported value is taken with (RFC 8446, 7.5).
+#[cfg(test)]
 pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-yori-pair";
 
 /// How many bytes are exported from each TLS session.
+#[cfg(test)]
 pub const EXPORTED: usize = 32;
 
 /// The commitment's hash starts with this, then a NUL.
+#[cfg(test)]
 pub const COMMIT_LABEL: &[u8] = b"yori pairing commitment";
 
 /// The code's hash starts with this, then a NUL.
+#[cfg(test)]
 pub const CODE_LABEL: &[u8] = b"yori pairing code";
 
 /// The pairing messages' own version: refused unless the same.
@@ -35,10 +45,12 @@ pub const MAX_MESSAGE: usize = 4096;
 /// What a machine refuses a `yori-pair` connection with when no pairing
 /// window is open and no invite is live there: a joiner reads it as a
 /// wrong key code.
+#[cfg(test)]
 pub const NO_WINDOW: &str = "nobody is pairing with that machine now: run `yori pair` on it first";
 
 /// What a pairing window refuses a join with: a joiner reads it as a
 /// wrong key code.
+#[cfg(test)]
 pub const JOIN_AT_WINDOW: &str = "this is a pairing window: a join with a key code goes to an invite";
 
 /// A pairing nonce: its `Debug` prints `[secret]`, so it never reaches a

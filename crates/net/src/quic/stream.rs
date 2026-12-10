@@ -6,6 +6,7 @@
 //! that never breaks for a move, and the connection ends only when the
 //! last underlying one does.
 
+use super::moving::frame::Framed;
 use super::moving::pump::Pump;
 use super::moving::session::Session;
 use super::{Connection, Ended, Path};
@@ -89,7 +90,11 @@ impl Connection {
         let Some(session) = self.told.session() else {
             return (SendStream(Sending::Quic(send)), RecvStream(Receiving::Quic(recv)));
         };
-        let (pump, pipe) = Pump::start(Box::new(send), Box::new(recv));
+        // A session's stream opens on its first connection, whose frames
+        // are in the major its stream began in.
+        let (send, recv) =
+            (Framed::new(Box::new(send) as _, session.major), Framed::new(Box::new(recv) as _, session.major));
+        let (pump, pipe) = Pump::start(send, recv);
         let delivered = pump.all_delivered();
         session.carry(pump);
         let (read, write) = tokio::io::split(pipe);

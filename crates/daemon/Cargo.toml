@@ -62,8 +62,9 @@ harness = []
 # Places a test stops the daemon at (`Daemon::pause_*`, src/test_hooks.rs).
 # The daemon's tests turn it on through the dev-dependency on this crate
 # above, and the scenario harness in its dependency, so the workspace
-# builds one way; nothing shipped has it.
-test-hooks = []
+# builds one way; nothing shipped has it. Its pairing dials offering
+# names of a test's (`Config::pairing_offers`) need the network crate's.
+test-hooks = ["yori-net/test-hooks"]
 
 [[test]]
 name = "integration"

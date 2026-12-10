@@ -27,8 +27,8 @@ impl Daemon {
             Alpn::Yori(major) => major,
             // Pairing or joining with a key code, by what
             // is open and what the dialer says it is for.
-            Alpn::Pair => return self.yori_pair(conn).await,
-            Alpn::Move => return self.moved_in(conn, &refusals).await,
+            Alpn::Pair(_) => return self.yori_pair(conn).await,
+            Alpn::Move(_) => return self.moved_in(conn, &refusals).await,
             // Answered by the listener, which never hands one on.
             Alpn::Majors => return conn.close(),
         };

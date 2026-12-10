@@ -48,13 +48,13 @@ impl Invited {
         let at = std::slice::from_ref(&self.at);
         let conn = dialer.dial("studio", at, Expect::Any, ALPN_PAIR).await.unwrap();
         let (send, recv) = conn.open_stream().await.unwrap();
-        let mut wire = Wire::new(recv, send);
+        let mut wire = Wire::new(conn.major().unwrap(), recv, send);
         let hello = Hello {
-            version: pair::VERSION,
             purpose: Purpose::Join { tag: self.code.tag() },
             name: "mallory".into(),
             user: String::new(),
             addresses: Vec::new(),
+            capabilities: Vec::new(),
         };
         wire.send(&Msg::Hello(hello)).await.unwrap();
         let Msg::Salt(salt) = wire.recv().await.unwrap() else { panic!("no salt") };

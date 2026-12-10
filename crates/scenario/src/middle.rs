@@ -175,7 +175,7 @@ async fn in_the_middle(
     seen: &Mutex<Seen>,
 ) -> Result<()> {
     let (send, recv) = dialer.accept_stream(pair::message_time()).await?;
-    let mut d = Wire::new(recv, send);
+    let mut d = Wire::new(pair::major_of(dialer)?, recv, send);
     let (hello, letter) = dialers_opening(&mut d).await?;
     // To studio, as himself, through the run's link.
     let at = to.learns_its_endpoint().await?.ok_or_else(|| anyhow!("{} doesn't listen", to.name()))?;
@@ -185,7 +185,7 @@ async fn in_the_middle(
         .dial(to.name(), &[target.to_string()], Expect::Any, ALPN_PAIR)
         .await?;
     let (send, recv) = accepter.open_stream().await?;
-    let mut a = Wire::new(recv, send);
+    let mut a = Wire::new(pair::major_of(&accepter)?, recv, send);
     // As the dialer, but at no address and at no relay.
     a.send(&Msg::Hello(pair::Hello { addresses: Vec::new(), ..hello })).await?;
     a.send_home_relay(None).await?;

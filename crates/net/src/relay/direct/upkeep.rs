@@ -152,7 +152,7 @@ async fn starts(session: &Session, end: End) -> Option<Option<Bytes>> {
         End::Dialer if session.via() == Via::Direct => Some(None),
         End::Dialer => loop {
             let said = session.conn().read_datagram().await.ok()?;
-            if matches!(Said::decode(&said), Some(Said::Addresses { .. })) {
+            if matches!(Said::decode(session.major, &said), Some(Said::Addresses { .. })) {
                 return Some(Some(said));
             }
         },
@@ -272,7 +272,7 @@ impl Upkeep {
     /// and a socket of this end's it newly has may be pinged from: a try
     /// goes from there soon.
     fn said(&mut self, said: &[u8], now: Instant) {
-        match Said::decode(said) {
+        match Said::decode(self.session.major, said) {
             Some(Said::Addresses { generation, sockets }) => {
                 if self.theirs.newer(generation) {
                     let addresses = ToldSocket::addresses(&sockets);
@@ -355,7 +355,7 @@ impl Upkeep {
 
     /// Lost like any datagram when it can't go.
     fn say(&self, said: &Said) {
-        let _ = self.session.conn().send_datagram(said.encode());
+        let _ = self.session.conn().send_datagram(said.encode(self.session.major));
     }
 }
 

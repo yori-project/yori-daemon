@@ -345,7 +345,31 @@ async fn both_say_yes_and_the_laptop_is_paired_one_way() {
 
 #[tokio::test]
 async fn with_both_each_lets_the_other_in() {
-    let (studio, laptop) = (quick().await, quick().await);
+    each_lets_the_other_in(quick().await).await;
+}
+
+#[tokio::test]
+async fn with_both_each_lets_the_other_in_when_the_laptop_speaks_legacy_alone() {
+    each_lets_the_other_in(of_0_1_1().await).await;
+}
+
+/// A machine whose pairing dials offer `yori-pair` alone, as 0.1.1's do:
+/// every pairing it dials is said in legacy.
+pub(crate) async fn of_0_1_1() -> Machine {
+    machine_with(|config| {
+        (config.pair_spacing, config.pair_answer_time) = (Duration::ZERO, WAIT);
+        config.pairing_offers = Some(LEGACY_PAIRING);
+    })
+    .await
+}
+
+/// What 0.1.1 offers to pair or join: legacy's name alone.
+pub(crate) const LEGACY_PAIRING: &[&[u8]] = &[yori_net::quic::ALPN_PAIR];
+
+/// Studio opens a window and `laptop` pairs with it both ways: each lets
+/// the other in, naming who did.
+async fn each_lets_the_other_in(laptop: Machine) {
+    let studio = quick().await;
     let mut s = Local::new(&studio).await;
     let window = s.opens_a_window().await;
     let at = s.listening().await[0].clone();
@@ -751,9 +775,10 @@ async fn a_machine_not_announced_with_that_fingerprint_is_refused_before_any_cod
 /// What a pairing's dialer says first, one way, by hand: its `Hello` as
 /// `name` and `user`, and that it has no home relay.
 async fn says_hello(wire: &mut yori_net::pair::Wire, name: &str, user: &str) {
-    use yori_net::pair::{Hello, Msg, Purpose, VERSION};
+    use yori_net::pair::{Hello, Msg, Purpose};
     let purpose = Purpose::Pair { both: false };
-    let hello = Hello { version: VERSION, purpose, name: name.into(), user: user.into(), addresses: Vec::new() };
+    let (addresses, capabilities) = (Vec::new(), Vec::new());
+    let hello = Hello { purpose, name: name.into(), user: user.into(), addresses, capabilities };
     wire.send(&Msg::Hello(hello)).await.unwrap();
     wire.send_home_relay(None).await.unwrap();
 }
@@ -771,7 +796,7 @@ async fn a_stranger_refuses(say: &str) -> (PairEnd, String) {
     let dialer = yori_net::quic::Dialer::new(stranger.clone(), yori_net::quic::Timers::default());
     let conn = dialer.dial("studio", &[at], yori_net::tls::Expect::Any, yori_net::quic::ALPN_PAIR).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
-    let mut wire = Wire::new(recv, send);
+    let mut wire = Wire::new(conn.major().unwrap(), recv, send);
     says_hello(&mut wire, "\u{1b}]0;owned\u{7}evil\u{202e}eman", "x\ny").await;
     assert!(matches!(wire.recv().await.unwrap(), Msg::Welcome(_)));
     wire.recv_home_relay().await.unwrap();
@@ -849,7 +874,7 @@ async fn the_last_exchange_a_window_takes_unfinished_closes_it_saying_why() {
         let any = yori_net::tls::Expect::Any;
         let conn = dialer.dial("studio", std::slice::from_ref(&at), any, yori_net::quic::ALPN_PAIR).await.unwrap();
         let (send, recv) = conn.open_stream().await.unwrap();
-        let mut wire = Wire::new(recv, send);
+        let mut wire = Wire::new(conn.major().unwrap(), recv, send);
         says_hello(&mut wire, "mallory", "").await;
         assert!(matches!(wire.recv().await.unwrap(), Msg::Welcome(_)));
         conn.close();
@@ -878,7 +903,7 @@ async fn an_address_that_broke_off_three_exchanges_is_turned_away_and_the_window
     for _ in 0..3 {
         let conn = dials().await;
         let (send, recv) = conn.open_stream().await.unwrap();
-        let mut wire = Wire::new(recv, send);
+        let mut wire = Wire::new(conn.major().unwrap(), recv, send);
         says_hello(&mut wire, "mallory", "").await;
         assert!(matches!(wire.recv().await.unwrap(), Msg::Welcome(_)));
         conn.close();
@@ -916,7 +941,7 @@ async fn a_stranger_who_stalls_holds_the_window_10_s_at_most_and_its_owner_is_to
         .await
         .unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
-    let mut wire = yori_net::pair::Wire::new(recv, send);
+    let mut wire = yori_net::pair::Wire::new(conn.major().unwrap(), recv, send);
     tokio::time::sleep(budget * 6 / 10).await;
     let hello_at = std::time::Instant::now();
     says_hello(&mut wire, "stranger", "").await;
@@ -976,10 +1001,19 @@ async fn the_spacing_runs_from_an_attempts_end() {
 
 #[tokio::test]
 async fn with_a_window_and_an_invite_open_at_once_each_connection_goes_where_it_says() {
-    // A `yori-pair` connection is read first while an invite is live,
-    // then routed by its `Hello`: a pairing to the window, a join to the
-    // invites.
-    let (studio, laptop) = (quick().await, quick().await);
+    each_goes_where_it_says(quick().await, None).await;
+}
+
+#[tokio::test]
+async fn with_a_window_and_an_invite_open_at_once_each_connection_of_0_1_1_goes_where_it_says() {
+    each_goes_where_it_says(of_0_1_1().await, Some(LEGACY_PAIRING)).await;
+}
+
+/// A `yori-pair` connection is read first while an invite is live, then
+/// routed by its `Hello`: a pairing from `laptop` to the window, a join
+/// (offering `offers` alone, if given) to the invites.
+async fn each_goes_where_it_says(laptop: Machine, offers: Option<&'static [&'static [u8]]>) {
+    let studio = quick().await;
     let mut s = Local::new(&studio).await;
     let folder = studio._home.0.join("pair");
     std::fs::create_dir_all(&folder).unwrap();
@@ -1007,6 +1041,10 @@ async fn with_a_window_and_an_invite_open_at_once_each_connection_goes_where_it_
     // A join reaches the invites: its code is taken, and the inviter asked.
     let kai = yori_net::DeviceKey::generate().unwrap();
     let dialer = yori_net::quic::Dialer::new(kai, yori_net::quic::Timers::default());
+    let dialer = match offers {
+        Some(names) => dialer.offering(names),
+        None => dialer,
+    };
     let typed = yori_net::code::KeyCode::parse(&code).unwrap();
     let joining = timeout(WAIT, yori_net::join::Joining::begin(&dialer, std::slice::from_ref(&at), &typed, "kai"));
     let joining = joining.await.unwrap().unwrap();
@@ -1053,7 +1091,7 @@ async fn a_pairing_read_by_the_invites_router_has_only_what_is_left_of_its_budge
         yori_net::quic::Dialer::new(yori_net::DeviceKey::generate().unwrap(), yori_net::quic::Timers::default());
     let conn = dialer.dial("studio", &[at], yori_net::tls::Expect::Any, yori_net::quic::ALPN_PAIR).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
-    let mut wire = yori_net::pair::Wire::new(recv, send);
+    let mut wire = yori_net::pair::Wire::new(conn.major().unwrap(), recv, send);
     // Hello a second late (within the router's wait), then the commitment
     // half a second past the one budget (a budget started again at the
     // hand-over would last half a second longer still).

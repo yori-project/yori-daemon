@@ -1781,7 +1781,8 @@ pairing code on both sides through two links of the run's network. Bob
 opens a window at studio; Alice is given Mallory's address for studio
 (`pairs_at("studio", mallory.address_for(&laptop)?)`). Mallory answers her
 as studio and pairs with studio himself, saying yes on both sides. He
-speaks pairing version 3 on each side: he keeps Alice's home relay to
+speaks pairing's major 1 on each side (`yori-pair/1`), as both daemons
+do, so what he says is read as theirs is: he keeps Alice's home relay to
 himself and tells each side he has none (`HomeRelay` with none), and the
 device her `LetInBy` names (a pairing both ways) he passes on to studio
 as his own, after his `HomeRelay`. Each

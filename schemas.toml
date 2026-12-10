@@ -14,6 +14,10 @@ source = "crates/proto/proto"
 generated = "crates/proto/src/wire"
 
 [[schemas]]
+source = "crates/net/proto"
+generated = "crates/net/src/wire"
+
+[[schemas]]
 source = "crates/daemon/proto"
 generated = "crates/daemon/src/wire"
 

@@ -17,6 +17,7 @@ use yori_net::PublicKey;
 use yori_net::quic::{ALPN, Alpn, Connection, Dialer, Listener, ListenerCloser, RecvStream, SendStream, Timers, Via};
 use yori_net::relay::{AtRelay, OwnAddresses};
 use yori_net::tls::Expect;
+use yori_proto::major::Major;
 use yori_test_relay::TestRelay;
 
 /// A file of the addresses a listener tells, as the test writes them.
@@ -116,7 +117,7 @@ impl Pair {
     /// As [`Pair::new`], its listener taking the connections that move
     /// as `takes` says.
     pub async fn taking(told: impl FnOnce(SocketAddr) -> Vec<SocketAddr>, alpn: &[u8], takes: Takes) -> Pair {
-        Pair::build(told, alpn, takes, None, None, None).await
+        Pair::build(told, alpn, takes, None, None, Shape::default()).await
     }
 
     /// As [`Pair::new`] on the client protocol, its dialer telling as its
@@ -125,7 +126,7 @@ impl Pair {
     pub async fn dialer_telling(told: impl FnOnce(SocketAddr) -> Vec<SocketAddr>, takes: Takes) -> Pair {
         let dialer_told = Told::new();
         dialer_told.are(&[]);
-        Pair::build(told, ALPN, takes, None, Some(dialer_told), None).await
+        Pair::build(told, ALPN, takes, None, Some(dialer_told), Shape::default()).await
     }
 
     /// As [`Pair::new`] on the client protocol, its dialer's networks
@@ -134,7 +135,7 @@ impl Pair {
     pub async fn dialer_unreadable(told: impl FnOnce(SocketAddr) -> Vec<SocketAddr>) -> Pair {
         let dialer_told = Told::new();
         dialer_told.unreadable();
-        Pair::build(told, ALPN, Takes::AtOnce, None, Some(dialer_told), None).await
+        Pair::build(told, ALPN, Takes::AtOnce, None, Some(dialer_told), Shape::default()).await
     }
 
     /// As [`Pair::new`], the dialer's side running on `dialing`: a
@@ -144,7 +145,17 @@ impl Pair {
         alpn: &[u8],
         dialing: tokio::runtime::Handle,
     ) -> Pair {
-        Pair::build(told, alpn, Takes::AtOnce, Some(dialing), None, None).await
+        Pair::build(told, alpn, Takes::AtOnce, Some(dialing), None, Shape::default()).await
+    }
+
+    /// As [`Pair::new`], its listener listing `listed` alone in its
+    /// handshakes, as one of another release does.
+    pub async fn listing(
+        told: impl FnOnce(SocketAddr) -> Vec<SocketAddr>,
+        alpn: &[u8],
+        listed: &'static [&'static [u8]],
+    ) -> Pair {
+        Pair::build(told, alpn, Takes::AtOnce, None, None, Shape { idle: None, listed: Some(listed) }).await
     }
 
     async fn build(
@@ -153,13 +164,13 @@ impl Pair {
         takes: Takes,
         dialing: Option<tokio::runtime::Handle>,
         dialer_told: Option<Told>,
-        listener_idle: Option<Duration>,
+        shape: Shape,
     ) -> Pair {
         yori_proto::timers::use_short();
         let relay = TestRelay::start().await;
         let listening = Timers::default();
-        let idle_timeout = listener_idle.unwrap_or(listening.idle_timeout);
-        let (mut l, studio, _) = listener(Timers { idle_timeout, ..listening });
+        let idle_timeout = shape.idle.unwrap_or(listening.idle_timeout);
+        let (mut l, studio) = shaped_listener(Timers { idle_timeout, ..listening }, shape.listed);
         let network = Network::to(l.local_addr()).await;
         let addresses = Told::new();
         addresses.are(&told(network.front));
@@ -183,7 +194,7 @@ impl Pair {
         let mut hello = [0u8; 5];
         recv.read_exact(&mut hello).await.unwrap();
         let (at_relay, listening, closer) = (l.relay(), l.local_addr(), l.closer());
-        let moves = Arc::new(Moves { tried: watch::channel(0).0, settled: watch::channel(Vec::new()).0 });
+        let moves = Arc::new(Moves::default());
         let taking = Taking(tokio::spawn(take(l, takes, moves.clone())));
         let (send, recv) = (Some(send), Some(recv));
         let studio = studio.public();
@@ -230,7 +241,7 @@ impl Pair {
     /// As [`Pair::admitted`], its listener idling a connection out only
     /// once it heard nothing on it for `idle`.
     pub async fn admitted_listener_idling(told: impl FnOnce(SocketAddr) -> Vec<SocketAddr>, idle: Duration) -> Pair {
-        let pair = Pair::build(told, ALPN, Takes::AtOnce, None, None, Some(idle)).await;
+        let pair = Pair::build(told, ALPN, Takes::AtOnce, None, None, Shape { idle: Some(idle), listed: None }).await;
         pair.arrived.go_direct();
         pair
     }
@@ -297,7 +308,7 @@ impl Taking {
     /// Take what arrives at `listener` from now on, as its daemon would:
     /// each connection that moves at once, each other one kept open.
     pub fn moves_at(listener: Listener) -> Taking {
-        let moves = Arc::new(Moves { tried: watch::channel(0).0, settled: watch::channel(Vec::new()).0 });
+        let moves = Arc::new(Moves::default());
         Taking(tokio::spawn(take(listener, Takes::AtOnce, moves)))
     }
 }
@@ -308,10 +319,36 @@ impl Drop for Taking {
     }
 }
 
+/// How a pair's listener differs from this build's, if it does.
+#[derive(Default)]
+struct Shape {
+    /// It idles a connection out only once it heard nothing for this long.
+    idle: Option<Duration>,
+    /// It lists these names alone, as a listener of another release does.
+    listed: Option<&'static [&'static [u8]]>,
+}
+
+/// A listener on loopback with `timers`, listing `listed` alone if given,
+/// telling the relays it goes to of loopback alone; and its key.
+fn shaped_listener(timers: Timers, listed: Option<&'static [&'static [u8]]>) -> (Listener, DeviceKey) {
+    let Some(listed) = listed else {
+        let (l, key, _) = listener(timers);
+        return (l, key);
+    };
+    let key = DeviceKey::generate().unwrap();
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let l = Listener::listing(socket, &key, timers, listed).unwrap();
+    l.relay().tells(on_loopback());
+    (l, key)
+}
+
 /// The connections that move, as the listener sees them: how many have
-/// arrived, and of those over, whether each took its place.
+/// arrived and the protocol major each settled, and of those over, whether
+/// each took its place.
+#[derive(Default)]
 pub struct Moves {
     pub tried: watch::Sender<usize>,
+    pub majors: watch::Sender<Vec<Major>>,
     pub settled: watch::Sender<Vec<bool>>,
 }
 
@@ -333,10 +370,11 @@ async fn take(mut listener: Listener, takes: Takes, moves: Arc<Moves>) {
     let mut kept = Vec::new();
     let mut moving = tokio::task::JoinSet::new();
     while let Some(conn) = listener.accept().await {
-        if conn.alpn() != Alpn::Move {
+        let Alpn::Move(major) = conn.alpn() else {
             kept.push(conn);
             continue;
-        }
+        };
+        moves.majors.send_modify(|majors| majors.push(major));
         moves.tried.send_modify(|tried| *tried += 1);
         let moves = moves.clone();
         moving.spawn(async move {

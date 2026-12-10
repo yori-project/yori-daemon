@@ -1,12 +1,15 @@
-//! The messages on a `yori-pair` connection's stream, and their encoding.
+//! The messages on a `yori-pair` connection's stream, and their encoding
+//! in the connection's protocol major: major 1's envelope ([`super::m1`]),
+//! or legacy's frozen types, through which this build speaks pairing
+//! version 3 as 0.1.1 does.
 
 use super::{MAX_MESSAGE, Nonce};
-use anyhow::{Context as _, Result, anyhow, bail};
-use serde::{Deserialize, Serialize};
+use anyhow::{Result, bail};
+use yori_proto::major::Major;
 
 /// What a `yori-pair` connection is for. Each later use (joining with a
 /// key code) adds its own variant.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
     /// Pair the dialer as an owner of the accepter's machine; with `both`,
     /// the accepter as an owner of the dialer's too.
@@ -18,11 +21,10 @@ pub enum Purpose {
     Join { tag: u16 },
 }
 
-/// The dialer's first message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The dialer's first message. It says no version: the connection's
+/// name settled the major.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hello {
-    /// [`VERSION`].
-    pub version: u32,
     pub purpose: Purpose,
     /// What the dialer calls itself: a label the other side may make its own.
     pub name: String,
@@ -31,20 +33,26 @@ pub struct Hello {
     /// Where it may be dialed, for an accepter that will dial it back
     /// (`both`): may be none.
     pub addresses: Vec<String>,
+    /// What it can do beyond what major 1 began with
+    /// ([`super::MAX_CAPABILITIES`] at most): none in legacy, which lists
+    /// none.
+    pub capabilities: Vec<String>,
 }
 
 /// The accepter's answer to a [`Hello`] it goes ahead with.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Welcome {
     pub name: String,
     pub user: String,
     /// Where it may be dialed, besides the address the dialer used: may be
     /// none.
     pub addresses: Vec<String>,
+    /// As [`Hello::capabilities`].
+    pub capabilities: Vec<String>,
 }
 
 /// A message on a `yori-pair` connection's stream.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
     /// Dialer, first.
     Hello(Hello),
@@ -108,25 +116,27 @@ impl Msg {
         }
     }
 
-    /// Encoded, at most [`MAX_MESSAGE`] bytes.
-    pub fn encode(&self) -> Result<Vec<u8>> {
-        let bytes = postcard::to_stdvec(self).context("encoding a pairing message")?;
+    /// Encoded in `major`, at most [`MAX_MESSAGE`] bytes.
+    pub fn encode(&self, major: Major) -> Result<Vec<u8>> {
+        let bytes = match major {
+            Major::Legacy => crate::legacy::pair::Msg::from(self.clone()).encode()?,
+            Major::One => super::m1::encode(self),
+        };
         if bytes.len() > MAX_MESSAGE {
             bail!("a pairing message of {} bytes is over {MAX_MESSAGE}", bytes.len());
         }
         Ok(bytes)
     }
 
-    /// One message, exactly: nothing left over, at most [`MAX_MESSAGE`].
-    pub fn decode(bytes: &[u8]) -> Result<Msg> {
+    /// One message in `major`, exactly, at most [`MAX_MESSAGE`] bytes: or
+    /// why it isn't one, in words the other end may be told.
+    pub fn decode(major: Major, bytes: &[u8]) -> Result<Msg> {
         if bytes.len() > MAX_MESSAGE {
             bail!("a pairing message of {} bytes is over {MAX_MESSAGE}", bytes.len());
         }
-        let (msg, rest) =
-            postcard::take_from_bytes::<Msg>(bytes).map_err(|_| anyhow!("an unreadable pairing message"))?;
-        if !rest.is_empty() {
-            bail!("an unreadable pairing message ({} bytes left over)", rest.len());
+        match major {
+            Major::Legacy => crate::legacy::pair::Msg::decode(bytes)?.try_into(),
+            Major::One => super::m1::decode(bytes),
         }
-        Ok(msg)
     }
 }

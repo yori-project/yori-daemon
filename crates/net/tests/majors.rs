@@ -1,4 +1,5 @@
-//! The client protocol's major, settled by the handshake's protocol name:
+//! The protocol major, settled by the handshake's protocol name, for the
+//! client protocol, pairing and moving alike:
 //! the listener's order decides, so the newest major both ends speak wins
 //! with no retry; a dialer that shares none settles on `yori-majors`, is
 //! told the listener's majors (never its release) and names the machine
@@ -10,8 +11,8 @@ use std::time::Duration;
 use tokio::time::timeout;
 use yori_net::DeviceKey;
 use yori_net::quic::{
-    ALPN, ALPN_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_PAIR, Alpn, DialError, Dialer, Listener,
-    PAIR_CONNECTIONS, Timers,
+    ALPN, ALPN_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR, ALPN_PAIR_1, Alpn,
+    DialError, Dialer, Listener, PAIR_CONNECTIONS, Timers,
 };
 use yori_net::tls::{self, Expect};
 use yori_proto::major::{Major, Majors, SPOKEN};
@@ -41,12 +42,16 @@ async fn offering(listener: &Listener, key: &DeviceKey, offered: &[&[u8]]) -> (q
 async fn the_listeners_order_decides_so_the_newest_major_both_speak_wins() {
     let key = DeviceKey::generate().unwrap();
     let listener = listener(&key);
-    let cases: [(&[&[u8]], &[u8]); 5] = [
+    let cases: [(&[&[u8]], &[u8]); 9] = [
         // Legacy first in the dialer's offer, major 1 still chosen.
         (&[ALPN, ALPN_1, ALPN_MAJORS], ALPN_1),
         (&[ALPN_MOVABLE, ALPN, ALPN_MOVABLE_1, ALPN_1], ALPN_MOVABLE_1),
+        (&[ALPN_PAIR, ALPN_PAIR_1, ALPN_MAJORS], ALPN_PAIR_1),
+        (&[ALPN_MOVE, ALPN_MOVE_1, ALPN_MAJORS], ALPN_MOVE_1),
         // A dialer of 0.1.1, which offers no major: legacy.
         (&[ALPN_MOVABLE, ALPN], ALPN_MOVABLE),
+        (&[ALPN_PAIR], ALPN_PAIR),
+        (&[ALPN_MOVE], ALPN_MOVE),
         // `yori-majors` only when nothing else is shared.
         (&[ALPN_MAJORS, ALPN], ALPN),
         (&[b"yori/2", ALPN_MAJORS], ALPN_MAJORS),
@@ -97,7 +102,7 @@ async fn strangers_asking_for_majors_from_one_address_never_stop_a_pairing() {
     let addresses = vec![listener.local_addr().to_string()];
     let to = Dialed { name: "studio", addresses: &addresses, expect: Expect::Key(key.public()), alpn: ALPN_PAIR };
     let (dialed, arrived) = dialed_and_accepted(&dialer, &mut listener, to).await;
-    assert_eq!((dialed.alpn(), arrived.alpn()), (Alpn::Pair, Alpn::Pair));
+    assert_eq!((dialed.alpn(), arrived.alpn()), (Alpn::Pair(Major::One), Alpn::Pair(Major::One)));
     drop(asking);
 }
 
@@ -133,6 +138,17 @@ async fn newer_listener(key: &DeviceKey) -> (String, tokio::task::JoinHandle<()>
 }
 
 #[tokio::test]
+async fn a_pairing_dial_offers_yori_majors_last_and_is_told_which_machine_to_update() {
+    let studio = DeviceKey::generate().unwrap();
+    let (at, answering) = newer_listener(&studio).await;
+    let dialer = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
+    let dialed = timeout(WAIT, dialer.dial("studio", &[at], Expect::Key(studio.public()), ALPN_PAIR)).await.unwrap();
+    let Err(DialError::NoMajorShared(why)) = dialed else { panic!("no major shared: {dialed:?}") };
+    assert!(why.ends_with("update this machine"), "{why}");
+    answering.abort();
+}
+
+#[tokio::test]
 async fn a_dial_on_the_client_protocol_settles_legacy_until_major_1_is_offered() {
     let key = DeviceKey::generate().unwrap();
     let mut listener = listener(&key);
@@ -145,5 +161,5 @@ async fn a_dial_on_the_client_protocol_settles_legacy_until_major_1_is_offered()
     }
     let to = Dialed { name: "studio", addresses: &addresses, expect: Expect::Key(key.public()), alpn: ALPN_PAIR };
     let (dialed, _) = dialed_and_accepted(&dialer, &mut listener, to).await;
-    assert_eq!(dialed.alpn(), Alpn::Pair);
+    assert_eq!(dialed.alpn(), Alpn::Pair(Major::One), "pairing offers major 1 already");
 }

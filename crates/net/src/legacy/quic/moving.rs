@@ -16,6 +16,7 @@ pub const MOST_FRAME: usize = MOST_DATA + 64;
 
 /// The label a connection's move [`Token`] is exported from its TLS
 /// session under (16 bytes).
+#[cfg(test)]
 pub const TOKEN_LABEL: &[u8] = b"EXPORTER-yori-move";
 
 /// Which connection a move is for.
