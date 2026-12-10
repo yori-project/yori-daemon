@@ -175,20 +175,30 @@ fn a_change_this_client_cant_read_asks_for_a_fresh_snapshot_whatever_it_sees() {
     assert!(!l.as_ref().unwrap().resyncing);
 }
 
-/// An answer this client can't read answers the request it answers with
-/// an error saying so: nothing waits for it for ever.
+/// An answer this client can't read, or the daemon not knowing a request,
+/// leaves the request it answers not answered, saying why and by which
+/// field, for the log: nothing waits
+/// for it for ever, and it is never the daemon's refusal, which a value
+/// the daemon refused by itself is.
 #[test]
-fn an_answer_this_client_cant_read_is_its_requests_error() {
+fn an_answer_this_client_cant_read_leaves_its_request_not_answered() {
     let why = "why the sessions file was left alone is missing".to_string();
     let read = read_told(proto::m1::Told::Unreadable { channel: 0, id: 9, field: 12, why });
-    let Read::Message(0, msg) = read else { panic!("not an answer on channel 0") };
-    let ServerMsg::Error { id: Some(9), message } = *msg else { panic!("not request 9's error: {msg:?}") };
-    assert!(message.contains("couldn't be read: why the sessions file"), "{message}");
+    let Read::NotAnswered { id: 9, field: 12, why } = read else { panic!("not request 9 not answered") };
+    assert!(why.contains("couldn't be read: why the sessions file"), "{why}");
+    let unknown = proto::m1::Unsupported { channel: 0, id: 7, field: 900 };
+    let Read::NotAnswered { id: 7, field: 900, why } = read_told(proto::m1::Told::Unsupported(unknown)) else {
+        panic!("not request 7 not answered")
+    };
+    assert_eq!(why, "the daemon doesn't know this request (field 900)");
+    let refused = proto::m1::Refusal { id: 6, why: "rows 70000 is past 65535".into() };
+    let Read::Message(0, msg) = read_told(proto::m1::Told::Refused(refused)) else { panic!("not an answer") };
+    assert_eq!(*msg, ServerMsg::Error { id: Some(6), message: "rows 70000 is past 65535".into() });
 }
 
 /// A message this client can't read that answers nothing is passed over
 /// for the log, by its kind and naming what couldn't be read; one of a
-/// kind it doesn't know that answers a request is that request's error.
+/// kind it doesn't know that answers a request leaves it not answered.
 #[test]
 fn a_message_this_client_cant_read_is_logged_by_its_kind_naming_why() {
     use super::unread::{Unread, UnreadKind};
@@ -202,11 +212,8 @@ fn a_message_this_client_cant_read_is_logged_by_its_kind_naming_why() {
     };
     assert_eq!(why, "on channel 0: of a kind this build doesn't know (field 140)");
     let read = read_told(proto::m1::Told::Unknown { channel: 0, id: 8, field: 140 });
-    let Read::Message(0, msg) = read else { panic!("not an answer") };
-    assert!(
-        matches!(*msg, ServerMsg::Error { id: Some(8), ref message } if message.contains("(field 140)")),
-        "{msg:?}"
-    );
+    let Read::NotAnswered { id: 8, field: 140, why } = read else { panic!("not request 8 not answered") };
+    assert!(why.contains("(field 140)"), "{why}");
     let unread = read_told(proto::m1::Told::ChangeUnread { seq: 4, why: "a change of 9".into() });
     assert!(matches!(unread, Read::ChangeUnread { seq: 4, why } if why == "a change of 9"));
 }

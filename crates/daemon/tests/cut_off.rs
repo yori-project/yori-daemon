@@ -72,8 +72,7 @@ impl Logged {
     }
 }
 
-/// One connection's client end, said hello on: everything it is sent read
-/// in this version's shape.
+/// One connection's client end, said hello on.
 struct Client<R, W> {
     rd: proto::Reader<R>,
     wr: proto::Writer<W>,

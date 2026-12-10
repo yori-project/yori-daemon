@@ -110,7 +110,7 @@ impl Link {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("the daemon is quiet").unwrap();
         let frame = frame.expect("the daemon hung up");
         let (channel, msg) = match self.major {
-            Major::Legacy => proto::decode_server_on(&frame, PROTOCOL_VERSION).unwrap(),
+            Major::Legacy => proto::decode_on::<ServerMsg>(&frame).unwrap(),
             Major::One => match m1::decode_told(&frame).unwrap() {
                 Told::Message { channel, msg } => (channel, msg),
                 other => panic!("not a message: {other:?}"),

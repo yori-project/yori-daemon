@@ -186,12 +186,10 @@ invite links, machine directory, relay
     start, or from past the last one a removal took, kept in
     `state/worktree-generation`, by which a client tells a list read after a removal, across
     restarts too.
-  - **What is told** (`worktrees::cleanable`): to a client of protocol
-    35 or later only what can be cleaned up, each repository's linked
-    worktrees, never a main checkout nor a repository without a linked
-    worktree; to a client of 34 everything read, as that version always
-    was. The daemon's reads are the same for both: what differs is what
-    is left out as it answers.
+  - **What is told** (`worktrees::cleanable`): only what can be cleaned
+    up, each repository's linked worktrees, never a main checkout nor a
+    repository without a linked worktree: the daemon reads everything,
+    and leaves the rest out as it answers.
   - **Sizes** (`worktrees::size`, `worktrees::sizes`): a worktree's size
     is the disk blocks everything in its folder uses, build output too,
     symbolic links not followed, nothing on another file system, a file

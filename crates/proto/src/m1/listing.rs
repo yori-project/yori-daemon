@@ -139,7 +139,7 @@ fn wire_state(state: TerminalState) -> wire::TerminalState {
 
 /// A terminal's agent: none when its state is one this build doesn't
 /// know (a later release's), which only takes what a listing shows.
-fn agent_of(a: wire::Agent) -> Result<Option<AgentInfo>> {
+pub(super) fn agent_of(a: wire::Agent) -> Result<Option<AgentInfo>> {
     let Some(state) = agent_state_of(a.state) else { return Ok(None) };
     Ok(Some(AgentInfo {
         state,
@@ -156,7 +156,7 @@ fn agent_of(a: wire::Agent) -> Result<Option<AgentInfo>> {
     }))
 }
 
-fn wire_agent(a: &AgentInfo) -> wire::Agent {
+pub(super) fn wire_agent(a: &AgentInfo) -> wire::Agent {
     wire::Agent {
         state: wire_agent_state(a.state).into(),
         needs: a.needs.map(|n| wire_agent_needs(n).into()),

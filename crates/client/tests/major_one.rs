@@ -1,17 +1,21 @@
 //! The client in major 1, against a real daemon: sessions and terminals,
-//! a session's layout, the pins, the private move and histories said in
-//! major 1 reach the same daemon, and the same terminals, as a legacy
-//! client's.
-//! Clients offer legacy until major 1 carries every message they send, so
-//! these connect through the crate's seam for tests.
+//! a session's layout, the pins and the private move, histories, how the
+//! last update went, exec and files (`files`), what an agent asks
+//! (`orchestration`) and worktrees (`worktrees`) said in major 1 reach the
+//! same daemon, and the same terminals, as a legacy client's. Clients
+//! offer legacy until they are moved to major 1 for good, so these connect
+//! through the crate's seam for tests.
 
 use crate::support;
 
 mod access;
+mod files;
 mod history;
+mod orchestration;
+mod worktrees;
 
 use support::{Machine, Pane, find, until_listed, within};
-use yori_client::{Client, Error, Event, Size, StartTerminal, Started, TerminalId, TerminalState};
+use yori_client::{Client, Event, Size, StartTerminal, Started, TerminalId, TerminalState};
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
 
@@ -84,15 +88,13 @@ async fn the_daemons_build_is_the_same_in_either_major() {
 }
 
 #[tokio::test]
-async fn a_request_major_one_doesnt_carry_yet_is_an_error_here_and_never_sent() {
+async fn how_the_last_update_went_is_the_same_in_either_major() {
     let m = Machine::new();
+    let legacy = m.connect("alice").await;
     let one = in_major_one(&m, "alice").await;
-    let asked = within("how the last update went", one.last_update()).await;
-    assert!(matches!(&asked, Err(Error::NotAnswered(why)) if why.contains("major 1")), "{asked:?}");
-    // The connection is still there, and still answers what it carries.
-    let started = start(&one, &["/bin/cat"]).await;
-    let mut list = one.sessions().await.unwrap();
-    until_listed(&mut list, "the terminal to be listed", |s| find(s, &started.terminal).is_some()).await;
+    let in_one = within("the last update in major 1", one.last_update()).await.unwrap();
+    assert_eq!(in_one, None, "never updated");
+    assert_eq!(in_one, within("the last update in legacy", legacy.last_update()).await.unwrap());
 }
 
 /// Whether `session` lists the terminal `terminal`.

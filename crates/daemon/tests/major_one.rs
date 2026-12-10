@@ -6,7 +6,9 @@
 //! and members are refused as in legacy (`roles`); a session's layout,
 //! the pins and the private move (`structure`); a terminal's history
 //! before attaching (`history`) and each session's history
-//! (`session_history`). Every home a scratch one.
+//! (`session_history`); exec, files and put (`files`); and what an agent
+//! asks, updates and leaving a session for good (`orchestration`). Every
+//! home a scratch one.
 
 use bytes::Bytes;
 use std::sync::Arc;
@@ -26,7 +28,9 @@ use yori_proto::{
 
 mod access;
 mod access_members;
+mod files;
 mod history;
+mod orchestration;
 mod pairing;
 mod roles;
 mod session_history;

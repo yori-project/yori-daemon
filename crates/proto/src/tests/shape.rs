@@ -1,37 +1,12 @@
 use super::*;
 
 #[test]
-fn every_other_daemon_message_is_the_same_to_every_version() {
+fn every_daemon_message_reads_back_from_its_frame() {
     for (channel, msg) in every_server_msg() {
         let frame = encode_on(channel, &msg).unwrap();
-        for version in [
-            15,
-            17,
-            19,
-            21,
-            HISTORY_SINCE,
-            AGENT_LIST_SINCE,
-            SEEN_SINCE,
-            ORCHESTRATE_SINCE,
-            SHARED_SINCE,
-            PRIVATE_MOVE_SINCE,
-            MACHINE_SEEN_SINCE,
-            CONVERSATION_SINCE - 1,
-            RELAY_SINCE,
-            PROTOCOL_VERSION,
-        ] {
-            // Never sent to a peer older than the version that added it.
-            if msg.since() > version {
-                continue;
-            }
-            let shaped = encode_server_on(channel, &msg, version).unwrap();
-            assert_eq!(shaped, frame, "version {version}: {msg:?}");
-            let (got_channel, got) = decode_server_on(&shaped, version).unwrap();
-            assert_eq!(got_channel, channel);
-            assert_eq!(got, msg, "version {version}");
-        }
+        assert_eq!(decode_on::<ServerMsg>(&frame).unwrap(), (channel, msg));
     }
-    assert!(decode_server_on(&[0x81, 0x02, 0], 17).is_err(), "a channel past the last is refused");
+    assert!(decode_on::<ServerMsg>(&[0x81, 0x02, 0]).is_err(), "a channel past the last is refused");
 }
 
 #[test]
@@ -143,8 +118,8 @@ fn orchestrations_messages_come_after_every_other_and_only_for_a_peer_of_their_v
     // Channel 0, `Refused` (57), id 1, `DrivenBy` (3), "kai", its
     // fingerprint (Some, its 8 bytes), not you.
     let bytes = [0, 57, 1, 3, 3, 107, 97, 105, 1, 79, 44, 145, 208, 119, 171, 169, 30, 0];
-    assert_eq!(encode_server_on(0, &driven, ORCHESTRATE_SINCE).unwrap(), bytes);
-    assert_eq!(decode_server_on(&bytes, ORCHESTRATE_SINCE).unwrap(), (0, driven));
+    assert_eq!(encode_on(0, &driven).unwrap(), bytes);
+    assert_eq!(decode_on::<ServerMsg>(&bytes).unwrap(), (0, driven));
     assert_eq!(encode_on(0, &refused(Refusal::TooManyHelpers { most: 32 })).unwrap(), [0, 57, 1, 8, 32]);
     // Its history entries come after `SessionEnded` (13).
     let kai = a_person("kai", false);
@@ -192,118 +167,6 @@ fn a_daemon_that_says_restarting_as_it_closes_says_it_can() {
     assert!(CAPABILITIES.contains(&"restarting"));
     let all: Vec<String> = CAPABILITIES.iter().map(|c| c.to_string()).collect();
     assert_eq!(daemon_version(RESTARTING_SINCE, &all), RESTARTING_SINCE);
-}
-
-#[test]
-fn the_worktree_messages_come_after_every_other_and_only_for_a_peer_of_their_version_as_these_bytes() {
-    // The two requests after `WatchNearby` (71), sent
-    // only to a daemon that says "worktrees".
-    let list = ClientMsg::Worktrees { id: 1 };
-    assert!(list.is_request() && list.id() == Some(1));
-    // Channel 0, `Worktrees` (72), id 1.
-    assert_eq!(encode_on(0, &list).unwrap(), [0, 72, 1]);
-    assert_eq!(decode_on::<ClientMsg>(&[0, 72, 1]).unwrap(), (0, list));
-    let remove = ClientMsg::RemoveWorktree { id: 2, path: "/w".into(), force: true, delete_branch: false };
-    assert!(remove.is_request() && remove.id() == Some(2));
-    // Channel 0, `RemoveWorktree` (73), id 2, "/w", forced, the branch left.
-    let bytes = [0, 73, 2, 2, b'/', b'w', 1, 0];
-    assert_eq!(encode_on(0, &remove).unwrap(), bytes);
-    assert_eq!(decode_on::<ClientMsg>(&bytes).unwrap(), (0, remove));
-
-    // Their answers, after `Release` (73), on channel 0.
-    let worktree = Worktree {
-        path: "/w".into(),
-        main: false,
-        head: Head::Branch("f".into()),
-        locked: true,
-        gone: false,
-        made_at: Some(5),
-        state: WorktreeState::Read(WorktreeFacts {
-            last_commit_at: None,
-            compared_with: ComparedWith::MergeBase {
-                branch: "m".into(),
-                commit: "b".into(),
-                counts: AgainstDefault { ahead: 1, behind: 2, files_changed: 3, insertions: 4, deletions: 5 },
-            },
-            uncommitted: 6,
-        }),
-        terminals: vec![7],
-        size: None,
-    };
-    let compared = |path: &str, compared_with| Worktree {
-        path: path.into(),
-        main: false,
-        head: Head::Branch("f".into()),
-        locked: false,
-        gone: false,
-        made_at: None,
-        state: WorktreeState::Read(WorktreeFacts { last_commit_at: None, compared_with, uncommitted: 0 }),
-        terminals: vec![],
-        size: None,
-    };
-    let unreadable = Worktree {
-        path: "/u".into(),
-        main: true,
-        head: Head::Detached("c".into()),
-        locked: false,
-        gone: false,
-        made_at: None,
-        state: WorktreeState::Unreadable { reason: "no".into() },
-        terminals: vec![],
-        size: None,
-    };
-    let repository = Repository {
-        path: "/r".into(),
-        bare: true,
-        default_branch: Some("m".into()),
-        worktrees: vec![
-            worktree,
-            compared("/h", ComparedWith::Head),
-            compared("/n", ComparedWith::Nothing),
-            unreadable,
-        ],
-    };
-    let listed = ServerMsg::WorktreeList {
-        id: 1,
-        searched_at: 9,
-        cut: true,
-        now: 10,
-        generation: 11,
-        repositories: vec![repository],
-    };
-    // As a peer of 34 is sent it, byte for byte what 34 always sent:
-    // channel 0, `WorktreeList` (74), id 1, searched at 9, cut, now
-    // 10, generation 11, one repository: "/r", bare, its default
-    // branch "m", four worktrees. "/w", linked, on branch (0) "f",
-    // locked, not gone, made at 5, read (0): no commit, compared with
-    // the merge base (0) with "m", "b": 1 ahead, 2 behind, 3 files,
-    // +4, -5; 6 uncommitted; terminal 7. "/h" and "/n", linked, on
-    // "f", neither locked nor gone, no made time, read: no commit,
-    // compared with its own commit (1) and with nothing (2), 0
-    // uncommitted, no terminals. "/u", main, detached (1) at "c", not
-    // locked, not gone, no made time, unreadable (1): "no"; no
-    // terminals.
-    let mut bytes = vec![0, 74, 1, 9, 1, 10, 11, 1];
-    bytes.extend([2, b'/', b'r', 1, 1, 1, b'm', 4]);
-    bytes.extend([2, b'/', b'w', 0, 0, 1, b'f', 1, 0, 1, 5, 0, 0]);
-    bytes.extend([0, 1, b'm', 1, b'b', 1, 2, 3, 4, 5, 6, 1, 7]);
-    bytes.extend([2, b'/', b'h', 0, 0, 1, b'f', 0, 0, 0, 0, 0, 1, 0, 0]);
-    bytes.extend([2, b'/', b'n', 0, 0, 1, b'f', 0, 0, 0, 0, 0, 2, 0, 0]);
-    bytes.extend([2, b'/', b'u', 1, 1, 1, b'c', 0, 0, 0, 1, 2, b'n', b'o', 0]);
-    assert_eq!(encode_server_on(0, &listed, WORKTREES_SINCE).unwrap(), bytes);
-    assert_eq!(decode_server_on(&bytes, WORKTREES_SINCE).unwrap(), (0, listed.clone()));
-    let removed =
-        ServerMsg::WorktreeRemoved { id: 2, branch: BranchOutcome::Deleted { branch: "f".into() }, generation: 12 };
-    // Channel 0, `WorktreeRemoved` (75), id 2, its branch deleted (1),
-    // "f", generation 12.
-    assert_eq!(encode_on(0, &removed).unwrap(), [0, 75, 2, 1, 1, b'f', 12]);
-    for (id, msg) in [(1, listed), (2, removed)] {
-        assert_eq!(msg.since(), WORKTREES_SINCE, "{msg:?}");
-        assert_eq!(msg.id(), Some(id), "{msg:?}");
-        let frame = encode_on(0, &msg).unwrap();
-        assert_eq!(decode_on::<ServerMsg>(&frame).unwrap(), (0, msg.clone()));
-    }
-    assert!(CAPABILITIES.contains(&"worktrees"));
 }
 
 #[test]
@@ -368,8 +231,8 @@ fn the_private_moves_messages_come_after_every_other_and_only_for_a_peer_of_thei
     // Channel 3, `TakenPrivate` (68), "kai", its fingerprint (Some, its
     // 8 bytes), not you.
     let bytes = [3, 68, 3, 107, 97, 105, 1, 79, 44, 145, 208, 119, 171, 169, 30, 0];
-    assert_eq!(encode_server_on(3, &taken, PRIVATE_MOVE_SINCE).unwrap(), bytes);
-    assert_eq!(decode_server_on(&bytes, PRIVATE_MOVE_SINCE).unwrap(), (3, taken.clone()));
+    assert_eq!(encode_on(3, &taken).unwrap(), bytes);
+    assert_eq!(decode_on::<ServerMsg>(&bytes).unwrap(), (3, taken.clone()));
     for msg in [&answer, &taken] {
         assert_eq!(msg.since(), PRIVATE_MOVE_SINCE, "{msg:?}");
     }

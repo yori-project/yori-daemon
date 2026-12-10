@@ -1,0 +1,146 @@
+// A machine's git worktrees, as its daemon finds and reads them, and
+// removing one. Every value is a fact the daemon read on its own machine;
+// times are milliseconds since 1970.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/answers.proto";
+
+// Owner of the machine only. List the git worktrees under the daemon's
+// home: answered `WorktreeList`, and once more under the same id when a
+// worktree in it has no size yet.
+message Worktrees {}
+
+// Owner of the machine only. Remove the linked worktree at `path`:
+// answered `WorktreeRemoved`.
+message RemoveWorktree {
+  string path = 1;
+  // Git's `--force`, once.
+  bool force = 2;
+  // Then delete its branch if git finds it merged.
+  bool delete_branch = 3;
+}
+
+// The answer to `Worktrees`.
+message WorktreeList {
+  // When the daemon's last search of its home ended.
+  uint64 searched_at = 1;
+  // The search stopped at one of its bounds.
+  bool cut = 2;
+  // The daemon's clock as it answered.
+  uint64 now = 3;
+  // Taken before anything was read, to compare with a removal's.
+  uint64 generation = 4;
+  repeated Repository repositories = 5;
+}
+
+// One repository the daemon found, with its worktrees.
+message Repository {
+  // Its main checkout's folder; a bare repository's own folder.
+  string path = 1;
+  bool bare = 2;
+  // The branch every worktree is compared with, if it has one.
+  optional string default_branch = 3;
+  repeated Worktree worktrees = 4;
+}
+
+// One worktree of a repository.
+message Worktree {
+  string path = 1;
+  // The repository's main checkout, never removed.
+  bool main = 2;
+  WorktreeHead head = 3;
+  bool locked = 4;
+  // Its folder is gone; git still keeps its record.
+  bool gone = 5;
+  // When git made it; none for a main checkout, or where the file system
+  // keeps no birth time.
+  optional uint64 made_at = 6;
+  WorktreeState state = 7;
+  // The ids of the running terminals whose folder is in it.
+  repeated uint64 terminals = 8;
+  // The disk it uses, in bytes; none while it isn't measured yet (or, in
+  // the list that comes again, when it couldn't be).
+  optional uint64 size = 9;
+}
+
+// What a worktree has checked out.
+message WorktreeHead {
+  oneof head {
+    // A branch, by its short name.
+    string branch = 1;
+    // No branch: this commit, by its full id.
+    string detached = 2;
+  }
+}
+
+// What reading a worktree gave.
+message WorktreeState {
+  oneof state {
+    WorktreeFacts read = 1;
+    // Git couldn't read it, and why in git's words.
+    string unreadable = 2;
+  }
+}
+
+// What git read of a worktree.
+message WorktreeFacts {
+  // None on a branch with no commit.
+  optional uint64 last_commit_at = 1;
+  ComparedWith compared_with = 2;
+  // How many entries `git status` lists.
+  uint32 uncommitted = 3;
+}
+
+// What the daemon compared a worktree with.
+message ComparedWith {
+  oneof with {
+    // The merge base of its commit and the default branch.
+    MergeBase merge_base = 1;
+    // Its own commit: only what is uncommitted differs.
+    Nothing head = 2;
+    // Nothing: it is on a branch with no commit.
+    Nothing nothing = 3;
+  }
+
+  message MergeBase {
+    string branch = 1;
+    // The merge base's full id.
+    string commit = 2;
+    AgainstDefault counts = 3;
+  }
+}
+
+// A worktree against its repository's default branch.
+message AgainstDefault {
+  uint32 ahead = 1;
+  uint32 behind = 2;
+  uint32 files_changed = 3;
+  uint32 insertions = 4;
+  uint32 deletions = 5;
+}
+
+// The answer to `RemoveWorktree`: what became of its branch, and the
+// generation taken once it was removed.
+message WorktreeRemoved {
+  BranchOutcome branch = 1;
+  uint64 generation = 2;
+}
+
+// What became of a removed worktree's branch.
+message BranchOutcome {
+  oneof outcome {
+    // Deleting it wasn't asked for, or the worktree was on no branch.
+    Nothing not_asked = 1;
+    // `git branch -d` deleted this branch.
+    string deleted = 2;
+    // Git kept it, and why in git's words.
+    Kept kept = 3;
+  }
+
+  message Kept {
+    string branch = 1;
+    string reason = 2;
+  }
+}

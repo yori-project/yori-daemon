@@ -3,7 +3,7 @@
 //! this build reads through legacy's format 1.
 
 use super::{golden, release_agrees};
-use crate::legacy::{self, PROTOCOL_VERSION, history_format_1};
+use crate::legacy::{self, history_format_1};
 use yori_golden::{debug, legacy_holds, samples_of_variant, variant_names};
 
 #[test]
@@ -29,7 +29,7 @@ fn legacy_holds_every_format_1_entry() {
 #[test]
 fn release_agrees_on_every_entry() {
     for (number, name) in variant_names::<legacy::Happened>().iter().enumerate() {
-        release_agrees(&format_2_file(name), PROTOCOL_VERSION, || {
+        release_agrees(&format_2_file(name), || {
             let legacy = entries(samples_of_variant(number), format_2_entry);
             (legacy, entries(samples_of_variant(number), release_entry))
         });

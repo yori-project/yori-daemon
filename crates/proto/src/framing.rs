@@ -1,6 +1,6 @@
-//! Frames on a connection: their bytes, their channels, and each peer's shape.
+//! Frames on a connection: their bytes and their channels.
 
-use crate::{ClientMsg, MAX_CHANNELS, MAX_FRAME, ServerMsg, shape};
+use crate::{MAX_CHANNELS, MAX_FRAME};
 use anyhow::{Context as _, Result, bail};
 use bytes::Bytes;
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -114,60 +114,6 @@ fn decode_whole<T: DeserializeOwned>(bytes: &[u8], channel: u16) -> Result<T> {
         bail!("{} bytes after the message on channel {channel}", rest.len());
     }
     Ok(msg)
-}
-
-/// `msg` on `channel` as a frame's bytes for a client that said hello in
-/// `version`: as [`encode_on`], but every field appended since that
-/// version left out ([`shape`]), so a client of an older version still
-/// reads who is here and who drives, its sessions and its invites
-/// (protocol.md, Rules for changing the protocol). A message added since that
-/// version is the caller's to keep from it ([`ServerMsg::since`]).
-pub fn encode_server_on(channel: u16, msg: &ServerMsg, version: u32) -> Result<Vec<u8>> {
-    shape::with_peer(version, || encode_on(channel, msg))
-}
-
-/// The channel and message in a frame from a daemon that speaks `version`:
-/// as [`decode_on`], read in that version's shape, what it doesn't send
-/// (`asking` before 18, `looking` before 16, `you` before 20 …) its default.
-pub fn decode_server_on(frame: &[u8], version: u32) -> Result<(u16, ServerMsg)> {
-    shape::with_peer(version, || decode_on(frame))
-}
-
-/// `msg` on `channel` as a frame's bytes for a daemon that speaks
-/// `version`: as [`encode_on`], but every field appended since that
-/// version left out ([`shape`]), so an older daemon reads a `Create`, a
-/// `Start` or a `MachineAdd` as it always did.
-pub fn encode_client_on(channel: u16, msg: &ClientMsg, version: u32) -> Result<Vec<u8>> {
-    shape::with_peer(version, || encode_on(channel, msg))
-}
-
-/// The channel and message in a frame from a client that said hello in
-/// `version`: as [`decode_on`], read in that version's shape, what an
-/// older client doesn't send its default.
-pub fn decode_client_on(frame: &[u8], version: u32) -> Result<(u16, ClientMsg)> {
-    shape::with_peer(version, || decode_on(frame))
-}
-
-/// Send `msg` on `channel` to a daemon that speaks `version`
-/// ([`encode_client_on`]).
-pub async fn send_client_on<W: AsyncWrite + Unpin>(
-    w: &mut Writer<W>,
-    channel: u16,
-    msg: &ClientMsg,
-    version: u32,
-) -> Result<()> {
-    send_frame(w, Bytes::from(encode_client_on(channel, msg, version)?)).await
-}
-
-/// Send `msg` on `channel` to a client that said hello in `version`
-/// ([`encode_server_on`]).
-pub async fn send_server_on<W: AsyncWrite + Unpin>(
-    w: &mut Writer<W>,
-    channel: u16,
-    msg: &ServerMsg,
-    version: u32,
-) -> Result<()> {
-    send_frame(w, Bytes::from(encode_server_on(channel, msg, version)?)).await
 }
 
 /// Send `msg` on `channel`.

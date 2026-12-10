@@ -84,14 +84,8 @@ struct Client {
     listing: Vec<SessionInfo>,
     seq: u64,
     changes: Vec<Change>,
-    /// The protocol version it said hello in: what it is sent is read in
-    /// that version's shape.
-    version: u32,
     /// How many times it was told who has access changed (`AccessChanged`).
     accesses: usize,
-    /// Messages it couldn't read in its version, passed over as its client
-    /// does: none, from a daemon that keeps from it what it can't read.
-    unreadable: usize,
 }
 
 impl Client {
@@ -109,18 +103,6 @@ impl Client {
     }
 
     async fn connect_with(daemon: &Arc<Daemon>, name: &str, role: Role, admission: Option<Admission>) -> Client {
-        Client::connect_speaking(daemon, name, role, admission, PROTOCOL_VERSION).await
-    }
-
-    /// A client of an older version, `version`: it says hello in it and
-    /// reads what it is sent in that version's shape, byte for byte.
-    async fn connect_speaking(
-        daemon: &Arc<Daemon>,
-        name: &str,
-        role: Role,
-        admission: Option<Admission>,
-        version: u32,
-    ) -> Client {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (r, w) = tokio::io::split(theirs);
         let grants = match admission {
@@ -150,11 +132,9 @@ impl Client {
             listing: Vec::new(),
             seq: 0,
             changes: Vec::new(),
-            version,
-            unreadable: 0,
             accesses: 0,
         };
-        proto::send_hello(&mut c.wr, &Hello { version, name: name.into() }).await.unwrap();
+        proto::send_hello(&mut c.wr, &Hello { version: PROTOCOL_VERSION, name: name.into() }).await.unwrap();
         match proto::recv_greeting(&mut c.rd).await.unwrap() {
             Some(Greeting::Welcome(w)) => c.id = w.client_id,
             other => panic!("expected Welcome, got {other:?}"),
@@ -192,21 +172,9 @@ impl Client {
         self.took(&frame).await;
     }
 
-    /// Note what one frame shows, read as its version reads it. A message
-    /// an older version can't read is passed over, as its client does.
+    /// Note what one frame shows.
     async fn took(&mut self, frame: &[u8]) {
-        let (channel, msg) = match proto::decode_server_on(frame, self.version) {
-            Ok(got) => got,
-            Err(e) if self.version < PROTOCOL_VERSION => {
-                self.unreadable += 1;
-                return eprintln!("version {}: {e:#}", self.version);
-            }
-            Err(e) => panic!("{e:#}"),
-        };
-        if let (true, ServerMsg::Presence(_)) = (self.version < PROTOCOL_VERSION, &msg) {
-            let shaped = proto::encode_server_on(channel, &msg, self.version).unwrap();
-            assert_eq!(shaped, frame, "a presence in version {}'s shape, byte for byte", self.version);
-        }
+        let (channel, msg) = proto::decode_on::<ServerMsg>(frame).unwrap();
         self.note(channel, msg).await;
     }
 

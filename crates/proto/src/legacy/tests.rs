@@ -22,7 +22,6 @@ mod constants;
 mod history;
 mod holder;
 
-use crate::shape::with_peer;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fmt::Debug;
@@ -32,35 +31,29 @@ fn golden() -> GoldenFolder {
     GoldenFolder::new(concat!(env!("CARGO_MANIFEST_DIR"), "/golden/0.1.1"))
 }
 
-/// Every variant of legacy's enum `L` against 0.1.1's own `R`, both read,
-/// written and sampled in the shape of a peer of version `shape`, but for
+/// Every variant of legacy's enum `L` against 0.1.1's own `R`, but for
 /// the variants named in `gone`, whose types are 0.1.1's no longer.
-fn release_agrees_on_every_variant_but<L, R>(group: &str, shape: u32, gone: &[&str])
+fn release_agrees_on_every_variant_but<L, R>(group: &str, gone: &[&str])
 where
     L: Serialize + DeserializeOwned + Debug,
     R: Serialize + DeserializeOwned + Debug,
 {
-    with_peer(shape, || {
-        for (number, name) in yori_golden::variant_names::<L>().iter().enumerate() {
-            if gone.contains(name) {
-                continue;
-            }
-            let samples =
-                (&yori_golden::samples_of_variant::<L>(number)[..], &yori_golden::samples_of_variant::<R>(number)[..]);
-            yori_golden::release_agrees(&golden(), &format!("{group}/{name}.bin"), samples, debug);
+    for (number, name) in yori_golden::variant_names::<L>().iter().enumerate() {
+        if gone.contains(name) {
+            continue;
         }
-    });
+        let samples =
+            (&yori_golden::samples_of_variant::<L>(number)[..], &yori_golden::samples_of_variant::<R>(number)[..]);
+        yori_golden::release_agrees(&golden(), &format!("{group}/{name}.bin"), samples, debug);
+    }
 }
 
-/// Legacy's samples of `L` against 0.1.1's own of `R`, in `file`, both
-/// read, written and sampled in the shape of a peer of version `shape`.
-fn release_agrees<L, R>(file: &str, shape: u32, samples: impl FnOnce() -> (Vec<L>, Vec<R>))
+/// Legacy's samples of `L` against 0.1.1's own of `R`, in `file`.
+fn release_agrees<L, R>(file: &str, samples: impl FnOnce() -> (Vec<L>, Vec<R>))
 where
     L: Serialize + DeserializeOwned + Debug,
     R: Serialize + DeserializeOwned + Debug,
 {
-    with_peer(shape, || {
-        let (legacy, release) = samples();
-        yori_golden::release_agrees(&golden(), file, (&legacy, &release), debug);
-    });
+    let (legacy, release) = samples();
+    yori_golden::release_agrees(&golden(), file, (&legacy, &release), debug);
 }

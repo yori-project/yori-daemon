@@ -106,12 +106,11 @@ pub struct ReleaseChecks {
 }
 
 /// Tell `conn` the latest release now, and again each time it changes,
-/// until the task this returns is dropped: only an Owner of the machine,
-/// and only a client that reads `Release`. The first is
-/// queued before this returns, so before the answer to anything the
-/// connection asks.
+/// until the task this returns is dropped: only an Owner of the machine.
+/// The first is queued before this returns, so before the answer to
+/// anything the connection asks.
 pub(crate) async fn tell(latest: &Latest, conn: &Conn) -> Option<TaskGuard> {
-    if !conn.grant.owns_machine() || conn.version < proto::RELEASE_SINCE {
+    if !conn.grant.owns_machine() {
         return None;
     }
     let mut latest = latest.0.subscribe();

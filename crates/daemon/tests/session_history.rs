@@ -54,11 +54,10 @@ async fn daemon(home: &Scratch, build: &str) -> Arc<Daemon> {
     Daemon::start(config).await.unwrap()
 }
 
-/// One connection, reading what it is sent in its version's shape.
+/// One connection, reading what it is sent.
 struct Client {
     rd: proto::Reader<ReadHalf<DuplexStream>>,
     wr: proto::Writer<WriteHalf<DuplexStream>>,
-    version: u32,
     next_id: u64,
     /// Every history entry its subscription was told, in order, with its
     /// session.
@@ -93,7 +92,6 @@ impl Client {
         let mut c = Client {
             rd: proto::reader(r),
             wr: proto::writer(w),
-            version,
             next_id: 1,
             told: Vec::new(),
             channels: Vec::new(),
@@ -113,11 +111,10 @@ impl Client {
         proto::send_on(&mut self.wr, channel, msg).await.unwrap();
     }
 
-    /// The next message, read in its version's shape, granting back its
-    /// credit and keeping every history entry told.
+    /// The next message, granting back its credit and keeping every history entry told.
     async fn next(&mut self) -> (u16, ServerMsg) {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("the daemon is quiet").unwrap();
-        let (channel, msg) = proto::decode_server_on(&frame.expect("the daemon hung up"), self.version).unwrap();
+        let (channel, msg) = proto::decode_on::<ServerMsg>(&frame.expect("the daemon hung up")).unwrap();
         if msg.credited() > 0 {
             let credit = ClientMsg::Credit { bytes: u32::try_from(msg.credited()).unwrap() };
             self.send(channel, &credit).await;

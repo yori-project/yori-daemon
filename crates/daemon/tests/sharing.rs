@@ -63,8 +63,6 @@ struct Client {
     view: Option<yori_vt::Screen>,
     /// The sessions as its last snapshot and the events since say.
     listing: Vec<SessionInfo>,
-    /// The version it said hello in, whose shape it reads.
-    version: u32,
 }
 
 impl Client {
@@ -107,7 +105,6 @@ impl Client {
             redraws: Vec::new(),
             view: None,
             listing: Vec::new(),
-            version,
         };
         proto::send_hello(&mut c.wr, &Hello { version, name: name.into() }).await.unwrap();
         match proto::recv_greeting(&mut c.rd).await.unwrap() {
@@ -174,7 +171,7 @@ impl Client {
             .expect("timed out waiting for the daemon")
             .unwrap()
             .expect("the daemon hung up");
-        let (channel, msg) = proto::decode_server_on(&frame, self.version).unwrap();
+        let (channel, msg) = proto::decode_on::<ServerMsg>(&frame).unwrap();
         match &msg {
             ServerMsg::Output(b) => {
                 self.seen.push_str(&String::from_utf8_lossy(b));

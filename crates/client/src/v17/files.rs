@@ -112,6 +112,9 @@ impl Core {
                 }
                 ServerMsg::Failed { message } => return Err(Error::Refused(message)),
                 ServerMsg::Closed => return Err(Error::Disconnected),
+                // A message on its channel that couldn't be read: the file
+                // can't be whole.
+                ServerMsg::Error { id: None, message } => return Err(Error::NotAnswered(message)),
                 _ => {}
             }
         }

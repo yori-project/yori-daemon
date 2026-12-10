@@ -2412,6 +2412,577 @@ impl ::prost::Name for Unsupported {
         "/yori.client.m1.Unsupported".into()
     }
 }
+/// Owner of the machine only. Run `argv` without a terminal: answered
+/// `ExecStarted` on its channel, then `ExecOutput`, then `ExecEnded`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Exec {
+    #[prost(string, repeated, tag = "1")]
+    pub argv: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Absolute, or relative to home; none: home.
+    #[prost(string, optional, tag = "2")]
+    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    /// Added to its environment, in order.
+    #[prost(message, repeated, tag = "3")]
+    pub env: ::prost::alloc::vec::Vec<exec::Variable>,
+    /// Its input; none: empty.
+    #[prost(bytes = "vec", optional, tag = "4")]
+    pub stdin: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    /// In seconds; none: the daemon's default.
+    #[prost(uint32, optional, tag = "5")]
+    pub timeout: ::core::option::Option<u32>,
+}
+/// Nested message and enum types in `Exec`.
+pub mod exec {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Variable {
+        #[prost(string, tag = "1")]
+        pub name: ::prost::alloc::string::String,
+        #[prost(string, tag = "2")]
+        pub value: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Variable {
+        const NAME: &'static str = "Variable";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Exec.Variable".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Exec.Variable".into()
+        }
+    }
+}
+impl ::prost::Name for Exec {
+    const NAME: &'static str = "Exec";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Exec".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Exec".into()
+    }
+}
+/// Owner of the machine only. Read the file at `path`: answered `Reading`
+/// on its channel, then its bytes as `ReadBytes`, then `ReadEnded`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadFile {
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ReadFile {
+    const NAME: &'static str = "ReadFile";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ReadFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ReadFile".into()
+    }
+}
+/// Owner of the machine only. Replace the file at `path` (or make it) with
+/// `size` bytes: answered `Ready` on its channel; the bytes go as
+/// `UploadBytes`, then `Written`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WriteFile {
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    #[prost(uint64, tag = "2")]
+    pub size: u64,
+    /// Only if the file is still as this says.
+    #[prost(message, optional, tag = "3")]
+    pub unchanged: ::core::option::Option<Stamp>,
+}
+impl ::prost::Name for WriteFile {
+    const NAME: &'static str = "WriteFile";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WriteFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WriteFile".into()
+    }
+}
+/// Owner of the machine only. Make every replacement in `edits`, in
+/// order, all of them or none: answered `Edited`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct EditFile {
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "2")]
+    pub edits: ::prost::alloc::vec::Vec<Replace>,
+    #[prost(message, optional, tag = "3")]
+    pub unchanged: ::core::option::Option<Stamp>,
+}
+impl ::prost::Name for EditFile {
+    const NAME: &'static str = "EditFile";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.EditFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.EditFile".into()
+    }
+}
+/// One replacement: `old`, which occurs exactly once, becomes `new`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Replace {
+    #[prost(string, tag = "1")]
+    pub old: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub new: ::prost::alloc::string::String,
+}
+impl ::prost::Name for Replace {
+    const NAME: &'static str = "Replace";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Replace".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Replace".into()
+    }
+}
+/// Owner of the machine only. List the folder at `path`: answered
+/// `FolderListing`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListFolder {
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ListFolder {
+    const NAME: &'static str = "ListFolder";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ListFolder".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ListFolder".into()
+    }
+}
+/// An Owner, or the terminal's driver. Send a file of `size` bytes called
+/// `name` to a private folder for `terminal`: answered `Ready` on its
+/// channel; the bytes go as `UploadBytes`, then `Written`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Put {
+    #[prost(string, tag = "1")]
+    pub terminal: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(uint64, tag = "3")]
+    pub size: u64,
+}
+impl ::prost::Name for Put {
+    const NAME: &'static str = "Put";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Put".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Put".into()
+    }
+}
+/// On an upload's channel: bytes of the file, within the channel's credit.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct UploadBytes {
+    #[prost(bytes = "vec", tag = "1")]
+    pub bytes: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for UploadBytes {
+    const NAME: &'static str = "UploadBytes";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.UploadBytes".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.UploadBytes".into()
+    }
+}
+/// When a file was last modified, or its inode changed: seconds and
+/// nanoseconds since 1970 (negative seconds before it), kept exact so a
+/// stamp compares alike.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Modified {
+    #[prost(int64, tag = "1")]
+    pub secs: i64,
+    #[prost(uint32, tag = "2")]
+    pub nanos: u32,
+}
+impl ::prost::Name for Modified {
+    const NAME: &'static str = "Modified";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Modified".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Modified".into()
+    }
+}
+/// A file as it was seen, for "only if unchanged since".
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Stamp {
+    #[prost(uint64, tag = "1")]
+    pub size: u64,
+    #[prost(message, optional, tag = "2")]
+    pub modified: ::core::option::Option<Modified>,
+    #[prost(uint64, tag = "3")]
+    pub inode: u64,
+    #[prost(message, optional, tag = "4")]
+    pub changed: ::core::option::Option<Modified>,
+}
+impl ::prost::Name for Stamp {
+    const NAME: &'static str = "Stamp";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Stamp".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Stamp".into()
+    }
+}
+/// A file as the daemon found it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FileInfo {
+    /// Absolute, symlinks followed.
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    #[prost(uint64, tag = "2")]
+    pub size: u64,
+    #[prost(message, optional, tag = "3")]
+    pub modified: ::core::option::Option<Modified>,
+    /// Its permission bits.
+    #[prost(uint32, tag = "4")]
+    pub mode: u32,
+    #[prost(uint64, tag = "5")]
+    pub inode: u64,
+    #[prost(message, optional, tag = "6")]
+    pub changed: ::core::option::Option<Modified>,
+}
+impl ::prost::Name for FileInfo {
+    const NAME: &'static str = "FileInfo";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.FileInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.FileInfo".into()
+    }
+}
+/// The answer to `EditFile`: the file as it is now.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Edited {
+    #[prost(message, optional, tag = "1")]
+    pub file: ::core::option::Option<FileInfo>,
+}
+impl ::prost::Name for Edited {
+    const NAME: &'static str = "Edited";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Edited".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Edited".into()
+    }
+}
+/// The answer to `ListFolder`: the folder's path as resolved, its entries,
+/// and whether it had more than the most listed.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct FolderListing {
+    #[prost(string, tag = "1")]
+    pub folder: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "2")]
+    pub entries: ::prost::alloc::vec::Vec<FolderEntry>,
+    #[prost(bool, tag = "3")]
+    pub cut: bool,
+}
+impl ::prost::Name for FolderListing {
+    const NAME: &'static str = "FolderListing";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.FolderListing".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.FolderListing".into()
+    }
+}
+/// One entry of a folder.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FolderEntry {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(enumeration = "folder_entry::Kind", tag = "2")]
+    pub kind: i32,
+    /// The size of what it is (of what a symlink leads to).
+    #[prost(uint64, tag = "3")]
+    pub size: u64,
+    /// It is a symlink.
+    #[prost(bool, tag = "4")]
+    pub link: bool,
+}
+/// Nested message and enum types in `FolderEntry`.
+pub mod folder_entry {
+    /// What it is, symlinks followed.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Kind {
+        Unspecified = 0,
+        File = 1,
+        Folder = 2,
+        /// Anything else: a device, a socket, a symlink that leads nowhere.
+        Other = 3,
+    }
+    impl Kind {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "KIND_UNSPECIFIED",
+                Self::File => "FILE",
+                Self::Folder => "FOLDER",
+                Self::Other => "OTHER",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "KIND_UNSPECIFIED" => Some(Self::Unspecified),
+                "FILE" => Some(Self::File),
+                "FOLDER" => Some(Self::Folder),
+                "OTHER" => Some(Self::Other),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for FolderEntry {
+    const NAME: &'static str = "FolderEntry";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.FolderEntry".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.FolderEntry".into()
+    }
+}
+/// The answer to `Exec`, on its channel: the command runs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ExecStarted {}
+impl ::prost::Name for ExecStarted {
+    const NAME: &'static str = "ExecStarted";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ExecStarted".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ExecStarted".into()
+    }
+}
+/// The answer to `ReadFile`, on its channel: the file, whose bytes follow.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Reading {
+    #[prost(message, optional, tag = "1")]
+    pub file: ::core::option::Option<FileInfo>,
+}
+impl ::prost::Name for Reading {
+    const NAME: &'static str = "Reading";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Reading".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Reading".into()
+    }
+}
+/// The answer to `WriteFile` and `Put`, on its channel: send the bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Ready {}
+impl ::prost::Name for Ready {
+    const NAME: &'static str = "Ready";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Ready".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Ready".into()
+    }
+}
+/// On an exec's channel: its output, as it was written.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ExecOutput {
+    #[prost(enumeration = "exec_output::Stream", tag = "1")]
+    pub stream: i32,
+    #[prost(bytes = "vec", tag = "2")]
+    pub bytes: ::prost::alloc::vec::Vec<u8>,
+}
+/// Nested message and enum types in `ExecOutput`.
+pub mod exec_output {
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Stream {
+        Unspecified = 0,
+        Stdout = 1,
+        Stderr = 2,
+    }
+    impl Stream {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "STREAM_UNSPECIFIED",
+                Self::Stdout => "STDOUT",
+                Self::Stderr => "STDERR",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "STREAM_UNSPECIFIED" => Some(Self::Unspecified),
+                "STDOUT" => Some(Self::Stdout),
+                "STDERR" => Some(Self::Stderr),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for ExecOutput {
+    const NAME: &'static str = "ExecOutput";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ExecOutput".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ExecOutput".into()
+    }
+}
+/// On a read's channel: bytes of the file.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadBytes {
+    #[prost(bytes = "vec", tag = "1")]
+    pub bytes: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for ReadBytes {
+    const NAME: &'static str = "ReadBytes";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ReadBytes".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ReadBytes".into()
+    }
+}
+/// On an upload's channel: the daemon has written this many more of its
+/// bytes, that much credit back.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct UploadCredit {
+    #[prost(uint32, tag = "1")]
+    pub bytes: u32,
+}
+impl ::prost::Name for UploadCredit {
+    const NAME: &'static str = "UploadCredit";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.UploadCredit".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.UploadCredit".into()
+    }
+}
+/// On an exec's channel, its last message before `Closed`: how it ended.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ExecEnded {
+    #[prost(uint32, optional, tag = "1")]
+    pub code: ::core::option::Option<u32>,
+    #[prost(uint32, optional, tag = "2")]
+    pub signal: ::core::option::Option<u32>,
+    #[prost(bool, tag = "3")]
+    pub timed_out: bool,
+    #[prost(bool, tag = "4")]
+    pub stdout_cut: bool,
+    #[prost(bool, tag = "5")]
+    pub stderr_cut: bool,
+}
+impl ::prost::Name for ExecEnded {
+    const NAME: &'static str = "ExecEnded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ExecEnded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ExecEnded".into()
+    }
+}
+/// On a read's channel, its last message before `Closed`: every byte was
+/// sent (`cut`: the file had more than the most read).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadEnded {
+    #[prost(bool, tag = "1")]
+    pub cut: bool,
+}
+impl ::prost::Name for ReadEnded {
+    const NAME: &'static str = "ReadEnded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ReadEnded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ReadEnded".into()
+    }
+}
+/// On an upload's channel, its last message before `Closed`: the file as
+/// it is now.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Written {
+    #[prost(message, optional, tag = "1")]
+    pub file: ::core::option::Option<FileInfo>,
+}
+impl ::prost::Name for Written {
+    const NAME: &'static str = "Written";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Written".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Written".into()
+    }
+}
+/// On a transfer's channel, its last message before `Closed`: it couldn't
+/// finish, and why.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TransferFailed {
+    #[prost(string, tag = "1")]
+    pub message: ::prost::alloc::string::String,
+}
+impl ::prost::Name for TransferFailed {
+    const NAME: &'static str = "TransferFailed";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TransferFailed".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TransferFailed".into()
+    }
+}
 /// Hand over to `successor` and exit once this connection closes:
 /// answered `HandoverOk`. With `check`, only say whether it would.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -3427,6 +3998,25 @@ impl ::prost::Name for Happened {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.Happened".into()
+    }
+}
+/// A member only, never an Owner of the machine: give up the role this
+/// connection's key has in `session` (a name or `#<id>`). Its other
+/// connections are detached from it; this one leaves it and stays open.
+/// Answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LeaveForGood {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+}
+impl ::prost::Name for LeaveForGood {
+    const NAME: &'static str = "LeaveForGood";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.LeaveForGood".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.LeaveForGood".into()
     }
 }
 /// This machine's name, fingerprint and key: answered `KeyInfo`. With `new`
@@ -4479,6 +5069,330 @@ impl DirectPaths {
             "DIRECT_PATHS_OFF_NETWORKS_UNREADABLE" => Some(Self::OffNetworksUnreadable),
             _ => None,
         }
+    }
+}
+/// Start a helper of the terminal this connection was made from, in its
+/// session, in no tab: answered `Ran`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Run {
+    /// Unique in the session, never a number; none: only numbered.
+    #[prost(string, optional, tag = "1")]
+    pub name: ::core::option::Option<::prost::alloc::string::String>,
+    /// The program and its arguments, never empty.
+    #[prost(string, repeated, tag = "2")]
+    pub command: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Absolute; none: the daemon's home.
+    #[prost(string, optional, tag = "3")]
+    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    /// It keeps running once its parent's program ends.
+    #[prost(bool, tag = "4")]
+    pub outlive: bool,
+}
+impl ::prost::Name for Run {
+    const NAME: &'static str = "Run";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Run".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Run".into()
+    }
+}
+/// Type `text` into `terminal` as this connection's person, then Enter
+/// unless `enter` is false: answered `Done` once delivered.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SendText {
+    #[prost(string, tag = "1")]
+    pub terminal: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub text: ::prost::alloc::string::String,
+    #[prost(bool, tag = "3")]
+    pub enter: bool,
+}
+impl ::prost::Name for SendText {
+    const NAME: &'static str = "SendText";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SendText".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SendText".into()
+    }
+}
+/// Press `keys` in `terminal`, in order, as `SendText` delivers: answered
+/// `Done` once delivered.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Keys {
+    #[prost(string, tag = "1")]
+    pub terminal: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "2")]
+    pub keys: ::prost::alloc::vec::Vec<KeyPress>,
+}
+impl ::prost::Name for Keys {
+    const NAME: &'static str = "Keys";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Keys".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Keys".into()
+    }
+}
+/// One key pressed, and the modifiers held.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KeyPress {
+    #[prost(message, optional, tag = "1")]
+    pub key: ::core::option::Option<NamedKey>,
+    #[prost(bool, tag = "2")]
+    pub ctrl: bool,
+    #[prost(bool, tag = "3")]
+    pub alt: bool,
+    #[prost(bool, tag = "4")]
+    pub shift: bool,
+}
+impl ::prost::Name for KeyPress {
+    const NAME: &'static str = "KeyPress";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.KeyPress".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.KeyPress".into()
+    }
+}
+/// A key: a character key of a US keyboard by what it types unshifted, a
+/// named key, or a function key.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct NamedKey {
+    #[prost(oneof = "named_key::Key", tags = "1, 2, 3")]
+    pub key: ::core::option::Option<named_key::Key>,
+}
+/// Nested message and enum types in `NamedKey`.
+pub mod named_key {
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Named {
+        Unspecified = 0,
+        Enter = 1,
+        Escape = 2,
+        Tab = 3,
+        Space = 4,
+        Backspace = 5,
+        Delete = 6,
+        Insert = 7,
+        Home = 8,
+        End = 9,
+        PageUp = 10,
+        PageDown = 11,
+        Up = 12,
+        Down = 13,
+        Left = 14,
+        Right = 15,
+    }
+    impl Named {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "NAMED_UNSPECIFIED",
+                Self::Enter => "ENTER",
+                Self::Escape => "ESCAPE",
+                Self::Tab => "TAB",
+                Self::Space => "SPACE",
+                Self::Backspace => "BACKSPACE",
+                Self::Delete => "DELETE",
+                Self::Insert => "INSERT",
+                Self::Home => "HOME",
+                Self::End => "END",
+                Self::PageUp => "PAGE_UP",
+                Self::PageDown => "PAGE_DOWN",
+                Self::Up => "UP",
+                Self::Down => "DOWN",
+                Self::Left => "LEFT",
+                Self::Right => "RIGHT",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "NAMED_UNSPECIFIED" => Some(Self::Unspecified),
+                "ENTER" => Some(Self::Enter),
+                "ESCAPE" => Some(Self::Escape),
+                "TAB" => Some(Self::Tab),
+                "SPACE" => Some(Self::Space),
+                "BACKSPACE" => Some(Self::Backspace),
+                "DELETE" => Some(Self::Delete),
+                "INSERT" => Some(Self::Insert),
+                "HOME" => Some(Self::Home),
+                "END" => Some(Self::End),
+                "PAGE_UP" => Some(Self::PageUp),
+                "PAGE_DOWN" => Some(Self::PageDown),
+                "UP" => Some(Self::Up),
+                "DOWN" => Some(Self::Down),
+                "LEFT" => Some(Self::Left),
+                "RIGHT" => Some(Self::Right),
+                _ => None,
+            }
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Key {
+        /// The character's Unicode scalar value.
+        #[prost(uint32, tag = "1")]
+        Char(u32),
+        #[prost(enumeration = "Named", tag = "2")]
+        Named(i32),
+        /// F1 to F12, by its number.
+        #[prost(uint32, tag = "3")]
+        Function(u32),
+    }
+}
+impl ::prost::Name for NamedKey {
+    const NAME: &'static str = "NamedKey";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.NamedKey".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.NamedKey".into()
+    }
+}
+/// The text of `terminal`'s screen and the newest `history` lines before
+/// it, without attaching: answered `ScreenText`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadScreen {
+    #[prost(string, tag = "1")]
+    pub terminal: ::prost::alloc::string::String,
+    #[prost(uint32, tag = "2")]
+    pub history: u32,
+}
+impl ::prost::Name for ReadScreen {
+    const NAME: &'static str = "ReadScreen";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ReadScreen".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ReadScreen".into()
+    }
+}
+/// Which terminal this connection was made from, as the daemon found it:
+/// answered `CalledFrom`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Caller {}
+impl ::prost::Name for Caller {
+    const NAME: &'static str = "Caller";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Caller".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Caller".into()
+    }
+}
+/// The answer to `Run`: the helper started, and its parent.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Ran {
+    #[prost(message, optional, tag = "1")]
+    pub helper: ::core::option::Option<Placed>,
+    #[prost(message, optional, tag = "2")]
+    pub parent: ::core::option::Option<Placed>,
+}
+impl ::prost::Name for Ran {
+    const NAME: &'static str = "Ran";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Ran".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Ran".into()
+    }
+}
+/// A terminal as an orchestration request names it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Placed {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    /// `session/name`, or `session/number`.
+    #[prost(string, tag = "2")]
+    pub address: ::prost::alloc::string::String,
+}
+impl ::prost::Name for Placed {
+    const NAME: &'static str = "Placed";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Placed".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Placed".into()
+    }
+}
+/// The answer to `ReadScreen`: what watching the terminal shows, as text.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScreenText {
+    /// The visible screen's lines, top first.
+    #[prost(string, repeated, tag = "1")]
+    pub lines: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The newest lines of history before them, oldest first.
+    #[prost(string, repeated, tag = "2")]
+    pub history: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The cursor's column and row on the visible screen, from 0.
+    #[prost(uint32, tag = "3")]
+    pub cursor_col: u32,
+    #[prost(uint32, tag = "4")]
+    pub cursor_row: u32,
+    #[prost(uint32, tag = "5")]
+    pub cols: u32,
+    #[prost(uint32, tag = "6")]
+    pub rows: u32,
+    #[prost(string, optional, tag = "7")]
+    pub title: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "8")]
+    pub folder: ::core::option::Option<::prost::alloc::string::String>,
+    /// A program is on the alternate screen.
+    #[prost(bool, tag = "9")]
+    pub alternate: bool,
+    /// Its program's own status record, as its listing says it.
+    #[prost(message, optional, tag = "10")]
+    pub agent: ::core::option::Option<Agent>,
+}
+impl ::prost::Name for ScreenText {
+    const NAME: &'static str = "ScreenText";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ScreenText".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ScreenText".into()
+    }
+}
+/// The answer to `Caller`: the terminal this connection was made from;
+/// none when it was made outside every terminal of this machine.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CalledFrom {
+    #[prost(message, optional, tag = "1")]
+    pub terminal: ::core::option::Option<Placed>,
+}
+impl ::prost::Name for CalledFrom {
+    const NAME: &'static str = "CalledFrom";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.CalledFrom".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.CalledFrom".into()
     }
 }
 /// Owner of the machine only. Open a pairing window here, on a channel of
@@ -6408,6 +7322,472 @@ impl ::prost::Name for FileLeftAlone {
         "/yori.client.m1.FileLeftAlone".into()
     }
 }
+/// Owner of the machine only, over the network too. Update this machine to
+/// `version` (none: the latest): answered `Done` once the update has
+/// started.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Update {
+    #[prost(string, optional, tag = "1")]
+    pub version: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for Update {
+    const NAME: &'static str = "Update";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Update".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Update".into()
+    }
+}
+/// Owner of the machine only. How this machine's last update went:
+/// answered `LastUpdateReport`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LastUpdate {}
+impl ::prost::Name for LastUpdate {
+    const NAME: &'static str = "LastUpdate";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.LastUpdate".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.LastUpdate".into()
+    }
+}
+/// The answer to `LastUpdate`: none if this machine was never updated so,
+/// or its record can't be read.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LastUpdateReport {
+    #[prost(message, optional, tag = "1")]
+    pub update: ::core::option::Option<UpdateReport>,
+}
+impl ::prost::Name for LastUpdateReport {
+    const NAME: &'static str = "LastUpdateReport";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.LastUpdateReport".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.LastUpdateReport".into()
+    }
+}
+/// How a machine's last update went.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct UpdateReport {
+    /// The version asked for; none: the latest.
+    #[prost(string, optional, tag = "1")]
+    pub asked: ::core::option::Option<::prost::alloc::string::String>,
+    /// When it started, in milliseconds since 1970.
+    #[prost(uint64, tag = "2")]
+    pub started: u64,
+    /// How it ended; none while it runs.
+    #[prost(message, optional, tag = "3")]
+    pub ended: ::core::option::Option<UpdateEnd>,
+}
+impl ::prost::Name for UpdateReport {
+    const NAME: &'static str = "UpdateReport";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.UpdateReport".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.UpdateReport".into()
+    }
+}
+/// How an update ended.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct UpdateEnd {
+    #[prost(oneof = "update_end::End", tags = "1, 2")]
+    pub end: ::core::option::Option<update_end::End>,
+}
+/// Nested message and enum types in `UpdateEnd`.
+pub mod update_end {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum End {
+        /// Installed and restarted onto this version.
+        #[prost(string, tag = "1")]
+        Updated(::prost::alloc::string::String),
+        /// Nothing was installed, and why.
+        #[prost(string, tag = "2")]
+        Failed(::prost::alloc::string::String),
+    }
+}
+impl ::prost::Name for UpdateEnd {
+    const NAME: &'static str = "UpdateEnd";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.UpdateEnd".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.UpdateEnd".into()
+    }
+}
+/// On channel 0, to every connection of an Owner of the machine, after its
+/// welcome and whenever it changes: the newest signed release the daemon
+/// knows of; none until a check has succeeded.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LatestRelease {
+    #[prost(string, optional, tag = "1")]
+    pub latest: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for LatestRelease {
+    const NAME: &'static str = "LatestRelease";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.LatestRelease".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.LatestRelease".into()
+    }
+}
+/// Owner of the machine only. List the git worktrees under the daemon's
+/// home: answered `WorktreeList`, and once more under the same id when a
+/// worktree in it has no size yet.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Worktrees {}
+impl ::prost::Name for Worktrees {
+    const NAME: &'static str = "Worktrees";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Worktrees".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Worktrees".into()
+    }
+}
+/// Owner of the machine only. Remove the linked worktree at `path`:
+/// answered `WorktreeRemoved`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemoveWorktree {
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    /// Git's `--force`, once.
+    #[prost(bool, tag = "2")]
+    pub force: bool,
+    /// Then delete its branch if git finds it merged.
+    #[prost(bool, tag = "3")]
+    pub delete_branch: bool,
+}
+impl ::prost::Name for RemoveWorktree {
+    const NAME: &'static str = "RemoveWorktree";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.RemoveWorktree".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.RemoveWorktree".into()
+    }
+}
+/// The answer to `Worktrees`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WorktreeList {
+    /// When the daemon's last search of its home ended.
+    #[prost(uint64, tag = "1")]
+    pub searched_at: u64,
+    /// The search stopped at one of its bounds.
+    #[prost(bool, tag = "2")]
+    pub cut: bool,
+    /// The daemon's clock as it answered.
+    #[prost(uint64, tag = "3")]
+    pub now: u64,
+    /// Taken before anything was read, to compare with a removal's.
+    #[prost(uint64, tag = "4")]
+    pub generation: u64,
+    #[prost(message, repeated, tag = "5")]
+    pub repositories: ::prost::alloc::vec::Vec<Repository>,
+}
+impl ::prost::Name for WorktreeList {
+    const NAME: &'static str = "WorktreeList";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WorktreeList".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WorktreeList".into()
+    }
+}
+/// One repository the daemon found, with its worktrees.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Repository {
+    /// Its main checkout's folder; a bare repository's own folder.
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    #[prost(bool, tag = "2")]
+    pub bare: bool,
+    /// The branch every worktree is compared with, if it has one.
+    #[prost(string, optional, tag = "3")]
+    pub default_branch: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(message, repeated, tag = "4")]
+    pub worktrees: ::prost::alloc::vec::Vec<Worktree>,
+}
+impl ::prost::Name for Repository {
+    const NAME: &'static str = "Repository";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Repository".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Repository".into()
+    }
+}
+/// One worktree of a repository.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Worktree {
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    /// The repository's main checkout, never removed.
+    #[prost(bool, tag = "2")]
+    pub main: bool,
+    #[prost(message, optional, tag = "3")]
+    pub head: ::core::option::Option<WorktreeHead>,
+    #[prost(bool, tag = "4")]
+    pub locked: bool,
+    /// Its folder is gone; git still keeps its record.
+    #[prost(bool, tag = "5")]
+    pub gone: bool,
+    /// When git made it; none for a main checkout, or where the file system
+    /// keeps no birth time.
+    #[prost(uint64, optional, tag = "6")]
+    pub made_at: ::core::option::Option<u64>,
+    #[prost(message, optional, tag = "7")]
+    pub state: ::core::option::Option<WorktreeState>,
+    /// The ids of the running terminals whose folder is in it.
+    #[prost(uint64, repeated, tag = "8")]
+    pub terminals: ::prost::alloc::vec::Vec<u64>,
+    /// The disk it uses, in bytes; none while it isn't measured yet (or, in
+    /// the list that comes again, when it couldn't be).
+    #[prost(uint64, optional, tag = "9")]
+    pub size: ::core::option::Option<u64>,
+}
+impl ::prost::Name for Worktree {
+    const NAME: &'static str = "Worktree";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Worktree".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Worktree".into()
+    }
+}
+/// What a worktree has checked out.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorktreeHead {
+    #[prost(oneof = "worktree_head::Head", tags = "1, 2")]
+    pub head: ::core::option::Option<worktree_head::Head>,
+}
+/// Nested message and enum types in `WorktreeHead`.
+pub mod worktree_head {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Head {
+        /// A branch, by its short name.
+        #[prost(string, tag = "1")]
+        Branch(::prost::alloc::string::String),
+        /// No branch: this commit, by its full id.
+        #[prost(string, tag = "2")]
+        Detached(::prost::alloc::string::String),
+    }
+}
+impl ::prost::Name for WorktreeHead {
+    const NAME: &'static str = "WorktreeHead";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WorktreeHead".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WorktreeHead".into()
+    }
+}
+/// What reading a worktree gave.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorktreeState {
+    #[prost(oneof = "worktree_state::State", tags = "1, 2")]
+    pub state: ::core::option::Option<worktree_state::State>,
+}
+/// Nested message and enum types in `WorktreeState`.
+pub mod worktree_state {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum State {
+        #[prost(message, tag = "1")]
+        Read(super::WorktreeFacts),
+        /// Git couldn't read it, and why in git's words.
+        #[prost(string, tag = "2")]
+        Unreadable(::prost::alloc::string::String),
+    }
+}
+impl ::prost::Name for WorktreeState {
+    const NAME: &'static str = "WorktreeState";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WorktreeState".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WorktreeState".into()
+    }
+}
+/// What git read of a worktree.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorktreeFacts {
+    /// None on a branch with no commit.
+    #[prost(uint64, optional, tag = "1")]
+    pub last_commit_at: ::core::option::Option<u64>,
+    #[prost(message, optional, tag = "2")]
+    pub compared_with: ::core::option::Option<ComparedWith>,
+    /// How many entries `git status` lists.
+    #[prost(uint32, tag = "3")]
+    pub uncommitted: u32,
+}
+impl ::prost::Name for WorktreeFacts {
+    const NAME: &'static str = "WorktreeFacts";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WorktreeFacts".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WorktreeFacts".into()
+    }
+}
+/// What the daemon compared a worktree with.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ComparedWith {
+    #[prost(oneof = "compared_with::With", tags = "1, 2, 3")]
+    pub with: ::core::option::Option<compared_with::With>,
+}
+/// Nested message and enum types in `ComparedWith`.
+pub mod compared_with {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct MergeBase {
+        #[prost(string, tag = "1")]
+        pub branch: ::prost::alloc::string::String,
+        /// The merge base's full id.
+        #[prost(string, tag = "2")]
+        pub commit: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "3")]
+        pub counts: ::core::option::Option<super::AgainstDefault>,
+    }
+    impl ::prost::Name for MergeBase {
+        const NAME: &'static str = "MergeBase";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ComparedWith.MergeBase".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ComparedWith.MergeBase".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum With {
+        /// The merge base of its commit and the default branch.
+        #[prost(message, tag = "1")]
+        MergeBase(MergeBase),
+        /// Its own commit: only what is uncommitted differs.
+        #[prost(message, tag = "2")]
+        Head(super::Nothing),
+        /// Nothing: it is on a branch with no commit.
+        #[prost(message, tag = "3")]
+        Nothing(super::Nothing),
+    }
+}
+impl ::prost::Name for ComparedWith {
+    const NAME: &'static str = "ComparedWith";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ComparedWith".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ComparedWith".into()
+    }
+}
+/// A worktree against its repository's default branch.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AgainstDefault {
+    #[prost(uint32, tag = "1")]
+    pub ahead: u32,
+    #[prost(uint32, tag = "2")]
+    pub behind: u32,
+    #[prost(uint32, tag = "3")]
+    pub files_changed: u32,
+    #[prost(uint32, tag = "4")]
+    pub insertions: u32,
+    #[prost(uint32, tag = "5")]
+    pub deletions: u32,
+}
+impl ::prost::Name for AgainstDefault {
+    const NAME: &'static str = "AgainstDefault";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AgainstDefault".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AgainstDefault".into()
+    }
+}
+/// The answer to `RemoveWorktree`: what became of its branch, and the
+/// generation taken once it was removed.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorktreeRemoved {
+    #[prost(message, optional, tag = "1")]
+    pub branch: ::core::option::Option<BranchOutcome>,
+    #[prost(uint64, tag = "2")]
+    pub generation: u64,
+}
+impl ::prost::Name for WorktreeRemoved {
+    const NAME: &'static str = "WorktreeRemoved";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WorktreeRemoved".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WorktreeRemoved".into()
+    }
+}
+/// What became of a removed worktree's branch.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BranchOutcome {
+    #[prost(oneof = "branch_outcome::Outcome", tags = "1, 2, 3")]
+    pub outcome: ::core::option::Option<branch_outcome::Outcome>,
+}
+/// Nested message and enum types in `BranchOutcome`.
+pub mod branch_outcome {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Kept {
+        #[prost(string, tag = "1")]
+        pub branch: ::prost::alloc::string::String,
+        #[prost(string, tag = "2")]
+        pub reason: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Kept {
+        const NAME: &'static str = "Kept";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.BranchOutcome.Kept".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.BranchOutcome.Kept".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        /// Deleting it wasn't asked for, or the worktree was on no branch.
+        #[prost(message, tag = "1")]
+        NotAsked(super::Nothing),
+        /// `git branch -d` deleted this branch.
+        #[prost(string, tag = "2")]
+        Deleted(::prost::alloc::string::String),
+        /// Git kept it, and why in git's words.
+        #[prost(message, tag = "3")]
+        Kept(Kept),
+    }
+}
+impl ::prost::Name for BranchOutcome {
+    const NAME: &'static str = "BranchOutcome";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BranchOutcome".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BranchOutcome".into()
+    }
+}
 /// A frame a client sends its daemon.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToDaemon {
@@ -6419,7 +7799,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -6569,6 +7949,46 @@ pub mod to_daemon {
         SessionHistory(super::SessionHistory),
         #[prost(message, tag = "261")]
         SessionsEnded(super::SessionsEnded),
+        /// Orchestration: requests on channel 0.
+        #[prost(message, tag = "310")]
+        Run(super::Run),
+        #[prost(message, tag = "311")]
+        Send(super::SendText),
+        #[prost(message, tag = "312")]
+        Keys(super::Keys),
+        #[prost(message, tag = "313")]
+        Read(super::ReadScreen),
+        #[prost(message, tag = "314")]
+        Caller(super::Caller),
+        /// Worktrees: requests on channel 0.
+        #[prost(message, tag = "315")]
+        Worktrees(super::Worktrees),
+        #[prost(message, tag = "316")]
+        RemoveWorktree(super::RemoveWorktree),
+        /// Exec, files and put: requests on channel 0.
+        #[prost(message, tag = "317")]
+        Exec(super::Exec),
+        #[prost(message, tag = "318")]
+        ReadFile(super::ReadFile),
+        #[prost(message, tag = "319")]
+        WriteFile(super::WriteFile),
+        #[prost(message, tag = "320")]
+        EditFile(super::EditFile),
+        #[prost(message, tag = "321")]
+        ListFolder(super::ListFolder),
+        #[prost(message, tag = "322")]
+        Put(super::Put),
+        /// An upload's channel.
+        #[prost(message, tag = "323")]
+        UploadBytes(super::UploadBytes),
+        /// Updates: requests on channel 0.
+        #[prost(message, tag = "324")]
+        Update(super::Update),
+        #[prost(message, tag = "325")]
+        LastUpdate(super::LastUpdate),
+        /// Leaving a session for good: a request on channel 0.
+        #[prost(message, tag = "326")]
+        LeaveForGood(super::LeaveForGood),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -6591,7 +8011,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -6760,6 +8180,50 @@ pub mod from_daemon {
         /// Channel 0, no id: a new entry, to an Owner of the machine.
         #[prost(message, tag = "262")]
         HistoryAdded(super::HistoryAdded),
+        /// Orchestration: channel 0.
+        #[prost(message, tag = "310")]
+        Ran(super::Ran),
+        #[prost(message, tag = "311")]
+        Text(super::ScreenText),
+        #[prost(message, tag = "312")]
+        Caller(super::CalledFrom),
+        /// Worktrees: channel 0.
+        #[prost(message, tag = "313")]
+        WorktreeList(super::WorktreeList),
+        #[prost(message, tag = "314")]
+        WorktreeRemoved(super::WorktreeRemoved),
+        /// Exec, files and put: answers on channel 0, but those that open a
+        /// transfer's channel, where the rest come.
+        #[prost(message, tag = "315")]
+        Edited(super::Edited),
+        #[prost(message, tag = "316")]
+        Listing(super::FolderListing),
+        #[prost(message, tag = "317")]
+        ExecStarted(super::ExecStarted),
+        #[prost(message, tag = "318")]
+        Reading(super::Reading),
+        #[prost(message, tag = "319")]
+        Ready(super::Ready),
+        #[prost(message, tag = "320")]
+        ExecOutput(super::ExecOutput),
+        #[prost(message, tag = "321")]
+        ReadBytes(super::ReadBytes),
+        #[prost(message, tag = "322")]
+        UploadCredit(super::UploadCredit),
+        #[prost(message, tag = "323")]
+        ExecEnded(super::ExecEnded),
+        #[prost(message, tag = "324")]
+        ReadEnded(super::ReadEnded),
+        #[prost(message, tag = "325")]
+        Written(super::Written),
+        #[prost(message, tag = "326")]
+        Failed(super::TransferFailed),
+        /// Updates: channel 0; `LatestRelease` with no id, news to an Owner of
+        /// the machine.
+        #[prost(message, tag = "327")]
+        LastUpdate(super::LastUpdateReport),
+        #[prost(message, tag = "328")]
+        Release(super::LatestRelease),
     }
 }
 impl ::prost::Name for FromDaemon {

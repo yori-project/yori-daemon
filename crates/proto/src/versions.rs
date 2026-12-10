@@ -39,7 +39,7 @@
 /// "Not now" (`AskOutcome::TurnedDown`'s `by`), and fields appended to types
 /// every version reads (`Present::you` and `ask_order`, `MemberInfo::you`,
 /// `SessionInfo::role`, `InviteInfo::expires_in`), each sent in the other
-/// side's shape ([`shape`](crate::shape)); version 21 adds an agent's status on its
+/// side's shape; version 21 adds an agent's status on its
 /// terminal's channel (`AgentStatus`, appended after every other message),
 /// never sent to an older client; version 22 adds each session's history
 /// (`SessionHistory` and `SessionsEnded`, their answers and `HistoryAdded`,
@@ -104,9 +104,9 @@
 /// ([`WORKTREE_SIZES_SINCE`], `"worktree-sizes"`), built on 34, lists only
 /// what can be cleaned up, with its size on disk: a `WorktreeList` to a
 /// peer of 35 holds linked worktrees only, each with its
-/// [`Worktree::size`](crate::Worktree::size) (appended, in the other side's shape), and comes a
-/// second time for one ask once the sizes it lacked are measured; a peer
-/// of 34 is answered as before; version 37
+/// [`Worktree::size`](crate::Worktree::size) (appended), and comes a
+/// second time for one ask once the sizes it lacked are measured; version
+/// 37
 /// ([`CONVERSATION_SINCE`], `"conversation"`; 36 is no version:
 /// [`NO_VERSIONS`]) has an agent's conversation said on `Create` and
 /// `Start`, kept with its terminal while its program runs

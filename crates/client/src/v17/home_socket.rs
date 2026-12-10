@@ -100,13 +100,10 @@ pub(super) async fn listed_at(
     }
 }
 
-/// A connection to this home's daemon, said hello on: its two ends, and
-/// the version it speaks, which everything after the hello is read and
-/// written in ([`proto::daemon_version`]).
+/// A connection to this home's daemon, said hello on: its two ends.
 struct Home {
     rd: Reader,
     wr: Writer,
-    speaks: u32,
 }
 
 /// A connection to the daemon at `socket`, said hello on as client `name`.
@@ -116,10 +113,7 @@ async fn greeted(socket: &std::path::Path, name: &str) -> Result<Home, Error> {
     let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
     proto::send_hello(&mut wr, &Hello { version: VERSION, name: name.to_string() }).await.map_err(lost)?;
     match proto::recv_greeting(&mut rd).await {
-        Ok(Some(Greeting::Welcome(w))) => {
-            let speaks = proto::daemon_version(VERSION, &w.capabilities);
-            Ok(Home { rd, wr, speaks })
-        }
+        Ok(Some(Greeting::Welcome(_))) => Ok(Home { rd, wr }),
         Ok(Some(Greeting::Refused(why))) => Err(Error::NoDaemon(why)),
         Ok(None) | Err(_) => Err(Error::Disconnected),
     }
@@ -129,12 +123,12 @@ impl Home {
     /// Send `ask`, request [`ASKED`], and read until it is answered: its
     /// answer, or its refusal in the daemon's words.
     async fn answer(&mut self, ask: &ClientMsg) -> Result<ServerMsg, Error> {
-        proto::send_client_on(&mut self.wr, 0, ask, self.speaks).await.map_err(lost)?;
+        proto::send_on(&mut self.wr, 0, ask).await.map_err(lost)?;
         loop {
             let Some(frame) = proto::recv_frame(&mut self.rd).await.map_err(lost)? else {
                 return Err(Error::Disconnected);
             };
-            match proto::decode_server_on(&frame, self.speaks).map_err(lost)? {
+            match proto::decode_on::<ServerMsg>(&frame).map_err(lost)? {
                 (_, ServerMsg::Error { id: Some(ASKED), message }) => return Err(Error::Refused(message)),
                 (_, m) if m.id() == Some(ASKED) => return Ok(m),
                 _ => {}
@@ -156,7 +150,7 @@ mod tests {
 
     /// A stand-in home daemon of protocol 37, in a scratch folder: it says
     /// what such a daemon can (no `"relay"`, no `"chat"`) and answers
-    /// `Machines` with `machines`, written in its own version's shape.
+    /// `Machines` with `machines`.
     async fn a_home_of_37(machines: Vec<MachineInfo>) -> (PathBuf, tokio::task::JoinHandle<()>) {
         let mut template = *b"/tmp/yori-hs-XXXXXX\0";
         // SAFETY: a writable NUL-terminated template that outlives the call.
@@ -174,10 +168,10 @@ mod tests {
             let welcome = Welcome { client_id: 1, role: Role::Owner, capabilities };
             proto::send_greeting(&mut wr, &Greeting::Welcome(welcome)).await.unwrap();
             let frame = proto::recv_frame(&mut rd).await.unwrap().unwrap();
-            let (_, asked) = proto::decode_client_on(&frame, proto::CONVERSATION_SINCE).unwrap();
+            let (_, asked) = proto::decode_on::<ClientMsg>(&frame).unwrap();
             let id = asked.id().unwrap();
             let answer = ServerMsg::Machines { id, machines };
-            let bytes = proto::encode_server_on(0, &answer, proto::CONVERSATION_SINCE).unwrap();
+            let bytes = proto::encode_on(0, &answer).unwrap();
             proto::send_frame(&mut wr, bytes.into()).await.unwrap();
         });
         (home, serving)

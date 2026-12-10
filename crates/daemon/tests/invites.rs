@@ -75,8 +75,6 @@ struct Local {
     next: u64,
     /// What arrived that wasn't waited for, by channel.
     others: Vec<(u16, ServerMsg)>,
-    /// The version it said hello in, whose shape it reads.
-    version: u32,
 }
 
 impl Local {
@@ -84,22 +82,22 @@ impl Local {
         Local::speaking(daemon, grant, PROTOCOL_VERSION).await
     }
 
-    /// A client of `version`, reading what it is sent in that version's shape.
+    /// A client that said hello in `version`.
     async fn speaking(daemon: &Arc<Daemon>, grant: Grant, version: u32) -> Local {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (r, w) = tokio::io::split(theirs);
         drop(tokio::spawn(daemon.clone().serve(r, w, grant)));
         let (r, w) = tokio::io::split(ours);
-        let mut c = Local { rd: proto::reader(r), wr: proto::writer(w), next: 0, others: Vec::new(), version };
+        let mut c = Local { rd: proto::reader(r), wr: proto::writer(w), next: 0, others: Vec::new() };
         proto::send_hello(&mut c.wr, &Hello { version, name: "alice".into() }).await.unwrap();
         assert!(matches!(proto::recv_greeting(&mut c.rd).await.unwrap(), Some(Greeting::Welcome(_))));
         c
     }
 
-    /// The next message, read in its version's shape.
+    /// The next message.
     async fn recv(&mut self) -> (u16, ServerMsg) {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.unwrap().unwrap().unwrap();
-        proto::decode_server_on(&frame, self.version).unwrap()
+        proto::decode_on::<ServerMsg>(&frame).unwrap()
     }
 
     /// Ask on channel 0: the answer's channel and the answer (an error too).

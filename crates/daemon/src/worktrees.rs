@@ -10,10 +10,9 @@
 //!   reads each repository's worktrees fresh, every repository and worktree at
 //!   once but at most [`READ_AT_ONCE`] git processes at a time, never writing:
 //!   optional locks are off.
-//! - **What is told** ([`cleanable`], [`sizes`], [`size`]): from protocol 35
-//!   only linked worktrees, each with its size on disk, measured behind the
-//!   answers and told again once known; a client of 34 is listed every
-//!   checkout, as it always was.
+//! - **What is told** ([`cleanable`], [`sizes`], [`size`]): only linked
+//!   worktrees, each with its size on disk, measured behind the answers and
+//!   told again once known.
 //! - **Removing** ([`remove`]): only a linked worktree git lists
 //!   now for a repository the daemon found; a main checkout or a bare
 //!   repository never.
@@ -54,14 +53,14 @@ use listed::{Checkouts, Listed, Root};
 use repositories::Searched;
 use std::collections::BTreeMap;
 use std::path::Path;
-use yori_proto::{Repository, ServerMsg, WORKTREE_SIZES_SINCE};
+use yori_proto::{Repository, ServerMsg};
 
 /// How many git processes one answer's reads run at once.
 const READ_AT_ONCE: usize = 4;
 
 impl Daemon {
-    /// `Worktrees`: answered on channel 0, here, since a
-    /// client of protocol 35 may be answered twice.
+    /// `Worktrees`: answered on channel 0, here, since a client may be
+    /// answered twice.
     pub(crate) async fn worktrees(&self, conn: &Conn, id: u64) -> Result<()> {
         let searched = self.found_for_an_owner(conn, "list").await?;
         // Before anything is read: a removal that ends while this reads
@@ -77,16 +76,11 @@ impl Daemon {
         });
         let repositories = placing.await.context("placing terminals in worktrees")?;
         let list = List { id, searched_at: searched.at, cut: searched.cut, generation };
-        if conn.version < WORKTREE_SIZES_SINCE {
-            conn.out.send((0, list.of(repositories))).await?;
-            return Ok(());
-        }
         self.answer_cleanable(conn, list, repositories).await
     }
 
-    /// Answer a client of protocol 35 or later:
-    /// `listed`'s linked worktrees, each with the size known of it. When
-    /// any has none yet, the same list is sent once more, under the same
+    /// Answer with `listed`'s linked worktrees, each with the size known
+    /// of it. When any has none yet, the same list is sent once more, under the same
     /// id, once each is measured or can't be: nothing is asked again.
     async fn answer_cleanable(&self, conn: &Conn, list: List, listed: Vec<Repository>) -> Result<()> {
         let asked = cleanable::asked(&listed);

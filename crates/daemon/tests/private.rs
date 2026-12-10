@@ -61,8 +61,6 @@ struct Client {
     changes: Vec<Change>,
     /// Everything that came on a terminal's channel, in order.
     on_channels: Vec<(u16, ServerMsg)>,
-    /// The version it said hello in: what it is sent is in that shape.
-    version: u32,
 }
 
 impl Client {
@@ -91,7 +89,6 @@ impl Client {
             sessions: Vec::new(),
             changes: Vec::new(),
             on_channels: Vec::new(),
-            version,
         };
         proto::send_hello(&mut c.wr, &Hello { version, name: name.into() }).await.unwrap();
         match proto::recv_greeting(&mut c.rd).await.unwrap() {
@@ -123,8 +120,7 @@ impl Client {
             .expect("timed out waiting for the daemon")
             .unwrap()
             .expect("the daemon hung up");
-        // As a client of its version reads it (protocol.md, the other side's shape).
-        let (channel, msg) = proto::decode_server_on(&frame, self.version).unwrap();
+        let (channel, msg) = proto::decode_on::<ServerMsg>(&frame).unwrap();
         match (channel, &msg) {
             (0, ServerMsg::Snapshot { sessions, .. }) => self.sessions.clone_from(sessions),
             (0, ServerMsg::Event { change, .. }) => {

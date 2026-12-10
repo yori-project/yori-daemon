@@ -12,8 +12,9 @@
 //! Each area's messages are cases of the envelopes' `oneof`s, each turned
 //! into its `ClientMsg` or `ServerMsg` by the area's own module, which
 //! checks it there ([`areas`] lists them, and says how to add one). A
-//! message no area carries yet isn't said in major 1 ([`encode_client`],
-//! [`encode_server`]).
+//! message no area carries isn't said in major 1 ([`encode_client`],
+//! [`encode_server`]): only legacy's own, which no client or daemon of
+//! this flow says.
 
 mod access;
 mod answers;
@@ -24,10 +25,13 @@ mod chat_refusal;
 mod chat_status;
 mod checked;
 mod control;
+mod files;
 mod first;
 mod handover;
 mod history;
+mod leaving;
 mod listing;
+mod orchestration;
 mod people;
 mod request;
 mod sessions;
@@ -36,6 +40,8 @@ mod structure;
 mod terminals;
 mod times;
 mod told;
+mod updates;
+mod worktrees;
 
 pub use first::{Greeting, Hello, Welcome, decode_greeting, decode_hello, encode_greeting, encode_hello};
 pub use request::{Refusal, Request, Unsupported, decode_request, encode_refusal, encode_server, encode_unsupported};

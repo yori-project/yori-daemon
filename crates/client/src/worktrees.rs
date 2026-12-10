@@ -297,8 +297,7 @@ impl Client {
     /// daemon as it answers. A worktree the daemon hasn't measured yet has no
     /// size, and [`ListedWorktrees::measured`] then gives the list once
     /// more, as the daemon sends it by itself once it has. Only an Owner
-    /// of the machine may; a daemon without [`Feature::Worktrees`](crate::Feature::Worktrees) is
-    /// never asked, and this says it is too old.
+    /// of the machine may.
     pub async fn worktrees(&self) -> Result<ListedWorktrees, Error> {
         let core = self.core.clone();
         self.runtime.run(async move { core.worktrees().await }).await?
@@ -310,8 +309,7 @@ impl Client {
     /// git's words with nothing changed; [`Removal::force`] then removes all
     /// but a locked one. With [`Removal::delete_branch`], says what became of
     /// its branch; a list asked for afterwards
-    /// [`Worktrees::is_after`] it. Needs [`Feature::Worktrees`](crate::Feature::Worktrees), and an Owner of the
-    /// machine.
+    /// [`Worktrees::is_after`] it. Only an Owner of the machine may.
     pub async fn remove_worktree(&self, path: impl Into<PathBuf>, removal: Removal) -> Result<Removed, Error> {
         let (core, path) = (self.core.clone(), path.into());
         self.runtime.run(async move { core.remove_worktree(&path, removal).await }).await?

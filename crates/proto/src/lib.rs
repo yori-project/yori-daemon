@@ -65,7 +65,6 @@ pub mod major;
 pub mod relay;
 pub mod release;
 pub mod settle;
-pub mod shape;
 pub mod structure;
 pub mod test_started;
 pub mod timers;
@@ -126,9 +125,8 @@ pub use files::{
     Entry, EntryKind, FileInfo, MAX_LISTED, MAX_NAME, MAX_PATH, MAX_PUT, MAX_READ, MAX_WRITE, Modified, Replace, Stamp,
 };
 pub use framing::{
-    Bounded, Reader, Writer, decode_client_on, decode_on, decode_server_on, encode_client_on, encode_on,
-    encode_server_on, reader, recv, recv_frame, recv_frame_within, recv_on, send, send_client_on, send_frame, send_on,
-    send_server_on, writer,
+    Bounded, Reader, Writer, decode_on, encode_on, reader, recv, recv_frame, recv_frame_within, recv_on, send,
+    send_frame, send_on, writer,
 };
 pub use handshake::{
     Greeting, Hello, Welcome, decode_greeting, encode_greeting, recv_greeting, recv_hello, send_greeting, send_hello,

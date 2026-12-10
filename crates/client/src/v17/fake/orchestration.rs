@@ -101,8 +101,7 @@ async fn a_send_then_a_wait_returns_once_the_turn_owed_has_ended() {
 }
 
 /// A program that doesn't report is waited on until it
-/// ends; a refusal comes back as its value; a daemon before orchestration
-/// isn't asked at all.
+/// ends; a refusal comes back as its value.
 #[tokio::test]
 async fn a_non_reporter_is_waited_on_until_it_ends_and_refusals_are_values() {
     use proto::{Change, TerminalState};
@@ -132,11 +131,4 @@ async fn a_non_reporter_is_waited_on_until_it_ends_and_refusals_are_values() {
         Ok(Err(crate::orchestrate::Refusal::DrivenBy(by))) => assert_eq!(by.name, "kai"),
         other => panic!("{other:?}"),
     }
-    // A daemon of 23 can't: refused here, nothing sent.
-    let older: Vec<String> =
-        proto::CAPABILITIES.iter().filter(|c| **c != "orchestrate").map(|c| c.to_string()).collect();
-    let (core, mut d) = connected_saying(older).await;
-    let client = client_of(&core);
-    assert!(matches!(client.send("api/1", "go".into(), true).await, Err(Error::NotAnswered(_))));
-    assert!(d.next_within(Duration::from_millis(200)).await.is_none(), "nothing asked of it");
 }

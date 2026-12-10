@@ -62,9 +62,6 @@ pub(crate) struct Conn {
     pub(crate) flushes: Arc<Mutex<BTreeMap<u64, tokio::sync::oneshot::Sender<()>>>>,
     /// The `Looking` reports it sent, bounded.
     pub(crate) looking: Arc<Mutex<LookingGate>>,
-    /// The version it said hello in: what it is told as values (version
-    /// 20 on) and what in words.
-    pub(crate) version: u32,
     /// Where it was made from: from inside a terminal, its
     /// grant and person are that terminal's starter's.
     pub(crate) caller: MadeFrom,

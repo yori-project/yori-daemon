@@ -1,8 +1,9 @@
 //! A daemon the test plays in major 1, saying what this client can't
-//! read: each is its request's error or ends whoever opened its channel,
-//! a channel an unreadable answer opened is closed again, an event whose
-//! change it can't read has it subscribe again at once, its listing the
-//! fresh snapshot, and none ends the connection.
+//! read: each leaves its request not answered or ends whoever opened its
+//! channel, a channel an unreadable answer opened is closed again, an
+//! event whose change it can't read has it subscribe again at once, its
+//! listing the fresh snapshot, and none ends the connection; and a request
+//! case no release has, which the daemon doesn't know, is not answered.
 
 use super::*;
 use crate::chat::{End, Event};
@@ -49,6 +50,18 @@ impl OneDaemon {
 /// A client greeted in major 1 by a daemon the test plays, its
 /// subscription answered with an empty snapshot.
 async fn connected_in_major_one() -> (Arc<Core>, OneDaemon) {
+    let empty = |id| {
+        m1::encode_server(0, &ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 0, sessions: Vec::new(), pins: None })
+    };
+    let (core, established, d) = establishing(|id| empty(id).expect("major 1 carries it")).await;
+    established.unwrap();
+    (core, d)
+}
+
+/// A client greeted in major 1 by a daemon the test plays, its
+/// subscription with id `id` answered with the frame `answer(id)`: the
+/// client, what establishing the connection gave, and the daemon.
+async fn establishing(answer: impl FnOnce(u64) -> Vec<u8>) -> (Arc<Core>, Result<(), Error>, OneDaemon) {
     let core = new_core();
     core.for_tests.speaks_major_one.store(true, std::sync::atomic::Ordering::Relaxed);
     let (client, daemon) = tokio::io::duplex(64 << 10);
@@ -66,13 +79,11 @@ async fn connected_in_major_one() -> (Arc<Core>, OneDaemon) {
         let welcome = m1::Welcome { client_id: 1, role: proto::Role::Owner, capabilities, build };
         d.send_frame(m1::encode_greeting(&m1::Greeting::Welcome(welcome))).await;
         let (0, ClientMsg::Subscribe { id, .. }) = d.next().await else { panic!("no subscription") };
-        let snapshot = ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 0, sessions: Vec::new(), pins: None };
-        d.send(0, &snapshot).await;
+        d.send_frame(answer(id)).await;
         d
     };
     let (established, d) = tokio::join!(core.establish(Box::new(cr), Box::new(cw), LOCAL, None), serve);
-    established.unwrap();
-    (core, d)
+    (core, established.map(|_| ()), d)
 }
 
 /// A watch of the chat of session `api`, as the client's task runs it.
@@ -94,8 +105,9 @@ fn envelope(channel: u8, id: u8, field: [u8; 2], body: &[u8]) -> Vec<u8> {
 }
 
 /// A watch answered with a status that can't be read (no chat in it, on
-/// the channel the answer opens): the watch ends with that error, and the
-/// channel is closed again, so the daemon's watch stops.
+/// the channel the answer opens): the watch ends not answered, never as
+/// the daemon's refusal, and the channel is closed again, so the daemon's
+/// watch stops.
 #[tokio::test]
 async fn an_answer_that_opened_a_channel_but_cant_be_read_fails_its_request_and_closes_the_channel() {
     let (core, mut d) = connected_in_major_one().await;
@@ -103,7 +115,7 @@ async fn an_answer_that_opened_a_channel_but_cant_be_read_fails_its_request_and_
     let (0, ClientMsg::ChatWatch { id, .. }) = d.next().await else { panic!("no watch asked for") };
     // `chat_watching` (110), whose status (1) is empty.
     d.send_frame(envelope(OPENED as u8, id as u8, [0xf2, 0x06], &[0x0a, 0x00])).await;
-    let Some(Event::Ended(End::Failed(Error::Refused(why)))) = next_event(&mut events).await else {
+    let Some(Event::Ended(End::Failed(Error::NotAnswered(why)))) = next_event(&mut events).await else {
         panic!("the watch didn't fail")
     };
     assert!(why.contains("couldn't be read: the session's chat is missing"), "{why}");
@@ -122,7 +134,7 @@ async fn an_attach_answered_unreadably_fails_and_closes_the_channel_it_opened() 
         d.send_frame(envelope(OPENED as u8, id as u8, [0xa2, 0x01], &[0x20, 0xf0, 0xa2, 0x04])).await;
     };
     let (opened, ()) = tokio::join!(opening, answer);
-    let Err(Error::Refused(why)) = opened.map(|_| ()) else { panic!("the attach didn't fail") };
+    let Err(Error::NotAnswered(why)) = opened.map(|_| ()) else { panic!("the attach didn't fail") };
     assert!(why.contains("rows 70000"), "{why}");
     assert_eq!(d.next().await, (OPENED, ClientMsg::Close));
 }
@@ -147,6 +159,101 @@ async fn an_unreadable_end_of_a_watch_ends_it_with_an_error_and_the_connection_c
     assert_eq!(next_event(&mut events).await, None, "nothing after its end: no `Away`");
     assert_eq!(d.next().await, (OPENED, ClientMsg::Close));
     assert!(core.current().is_ok(), "the connection carries on");
+}
+
+/// A request of a case no release has, said on the connection as any
+/// request is: the daemon, which doesn't know it, says so, and the request
+/// is not answered, never the daemon's refusal; one the daemon refuses by
+/// itself (a value out of range) is its refusal; and the connection
+/// carries on.
+#[tokio::test]
+async fn a_request_case_no_release_has_is_not_answered_and_the_connection_carries_on() {
+    let (core, mut d) = connected_in_major_one().await;
+    let link = core.current().unwrap();
+    let id = core.id();
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    link.waiting.lock().unwrap().insert(id, super::super::link::Waiter::Answer(reply));
+    // Its id, then field 900 (empty), a case of `ToDaemon` no release has.
+    let frame = [&[0x10, u8::try_from(id).unwrap()][..], &[0xa2, 0x38, 0]].concat();
+    link.out_now(Bytes::from(frame)).unwrap();
+    let asked = tokio::time::timeout(Duration::from_secs(10), proto::recv_frame(&mut d.rd)).await.unwrap();
+    let Request::Unknown(unknown) = m1::decode_request(&asked.unwrap().unwrap()).unwrap() else {
+        panic!("the daemon knows it")
+    };
+    assert_eq!((unknown.id, unknown.field), (id, 900));
+    d.send_frame(m1::encode_unsupported(&unknown)).await;
+    let answered = tokio::time::timeout(Duration::from_secs(10), answer).await.unwrap().unwrap();
+    let Err(Error::NotAnswered(why)) = answered else { panic!("{answered:?}") };
+    assert_eq!(why, "the daemon doesn't know this request (field 900)");
+
+    let asking = tokio::spawn({
+        let core = core.clone();
+        async move { core.last_update().await }
+    });
+    let (0, ClientMsg::LastUpdate { id }) = d.next().await else { panic!("not asked") };
+    d.send_frame(m1::encode_refusal(&m1::Refusal { id, why: "refused by itself".into() })).await;
+    let refused = asking.await.unwrap();
+    assert!(matches!(&refused, Err(Error::Refused(why)) if why == "refused by itself"), "{refused:?}");
+    assert!(core.current().is_ok(), "the connection carries on");
+}
+
+/// An answer to the subscription that can't be read (one of a kind this
+/// build doesn't know) is no daemon to work with: said as `NoDaemon`,
+/// naming why, as a refusal is, so `yori --json` still says `no_daemon`.
+#[tokio::test]
+async fn an_unreadable_answer_to_the_subscription_is_no_daemon() {
+    // Field 900 (empty), a case of `FromDaemon` no release has.
+    let (_core, established, _d) = establishing(|id| envelope(0, id as u8, [0xa2, 0x38], &[])).await;
+    let Err(Error::NoDaemon(why)) = established else { panic!("{established:?}") };
+    assert!(why.starts_with("its answer to the subscription couldn't be read: "), "{why}");
+}
+
+/// An exec's output this client can't read, mid-stream (a stream of a
+/// later release's): its bytes are lost, so the exec fails not answered,
+/// never returning output with a hole in it, and its channel is closed,
+/// so the daemon ends the command.
+#[tokio::test]
+async fn an_unreadable_output_mid_exec_fails_it_and_closes_its_channel() {
+    let (core, mut d) = connected_in_major_one().await;
+    let running = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let argv = vec!["sh".into()];
+            core.exec(Exec { argv, cwd: None, env: Vec::new(), stdin: None, timeout: None }).await
+        }
+    });
+    let (0, ClientMsg::Exec { id, .. }) = d.next().await else { panic!("no exec asked for") };
+    d.send(OPENED, &ServerMsg::ExecStarted { id }).await;
+    d.send(OPENED, &ServerMsg::ExecOutput { stream: Stream::Stdout, bytes: Bytes::from_static(b"ab") }).await;
+    // `exec_output` (320), from stream 7, which no release has, "x".
+    d.send_frame(envelope(OPENED as u8, 0, [0x82, 0x14], &[0x08, 0x07, 0x12, 0x01, b'x'])).await;
+    let ran = tokio::time::timeout(Duration::from_secs(10), running).await.expect("the exec never ended").unwrap();
+    let Err(Error::NotAnswered(why)) = ran else { panic!("{ran:?}") };
+    assert!(why.contains("output 7 isn't one this build knows"), "{why}");
+    assert_eq!(d.next().await, (OPENED, ClientMsg::Close), "its channel closed, ending the command");
+}
+
+/// A message on a file read's channel this client can't read (one of a
+/// kind no release has), mid-read: the file can't be whole, so the read
+/// fails not answered, and its channel is closed, so the daemon stops.
+#[tokio::test]
+async fn an_unreadable_message_mid_read_fails_it_and_closes_its_channel() {
+    let (core, mut d) = connected_in_major_one().await;
+    let reading = tokio::spawn({
+        let core = core.clone();
+        async move { core.read_file(std::path::Path::new("/note")).await }
+    });
+    let (0, ClientMsg::ReadFile { id, .. }) = d.next().await else { panic!("no read asked for") };
+    let modified = proto::Modified { secs: 1, nanos: 0 };
+    let file = proto::FileInfo { path: "/note".into(), size: 4, modified, mode: 0o644, inode: 2, changed: modified };
+    d.send(OPENED, &ServerMsg::Reading { id, file }).await;
+    d.send(OPENED, &ServerMsg::Data(Bytes::from_static(b"ab"))).await;
+    // Field 900 (empty), a case of `FromDaemon` no release has, on the read's channel.
+    d.send_frame(envelope(OPENED as u8, 0, [0xa2, 0x38], &[])).await;
+    let read = tokio::time::timeout(Duration::from_secs(10), reading).await.expect("the read never ended").unwrap();
+    let Err(Error::NotAnswered(why)) = read else { panic!("{read:?}") };
+    assert!(why.contains("(field 900)"), "{why}");
+    assert_eq!(d.next().await, (OPENED, ClientMsg::Close), "its channel closed, stopping the read");
 }
 
 /// Event `seq` of a change no release has: `Change`'s field 900, a varint,

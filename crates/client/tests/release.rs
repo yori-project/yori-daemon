@@ -29,7 +29,7 @@ async fn release_told_by_the_daemon_is_kept_as_it_changes() {
 }
 
 #[tokio::test]
-async fn release_told_is_kept_through_a_reconnect_and_forgotten_for_a_daemon_that_tells_none() {
+async fn release_told_is_kept_through_a_reconnect_until_the_daemon_tells_again() {
     let (client, mut d) = fake::client(proto::PROTOCOL_VERSION, 1).await.unwrap();
     told(&mut d, &client, Some("0.4.18")).await;
     // The same daemon again: still known until it tells again.
@@ -37,9 +37,4 @@ async fn release_told_is_kept_through_a_reconnect_and_forgotten_for_a_daemon_tha
     assert_eq!(client.latest_release().now().as_deref(), Some("0.4.18"));
     told(&mut again, &client, None).await;
     told(&mut again, &client, Some("0.4.18")).await;
-    // A daemon from before it tells of releases: nothing is known of one.
-    let older = proto::RELEASE_SINCE - 1;
-    let _before = fake::reconnect(&client, older, 3, Vec::new()).await.unwrap();
-    assert!(!client.can(Feature::Release));
-    assert_eq!(client.latest_release().now(), None);
 }

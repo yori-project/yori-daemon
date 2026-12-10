@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 use writing::{Flushes, Queues, write_out};
-use yori_proto::{self as proto, ClientMsg, PROTOCOL_VERSION, ServerMsg, Welcome};
+use yori_proto::{self as proto, ClientMsg, ServerMsg, Welcome};
 
 /// The channel number a connection's writer takes as "everything before
 /// this has been written" ([`Conn::flushed`]): never a real channel.
@@ -92,7 +92,6 @@ impl Daemon {
             hangup: Arc::new(hangup_tx),
             flushes: flushes.clone(),
             looking: Arc::new(Mutex::new(LookingGate::default())),
-            version: PROTOCOL_VERSION,
             caller,
         };
         self.conns.lock().unwrap().insert(id, conn.clone());

@@ -30,7 +30,6 @@ fn conn() -> (Conn, mpsc::Receiver<(u16, ServerMsg)>) {
         hangup: Arc::new(watch::channel(None).0),
         flushes: Arc::default(),
         looking: Arc::default(),
-        version: yori_proto::PROTOCOL_VERSION,
         caller: MadeFrom::Outside,
     };
     (conn, told)

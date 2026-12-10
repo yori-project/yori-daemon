@@ -17,7 +17,8 @@ const CHANNEL: u16 = 3;
 fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
     let mut carried = Vec::new();
     for (number, name) in variant_names::<ClientMsg>().iter().enumerate() {
-        let samples: Vec<ClientMsg> = samples_of_variant(number);
+        let samples: Vec<ClientMsg> =
+            samples_of_variant(number).into_iter().map(super::files::asked_within_a_second).collect();
         let frames: Vec<Vec<u8>> =
             samples.iter().filter_map(|msg| encode_client(channel(msg.is_request()), msg)).collect();
         if frames.is_empty() {
@@ -38,7 +39,7 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
     let mut carried = Vec::new();
     for (number, name) in variant_names::<ServerMsg>().iter().enumerate() {
         let samples: Vec<ServerMsg> =
-            samples_of_variant::<ServerMsg>(number).into_iter().filter(|msg| !is_a_change_not_carried(msg)).collect();
+            samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect();
         let frames: Vec<Vec<u8>> =
             samples.iter().filter_map(|msg| encode_server(channel(msg.id().is_some()), msg)).collect();
         if frames.is_empty() {
@@ -93,11 +94,6 @@ fn told(file: &str, frame: &[u8]) -> ServerMsg {
     }
 }
 
-/// An event of a change no area of major 1 carries yet.
-fn is_a_change_not_carried(msg: &ServerMsg) -> bool {
-    matches!(msg, ServerMsg::Event { change, .. } if areas::wire_change(change).is_none())
-}
-
 /// `msg` as major 1 says it: without legacy's numbers of a build, a
 /// build's version its release alone, and a terminal's id always told.
 fn as_major_1_says(msg: ServerMsg) -> ServerMsg {
@@ -106,7 +102,7 @@ fn as_major_1_says(msg: ServerMsg) -> ServerMsg {
         ServerMsg::Attached { id, terminal, cols, rows, screen, terminal_id } => {
             ServerMsg::Attached { id, terminal, cols, rows, screen, terminal_id: Some(terminal_id.unwrap_or(0)) }
         }
-        other => super::access::as_major_1_says(other),
+        other => super::files::as_major_1_says(super::access::as_major_1_says(other)),
     }
 }
 

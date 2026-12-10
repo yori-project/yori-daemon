@@ -121,8 +121,6 @@ pub struct Conn {
     rd: proto::Reader<ReadHalf<DuplexStream>>,
     wr: proto::Writer<WriteHalf<DuplexStream>>,
     next: u64,
-    /// The version it said hello in: what it is sent is in that shape.
-    version: u32,
 }
 
 impl Conn {
@@ -136,7 +134,7 @@ impl Conn {
         let (r, w) = tokio::io::split(theirs);
         tokio::spawn(daemon.clone().serve(r, w, grant));
         let (r, w) = tokio::io::split(ours);
-        let mut c = Conn { rd: proto::reader(r), wr: proto::writer(w), next: 0, version };
+        let mut c = Conn { rd: proto::reader(r), wr: proto::writer(w), next: 0 };
         proto::send_hello(&mut c.wr, &Hello { version, name: "t".into() }).await.unwrap();
         match proto::recv_greeting(&mut c.rd).await.unwrap() {
             Some(Greeting::Welcome(w)) => assert!(w.capabilities.iter().any(|c| c == "worktrees")),
@@ -155,7 +153,7 @@ impl Conn {
     /// Send the request `ask` makes, waiting for nothing: its id.
     pub async fn send(&mut self, ask: impl FnOnce(u64) -> ClientMsg) -> u64 {
         self.next += 1;
-        proto::send_client_on(&mut self.wr, 0, &ask(self.next), self.version).await.unwrap();
+        proto::send_on(&mut self.wr, 0, &ask(self.next)).await.unwrap();
         self.next
     }
 
@@ -173,11 +171,10 @@ impl Conn {
         }
     }
 
-    /// The next message sent, read in the shape of this connection's
-    /// version.
+    /// The next message sent.
     pub async fn heard(&mut self) -> ServerMsg {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("timed out").unwrap().unwrap();
-        proto::decode_server_on(&frame, self.version).unwrap().1
+        proto::decode_on::<ServerMsg>(&frame).unwrap().1
     }
 
     /// Ask for the worktrees: what the daemon lists.

@@ -298,7 +298,7 @@ impl Link {
     /// The next message, credit granted for it; `None` once hung up.
     async fn read(&mut self) -> Option<(u16, ServerMsg)> {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("the daemon is quiet").ok()??;
-        let (channel, msg) = proto::decode_server_on(&frame, proto::PROTOCOL_VERSION).unwrap();
+        let (channel, msg) = proto::decode_on::<ServerMsg>(&frame).unwrap();
         if msg.credited() > 0 {
             let credit = ClientMsg::Credit { bytes: u32::try_from(msg.credited()).unwrap() };
             let _ = proto::send_on(&mut self.wr, channel, &credit).await;

@@ -99,7 +99,6 @@ fn start(session: &str, with: Conversation) -> impl FnOnce(u64) -> ClientMsg {
 struct Client {
     rd: proto::Reader<ReadHalf<DuplexStream>>,
     wr: proto::Writer<WriteHalf<DuplexStream>>,
-    version: u32,
     next_id: u64,
     sessions: Vec<SessionInfo>,
 }
@@ -132,7 +131,7 @@ impl Client {
     /// Hello said on `ours`, in `version`, and if `subscribe`, subscribed.
     async fn said_hello(ours: DuplexStream, version: u32, subscribe: bool) -> Client {
         let (r, w) = tokio::io::split(ours);
-        let mut c = Client { rd: proto::reader(r), wr: proto::writer(w), version, next_id: 1, sessions: vec![] };
+        let mut c = Client { rd: proto::reader(r), wr: proto::writer(w), next_id: 1, sessions: vec![] };
         proto::send_hello(&mut c.wr, &Hello { version, name: "alice".into() }).await.unwrap();
         assert!(matches!(proto::recv_greeting(&mut c.rd).await.unwrap(), Some(Greeting::Welcome(_))));
         if subscribe {
@@ -142,19 +141,18 @@ impl Client {
         c
     }
 
-    /// Send `ask` with a fresh id, in this client's version's shape: the id.
+    /// Send `ask` with a fresh id: the id.
     async fn send(&mut self, ask: impl FnOnce(u64) -> ClientMsg) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        proto::send_client_on(&mut self.wr, 0, &ask(id), self.version).await.unwrap();
+        proto::send_on(&mut self.wr, 0, &ask(id)).await.unwrap();
         id
     }
 
-    /// The next message, read in this client's version's shape, its
-    /// listing kept.
+    /// The next message, its listing kept.
     async fn next(&mut self) -> ServerMsg {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("the daemon is quiet").unwrap();
-        let (_, msg) = proto::decode_server_on(&frame.expect("the daemon hung up"), self.version).unwrap();
+        let (_, msg) = proto::decode_on::<ServerMsg>(&frame.expect("the daemon hung up")).unwrap();
         match &msg {
             ServerMsg::Snapshot { sessions, .. } => self.sessions.clone_from(sessions),
             ServerMsg::Event { change, .. } => change.apply(&mut self.sessions),

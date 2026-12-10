@@ -147,6 +147,9 @@ impl Core {
             Ok(ServerMsg::Snapshot { .. } | ServerMsg::Resumed { .. }) => Ok(()),
             Ok(_) => Err(Error::NoDaemon("it didn't answer the subscription with a snapshot".into())),
             Err(Error::Refused(why)) => Err(Error::NoDaemon(format!("it refused the subscription: {why}"))),
+            Err(Error::NotAnswered(why)) => {
+                Err(Error::NoDaemon(format!("its answer to the subscription couldn't be read: {why}")))
+            }
             Err(e) => Err(e),
         };
         if let Err(e) = subscribed {
@@ -191,10 +194,7 @@ impl Core {
             false => proto::recv_greeting(rd).await,
         };
         match greeted {
-            Ok(Some(Greeting::Welcome(welcome))) => {
-                let version = proto::daemon_version(VERSION, &welcome.capabilities);
-                Ok((welcome, Speech::Legacy { version }))
-            }
+            Ok(Some(Greeting::Welcome(welcome))) => Ok((welcome, Speech::Legacy)),
             Ok(Some(Greeting::Refused(why))) => match proto::older_than_legacy(&why) {
                 Some(older) => Err(Error::NoDaemon(older)),
                 None => Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why)))),
@@ -249,7 +249,6 @@ impl Core {
     /// Make `link`, subscribed, the client's connection.
     fn install(self: &Arc<Self>, link: Arc<Link>) {
         *self.capabilities.lock().unwrap() = link.capabilities.clone();
-        self.reached_for_releases(&link);
         // The connection it takes the place of, if one is still there
         // (only beside one in doubt): ended once this is the client's, so
         // the client is never without one and nothing dials meanwhile.

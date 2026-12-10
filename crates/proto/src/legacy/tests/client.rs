@@ -4,7 +4,6 @@
 
 use super::{golden, release_agrees_on_every_variant_but};
 use crate::legacy::{self, PROTOCOL_VERSION};
-use crate::shape::with_peer;
 use yori_golden::{debug, legacy_holds_every_variant, samples};
 
 #[test]
@@ -78,13 +77,11 @@ fn release_agrees_on_every_client_message() {
             _ => shown,
         }
     };
-    with_peer(PROTOCOL_VERSION, || {
-        yori_golden::release_agrees_on_every_variant::<legacy::ClientMsg, crate::ClientMsg>(
-            &golden(),
-            "client/ClientMsg",
-            shown,
-        )
-    });
+    yori_golden::release_agrees_on_every_variant::<legacy::ClientMsg, crate::ClientMsg>(
+        &golden(),
+        "client/ClientMsg",
+        shown,
+    );
 }
 
 /// Every daemon message but `Status`, whose type is 0.1.1's no longer: its
@@ -97,7 +94,6 @@ fn release_agrees_on_every_client_message() {
 fn release_agrees_on_every_daemon_message_but_status_and_the_structures() {
     release_agrees_on_every_variant_but::<legacy::ServerMsg, crate::ServerMsg>(
         "client/ServerMsg",
-        PROTOCOL_VERSION,
         &["Status", "Snapshot", "Joined", "Event"],
     );
 }
@@ -167,9 +163,9 @@ fn what_is_kept_unseen_leaves_the_bytes_said_in_legacy_as_with_none() {
     };
     let said_with: [&dyn Fn(usize) -> crate::ServerMsg; 2] = [&snapshot, &event];
     for msg in said_with {
-        let said = crate::encode_server_on(0, &msg(3), PROTOCOL_VERSION).unwrap();
-        assert_eq!(said, crate::encode_server_on(0, &msg(0), PROTOCOL_VERSION).unwrap(), "{:?}", msg(3));
-        assert_eq!(crate::decode_server_on(&said, PROTOCOL_VERSION).unwrap(), (0, msg(0)));
+        let said = crate::encode_on(0, &msg(3)).unwrap();
+        assert_eq!(said, crate::encode_on(0, &msg(0)).unwrap(), "{:?}", msg(3));
+        assert_eq!(crate::decode_on::<crate::ServerMsg>(&said).unwrap(), (0, msg(0)));
     }
 }
 
@@ -181,7 +177,6 @@ fn what_is_kept_unseen_leaves_the_bytes_said_in_legacy_as_with_none() {
 fn release_agrees_on_every_change_but_the_structures() {
     release_agrees_on_every_variant_but::<legacy::Change, crate::Change>(
         "client/Change",
-        PROTOCOL_VERSION,
         &["SessionAdded", "Structure", "Pins"],
     );
 }
@@ -234,10 +229,10 @@ async fn release_agrees_on_a_frame_on_a_channel() {
     let golden = golden();
     let kept = legacy::frame(&legacy::encode_on(CHANNEL, &framed()).expect("encoding")).expect("its frame");
     let body = crate::recv_frame(&mut crate::reader(&kept[..])).await.expect("a frame").expect("a frame");
-    let (channel, message) = crate::decode_client_on(&body, PROTOCOL_VERSION).expect("decoding");
+    let (channel, message) = crate::decode_on::<crate::ClientMsg>(&body).expect("decoding");
     assert_eq!((channel, debug(&message)), (CHANNEL, debug(&framed())), "0.1.1 reads otherwise");
     let mut sent = crate::writer(Vec::new());
-    let body = crate::encode_client_on(channel, &message, PROTOCOL_VERSION).expect("encoding");
+    let body = crate::encode_on(channel, &message).expect("encoding");
     crate::send_frame(&mut sent, body.into()).await.expect("sending");
     assert_eq!(sent.get_ref(), &kept, "0.1.1 frames otherwise");
     golden.check(CHANNEL_FILE, sent.get_ref());
