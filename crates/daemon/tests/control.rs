@@ -1541,44 +1541,6 @@ async fn an_ask_moves_with_driving_and_ends_when_the_asker_goes_or_nobody_drives
 }
 
 #[tokio::test]
-async fn clients_of_older_versions_read_every_presence_in_their_shape_and_still_drive() {
-    let d = Daemon::new();
-    let mut alice = Client::connect(&d, "alice", Role::Owner).await;
-    // Kai's client speaks 17 (no `asking`), Vera's 15 (no `looking` either).
-    let mut kai = Client::connect_speaking(&d, "kai", Role::Editor, None, 17).await;
-    let mut vera = Client::connect_speaking(&d, "vera", Role::Viewer, None, 15).await;
-    let mut mia = Client::connect(&d, "mia", Role::Editor).await;
-    let (one, _) = two_terminals(&mut alice).await;
-    let k1 = kai.attach(&one).await; // nobody drives it: kai does
-    kai.until_drives(k1, true).await;
-    let v1 = vera.attach(&one).await;
-    let m1 = mia.attach(&one).await;
-    let a1 = alice.attach(&one).await;
-    alice.looks(a1, true).await;
-    kai.types(k1, "from-a-client-of-17\r").await;
-    alice.until_seen(a1, "from-a-client-of-17").await;
-    vera.until_seen(v1, "from-a-client-of-17").await;
-    vera.until_driver(v1, Some(kai.id)).await;
-    // Mia asks him: he is asked, and those of this version see who asks.
-    mia.take(m1).await.unwrap();
-    kai.until(k1, |s| s.asked_by == [mia.id]).await;
-    alice.until(a1, |s| s.presence.as_ref().is_some_and(|p| p.members.iter().any(|m| m.asking))).await;
-    assert!(kai.askers(k1).is_empty(), "version 17 reads nobody asking");
-    // He hands over, as version 17 did.
-    kai.give(k1, mia.id).await.unwrap();
-    mia.until_drives(m1, true).await;
-    kai.until_driver(k1, Some(mia.id)).await;
-    vera.until_driver(v1, Some(mia.id)).await;
-    assert!(!kai.drives(k1));
-    // Whoever looks, version 15 reads nobody looking; 17 reads alice.
-    let alice_id = alice.id;
-    kai.until(k1, |s| s.lookers.last().is_some_and(|l| l.contains(&alice_id))).await;
-    vera.round_trip().await;
-    assert!(vera.channels[&v1].lookers.iter().all(Vec::is_empty));
-    end(&mut alice, "session").await;
-}
-
-#[tokio::test]
 async fn an_ask_nobody_answers_ends_unanswered_after_its_wait_on_both_sides() {
     let d = asks_wait(Duration::from_millis(600)).await;
     let mut alice = Client::connect(&d, "alice", Role::Owner).await;
@@ -2458,10 +2420,9 @@ async fn you_and_the_order_of_asks_are_the_daemons_word() {
 }
 
 #[tokio::test]
-async fn who_has_access_changing_is_told_to_owners_of_20_and_no_one_else() {
+async fn who_has_access_changing_is_told_to_owners_and_no_one_else() {
     let (_home, d) = homed().await;
     let mut alice = Client::connect(&d, "alice", Role::Owner).await;
-    let mut bob = Client::connect_speaking(&d, "bob", Role::Owner, None, 19).await;
     let (one, _) = two_terminals(&mut alice).await;
     let session = one.split('/').next().unwrap().to_string();
     let accesses = |c: &Client| c.accesses;
@@ -2490,59 +2451,18 @@ async fn who_has_access_changing_is_told_to_owners_of_20_and_no_one_else() {
     while accesses(&alice) < before + 2 {
         alice.read().await;
     }
-    // Neither a member nor a client of 19 is sent it.
+    // A member isn't sent it.
     kai.round_trip().await;
-    bob.round_trip().await;
-    bob.read_for(Duration::from_millis(200)).await;
     assert_eq!(accesses(&kai), 0);
-    assert_eq!(accesses(&bob), 0);
-    assert_eq!(bob.unreadable, 0, "nothing a client of 19 can't read");
-    // It took no seq: the next event reaches the owner of 19 (and alice)
-    // with none missing (each client checks every event is the next).
+    // It took no seq: the next event reaches the owner with none missing
+    // (each client checks every event is the next).
     end(&mut alice, "session").await;
     let exited = |l: &[SessionInfo]| {
         l.iter()
             .filter(|s| s.name == session)
             .all(|s| s.terminals.iter().all(|t| matches!(t.state, yori_proto::TerminalState::Exited { .. })))
     };
-    bob.until_listed(exited).await;
     alice.until_listed(exited).await;
-}
-
-#[tokio::test]
-async fn a_client_of_19_is_told_in_words_and_sent_nothing_it_cant_read() {
-    let d = Daemon::new();
-    let mut alice = Client::connect(&d, "alice", Role::Owner).await;
-    let mut kai = Client::connect_speaking(&d, "kai", Role::Editor, None, 19).await;
-    let mut bob = Client::connect_speaking(&d, "bob", Role::Owner, None, 19).await;
-    let (one, _) = two_terminals(&mut alice).await;
-    let a1 = alice.attach(&one).await;
-    let k1 = kai.attach(&one).await;
-    let b1 = bob.attach(&one).await;
-    alice.until_drives(a1, true).await;
-    kai.types(k1, "nowhere").await;
-    kai.take(k1).await.unwrap();
-    alice.until(a1, |s| s.asked_by.contains(&kai.id)).await;
-    alice.not_now(a1, kai.id).await.unwrap();
-    // 19's shape: who said it isn't sent.
-    kai.until_ended(k1, AskOutcome::TurnedDown { by: None }).await;
-    let e = kai.take(k1).await.unwrap_err();
-    assert!(e.starts_with("alice said not now: ask again in "), "in the daemon's words: {e}");
-    alice.give(a1, kai.id).await.unwrap();
-    kai.until_drives(k1, true).await;
-    alice.take(a1).await.unwrap();
-    kai.until_drives(k1, false).await;
-    bob.until_driver(b1, Some(alice.id)).await;
-    let mark = alice.marks(a1).await;
-    kai.until_seen(k1, &mark).await;
-    bob.until_seen(b1, &mark).await;
-    for (c, ch) in [(&kai, k1), (&bob, b1)] {
-        assert_eq!(c.unreadable, 0, "nothing a client of 19 can't read");
-        assert!(c.channels[&ch].moved.is_empty() && c.channels[&ch].notices.is_empty());
-        let p = c.channels[&ch].presence.as_ref().unwrap();
-        assert!(p.members.iter().all(|m| !m.you && m.ask_order.is_none()), "19's shape: no you, no order");
-    }
-    end(&mut alice, "session").await;
 }
 
 /// "Not now", said by `name` (`you`: the receiver's own person), as a

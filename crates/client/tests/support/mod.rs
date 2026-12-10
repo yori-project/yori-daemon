@@ -21,6 +21,7 @@ use std::time::Duration;
 use yori_client::{Attachment, Client, Event, Options, Session, SessionList, Size, Terminal, TerminalId};
 
 pub mod forwarder;
+pub mod member;
 
 /// How long any one condition may take: long enough for a terminal's
 /// start that starts the machine's holder too, which execs the whole debug

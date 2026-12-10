@@ -14,7 +14,6 @@ use anyhow::{Result, bail};
 use std::io::Write;
 use std::time::Duration;
 use yori_proto::{ClientMsg, DaemonStatus, ServerMsg};
-use yori_version::Version;
 
 /// How long `yori --version` waits for a running daemon to answer.
 const ASK_WAIT: Duration = Duration::from_secs(1);
@@ -40,7 +39,7 @@ pub fn exit_saying(said: clap::Error) -> ! {
 fn told_by_the_running_daemon() -> Option<String> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let (status, latest) = runtime.block_on(async { tokio::time::timeout(ASK_WAIT, asked()).await.ok()?.ok() })?;
-    newer_release(&latest?, Version::parse(&status.build.version).release)
+    newer_release(&latest?, &status.build.release)
 }
 
 /// The running daemon's `Status`, and the latest release it told this

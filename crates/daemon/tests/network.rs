@@ -639,34 +639,6 @@ async fn a_trust_store_from_before_a_machines_last_reach_is_read_with_none_and_k
 }
 
 #[tokio::test]
-async fn a_client_before_the_machines_last_reach_is_listed_them_in_its_own_shape() {
-    // `MachineInfo::seen_ago` came with `MACHINE_SEEN_SINCE`: a client of
-    // the version before reads the list as it always did.
-    let home = Scratch::new(LOOPBACK);
-    let (daemon, _on) = daemon_in(&home.0, true).await;
-    let mut local = Local::new(&daemon).await;
-    let build = *DeviceKey::generate().unwrap().public().as_bytes();
-    add_machine(&mut local, build, "build").await;
-    local.ask(|id| ClientMsg::MachineReached { id, key: build, refused: None }).await;
-    let older = proto::MACHINE_SEEN_SINCE - 1;
-    let (ours, theirs) = tokio::io::duplex(1 << 20);
-    let (r, w) = tokio::io::split(theirs);
-    drop(tokio::spawn(daemon.clone().serve(r, w, Grant::Machine)));
-    let (r, w) = tokio::io::split(ours);
-    let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-    proto::send_hello(&mut wr, &Hello { version: older, name: "alice".into() }).await.unwrap();
-    assert!(matches!(proto::recv_greeting(&mut rd).await.unwrap(), Some(Greeting::Welcome(_))));
-    proto::send_on(&mut wr, 0, &ClientMsg::Machines { id: 1 }).await.unwrap();
-    let frame = timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap().unwrap().unwrap();
-    match proto::decode_server_on(&frame, older).unwrap() {
-        (0, ServerMsg::Machines { machines, .. }) => assert_eq!(machines[0].seen_ago, None),
-        other => panic!("{other:?}"),
-    }
-    // Read in this version's shape, it is a byte short: it was left out.
-    assert!(proto::decode_server_on(&frame, proto::MACHINE_SEEN_SINCE).is_err());
-}
-
-#[tokio::test]
 async fn a_member_leaving_for_good_is_answered_before_a_daemon_left_with_nobody_stops_listening() {
     // The last member's key gives up its only role. With
     // nobody left to let in the daemon stops listening, which closes every

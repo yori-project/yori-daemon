@@ -25,7 +25,9 @@ impl std::fmt::Display for BuildInfo {
     }
 }
 
-/// Which build a daemon is, as major 1 says it.
+/// Which build a daemon is: its release and the hash of its binary. The
+/// same in every major; legacy's numbers beside it (holder generation and
+/// revision, state format) are filled where legacy is said, and only there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Build {
     /// Its release, `0.1.2`.
@@ -34,10 +36,19 @@ pub struct Build {
     pub build: String,
 }
 
-/// The reply to `Status`.
+impl std::fmt::Display for Build {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (build {})", self.release, self.build)
+    }
+}
+
+/// The reply to `Status`. Legacy says it as 0.1.1 did, without the files
+/// left alone, which only major 1 carries: its bytes are legacy's own
+/// type's ([`crate::legacy::DaemonStatus`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "crate::legacy::DaemonStatus", from = "crate::legacy::DaemonStatus")]
 pub struct DaemonStatus {
-    pub build: BuildInfo,
+    pub build: Build,
     pub pid: u32,
     pub holders: Vec<HolderInfo>,
     pub terminals: Vec<TerminalStatus>,
@@ -46,6 +57,38 @@ pub struct DaemonStatus {
     /// Terminals whose program ended while no daemon was there to show it
     /// (during a restart), with the exit code if it had one.
     pub ended: Vec<EndedTerminal>,
+    /// Each kind of file the daemon left as it was, never writing it, and
+    /// why.
+    pub left_alone: Vec<FileLeftAlone>,
+}
+
+/// A kind of file the daemon left as it was, never written, and why.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FileLeftAlone {
+    /// Its kind, as the file's schema names it (`sessions`, `history`, …).
+    pub kind: String,
+    pub why: LeftAlone,
+}
+
+/// Why a file is left as it is: never written, since what it holds would
+/// be lost.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LeftAlone {
+    /// It is in this file major, newer than this release reads.
+    NewerMajor(u32),
+    /// It requires these features, which this release lacks.
+    Lacks(Vec<String>),
+}
+
+impl std::fmt::Display for LeftAlone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LeftAlone::NewerMajor(major) => write!(f, "it is in file major {major}, newer than this release reads"),
+            LeftAlone::Lacks(features) => {
+                write!(f, "it needs features this release lacks: {}", features.join(", "))
+            }
+        }
+    }
 }
 
 /// A terminal whose program ended while no daemon was running.

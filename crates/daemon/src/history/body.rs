@@ -31,6 +31,11 @@ struct Schemas {
 
 static SCHEMAS: LazyLock<Schemas> = LazyLock::new(|| Schemas { header: file_body(), entry: file_record() });
 
+/// A history file's kind, as its schema names it.
+pub(super) fn kind() -> String {
+    SCHEMAS.header.kind().into()
+}
+
 /// Read the schemas now, as the history is made, rather than as a session
 /// records its first entry: that entry is often a terminal's start, which
 /// is recorded between its program starting and its listing, and reading

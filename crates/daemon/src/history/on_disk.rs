@@ -10,8 +10,8 @@ use anyhow::{Context as _, anyhow, bail};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use yori_net::file_format::{FileFormat, NotThisFormat};
-use yori_proto::HistoryEntry;
 use yori_proto::keeping::{NeedsFeatures, NotRead};
+use yori_proto::{HistoryEntry, LeftAlone};
 
 /// What a history file starts with (`yorihist`, then its format): this
 /// build writes [`FORMAT`] and reads every format a released build wrote;
@@ -105,6 +105,16 @@ pub(super) enum Left {
     Newer(u32),
     /// It requires features this build lacks.
     NeedsFeatures(NeedsFeatures),
+}
+
+impl Left {
+    /// Why, as a daemon's status says it.
+    pub(super) fn why(&self) -> LeftAlone {
+        match self {
+            Left::Newer(format) => LeftAlone::NewerMajor(*format),
+            Left::NeedsFeatures(needs) => LeftAlone::Lacks(needs.lacking.clone()),
+        }
+    }
 }
 
 impl std::fmt::Display for Left {

@@ -359,26 +359,16 @@ async fn a_right_code_with_nobody_waiting_to_confirm_it_is_refused() {
 async fn invite_rm_takes_an_invite_away_and_whoever_waits_is_told() {
     let home = Scratch::new();
     let (daemon, _on, _) = daemon_in(&home.0).await;
-    // A client of 19 waits on one, told in words; this version's on
-    // another, told as a value, with its time left by this machine's clock.
-    let mut old = Local::speaking(&daemon, Grant::Machine, 19).await;
+    // Whoever waits on it is told as a value, with its time left by this
+    // machine's clock.
     let mut alice = Local::new(&daemon, Grant::Machine).await;
     alice.session(&home.0, "pair").await;
-    let (on_old, by_old, _) = old.invite("pair", Role::Viewer, 600).await;
-    assert_eq!(by_old.expires_in, None, "19's shape");
     let (channel, invite, _) = alice.invite("pair", Role::Viewer, 600).await;
     assert!(invite.expires_in.is_some_and(|left| (590..=600).contains(&left)), "{invite:?}");
-    for id in [by_old.id, invite.id] {
-        assert!(matches!(
-            alice.ask(|r| ClientMsg::InviteRemove { id: r, invite: id }).await,
-            (0, ServerMsg::Done { .. })
-        ));
-    }
-    let why = old.next_on(on_old, |m| match m {
-        ServerMsg::InviteEnded { why } => Some(why.clone()),
-        _ => None,
-    });
-    assert!(timeout(WAIT, why).await.unwrap().contains("taken away"));
+    assert!(matches!(
+        alice.ask(|r| ClientMsg::InviteRemove { id: r, invite: invite.id }).await,
+        (0, ServerMsg::Done { .. })
+    ));
     let how = alice.next_on(channel, |m| match m {
         ServerMsg::InviteOver { how } => Some(how.clone()),
         _ => None,

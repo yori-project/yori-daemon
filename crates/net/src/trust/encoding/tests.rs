@@ -20,6 +20,7 @@ use crate::secret::Secret;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use yori_golden::GoldenFolder;
+use yori_proto::LeftAlone;
 use yori_proto::keeping::{OrUnknown, OtherKeys};
 use yori_proto::letter::Covers;
 
@@ -167,11 +168,11 @@ fn a_store_requiring_a_feature_this_release_lacks_is_left_alone_before_the_rest_
     for (written, why) in [
         (
             r#"{"format": 1, "required": ["expiring-devices"], "devices": 7}"#,
-            "it needs features this release lacks: expiring-devices",
+            LeftAlone::Lacks(vec!["expiring-devices".into()]),
         ),
-        (r#"{"format": 2, "required": 7}"#, "it is in format 2, newer than this release reads"),
+        (r#"{"format": 2, "required": 7}"#, LeftAlone::NewerMajor(2)),
     ] {
-        assert_eq!(Trust::decode(written.as_bytes()).unwrap(), Decoded::LeftAlone(why.into()));
+        assert_eq!(Trust::decode(written.as_bytes()).unwrap(), Decoded::LeftAlone(why.clone()));
         let home = Scratch::new("trust-required");
         std::fs::write(trust_file(&home.0), written).unwrap();
         assert!(matches!(load(&home.0), TrustLoad::LeftAlone(said) if said == why), "{written}");
@@ -224,7 +225,7 @@ fn later_json() -> Value {
 fn decoded(written: &Value) -> Trust {
     match Trust::decode(written.to_string().as_bytes()).unwrap() {
         Decoded::Trust(read) => read,
-        Decoded::LeftAlone(why) => panic!("left alone: {why}"),
+        Decoded::LeftAlone(why) => panic!("left alone: {why:?}"),
     }
 }
 

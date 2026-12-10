@@ -3358,6 +3358,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "yori-golden",
+ "yori-version",
 ]
 
 [[package]]

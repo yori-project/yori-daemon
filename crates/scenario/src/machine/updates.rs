@@ -48,9 +48,9 @@ impl Machine {
     async fn answers_as(&self, to: &str) -> Result<()> {
         let answers = || async {
             let status = self.status().await.map_err(|e| format!("{e:#}"))?;
-            match yori_version::Version::parse(&status.build.version).release == to {
+            match status.build.release == to {
                 true => Ok(()),
-                false => Err(format!("it answers as {}", status.build.version)),
+                false => Err(format!("it answers as {}", status.build)),
             }
         };
         crate::wait::poll(UPDATE_TIME, answers)

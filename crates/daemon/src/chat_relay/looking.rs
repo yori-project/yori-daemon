@@ -63,13 +63,13 @@ impl Inner {
     /// alone for them, and none can be opened.
     pub(super) fn ready(&mut self, session: u64, log: &Log) -> Result<(Roles, Arc<Keys>), WhyWaits> {
         let roles = (self.roles)(session).ok_or(WhyWaits::Roles)?;
-        if self.too_new.contains(&session) {
+        if self.too_new.contains_key(&session) {
             return Err(WhyWaits::NewerBuild);
         }
         self.read_again(session, log);
         match self.left_alone.get(&session) {
             Some(why) => Err(*why),
-            None if self.too_new.contains(&session) => Err(WhyWaits::NewerBuild),
+            None if self.too_new.contains_key(&session) => Err(WhyWaits::NewerBuild),
             None => Ok((roles, self.keys.clone().map_err(|_| WhyWaits::RelayKeys)?)),
         }
     }

@@ -1,6 +1,6 @@
 //! Who drives a terminal: people, how control moved, and how an ask to drive ended.
 
-use crate::{Fingerprint, PRIVATE_MOVE_SINCE, TELLS_SINCE, shape};
+use crate::{Fingerprint, PRIVATE_MOVE_SINCE, TELLS_SINCE};
 use serde::{Deserialize, Serialize};
 
 /// The most asks one terminal keeps waiting at once: the
@@ -15,12 +15,8 @@ pub const MAX_ASKS: usize = 16;
 pub enum AskOutcome {
     /// They drive now.
     Handed,
-    /// The driver said not now (`TurnDown`): `by`, from version 20, in the
-    /// other side's shape (`None` from an older daemon).
-    TurnedDown {
-        #[serde(default, skip_serializing_if = "shape::before_20", deserialize_with = "shape::since_20")]
-        by: Option<Person>,
-    },
+    /// The driver said not now (`TurnDown`): `by` who.
+    TurnedDown { by: Option<Person> },
     /// The asker took it back (`CancelAsk`).
     Cancelled,
     /// Someone else drives now, member `to`: the ask is put to them, and
@@ -97,15 +93,13 @@ pub enum ControlHow {
     /// The program ended: nobody drives.
     Ended,
     /// `by`, an Owner of its session, took it into a private session of
-    /// their own: nobody drives. Version 27
-    /// ([`PRIVATE_MOVE_SINCE`]): never told to an older peer
-    /// ([`ControlHow::since`]).
+    /// their own: nobody drives.
     TakenPrivate { by: Person },
 }
 
 impl ControlHow {
-    /// The version that added it: a `ControlMoved` or a history entry with
-    /// it is never sent to an older peer.
+    /// The legacy version that added it, as a history entry with it says
+    /// its own.
     pub fn since(&self) -> u32 {
         match self {
             ControlHow::TakenPrivate { .. } => PRIVATE_MOVE_SINCE,

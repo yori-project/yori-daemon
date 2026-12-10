@@ -2,6 +2,7 @@
 //! and what waits on it, the requests waiting for their answers and the
 //! channels open on it, and the task that writes its frames.
 
+use super::speech::Speech;
 use super::{Wr, chat, exec, files, sharing, worktrees};
 use crate::Error;
 use bytes::Bytes;
@@ -82,9 +83,8 @@ pub(crate) struct Link {
     /// the grant gives anywhere (an Owner of one session says Owner too).
     pub(super) sees_all: bool,
     pub(super) capabilities: Vec<String>,
-    /// The version its daemon speaks ([`proto::daemon_version`]): what it
-    /// sends is read in that version's shape.
-    pub(super) version: u32,
+    /// How its frames are said and read.
+    pub(super) speech: Speech,
     pub(super) out: mpsc::Sender<Bytes>,
     pub(super) waiting: Mutex<HashMap<u64, Waiter>>,
     pub(super) routes: Mutex<HashMap<u16, Route>>,
@@ -102,12 +102,11 @@ pub(crate) struct Link {
 }
 
 impl Link {
-    /// Send `msg` on `channel`, in the shape the daemon's version reads.
+    /// Send `msg` on `channel`, as the connection speaks.
     /// `Disconnected` once the connection has ended.
     pub async fn send(&self, channel: u16, msg: &ClientMsg) -> Result<(), Error> {
-        let frame =
-            proto::encode_client_on(channel, msg, self.version).map_err(|e| Error::NotAnswered(format!("{e:#}")))?;
-        self.out.send(Bytes::from(frame)).await.map_err(|_| Error::Disconnected)
+        let frame = self.speech.frame(channel, msg)?;
+        self.out.send(frame).await.map_err(|_| Error::Disconnected)
     }
 
     /// Queue `frame` for the daemon without waiting: `Busy` if too much is
@@ -124,8 +123,8 @@ impl Link {
     /// after what is already queued. Never dropped while the connection
     /// lasts, so the daemon always ends what the channel runs.
     pub fn close_soon(&self, channel: u16) {
-        let Ok(frame) = proto::encode_on(channel, &ClientMsg::Close) else { return };
-        match self.out.try_send(Bytes::from(frame)) {
+        let Ok(frame) = self.speech.frame(channel, &ClientMsg::Close) else { return };
+        match self.out.try_send(frame) {
             Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
             Err(mpsc::error::TrySendError::Full(frame)) => {
                 // Too much is waiting: queued by a task of its own, which

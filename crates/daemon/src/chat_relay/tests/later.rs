@@ -11,7 +11,7 @@ use prost::Message as _;
 use std::collections::BTreeMap;
 use std::path::Path;
 use yori_proto::chat::MAX_KEY_PACKAGE;
-use yori_proto::{CannotFollow, ChatPost, ChatRefusal, WhyWaits};
+use yori_proto::{CannotFollow, ChatPost, ChatRefusal, FileLeftAlone, LeftAlone, WhyWaits};
 
 /// A field no release of the major has yet: number 99, the varint 7.
 const UNKNOWN: [u8; 3] = [0x98, 0x06, 0x07];
@@ -123,6 +123,9 @@ fn a_chat_whose_file_needs_a_feature_this_release_lacks_is_left_alone_and_never_
     let machine = machine.restarted(ROOMY);
     let logged = machine.logged.lock().unwrap().join("\n");
     assert!(logged.contains("needs features this release lacks: later"), "{logged}");
+    // Each named for the daemon's status, by its kind.
+    let lacks = |kind: &str| FileLeftAlone { kind: kind.into(), why: LeftAlone::Lacks(vec!["later".into()]) };
+    assert_eq!(machine.relays.left_alone(), [lacks("chat-relay-hot"), lacks("chat-relay-item")]);
     for (session, device) in [(1, &ana), (2, &cy)] {
         let refused = machine.relays.post(session, &device.key, ChatPost::ToChat(Bytes::new())).unwrap();
         assert_eq!(refused, Err(ChatRefusal::Waits { why: WhyWaits::NewerBuild }));

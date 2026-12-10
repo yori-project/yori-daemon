@@ -27,7 +27,6 @@ fn no_other_notice_reads_as_input_taken_again() {
         include_str!("../config.rs"),
         include_str!("../conn.rs"),
         include_str!("../connection.rs"),
-        include_str!("../connection/what.rs"),
         include_str!("../credit.rs"),
         include_str!("../ended.rs"),
         include_str!("../forward.rs"),
@@ -123,7 +122,6 @@ fn no_other_notice_reads_as_input_taken_again() {
     ] {
         assert!(!other.ends_with(yori_proto::INPUT_TAKEN_AGAIN), "{other}");
     }
-    assert_eq!(t.taken_again_why(), yori_proto::input_taken_again("pair/1"));
 }
 
 /// Each change of the program's own status is told, in

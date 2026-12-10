@@ -1,8 +1,10 @@
-//! What a daemon reads from a client after the hello, and how it answers
-//! a message it doesn't know.
+//! What a daemon reads from a client after the hello, and what it says:
+//! each message as its area turns it into Yori's own, and the answer to a
+//! message it doesn't know or refuses alone.
 
-use super::channel_of;
+use super::{areas, channel_of};
 use crate::wire::yori::client::m1 as wire;
+use crate::{ClientMsg, ServerMsg};
 use anyhow::{Context as _, Result, bail};
 use prost::Message as _;
 use prost::encoding::{DecodeContext, decode_key, skip_field};
@@ -12,6 +14,8 @@ use wire::to_daemon::Message as ToDaemon;
 /// A frame from a client after its hello, as this daemon reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
+    /// A message, on its channel.
+    Message { channel: u16, msg: ClientMsg },
     /// A message this daemon doesn't know (its `oneof` arrived unset),
     /// answered [`Unsupported`]; the connection carries on.
     Unknown(Unsupported),
@@ -39,18 +43,31 @@ pub struct Unsupported {
 }
 
 /// The [`Request`] in a frame from a client: one on a channel out of
-/// range is refused alone. A frame that doesn't decode or a second hello
-/// is an error.
+/// range, or with a value its area refuses, is refused alone. A frame that
+/// doesn't decode or a second hello is an error.
 pub fn decode_request(frame: &[u8]) -> Result<Request> {
     let envelope = wire::ToDaemon::decode(frame).context("decoding a message")?;
+    let refused = |why: anyhow::Error| Request::Refused(Refusal { id: envelope.id, why: format!("{why:#}") });
     let channel = match channel_of(envelope.channel) {
         Ok(channel) => channel,
-        Err(why) => return Ok(Request::Refused(Refusal { id: envelope.id, why: format!("{why:#}") })),
+        Err(why) => return Ok(refused(why)),
     };
     match envelope.message {
         None => Ok(Request::Unknown(Unsupported { channel, id: envelope.id, field: unknown_field(frame) })),
         Some(ToDaemon::Hello(_)) => bail!("the client said hello twice"),
+        Some(case) => match areas::asked(envelope.id, case) {
+            Ok(msg) => Ok(Request::Message { channel, msg }),
+            Err(why) => Ok(refused(why)),
+        },
     }
+}
+
+/// `msg` on `channel` as its frame's body: none for a message no area of
+/// major 1 carries yet, which isn't said.
+pub fn encode_server(channel: u16, msg: &ServerMsg) -> Option<Vec<u8>> {
+    let message = areas::tell(msg)?;
+    let envelope = wire::FromDaemon { channel: channel.into(), id: msg.id().unwrap_or(0), message: Some(message) };
+    Some(envelope.encode_to_vec())
 }
 
 /// `unsupported` as its frame's body.

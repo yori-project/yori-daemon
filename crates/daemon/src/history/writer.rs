@@ -100,7 +100,7 @@ impl History {
             Op::Append { id, .. } | Op::Whole { id, .. } | Op::Typing { id, .. } | Op::Delete { id } => Some(*id),
             Op::Flush(_) => None,
         };
-        if session.is_some_and(|id| self.left.lock().unwrap().contains(&id)) {
+        if session.is_some_and(|id| self.left.lock().unwrap().contains_key(&id)) {
             return false;
         }
         match &*self.writer.lock().unwrap() {

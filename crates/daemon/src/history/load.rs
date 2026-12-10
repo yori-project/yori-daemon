@@ -2,17 +2,24 @@
 //! typing entries and the entries still held for a reconnect, and the
 //! sessions the daemon no longer has ended.
 
+use super::body;
 use super::bounds::set_aside_expire;
 use super::on_disk::{Left, Read, TYPING_SUFFIX, Unread, read_file, typing_whole, whole_file};
 use super::stored::{Stored, required_by};
 use super::writer::write_typing;
 use super::{Held, History, Key, Pending, RECONNECT, SessionLog};
 use crate::log::log;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use yori_proto::{ControlHow, ControlMove, Happened, HistoryEntry, Person};
+use yori_proto::{ControlHow, ControlMove, FileLeftAlone, Happened, HistoryEntry, Person};
 
 impl History {
+    /// Each kind of history file it left alone, and why.
+    pub fn left_alone(&self) -> Vec<FileLeftAlone> {
+        let left: BTreeSet<FileLeftAlone> = self.left.lock().unwrap().values().cloned().collect();
+        left.into_iter().collect()
+    }
+
     /// Read every history the home keeps (blocking: call it off the async
     /// threads, as a daemon starts, before any session comes back). A file
     /// that can't be read is moved aside, and a session's files a newer
@@ -79,7 +86,7 @@ impl History {
     /// write (`left`): its files are left as they are, and this build
     /// writes none of them.
     fn leave(&self, id: u64, what: &str, left: &Left) {
-        self.left.lock().unwrap().insert(id);
+        self.left.lock().unwrap().insert(id, FileLeftAlone { kind: body::kind(), why: left.why() });
         log!(
             self.log,
             "yori: session {id:016x}'s {what} file {left}: left as it is, and this build keeps none of that \
@@ -101,7 +108,7 @@ impl History {
             _ => required_by(&log.entries),
         };
         let Some(dir) = &self.dir else { return };
-        if self.left.lock().unwrap().contains(&id) {
+        if self.left.lock().unwrap().contains_key(&id) {
             return;
         }
         if whole {

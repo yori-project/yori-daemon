@@ -6,7 +6,7 @@ use crate::conn::Conn;
 use crate::served::Hangup;
 use crate::task_guard::TaskGuard;
 use crate::{Daemon, flush_wait};
-use yori_proto::{self as proto, ServerMsg};
+use yori_proto::ServerMsg;
 
 impl Daemon {
     /// Closed by the daemon: nothing it asked for is answered. Out of every
@@ -36,11 +36,7 @@ impl Daemon {
 pub(crate) async fn tell_why_hung_up(conn: &Conn, hung_up: bool) -> (Option<Hangup>, bool) {
     let hangup = conn.hangup.borrow().clone();
     let Some(Hangup::CutOff(why)) = hangup.clone().filter(|_| hung_up) else { return (hangup, false) };
-    let last = match conn.version >= proto::CHAT_SINCE {
-        true => ServerMsg::LetInNoMore { why },
-        false => ServerMsg::Error { id: None, message: why },
-    };
-    let telling = conn.out.send((0, last));
+    let telling = conn.out.send((0, ServerMsg::LetInNoMore { why }));
     let queued = tokio::time::timeout(flush_wait(), telling).await.is_ok_and(|sent| sent.is_ok());
     (hangup, queued)
 }

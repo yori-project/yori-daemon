@@ -62,19 +62,11 @@ pub enum ServerMsg {
     // A terminal's channel.
     /// The answer to `Attach`, the first message on the channel it opened:
     /// the terminal's address (`session/number`, or `session/name`), its
-    /// size and its screen as it is now. Live output follows. From version
-    /// 22, the terminal's id too: a
+    /// size and its screen as it is now. Live output follows. The
+    /// terminal's id too: a
     /// client attaches again by it, never by what a listing says is at the
-    /// address. In the other side's shape: `None` from an older daemon.
-    Attached {
-        id: u64,
-        terminal: String,
-        cols: u16,
-        rows: u16,
-        screen: Bytes,
-        #[serde(default, skip_serializing_if = "shape::before_22", deserialize_with = "shape::since_22")]
-        terminal_id: Option<u64>,
-    },
+    /// address.
+    Attached { id: u64, terminal: String, cols: u16, rows: u16, screen: Bytes, terminal_id: Option<u64> },
     /// Program output, in order, without clipboard reads.
     Output(Bytes),
     /// The screen as it is now, from scratch, after this channel fell

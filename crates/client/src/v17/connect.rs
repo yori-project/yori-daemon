@@ -6,6 +6,7 @@
 use super::hearing::hear;
 use super::link::{Link, write};
 use super::reader::read;
+use super::speech::Speech;
 use super::{Core, Halves, LOCAL, Rd, Remote, Transport, VERSION, Way, Wr};
 use crate::daemon::Patience;
 use crate::{Error, Options};
@@ -68,7 +69,12 @@ impl Core {
     /// subscribe, and start the task that replaces the connection whenever
     /// it ends, whose handle the caller owns.
     pub async fn connect(options: Options) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
-        let core = Arc::new(Core::new(options, Way::Local));
+        Core::connect_as(Core::new(options, Way::Local)).await
+    }
+
+    /// [`Core::connect`], for `core`, made and not yet connected.
+    pub(super) async fn connect_as(core: Core) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
+        let core = Arc::new(core);
         let mut reach = core.daemon.reach(Patience::LAUNCH);
         loop {
             let (r, w) = reach.next().await?.into_split();
@@ -118,12 +124,12 @@ impl Core {
         let bytes_read = Arc::new(AtomicU64::new(0));
         let r: Rd = Box::new(Counted { inner: r, read: bytes_read.clone() });
         let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-        let (welcome, speaking) = self.greeted(&mut rd, &mut wr, quic.as_ref()).await?;
+        let (welcome, speech) = self.greeted(&mut rd, &mut wr, quic.as_ref()).await?;
         let (out, frames) = mpsc::channel(OUT);
         let link = Arc::new(Link {
             me: welcome.client_id,
             sees_all: transport.owns_machine,
-            version: proto::daemon_version(speaking, &welcome.capabilities),
+            speech,
             capabilities: welcome.capabilities,
             out,
             waiting: Mutex::new(HashMap::new()),
@@ -160,18 +166,18 @@ impl Core {
     }
 
     /// Say hello on `rd` and `wr` (to another machine if `quic`): the
-    /// daemon's welcome, and the version it was said hello in.
+    /// daemon's welcome, and how the connection speaks.
     async fn greeted(
         &self,
         rd: &mut proto::Reader<Rd>,
         wr: &mut proto::Writer<Wr>,
         quic: Option<&yori_net::quic::Connection>,
-    ) -> Result<(Welcome, u32), Error> {
-        // The version a refusal named is said once, on the dial right after
-        // it: every other dial starts again at this one's, so a daemon
-        // moved onto a newer build is said hello to in it.
-        let speaking = self.speak.swap(VERSION, Ordering::Relaxed);
-        let hello = Hello { version: speaking, name: self.name.clone() };
+    ) -> Result<(Welcome, Speech), Error> {
+        #[cfg(feature = "test-hooks")]
+        if self.for_tests.speaks_major_one.load(Ordering::Relaxed) {
+            return super::major_one::greeted(rd, wr, &self.name).await;
+        }
+        let hello = Hello { version: VERSION, name: self.name.clone() };
         if proto::send_hello(wr, &hello).await.is_err() {
             return Err(self.why_closed(quic).await);
         }
@@ -185,26 +191,32 @@ impl Core {
             false => proto::recv_greeting(rd).await,
         };
         match greeted {
-            Ok(Some(Greeting::Welcome(welcome))) => Ok((welcome, speaking)),
-            // A daemon that refuses this version for another it speaks (a
-            // build from before daemons let in every version) is said
-            // hello to again in that one, at once (`Disconnected`: dial again).
-            Ok(Some(Greeting::Refused(why))) => {
-                if let Some(theirs) = proto::speaks(&why).filter(|v| *v != speaking) {
-                    self.speak.store(theirs, Ordering::Relaxed);
-                    return Err(Error::Disconnected);
-                }
-                Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why))))
+            Ok(Some(Greeting::Welcome(welcome))) => {
+                let version = proto::daemon_version(VERSION, &welcome.capabilities);
+                Ok((welcome, Speech::Legacy { version }))
             }
+            Ok(Some(Greeting::Refused(why))) => match proto::older_than_legacy(&why) {
+                Some(older) => Err(Error::NoDaemon(older)),
+                None => Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why)))),
+            },
             Ok(None) | Err(_) => Err(self.why_closed(quic).await),
         }
     }
 
-    /// Subscribe on `link`, resuming where this client's listing is: the
+    /// Subscribe on `link`, resuming where this client's listing is (unless
+    /// it waits for a fresh snapshot): the
     /// daemon's answer, or why there is none. `bytes_read` counts what has
     /// come on the connection.
     async fn subscribe_on(&self, link: &Link, bytes_read: &AtomicU64) -> Result<ServerMsg, Error> {
-        let after = self.listing.lock().unwrap().as_ref().map(|l| Resume { epoch: l.epoch, seq: l.seq });
+        // A listing that missed something asks for a fresh snapshot, on
+        // whichever connection.
+        let after = self
+            .listing
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|l| !l.resyncing)
+            .map(|l| Resume { epoch: l.epoch, seq: l.seq });
         let id = self.id();
         let asking = link.ask(id, ClientMsg::Subscribe { id, session: None, after });
         match link._quic.is_some() {
@@ -248,7 +260,7 @@ impl Core {
                 quic.close();
             }
         }
-        self.publish(&link);
+        self.publish();
         if link.is_gone() {
             // It ended meanwhile, before it was the connection: the reader
             // found none to take down.
@@ -308,13 +320,7 @@ impl Core {
         // Dialed: the handshake is done, so another machine may be dialed
         // while this one says hello (bounded too: the answer wait).
         drop(_turn);
-        match self.greet(remote, quic, false).await {
-            // Told the version it speaks: dialed again at once, saying it.
-            Err(Error::Disconnected) if self.speak.load(Ordering::Relaxed) != VERSION => {
-                Box::pin(self.dial(remote)).await
-            }
-            other => other.map(|_| ()),
-        }
+        self.greet(remote, quic, false).await.map(|_| ())
     }
 
     /// Ask the transport for a connection to `remote`, proving its key.

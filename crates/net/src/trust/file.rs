@@ -5,6 +5,7 @@ use super::{Decoded, MAX_TRUST_FILE, TRUST_FILE, Trust, aside};
 use crate::fs;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
+use yori_proto::LeftAlone;
 
 /// `trust.json` in `home`.
 pub fn trust_file(home: &Path) -> PathBuf {
@@ -17,8 +18,8 @@ pub enum TrustLoad {
     /// The store (empty if there was no file).
     Read(Trust),
     /// Not for this release: a newer format, or features it lacks. Left
-    /// as it is; why, in words.
-    LeftAlone(String),
+    /// as it is, and why.
+    LeftAlone(LeftAlone),
     /// It couldn't be read, and why: moved aside to `aside` (`None` if even
     /// that failed, and it is left where it is).
     Damaged { why: String, aside: Option<PathBuf> },

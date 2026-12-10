@@ -9,17 +9,29 @@
 //! its channel and id ([`Request`]); a client passes over a message it
 //! doesn't know ([`Told`]).
 //!
-//! Each area's messages join as cases of the envelopes' `oneof`s, each
-//! turned into its `ClientMsg` or `ServerMsg` beside [`Request`] and
-//! [`Told`].
+//! Each area's messages are cases of the envelopes' `oneof`s, each turned
+//! into its `ClientMsg` or `ServerMsg` by the area's own module, which
+//! checks it there ([`areas`] lists them, and says how to add one). A
+//! message no area carries yet isn't said in major 1 ([`encode_client`],
+//! [`encode_server`]).
 
+mod answers;
+mod areas;
+mod channel;
+mod checked;
+mod control;
 mod first;
+mod listing;
+mod people;
 mod request;
+mod sessions;
+mod status;
+mod terminals;
 mod told;
 
 pub use first::{Greeting, Hello, Welcome, decode_greeting, decode_hello, encode_greeting, encode_hello};
-pub use request::{Refusal, Request, Unsupported, decode_request, encode_refusal, encode_unsupported};
-pub use told::{Told, decode_told};
+pub use request::{Refusal, Request, Unsupported, decode_request, encode_refusal, encode_server, encode_unsupported};
+pub use told::{Told, decode_told, encode_client};
 
 use crate::MAX_CHANNELS;
 use anyhow::{Result, bail};

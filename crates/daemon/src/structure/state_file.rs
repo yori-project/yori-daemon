@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use yori_proto::keeping::{NeedsFeatures, NotRead};
+use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// `state/structure.state` in `home`.
 pub fn file(home: &Path) -> PathBuf {
@@ -105,12 +106,8 @@ impl Daemon {
                 self.convert_structure(home, &read).await;
                 self.kept_structure(home, read);
             }
-            Ok(Loaded::TooNew(format)) => self.leave_structure_alone(
-                home,
-                format!("is a newer build's (format {format}; this build reads {FORMAT})"),
-            ),
-            Ok(Loaded::NeedsFeatures(needs)) => self
-                .leave_structure_alone(home, format!("needs features this build lacks ({})", needs.lacking.join(", "))),
+            Ok(Loaded::TooNew(format)) => self.leave_structure_alone(home, LeftAlone::NewerMajor(format)),
+            Ok(Loaded::NeedsFeatures(needs)) => self.leave_structure_alone(home, LeftAlone::Lacks(needs.lacking)),
             Err(e) => self.set_structure_aside(home, e),
         }
     }
@@ -152,10 +149,14 @@ impl Daemon {
         }
     }
 
-    /// The structure file is left as it is (`why`, after "this machine's
-    /// structure file"): never written, and every edit refused, saying so.
-    fn leave_structure_alone(&self, home: &Path, why: String) {
+    /// The structure file is left as it is, for `why`: never written, and
+    /// every edit refused, saying so.
+    fn leave_structure_alone(&self, home: &Path, why: LeftAlone) {
         self.structure_left_alone.store(true, Ordering::SeqCst);
+        let why = match self.note_left_alone(FileLeftAlone { kind: body::kind(), why }) {
+            LeftAlone::NewerMajor(format) => format!("is a newer build's (format {format}; this build reads {FORMAT})"),
+            LeftAlone::Lacks(lacking) => format!("needs features this build lacks ({})", lacking.join(", ")),
+        };
         // Told to members too: no path of this machine's in it.
         let why = format!("this machine's structure file {why}, so it is left as it is");
         log!(

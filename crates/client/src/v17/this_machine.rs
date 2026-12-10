@@ -56,11 +56,12 @@ impl Core {
         }
     }
 
-    /// The version its daemon's build says (`0.2.0+a1b2c3d`), from `Status`: an
-    /// Owner of the machine only.
-    pub async fn version(&self) -> Result<String, Error> {
+    /// Its daemon's build, from `Status`: its release (`0.2.0`) and the
+    /// hash of its binary, the same whichever major the connection speaks.
+    /// An Owner of the machine only.
+    pub async fn version(&self) -> Result<proto::Build, Error> {
         match self.ask(|id| ClientMsg::Status { id }).await? {
-            ServerMsg::Status { status, .. } => Ok(status.build.version),
+            ServerMsg::Status { status, .. } => Ok(status.build),
             other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
         }
     }

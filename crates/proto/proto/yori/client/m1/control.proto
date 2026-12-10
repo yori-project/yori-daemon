@@ -1,0 +1,161 @@
+// Control of a terminal (D26): who is there and who drives, asking to
+// drive and how an ask ends, how control moved, and the notices about this
+// connection's input. Each request goes on the terminal's channel and is
+// answered `Done`.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/answers.proto";
+import "yori/client/m1/people.proto";
+
+// Drive the terminal: at once if nobody drives (or for an owner), else
+// the driver is asked.
+message TakeControl {}
+
+message ReleaseControl {}
+
+// The driver (or an owner) hands control to member `to`.
+message GiveControl {
+  uint64 to = 1;
+}
+
+// The driver turns member `by`'s ask down: "Not now".
+message TurnDown {
+  uint64 by = 1;
+}
+
+// This member takes back their own ask.
+message CancelAsk {}
+
+// Ask the driver for control, never taking it from them.
+message AskControl {}
+
+// Hand control back to the person who drove before this one, if they may
+// drive now, else to nobody.
+message HandBack {}
+
+// Who is here, who drives and the terminal's size: sent on every change.
+message Presence {
+  repeated Present members = 1;
+  // The member who drives; none when nobody does.
+  optional uint64 driver = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+// One member of the terminal's session, as its presence tells them.
+message Present {
+  uint64 id = 1;
+  string name = 2;
+  // 8 bytes: none for a connection that proved no key.
+  optional bytes fingerprint = 3;
+  Role role = 4;
+  bool watching = 5;
+  bool driving = 6;
+  // Looks at the terminal now.
+  bool looking = 7;
+  // Asks the driver for control.
+  bool asking = 8;
+  // The same person as the connection told.
+  bool you = 9;
+  // Where their ask is in the driver's queue, from 0.
+  optional uint32 ask_order = 10;
+}
+
+// Member `by` asks the driver for control: to every connection of the
+// person who drives.
+message ControlRequested {
+  uint64 by = 1;
+}
+
+// This connection's ask to drive ended, or moved to a new driver: to the
+// asker only.
+message AskEnded {
+  AskOutcome outcome = 1;
+}
+
+// Member `by`'s ask of this connection, the driver, ended: to the driver
+// only.
+message AskWithdrawn {
+  uint64 by = 1;
+  AskOutcome outcome = 2;
+}
+
+// How an ask ended.
+message AskOutcome {
+  oneof outcome {
+    // Control was handed to the asker.
+    Nothing handed = 1;
+    // The driver said "Not now".
+    TurnedDown turned_down = 2;
+    // The asker took it back.
+    Nothing cancelled = 3;
+    // Control moved to member `to`, whom the ask now waits on.
+    uint64 moved = 4;
+    // Nobody answered in time.
+    Nothing unanswered = 5;
+    // The terminal ended, or the asker can no longer drive.
+    Nothing ended = 6;
+  }
+
+  message TurnedDown {
+    // Who turned it down; none when the daemon doesn't name them.
+    Person by = 1;
+  }
+}
+
+// Control of this terminal moved, and how: to every watcher, after the
+// `Presence` that shows it.
+message ControlMoved {
+  Person from = 1;
+  Person to = 2;
+  ControlHow how = 3;
+}
+
+// How control moved.
+message ControlHow {
+  oneof how {
+    Nothing took = 1;
+    By handed = 2;
+    Nothing handed_back = 3;
+    Nothing first_key = 4;
+    Nothing attached = 5;
+    Nothing released = 6;
+    Nothing driver_left = 7;
+    Lowered lowered = 8;
+    Nothing ended = 9;
+    By taken_private = 10;
+  }
+
+  message By {
+    Person by = 1;
+  }
+
+  // The driver's role was lowered to Viewer, by `by` (none: by the daemon),
+  // an owner of the machine if `owner`.
+  message Lowered {
+    Person by = 1;
+    bool owner = 2;
+  }
+}
+
+// News about this connection on this terminal, as a value the client
+// words.
+message Notice {
+  oneof notice {
+    // Its keys go nowhere: someone else drives (`driver`, none if nobody
+    // does and this connection may not).
+    KeysGoNowhere keys_go_nowhere = 1;
+    // The terminal takes no more input for now.
+    Nothing input_stopped = 2;
+    // It takes input again.
+    Nothing input_taken_again = 3;
+    // One input wasn't delivered: too much was waiting.
+    Nothing input_refused_once = 4;
+  }
+
+  message KeysGoNowhere {
+    Person driver = 1;
+  }
+}

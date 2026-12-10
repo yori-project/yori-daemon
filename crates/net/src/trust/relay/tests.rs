@@ -21,7 +21,7 @@ pub(in crate::trust) fn reread(trust: &Trust) -> Trust {
 fn reread_text(text: &str) -> Trust {
     match Trust::decode(text.as_bytes()).unwrap() {
         Decoded::Trust(read) => read,
-        Decoded::LeftAlone(why) => panic!("left alone: {why}"),
+        Decoded::LeftAlone(why) => panic!("left alone: {why:?}"),
     }
 }
 

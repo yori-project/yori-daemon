@@ -1,5 +1,5 @@
 //! Who has control, as a daemon the test plays tells it on one terminal, and
-//! the playing of it on a daemon of every version. The app's pane and `yori
+//! the playing of it. The app's pane and `yori
 //! attach` each hear these scripts in their own test and assert the same
 //! literal sequences of what they say: the scripts and the playing are here
 //! once, so what the two hear can't drift apart.
@@ -7,13 +7,6 @@
 use super::{CHANNEL, FakeDaemon, proto};
 use crate::{Attachment, Client, Event, Size};
 use std::time::Duration;
-
-/// Every version a daemon may speak to this build, 17 to its own (no version
-/// keeps a client from a daemon), but the numbers no version has: a daemon is
-/// never read as speaking one.
-pub fn every_version() -> impl Iterator<Item = u32> {
-    (17..=proto::PROTOCOL_VERSION).filter(|version| !proto::NO_VERSIONS.contains(version))
-}
 
 /// The driver's side: Alice drives, Mia then Kai ask; she hands over to
 /// Kai, who hands back; Mia's ask goes unanswered.
@@ -63,11 +56,11 @@ pub fn as_the_asker() -> Vec<Vec<proto::ServerMsg>> {
 /// `steps` played by a daemon of `version` to an attachment, `each` handed
 /// every event it hears: each step sent and heard to its end before the
 /// next (an attachment keeps only the latest of who asks while it waits
-/// to be read), leaving out what a daemon of that version never sends.
+/// to be read).
 pub async fn play(version: u32, steps: Vec<Vec<proto::ServerMsg>>, mut each: impl FnMut(&Event)) {
     let (_client, mut d, mut a) = attached(version).await;
     for (n, step) in steps.into_iter().enumerate() {
-        for msg in step.into_iter().filter(|msg| sent_by(version, msg)) {
+        for msg in step {
             d.send(CHANNEL, &msg).await;
         }
         let end = format!("step {n}").into_bytes();
@@ -116,16 +109,6 @@ pub async fn hear_until(a: &mut Attachment, mark: &[u8], mut each: impl FnMut(&E
 
 /// How long a step may take to be heard.
 const HEARD_WITHIN: Duration = Duration::from_secs(10);
-
-/// Whether a daemon of `version` sends `msg`: news of control came after
-/// asks, and asks after 17.
-fn sent_by(version: u32, msg: &proto::ServerMsg) -> bool {
-    match msg {
-        proto::ServerMsg::ControlMoved(_) => version >= proto::TELLS_SINCE,
-        proto::ServerMsg::AskEnded { .. } | proto::ServerMsg::AskWithdrawn { .. } => version >= proto::ASKING_SINCE,
-        _ => true,
-    }
-}
 
 /// The people of these scripts: Alice (1, the attachment's person), Kai
 /// (2) and Mia (3), each with a role.

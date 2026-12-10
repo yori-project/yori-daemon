@@ -137,7 +137,7 @@ impl Log {
         }
         let seq = self.seq;
         for sub in self.subs.values_mut() {
-            let theirs = sub.person == person && sub.version >= yori_proto::SEEN_SINCE;
+            let theirs = sub.person == person;
             if theirs && !sub.missed && sub.sees(session) && sub.known.contains(&session) {
                 sub.queue_up(seq, change.clone());
             }

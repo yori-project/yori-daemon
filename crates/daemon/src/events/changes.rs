@@ -97,14 +97,14 @@ impl Events {
     }
 
     /// Connection `conn`'s grant gives it `role` in session `id` now: if its
-    /// subscription has been told of the session, and reads version 20, it is
+    /// subscription has been told of the session, it is
     /// told so (`Change::Role`), after what it was owed before. One
     /// subscriber's own, so never kept for resuming.
     pub fn role_changed(&self, conn: u64, id: u64, role: Role) {
         let mut log = self.log();
         let seq = log.seq;
         let Some(sub) = log.subs.get_mut(&conn) else { return };
-        if sub.version < yori_proto::TELLS_SINCE || sub.missed || !sub.known.contains(&id) {
+        if sub.missed || !sub.known.contains(&id) {
             return;
         }
         sub.queue_up(seq, Change::Role { session: id, role });

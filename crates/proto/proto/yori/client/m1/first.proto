@@ -1,0 +1,51 @@
+// Major 1's first frames: the client's hello, and the daemon's welcome
+// or refusal; and the answers a daemon gives a request it can't take.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/people.proto";
+
+// Who connects. No version: what each side can do is its capabilities.
+message Hello {
+  // The name its person goes by in sessions, for others to see; never an
+  // identity or a role.
+  string name = 1;
+  repeated string capabilities = 2;
+}
+
+// The connection is accepted.
+message Welcome {
+  // This connection's member id in every session it joins.
+  uint64 client_id = 1;
+  // The most the connection's grant gives, for the client to show; the
+  // daemon decides every request by the grant, which comes from the
+  // transport.
+  Role role = 2;
+  repeated string capabilities = 3;
+  Build build = 4;
+}
+
+// Which build a daemon is.
+message Build {
+  // Its release, `0.1.2`.
+  string release = 1;
+  // The hash of its binary.
+  string build = 2;
+}
+
+// Why the connection is refused, in words for a person.
+message Refused {
+  string why = 1;
+}
+
+// Why one request is refused, in words for a person.
+message RequestRefused {
+  string why = 1;
+}
+
+// A request this daemon doesn't know: the number of the envelope's field
+// it skipped, 0 when there was none.
+message Unsupported {
+  uint32 field = 1;
+}

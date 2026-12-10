@@ -3,7 +3,7 @@
 use crate::machines::{self, Target};
 use crate::{Conn, connect};
 use anyhow::{Result, bail};
-use yori_proto::{self as proto, ClientMsg, Role, ServerMsg, SessionInfo, TerminalInfo, TerminalState, id_address};
+use yori_proto::{ClientMsg, Role, ServerMsg, SessionInfo, TerminalInfo, TerminalState, id_address};
 
 /// `yori ls`: this machine's sessions, another's (`--on`), or with `all`
 /// this machine's and then every machine's this home dials, each under its
@@ -22,7 +22,7 @@ async fn ls_one(on: Option<&str>, dials: &yori_client::Dials) -> Result<()> {
     if list.is_empty() {
         println!("no sessions; start one with `yori new`");
     }
-    for line in listing(&list, conn.version >= proto::SEEN_SINCE) {
+    for line in listing(&list) {
         println!("{line}");
     }
     Ok(())
@@ -37,16 +37,15 @@ async fn ls_every(dials: &yori_client::Dials) -> Result<()> {
     targets.extend(others.into_iter().map(|m| (m.name.clone(), Target::On(Box::new(m)))));
     let listed = futures_util::future::join_all(targets.iter().map(|(_, t)| async move {
         let mut conn = t.connect(dials).await?;
-        let keeps_seen = conn.version >= proto::SEEN_SINCE;
-        list(&mut conn).await.map(|l| (l, keeps_seen))
+        list(&mut conn).await
     }))
     .await;
     for ((name, _), sessions) in targets.iter().zip(listed) {
         match sessions {
-            Ok((list, _)) if list.is_empty() => println!("{name}: no sessions"),
-            Ok((list, keeps_seen)) => {
+            Ok(list) if list.is_empty() => println!("{name}: no sessions"),
+            Ok(list) => {
                 println!("{name}:");
-                for line in listing(&list, keeps_seen) {
+                for line in listing(&list) {
                     println!("  {line}");
                 }
             }
@@ -68,28 +67,28 @@ pub async fn list(conn: &mut Conn) -> Result<Vec<SessionInfo>> {
 /// `yori ls`: each session (its terminals, who is in it), then each of its
 /// terminals indented under it (address, command, size, who drives and how
 /// many are attached), each with its id last (`#9e3779b97f4a7c15`).
-pub(crate) fn listing(list: &[SessionInfo], keeps_seen: bool) -> Vec<String> {
+pub(crate) fn listing(list: &[SessionInfo]) -> Vec<String> {
     let mut lines = Vec::new();
     for s in list {
         let members: Vec<String> = s.members.iter().map(|m| format!("{} ({})", m.name, role_word(m.role))).collect();
         let here = if members.is_empty() { "nobody in it".to_string() } else { members.join(", ") };
         lines.push(format!("{}\t{}\t{here}\t{}", s.name, count(s.terminals.len(), "terminal"), id_address(s.id)));
         for t in &s.terminals {
-            lines.push(terminal_line(s, t, keeps_seen));
+            lines.push(terminal_line(s, t));
         }
     }
     lines
 }
 
 /// One terminal's line in `yori ls`, under its session `s`.
-fn terminal_line(s: &SessionInfo, t: &TerminalInfo, keeps_seen: bool) -> String {
+fn terminal_line(s: &SessionInfo, t: &TerminalInfo) -> String {
     let mut who = attached(s, t);
     push_state(&mut who, t.state);
     if t.keep && t.state != TerminalState::LostKept {
         who.push_str(", kept");
     }
     // Its agent's state and its parent.
-    push_agent(&mut who, t, keeps_seen);
+    push_agent(&mut who, t);
     push_parent(&mut who, s, t);
     let at = format!("  {}\t{}\t{}x{}\t{who}", t.address(&s.name), t.command, t.cols, t.rows);
     format!("{at}\t{}\t{}", program_words(t.program.as_ref()), id_address(t.id))
@@ -117,14 +116,10 @@ fn push_state(who: &mut String, state: TerminalState) {
 }
 
 /// What a terminal's agent adds to its line: its state and turns.
-fn push_agent(who: &mut String, t: &TerminalInfo, keeps_seen: bool) {
+fn push_agent(who: &mut String, t: &TerminalInfo) {
     if let Some(a) = &t.agent {
         let state = match t.state {
-            TerminalState::Running => {
-                // A machine that keeps no seen: every turn counts as seen.
-                let seen = if keeps_seen { a.seen } else { a.turn };
-                yori_client::agents::State::of_report(a.state, a.turn, seen)
-            }
+            TerminalState::Running => yori_client::agents::State::of_report(a.state, a.turn, a.seen),
             _ => yori_client::agents::State::Exited,
         };
         who.push_str(&format!(", agent {} ({})", state.label(), agent_words(a)));

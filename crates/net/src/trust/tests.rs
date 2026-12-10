@@ -172,7 +172,7 @@ fn a_machines_last_reach_is_kept_at_most_once_every_30_seconds() {
 #[test]
 fn a_newer_format_is_told_apart_and_a_wrong_file_is_refused() {
     let newer = Trust::decode(br#"{"format": 2, "anything": [1]}"#).unwrap();
-    assert_eq!(newer, Decoded::LeftAlone("it is in format 2, newer than this release reads".into()));
+    assert_eq!(newer, Decoded::LeftAlone(LeftAlone::NewerMajor(2)));
     for bad in [
         &br#"{"devices": []}"#[..],
         br#"{"format": 0}"#,
@@ -601,7 +601,7 @@ fn a_store_is_saved_privately_read_back_and_a_damaged_one_moved_aside() {
     // A newer build's is left as it is.
     let newer = br#"{"format": 9}"#;
     std::fs::write(trust_file(&home.0), newer).unwrap();
-    assert!(matches!(load(&home.0), TrustLoad::LeftAlone(why) if why.contains("format 9")));
+    assert!(matches!(load(&home.0), TrustLoad::LeftAlone(LeftAlone::NewerMajor(9))));
     assert_eq!(std::fs::read(trust_file(&home.0)).unwrap(), newer);
     // A damaged one is moved aside.
     std::fs::write(trust_file(&home.0), b"{\"format\": 1, \"devices\": [").unwrap();

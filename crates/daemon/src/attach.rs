@@ -4,7 +4,6 @@
 
 use crate::catch_up::send_events;
 use crate::conn::{Channel, Conn, Lane};
-use crate::connection::what;
 use crate::credit::Credit;
 use crate::events::Begun;
 use crate::forward::forward;
@@ -149,7 +148,7 @@ impl Daemon {
         let ended = ended.map(Ending::event);
         let forwarding = forward(
             found,
-            (conn.id, conn.person(), conn.version),
+            (conn.id, conn.person()),
             channel,
             events,
             ended,
@@ -179,7 +178,7 @@ impl Daemon {
         if let Some(invite) = invite {
             // An invite's channel: who joins with it is confirmed here.
             let ClientMsg::ConfirmJoin { id, join, yes } = msg else {
-                bail!("{} goes elsewhere: an invite's channel takes only ConfirmJoin and Close", what(&msg));
+                bail!("{} goes elsewhere: an invite's channel takes only ConfirmJoin and Close", msg.kind());
             };
             self.confirm_join(conn, invite, join, yes)?;
             conn.out.send((channel, ServerMsg::Done { id })).await?;
@@ -212,7 +211,7 @@ impl Daemon {
         };
         if let Some(answers) = pairing {
             let ClientMsg::PairConfirm { attempt, yes } = msg else {
-                bail!("{} goes on channel 0, not a pairing's channel", what(&msg));
+                bail!("{} goes on channel 0, not a pairing's channel", msg.kind());
             };
             // A few answers wait at most; more meanwhile are dropped. One
             // for another attempt is passed over there.
@@ -229,7 +228,7 @@ impl Daemon {
             }
             // A transfer's channel (an exec, a read, a write, a put).
             let ClientMsg::Data(bytes) = msg else {
-                bail!("{} goes on a terminal's channel, not a transfer's", what(&msg));
+                bail!("{} goes on a terminal's channel, not a transfer's", msg.kind());
             };
             // Data for one that takes none (an exec, a read), or no more
             // (it ended), is dropped, as input to a channel that isn't open is.
@@ -270,7 +269,7 @@ impl Daemon {
             ClientMsg::GiveControl { to, .. } => t.give_control(conn.id, to)?,
             ClientMsg::TurnDown { by, .. } => t.turn_down(conn.id, by)?,
             ClientMsg::CancelAsk { .. } => t.cancel_ask(conn.id)?,
-            other => bail!("{} goes on channel 0, not a terminal's channel", what(&other)),
+            other => bail!("{} goes on channel 0, not a terminal's channel", other.kind()),
         }
         if let Some(id) = id {
             conn.out.send((channel, ServerMsg::Done { id })).await?;

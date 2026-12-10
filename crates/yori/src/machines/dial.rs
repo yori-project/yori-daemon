@@ -16,19 +16,6 @@ use yori_proto::{ClientMsg, MachineInfo};
 /// machine that refused this home before and doesn't answer now is said to
 /// have refused it, as it did.
 pub(super) async fn dial(m: &MachineInfo, timers: Timers, dials: &Dials) -> Result<Conn> {
-    match dial_speaking(m, timers, yori_proto::PROTOCOL_VERSION, dials).await {
-        Ok(conn) => Ok(conn),
-        // A daemon from before daemons let in any protocol version refuses
-        // this version, saying the one it speaks: dialed again, saying that.
-        Err(e) => match crate::speaks(&e).filter(|v| *v != yori_proto::PROTOCOL_VERSION) {
-            Some(v) => dial_speaking(m, timers, v, dials).await.map_err(|_| e),
-            None => Err(e),
-        },
-    }
-}
-
-/// [`dial`], saying hello in `version`.
-async fn dial_speaking(m: &MachineInfo, timers: Timers, version: u32, dials: &Dials) -> Result<Conn> {
     let dialer = dialer(timers, dials)?;
     let dialed = Dialed::of(m)?;
     let link = reach(m, &dialer, &dialed).await?;
@@ -40,13 +27,16 @@ async fn dial_speaking(m: &MachineInfo, timers: Timers, version: u32, dials: &Di
             _ => bail!("{}: {e:#}", m.name),
         },
     };
-    match crate::hello_over_as(Box::new(recv), Box::new(send), version).await {
+    match crate::hello_over(Box::new(recv), Box::new(send)).await {
         Ok(conn) => Ok(welcomed(conn, m, link, dialer, dialed).await),
         // Refused before anything was read: the reason came with the close.
         Err(e) => match tokio::time::timeout(Duration::from_secs(1), link.closed()).await {
             Ok(Ended::Refused(why)) => bail!("{}", refused_now(m, &why).await),
             Ok(Ended::Busy(why)) => bail!("{} can't take this connection now: {why}", m.name),
-            _ => Err(e.context(format!("saying hello to {}", m.name))),
+            _ => match yori_proto::older_than_legacy(&format!("{e:#}")) {
+                Some(older) => bail!("{}: {older}", m.name),
+                None => Err(e.context(format!("saying hello to {}", m.name))),
+            },
         },
     }
 }

@@ -78,7 +78,8 @@ async fn a_daemon_of_any_restartable_version_is_said_hello_to_in_the_one_it_spea
 
 #[test]
 fn the_summary_says_what_happened() {
-    let build = yori_daemon::version::info("bbbbbbbbbbbb");
+    let me = build_info("0.1.2+d4e5f6a", 1, 9, 15);
+    let build = yori_proto::Build { release: "0.1.2".into(), build: me.build.clone() };
     let holder = |b: &str, current: bool| HolderInfo {
         build: b.into(),
         version: "0.1.0".into(),
@@ -102,29 +103,21 @@ fn the_summary_says_what_happened() {
         terminals: (0..7).map(|i| terminal(&i.to_string())).collect(),
         lost: vec![],
         ended: vec![],
+        left_alone: vec![],
     };
     assert_eq!(
-        summary(&s, false),
-        format!(
-            "restarted onto {} (build bbbbbbbbbbbb); 7 terminals kept; 1 old holder draining",
-            yori_daemon::version::current()
-        )
+        summary(&me, &s, false),
+        "restarted onto 0.1.2+d4e5f6a (build aaaaaaaaaaaa); 7 terminals kept; 1 old holder draining"
     );
     assert_eq!(
-        summary(&s, true),
-        format!(
-            "restarted onto {} (build bbbbbbbbbbbb) in place (pid 1); 7 terminals kept; 1 old holder draining",
-            yori_daemon::version::current()
-        )
+        summary(&me, &s, true),
+        "restarted onto 0.1.2+d4e5f6a (build aaaaaaaaaaaa) in place (pid 1); 7 terminals kept; 1 old holder draining"
     );
     let quit = yori_proto::EndedTerminal { name: "quitter".into(), code: Some(7) };
     let s = DaemonStatus { ended: vec![quit], terminals: vec![], holders: vec![], ..s };
     assert_eq!(
-        summary(&s, false),
-        format!(
-            "restarted onto {} (build bbbbbbbbbbbb); 0 terminals kept; ended meanwhile: quitter (exit code 7)",
-            yori_daemon::version::current()
-        )
+        summary(&me, &s, false),
+        "restarted onto 0.1.2+d4e5f6a (build aaaaaaaaaaaa); 0 terminals kept; ended meanwhile: quitter (exit code 7)"
     );
 }
 
@@ -157,7 +150,8 @@ fn release_prints_its_holders() {
 fn release_says_whether_it_can_restart() {
     let running = build_info("0.1.1+a1b2c3d", 1, 9, 15);
     let me = build_info("0.1.2+d4e5f6a", 1, 9, 15);
-    let mut lines = [2, 1].map(|terminals| format!("exit 0: {}", can_hand_over(&running, terminals, &me))).to_vec();
+    let said = yori_proto::Build { release: "0.1.1".into(), build: running.build.clone() };
+    let mut lines = [2, 1].map(|terminals| format!("exit 0: {}", can_hand_over(&said, terminals, &me))).to_vec();
     let before_holders = anyhow::anyhow!("protocol 11 is not supported (this daemon speaks 1)");
     lines.push(format!("exit {TOO_OLD_TO_HAND_OVER}: {}", too_old_to_hand_over(&before_holders, &me.to_string())));
     let refused = [

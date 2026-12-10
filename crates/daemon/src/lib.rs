@@ -78,7 +78,6 @@ mod launch;
 mod link;
 pub mod lock;
 mod log;
-mod major_one;
 pub mod network;
 mod opening;
 mod orchestrate;
@@ -96,6 +95,7 @@ mod served;
 pub mod session;
 mod sessions_saved;
 pub mod settings;
+mod speech;
 mod start_terminal;
 mod startup;
 pub mod state;
@@ -236,6 +236,8 @@ pub struct Daemon {
     /// The size on disk of each linked worktree, and the measuring of
     /// those not known yet.
     worktree_sizes: Arc<worktrees::Sizes>,
+    /// Each kind of file it left alone, and why: said in its status.
+    left_alone: Mutex<std::collections::BTreeSet<yori_proto::FileLeftAlone>>,
     /// `restart.state` is of a newer file major, or needs a feature this
     /// release lacks: written over only by a hand-over, which describes
     /// the terminals running then.

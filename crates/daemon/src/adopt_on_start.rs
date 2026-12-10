@@ -111,8 +111,9 @@ impl Daemon {
                 *self.restart_kept.lock().unwrap() = kept;
                 value
             }
-            Ok(state::Loaded::LeftAlone(why)) => {
+            Ok(state::Loaded::LeftAlone(file)) => {
                 self.restart_left_alone.store(true, Ordering::SeqCst);
+                let why = self.note_left_alone(file);
                 let path = state::restart_file(home);
                 let rebuilt = "screens are rebuilt from the holders' output";
                 log!(self.config.log, "yori: {} is left as it is ({why}), and {rebuilt}", path.display());

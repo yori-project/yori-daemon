@@ -55,15 +55,15 @@ async fn a_daemon_logs_to_the_log_in_its_config() {
     let listener = Daemon::bind_unix(&socket).unwrap();
     let serving = tokio::spawn(daemon.serve_unix(listener));
 
-    // A client of a protocol this build doesn't speak: let in, and the daemon
-    // logs it.
+    // A legacy client of a version this build doesn't speak: refused, and
+    // the daemon logs it.
     let (r, w) = tokio::net::UnixStream::connect(&socket).await.unwrap().into_split();
     let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
     proto::send_hello(&mut wr, &proto::Hello { version: 999, name: "from-the-future".into() }).await.unwrap();
     let reply = timeout(WAIT, proto::recv_greeting(&mut rd)).await.unwrap().unwrap();
-    assert!(matches!(reply, Some(proto::Greeting::Welcome(_))), "{reply:?}");
+    assert!(matches!(reply, Some(proto::Greeting::Refused(_))), "{reply:?}");
     let line = next(&mut logged).await;
-    assert!(line.starts_with("yori: a client of protocol 999 connected"), "{line}");
+    assert!(line.starts_with("yori: connection ended: this machine runs Yori"), "{line}");
     serving.abort();
 }
 

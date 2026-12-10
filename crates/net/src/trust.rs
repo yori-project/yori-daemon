@@ -27,8 +27,8 @@ pub mod letters;
 use crate::secret::Secret;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-use yori_proto::Role;
 use yori_proto::keeping::{OrUnknown, OtherKeys};
+use yori_proto::{LeftAlone, Role};
 
 pub mod aside;
 mod encoding;
@@ -360,9 +360,9 @@ pub struct Untrust {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decoded {
     Trust(Trust),
-    /// Not for this release, which leaves it alone: a newer format, or
-    /// features it lacks. Why, in words.
-    LeftAlone(String),
+    /// Not for this release, which leaves it alone: a newer format (its
+    /// number as the file major), or features it lacks.
+    LeftAlone(LeftAlone),
 }
 
 /// Refused unless `addresses` holds one to dial a machine at: what a

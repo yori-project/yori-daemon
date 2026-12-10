@@ -6,7 +6,6 @@
 
 mod harness;
 mod listing;
-mod older_client;
 mod order;
 mod removal;
 mod sizes;

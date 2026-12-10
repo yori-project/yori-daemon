@@ -1,0 +1,86 @@
+// What goes on a terminal's channel besides control: input and the
+// window's size up; the terminal's output, screens, history, agent status
+// and end down. A channel's first message is `Attached` and its last
+// `Closed`.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/terminals.proto";
+
+// Keystrokes: no answer. Delivered if this connection's person drives the
+// terminal, or nobody does and it may.
+message Input {
+  bytes bytes = 1;
+}
+
+// This client's window size; answered `Done`.
+message Resize {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+// The client has fed this many more of the channel's bytes to its
+// screen: that much credit back. No answer.
+message Credit {
+  uint32 bytes = 1;
+}
+
+// Detach, or let go of a channel the daemon ended: answered `Closed`.
+message Close {}
+
+// Whether this connection looks at the terminal now. No answer.
+message Looking {
+  bool looking = 1;
+}
+
+// This connection's person has seen the terminal's agent up to `turn`.
+// No answer.
+message Seen {
+  uint64 turn = 1;
+}
+
+// Program output, in order.
+message Output {
+  bytes bytes = 1;
+}
+
+// The screen as it is now, from scratch, after the channel fell behind;
+// the `Presence` right after it carries its size.
+message Screen {
+  bytes bytes = 1;
+}
+
+// The screen just sent was rebuilt from what its holder kept.
+message ScreenApproximate {}
+
+// The program ended, with its exit code if it had one. The channel waits
+// to be closed.
+message Exited {
+  optional uint32 code = 1;
+}
+
+// The terminal was lost: its holder stopped without saying how the
+// program ended. The channel waits to be closed.
+message Lost {}
+
+// The answer to `Close`: the channel's last message.
+message Closed {}
+
+// A piece of the terminal's history, after `Attached` and before anything
+// else, when the attach asked for it; `last` ends it.
+message History {
+  bytes bytes = 1;
+  bool last = 2;
+}
+
+// The status the terminal's program reports, as the daemon keeps it:
+// `live` false once after `Attached` (and after a `Screen`), then true each
+// time it changes.
+message AgentStatus {
+  optional AgentState state = 1;
+  optional AgentNeeds needs = 2;
+  optional string app = 3;
+  uint64 turn = 4;
+  bool live = 5;
+}

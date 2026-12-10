@@ -30,6 +30,7 @@ use formats::{Decode, Decoded, MAX_COLD, MAX_HOT, MAX_ITEM, Major, NotDecoded};
 pub(super) use formats::{Encoded, encode_cold, encode_hot};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use yori_proto::FileLeftAlone;
 
 const HOT_FILE: &str = "hot";
 const COLD_PREFIX: &str = "cold-";
@@ -70,9 +71,9 @@ pub(super) enum Kept {
     /// None in its place.
     NoChat,
     /// A later release's (a file of a newer file major, or one needing a
-    /// feature this release lacks), and why: left where it is, never
-    /// written.
-    Newer(String),
+    /// feature this release lacks): which file, and what it is: left where
+    /// it is, never written.
+    Newer(String, FileLeftAlone),
     /// It couldn't be read now (an I/O error), and why: left where it is.
     Unreadable(String),
     /// It can't be had back, and why.
@@ -186,7 +187,7 @@ impl Store {
                 }
                 ItemRead::Item(..) | ItemRead::NoItem => read.lost.push(order),
                 ItemRead::Unreadable(why) => return Err(Kept::Unreadable(format!("{name}: {why}"))),
-                ItemRead::Newer(why) => return Err(Kept::Newer(format!("{name}: {why}"))),
+                ItemRead::Newer(file) => return Err(Kept::Newer(name.to_string(), file)),
             }
         }
         Ok(read)
@@ -319,7 +320,7 @@ enum Framed<T> {
 /// left alone, anything else is damage.
 fn not_decoded(name: &str, not: NotDecoded) -> Kept {
     match not {
-        NotDecoded::Newer(why) => Kept::Newer(format!("{name}: {why}")),
+        NotDecoded::Newer(file) => Kept::Newer(name.into(), file),
         NotDecoded::Damaged(why) => Kept::Damaged(format!("{name}: {why}")),
     }
 }
@@ -361,8 +362,8 @@ enum ItemRead {
     NoItem,
     /// It couldn't be read now (an I/O error), and why.
     Unreadable(String),
-    /// A later release's, and why.
-    Newer(String),
+    /// A later release's.
+    Newer(FileLeftAlone),
 }
 
 /// The item at `path`, of a cold file in `cold`'s format.
@@ -370,7 +371,7 @@ fn read_item(disk: &dyn Disk, path: &Path, cold: Major) -> ItemRead {
     match disk.read(path, MAX_ITEM) {
         Read::Bytes(bytes) => match formats::decode_item(&bytes, cold) {
             Ok((item, major)) => ItemRead::Item(item, major),
-            Err(NotDecoded::Newer(why)) => ItemRead::Newer(why),
+            Err(NotDecoded::Newer(file)) => ItemRead::Newer(file),
             Err(NotDecoded::Damaged(_)) => ItemRead::NoItem,
         },
         Read::Unreadable(why) => ItemRead::Unreadable(why),

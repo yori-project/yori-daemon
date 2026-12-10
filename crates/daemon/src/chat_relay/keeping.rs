@@ -14,7 +14,7 @@ use super::Inner;
 use super::session_chat::{ReadBack, SessionChat};
 use super::store::Kept;
 use crate::log::{Log, log};
-use yori_proto::WhyWaits;
+use yori_proto::{FileLeftAlone, WhyWaits};
 
 impl Inner {
     /// Read every chat kept: one that can't be had back is moved aside
@@ -46,9 +46,15 @@ impl Inner {
                 );
                 self.left_alone.insert(session, why);
             }
-            Ok(Read::Newer(why)) => {
-                log!(log, "yori: the chat of session #{session:016x} is a later release's ({why}): left alone");
-                self.too_new.insert(session);
+            Ok(Read::Newer(name, file)) => {
+                log!(
+                    log,
+                    "yori: the chat of session #{session:016x} is a later release's ({name}, a {} file: {}): left \
+                     alone",
+                    file.kind,
+                    file.why
+                );
+                self.too_new.insert(session, file);
             }
             Err(why) => self.set_aside(session, &why, log),
         }
@@ -119,9 +125,9 @@ impl Inner {
                 self.tend_chats(vec![session], log);
             }
             Ok(Read::NoChat) => drop(self.left_alone.remove(&session)),
-            Ok(Read::Newer(_)) => {
+            Ok(Read::Newer(_, file)) => {
                 self.left_alone.remove(&session);
-                self.too_new.insert(session);
+                self.too_new.insert(session, file);
             }
             Err(why) => {
                 self.left_alone.remove(&session);
@@ -182,7 +188,7 @@ fn read_back(kept: Kept) -> Result<Found, String> {
     match kept {
         Kept::Chat { read, lost, unnamed } => Ok(Found::Chat(read, lost, unnamed)),
         Kept::NoChat => Ok(Found::Not(Read::NoChat)),
-        Kept::Newer(why) => Ok(Found::Not(Read::Newer(why))),
+        Kept::Newer(name, file) => Ok(Found::Not(Read::Newer(name, file))),
         Kept::Unreadable(why) => Ok(Found::Not(Read::LeftAlone(WhyWaits::Unreadable, why))),
         Kept::Damaged(why) => Err(why),
     }
@@ -205,6 +211,6 @@ enum Read {
     /// Its chat is kept, and can't be had back now, for why (in words, for
     /// the log): left where it is.
     LeftAlone(WhyWaits, String),
-    /// A later release's, and why: left where it is.
-    Newer(String),
+    /// A later release's: which file, and what it is: left where it is.
+    Newer(String, FileLeftAlone),
 }

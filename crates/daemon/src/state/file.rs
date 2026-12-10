@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use prost::{Message, Name};
 use std::path::Path;
 use yori_proto::keeping::{FileBody, Kept, NotRead, NotUnderstood, Rewritten};
+use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// The file major of every state file this release writes: the next number
 /// after legacy's last state format, so a 0.1.1 build sees a newer format
@@ -34,8 +35,8 @@ pub enum Loaded<T, K> {
     /// before it answers anyone).
     Read { value: T, kept: K },
     /// Left as it is and never written: a newer file major, or a feature
-    /// this release lacks. Why, in words.
-    LeftAlone(String),
+    /// this release lacks.
+    LeftAlone(FileLeftAlone),
 }
 
 impl<T, K> Loaded<T, K> {
@@ -57,7 +58,7 @@ pub(super) enum Found<W> {
     /// In this file major: read, with what wasn't understood kept.
     Read(W, Kept<W>),
     /// Not for this release: why.
-    LeftAlone(String),
+    LeftAlone(FileLeftAlone),
 }
 
 /// The state file at `path`, at most `max` bytes, read as `body` says
@@ -71,13 +72,13 @@ pub(super) fn read_file<W: Message + Name + Default>(
     if number <= LAST_LEGACY_FORMAT {
         return Ok(Some(Found::Legacy(number, rest)));
     }
+    let left_alone = |why| Ok(Some(Found::LeftAlone(FileLeftAlone { kind: body.kind().into(), why })));
     if number > FILE_MAJOR {
-        let why = format!("it is in file major {number}, newer than this release reads ({FILE_MAJOR})");
-        return Ok(Some(Found::LeftAlone(why)));
+        return left_alone(LeftAlone::NewerMajor(number));
     }
     match body.read(&rest) {
         Ok((value, kept)) => Ok(Some(Found::Read(value, kept))),
-        Err(NotRead::NeedsFeatures(needs)) => Ok(Some(Found::LeftAlone(needs.to_string()))),
+        Err(NotRead::NeedsFeatures(needs)) => left_alone(LeftAlone::Lacks(needs.lacking)),
         Err(malformed) => Err(malformed).with_context(|| format!("decoding {}", path.display())),
     }
 }

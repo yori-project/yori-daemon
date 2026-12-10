@@ -7,6 +7,7 @@ use crate::name::{unique_name, usable_name};
 use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
+use yori_proto::LeftAlone;
 use yori_proto::keeping::{NotRead, read_json};
 
 /// The features of `trust.json` this release knows: a file requiring any
@@ -40,12 +41,12 @@ impl Trust {
         }
         let value: Value = serde_json::from_slice(bytes).map_err(|e| anyhow::anyhow!("it isn't JSON: {e}"))?;
         if let Some(newer) = newer_format(&value)? {
-            return Ok(Decoded::LeftAlone(newer));
+            return Ok(Decoded::LeftAlone(LeftAlone::NewerMajor(newer)));
         }
         let text = std::str::from_utf8(bytes).context("it isn't UTF-8")?;
         let mut value: Value = match read_json(text, KNOWS) {
             Ok(value) => value,
-            Err(NotRead::NeedsFeatures(needs)) => return Ok(Decoded::LeftAlone(needs.to_string())),
+            Err(NotRead::NeedsFeatures(needs)) => return Ok(Decoded::LeftAlone(LeftAlone::Lacks(needs.lacking))),
             Err(malformed) => bail!("{malformed}"),
         };
         if let Some(fields) = value.as_object_mut() {
@@ -185,15 +186,17 @@ impl Trust {
     }
 }
 
-/// Why `store` is in a format newer than this release reads, if it is;
+/// The format `store` is in, if it is newer than this release reads;
 /// refused if it is in none this release reads.
-fn newer_format(store: &Value) -> Result<Option<String>> {
+fn newer_format(store: &Value) -> Result<Option<u32>> {
     let format = store.get("format").and_then(|f| f.as_u64()).context("it has no format")?;
-    if format > u64::from(FORMAT) {
-        return Ok(Some(format!("it is in format {format}, newer than this release reads")));
+    let no_build = || anyhow::anyhow!("it is in format {format}, which no build wrote");
+    let format = u32::try_from(format).map_err(|_| no_build())?;
+    if format > FORMAT {
+        return Ok(Some(format));
     }
-    if format != u64::from(FORMAT) {
-        bail!("it is in format {format}, which no build wrote");
+    if format != FORMAT {
+        return Err(no_build());
     }
     Ok(None)
 }

@@ -112,21 +112,7 @@ impl Conn {
 
 /// Connect to this machine's daemon, starting it if it isn't running.
 pub(crate) async fn connect() -> Result<Conn> {
-    match hello(home::daemon_stream().await?).await {
-        Ok(conn) => Ok(conn),
-        // A daemon from before daemons let in any protocol version
-        // refuses this version, saying the one it speaks: said hello to in
-        // that.
-        // One too old to be said hello to so (it greets otherwise) is
-        // told as before: `yori restart` moves it onto this build.
-        Err(e) => match speaks(&e).filter(|v| *v != PROTOCOL_VERSION) {
-            Some(v) => match hello_with(home::daemon_stream().await?, v).await {
-                Ok(conn) => Ok(conn),
-                Err(_) => Err(older_daemon(e)),
-            },
-            None => Err(older_daemon(e)),
-        },
-    }
+    hello(home::daemon_stream().await?).await.map_err(older_daemon)
 }
 
 /// A daemon that refused this build's hello is an older build: say what
@@ -159,11 +145,6 @@ pub async fn hello_with(stream: tokio::net::UnixStream, version: u32) -> Result<
 /// As [`hello`], over any transport (another machine's stream).
 pub async fn hello_over(r: Rd, w: Wr) -> Result<Conn> {
     hello_as(r, w, PROTOCOL_VERSION).await
-}
-
-/// As [`hello_over`], saying `version` (one a daemon said it speaks).
-pub async fn hello_over_as(r: Rd, w: Wr, version: u32) -> Result<Conn> {
-    hello_as(r, w, version).await
 }
 
 async fn hello_as(r: Rd, w: Wr, version: u32) -> Result<Conn> {

@@ -311,7 +311,46 @@ only ever a connection's refusal, at its hello: after the greeting a
 client takes one as an error. A second hello, or a
 frame that isn't an envelope, ends the connection. Each area's
 messages join the `oneof`s as they move into major 1; until then every
-request in major 1 is answered `Unsupported`.
+request of an area not moved yet is answered `Unsupported`.
+
+Moved so far: **sessions and terminals** (`answers`, `sessions`,
+`terminals`, `channel`, `control` and `status` in
+`crates/proto/proto/yori/client/m1`): subscribing and the listing's
+snapshots and events, creating, starting, joining, leaving, attaching
+(with the history's lines as a field of `Attach`), input, resizing,
+credit, closing, ending, removing, keeping, looking, seen, control and
+asks, and status. The daemon serves both majors from one loop: the major
+only decides how a frame is read and written, and every permission
+check, role and grant is the same in both, as is a trust change or a
+hang-up reaching a connection. A request with a value Yori's types can't
+hold (a size past 65535) or without a field it requires refuses that
+message alone: `RequestRefused { why }` on its id, naming the field
+(`rows 70000 is past 65535`), and the connection carries on. A message to
+a client that it can't read (a role or a fingerprint that isn't one, a
+case of a later release) answers the request it answers, if any, as that
+request's error, naming what couldn't be read, so no request waits for
+ever; any other is passed over. A message to a client that major 1
+doesn't carry yet is logged, by its kind, and not sent. An event whose
+change a client can't read (one major 1 doesn't carry yet, `Structure`,
+`Pins`, `Machines` or `TakenPrivate`, sent with its change unset; a later
+release's) is missed: whatever its role, the client moves its listing past
+the event's seq and subscribes again at once, taking a fresh snapshot.
+The daemon's last message to a key it lets in no more is `LetInNoMore {
+why }` on channel 0, as in legacy, and nothing follows it; a client that
+closed its side still gets every answer to what it sent before the
+connection ends. Status says the daemon's build as `Build { release,
+build }`, with no holder generation, revision or state format, and
+holders with none either; and each file it left alone (`FileLeftAlone {
+kind, why }`: `sessions`, `structure`, `screen`, `trust`,
+`chat-relay-hot` and the rest, by the kind its schema names), why as a
+structured value: `newer_major`, the file major it is in, or `lacks`, the
+required features this release doesn't have. Legacy's status says the
+same as before, without the files left alone, its build with the numbers
+0.1.1 reads (holder generation 1, revision 9, state format 15) whatever
+the daemon, since Yori's own status keeps none. The client crate speaks
+this in major 1 as well, but offers legacy until major 1 carries every
+area; its tests reach major 1 through a seam for tests only
+(`Client::connect_in_major_one_for_tests`, with `test-hooks`).
 
 **The handshake** in legacy is the same in every version, so any build
 reads another's version:
@@ -322,12 +361,15 @@ reads another's version:
    client_id, role, capabilities }` (byte 0, then postcard), or a
    **refusal** (byte 10, then the text as a postcard string: versions 1 to
    3's `ServerMsg::Error`, so a build that old reads it, and this build
-   reads an old daemon's refusal). A daemon of this build refuses no
-   version (Rules, below); one before it
+   reads an old daemon's refusal). A daemon of this build lets in a
+   legacy hello of version 39 alone, 0.1.1's, and refuses any other
+   saying `this machine runs Yori 0.1.2, which speaks to 0.1.1 and later:
+   update the other side` (its own release named); one from before 0.1.1
    spoke only its own, and answered any other with `protocol 16 is not
    supported (this daemon speaks 15); run `yori restart` with the new
-   build`, then hung up, which a client of this build reads
-   and says hello again in that version. Older CLIs read the version up to the `)`. `role` is the most the
+   build`, then hung up, which a client of this build reads as a Yori
+   older than 0.1.1, saying so and naming the side to update (Rules for
+   changing the protocol, below). Older CLIs read the version up to the `)`. `role` is the most the
    connection's grant gives, for the client to show; the daemon never
    decides by it.
 
@@ -1143,8 +1185,8 @@ Invites (Joining with a key code, below):
 | `AskEnded { outcome }` | Version 18, `"asks"`: only to the asker's connection. Its ask ended, or moved, and how (`AskOutcome`): `Handed` (their person drives now), `TurnedDown { by }` ("Not now"; `by`, who said it, from version 20 in the other side's shape), `Cancelled`, `Moved { to }` (someone else drives now, `to`: the ask is put to them and stays, its wait starting again; not an end), `Unanswered` (its wait, 2 minutes, `ASK_WAIT`, passed) or `Ended` (the program ended, the asker detached, left or may no longer drive, or nobody drives any more). |
 | `AskWithdrawn { by, outcome }` | Version 18, `"asks"`: to every connection of the person who drives, or who drove as it ended (handed to the asker or to someone else, handed back to nobody, the program ended, the asker lowered to a Viewer). Member `by`'s ask of them ended, and how (as `AskEnded`, never `Moved`): its card goes, and an ask that ended unanswered can be said so. |
 | `ControlMoved(ControlMove { from?, to?, how })` | Version 20, `"control-news"` (D27): to every watcher of this terminal, after the `Presence` that shows it, and still sent while the channel is behind. Who drove (`from`) and who drives now (`to`), each a `Person { name, fingerprint?, you }` (none: nobody; `you` for each receiver, as `Present`'s), and how (`ControlHow`): `Took` (a take, or an ask with nobody driving), `Handed { by }` (`GiveControl`, by the driver or an Owner), `HandedBack` (`HandBack`, to who drove before or nobody), `FirstKey`, `Attached` (attached while nobody drove, and may drive), `Released` (`ReleaseControl`), `DriverLeft` (their last window stopped watching), `Lowered { by?, owner }` (their role lowered to Viewer; `owner`: an Owner's `MemberRole` did it, and `by` names that Owner only if their device is in the session, as its `Presence` already names it to every watcher, never a device a member wasn't shown) or `Ended` (the program ended). One person's lead moving between their own windows is not a move. The same values the session's history records. |
-| `Notice(Notice)` | Version 20: news about this connection on this terminal, to it alone, as a value it words: `KeysGoNowhere { driver? }` (its keys went nowhere: `driver` drives, or nobody does and it may not start driving now; once per streak, Control per terminal, below; `"control-news"`), `InputStopped`, `InputTakenAgain`, `InputRefusedOnce` (`Input`, above). An older client is sent the input notices as `Error` notices in the daemon's words, and nothing of keys going nowhere. |
-| `Refused { id, refusal }` | Version 20: request `id` was refused, as a value, where the daemon has one: `Refusal::NotNow { by, seconds }` ("Not now" said by `by` still holds: ask again in `seconds`; `TurnDown`, above). It changes nothing, as any refusal. Every other refusal is an `Error`, in the daemon's words; an older client is sent this one so too. |
+| `Notice(Notice)` | Version 20: news about this connection on this terminal, to it alone, as a value it words: `KeysGoNowhere { driver? }` (its keys went nowhere: `driver` drives, or nobody does and it may not start driving now; once per streak, Control per terminal, below; `"control-news"`), `InputStopped`, `InputTakenAgain`, `InputRefusedOnce` (`Input`, above). |
+| `Refused { id, refusal }` | Version 20: request `id` was refused, as a value, where the daemon has one: `Refusal::NotNow { by, seconds }` ("Not now" said by `by` still holds: ask again in `seconds`; `TurnDown`, above). It changes nothing, as any refusal. Every other refusal is an `Error`, in the daemon's words. |
 | `AgentStatus { state?, needs?, app?, turn, live }` | Version 21, `"agent-status"` (agents.md): the terminal's program's own status record as the daemon keeps it: `state` (`Idle`, `Working`, `Done`, `Blocked`, `Error`; none once it has no record), what it `needs` when blocked (`Permission`, `Question`, `Auth`), its `app` name, and its **turns**. Never its sub-tasks' records, nor any text it sent. With `live: false` once after `Attached` (after `ScreenApproximate` and an unreachable notice, if any), and after the `Presence` that follows a catching-up `Screen`, only when it has a record; with `live: true` each time its own record or its turns change, after the `Output` that carried the report, even while the channel is behind. |
 | `ScreenApproximate` | Right after `Attached` or `Screen`, or during live output: this terminal's screen was rebuilt from the output its holder kept (after a daemon crash), or output was missed (more than the holder keeps). Older lines may be missing or drawn at another size. `yori attach` shows it in its title. |
 | `Exited { code }` | The program ended. Its listing said so first (an event), and it stays listed, exited, until removed (`Remove`). Attaching an exited terminal sends its last screen (`Attached`), `Presence` (nobody drives it), then `Exited`. The channel then waits to be closed. |
@@ -4624,16 +4666,20 @@ Settled on 2026-11-04, and built after M3.
 - Adding an enum variant or a field is incompatible with postcard (fields are
   positional). Bump `PROTOCOL_VERSION` for any change, and append: new
   variants at the end of their enums, new fields at the end of their
-  types. **No version keeps a client from a daemon**: a daemon lets in a
-  hello of any version (logging one that isn't its own), and a message it
+  types. **No version from 0.1.1 on keeps a client from a daemon**: a
+  daemon lets in a legacy hello of 0.1.1's version and refuses any older
+  one (The handshake, above), and a message it
   can't read is answered with an `Error` (no id) on its channel, the
   connection kept; a client passes over a message it can't read. What two
   versions share works, and what they don't fails alone: a feature is used
   only where the daemon's capabilities list it. A daemon from before this
-  rule refuses another version, saying the one it speaks (`protocol 17 is
-  not supported (this daemon speaks 16)`, `proto::speaks`): the client crate
-  and the CLI say hello again in that version, at once (the CLI telling, as
-  before, of one too old to answer so). The handshake (`Hello` and the
+  rule refuses another version, saying the one it speaks (`protocol 39 is
+  not supported (this daemon speaks 16)`, `proto::speaks`): it is older
+  than 0.1.1, which this release doesn't speak to, and the client crate and
+  `yori` dialing another machine say so, naming the side to update (`it
+  runs a Yori older than 0.1.1 (protocol 16), and this Yori speaks to 0.1.1
+  and later: update Yori there`); this machine's own is moved onto this
+  build by `yori restart`, as before. The handshake (`Hello` and the
   greeting) never changes.
 - **A field appended to a type every version reads goes in the other
   side's shape** (made general in

@@ -11,6 +11,7 @@ mod history_format_1;
 mod holder;
 mod invites;
 mod role;
+mod status;
 mod structure;
 mod trust;
 

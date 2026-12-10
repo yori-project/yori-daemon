@@ -72,11 +72,6 @@ impl Client {
         Client::connect_buffered(daemon, name, role, 1 << 20).await
     }
 
-    /// A client of an older version, `version`.
-    async fn connect_speaking(daemon: &std::sync::Arc<Daemon>, name: &str, role: Role, version: u32) -> Client {
-        Client::connect_as(daemon, name, role, 1 << 20, version).await
-    }
-
     /// As [`Client::connect`], with at most `buffer` bytes in flight from
     /// the daemon while this client isn't reading.
     async fn connect_buffered(daemon: &std::sync::Arc<Daemon>, name: &str, role: Role, buffer: usize) -> Client {
@@ -412,49 +407,61 @@ async fn an_owner_takes_control_without_asking() {
 }
 
 #[tokio::test]
-async fn a_client_of_any_version_is_let_in_and_a_message_it_cant_read_fails_alone() {
-    // No version keeps a client out; what
-    // the two share works, and a message the daemon can't read (another
-    // version's) is answered with an error on its channel, the connection
-    // kept.
+async fn a_legacy_client_of_any_version_but_0_1_1s_is_refused_saying_to_update_the_other_side() {
     for version in [1, PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
         let daemon = Daemon::new();
-        let (ours, theirs) = tokio::io::duplex(1 << 16);
-        let (r, w) = tokio::io::split(theirs);
-        tokio::spawn(daemon.serve(r, w, Grant::Machine));
-        let (r, w) = tokio::io::split(ours);
-        let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
+        let release = yori_version::Version::parse(&daemon.build().version).release.to_string();
+        let (mut rd, mut wr) = legacy_connection(&daemon);
         proto::send_hello(&mut wr, &Hello { version, name: "other".into() }).await.unwrap();
         let greeting = proto::recv_greeting(&mut rd).await.unwrap().unwrap();
-        assert!(matches!(greeting, Greeting::Welcome(_)), "version {version}: {greeting:?}");
-        // An owner that reads it is told the latest release first; one of a
-        // version before it is told nothing.
-        if version >= proto::RELEASE_SINCE {
-            let told: (u16, ServerMsg) = proto::recv_on(&mut rd).await.unwrap().unwrap();
-            assert_eq!(told, (0, ServerMsg::Release { latest: None }), "version {version}");
+        let why = format!("this machine runs Yori {release}, which speaks to 0.1.1 and later: update the other side");
+        assert_eq!(greeting, Greeting::Refused(why), "version {version}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_a_legacy_client_sends_that_the_daemon_cant_read_fails_alone() {
+    // Answered with an error on its channel, the connection kept.
+    let daemon = Daemon::new();
+    let (mut rd, mut wr) = legacy_connection(&daemon);
+    proto::send_hello(&mut wr, &Hello { version: PROTOCOL_VERSION, name: "other".into() }).await.unwrap();
+    let greeting = proto::recv_greeting(&mut rd).await.unwrap().unwrap();
+    assert!(matches!(greeting, Greeting::Welcome(_)), "{greeting:?}");
+    // An owner is told the latest release first.
+    let told: (u16, ServerMsg) = proto::recv_on(&mut rd).await.unwrap().unwrap();
+    assert_eq!(told, (0, ServerMsg::Release { latest: None }));
+    // Channel 0, then a variant no build has: its refusal comes after
+    // the rest of what an owner is told by itself.
+    proto::send_frame(&mut wr, bytes::Bytes::from_static(&[0, 0xff, 0x7f])).await.unwrap();
+    let (channel, msg) = loop {
+        let (channel, msg): (u16, ServerMsg) = proto::recv_on(&mut rd).await.unwrap().unwrap();
+        if !msg.is_owners_news() {
+            break (channel, msg);
         }
-        // Channel 0, then a variant no build has: its refusal comes after
-        // the rest of what an owner is told by itself.
-        proto::send_frame(&mut wr, bytes::Bytes::from_static(&[0, 0xff, 0x7f])).await.unwrap();
-        let (channel, msg) = loop {
-            let (channel, msg): (u16, ServerMsg) = proto::recv_on(&mut rd).await.unwrap().unwrap();
-            if !msg.is_owners_news() {
-                break (channel, msg);
-            }
-        };
-        assert_eq!(channel, 0);
-        let ServerMsg::Error { id: None, message } = msg else { panic!("version {version}: {msg:?}") };
-        assert!(message.contains("couldn't read that message"), "{message}");
-        // And the connection goes on.
-        proto::send_on(&mut wr, 0, &ClientMsg::Status { id: 7 }).await.unwrap();
-        loop {
-            let (_, msg): (u16, ServerMsg) = proto::recv_on(&mut rd).await.unwrap().unwrap();
-            if let ServerMsg::Status { id, .. } = msg {
-                assert_eq!(id, 7);
-                break;
-            }
+    };
+    assert_eq!(channel, 0);
+    let ServerMsg::Error { id: None, message } = msg else { panic!("{msg:?}") };
+    assert!(message.contains("couldn't read that message"), "{message}");
+    // And the connection goes on.
+    proto::send_on(&mut wr, 0, &ClientMsg::Status { id: 7 }).await.unwrap();
+    loop {
+        let (_, msg): (u16, ServerMsg) = proto::recv_on(&mut rd).await.unwrap().unwrap();
+        if let ServerMsg::Status { id, .. } = msg {
+            assert_eq!(id, 7);
+            break;
         }
     }
+}
+
+/// A connection to `daemon` as Owner of the machine, before its hello.
+fn legacy_connection(
+    daemon: &Arc<Daemon>,
+) -> (proto::Reader<ReadHalf<DuplexStream>>, proto::Writer<WriteHalf<DuplexStream>>) {
+    let (ours, theirs) = tokio::io::duplex(1 << 16);
+    let (r, w) = tokio::io::split(theirs);
+    tokio::spawn(daemon.clone().serve(r, w, Grant::Machine));
+    let (r, w) = tokio::io::split(ours);
+    (proto::reader(r), proto::writer(w))
 }
 
 #[tokio::test]
@@ -1600,21 +1607,20 @@ async fn input_a_program_doesnt_read_is_bounded_refused_past_the_bound_and_taken
 
     // Another window of this machine's owner types (it drives with the
     // first: one person, D26, and leads once it types): told once, while
-    // the latch holds; a client of 19, told in words.
-    let mut other = Client::connect_speaking(&daemon, "other", Role::Owner, 19).await;
+    // the latch holds, that input stopped.
+    let mut other = Client::connect(&daemon, "other", Role::Owner).await;
     other.attach("session/flood").await;
     for _ in 0..2 {
         other.send(ClientMsg::Input(b"refused".to_vec().into())).await;
     }
-    let why = other.until_error().await;
+    assert_eq!(other.until_notice().await, yori_proto::Notice::InputStopped);
     other.until_driver(Some(other.id)).await;
-    assert!(why.contains("session/flood") && why.contains("wasn't delivered"), "{why}");
 
     // The program reads what waited; each of them is told input is taken
     // again, and nothing else.
     tokio::task::spawn_blocking(move || std::fs::write(go, b"go\n")).await.unwrap().unwrap();
     assert_eq!(owner.until_notice().await, yori_proto::Notice::InputTakenAgain);
-    assert_eq!(other.until_error().await, yori_proto::input_taken_again("session/flood"));
+    assert_eq!(other.until_notice().await, yori_proto::Notice::InputTakenAgain);
     assert_eq!(daemon.input_waiting("session/flood"), Some(0));
     other.send(ClientMsg::Input(b"taken-again".to_vec().into())).await;
     other.until_seen("taken-again").await;

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use yori_net::trust::{self, Trust, TrustLoad};
 use yori_net::{DeviceKey, KeyFile, PublicKey, key};
-use yori_proto::{KeyInfo, Role};
+use yori_proto::{FileLeftAlone, KeyInfo, LeftAlone, Role};
 
 /// The identity files a write may leave a temp of.
 const FILES: &[&str] = &[key::KEY_FILE, trust::TRUST_FILE, trust::aside::ASIDE_FILE];
@@ -44,13 +44,17 @@ pub struct Identity {
     problems: Mutex<Vec<String>>,
 }
 
+/// The trust store's kind of file, as the daemon's status names one it
+/// left alone.
+const TRUST_KIND: &str = "trust";
+
 /// The trust store, as the daemon holds it.
 enum Store {
     Read(Trust),
     /// A `trust.json` this release can't read (a newer format, or one
     /// requiring a feature it lacks), and why: left alone, and no trust
     /// change is made.
-    LeftAlone(String),
+    LeftAlone(LeftAlone),
 }
 
 /// What a key is let in as, by the trust store.
@@ -113,7 +117,7 @@ impl Identity {
                         problems.extend(
                             std::mem::take(&mut t.notes).into_iter().map(|n| format!("{}: {n}", trust::TRUST_FILE)),
                         );
-                        said_early.extend(take_over_invites_away(h, &mut t, &mut problems));
+                        said_early.extend(invites_over::take_over_invites_away(h, &mut t, &mut problems));
                         on_disk = read_trust_file(h);
                         Store::Read(reserving(t))
                     }
@@ -208,6 +212,15 @@ impl Identity {
         }
         match &*self.trust.lock().unwrap() {
             Store::LeftAlone(why) => Some(left_alone(why)),
+            Store::Read(_) => None,
+        }
+    }
+
+    /// The trust store, if this release can't read it: left as it is, for
+    /// the daemon's status to say.
+    pub fn left_alone(&self) -> Option<FileLeftAlone> {
+        match &*self.trust.lock().unwrap() {
+            Store::LeftAlone(why) => Some(FileLeftAlone { kind: TRUST_KIND.into(), why: why.clone() }),
             Store::Read(_) => None,
         }
     }
@@ -335,7 +348,12 @@ fn unusable_key(why: &str) -> String {
     )
 }
 
-fn left_alone(why: &str) -> String {
+fn left_alone(why: &LeftAlone) -> String {
+    // The store names its file major its format.
+    let why = match why {
+        LeftAlone::NewerMajor(format) => format!("it is in format {format}, newer than this release reads"),
+        LeftAlone::Lacks(_) => why.to_string(),
+    };
     format!("{} is left as it is, and nobody is let in over the network: {why}", trust::TRUST_FILE)
 }
 
@@ -355,32 +373,6 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+mod invites_over;
 #[cfg(test)]
 mod tests;
-
-/// Invites that expired while no daemon ran, and those whose joins were all
-/// taken, go from `store` and from `home`'s store now, with their verifiers,
-/// before anything else reads it: what
-/// to log of it.
-fn take_over_invites_away(home: &Path, store: &mut Trust, problems: &mut Vec<String>) -> Vec<String> {
-    let expired = store.prune_invites(now());
-    let all_taken = store.prune_joins_all_taken();
-    if expired.is_empty() && all_taken.is_empty() {
-        return Vec::new();
-    }
-    if let Err(e) = trust::save(home, store) {
-        problems.push(format!("{}: invites that are over couldn't be taken away ({e:#})", trust::TRUST_FILE));
-        return Vec::new();
-    }
-    let revoked = |id: &u64| format!("invite {} was revoked after 3 failed joins", trust::show_id(*id));
-    let mut said: Vec<String> = all_taken.iter().map(revoked).collect();
-    if !expired.is_empty() {
-        said.push(format!(
-            "{} invite{} expired while the daemon was stopped and {} taken away",
-            expired.len(),
-            if expired.len() == 1 { "" } else { "s" },
-            if expired.len() == 1 { "was" } else { "were" }
-        ));
-    }
-    said
-}

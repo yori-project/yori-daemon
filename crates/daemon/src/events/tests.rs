@@ -71,20 +71,16 @@ fn drain(events: &Events, conn: u64, wake: &Arc<Notify>) -> Vec<(u64, Change)> {
 }
 
 #[test]
-fn whether_a_session_is_shared_is_one_event_and_an_older_owner_is_sent_the_session_whole_in_its_place() {
-    // A subscriber of 26 is told `Shared`, one of 25
-    // the session whole with the same seq, so its seqs have no gap.
+fn whether_a_session_is_shared_is_one_event() {
     let e = Events::new();
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[]));
-    let owner = |id, version| Subscriber { id, grant: Grant::Machine, person: Person::Owner, version };
-    let (now, _) = e.subscribe_as(owner(1, yori_proto::PROTOCOL_VERSION), None, None);
-    let (older, _) = e.subscribe_as(owner(2, yori_proto::SHARED_SINCE - 1), None, None);
+    let owner =
+        Subscriber { id: 1, grant: Grant::Machine, person: Person::Owner, version: yori_proto::PROTOCOL_VERSION };
+    let (now, _) = e.subscribe_as(owner, None, None);
     let (_, at) = e.now();
     e.session(Shape { shared: true, ..shape(10, &[100], &[]) });
     assert_eq!(drain(&e, 1, &now), [(at + 1, Change::Shared { session: 10, shared: true })]);
-    let told = drain(&e, 2, &older);
-    assert!(matches!(told.as_slice(), [(seq, Change::SessionAdded(s))] if *seq == at + 1 && s.id == 10), "{told:?}");
 }
 
 #[test]

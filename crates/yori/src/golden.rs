@@ -34,18 +34,18 @@ fn release_prints_its_version() {
     folder().check("cli/version.txt", shown.concat().as_bytes());
 }
 
-/// `yori ls`, for each sample list of sessions, of a daemon that keeps
-/// what each person has seen and of one that doesn't; a blank line
-/// between them.
+/// `yori ls`, for each sample list of sessions, a blank line between them:
+/// as 0.1.1 printed them of a daemon that keeps what each person has
+/// seen, its golden file's first half. Its second, of a daemon that keeps
+/// none, is of a release older than 0.1.1, which this release doesn't list.
 #[test]
 fn release_prints_its_sessions() {
     let lists: Vec<Vec<SessionInfo>> = samples();
     let mut lines = Vec::new();
-    for keeps_seen in [true, false] {
-        for list in &lists {
-            lines.extend(crate::ls::listing(list, keeps_seen));
-            lines.push(String::new());
-        }
+    for list in &lists {
+        lines.extend(crate::ls::listing(list));
+        lines.push(String::new());
     }
-    folder().check("cli/ls.txt", &text(lines));
+    let made = text(lines);
+    assert!(folder().read("cli/ls.txt").starts_with(&made), "yori ls prints otherwise than 0.1.1 did");
 }

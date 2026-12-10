@@ -40,6 +40,8 @@ mod joined;
 pub(crate) mod link;
 mod listing;
 pub(crate) mod machines;
+#[cfg(feature = "test-hooks")]
+mod major_one;
 pub(crate) mod nearby;
 mod orchestrate;
 mod owner_news;
@@ -48,6 +50,7 @@ mod reader;
 pub(crate) mod release;
 pub(crate) mod sessions;
 pub(crate) mod sharing;
+mod speech;
 pub(crate) mod structure;
 mod supervise;
 mod telling;
@@ -157,11 +160,6 @@ pub(crate) struct Core {
     way: Way,
     /// The name this client says hello with.
     name: String,
-    /// The protocol version it says hello in: this build's, until a daemon
-    /// refuses it saying it speaks another, which it is then said hello to
-    /// in (no version keeps a client from
-    /// a daemon; a message one of them can't read fails alone).
-    speak: std::sync::atomic::AtomicU32,
     /// The connection now, while there is one.
     link: watch::Sender<Option<Arc<Link>>>,
     /// Why there is none, for requests made meanwhile.
@@ -235,10 +233,9 @@ pub(crate) struct Core {
     /// How many times the transport was asked to dial the machine:
     /// counted, for tests.
     dials: AtomicU64,
-    /// Tests only ([`Core::lose_close_reasons`]): every closing packet's
-    /// reason is taken as lost, as one the network dropped.
+    /// What tests have it do ([`test_hooks::ForTests`]).
     #[cfg(feature = "test-hooks")]
-    loses_close_reasons: std::sync::atomic::AtomicBool,
+    for_tests: test_hooks::ForTests,
 }
 
 impl Core {
@@ -255,7 +252,6 @@ impl Core {
             start_again: options.start_again,
             way,
             name: options.name.unwrap_or_else(default_name),
-            speak: std::sync::atomic::AtomicU32::new(VERSION),
             link: watch::channel(None).0,
             why: Mutex::new(Error::Disconnected),
             capabilities: Mutex::new(Vec::new()),
@@ -284,7 +280,7 @@ impl Core {
             none_taken: std::sync::atomic::AtomicBool::new(false),
             dials: AtomicU64::new(0),
             #[cfg(feature = "test-hooks")]
-            loses_close_reasons: std::sync::atomic::AtomicBool::new(false),
+            for_tests: test_hooks::ForTests::default(),
         }
     }
 

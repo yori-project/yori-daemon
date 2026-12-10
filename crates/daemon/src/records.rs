@@ -34,8 +34,9 @@ impl Daemon {
                 // A legacy format 4 file held the sessions themselves.
                 migrated = sessions;
             }
-            Ok(state::Loaded::LeftAlone(why)) => {
+            Ok(state::Loaded::LeftAlone(file)) => {
                 self.records_left_alone.store(true, Ordering::SeqCst);
+                let why = self.note_left_alone(file);
                 log!(
                     self.config.log,
                     "yori: {} is left as it is ({why}), and what the programs of terminals already running \

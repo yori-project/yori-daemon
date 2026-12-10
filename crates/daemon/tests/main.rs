@@ -18,6 +18,7 @@ mod home_relay;
 mod identity;
 mod invites;
 mod log;
+mod major_one;
 mod moved_in;
 mod network;
 mod orchestrate;
