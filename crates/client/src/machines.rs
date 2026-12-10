@@ -2,7 +2,7 @@
 //! doing: the [`Client`] calls that ask for and change them, and the
 //! lists kept current ([`MachineList`], [`MachineStates`]).
 
-use crate::{Client, Error, Machine, MachineState, Runtime, SshAddress, ThisMachine, session_chat, v17};
+use crate::{Build, Client, Error, Machine, MachineState, Runtime, SshAddress, ThisMachine, session_chat, v17};
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -29,10 +29,10 @@ impl Client {
         self.runtime.run(async move { core.last_update().await }).await?
     }
 
-    /// The version the daemon's build says (`0.2.0+a1b2c3d`, or `0.1.0`
-    /// from a build before builds said their commit): an Owner of the
-    /// machine only.
-    pub async fn version(&self) -> Result<String, Error> {
+    /// The daemon's build: its release (`0.2.0`) and the hash of its
+    /// binary, the same whichever major the connection speaks. An Owner of
+    /// the machine only.
+    pub async fn version(&self) -> Result<Build, Error> {
         let core = self.core.clone();
         self.runtime.run(async move { core.version().await }).await?
     }

@@ -384,32 +384,6 @@ async fn the_conversation_is_kept_across_a_planned_restart_and_still_runs_once()
     alice.end(&first).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_of_the_version_before_starts_terminals_and_is_told_no_conversation() {
-    let home = Scratch::new();
-    let d = daemon(&home, "conversation").await;
-    let mut alice = Client::owner(&d).await;
-    let first = alice.started(create(&home.folder("api"), conversation("c-1"))).await;
-    // Its `Create` has no conversation, read in its own shape.
-    let mut older = Client::speaking(&d, proto::CONVERSATION_SINCE - 1).await;
-    let shell = older
-        .started(|id| ClientMsg::Create {
-            id,
-            name: None,
-            command: None,
-            cwd: None,
-            cols: 80,
-            rows: 24,
-            keep: None,
-            conversation: None,
-        })
-        .await;
-    older.until(&first, "listed", |t| t.conversation.is_none()).await;
-    for address in [first, shell] {
-        alice.end(&address).await;
-    }
-}
-
 /// The starts of `address` `history` records.
 fn starts_of(history: &[HistoryEntry], address: &str) -> usize {
     history.iter().filter(|e| matches!(&e.what, Happened::TerminalStarted { address: a, .. } if a == address)).count()

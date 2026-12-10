@@ -142,12 +142,22 @@ pub fn restartable(version: u32) -> bool {
 }
 
 /// The protocol version an older daemon that refused a hello says it
-/// speaks (`protocol 17 is not supported (this daemon speaks 16)`): a
-/// client says hello again in it. A
-/// daemon of this build refuses no version.
+/// speaks (`protocol 17 is not supported (this daemon speaks 16)`).
 pub fn speaks(refusal: &str) -> Option<u32> {
     let (_, rest) = refusal.split_once("is not supported (this daemon speaks ")?;
     rest.split(')').next()?.trim().parse().ok()
+}
+
+/// What a client says when a daemon refused its hello for an older
+/// version it speaks (`refusal`, as [`speaks`] reads it): one older than
+/// 0.1.1, which this release doesn't speak to, so that side is to update.
+/// `None` for any other refusal.
+pub fn older_than_legacy(refusal: &str) -> Option<String> {
+    let theirs = speaks(refusal).filter(|v| *v < PROTOCOL_VERSION)?;
+    Some(format!(
+        "it runs a Yori older than 0.1.1 (protocol {theirs}), and this Yori speaks to 0.1.1 and later: update \
+         Yori there"
+    ))
 }
 
 /// The version that appended [`Present::looking`](crate::Present::looking) to `Present`.

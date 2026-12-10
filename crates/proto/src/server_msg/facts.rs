@@ -102,9 +102,8 @@ impl ServerMsg {
         matches!(self, ServerMsg::Release { .. } | ServerMsg::HomeRelay { .. } | ServerMsg::DirectPaths { .. })
     }
 
-    /// The version that added it: a peer that said hello in an older one
-    /// can't read it, and is never sent it (the daemon's writer drops one
-    /// that would be, as a last guard).
+    /// The legacy version that added it, as the tests of legacy's shapes
+    /// check each message by.
     pub fn since(&self) -> u32 {
         match self {
             ServerMsg::Refused { refusal, .. } => refusal.since(),

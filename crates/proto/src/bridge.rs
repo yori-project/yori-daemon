@@ -108,7 +108,7 @@ mod tests {
         // M2's `Lost` (14): never asked for, but read without failing.
         assert_eq!(decode(&[14]).unwrap(), Answer::Other(14));
         let status = DaemonStatus {
-            build: build(),
+            build: crate::Build { release: "0.1.0".into(), build: "ab".into() },
             pid: 9,
             holders: vec![HolderInfo {
                 build: "ab".into(),
@@ -128,6 +128,7 @@ mod tests {
             }],
             lost: vec![],
             ended: vec![EndedTerminal { name: "old".into(), code: Some(1) }],
+            left_alone: Vec::new(),
         };
         // As an M2 daemon encodes `ServerMsg::Status(status)`: variant 11, then the status.
         let mut frame = vec![11];

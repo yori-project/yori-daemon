@@ -5,7 +5,9 @@ use crate::link::Link;
 use crate::{Daemon, settings};
 use std::path::Path;
 use std::sync::Arc;
-use yori_proto::{BuildInfo, DaemonStatus, HolderInfo, HolderLimits, LimitsStatus, TerminalLimit};
+use yori_proto::{
+    Build, BuildInfo, DaemonStatus, FileLeftAlone, HolderInfo, HolderLimits, LeftAlone, LimitsStatus, TerminalLimit,
+};
 
 impl Daemon {
     /// Its home (`YORI_HOME`), if it has one.
@@ -22,6 +24,20 @@ impl Daemon {
     /// Which build this daemon is.
     pub fn build(&self) -> &BuildInfo {
         &self.config.build
+    }
+
+    /// This daemon's build, as major 1 says it.
+    pub(crate) fn build_said(&self) -> Build {
+        let build = self.build();
+        Build { release: yori_version::Version::parse(&build.version).release.into(), build: build.build.clone() }
+    }
+
+    /// Note that `file` is left alone, for its status to say: why, for
+    /// the log.
+    pub(crate) fn note_left_alone(&self, file: FileLeftAlone) -> LeftAlone {
+        let why = file.why.clone();
+        self.left_alone.lock().unwrap().insert(file);
+        why
     }
 
     /// How many redraws the screen of the terminal at `address` has been
@@ -88,13 +104,23 @@ impl Daemon {
             ..u.info.clone()
         }));
         DaemonStatus {
-            build: self.config.build.clone(),
+            build: self.build_said(),
             pid: std::process::id(),
             holders,
             terminals: self.sessions.lock().unwrap().running().iter().map(|t| t.status()).collect(),
             lost: self.lost.lock().unwrap().clone(),
             ended: self.ended.lock().unwrap().clone(),
+            left_alone: self.left_alone(),
         }
+    }
+
+    /// Each kind of file it left alone, and why, its histories' and its
+    /// chats' included.
+    fn left_alone(&self) -> Vec<FileLeftAlone> {
+        let mut left = self.left_alone.lock().unwrap().clone();
+        left.extend(self.history.left_alone());
+        left.extend(self.chat_relays.left_alone());
+        left.into_iter().collect()
     }
 
     /// The limits in force (protocol 3, after `Status`): the memory guard,

@@ -3,10 +3,22 @@
 // "Framing"). The channel and the request's id sit outside the `oneof`,
 // so a request whose message a daemon doesn't know (the `oneof` arrives
 // unset) is still answered on its channel and id with `Unsupported`.
-// Each area's messages are cases of the two `oneof`s.
+//
+// Each area's messages are cases of the two `oneof`s, in a block of
+// numbers of the area's own, so areas added side by side never take one
+// number: the first frames 3 to 9, sessions and terminals 10 to 59, and
+// each next area the next 50. An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
+
+import "yori/client/m1/answers.proto";
+import "yori/client/m1/channel.proto";
+import "yori/client/m1/control.proto";
+import "yori/client/m1/first.proto";
+import "yori/client/m1/sessions.proto";
+import "yori/client/m1/status.proto";
+import "yori/client/m1/terminals.proto";
 
 // A frame a client sends its daemon.
 message ToDaemon {
@@ -17,6 +29,33 @@ message ToDaemon {
   oneof message {
     // The first frame of every connection, and only that.
     Hello hello = 3;
+
+    // Sessions and terminals: requests on channel 0.
+    Subscribe subscribe = 10;
+    Create create = 11;
+    Start start = 12;
+    Join join = 13;
+    Leave leave = 14;
+    Attach attach = 15;
+    Kill kill = 16;
+    KillAll kill_all = 17;
+    Status status = 18;
+    Remove remove = 19;
+    Keep keep = 20;
+    // A terminal's channel.
+    Input input = 21;
+    Resize resize = 22;
+    TakeControl take_control = 23;
+    ReleaseControl release_control = 24;
+    GiveControl give_control = 25;
+    Credit credit = 26;
+    Close close = 27;
+    Looking looking = 28;
+    TurnDown turn_down = 29;
+    CancelAsk cancel_ask = 30;
+    AskControl ask_control = 31;
+    HandBack hand_back = 32;
+    Seen seen = 33;
   }
 }
 
@@ -36,57 +75,36 @@ message FromDaemon {
     // on channel 0, since the channel may be that value. The connection
     // carries on.
     RequestRefused request_refused = 6;
+
+    // Sessions and terminals: channel 0.
+    Snapshot snapshot = 10;
+    Resumed resumed = 11;
+    Event event = 12;
+    Missed missed = 13;
+    Created created = 14;
+    Joined joined = 15;
+    DaemonStatus status = 16;
+    // Either channel.
+    Done done = 17;
+    Error error = 18;
+    Refusal refusal = 19;
+    // A terminal's channel.
+    Attached attached = 20;
+    Output output = 21;
+    Screen screen = 22;
+    Presence presence = 23;
+    ControlRequested control_requested = 24;
+    ScreenApproximate screen_approximate = 25;
+    Exited exited = 26;
+    Lost lost = 27;
+    Closed closed = 28;
+    History history = 29;
+    AskEnded ask_ended = 30;
+    AskWithdrawn ask_withdrawn = 31;
+    ControlMoved control_moved = 32;
+    Notice notice = 33;
+    AgentStatus agent_status = 34;
+    // Channel 0, the last message before the daemon hangs up.
+    LetInNoMore let_in_no_more = 35;
   }
-}
-
-// Who connects. No version: what each side can do is its capabilities.
-message Hello {
-  // The name its person goes by in sessions, for others to see; never an
-  // identity or a role.
-  string name = 1;
-  repeated string capabilities = 2;
-}
-
-// The connection is accepted.
-message Welcome {
-  // This connection's member id in every session it joins.
-  uint64 client_id = 1;
-  // The most the connection's grant gives, for the client to show; the
-  // daemon decides every request by the grant, which comes from the
-  // transport.
-  Role role = 2;
-  repeated string capabilities = 3;
-  Build build = 4;
-}
-
-// What a member may do in a session.
-enum Role {
-  ROLE_UNSPECIFIED = 0;
-  ROLE_VIEWER = 1;
-  ROLE_EDITOR = 2;
-  ROLE_OWNER = 3;
-}
-
-// Which build a daemon is.
-message Build {
-  // Its release, `0.1.2`.
-  string release = 1;
-  // The hash of its binary.
-  string build = 2;
-}
-
-// Why the connection is refused, in words for a person.
-message Refused {
-  string why = 1;
-}
-
-// Why one request is refused, in words for a person.
-message RequestRefused {
-  string why = 1;
-}
-
-// A request this daemon doesn't know: the number of the envelope's field
-// it skipped, 0 when there was none.
-message Unsupported {
-  uint32 field = 1;
 }

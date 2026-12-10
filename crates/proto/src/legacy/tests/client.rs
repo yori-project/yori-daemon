@@ -2,7 +2,7 @@
 //! changes events carry, and the frames a connection opens with and goes
 //! on in, each as it goes on the wire, its length first.
 
-use super::{golden, release_agrees_on_every_variant};
+use super::{golden, release_agrees_on_every_variant, release_agrees_on_every_variant_but};
 use crate::legacy::{self, PROTOCOL_VERSION};
 use yori_golden::{debug, legacy_holds_every_variant, samples};
 
@@ -67,9 +67,49 @@ fn release_agrees_on_every_client_message() {
     release_agrees_on_every_variant::<legacy::ClientMsg, crate::ClientMsg>("client/ClientMsg", PROTOCOL_VERSION);
 }
 
+/// Every daemon message but `Status`, whose type is 0.1.1's no longer: its
+/// build is the release and build alone, and it says the files left alone.
+/// The golden bytes hold legacy's (`legacy_holds_every_daemon_message`),
+/// and the numbers this build says in it the test below.
 #[test]
-fn release_agrees_on_every_daemon_message() {
-    release_agrees_on_every_variant::<legacy::ServerMsg, crate::ServerMsg>("client/ServerMsg", PROTOCOL_VERSION);
+fn release_agrees_on_every_daemon_message_but_status() {
+    release_agrees_on_every_variant_but::<legacy::ServerMsg, crate::ServerMsg>(
+        "client/ServerMsg",
+        PROTOCOL_VERSION,
+        &["Status"],
+    );
+}
+
+/// This build's status says only its release and build; said in legacy,
+/// the build carries the numbers 0.1.1 reads (this build speaks 0.1.1's
+/// holder generation and revision and reads its state format), never 0,
+/// and read back from legacy it is the same release and build.
+#[test]
+fn a_status_said_in_legacy_carries_0_1_1s_build_numbers() {
+    let build = crate::Build { release: "0.1.2".into(), build: "0123456789ab".into() };
+    let status = crate::DaemonStatus {
+        build: build.clone(),
+        pid: 1,
+        holders: Vec::new(),
+        terminals: Vec::new(),
+        lost: Vec::new(),
+        ended: Vec::new(),
+        left_alone: Vec::new(),
+    };
+    let said = legacy::DaemonStatus::from(status.clone()).build;
+    let expected = legacy::BuildInfo {
+        version: "0.1.2".into(),
+        build: "0123456789ab".into(),
+        generation: 1,
+        holder_revision: 9,
+        state_format: 15,
+    };
+    assert_eq!(said, expected);
+    let read = crate::DaemonStatus::from(legacy::DaemonStatus::from(status));
+    assert_eq!(read.build, build);
+    let with_commit = legacy::BuildInfo { version: "0.1.1+a1b2c3d".into(), ..expected };
+    let from_0_1_1 = legacy::DaemonStatus { build: with_commit, ..legacy::DaemonStatus::from(read) };
+    assert_eq!(crate::DaemonStatus::from(from_0_1_1).build.release, "0.1.1", "the release alone");
 }
 
 #[test]

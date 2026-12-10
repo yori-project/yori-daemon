@@ -1,0 +1,61 @@
+// The answers any request may have: done, failed in the daemon's words,
+// or refused as a value the client words.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/people.proto";
+
+// The request with the envelope's id was done, and has no answer of its
+// own. What it changed arrives as it happens.
+message Done {}
+
+// The request with the envelope's id failed, in the daemon's words, and
+// nothing changed; or, with id 0, a notice about the channel it comes on.
+// It never ends the connection.
+message Error {
+  string message = 1;
+}
+
+// The request with the envelope's id was refused, as a value the client
+// words (D27).
+message Refusal {
+  oneof why {
+    // "Not now" still holds: `by` turned this person's ask down, and asking
+    // again waits `seconds` more.
+    NotNow not_now = 1;
+    // No terminal or session that this connection may see by that name.
+    Nothing not_found = 2;
+    // This connection's role there doesn't allow it.
+    Nothing not_allowed = 3;
+    // Someone else drives the terminal.
+    DrivenBy driven_by = 4;
+    // Someone kept typing into the terminal for the whole wait.
+    Nothing busy = 5;
+    // The terminal has ended, is lost or unreachable, or its holder is
+    // being reached again.
+    Nothing ended = 6;
+    // The terminal's input latch is closed.
+    Nothing input_stopped = 7;
+    // Asked from outside every terminal of this daemon.
+    Nothing not_in_terminal = 8;
+    // The terminal, or its session, runs as many helpers as it may.
+    TooManyHelpers too_many_helpers = 9;
+  }
+
+  message NotNow {
+    Person by = 1;
+    uint32 seconds = 2;
+  }
+
+  message DrivenBy {
+    Person by = 1;
+  }
+
+  message TooManyHelpers {
+    uint32 most = 1;
+  }
+}
+
+// A case that carries nothing but itself.
+message Nothing {}

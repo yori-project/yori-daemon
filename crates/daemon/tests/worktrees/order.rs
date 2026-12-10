@@ -17,7 +17,7 @@ fn a_list_says_the_daemons_clock_as_it_answered() {
         let scratch = Scratch::new();
         scratch.repository("api");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         let before = clock();
         let listed = owner.worktrees().await;
         assert!((before..=clock()).contains(&listed.now), "{} isn't when it answered", listed.now);
@@ -32,7 +32,7 @@ fn a_list_is_after_a_removal_only_when_read_after_it_and_a_restarted_daemons_alw
         scratch.repository("api");
         scratch.worktree("api", "api-fix", "fix");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
 
         let before = owner.worktrees().await;
         let ServerMsg::WorktreeRemoved { generation: removed, .. } =
@@ -49,7 +49,7 @@ fn a_list_is_after_a_removal_only_when_read_after_it_and_a_restarted_daemons_alw
         // after everything the first one removed.
         drop((owner, d));
         let restarted = daemon(&scratch).await;
-        let listed = Conn::before_sizes(&restarted, Grant::Machine).await.worktrees().await;
+        let listed = Conn::connect(&restarted, Grant::Machine).await.worktrees().await;
         assert!(listed.generation > removed && listed.generation > after.generation);
     });
 }

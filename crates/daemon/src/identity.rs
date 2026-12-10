@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use yori_net::trust::{self, Trust, TrustLoad};
 use yori_net::{DeviceKey, KeyFile, PublicKey, key};
-use yori_proto::{KeyInfo, Role};
+use yori_proto::{FileLeftAlone, KeyInfo, LeftAlone, Role};
 
 /// The identity files a write may leave a temp of.
 const FILES: &[&str] = &[key::KEY_FILE, trust::TRUST_FILE, trust::aside::ASIDE_FILE];
@@ -42,6 +42,10 @@ pub struct Identity {
     /// instead: settings ignored, a key made anew, a trust store moved aside.
     problems: Mutex<Vec<String>>,
 }
+
+/// The trust store's kind of file, as the daemon's status names one it
+/// left alone.
+const TRUST_KIND: &str = "trust";
 
 /// The trust store, as the daemon holds it.
 enum Store {
@@ -206,6 +210,17 @@ impl Identity {
         }
         match &*self.trust.lock().unwrap() {
             Store::TooNew(format) => Some(too_new(*format)),
+            Store::Read(_) => None,
+        }
+    }
+
+    /// The trust store, if it is a later release's: left as it is, for
+    /// the daemon's status to say.
+    pub fn left_alone(&self) -> Option<FileLeftAlone> {
+        match &*self.trust.lock().unwrap() {
+            Store::TooNew(format) => {
+                Some(FileLeftAlone { kind: TRUST_KIND.into(), why: LeftAlone::NewerMajor(*format) })
+            }
             Store::Read(_) => None,
         }
     }

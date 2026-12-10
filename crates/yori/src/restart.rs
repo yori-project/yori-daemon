@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use yori_proto::bridge::{self, Answer, Request};
-use yori_proto::{self as proto, BuildInfo, ClientMsg, DaemonStatus, LimitsStatus, ServerMsg};
+use yori_proto::{self as proto, Build, BuildInfo, ClientMsg, DaemonStatus, LimitsStatus, ServerMsg};
 
 /// How long the new daemon may take to start listening.
 const START_WAIT: Duration = Duration::from_secs(20);
@@ -218,7 +218,7 @@ async fn hand_over(
 
 /// What `yori restart --check` says when the running daemon `running`
 /// can hand `terminals` over to `me`.
-fn can_hand_over(running: &BuildInfo, terminals: u32, me: &BuildInfo) -> String {
+fn can_hand_over(running: &Build, terminals: u32, me: &BuildInfo) -> String {
     format!("the running daemon ({running}) can hand {} over to {me}", count(terminals as usize, "terminal"))
 }
 
@@ -250,7 +250,7 @@ async fn after_handover(me: &BuildInfo, terminals: u32, running: Running) -> Res
     if now.build.build != me.build {
         bail!("a daemon is running, but it is {} rather than {me}", now.build);
     }
-    println!("{}", summary(&now, false));
+    println!("{}", summary(me, &now, false));
     Ok(())
 }
 
@@ -261,7 +261,7 @@ async fn after_handover(me: &BuildInfo, terminals: u32, running: Running) -> Res
 async fn in_place(me: &BuildInfo, before: &DaemonStatus) -> Result<()> {
     let now = restarted_status(me).await?;
     if now.build.build == me.build && now.pid == before.pid {
-        println!("{}", summary(&now, true));
+        println!("{}", summary(me, &now, true));
         return Ok(());
     }
     if now.build.build == before.build.build && now.pid == before.pid {
@@ -305,12 +305,13 @@ async fn restarted_status(me: &BuildInfo) -> Result<DaemonStatus> {
     Ok(now)
 }
 
-/// `restarted onto 0.1.0 (build …); 7 terminals kept; 1 old holder
-/// draining`; `in_place`: `restarted onto 0.1.0 (build …) in place (pid
-/// 812); …`.
-fn summary(s: &DaemonStatus, in_place: bool) -> String {
+/// `restarted onto 0.1.0+a1b2c3d (build …); 7 terminals kept; 1 old
+/// holder draining`; `in_place`: `restarted onto 0.1.0+a1b2c3d (build …)
+/// in place (pid 812); …`. `me`, this build, which `s` says runs now:
+/// its version names the commit too.
+fn summary(me: &BuildInfo, s: &DaemonStatus, in_place: bool) -> String {
     let how = if in_place { format!(" in place (pid {})", s.pid) } else { String::new() };
-    let mut line = format!("restarted onto {}{how}; {} kept", s.build, count(s.terminals.len(), "terminal"));
+    let mut line = format!("restarted onto {me}{how}; {} kept", count(s.terminals.len(), "terminal"));
     let draining = s.holders.iter().filter(|h| !h.current && h.problem.is_none()).count();
     if draining > 0 {
         line.push_str(&format!("; {} draining", count(draining, "old holder")));

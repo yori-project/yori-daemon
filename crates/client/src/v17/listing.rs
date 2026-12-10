@@ -74,6 +74,20 @@ pub(super) enum Took {
     Gap,
 }
 
+/// Event `seq`, whose change this client can't read (a later release's,
+/// or one its daemon's major doesn't carry yet), into `listing`: missed,
+/// so it takes a fresh snapshot, whatever its connection sees. Its seq
+/// moves on, so a connection that ends meanwhile resumes past it.
+pub(super) fn skip_change(listing: &mut Option<Listing>, seq: u64) -> Took {
+    let Some(listing) = listing.as_mut() else { return Took::Same };
+    if listing.resyncing || seq <= listing.seq {
+        return Took::Same;
+    }
+    listing.seq = seq;
+    listing.resyncing = true;
+    Took::Gap
+}
+
 /// Take `msg` into `listing`. A connection that sees every session
 /// (`sees_all`: an Owner of the machine) is sent every seq, so an event
 /// that isn't the one after the last applied is a gap; one that sees only

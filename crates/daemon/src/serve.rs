@@ -6,6 +6,7 @@ use crate::grant::{Admission, Grant, MadeFrom, Peer, Starter};
 use crate::log::log;
 use crate::opening::{self, Opened, Settling};
 use crate::served::{CutOff, Served};
+use crate::speech::Speech;
 use crate::terminal::Terminal;
 use crate::{Daemon, flush_wait, hello_wait, holder, identity, session};
 use anyhow::{Context as _, Result, bail};
@@ -251,7 +252,11 @@ impl Daemon {
         // Hello's is a label for the local socket only. Roles come from the
         // transport whatever the hello says.
         let name = trusted_name.unwrap_or_else(|| opened.name().to_string());
-        let (grant, name, registering) = match self.admit_again(by_trust, peer, grant, name).await {
+        let admitted = match self.legacy_refused(&opened) {
+            Some(why) => Err(why),
+            None => self.admit_again(by_trust, peer, grant, name).await,
+        };
+        let (grant, name, registering) = match admitted {
             Ok(admitted) => admitted,
             Err(why) => {
                 let refusing = opened.refuse(&why);
@@ -262,17 +267,12 @@ impl Daemon {
             }
         };
         let id = self.new_member_id();
-        let served = match opened {
-            Opened::Legacy { rd, wr, hello } => {
-                self.note_legacy_version(hello.version);
-                let at = (path, caller);
-                self.clone().serve_as(rd, wr, id, name, hello.version, grant, peer, at, registering).await
-            }
-            Opened::One { rd, wr, .. } => {
-                drop(registering);
-                self.serve_major_one(rd, wr, id, &grant).await
-            }
+        let (rd, wr, speech) = match opened {
+            Opened::Legacy { rd, wr, .. } => (rd, wr, Speech::Legacy),
+            Opened::One { rd, wr, .. } => (rd, wr, Speech::One),
         };
+        let at = (path, caller);
+        let served = self.clone().serve_as(rd, wr, id, name, speech, grant, peer, at, registering).await;
         self.member_ids.lock().unwrap().remove(&id);
         Ok(served)
     }
@@ -316,17 +316,17 @@ impl Daemon {
         }
     }
 
-    /// Every version of a legacy hello is let in: what the two share works,
-    /// and a message one of them can't read fails alone, answered with an
-    /// error, the connection kept.
-    fn note_legacy_version(&self, version: u32) {
-        if version != PROTOCOL_VERSION {
-            log!(
-                self.config.log,
-                "yori: a client of protocol {version} connected (this daemon speaks {PROTOCOL_VERSION}): \
-                 what one of them can't read fails alone"
-            );
-        }
+    /// Why a legacy hello is refused, if it is: legacy is 0.1.1's protocol
+    /// at its version alone, and a client older than that has none of the
+    /// paths it would need here.
+    fn legacy_refused<R, W>(&self, opened: &Opened<R, W>) -> Option<String> {
+        let Opened::Legacy { hello, .. } = opened else { return None };
+        (hello.version != PROTOCOL_VERSION).then(|| {
+            let release = self.build_said().release;
+            format!(
+                "this machine runs Yori {release}, which speaks to {LEGACY_RELEASE} and later: update the other side"
+            )
+        })
     }
 
     /// A member id no open connection has: random, never 0.
@@ -340,6 +340,9 @@ impl Daemon {
         }
     }
 }
+
+/// The release whose protocol is legacy: the oldest a daemon speaks to.
+const LEGACY_RELEASE: &str = "0.1.1";
 
 /// The most keys [`Daemon`] keeps the grants of when a transport in this
 /// process chose them (the harness): far more than any run has people.

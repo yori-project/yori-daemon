@@ -71,6 +71,11 @@ pub struct Read {
 #[derive(Debug, Clone)]
 pub struct KeptStructure(Kept<Body>);
 
+/// The structure file's kind, as its schema names it.
+pub fn kind() -> String {
+    file_body::<Body>().kind().into()
+}
+
 /// A body as this release reads it. Refused when it requires a feature
 /// this release lacks (leave the file alone) or isn't a structure file's
 /// body.

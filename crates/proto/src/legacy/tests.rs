@@ -38,6 +38,25 @@ where
     with_peer(shape, || yori_golden::release_agrees_on_every_variant::<L, R>(&golden(), group, debug));
 }
 
+/// [`release_agrees_on_every_variant`] but for the variants named in
+/// `gone`, whose types are 0.1.1's no longer.
+fn release_agrees_on_every_variant_but<L, R>(group: &str, shape: u32, gone: &[&str])
+where
+    L: Serialize + DeserializeOwned + Debug,
+    R: Serialize + DeserializeOwned + Debug,
+{
+    with_peer(shape, || {
+        for (number, name) in yori_golden::variant_names::<L>().iter().enumerate() {
+            if gone.contains(name) {
+                continue;
+            }
+            let samples =
+                (&yori_golden::samples_of_variant::<L>(number)[..], &yori_golden::samples_of_variant::<R>(number)[..]);
+            yori_golden::release_agrees(&golden(), &format!("{group}/{name}.bin"), samples, debug);
+        }
+    });
+}
+
 /// Legacy's samples of `L` against 0.1.1's own of `R`, in `file`, both
 /// read, written and sampled in the shape of a peer of version `shape`.
 fn release_agrees<L, R>(file: &str, shape: u32, samples: impl FnOnce() -> (Vec<L>, Vec<R>))

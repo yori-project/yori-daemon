@@ -83,7 +83,7 @@ use tokio::sync::watch as told;
 use yori_chat::{Clock, Time};
 use yori_net::DeviceKey;
 use yori_proto::chat_id::Next;
-use yori_proto::{CannotFollow, ChatDevice, ChatItem, ChatPost, ChatRefusal, ChatStatus, WhyWaits};
+use yori_proto::{CannotFollow, ChatDevice, ChatItem, ChatPost, ChatRefusal, ChatStatus, FileLeftAlone, WhyWaits};
 
 /// The machine's own clock.
 pub(crate) struct WallClock;
@@ -163,8 +163,8 @@ struct Inner {
     chats: BTreeMap<u64, SessionChat>,
     /// The sessions whose kept chat is a later release's (a newer file
     /// major, or a feature this release lacks): never opened anew over it,
-    /// never written.
-    too_new: BTreeSet<u64>,
+    /// never written; each with its file that is.
+    too_new: BTreeMap<u64, FileLeftAlone>,
     /// The sessions whose kept chat couldn't be had back when it was read,
     /// and why it waits: read again at each ask and tending.
     left_alone: BTreeMap<u64, WhyWaits>,
@@ -213,7 +213,7 @@ impl ChatRelays {
             home: home.map(Path::to_path_buf),
             keys,
             chats: BTreeMap::new(),
-            too_new: BTreeSet::new(),
+            too_new: BTreeMap::new(),
             left_alone: BTreeMap::new(),
             store: home.map(|home| Store::new(home, setup.disk.clone())),
             clock: setup.clock,
@@ -248,6 +248,12 @@ impl ChatRelays {
             log!(self.log, "yori: this machine relays no chat: {why}");
         }
         inner.read_all(&self.log);
+    }
+
+    /// Each kind of file of the chats kept that is a later release's, and
+    /// why: left alone, for the daemon's status to say.
+    pub fn left_alone(&self) -> Vec<FileLeftAlone> {
+        self.inner.lock().unwrap().too_new.values().cloned().collect()
     }
 
     /// Told of every change to `session`'s chat.

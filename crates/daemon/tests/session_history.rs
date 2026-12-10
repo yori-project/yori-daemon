@@ -438,32 +438,6 @@ async fn each_change_is_recorded_as_the_daemon_decided_it_told_to_owners_and_rea
     assert_eq!(kai.attached_ids, [("api/1".to_string(), Some(api1))]);
 }
 
-/// A client of 21 is told no history and no terminal id: what it can't
-/// read is kept from it (protocol.md, Rules for changing the protocol).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_of_21_is_told_nothing_of_the_history_and_attached_in_its_shape() {
-    let home = Scratch::new();
-    let d = daemon(&home, "history").await;
-    let mut old = Client::speaking(&d, "alice", None, 21).await;
-    let mut alice = Client::owner(&d, "alice").await;
-    api(&home, &mut alice).await;
-    old.attach("api/1").await;
-    alice.until_recorded("api", |w| matches!(w, Happened::Joined { .. })).await;
-    // What it was sent since its snapshot: every seq, none missing (an
-    // entry takes none, so an owner of 21 sees no gap).
-    alice.done(|id| ClientMsg::Keep { id, terminal: "api/1".into(), keep: true }).await;
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while old.seqs.len() < 2 || alice.history("api").await.unwrap().len() < 4 {
-        assert!(tokio::time::Instant::now() < deadline, "{:?}", old.seqs);
-        let _ = timeout(Duration::from_millis(50), old.next()).await;
-    }
-    while timeout(Duration::from_millis(200), old.next()).await.is_ok() {}
-    assert!(old.seqs.windows(2).all(|w| w[1] == w[0] + 1), "a gap: {:?}", old.seqs);
-    assert!(old.told.is_empty(), "{:?}", old.told);
-    assert_eq!(old.attached_ids, [("api/1".to_string(), None)]);
-    assert!(!alice.told.is_empty());
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconnect_within_a_minute_records_neither_a_leave_nor_a_join_nor_driving_that_stopped() {
     let home = Scratch::new();

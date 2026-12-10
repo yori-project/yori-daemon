@@ -104,7 +104,7 @@ pub use v17::direct_paths::DirectPathsTold;
 pub use v17::release::LatestRelease;
 pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktrees};
 pub use yori_proto::relay::NoRelay;
-pub use yori_proto::{AgentNeeds, AgentState, AgentStatus, Conversation, UpdateEnd, UpdateReport};
+pub use yori_proto::{AgentNeeds, AgentState, AgentStatus, Build, Conversation, UpdateEnd, UpdateReport};
 // How a program's own text is cleaned and bounded, the same for a status
 // report's (the daemon's) and a notification sequence's (the app's).
 pub use yori_proto::letter::{Covers, Letter};

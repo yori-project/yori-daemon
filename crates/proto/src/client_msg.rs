@@ -51,13 +51,8 @@ pub enum ClientMsg {
         cols: u16,
         rows: u16,
         keep: Option<bool>,
-        /// [`CONVERSATION_SINCE`](crate::CONVERSATION_SINCE), in the other side's shape: `None` from
-        /// an older client, and never sent to an older daemon.
-        #[serde(
-            default,
-            skip_serializing_if = "shape::before_conversation",
-            deserialize_with = "shape::since_conversation"
-        )]
+        /// The agent's conversation its program runs, if it was started
+        /// with one.
         conversation: Option<Conversation>,
     },
     /// Start another terminal in `session` (its Owners and Editors), named
@@ -74,11 +69,6 @@ pub enum ClientMsg {
         rows: u16,
         keep: Option<bool>,
         /// As `Create`'s.
-        #[serde(
-            default,
-            skip_serializing_if = "shape::before_conversation",
-            deserialize_with = "shape::since_conversation"
-        )]
         conversation: Option<Conversation>,
     },
     /// Become a member of `session`, with the role this connection's grant
@@ -687,8 +677,7 @@ pub enum ClientMsg {
     /// the turns counted, and tells it only to that person's subscriptions
     /// ([`AgentInfo::seen`](crate::AgentInfo::seen)). A client that says it falsely misreports only
     /// its own person. Taken only while this connection watches the
-    /// terminal. Version 24 ([`SEEN_SINCE`](crate::SEEN_SINCE), `"seen"`); never sent to an
-    /// older daemon.
+    /// terminal.
     Seen {
         turn: u64,
     },

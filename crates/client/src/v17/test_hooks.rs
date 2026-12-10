@@ -5,7 +5,35 @@ use super::{Core, LOCAL, Rd, Way, Wr};
 use crate::{Error, Options};
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// What tests have a client do that no person can choose.
+#[cfg(feature = "test-hooks")]
+#[derive(Default)]
+pub(super) struct ForTests {
+    /// Every closing packet's reason is taken as lost, as one the network
+    /// dropped ([`Core::lose_close_reasons`]).
+    pub(super) loses_close_reasons: AtomicBool,
+    /// Each connection offers major 1 and is greeted in it
+    /// ([`crate::Client::connect_in_major_one_for_tests`]).
+    pub(super) speaks_major_one: AtomicBool,
+}
+
+#[cfg(feature = "test-hooks")]
+impl crate::Client {
+    /// Tests only: [`crate::Client::connect_with`], each connection
+    /// offering major 1 and greeted in it, which clients don't offer
+    /// until it carries every message they send. A seam for tests, never
+    /// a setting.
+    pub async fn connect_in_major_one_for_tests(options: Options) -> Result<crate::Client, Error> {
+        let core = Core::new(options, Way::Local);
+        core.for_tests.speaks_major_one.store(true, Ordering::Relaxed);
+        let runtime = Arc::new(crate::Runtime::new()?);
+        let (core, task) = runtime.run(Core::connect_as(core)).await??;
+        runtime.tasks.lock().unwrap().push(task);
+        Ok(crate::Client { core, runtime })
+    }
+}
 
 impl Core {
     /// Tests only: how many doubts ended with the connection kept, with
@@ -36,7 +64,7 @@ impl Core {
     /// connection's stream is all this client hears of why it ended.
     #[cfg(feature = "test-hooks")]
     pub fn lose_close_reasons(&self) {
-        self.loses_close_reasons.store(true, Ordering::Relaxed);
+        self.for_tests.loses_close_reasons.store(true, Ordering::Relaxed);
     }
 
     /// Tests only: as if the machine had just said nothing listens there.

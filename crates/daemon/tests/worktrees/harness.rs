@@ -13,8 +13,8 @@ use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use tokio::time::timeout;
 use yori_daemon::{Config, Daemon, Grant, Launch, Places, version};
 use yori_proto::{
-    self as proto, AgainstDefault, ClientMsg, Greeting, Hello, PROTOCOL_VERSION, Repository, ServerMsg,
-    WORKTREES_SINCE, Worktree, WorktreeFacts, WorktreeState,
+    self as proto, AgainstDefault, ClientMsg, Greeting, Hello, PROTOCOL_VERSION, Repository, ServerMsg, Worktree,
+    WorktreeFacts, WorktreeState,
 };
 
 pub const WAIT: Duration = Duration::from_secs(30);
@@ -128,13 +128,6 @@ pub struct Conn {
 impl Conn {
     pub async fn connect(daemon: &Arc<Daemon>, grant: Grant) -> Conn {
         Conn::connect_speaking(daemon, grant, PROTOCOL_VERSION).await
-    }
-
-    /// A connection of the version before the sizes (34), released in
-    /// v0.4.20: it is listed every repository and every checkout, once,
-    /// as that version always was.
-    pub async fn before_sizes(daemon: &Arc<Daemon>, grant: Grant) -> Conn {
-        Conn::connect_speaking(daemon, grant, WORKTREES_SINCE).await
     }
 
     /// A connection that said hello in `version`.

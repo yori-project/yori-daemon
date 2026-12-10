@@ -156,8 +156,7 @@ async fn the_window_title_shows_who_drives_and_whos_here(w: &mut World) -> Resul
     bob.sees(&t, "titled-6").await?;
     bob.sees_title(&t, "yori pair · own-title-4 · you drive").await?;
     // Each other's window is their own person's, so neither's title says
-    // "with" the other (D26; until protocol 20's `you`, every Owner window
-    // is you to an owner, `yori_proto::same_person`): only Kai.
+    // "with" the other (D26): only Kai.
     bob.sees_members(&t, &[&bob, &kai]).await?;
     alice.sees_members(&t, &[&alice, &kai]).await?;
     bob.types(&t, "echo from-bobs-window-$((2+2))\r").await?;

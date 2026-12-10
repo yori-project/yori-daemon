@@ -24,6 +24,7 @@ use prost::{Message, Name};
 use std::sync::LazyLock;
 use yori_net::file_format::{FileFormat, NotThisFormat};
 use yori_proto::keeping::{FileBody, Kept, NotRead, NotUnderstood, Rewritten};
+use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// The file major of a chat's files this release writes: the next after
 /// legacy's format 1, so a 0.1.1 build leaves them alone and this release
@@ -106,8 +107,8 @@ pub(super) type Decode<T, W> = fn(&[u8]) -> Result<Decoded<T, W>, NotDecoded>;
 /// Why a file wasn't read.
 pub(super) enum NotDecoded {
     /// A later release's (a newer file major, or a feature this release
-    /// lacks), and why: left alone, never written.
-    Newer(String),
+    /// lacks): left alone, never written.
+    Newer(FileLeftAlone),
     /// It isn't such a file, or its values aren't, and why.
     Damaged(String),
 }
@@ -163,7 +164,7 @@ pub(super) fn decode_item(bytes: &[u8], cold: Major) -> Result<(Held, Major), No
     }
     let body = match ITEM.unframe(bytes) {
         Ok(framed) => framed.body,
-        Err(not) => return Err(not_this_format(not)),
+        Err(not) => return Err(not_this_format(not, ITEM_BODY.kind())),
     };
     let (item, _) = read_body(&ITEM_BODY, body)?;
     Ok((Held::from_wire(item).map_err(NotDecoded::Damaged)?, Major::Current))
@@ -199,7 +200,7 @@ fn decode<T, W: Message + Name + Default>(
     read_legacy: fn(&[u8]) -> Result<W, String>,
     own: fn(W) -> Result<T, String>,
 ) -> Result<Decoded<T, W>, NotDecoded> {
-    let framed = format.unframe(bytes).map_err(not_this_format)?;
+    let framed = format.unframe(bytes).map_err(|not| not_this_format(not, body.kind()))?;
     let (value, read) = match framed.format {
         legacy::FORMAT => (read_legacy(framed.body).map_err(NotDecoded::Damaged)?, ReadIn::Legacy),
         _ => {
@@ -212,15 +213,18 @@ fn decode<T, W: Message + Name + Default>(
 
 fn read_body<W: Message + Name + Default>(body: &FileBody<W>, bytes: &[u8]) -> Result<(W, Kept<W>), NotDecoded> {
     body.read(bytes).map_err(|not| match not {
-        NotRead::NeedsFeatures(needs) => NotDecoded::Newer(format!("{}: {needs}", body.kind())),
+        NotRead::NeedsFeatures(needs) => {
+            NotDecoded::Newer(FileLeftAlone { kind: body.kind().into(), why: LeftAlone::Lacks(needs.lacking) })
+        }
         malformed => NotDecoded::Damaged(format!("{}: {malformed}", body.kind())),
     })
 }
 
-fn not_this_format(not: NotThisFormat) -> NotDecoded {
+/// Why a file of `kind` isn't in this release's format.
+fn not_this_format(not: NotThisFormat, kind: &str) -> NotDecoded {
     match not {
         NotThisFormat::Newer(major) => {
-            NotDecoded::Newer(format!("it is in file major {major}, newer than this release reads ({FILE_MAJOR})"))
+            NotDecoded::Newer(FileLeftAlone { kind: kind.into(), why: LeftAlone::NewerMajor(major) })
         }
         NotThisFormat::Unreadable(why) => NotDecoded::Damaged(why),
     }

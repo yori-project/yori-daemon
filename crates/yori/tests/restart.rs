@@ -1168,12 +1168,16 @@ impl Machine {
                         // `Status`: M2's `ServerMsg::Status`, variant 11.
                         Some(11) => {
                             let status = DaemonStatus {
-                                build: yori_daemon::version::info("m2build00000"),
+                                build: proto::Build {
+                                    release: yori_daemon::version::current().into(),
+                                    build: "m2build00000".into(),
+                                },
                                 pid: 1,
                                 holders: vec![],
                                 terminals: vec![],
                                 lost: vec![],
                                 ended: vec![],
+                                left_alone: vec![],
                             };
                             [vec![11], postcard::to_stdvec(&status).unwrap()].concat()
                         }

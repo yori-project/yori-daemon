@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use yori_proto::keeping::FileBody;
+use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// The exited terminals' last screens: one file each, written once when the
 /// terminal exits and removed with it.
@@ -68,31 +69,45 @@ pub fn load_screen(home: &Path, id: u64) -> Option<Vec<u8>> {
 
 /// Write every last screen still in legacy's format in the file major, as
 /// a daemon starts: before it answers anyone, each decided by its number
-/// alone. Says, in words, each it couldn't write and each left as it is
-/// for being of a newer file major.
-pub fn write_legacy_screens_again(home: &Path) -> Vec<String> {
+/// alone. Says each it couldn't write and each left as it is for being of
+/// a newer file major.
+pub fn write_legacy_screens_again(home: &Path) -> Vec<ScreenLeft> {
     let Ok(entries) = std::fs::read_dir(screens_dir(home)) else { return Vec::new() };
     let screens =
         entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "screen"));
     screens
-        .filter_map(|path| write_again(&path).err().map(|why| format!("the last screen {}: {why:#}", path.display())))
+        .filter_map(|path| match write_again(&path) {
+            Ok(None) => None,
+            Ok(Some(file)) => Some(ScreenLeft::Newer(path, file)),
+            Err(why) => Some(ScreenLeft::Unwritten(format!("the last screen {}: {why:#}", path.display()))),
+        })
         .collect()
 }
 
-/// The screen at `path` in the file major, if it is legacy's: an error
-/// says why it isn't.
-fn write_again(path: &Path) -> Result<()> {
+/// A last screen that [`write_legacy_screens_again`] left as it was.
+#[derive(Debug)]
+pub enum ScreenLeft {
+    /// It couldn't be written in the file major, in words.
+    Unwritten(String),
+    /// The screen at this path is a later release's: never written.
+    Newer(PathBuf, FileLeftAlone),
+}
+
+/// The screen at `path` in the file major, if it is legacy's: one left as
+/// it is for being a later release's says so, and an error why one
+/// couldn't be written.
+fn write_again(path: &Path) -> Result<Option<FileLeftAlone>> {
     match read_number(path)? {
         Some(number) if number > FILE_MAJOR => {
-            bail!("it is left as it is: it is in file major {number}, newer than this release reads ({FILE_MAJOR})")
+            Ok(Some(FileLeftAlone { kind: screen_body().kind().into(), why: LeftAlone::NewerMajor(number) }))
         }
-        Some(number) if number > LAST_LEGACY_FORMAT => Ok(()),
-        None => Ok(()),
+        Some(number) if number > LAST_LEGACY_FORMAT => Ok(None),
+        None => Ok(None),
         Some(_) => match read_file(path, MAX_SCREEN_FILE, screen_body())? {
             Some(Found::Legacy(_, redraw)) => {
-                write_new(path, &redraw).context("it couldn't be written in the file major")
+                write_new(path, &redraw).context("it couldn't be written in the file major").map(|()| None)
             }
-            _ => Ok(()),
+            _ => Ok(None),
         },
     }
 }

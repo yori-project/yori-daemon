@@ -504,7 +504,7 @@ fn every_server_msg() -> Vec<ServerMsg> {
         ProcessCap, Role, TerminalLimit, TerminalStatus,
     };
     let status = DaemonStatus {
-        build: build(),
+        build: yori_proto::Build { release: "0.1.0".into(), build: "0123456789ab".into() },
         pid: 42,
         holders: vec![HolderInfo {
             build: "ab".into(),
@@ -524,6 +524,7 @@ fn every_server_msg() -> Vec<ServerMsg> {
         }],
         lost: vec!["api/2".into()],
         ended: vec![EndedTerminal { name: "api/3".into(), code: Some(7) }],
+        left_alone: Vec::new(),
     };
     let limits = LimitsStatus {
         memory: MemoryGuard::Slice { slice: "yori.slice".into(), max: 1 << 30, ram: 1 << 31 },

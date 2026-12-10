@@ -18,8 +18,3 @@ fn nothing_takes_a_connection_where_nothing_listens_or_answers_or_a_daemon_takes
     assert!(!none_taken(&DialError::WrongKey("it answered with key 4f2c…a91e".into())));
     assert!(!none_taken(&DialError::Unreachable("it doesn't speak this protocol".into())));
 }
-
-#[test]
-fn it_speaks_the_version_the_protocol_crate_defines() {
-    assert_eq!(VERSION, proto::PROTOCOL_VERSION);
-}

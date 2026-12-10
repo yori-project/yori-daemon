@@ -190,7 +190,7 @@ async fn attach(
             crate::attach::run(target, shown.clone(), shown, dials, saying).await
         }
         _ => {
-            for line in crate::listing(std::slice::from_ref(session), conn.version >= yori_proto::SEEN_SINCE) {
+            for line in crate::listing(std::slice::from_ref(session)) {
                 println!("{line}");
             }
             println!("attach one with `yori attach --on {name} <terminal>`");

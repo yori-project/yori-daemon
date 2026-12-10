@@ -15,7 +15,7 @@ use crate::v17::sessions::find;
 use crate::{Error, Event, MachineState, Size};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
-use yori_proto::{self as proto, ClientMsg, ServerMsg};
+use yori_proto::{ClientMsg, ServerMsg};
 
 /// Attach `terminal` at `size`, and run the attachment until it is
 /// detached, the terminal ends, or the client goes.
@@ -107,8 +107,7 @@ impl Running {
                 .map(|t| t.id.as_str().to_string())
         });
         let mut now = 0;
-        let tells = link.version >= proto::TELLS_SINCE;
-        let attaching = Attaching { me: link.me, tells, terminal: &terminal, cols, rows, screen, history };
+        let attaching = Attaching { me: link.me, terminal: &terminal, cols, rows, screen, history };
         for event in self.mapper.attached(attaching) {
             now += queue(&mut self.owed, &mut self.pending, event);
         }

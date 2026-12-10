@@ -33,11 +33,11 @@ fn only_an_owner_of_the_machine_removes_a_worktree() {
     isolated(async {
         let scratch = api_with_a_fix();
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         owner.terminal_in(&scratch.home().join("api")).await;
         let session = d.session_id("api").unwrap();
         for role in [Role::Viewer, Role::Editor, Role::Owner] {
-            let mut member = Conn::before_sizes(&d, Grant::sessions([(session, role)])).await;
+            let mut member = Conn::connect(&d, Grant::sessions([(session, role)])).await;
             let answer = member.remove(&scratch.at("api-fix"), true, true).await;
             assert_eq!(refused(&answer), "only an owner of this machine can remove worktrees", "{role:?}");
         }
@@ -57,7 +57,7 @@ fn a_main_checkout_and_a_folder_the_daemon_doesnt_list_are_never_removed() {
         scratch.git("../outside", &["worktree", "add", "-q", "-b", "side", &scratch.at("../outside-side")]);
         scratch.write("plain/file", "kept\n");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
 
         let main = scratch.at("api");
         let answer = owner.remove(&main, true, true).await;
@@ -86,7 +86,7 @@ fn what_git_refuses_stays_until_forced_and_a_lock_refuses_even_then() {
         scratch.worktree("api", "api-held", "held");
         scratch.git("api", &["worktree", "lock", &scratch.at("api-held")]);
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         let (fix, held) = (scratch.at("api-fix"), scratch.at("api-held"));
 
         // Git's reason, and nothing changed.
@@ -118,7 +118,7 @@ fn a_merged_branch_is_deleted_when_asked_and_an_unmerged_one_kept_with_gits_reas
         scratch.worktree("api", "api-done", "done");
         scratch.git("api", &["worktree", "add", "-q", "--detach", &scratch.at("api-pinned")]);
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
 
         // `done` has nothing `main` lacks: deleted.
         let done = removed(owner.remove(&scratch.at("api-done"), false, true).await);
@@ -138,8 +138,8 @@ fn a_merged_branch_is_deleted_when_asked_and_an_unmerged_one_kept_with_gits_reas
         for gone in ["api-done", "api-fix", "api-pinned"] {
             assert!(!scratch.home().join(gone).exists(), "{gone} is still there");
         }
-        let listed = owner.worktrees().await;
-        assert_eq!(listed.repository(&scratch.at("api")).worktrees.len(), 1, "only the main checkout is left");
+        // Only the main checkout is left, and it isn't listed.
+        assert!(owner.worktrees().await.repositories.is_empty());
     });
 }
 
@@ -149,7 +149,7 @@ fn a_worktree_whose_folder_is_gone_is_cleaned_up_the_same_way() {
         let scratch = api_with_a_fix();
         std::fs::remove_dir_all(scratch.home().join("api-fix")).unwrap();
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         let fix = scratch.at("api-fix");
         assert!(owner.worktrees().await.worktree(&fix).is_some_and(|w| w.gone));
         assert_eq!(removed(owner.remove(&fix, false, false).await), BranchOutcome::NotAsked);
@@ -166,7 +166,7 @@ fn a_bare_repositorys_worktree_is_removed_and_the_bare_repository_itself_never()
         scratch.git("store", &["clone", "-q", "--bare", &scratch.at("../seed"), "api.git"]);
         scratch.git("store/api.git", &["worktree", "add", "-q", "-b", "fix", &scratch.at("store/fix")]);
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
 
         let bare = scratch.at("store/api.git");
         let answer = owner.remove(&bare, true, true).await;
@@ -186,7 +186,7 @@ fn a_worktree_git_cant_read_is_refused_in_gits_words_then_removed_when_forced() 
         let scratch = api_with_a_fix();
         scratch.write("api/.git/worktrees/api-fix/index", "no index");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         let fix = scratch.at("api-fix");
         let answer = owner.remove(&fix, false, false).await;
         assert!(refused(&answer).contains("index file smaller than expected"), "{answer:?}");

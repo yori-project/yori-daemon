@@ -103,3 +103,6 @@ fn capabilities_past_their_bounds_are_refused() {
     let most = Hello { name: "a".into(), capabilities: vec!["c".repeat(MAX_CAPABILITY); MAX_CAPABILITIES] };
     assert_eq!(decode_hello(&encode_hello(&most)).unwrap(), most);
 }
+
+mod checks;
+mod messages;

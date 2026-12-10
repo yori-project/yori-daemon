@@ -17,7 +17,8 @@ pub use restart::{
     restart_file, save_restart,
 };
 pub use screens::{
-    MAX_SAVED_SCREEN, load_screen, prune_screens, remove_screen, save_screen, screens_dir, write_legacy_screens_again,
+    MAX_SAVED_SCREEN, ScreenLeft, load_screen, prune_screens, remove_screen, save_screen, screens_dir,
+    write_legacy_screens_again,
 };
 pub use sessions::{
     ExitedEntry, LoadedSessions, MAX_SESSIONS_WRITTEN, MAX_STRING, SessionRecord, SessionsFile, SessionsKept,

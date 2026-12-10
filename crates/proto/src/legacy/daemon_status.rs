@@ -15,6 +15,10 @@ pub struct BuildInfo {
     pub state_format: u32,
 }
 
+/// The state format a status in legacy says this build reads: 0.1.1's,
+/// which this build reads too.
+pub const STATE_FORMAT: u32 = 15;
+
 /// The reply to `Status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonStatus {

@@ -526,32 +526,6 @@ async fn only_an_owner_moves_a_running_terminal_out_of_a_shared_session_and_a_re
     }
 }
 
-/// Protocol 27 is the move's: a client of 25 watching the terminal hears it
-/// leave its session as removed, as everyone who may not see it there does, and
-/// its channel close, with no word of why; it is never sent what it can't read.
-#[tokio::test]
-async fn a_client_of_25_hears_a_terminal_taken_private_as_removed_and_no_word_of_why() {
-    let mut home = Scratch::new();
-    let d = home.daemon("aaaaaaaaaaaa").await;
-    let mut alice = Client::owner(&d, "alice").await;
-    alice.create(&home.0, "api").await;
-    alice.start_in("api").await;
-    let mut kai = Client::member(&d, "kai", "api", Role::Editor, proto::ORCHESTRATE_SINCE).await;
-    kai.subscribe().await;
-    let two = kai.terminal("api", 2);
-    let at = kai.attach("api/2").await;
-    alice.move_private("api/2").await.unwrap();
-    kai.until_on(at, |m| matches!(m, ServerMsg::Closed)).await;
-    let told: Vec<&ServerMsg> = kai.on_channels.iter().filter(|(c, _)| *c == at).map(|(_, m)| m).collect();
-    assert!(!told.iter().any(|m| matches!(m, ServerMsg::Error { .. })), "{told:#?}");
-    assert!(!told.iter().any(|m| m.since() > proto::ORCHESTRATE_SINCE), "{told:#?}");
-    kai.until(|c| c.session("api").is_some_and(|s| s.terminals.iter().all(|t| t.id != two))).await;
-    assert!(kai.changes.iter().any(|c| matches!(c, Change::TerminalRemoved { terminal, .. } if *terminal == two)));
-    assert!(!kai.changes.iter().any(|c| c.since() > proto::ORCHESTRATE_SINCE), "{:#?}", kai.changes);
-    alice.kill_all("api").await;
-    alice.kill_all("api-2").await;
-}
-
 /// The move is written down before it is answered: after a planned
 /// restart, and after a crash (the next daemon finding only the state
 /// files), the terminal is in its private session, with its id and

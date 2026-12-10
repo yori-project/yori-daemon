@@ -242,8 +242,9 @@ impl Daemon {
                 *self.sessions_kept.lock().unwrap() = kept;
                 if value.sessions.is_empty() { migrated } else { value.sessions }
             }
-            Ok(state::Loaded::LeftAlone(why)) => {
+            Ok(state::Loaded::LeftAlone(file)) => {
                 self.sessions_left_alone.store(true, Ordering::SeqCst);
+                let why = self.note_left_alone(file);
                 self.sessions_unread.store(true, Ordering::SeqCst);
                 log!(
                     self.config.log,

@@ -46,9 +46,8 @@ impl Daemon {
             state::clean_temps(&history::dir(&home));
             // Every last screen in its file major before anyone is answered.
             let screens = home.clone();
-            for left in tokio::task::spawn_blocking(move || state::write_legacy_screens_again(&screens)).await? {
-                log!(daemon.config.log, "yori: {left}");
-            }
+            let left = tokio::task::spawn_blocking(move || state::write_legacy_screens_again(&screens)).await?;
+            daemon.say_screens_left(left);
             // Each session takes its tabs back as it comes back.
             daemon.load_structure(&home).await;
             // Each session's history, before any comes back.
@@ -91,6 +90,8 @@ impl Daemon {
         // Said once the daemon listens ([`Daemon::limits_said`]).
         let (identity, mut said) = Identity::load(config.home.as_deref().or(config.identity.as_deref()));
         said.extend(config::for_tests_said(&config));
+        // A later release's trust store, left as it is from the start.
+        let left_alone = identity.left_alone().into_iter().collect();
         let join_log = config.log.clone();
         let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
         let repositories = worktrees::Repositories::new(
@@ -162,6 +163,7 @@ impl Daemon {
             repositories,
             worktree_generations,
             worktree_sizes,
+            left_alone: Mutex::new(left_alone),
             restart_left_alone: AtomicBool::new(false),
             restart_kept: Mutex::new(state::RestartKept::default()),
             lost: Mutex::new(Vec::new()),
@@ -208,6 +210,20 @@ impl Daemon {
     /// Give the slice its memory guard (unless it has one) and say which
     /// limits are in force. Moves this daemon out of a terminal's cgroup
     /// first, if it was started in one, so ending that terminal never ends it.
+    /// Say each last screen left as it was at start: one a later release
+    /// wrote is noted for the status, too.
+    fn say_screens_left(&self, left: Vec<state::ScreenLeft>) {
+        for screen in left {
+            match screen {
+                state::ScreenLeft::Unwritten(words) => log!(self.config.log, "yori: {words}"),
+                state::ScreenLeft::Newer(path, file) => {
+                    let why = self.note_left_alone(file);
+                    log!(self.config.log, "yori: the last screen {}: it is left as it is: {why}", path.display());
+                }
+            }
+        }
+    }
+
     async fn guard_memory(&self) {
         match platform::limits::leave_terminal_cgroup() {
             Ok(None) => {}

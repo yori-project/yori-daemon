@@ -133,8 +133,7 @@ pub(crate) async fn send_events(
 
 /// What a channel is told when its program ends: `Exited`, or `Lost`.
 /// How an ask ended, as connection person `me` is told it: a "Not now"
-/// with who said it (left out for a client before 20 by its
-/// shape).
+/// with who said it.
 pub(crate) fn said_by(
     outcome: proto::AskOutcome,
     said: Option<terminal::Who>,
@@ -143,16 +142,6 @@ pub(crate) fn said_by(
     match (outcome, said) {
         (proto::AskOutcome::TurnedDown { .. }, Some(who)) => proto::AskOutcome::TurnedDown { by: Some(who.told(me)) },
         (outcome, _) => outcome,
-    }
-}
-
-/// That `terminal` takes this connection's input again: a value to a
-/// client of version 20 or later, the daemon's words, as
-/// ever, to an older one.
-pub(crate) fn taken_again(terminal: &Terminal, version: u32) -> ServerMsg {
-    match version >= proto::TELLS_SINCE {
-        true => ServerMsg::Notice(proto::Notice::InputTakenAgain),
-        false => ServerMsg::Error { id: None, message: terminal.taken_again_why() },
     }
 }
 

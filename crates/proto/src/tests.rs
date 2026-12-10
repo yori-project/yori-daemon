@@ -6,7 +6,6 @@ mod change;
 mod files;
 mod machines;
 mod messages;
-mod presence;
 mod program;
 mod restart;
 mod shape;
@@ -152,7 +151,7 @@ fn every_change() -> Vec<Change> {
 fn status() -> (DaemonStatus, LimitsStatus) {
     let build = build();
     let status = DaemonStatus {
-        build: build.clone(),
+        build: crate::Build { release: build.version.clone(), build: build.build.clone() },
         pid: 42,
         holders: vec![HolderInfo {
             build: build.build.clone(),
@@ -172,6 +171,7 @@ fn status() -> (DaemonStatus, LimitsStatus) {
         }],
         lost: vec!["api/2".into()],
         ended: vec![EndedTerminal { name: "api/3".into(), code: Some(7) }],
+        left_alone: Vec::new(),
     };
     let limits = LimitsStatus {
         memory: MemoryGuard::Slice { slice: "yori.slice".into(), max: 1 << 30, ram: 1 << 31 },
@@ -811,22 +811,6 @@ fn every_server_msg() -> Vec<(u16, ServerMsg)> {
 fn every_new_instance_is_its_own() {
     let made: std::collections::BTreeSet<u128> = (0..64).map(|_| new_instance()).collect();
     assert_eq!(made.len(), 64, "{made:?}");
-}
-
-fn a_presence() -> Presence {
-    let present = |id, looking, asking| Present {
-        id,
-        name: format!("m{id}"),
-        fingerprint: Some(Fingerprint([id as u8; 8])),
-        role: Role::Editor,
-        watching: true,
-        driving: id == 3,
-        looking,
-        asking,
-        you: id == 4,
-        ask_order: asking.then_some(0),
-    };
-    Presence { members: vec![present(3, true, false), present(4, false, true)], driver: Some(3), cols: 80, rows: 24 }
 }
 
 #[test]

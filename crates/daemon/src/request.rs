@@ -9,7 +9,6 @@ mod restarting;
 mod starting;
 
 use crate::conn::Conn;
-use crate::connection::what;
 use crate::{Daemon, terminal, update, worktrees};
 use anyhow::{Result, bail};
 use starting::NewTerminal;
@@ -192,7 +191,7 @@ impl Daemon {
                 let _one = self.moving.lock().await;
                 self.move_private(conn, id, &terminal).await?
             }
-            other => bail!("{} goes on a terminal's channel, not channel 0", what(&other)),
+            other => bail!("{} goes on a terminal's channel, not channel 0", other.kind()),
         };
         conn.out.send((0, reply)).await?;
         Ok(())

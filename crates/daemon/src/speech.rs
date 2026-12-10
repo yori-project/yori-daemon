@@ -1,0 +1,91 @@
+//! How a connection is spoken to, by the major it settled on: legacy (at
+//! 0.1.1's version, the only one let in) or major 1. Reading and saying
+//! a message differ by major here, at the edge, and nowhere else: what a
+//! connection is served, every permission, its grant and its registration
+//! for trust changes are one for both.
+
+use anyhow::Result;
+use bytes::Bytes;
+use yori_proto::m1::{self, Request};
+use yori_proto::{self as proto, Build, ClientMsg, PROTOCOL_VERSION, ServerMsg, Welcome};
+
+/// The major a connection speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Speech {
+    Legacy,
+    One,
+}
+
+/// A frame from a client, as its major reads it.
+pub(crate) enum Heard {
+    /// A message, on its channel.
+    Message(u16, ClientMsg),
+    /// One this daemon answers at once in the major's own words (a
+    /// message it doesn't know, or one refused alone), the connection
+    /// carrying on: the answer's frame.
+    Answered(Bytes),
+    /// One this build can't read: told so on its channel, the connection
+    /// carrying on.
+    Unreadable(u16, Box<ServerMsg>),
+}
+
+/// A message to a client, as its major says it.
+pub(crate) enum Said {
+    Frame(Bytes),
+    /// One its major doesn't carry: never sent, why in words.
+    NotCarried(String),
+}
+
+impl Speech {
+    /// The frame that welcomes a connection: in major 1 with `build`.
+    pub(crate) fn welcome(self, welcome: Welcome, build: Build) -> Result<Bytes> {
+        let frame = match self {
+            Speech::Legacy => proto::encode_greeting(&proto::Greeting::Welcome(welcome))?,
+            Speech::One => {
+                let Welcome { client_id, role, capabilities } = welcome;
+                m1::encode_greeting(&m1::Greeting::Welcome(m1::Welcome { client_id, role, capabilities, build }))
+            }
+        };
+        Ok(Bytes::from(frame))
+    }
+
+    /// What `frame` from a client is. An error ends the connection: in
+    /// major 1, a frame that isn't an envelope, or a second hello.
+    pub(crate) fn heard(self, frame: &[u8]) -> Result<Heard> {
+        match self {
+            Speech::Legacy => Ok(heard_in_legacy(frame)),
+            Speech::One => Ok(match m1::decode_request(frame)? {
+                Request::Message { channel, msg } => Heard::Message(channel, msg),
+                Request::Unknown(unsupported) => Heard::Answered(Bytes::from(m1::encode_unsupported(&unsupported))),
+                Request::Refused(refusal) => Heard::Answered(Bytes::from(m1::encode_refusal(&refusal))),
+            }),
+        }
+    }
+
+    /// `msg` on `channel`, as this major says it.
+    pub(crate) fn said(self, channel: u16, msg: &ServerMsg) -> Result<Said> {
+        match self {
+            Speech::Legacy => Ok(Said::Frame(Bytes::from(proto::encode_on(channel, msg)?))),
+            Speech::One => Ok(match m1::encode_server(channel, msg) {
+                Some(frame) => Said::Frame(Bytes::from(frame)),
+                None => Said::NotCarried("major 1 doesn't carry it yet".into()),
+            }),
+        }
+    }
+}
+
+/// A legacy frame: one this build can't read is answered with an error on
+/// its channel, and the rest go on.
+fn heard_in_legacy(frame: &[u8]) -> Heard {
+    match proto::decode_on(frame) {
+        Ok((channel, msg)) => Heard::Message(channel, msg),
+        Err(e) => {
+            let channel = postcard::take_from_bytes::<u16>(frame).map_or(0, |(c, _)| c);
+            let message = format!(
+                "this daemon couldn't read that message ({e:#}): it speaks protocol {PROTOCOL_VERSION}, so it may \
+                 be from another version of Yori"
+            );
+            Heard::Unreadable(channel, Box::new(ServerMsg::Error { id: None, message }))
+        }
+    }
+}

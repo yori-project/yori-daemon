@@ -2,10 +2,10 @@
 //! events to the listing, a channel's messages to whoever opened it.
 
 use super::link::{Link, Opened, Opening, Route, Waiter};
-use super::listing::{Took, take};
+use super::listing::{Took, skip_change, take};
+use super::speech::Read;
 use super::{Core, Rd, chat, exec, files, history, sharing};
 use crate::{Error, SessionId};
-use bytes::Bytes;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -23,9 +23,16 @@ pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<C
         let Ok(Some(frame)) = frame else { break };
         // A message this build can't read (another version's daemon) is
         // passed over; the rest go on.
-        // Read in the shape its version sends (`Presence` without
-        // `asking` from a daemon of 17, say).
-        let Ok((channel, msg)) = proto::decode_server_on(&frame, link.version) else { continue };
+        let (channel, msg) = match link.speech.read(&frame) {
+            Read::Message(channel, msg) => (channel, *msg),
+            Read::ChangeUnread { seq } => {
+                if skip_change(&mut core.listing.lock().unwrap(), seq) == Took::Gap {
+                    resubscribe(&link, &core);
+                }
+                continue;
+            }
+            Read::Nothing => continue,
+        };
         if channel == 0 {
             core.told_as_an_owner(&msg);
             on_channel_0(&link, &core, msg);
@@ -45,7 +52,7 @@ fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
     let took = take(&mut core.listing.lock().unwrap(), &msg, link.sees_all);
     tell_news(core, &msg, &took);
     match took {
-        Took::Changed => core.publish(link),
+        Took::Changed => core.publish(),
         Took::Same => {}
         Took::Gap => resubscribe(link, core),
     }
@@ -94,8 +101,8 @@ fn tell_news(core: &Core, msg: &ServerMsg, took: &Took) {
 /// from the last event applied.
 fn resubscribe(link: &Link, core: &Core) {
     let id = core.id();
-    let again = proto::encode_on(0, &ClientMsg::Subscribe { id, session: None, after: None });
-    let sent = again.is_ok_and(|frame| link.out.try_send(Bytes::from(frame)).is_ok());
+    let again = link.speech.frame(0, &ClientMsg::Subscribe { id, session: None, after: None });
+    let sent = again.is_ok_and(|frame| link.out.try_send(frame).is_ok());
     if !sent {
         link.end();
     }

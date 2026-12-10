@@ -209,7 +209,7 @@ fn newer() -> Vec<u8> {
 /// What a file left alone says.
 fn left_alone<T: std::fmt::Debug, K: std::fmt::Debug>(loaded: Result<Loaded<T, K>>) -> String {
     match loaded.unwrap() {
-        Loaded::LeftAlone(why) => why,
+        Loaded::LeftAlone(file) => file.why.to_string(),
         other => panic!("read as {other:?}"),
     }
 }

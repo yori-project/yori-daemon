@@ -81,34 +81,6 @@ fn a_client_of_35_is_listed_only_linked_worktrees_and_told_their_sizes_once_meas
     });
 }
 
-#[test]
-fn a_client_of_34_is_still_listed_every_checkout_without_sizes_and_once() {
-    isolated(async {
-        let scratch = home();
-        let d = daemon(&scratch).await;
-        let mut released = Conn::before_sizes(&d, Grant::Machine).await;
-
-        let listed = released.worktrees().await;
-        let (api, web, bare) = (scratch.at("api"), scratch.at("web"), scratch.at("store/api.git"));
-        let (links, typo, fix) = (scratch.at("links"), scratch.at("typo"), scratch.at("store/fix"));
-        let every = [
-            (api.as_str(), vec![api.as_str(), links.as_str(), typo.as_str()]),
-            (bare.as_str(), vec![fix.as_str()]),
-            (web.as_str(), vec![web.as_str()]),
-        ];
-        assert_eq!(folders(&listed), every);
-        assert!(listed.repository(&api).worktrees[0].main);
-        assert_eq!(sizes(&listed), [None; 5]);
-        // One answer for each ask, whatever a newer client is told meanwhile.
-        let mut newer = Conn::connect(&d, Grant::Machine).await;
-        let first = newer.worktrees().await;
-        assert_eq!(sizes(&Listed::from(newer.heard().await)).len(), sizes(&first).len());
-        assert_eq!(lists_before_the_next_answer(&mut released).await, 0);
-        // Asked again once everything is measured: as before, with no size.
-        assert_eq!(sizes(&released.worktrees().await), [None; 5]);
-    });
-}
-
 /// Ask for the worktrees and wait for whatever its answers are: the
 /// list as it stands once nothing more is coming for the ask, and
 /// whether it came twice.

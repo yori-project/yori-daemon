@@ -1,0 +1,165 @@
+// Sessions: the subscription (a snapshot, then every change as an event),
+// starting a session, joining, leaving and ending one, and how a listing
+// tells a session and its members.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/people.proto";
+import "yori/client/m1/terminals.proto";
+
+// Be told about the sessions this connection may see (only `session`, a
+// name or `#<id>`, if given): answered `Snapshot`, then an `Event` for each
+// change after it; with `after`, `Resumed` and the events after it while
+// the daemon keeps them, else `Missed` and a fresh `Snapshot`.
+message Subscribe {
+  optional string session = 1;
+  Resume after = 2;
+}
+
+// Where a client's listing got to, on an earlier connection.
+message Resume {
+  uint64 epoch = 1;
+  uint64 seq = 2;
+}
+
+// Owner of the machine only. Start a new session with one terminal, and
+// join it: answered `Created`. As `Start`'s, but the session is named
+// after the folder it starts in.
+message Create {
+  optional string name = 1;
+  Command command = 2;
+  optional string cwd = 3;
+  uint32 cols = 4;
+  uint32 rows = 5;
+  optional bool keep = 6;
+  Conversation conversation = 7;
+}
+
+// Become a member of `session` with the role this connection's grant
+// gives there: answered `Joined`.
+message Join {
+  string session = 1;
+}
+
+// Leave `session`: every channel on its terminals closes. Answered `Done`.
+message Leave {
+  string session = 1;
+}
+
+// End every running terminal in `session`, all or none: answered `Done`.
+message KillAll {
+  string session = 1;
+}
+
+// The sessions this connection may see as they are at `seq`, in daemon
+// `epoch`: the answer to `Subscribe` (the envelope's id), or after `Missed`
+// (id 0).
+message Snapshot {
+  uint64 epoch = 1;
+  uint64 seq = 2;
+  repeated SessionInfo sessions = 3;
+}
+
+// The answer to `Subscribe` with an `after` still kept: the events after it
+// follow, up to `seq`.
+message Resumed {
+  uint64 seq = 1;
+}
+
+// One change to what a `Snapshot` holds. A change this client doesn't know
+// arrives with its `oneof` unset, and takes its `seq` all the same.
+message Event {
+  uint64 seq = 1;
+  Change change = 2;
+}
+
+// Events this subscriber was owed are gone: a fresh `Snapshot` follows.
+message Missed {}
+
+// This connection's key is let in here no more, and why, in the daemon's
+// words: the last message before it hangs up.
+message LetInNoMore {
+  string why = 1;
+}
+
+// The answer to `Join`: the session as it is now.
+message Joined {
+  SessionInfo session = 1;
+}
+
+// One change to the sessions a subscription sees.
+message Change {
+  oneof change {
+    // A session added, or told again whole.
+    SessionInfo session_added = 1;
+    // The session with this id is gone.
+    uint64 session_removed = 2;
+    // A member joined or changed.
+    Member member = 3;
+    MemberLeft member_left = 4;
+    // A terminal added or changed.
+    Terminal terminal = 5;
+    TerminalRemoved terminal_removed = 6;
+    // The subscriber's own role in a session changed.
+    OwnRole role = 7;
+    // Whether a session is shared changed.
+    Shared shared = 8;
+  }
+
+  message Member {
+    uint64 session = 1;
+    MemberInfo member = 2;
+  }
+
+  message MemberLeft {
+    uint64 session = 1;
+    uint64 member = 2;
+  }
+
+  message Terminal {
+    uint64 session = 1;
+    TerminalInfo terminal = 2;
+  }
+
+  message TerminalRemoved {
+    uint64 session = 1;
+    uint64 terminal = 2;
+  }
+
+  message OwnRole {
+    uint64 session = 1;
+    .yori.client.m1.Role role = 2;
+  }
+
+  message Shared {
+    uint64 session = 1;
+    bool shared = 2;
+  }
+}
+
+// One session, as a listing tells it.
+message SessionInfo {
+  uint64 id = 1;
+  string name = 2;
+  repeated MemberInfo members = 3;
+  repeated TerminalInfo terminals = 4;
+  // The subscriber's own role in it.
+  optional Role role = 5;
+  // A person other than this machine's owners has a role in it.
+  bool shared = 6;
+}
+
+// One member of a session.
+message MemberInfo {
+  uint64 id = 1;
+  string name = 2;
+  // 8 bytes: none for a connection that proved no key.
+  optional bytes fingerprint = 3;
+  Role role = 4;
+  // The terminals it watches, and those it drives, by id.
+  repeated uint64 watching = 5;
+  repeated uint64 driving = 6;
+  // The same person as the connection told.
+  bool you = 7;
+}

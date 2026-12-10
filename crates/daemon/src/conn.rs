@@ -169,15 +169,11 @@ impl Conn {
     }
 
     /// What it is told when what it asked for fails with `e` (request
-    /// `id`, if it had one): a value where the daemon has one and it reads
-    /// version 20 ([`terminal::Told`]), else the daemon's
-    /// words, as ever.
+    /// `id`, if it had one): a value where the daemon has one
+    /// ([`terminal::Told`]), else the daemon's words.
     pub(crate) fn refused(&self, id: Option<u64>, e: &anyhow::Error) -> ServerMsg {
         let words = || ServerMsg::Error { id, message: format!("{e:#}") };
         let Some(told) = e.downcast_ref::<terminal::Told>() else { return words() };
-        if self.version < proto::TELLS_SINCE {
-            return words();
-        }
         match (told, id) {
             (terminal::Told::NotNow { by, seconds }, Some(id)) => {
                 let refusal = proto::Refusal::NotNow { by: by.told(self.person()), seconds: *seconds };

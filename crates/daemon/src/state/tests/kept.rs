@@ -155,9 +155,10 @@ fn a_file_that_requires_a_feature_this_release_lacks_is_left_alone() {
     // A later screen of a newer file major, beside it.
     write_atomic(&screen_file(&home, 8), &newer()).unwrap();
     let left = write_legacy_screens_again(&home);
-    let newer_major = format!("file major {}", FILE_MAJOR + 1);
+    let later =
+        yori_proto::FileLeftAlone { kind: "screen".into(), why: yori_proto::LeftAlone::NewerMajor(FILE_MAJOR + 1) };
     assert!(
-        left.len() == 1 && left[0].contains(&newer_major),
+        matches!(&left[..], [ScreenLeft::Newer(path, file)] if *path == screen_file(&home, 8) && *file == later),
         "only the newer major's is said, by its number: {left:?}"
     );
     assert_eq!(std::fs::read(screen_file(&home, 7)).unwrap(), file_of(&required), "never written over");

@@ -46,7 +46,6 @@ use crate::link::Link;
 pub use agents::{AgentTyping, Typed};
 use anyhow::{Result, bail};
 use asks::{Asked, NotNow};
-pub use control::How;
 pub use event::{Ending, Event, Joining, Notice, Resync, Told};
 use people::Watcher;
 pub use people::{Keyed, Person, StartedBy, Who};
