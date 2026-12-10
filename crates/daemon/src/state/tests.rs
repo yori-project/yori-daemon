@@ -254,7 +254,7 @@ fn terminal_records_load_back_and_a_newer_file_major_is_left_alone() {
     let home = scratch();
     make_dir(&home).unwrap();
     assert!(matches!(load_terminals(&home).unwrap(), Loaded::None));
-    let mut records = Terminals { records: vec![legacy_record().into()] };
+    let mut records = Terminals { records: vec![legacy_record().into()], ..Default::default() };
     records.records[0].holder_major = 1;
     save_terminals(&home, &records, &mut TerminalsKept::default()).unwrap();
     assert_eq!(read_value(load_terminals(&home)), (records.clone(), vec![]));
@@ -274,8 +274,10 @@ fn terminal_records_load_back_and_a_newer_file_major_is_left_alone() {
         r.seen.clone(),
         r.turns,
     )],);
-    let without =
-        Terminals { records: vec![TerminalRecord { conversation: None, ..legacy(records.records[0].clone()) }] };
+    let without = Terminals {
+        records: vec![TerminalRecord { conversation: None, ..legacy(records.records[0].clone()) }],
+        ..Default::default()
+    };
     for format in [12u32, 13] {
         write_legacy(&terminals_file(&home), format, &before);
         assert_eq!(read_value(load_terminals(&home)), (without.clone(), vec![]), "format {format}");
@@ -497,11 +499,15 @@ fn sessions_in_format_8_are_migrated_with_pending_kept_and_no_starter() {
     assert_eq!(terminals.len(), 2);
     assert!(terminals[0].pending && terminals[0].keep, "pending is kept");
     assert!(!terminals[1].pending);
-    assert!(terminals.iter().all(|t| t.started_by.is_none()), "no build before M4 kept who started it");
+    assert!(
+        terminals.iter().all(|t| t.started_by == crate::grant::RecordedStarter::Unnamed),
+        "no build before M4 kept who started it"
+    );
     // And format 9 round-trips who did, and 11 the name they went by.
     let mut file = loaded.clone();
-    file.sessions[0].terminals[0].started_by = Some(crate::grant::Starter::Key([7; 32]));
-    file.sessions[0].terminals[1].started_by = Some(crate::grant::Starter::ThisMachine);
+    file.sessions[0].terminals[0].started_by =
+        crate::grant::RecordedStarter::Named(crate::grant::Starter::Key([7; 32]));
+    file.sessions[0].terminals[1].started_by = crate::grant::RecordedStarter::Named(crate::grant::Starter::ThisMachine);
     file.sessions[0].terminals[1].started_name = Some("alice".into());
     let home = scratch();
     save_sessions(&home, &file, &mut SessionsKept::default()).unwrap();
@@ -535,9 +541,9 @@ fn sessions_in_formats_9_and_10_are_migrated_with_their_starters_and_no_name_for
         assert_eq!(
             got,
             [
-                (Some(crate::grant::Starter::ThisMachine), None),
-                (Some(crate::grant::Starter::Key([7; 32])), None),
-                (None, None)
+                (crate::grant::RecordedStarter::Named(crate::grant::Starter::ThisMachine), None),
+                (crate::grant::RecordedStarter::Named(crate::grant::Starter::Key([7; 32])), None),
+                (crate::grant::RecordedStarter::Unnamed, None)
             ],
             "format {format}"
         );
@@ -712,7 +718,7 @@ fn restart_and_terminal_files_of_formats_5_and_6_read_as_they_were() {
         turns: 0,
         conversation: None,
     };
-    let records = Terminals { records: vec![r.clone().into()] };
+    let records = Terminals { records: vec![r.clone().into()], ..Default::default() };
     // Formats 5 to 11 wrote each record without what was seen.
     let old = (vec![(
         r.socket.clone(),
@@ -759,7 +765,8 @@ fn the_file_stays_within_its_limit_leaving_out_exited_terminals_first_and_never_
         folder: Some("/".repeat(MAX_STRING * 2)),
         ended: ended.then_some(ExitedEntry { code: Some(1), order: id, cols: 80, rows: 24, approximate: false }),
         pending: false,
-        started_by: None,
+        started_by: crate::grant::RecordedStarter::Unnamed,
+        token_hash: None,
         started_name: None,
         parent: None,
         outlive: false,

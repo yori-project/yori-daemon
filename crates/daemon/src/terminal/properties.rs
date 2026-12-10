@@ -4,7 +4,8 @@
 use super::event::Ending;
 use super::people::{Person, StartedBy};
 use super::{Saver, Terminal};
-use crate::grant::Starter;
+use crate::grant::RecordedStarter;
+use crate::holder::sweep::TokenHash;
 use crate::link::Link;
 use crate::state::{ExitedEntry, TerminalEntry, capped};
 use anyhow::{Result, bail};
@@ -93,7 +94,8 @@ impl Terminal {
             folder: state.folder.as_deref().map(capped),
             ended,
             pending: false,
-            started_by: self.started_by,
+            started_by: self.started_by(),
+            token_hash: state.token_hash,
             started_name: self.starter.lock().unwrap().as_ref().map(|s| s.name.clone()),
             parent: state.parent,
             outlive: state.outlive,
@@ -158,9 +160,21 @@ impl Terminal {
         self.name.clone()
     }
 
-    /// Who started it, if that is known.
-    pub fn started_by(&self) -> Option<Starter> {
-        self.started_by
+    /// Who started it, as the daemon knows it.
+    pub fn started_by(&self) -> RecordedStarter {
+        *self.started_by.lock().unwrap()
+    }
+
+    /// Who started it is `by` from now on: its holder said the token its
+    /// program carries, which tells it.
+    pub fn set_started_by(&self, by: RecordedStarter) {
+        *self.started_by.lock().unwrap() = by;
+    }
+
+    /// Its program carries the token whose hash is `hash`, if known: the
+    /// sessions file keeps it with its entry.
+    pub fn set_token_hash(&self, hash: Option<TokenHash>) {
+        self.state.lock().unwrap().token_hash = hash;
     }
 
     /// Its starter as the session history names them: by

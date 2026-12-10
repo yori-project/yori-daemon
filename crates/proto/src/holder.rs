@@ -307,6 +307,11 @@ pub struct Held {
     /// planned restart overtook it) knows it too. `None`: not UTF-8, over
     /// [`MAX_FOLDER`], or from a holder of legacy before revision 9.
     pub started_in: Option<String>,
+    /// The token its program was started with, from the spawn's
+    /// environment, so a daemon adopting it knows who its calls come from
+    /// even when its own record of the start is lost. `None`: the spawn
+    /// gave none, or a holder of legacy, which never says it.
+    pub token: Option<String>,
 }
 
 pub type Reader<R> = FramedRead<R, tokio_util::codec::LengthDelimitedCodec>;

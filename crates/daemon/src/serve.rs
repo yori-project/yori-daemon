@@ -2,11 +2,12 @@
 //! caller runs in), any transport with its grant, and a network peer
 //! admitted by the trust store.
 
-use crate::grant::{Admission, Grant, MadeFrom, Peer, Starter};
+use crate::grant::{Admission, Grant, MadeFrom, Peer, RecordedStarter, Starter};
 use crate::log::log;
 use crate::opening::{self, Opened, Settling};
 use crate::served::{CutOff, Served};
 use crate::speech::{LEGACY_RELEASE, Speech};
+use crate::starts_in_flight::{StillStarting, TokenOwner};
 use crate::terminal::Terminal;
 use crate::{Daemon, flush_wait, hello_wait, holder, identity, session};
 use anyhow::{Context as _, Result, bail};
@@ -75,10 +76,9 @@ impl Daemon {
         let admission = match caller {
             Caller::Outside => Admission::local(Grant::Machine),
             Caller::In { terminal, admission } => Admission { caller: MadeFrom::Terminal(terminal), ..admission },
-            Caller::NoLongerAllowed { terminal } => {
+            Caller::Refused { why } => {
                 // Refused at its hello, in its major, before anything is
-                // served: its starter has no access here any more.
-                let why = format!("{terminal} was started by someone who has no access to this machine now");
+                // served.
                 if let Some(mut opened) = opening::open(r, w, Settling::ByPreamble).await? {
                     let _ = opened.refuse(&why).await;
                 }
@@ -90,42 +90,62 @@ impl Daemon {
 
     /// Which terminal process `pid` runs in, by the token in its
     /// environment, and whose authority a call from it has: that
-    /// terminal's starter's. A token that is none of this
-    /// daemon's terminals' (none at all, another home's, or made up) is a
-    /// process outside every terminal here.
+    /// terminal's starter's, as its record keeps it, whether the terminal
+    /// is listed or not (being started, given up, being ended, or ended:
+    /// [`Daemon::owner_of_token`]). A token this home's daemon made that
+    /// names no terminal it knows (one that ended before the newest 4,096
+    /// ended terminals did, or one whose holder isn't
+    /// answering yet with its record lost) is refused, never taken for one
+    /// from outside. Any other token (none at all, another home's, made up,
+    /// or one of 0.1.1, which signed none) is a process outside every
+    /// terminal here, unless it is in the Unix session of a program whose
+    /// token can't be known: that one is refused
+    /// ([`Daemon::in_unknown_program`]). One whose terminal is still
+    /// starting once the wait for it is up is refused.
     async fn caller_of(&self, pid: u32) -> Caller {
         let token = tokio::task::spawn_blocking(move || holder::sweep::token_of(pid)).await.ok().flatten();
-        let Some(token) = token else { return Caller::Outside };
-        // A running terminal's, or (looked at second: a record goes there
-        // before it leaves the records) one whose program has ended: its
-        // starter's still, removed or not (`ended_token`).
-        let running = {
-            let records = self.records.lock().unwrap();
-            records.values().find(|r| r.token == token).and_then(|r| r.session.as_ref().map(|s| s.id))
+        let owner = match &token {
+            Some(token) => self.owner_of_token(token).await,
+            None => Ok(None),
         };
-        let (terminal, starter) = match running.and_then(|id| self.terminal_by_id(id)) {
-            Some(t) => (Some(t.clone()), t.started_by()),
-            None => {
-                let ended = self.ended_tokens.lock().unwrap().iter().find(|e| e.0 == token).map(|e| (e.1, e.2));
-                match ended {
-                    Some((id, starter)) => (self.terminal_by_id(id), starter),
-                    None => return Caller::Outside,
-                }
+        match owner {
+            Ok(Some(owner)) => self.caller_as(owner),
+            Ok(None) if token.as_deref().is_some_and(|t| self.token_key.made(t)) => {
+                Caller::Refused { why: UNKNOWN_TERMINAL.into() }
             }
-        };
+            Ok(None) if self.in_unknown_program(pid).await => Caller::Refused {
+                why: "nothing says who started the terminal it runs in, so a call from inside it is refused".into(),
+            },
+            Ok(None) => Caller::Outside,
+            Err(StillStarting { address }) => {
+                Caller::Refused { why: format!("{address} is still starting; try again in a moment") }
+            }
+        }
+    }
+
+    /// A call from inside the terminal `owner` names, with the authority
+    /// of its starter as `owner` keeps it: refused when nobody can be
+    /// known, or the starter has no access now.
+    fn caller_as(&self, owner: TokenOwner) -> Caller {
+        let terminal = owner.terminal.and_then(|id| self.terminal_by_id(id));
         let shown = terminal.as_ref().map_or_else(|| "a terminal that has gone".to_string(), |t| t.address());
         let terminal = terminal.map(|t| t.id());
         let in_it = |grant, peer, name, by_trust| Caller::In {
             terminal,
             admission: Admission { grant, peer, name, by_trust, path: None, caller: MadeFrom::Outside },
         };
-        match starter {
+        match owner.starter {
             // Started on this machine's own socket (or by a build before
             // M4, which only had it): Owner of the machine.
-            None | Some(Starter::ThisMachine) => in_it(Grant::Machine, Peer::ThisMachine, None, false),
-            Some(Starter::Key(bytes)) => {
+            RecordedStarter::Unnamed | RecordedStarter::Named(Starter::ThisMachine) => {
+                in_it(Grant::Machine, Peer::ThisMachine, None, false)
+            }
+            RecordedStarter::Unknown => Caller::Refused {
+                why: format!("nothing says who started {shown}, so a call from inside it is refused"),
+            },
+            RecordedStarter::Named(Starter::Key(bytes)) => {
                 let Ok(key) = PublicKey::from_bytes(bytes) else {
-                    return Caller::NoLongerAllowed { terminal: shown };
+                    return Caller::no_longer_allowed(&shown);
                 };
                 let peer = Peer::Key { key, network: false };
                 // What the trust store gives the key now (read again, under
@@ -137,7 +157,7 @@ impl Daemon {
                 let keyed = self.keyed.lock().unwrap().get(&bytes).cloned();
                 match keyed {
                     Some(grant) => in_it(grant, peer, None, false),
-                    None => Caller::NoLongerAllowed { terminal: shown },
+                    None => Caller::no_longer_allowed(&shown),
                 }
             }
         }
@@ -345,6 +365,11 @@ impl Daemon {
 /// process chose them (the harness): far more than any run has people.
 const MAX_KEYED: usize = 4096;
 
+/// Why a call carrying a token this daemon made, that names no terminal it
+/// knows, is refused.
+const UNKNOWN_TERMINAL: &str = "the terminal this runs in has ended, or can't be reached yet, so a call from \
+                                inside it is refused; run it from a terminal that's running";
+
 /// Where a connection on this machine's socket comes from.
 enum Caller {
     /// Outside every terminal of this daemon: this machine's user.
@@ -352,6 +377,15 @@ enum Caller {
     /// In `terminal` (`None`: one removed since its program ended), acting
     /// as its starter as `admission` says.
     In { terminal: Option<u64>, admission: Admission },
-    /// In `terminal`, whose starter has no access here any more.
-    NoLongerAllowed { terminal: String },
+    /// Refused at its greeting, saying `why`: its terminal's starter has
+    /// no access here any more, or its terminal is still starting.
+    Refused { why: String },
+}
+
+impl Caller {
+    /// In the terminal at `terminal`, whose starter has no access here any
+    /// more.
+    fn no_longer_allowed(terminal: &str) -> Caller {
+        Caller::Refused { why: format!("{terminal} was started by someone who has no access to this machine now") }
+    }
 }

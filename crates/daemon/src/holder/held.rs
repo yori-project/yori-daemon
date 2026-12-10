@@ -121,6 +121,7 @@ impl Held {
             program: Mutex::new(None),
             folder: Mutex::new(None),
             started_in: started_in.into_os_string().into_string().ok().filter(|f| f.len() <= hp::MAX_FOLDER),
+            token: descendants.token.clone(),
             program_wanted: AtomicBool::new(false),
             held_back: AtomicU64::new(0),
             prober: holder.prober.clone(),

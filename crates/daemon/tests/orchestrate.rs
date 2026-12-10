@@ -23,25 +23,25 @@ use yori_proto::{
 
 /// How long anything here may take to happen: generous, for a busy
 /// machine; nothing waits for it to pass.
-const WAIT: Duration = Duration::from_secs(30);
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
 
 type Rd = Box<dyn AsyncRead + Unpin + Send>;
 type Wr = Box<dyn AsyncWrite + Unpin + Send>;
 
-struct Client {
+pub(crate) struct Client {
     rd: proto::Reader<Rd>,
     wr: proto::Writer<Wr>,
     channel: Option<u16>,
     sessions: Vec<SessionInfo>,
     /// The terminal's output, as it came.
-    seen: String,
+    pub(crate) seen: String,
     /// Who drives the terminal attached, as its last `Presence` said.
     driver: Option<u64>,
     next_id: u64,
 }
 
 impl Client {
-    async fn over(r: Rd, w: Wr, name: &str) -> Client {
+    pub(crate) async fn over(r: Rd, w: Wr, name: &str) -> Client {
         let mut c = Client {
             rd: proto::reader(r),
             wr: proto::writer(w),
@@ -61,7 +61,7 @@ impl Client {
 
     /// A connection from this process, with `grant` (no terminal of its
     /// own, as a transport in this process makes it).
-    async fn connect(daemon: &Arc<Daemon>, name: &str, grant: Grant) -> Client {
+    pub(crate) async fn connect(daemon: &Arc<Daemon>, name: &str, grant: Grant) -> Client {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (r, w) = tokio::io::split(theirs);
         tokio::spawn(daemon.clone().serve(r, w, grant));
@@ -70,17 +70,17 @@ impl Client {
     }
 
     /// A connection on the daemon's socket, from this process.
-    async fn on_socket(path: &Path) -> Client {
+    pub(crate) async fn on_socket(path: &Path) -> Client {
         let (r, w) = tokio::net::UnixStream::connect(path).await.unwrap().into_split();
         Client::over(Box::new(r), Box::new(w), "outside").await
     }
 
-    async fn send(&mut self, msg: ClientMsg) {
+    pub(crate) async fn send(&mut self, msg: ClientMsg) {
         let channel = if msg.is_request() { 0 } else { self.channel.expect("attach a terminal first") };
         proto::send_on(&mut self.wr, channel, &msg).await.unwrap();
     }
 
-    async fn next(&mut self) -> ServerMsg {
+    pub(crate) async fn next(&mut self) -> ServerMsg {
         let (channel, msg) = timeout(WAIT, proto::recv_on(&mut self.rd))
             .await
             .expect("timed out waiting for the daemon")
@@ -106,7 +106,7 @@ impl Client {
     }
 
     /// Send request `ask` (given an id) and read on until it is answered.
-    async fn ask(&mut self, ask: impl FnOnce(u64) -> ClientMsg) -> ServerMsg {
+    pub(crate) async fn ask(&mut self, ask: impl FnOnce(u64) -> ClientMsg) -> ServerMsg {
         self.next_id += 1;
         let id = self.next_id;
         self.send(ask(id)).await;
@@ -118,11 +118,11 @@ impl Client {
         }
     }
 
-    async fn subscribe(&mut self) {
+    pub(crate) async fn subscribe(&mut self) {
         self.ask(|id| ClientMsg::Subscribe { id, session: None, after: None }).await;
     }
 
-    async fn create(&mut self, folder: &Path, argv: &[&str]) -> String {
+    pub(crate) async fn create(&mut self, folder: &Path, argv: &[&str]) -> String {
         let command = Some(argv.iter().map(|a| a.to_string()).collect());
         let cwd = Some(folder.display().to_string());
         match self
@@ -143,7 +143,7 @@ impl Client {
         }
     }
 
-    async fn start(&mut self, session: &str, argv: &[&str]) -> String {
+    pub(crate) async fn start(&mut self, session: &str, argv: &[&str]) -> String {
         let command = Some(argv.iter().map(|a| a.to_string()).collect());
         let start = |id| ClientMsg::Start {
             id,
@@ -162,20 +162,20 @@ impl Client {
         }
     }
 
-    async fn attach(&mut self, address: &str) {
+    pub(crate) async fn attach(&mut self, address: &str) {
         self.seen.clear();
         self.send(ClientMsg::Attach { id: 0, terminal: address.into(), cols: 80, rows: 24 }).await;
         while !matches!(self.next().await, ServerMsg::Attached { .. }) {}
     }
 
-    async fn detach(&mut self) {
+    pub(crate) async fn detach(&mut self) {
         self.send(ClientMsg::Close).await;
         while !matches!(self.next().await, ServerMsg::Closed) {}
         self.channel = None;
     }
 
     /// Read on until the terminal attached has shown `text`.
-    async fn sees(&mut self, text: &str) {
+    pub(crate) async fn sees(&mut self, text: &str) {
         let deadline = Instant::now() + WAIT;
         while !self.seen.contains(text) {
             assert!(Instant::now() < deadline, "never saw {text:?}: {:?}", self.seen);
@@ -183,7 +183,7 @@ impl Client {
         }
     }
 
-    async fn until(&mut self, address: &str, what: &str, cond: impl Fn(&TerminalInfo) -> bool) {
+    pub(crate) async fn until(&mut self, address: &str, what: &str, cond: impl Fn(&TerminalInfo) -> bool) {
         let deadline = Instant::now() + WAIT;
         while !listed(&self.sessions, address).is_some_and(&cond) {
             assert!(Instant::now() < deadline, "{address} never {what}: {:?}", listed(&self.sessions, address));
@@ -191,22 +191,22 @@ impl Client {
         }
     }
 
-    async fn send_text(&mut self, terminal: &str, text: &str) -> ServerMsg {
+    pub(crate) async fn send_text(&mut self, terminal: &str, text: &str) -> ServerMsg {
         self.ask(|id| ClientMsg::Send { id, terminal: terminal.into(), text: text.into(), enter: true }).await
     }
 }
 
 /// The terminal at `address` (`session/number` or `session/name`).
-fn listed<'a>(sessions: &'a [SessionInfo], address: &str) -> Option<&'a TerminalInfo> {
+pub(crate) fn listed<'a>(sessions: &'a [SessionInfo], address: &str) -> Option<&'a TerminalInfo> {
     let (session, which) = address.split_once('/')?;
     let s = sessions.iter().find(|s| s.name == session)?;
     s.terminals.iter().find(|t| t.number.to_string() == which || t.name.as_deref() == Some(which))
 }
 
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new(name: &str) -> Scratch {
+    pub(crate) fn new(name: &str) -> Scratch {
         // Short: a socket path has a limit.
         let dir = PathBuf::from(format!("/tmp/yori-o{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -214,13 +214,13 @@ impl Scratch {
         Scratch(dir)
     }
 
-    fn sub(&self, name: &str) -> PathBuf {
+    pub(crate) fn sub(&self, name: &str) -> PathBuf {
         let dir = self.0.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    fn socket(&self) -> PathBuf {
+    pub(crate) fn socket(&self) -> PathBuf {
         self.0.join("d.sock")
     }
 }
@@ -232,7 +232,7 @@ impl Drop for Scratch {
 }
 
 /// A daemon serving its socket in `scratch`, as `yori daemon` does.
-fn daemon_on_socket(scratch: &Scratch) -> Arc<Daemon> {
+pub(crate) fn daemon_on_socket(scratch: &Scratch) -> Arc<Daemon> {
     let d = Daemon::new();
     let listener = Daemon::bind_unix(&scratch.socket()).unwrap();
     tokio::spawn(d.clone().serve_unix(listener));
@@ -241,7 +241,7 @@ fn daemon_on_socket(scratch: &Scratch) -> Arc<Daemon> {
 
 /// The command that runs this test binary as a client inside a terminal,
 /// asking what `asks` says ([`a_client_in_a_terminal`]).
-fn client_in_terminal(socket: &Path, asks: &str) -> Vec<String> {
+pub(crate) fn client_in_terminal(socket: &Path, asks: &str) -> Vec<String> {
     let exe = std::env::current_exe().unwrap().display().to_string();
     vec![
         "/usr/bin/env".into(),
@@ -478,8 +478,10 @@ async fn the_terminal_is_the_one_whose_token_the_calling_process_carries() {
     assert!(said.contains("ANSWER 0: caller None"), "its terminal is gone: {said}");
     assert!(said.contains("ANSWER 2: chat refused NotThisHome"), "{said}");
 
-    let nobodys = "0123456789abcdef0123456789abcdef";
-    let as_nobody = tokio::task::spawn_blocking(move || run_as(nobodys)).await.unwrap();
+    // Fresh, never a fixed one: another test's daemon ends every process
+    // carrying a token its records name once their holder is gone.
+    let nobodys = yori_daemon::holder::sweep::new_token().unwrap();
+    let as_nobody = tokio::task::spawn_blocking(move || run_as(&nobodys)).await.unwrap();
     let said = String::from_utf8_lossy(&as_nobody.stdout);
     assert!(said.contains("ANSWER 0: caller None"), "{said}");
     assert!(said.contains("ANSWER 1: Done"), "outside every terminal: the owner: {said}");
@@ -771,10 +773,21 @@ async fn an_agents_helpers_go_with_it_to_a_private_session_and_a_helper_alone_is
 
 /// A daemon with a home in `scratch` (`home`), as build `build`, serving
 /// its socket there, as `yori daemon` does: one that hands over.
-async fn homed_daemon(scratch: &Scratch, build: &str) -> Arc<Daemon> {
+pub(crate) async fn homed_daemon(scratch: &Scratch, build: &str) -> Arc<Daemon> {
+    homed_daemon_settling(scratch, build, None).await
+}
+
+/// How long a hand-over in a test waits for a start held mid-way: it
+/// never settles while held, so the hand-over goes on once this is up.
+pub(crate) const SETTLE: Duration = Duration::from_millis(100);
+
+/// [`homed_daemon`], waiting at most `within` for starts in flight to
+/// settle, where given.
+pub(crate) async fn homed_daemon_settling(scratch: &Scratch, build: &str, within: Option<Duration>) -> Arc<Daemon> {
     let home = scratch.sub("home");
     let socket = scratch.socket();
-    let config = Config::new(Some(home), Some(socket.clone()), version::info(build), Launch::InProcess, Vec::new());
+    let mut config = Config::new(Some(home), Some(socket.clone()), version::info(build), Launch::InProcess, Vec::new());
+    config.starts_settle_within = within;
     let d = Daemon::start(config).await.unwrap();
     let listener = Daemon::bind_unix(&socket).unwrap();
     tokio::spawn(d.clone().serve_unix(listener));
@@ -787,7 +800,7 @@ async fn homed_daemon(scratch: &Scratch, build: &str) -> Arc<Daemon> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_helper_a_planned_restart_overtakes_is_recorded_as_its_parents_helper() {
     let scratch = Scratch::new("hr");
-    let old = homed_daemon(&scratch, "aaaaaaaaaaaa").await;
+    let old = homed_daemon_settling(&scratch, "aaaaaaaaaaaa", Some(SETTLE)).await;
     let mut alice = Client::connect(&old, "alice", Grant::Machine).await;
     alice.subscribe().await;
     let asks = client_in_terminal(&scratch.socket(), "wait;run:helper");

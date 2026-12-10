@@ -118,6 +118,7 @@ fn wire_held(h: Held) -> wire::Held {
         end: h.end,
         exited: h.exited.map(|code| wire::Exit { code }),
         started_in: h.started_in.map(String::into_bytes),
+        token: h.token,
     }
 }
 
@@ -192,6 +193,7 @@ fn own_held(h: wire::Held) -> Result<Held, String> {
         end: h.end,
         exited: h.exited.map(|e| e.code),
         started_in: said(maybe_text_of_bytes("the folder it started in", h.started_in))?,
+        token: h.token,
     })
 }
 

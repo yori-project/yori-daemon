@@ -4,7 +4,7 @@
 //! which have ended.
 
 use crate::file_body::say_replaced;
-use crate::grant::Starter;
+use crate::grant::{RecordedStarter, Starter};
 use crate::log::log;
 use crate::start_terminal::shown;
 use crate::state::TerminalEntry;
@@ -40,7 +40,8 @@ impl Daemon {
             folder: cwd.clone(),
             ended: None,
             pending: true,
-            started_by: Some(started.by),
+            started_by: RecordedStarter::Named(started.by),
+            token_hash: None,
             started_name: Some(started.name.clone()),
             parent: started.parent,
             outlive: started.outlive,

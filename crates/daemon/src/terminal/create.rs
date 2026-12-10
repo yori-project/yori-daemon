@@ -3,7 +3,7 @@
 
 use super::event::Ending;
 use super::{Place, Seat, State, Terminal};
-use crate::grant::Starter;
+use crate::grant::RecordedStarter;
 use crate::link::Link;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -13,13 +13,13 @@ use yori_vt::{Screen, clipboard};
 impl Terminal {
     /// Terminal `holder_id` of `link`, at `place`, whose `screen` reflects
     /// its output up to `applied` (`approximate`: why it is approximate, if
-    /// it is), started by `started_by` if that is known. The caller then
+    /// it is), started by `started_by`. The caller then
     /// puts it in its session and routes the holder's output to it
     /// ([`Link::watch`]).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         place: Place,
-        started_by: Option<Starter>,
+        started_by: RecordedStarter,
         command: String,
         link: Arc<Link>,
         holder_id: u64,
@@ -42,7 +42,7 @@ impl Terminal {
             seat: Mutex::new(Seat { session: place.session, name: place.session_name }),
             number: place.number,
             name: place.name,
-            started_by,
+            started_by: Mutex::new(started_by),
             starter: Mutex::new(None),
             command,
             link: Mutex::new(link),
@@ -80,6 +80,7 @@ impl Terminal {
                 agent: Default::default(),
                 listed_agent: None,
                 program_pid: None,
+                token_hash: None,
                 answers_from: 0,
                 exiting: false,
                 exit_order: None,
@@ -103,7 +104,7 @@ impl Terminal {
     /// holder): its last screen, which attaching shows, and how it ended.
     pub fn exited_at(
         place: Place,
-        started_by: Option<Starter>,
+        started_by: RecordedStarter,
         command: String,
         screen: Screen,
         approximate: Option<String>,
@@ -125,7 +126,7 @@ impl Terminal {
     /// next starts.
     pub fn lost_kept_at(
         place: Place,
-        started_by: Option<Starter>,
+        started_by: RecordedStarter,
         command: String,
         screen: Screen,
         approximate: Option<String>,

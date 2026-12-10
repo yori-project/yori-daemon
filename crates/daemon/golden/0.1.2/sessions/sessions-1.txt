@@ -27,9 +27,10 @@ SessionsFile {
                         },
                     ),
                     pending: false,
-                    started_by: Some(
+                    started_by: Named(
                         ThisMachine,
                     ),
+                    token_hash: None,
                     started_name: Some(
                         "s15",
                     ),
@@ -67,9 +68,10 @@ SessionsFile {
                         },
                     ),
                     pending: true,
-                    started_by: Some(
+                    started_by: Named(
                         ThisMachine,
                     ),
+                    token_hash: None,
                     started_name: Some(
                         "s32",
                     ),
@@ -113,9 +115,10 @@ SessionsFile {
                         },
                     ),
                     pending: false,
-                    started_by: Some(
+                    started_by: Named(
                         ThisMachine,
                     ),
+                    token_hash: None,
                     started_name: Some(
                         "s51",
                     ),
@@ -153,9 +156,10 @@ SessionsFile {
                         },
                     ),
                     pending: true,
-                    started_by: Some(
+                    started_by: Named(
                         ThisMachine,
                     ),
+                    token_hash: None,
                     started_name: Some(
                         "s68",
                     ),

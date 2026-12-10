@@ -15,7 +15,7 @@ fn record(socket: &str, instance: u64, holder_major: u32) -> TerminalRecord {
         instance,
         terminal: 1,
         name: "pair/1".into(),
-        token: "0123456789abcdef0123456789abcdef".into(),
+        token: crate::holder::sweep::new_token().unwrap(),
         program_session: None,
         cgroup: None,
         session: None,
@@ -23,6 +23,7 @@ fn record(socket: &str, instance: u64, holder_major: u32) -> TerminalRecord {
         turns: 0,
         conversation: None,
         holder_major,
+        starter: crate::grant::RecordedStarter::Unnamed,
     }
 }
 

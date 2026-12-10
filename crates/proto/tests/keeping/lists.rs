@@ -133,3 +133,21 @@ fn a_tray_this_release_cannot_understand_leaves_its_drawer_understood() {
     let after = read_back(&rewritten(&written, |desk| desk.drawers[0].trays.clear()));
     assert_eq!(after.drawers[0].trays, [steel], "the tray it can't understand kept; the other removed");
 }
+
+#[test]
+fn a_drawer_this_release_reads_but_cannot_hold_is_kept_whole_once_it_says_so() {
+    let written = later_desk(vec![later_drawer(1, "pens"), later_drawer(2, "papers"), later_drawer(3, "clips")]);
+    let (mut desk, mut kept) = read(&written);
+    // Drawer 2 decodes, but its kind finds a value in it it can't hold.
+    assert!(kept.keep_whole("drawers", &ItemKey::Unsigned(2)));
+    assert!(!kept.keep_whole("drawers", &ItemKey::Unsigned(7)), "no such drawer");
+    assert!(!kept.keep_whole("no_such_list", &ItemKey::Unsigned(2)), "no such list");
+    let listed: Vec<ItemKey> = kept.not_understood().into_iter().map(|item| item.key).collect();
+    assert_eq!(listed, [ItemKey::Unsigned(2)]);
+    desk.drawers.retain(|drawer| drawer.id != 2);
+    desk.drawers[0].label = "changed".into();
+    let after = kept.write(&desk).unwrap().bytes;
+    let mut expected = written;
+    expected.drawers[0].label = "changed".into();
+    assert_eq!(after, expected.encode_to_vec(), "drawer 2 written back as read, in its place");
+}

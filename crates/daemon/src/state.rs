@@ -27,8 +27,8 @@ pub use sessions::{
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 pub use terminals::{
-    InSession, LEGACY_MAJOR, LoadedTerminals, Seer, TerminalRecord, Terminals, TerminalsKept, load_terminals,
-    save_terminals, terminals_file,
+    EndedToken, InSession, LEGACY_MAJOR, LoadedTerminals, Seer, TerminalRecord, Terminals, TerminalsKept,
+    load_terminals, save_terminals, terminals_file,
 };
 
 pub(crate) use restart::restart_kind;

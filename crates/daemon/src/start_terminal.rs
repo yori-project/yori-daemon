@@ -4,9 +4,10 @@
 
 use crate::conn::Conn;
 use crate::conversation;
-use crate::grant::Starter;
+use crate::grant::RecordedStarter;
 use crate::link::{self, Link};
 use crate::session::Sessions;
+use crate::starts_in_flight::StartInFlight;
 use crate::terminal::{Place, Terminal, new_screen};
 use crate::{Daemon, MEMBER_TERMINALS, holder, state, terminal};
 use anyhow::{Result, bail};
@@ -30,7 +31,7 @@ impl Daemon {
         keep: bool,
     ) -> Result<Arc<Terminal>> {
         let (session, written) = (place.session, place.id);
-        let starter = (Some(conn.starter()), Some(conn.name.clone()));
+        let starter = (RecordedStarter::Named(conn.starter()), Some(conn.name.clone()));
         let t = match self.spawn_terminal(place, starter, Some(conn.told()), command, cwd, cols, rows, keep).await {
             Ok(t) => t,
             Err(e) => {
@@ -99,7 +100,7 @@ impl Daemon {
         let mut starting = self.member_starts.lock().unwrap();
         if let Some(s) = sessions.get(session) {
             let listed = |id: u64| s.terminals().iter().any(|t| t.id() == id);
-            let counted = |t: &&Arc<Terminal>| t.started_by() == Some(me) && (t.is_running() || t.is_lost_kept());
+            let counted = |t: &&Arc<Terminal>| t.started_by().is(me) && (t.is_running() || t.is_lost_kept());
             let running = s.terminals().iter().filter(counted).count();
             let begun = starting.iter().filter(|(id, (sid, by))| *sid == session && *by == me && !listed(**id)).count();
             if running + begun >= MEMBER_TERMINALS {
@@ -126,7 +127,7 @@ impl Daemon {
     pub(crate) async fn spawn_terminal(
         &self,
         place: Place,
-        (started_by, started_name): (Option<Starter>, Option<String>),
+        (started_by, started_name): (RecordedStarter, Option<String>),
         by: Option<proto::Person>,
         command: Option<Vec<String>>,
         cwd: Option<String>,
@@ -144,7 +145,7 @@ impl Daemon {
     pub(crate) async fn spawn_helper(
         &self,
         place: Place,
-        (started_by, started_name): (Option<Starter>, Option<String>),
+        (started_by, started_name): (RecordedStarter, Option<String>),
         by: Option<proto::Person>,
         command: Option<Vec<String>>,
         cwd: Option<String>,
@@ -154,8 +155,7 @@ impl Daemon {
     ) -> Result<Arc<Terminal>> {
         let (session, begun) = (place.session, place.id);
         let asked = cwd.clone();
-        let spawned = self.spawn_program(&place, command, cwd, cols, rows).await;
-        let Spawned { link, id, shown, screen, token, program, cgroup, folder } = match spawned {
+        let spawned = match self.spawn_program(&place, started_by, command, cwd, (cols, rows)).await {
             Ok(s) => s,
             Err(e) => {
                 self.sessions.lock().unwrap().abandoned(session, begun);
@@ -163,24 +163,40 @@ impl Daemon {
             }
         };
         self.stops.before_recording_start();
-        let t = Terminal::new(place, started_by, shown, link.clone(), id, screen, 0, None);
+        let Spawned { shown, screen, folder, run } = spawned;
+        let t = Terminal::new(place, started_by, shown, run.link.clone(), run.id, screen, 0, None);
+        t.set_token_hash(Some(holder::sweep::TokenHash::of(run.start.token())));
         if let Some((parent, outlive)) = parent {
             t.set_parent(Some(parent.id()), outlive);
         }
         t.show_starter(self.starter_shown(started_by, started_name));
-        t.knows_program(program.id);
+        t.knows_program(run.program.id);
         t.started_in(asked);
         t.set_conversation(self.starting_conversation(t.id()));
         t.set_keep(keep)?;
         self.saves(&t);
-        // Its session's history says it started (by `by`; none: the daemon
-        // bringing a kept one back) before anything of its program can
-        // say it ended: its holder said the folder it
-        // started in with its start, before the daemon watches it. Before
-        // it is listed, too: a handover seals the sessions file before the
-        // history, so a start listed in time to be written down not pending
-        // was also recorded in time, and one recorded too late is still
-        // pending there, for the next daemon to record. Never neither.
+        self.history_says_started(&t, parent, by, folder);
+        self.list_started(&t, run)?;
+        Ok(t)
+    }
+
+    /// Terminal `t`'s session's history says it started (by `by`; none:
+    /// the daemon bringing a kept one back), as a helper of `parent` if it
+    /// is one, else in `folder`.
+    ///
+    /// Before anything of its program can say it ended: its holder said
+    /// the folder it started in with its start, before the daemon watches
+    /// it. Before it is listed, too: a handover seals the sessions file
+    /// before the history, so a start listed in time to be written down
+    /// not pending was also recorded in time, and one recorded too late is
+    /// still pending there, for the next daemon to record. Never neither.
+    fn history_says_started(
+        &self,
+        t: &Terminal,
+        parent: Option<(&Terminal, bool)>,
+        by: Option<proto::Person>,
+        folder: Option<String>,
+    ) {
         let started = match (parent, by) {
             // A helper's start says which terminal started it, for whom.
             (Some((parent, _)), Some(by)) => proto::Happened::HelperStarted {
@@ -190,20 +206,33 @@ impl Daemon {
                 parent_address: parent.address(),
                 by,
             },
-            (_, by) => conversation::started(&t, by, folder),
+            (_, by) => conversation::started(t, by, folder),
         };
         self.history.record(t.session(), &t.session_name(), started);
+    }
+
+    /// Terminal `t`, its program running as `run` says, is listed in its
+    /// session, its record completed, and its output routed to it. If its
+    /// record is gone or its output can't be routed, it is taken off the
+    /// list again (and a program no record names is ended as its start is
+    /// dropped).
+    fn list_started(&self, t: &Arc<Terminal>, run: ProgramRun) -> Result<()> {
         self.stops.before_listing_start();
+        let ProgramRun { link, id, start, program, cgroup } = run;
         // In its session before its output is routed to it, so if it ends
         // at once it leaves the session again. Its caller writes both state
         // files with it in ([`Daemon::start_for`]; at start, `adopt_all`).
         self.sessions.lock().unwrap().started(t.clone());
-        self.record(&link, id, &t, token, program, cgroup);
-        if let Err(e) = link.watch(id, t.clone(), 0) {
-            self.unstarted(&t);
+        if let Err(e) = self.record((link.hello.instance, id), start.token(), t, program, cgroup) {
+            self.unstarted(t);
             return Err(e);
         }
-        Ok(t)
+        start.settled();
+        if let Err(e) = link.watch(id, t.clone(), 0) {
+            self.unstarted(t);
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Terminal `t` was started but is taken off the list again, as if it
@@ -214,47 +243,48 @@ impl Daemon {
         self.remove_terminal(t);
     }
 
-    /// Start the program for the terminal at `place` ([`Spawned`]).
+    /// Start the program for the terminal at `place`, started by
+    /// `starter` ([`Spawned`]).
     async fn spawn_program(
         &self,
         place: &Place,
+        starter: RecordedStarter,
         command: Option<Vec<String>>,
         cwd: Option<String>,
-        cols: u16,
-        rows: u16,
+        (cols, rows): (u16, u16),
     ) -> Result<Spawned> {
         // Before the program starts, so a failure here leaves nothing running.
         let screen = new_screen(cols, rows)?;
         // Everything the program starts inherits it, and ends with it.
-        let token = holder::sweep::new_token()?;
+        let token = self.token_key.new_token()?;
         let shown = shown(&command);
         let terminal = place.name.clone().unwrap_or_else(|| place.number.to_string());
-        let spawn = ToHolder::Spawn {
+        let spawn = |token: &str| ToHolder::Spawn {
             id: 0,
-            name: format!("{}/{terminal}", place.session_name),
+            name: place.address(),
             command: shown.clone(),
-            argv: command,
-            cwd,
+            argv: command.clone(),
+            cwd: cwd.clone(),
             env: vec![
                 ("TERM".into(), "xterm-256color".into()),
                 ("YORI_SESSION".into(), place.session_name.clone()),
-                ("YORI_TERMINAL".into(), terminal),
-                (holder::sweep::TOKEN_VAR.into(), token.clone()),
+                ("YORI_TERMINAL".into(), terminal.clone()),
+                (holder::sweep::TOKEN_VAR.into(), token.into()),
             ],
             cols,
             rows,
         };
-        // A holder whose last terminal just ended is closing; then a new one starts.
-        let (link, id, answer) = loop {
-            let link = self.current_holder().await?;
-            if let Ok((id, answer)) = link.spawn(spawn.clone()) {
-                break (link, id, answer);
-            }
-        };
+        let (link, id, answer, start) = self.ask_holder(place, &token, starter, &spawn).await?;
         let link::Begun { started, folder } = match answer.await {
             Ok(Ok(begun)) => begun,
-            Ok(Err(reason)) => bail!("{reason}"),
-            Err(_) => bail!("the holder stopped while starting {shown}"),
+            Ok(Err(reason)) => {
+                start.refused();
+                bail!("{reason}");
+            }
+            Err(_) => {
+                start.holder_gone();
+                bail!("the holder stopped while starting {shown}");
+            }
         };
         // The program leads a session of its own, whose id is its pid. A
         // holder that couldn't read when it started (a program that ended at
@@ -263,7 +293,34 @@ impl Daemon {
             Some(at) => holder::sweep::Session { id: started.pid, started: Some(at) },
             None => holder::sweep::Session::of_program(started.pid),
         };
-        Ok(Spawned { link, id, shown, screen, token, program, cgroup: started.cgroup, folder })
+        let run = ProgramRun { link, id, start, program, cgroup: started.cgroup };
+        Ok(Spawned { shown, screen, folder, run })
+    }
+
+    /// Ask the current holder (a new one, if the current one is closing:
+    /// its last terminal just ended) to start the program `spawn` asks for
+    /// with a token, the terminal at `place`, with `token` (or a fresh one,
+    /// if another terminal has that: the start's), started by `starter`.
+    /// Its record is written down first ([`Daemon::record_start`]), so a call
+    /// its program makes, a crash or a hand-over always finds it. Returns
+    /// its holder, its id there, the answer to come, and its start in
+    /// flight.
+    async fn ask_holder(
+        &self,
+        place: &Place,
+        token: &str,
+        starter: RecordedStarter,
+        spawn: &(dyn Fn(&str) -> ToHolder + Sync),
+    ) -> Result<(Arc<Link>, u64, link::Answer, StartInFlight)> {
+        loop {
+            let link = self.current_holder().await?;
+            let Ok(id) = link.reserve() else { continue };
+            let Some(mut start) = self.record_start(&link, id, place, token, starter).await? else { continue };
+            if let Ok(answer) = self.ask_spawn(&link, id, spawn(start.token())) {
+                start.sent();
+                return Ok((link, id, answer, start));
+            }
+        }
     }
 }
 
@@ -274,21 +331,28 @@ pub(crate) fn shown(command: &Option<Vec<String>>) -> String {
 
 /// A program [`Daemon::spawn_program`] started.
 struct Spawned {
-    /// Its holder, and its id there.
-    link: Arc<Link>,
-    id: u64,
     /// Its command, as listings show it.
     shown: String,
     /// A blank screen.
     screen: terminal::Screen,
-    /// Its terminal token.
-    token: String,
-    /// Its Unix session, and its own cgroup's directory, if it has one.
-    program: holder::sweep::Session,
-    cgroup: Option<PathBuf>,
     /// The folder its holder started it in, as the holder said it with
     /// its start (`None`: not a full path within the bound).
     folder: Option<String>,
+    /// Where it runs, as its terminal's record keeps it.
+    run: ProgramRun,
+}
+
+/// Where a started program runs and what ends it: what its terminal's
+/// record keeps ([`Daemon::list_started`]).
+struct ProgramRun {
+    /// Its holder, and its id there.
+    link: Arc<Link>,
+    id: u64,
+    /// Its start, in flight until its terminal is listed.
+    start: StartInFlight,
+    /// Its Unix session, and its own cgroup's directory, if it has one.
+    program: holder::sweep::Session,
+    cgroup: Option<PathBuf>,
 }
 
 /// A start begun in its session ([`Sessions::begin_in`],

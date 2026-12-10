@@ -54,6 +54,7 @@ fn long(id: u64) -> Held {
         end: 0,
         exited: None,
         started_in: Some("/".repeat(hp::MAX_FOLDER)),
+        token: None,
     }
 }
 

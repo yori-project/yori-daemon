@@ -192,7 +192,7 @@ impl Daemon {
         self.sweep_records(|r| r.socket == name && r.instance != instance);
         // Before they carry on, so their screens aren't kept once they do.
         self.write_unreachable_screens(&terminals).await;
-        self.readopt(link, held, rd, terminals);
+        self.readopt(link, held, rd, terminals).await;
         self.release_held(Some(path), "no holder had it");
         self.prune_builds();
         true
@@ -283,7 +283,7 @@ impl Daemon {
 
     /// A new connection to a holder whose old one broke: its terminals
     /// carry on through it, from the output each had applied.
-    fn readopt<R: AsyncRead + Unpin + Send + 'static>(
+    async fn readopt<R: AsyncRead + Unpin + Send + 'static>(
         &self,
         link: Arc<Link>,
         held: Vec<Held>,
@@ -291,10 +291,12 @@ impl Daemon {
         terminals: Vec<Arc<Terminal>>,
     ) {
         let mut by_id: BTreeMap<u64, Arc<Terminal>> = terminals.into_iter().map(|s| (s.holder_id(), s)).collect();
+        let tokens = self.programs_tokens(&link, &held).await;
         for h in running_first(held) {
+            let program_token = tokens.get(&h.id).map(String::as_str);
             let Some(s) = by_id.remove(&h.id) else {
                 let restored = restore(&h, None);
-                self.adopt_one(&link, h, restored);
+                self.adopt_one(&link, h, restored, program_token);
                 continue;
             };
             if let Some(code) = h.exited {
@@ -304,6 +306,7 @@ impl Daemon {
                 self.exited_terminal(&s);
                 continue;
             }
+            self.reached_starter(&link, &h, &s, program_token);
             s.answers_from(h.end);
             // The keys held for it meanwhile go first (Terminal::carry_on).
             if s.carry_on(&link).is_err() {

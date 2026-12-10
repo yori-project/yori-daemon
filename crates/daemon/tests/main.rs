@@ -5,6 +5,7 @@
 //! code. A new file is a new `mod` line here; without it the file isn't
 //! built.
 
+mod adopted_record;
 mod agents;
 mod chat;
 mod control;
@@ -31,6 +32,8 @@ mod session_history;
 mod sessions;
 mod settling;
 mod sharing;
+mod signed_tokens;
+mod starts_in_flight;
 mod structure;
 mod support;
 mod worktrees;

@@ -29,7 +29,24 @@ impl Daemon {
             return Handshake::Unspoken(Unspoken::never(why));
         }
         let (r, w) = stream.into_split();
-        Link::connect(r, w, &self.approach(), major, Some(path.to_path_buf())).await
+        let shaken = Link::connect(r, w, &self.approach(), major, Some(path.to_path_buf())).await;
+        if let Handshake::Spoken(link, ..) = &shaken {
+            self.ids_past_records(link);
+        }
+        shaken
+    }
+
+    /// `link`'s next ids come after every id its holder's terminals are
+    /// recorded by too, not only those it holds: a start whose request the
+    /// holder never read (its connection broke) has a record until its
+    /// sweep takes it, and a new start under the same id would be taken
+    /// with it.
+    fn ids_past_records(&self, link: &Link) {
+        let instance = link.hello.instance;
+        let recorded = self.records.lock().unwrap().keys().filter(|(i, _)| *i == instance).map(|(_, id)| *id).max();
+        if let Some(id) = recorded {
+            link.ids_after(id);
+        }
     }
 
     /// The protocol major the holder on `path` speaks: as its major file

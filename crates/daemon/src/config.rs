@@ -59,6 +59,20 @@ pub struct Config {
     /// a test sees what those writes alone leave.
     #[cfg(feature = "test-hooks")]
     pub only_awaited_writes: bool,
+    /// Tests only: how long a call from a terminal being started, and a
+    /// hand-over, wait for starts in flight to settle, in place of the
+    /// daemon's own bounds.
+    #[cfg(feature = "test-hooks")]
+    pub starts_settle_within: Option<Duration>,
+    /// Tests only: how many ended terminals' tokens it keeps, in place of
+    /// the daemon's own bound.
+    #[cfg(feature = "test-hooks")]
+    pub ended_tokens_at_most: Option<usize>,
+    /// Tests only: how many reads of a legacy holder's program's own
+    /// environment, as its terminal is taken over with no record, read as
+    /// none, as a program's in the middle of an exec does.
+    #[cfg(feature = "test-hooks")]
+    pub program_reads_missed: usize,
     /// Tests only: its pairing dials offer these protocol names alone, as
     /// a daemon of another release's do (`yori-pair` alone: 0.1.1's).
     #[cfg(feature = "test-hooks")]
@@ -268,6 +282,12 @@ impl Config {
             before_pruning: None,
             #[cfg(feature = "test-hooks")]
             only_awaited_writes: false,
+            #[cfg(feature = "test-hooks")]
+            starts_settle_within: None,
+            #[cfg(feature = "test-hooks")]
+            ended_tokens_at_most: None,
+            #[cfg(feature = "test-hooks")]
+            program_reads_missed: 0,
             #[cfg(feature = "test-hooks")]
             pairing_offers: None,
             places,

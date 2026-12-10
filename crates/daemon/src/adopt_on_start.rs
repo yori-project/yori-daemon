@@ -4,11 +4,12 @@
 
 use crate::adopt::restore_image;
 use crate::file_body::say_replaced;
+use crate::grant::RecordedStarter;
 use crate::link::{Handshake, Introduced, Link, Unspoken};
 use crate::log::log;
 use crate::reaching::FIRST_RETRY;
 use crate::state::SavedScreen;
-use crate::terminal::{Terminal, new_screen};
+use crate::terminal::{self, Terminal, new_screen};
 use crate::{Daemon, holder, state};
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -194,29 +195,19 @@ impl Daemon {
             }
             // Its status records go with the screen they were saved with.
             let agent = if image.is_ok() { s.agent.clone() } else { Default::default() };
-            let (screen, from, approximate) = match image {
-                Ok(screen) => (screen, s.offset, s.approximate.clone()),
-                // Rebuilt from all the output its holder kept, once it answers.
-                Err(e) => match new_screen(s.cols, s.rows) {
-                    Ok(screen) => (screen, 0, Some(format!("rebuilt from the output its holder kept: {e:#}"))),
-                    Err(_) => {
-                        log!(
-                            self.config.log,
-                            "yori: terminal {} can't be shown (no screen could be made for it)",
-                            s.name
-                        );
-                        continue;
-                    }
-                },
-            };
+            let Some((screen, from, approximate)) = self.unreachable_screen(&s, image) else { continue };
             let link = links.entry(path.clone()).or_insert_with(|| {
                 let pid = path.file_stem().and_then(|p| p.to_string_lossy().parse().ok()).unwrap_or(0);
                 let hello = Hello { pid, instance: s.instance, ..Hello::new("?", &s.holder) };
                 Link::unanswered(hello, path.clone())
             });
             let (place, kept) = self.adopted_place(s.instance, s.terminal, &s.name);
-            let starter = kept.as_ref().and_then(|e| e.started_by);
+            // Until its holder answers, as the sessions file says, or nobody
+            // known with no entry; then its holder's word on its token
+            // checks it ([`Daemon::adopted_starter`]).
+            let starter = kept.as_ref().map_or(RecordedStarter::Unknown, |e| e.started_by);
             let t = Terminal::new(place, starter, s.command, link.clone(), s.terminal, screen, from, approximate);
+            t.set_token_hash(self.adopted_token_hash((s.instance, s.terminal), kept.as_ref()));
             if let Some(e) = &kept {
                 t.set_parent(e.parent, e.outlive);
             }
@@ -242,6 +233,27 @@ impl Daemon {
                 }
             }
         }
+    }
+
+    /// The screen an unreachable terminal shows, from its saved screen `s`
+    /// restored as `image`: with the output offset it reflects, and why it
+    /// is approximate, if it is. One that couldn't be restored is rebuilt
+    /// from all the output its holder kept, once it answers. `None`: no
+    /// screen could be made, said in the log.
+    fn unreachable_screen(
+        &self,
+        s: &SavedScreen,
+        image: Result<terminal::Screen>,
+    ) -> Option<(terminal::Screen, u64, Option<String>)> {
+        let e = match image {
+            Ok(screen) => return Some((screen, s.offset, s.approximate.clone())),
+            Err(e) => e,
+        };
+        let Ok(screen) = new_screen(s.cols, s.rows) else {
+            log!(self.config.log, "yori: terminal {} can't be shown (no screen could be made for it)", s.name);
+            return None;
+        };
+        Some((screen, 0, Some(format!("rebuilt from the output its holder kept: {e:#}"))))
     }
 
     /// Keep the screens of the unreachable terminals in `restart.state`, for

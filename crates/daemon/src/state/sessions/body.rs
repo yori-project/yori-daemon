@@ -3,7 +3,8 @@
 
 use super::{ExitedEntry, SessionRecord, SessionsFile, TerminalEntry};
 use crate::file_body::{in_range, required};
-use crate::grant::Starter;
+use crate::grant::{RecordedStarter, Starter};
+use crate::holder::sweep::TokenHash;
 use anyhow::{Context as _, Result, bail};
 
 /// `sessions` as their file's body.
@@ -50,7 +51,8 @@ pub(super) fn entry_to_wire(t: &TerminalEntry) -> wire::TerminalEntry {
             approximate: e.approximate,
         }),
         pending: t.pending,
-        started_by: t.started_by.map(starter_to_wire),
+        started_by: starter_to_wire(t.started_by),
+        token_hash: t.token_hash.map(|h| h.0.to_vec()),
         started_name: t.started_name.clone(),
         parent: t.parent,
         outlive: t.outlive,
@@ -80,7 +82,8 @@ fn entry_from_wire(t: wire::TerminalEntry) -> Result<TerminalEntry> {
         folder: t.folder.map(|folder| super::sessions_body().utf8_of::<wire::TerminalEntry>("folder", folder)),
         ended: ended.transpose()?,
         pending: t.pending,
-        started_by: t.started_by.map(starter_from_wire).transpose()?,
+        started_by: t.started_by.map_or(Ok(RecordedStarter::Unnamed), starter_from_wire)?,
+        token_hash: t.token_hash.map(token_hash_from_wire).transpose()?,
         started_name: t.started_name,
         parent: t.parent,
         outlive: t.outlive,
@@ -88,25 +91,36 @@ fn entry_from_wire(t: wire::TerminalEntry) -> Result<TerminalEntry> {
     })
 }
 
-fn starter_to_wire(starter: Starter) -> wire::Starter {
+fn starter_to_wire(starter: RecordedStarter) -> Option<wire::Starter> {
     let starter = match starter {
-        Starter::ThisMachine => wire::starter::Starter::ThisMachine(wire::ThisMachine {}),
-        Starter::Key(key) => wire::starter::Starter::Key(key.to_vec()),
+        RecordedStarter::Named(Starter::ThisMachine) => wire::starter::Starter::ThisMachine(wire::ThisMachine {}),
+        RecordedStarter::Named(Starter::Key(key)) => wire::starter::Starter::Key(key.to_vec()),
+        RecordedStarter::Unknown => wire::starter::Starter::Unknown(wire::Unknown {}),
+        RecordedStarter::Unnamed => return None,
     };
-    wire::Starter { starter: Some(starter) }
+    Some(wire::Starter { starter: Some(starter) })
 }
 
 /// Who started a terminal. The keeping helpers leave out an entry whose
 /// starter is of a kind this release doesn't know, so what is left is
 /// unset or known.
-fn starter_from_wire(starter: wire::Starter) -> Result<Starter> {
+fn starter_from_wire(starter: wire::Starter) -> Result<RecordedStarter> {
     Ok(match required(starter.starter, "started_by")? {
-        wire::starter::Starter::ThisMachine(_) => Starter::ThisMachine,
+        wire::starter::Starter::ThisMachine(_) => RecordedStarter::Named(Starter::ThisMachine),
         wire::starter::Starter::Key(key) => match <[u8; 32]>::try_from(key) {
-            Ok(key) => Starter::Key(key),
+            Ok(key) => RecordedStarter::Named(Starter::Key(key)),
             Err(key) => bail!("its starter's key is {} bytes, not 32", key.len()),
         },
+        wire::starter::Starter::Unknown(_) => RecordedStarter::Unknown,
     })
+}
+
+/// The hash of a terminal's token: 32 bytes.
+fn token_hash_from_wire(hash: Vec<u8>) -> Result<TokenHash> {
+    match <[u8; 32]>::try_from(hash) {
+        Ok(hash) => Ok(TokenHash(hash)),
+        Err(hash) => bail!("its token's hash is {} bytes, not 32", hash.len()),
+    }
 }
 
 /// The sessions file's generated messages, each nested in the one that
@@ -115,7 +129,9 @@ mod wire {
     pub(super) use crate::wire::yori::files::m1::SessionsFile;
     pub(super) use crate::wire::yori::files::m1::sessions_file::SessionRecord;
     pub(super) use crate::wire::yori::files::m1::sessions_file::session_record::TerminalEntry;
-    pub(super) use crate::wire::yori::files::m1::sessions_file::session_record::terminal_entry::starter::ThisMachine;
+    pub(super) use crate::wire::yori::files::m1::sessions_file::session_record::terminal_entry::starter::{
+        ThisMachine, Unknown,
+    };
     pub(super) use crate::wire::yori::files::m1::sessions_file::session_record::terminal_entry::{
         Conversation, ExitedEntry, Starter, starter,
     };

@@ -51,7 +51,18 @@ pub fn held(id: u64, name: &str, command: &str, end: u64) -> legacy::Held {
 /// `resized-<cols>x<rows> `; killed, it exits with [`EXIT_CODE`]. Every
 /// message a daemon sends it goes to `said`.
 pub async fn serve(listener: UnixListener, revision: u32, name: String, said: UnboundedSender<legacy::ToHolder>) {
-    let mut terminal = Terminal { name, output: READY.as_bytes().to_vec(), exited: None };
+    serve_program(listener, revision, name, 1, said).await;
+}
+
+/// [`serve`], its terminal's program being process `pid`, as it lists it.
+pub async fn serve_program(
+    listener: UnixListener,
+    revision: u32,
+    name: String,
+    pid: u32,
+    said: UnboundedSender<legacy::ToHolder>,
+) {
+    let mut terminal = Terminal { name, pid, output: READY.as_bytes().to_vec(), exited: None };
     while let Ok((stream, _)) = listener.accept().await {
         let (r, w) = stream.into_split();
         let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
@@ -64,6 +75,7 @@ pub async fn serve(listener: UnixListener, revision: u32, name: String, said: Un
 /// The terminal it holds, across daemons.
 struct Terminal {
     name: String,
+    pid: u32,
     output: Vec<u8>,
     exited: Option<Option<u32>>,
 }
@@ -92,7 +104,8 @@ impl Terminal {
     {
         let Some(_) = recv::<_, legacy::Hello>(rd).await? else { return Ok(Ended::HungUp) };
         send(wr, &hello(revision, "legacyholder", INSTANCE)).await?;
-        let listed = legacy::Held { exited: self.exited, ..held(ID, &self.name, "legacy-program", self.end()) };
+        let listed =
+            legacy::Held { exited: self.exited, pid: self.pid, ..held(ID, &self.name, "legacy-program", self.end()) };
         send(wr, &legacy::FromHolder::Terminals(vec![listed])).await?;
         if revision >= 9 {
             let folder = legacy::StartedFolder { id: ID, folder: Some("/legacy".into()) };

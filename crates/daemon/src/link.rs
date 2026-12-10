@@ -18,6 +18,7 @@ use anyhow::Result;
 pub use connect::{Approach, Handshake, Introduced, Unspoken};
 pub use input::InputTaken;
 use input::{Holding, Waiting, tell_let_go};
+pub use programs::Answer;
 pub use speaks::Speaks;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -206,6 +207,12 @@ impl Link {
         &self.hello.build
     }
 
+    /// Its socket's file name in `YORI_HOME/holders/`, as its terminals'
+    /// records keep it (`None` for an in-memory holder).
+    pub fn socket_name(&self) -> Option<PathBuf> {
+        self.socket.as_ref().and_then(|p| p.file_name()).map(PathBuf::from)
+    }
+
     /// What `Status` says of this holder, answering: its build, release,
     /// pid and terminals, and the holder protocol in legacy's terms (a
     /// holder of major 1 speaks all of generation 1's revision 9).
@@ -300,9 +307,9 @@ impl Link {
         let mut inner = self.inner.lock().unwrap();
         inner.gone = true;
         inner.closed = true;
-        for (_, tx) in std::mem::take(&mut inner.pending) {
-            let _ = tx.send(Err("the holder stopped".into()));
-        }
+        // Each start's answer ends unsaid, never as a refusal: the holder
+        // may have read its request and started it.
+        inner.pending.clear();
         // Its execs' tasks see their output end without an end: the holder
         // stopped (they end what the exec started themselves).
         inner.execs.clear();
@@ -313,14 +320,13 @@ impl Link {
 
     /// A handover in place whose exec failed: the terminals of this link,
     /// let go of on purpose, to reach its holder again for. The link is done
-    /// with.
+    /// with. Each start's answer ends unsaid, as when the connection ends
+    /// ([`Link::gone`]): the holder may have read its request and started it.
     pub fn taken_back(&self) -> Vec<Arc<Terminal>> {
         let mut inner = self.inner.lock().unwrap();
         inner.gone = true;
         inner.closed = true;
-        for (_, tx) in std::mem::take(&mut inner.pending) {
-            let _ = tx.send(Err("the daemon let go of the holder".into()));
-        }
+        inner.pending.clear();
         inner.execs.clear();
         inner.starting.clear();
         std::mem::take(&mut inner.terminals).into_values().collect()

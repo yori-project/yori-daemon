@@ -105,6 +105,7 @@ impl Held {
             end: self.end,
             exited: self.exited,
             started_in,
+            token: None,
         }
     }
 }

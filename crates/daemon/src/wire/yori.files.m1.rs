@@ -1785,7 +1785,8 @@ pub mod sessions_file {
             pub ended: ::core::option::Option<terminal_entry::ExitedEntry>,
             #[prost(bool, tag = "8")]
             pub pending: bool,
-            /// Present when who started it is known.
+            /// Who started it. Absent: nobody named (a build before M4): this
+            /// machine's owner.
             #[prost(message, optional, tag = "9")]
             pub started_by: ::core::option::Option<terminal_entry::Starter>,
             #[prost(string, optional, tag = "10")]
@@ -1796,6 +1797,13 @@ pub mod sessions_file {
             pub outlive: bool,
             #[prost(message, optional, tag = "13")]
             pub conversation: ::core::option::Option<terminal_entry::Conversation>,
+            /// The SHA-256 of the token its program carries, 32 bytes. A daemon
+            /// that lost the terminal's record takes this entry's starter for a
+            /// terminal found by its address only when the token its holder says
+            /// has this hash. Absent: not known (a build before, or a start
+            /// written down before its token was made).
+            #[prost(bytes = "vec", optional, tag = "14")]
+            pub token_hash: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
         }
         /// Nested message and enum types in `TerminalEntry`.
         pub mod terminal_entry {
@@ -1828,7 +1836,7 @@ pub mod sessions_file {
             /// Who started a terminal.
             #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
             pub struct Starter {
-                #[prost(oneof = "starter::Starter", tags = "1, 2")]
+                #[prost(oneof = "starter::Starter", tags = "1, 2, 3")]
                 pub starter: ::core::option::Option<starter::Starter>,
             }
             /// Nested message and enum types in `Starter`.
@@ -1848,6 +1856,21 @@ pub mod sessions_file {
                             .into()
                     }
                 }
+                /// Nobody this daemon can name.
+                #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+                pub struct Unknown {}
+                impl ::prost::Name for Unknown {
+                    const NAME: &'static str = "Unknown";
+                    const PACKAGE: &'static str = "yori.files.m1";
+                    fn full_name() -> ::prost::alloc::string::String {
+                        "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.Unknown"
+                            .into()
+                    }
+                    fn type_url() -> ::prost::alloc::string::String {
+                        "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.Unknown"
+                            .into()
+                    }
+                }
                 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
                 pub enum Starter {
                     #[prost(message, tag = "1")]
@@ -1855,6 +1878,11 @@ pub mod sessions_file {
                     /// A device key's 32 bytes.
                     #[prost(bytes, tag = "2")]
                     Key(::prost::alloc::vec::Vec<u8>),
+                    /// Nothing says who: its record was made again from its holder's
+                    /// word with no entry here whose token hash matches to name its
+                    /// starter. Calls from it are refused.
+                    #[prost(message, tag = "3")]
+                    Unknown(Unknown),
                 }
             }
             impl ::prost::Name for Starter {
@@ -2213,9 +2241,41 @@ pub struct TerminalsFile {
     pub required: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(message, repeated, tag = "2")]
     pub records: ::prost::alloc::vec::Vec<terminals_file::TerminalRecord>,
+    /// The tokens of terminals whose programs ended (or whose start was given
+    /// up once its program may have run), oldest first, the newest 4,096: a
+    /// process one of them left still acts as its terminal's starter after a
+    /// restart.
+    #[prost(message, repeated, tag = "3")]
+    pub ended: ::prost::alloc::vec::Vec<terminals_file::EndedToken>,
+    /// The fingerprint of the key the tokens of these terminals are signed
+    /// with (`terminal-tokens.key`): a SHA-256 hash of it, never the key.
+    /// Absent: written by a release that signed none.
+    #[prost(bytes = "vec", optional, tag = "4")]
+    pub token_key_fingerprint: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
 }
 /// Nested message and enum types in `TerminalsFile`.
 pub mod terminals_file {
+    /// An ended terminal's token, with the terminal's id and its starter.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct EndedToken {
+        #[prost(string, tag = "1")]
+        pub token: ::prost::alloc::string::String,
+        #[prost(uint64, tag = "2")]
+        pub terminal: u64,
+        /// Absent: nobody named (a terminal of a build before M4).
+        #[prost(message, optional, tag = "3")]
+        pub starter: ::core::option::Option<terminal_record::Starter>,
+    }
+    impl ::prost::Name for EndedToken {
+        const NAME: &'static str = "EndedToken";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.TerminalsFile.EndedToken".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.TerminalsFile.EndedToken".into()
+        }
+    }
     /// One running terminal, known by the token in its program's
     /// environment, which no two terminals share.
     #[derive(Clone, PartialEq, ::prost::Message)]
@@ -2253,6 +2313,11 @@ pub mod terminals_file {
         /// The protocol major its holder speaks: 0 for legacy.
         #[prost(uint32, tag = "13")]
         pub holder_major: u32,
+        /// Who a call from inside it acts as: who started it. Written before
+        /// its program starts. Absent: nobody named (a build before M4, or a
+        /// record of a release that didn't keep it): this machine's owner.
+        #[prost(message, optional, tag = "14")]
+        pub starter: ::core::option::Option<terminal_record::Starter>,
     }
     /// Nested message and enum types in `TerminalRecord`.
     pub mod terminal_record {
@@ -2333,6 +2398,66 @@ pub mod terminals_file {
             }
             fn type_url() -> ::prost::alloc::string::String {
                 "/yori.files.m1.TerminalsFile.TerminalRecord.Conversation".into()
+            }
+        }
+        /// Who started a terminal.
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+        pub struct Starter {
+            #[prost(oneof = "starter::Starter", tags = "1, 2, 3")]
+            pub starter: ::core::option::Option<starter::Starter>,
+        }
+        /// Nested message and enum types in `Starter`.
+        pub mod starter {
+            /// This machine's own socket.
+            #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+            pub struct ThisMachine {}
+            impl ::prost::Name for ThisMachine {
+                const NAME: &'static str = "ThisMachine";
+                const PACKAGE: &'static str = "yori.files.m1";
+                fn full_name() -> ::prost::alloc::string::String {
+                    "yori.files.m1.TerminalsFile.TerminalRecord.Starter.ThisMachine"
+                        .into()
+                }
+                fn type_url() -> ::prost::alloc::string::String {
+                    "/yori.files.m1.TerminalsFile.TerminalRecord.Starter.ThisMachine"
+                        .into()
+                }
+            }
+            /// Nobody this daemon can name.
+            #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+            pub struct Unknown {}
+            impl ::prost::Name for Unknown {
+                const NAME: &'static str = "Unknown";
+                const PACKAGE: &'static str = "yori.files.m1";
+                fn full_name() -> ::prost::alloc::string::String {
+                    "yori.files.m1.TerminalsFile.TerminalRecord.Starter.Unknown".into()
+                }
+                fn type_url() -> ::prost::alloc::string::String {
+                    "/yori.files.m1.TerminalsFile.TerminalRecord.Starter.Unknown".into()
+                }
+            }
+            #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+            pub enum Starter {
+                #[prost(message, tag = "1")]
+                ThisMachine(ThisMachine),
+                /// A device key's 32 bytes.
+                #[prost(bytes, tag = "2")]
+                Key(::prost::alloc::vec::Vec<u8>),
+                /// Nothing says who: a record rebuilt from its holder's word with
+                /// no sessions entry carrying its token's hash to name its starter.
+                /// Calls from it are refused.
+                #[prost(message, tag = "3")]
+                Unknown(Unknown),
+            }
+        }
+        impl ::prost::Name for Starter {
+            const NAME: &'static str = "Starter";
+            const PACKAGE: &'static str = "yori.files.m1";
+            fn full_name() -> ::prost::alloc::string::String {
+                "yori.files.m1.TerminalsFile.TerminalRecord.Starter".into()
+            }
+            fn type_url() -> ::prost::alloc::string::String {
+                "/yori.files.m1.TerminalsFile.TerminalRecord.Starter".into()
             }
         }
     }

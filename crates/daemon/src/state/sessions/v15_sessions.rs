@@ -77,10 +77,13 @@ impl From<TerminalEntry> for super::TerminalEntry {
                 approximate: e.approximate,
             }),
             pending: t.pending,
-            started_by: t.started_by.map(|starter| match starter {
-                Starter::ThisMachine => crate::grant::Starter::ThisMachine,
-                Starter::Key(key) => crate::grant::Starter::Key(key),
+            started_by: t.started_by.map_or(crate::grant::RecordedStarter::Unnamed, |starter| {
+                crate::grant::RecordedStarter::Named(match starter {
+                    Starter::ThisMachine => crate::grant::Starter::ThisMachine,
+                    Starter::Key(key) => crate::grant::Starter::Key(key),
+                })
             }),
+            token_hash: None,
             started_name: t.started_name,
             parent: t.parent,
             outlive: t.outlive,

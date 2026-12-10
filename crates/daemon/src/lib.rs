@@ -44,6 +44,7 @@ mod access;
 mod adding_machines;
 mod adopt;
 mod adopt_on_start;
+mod adopted_record;
 pub mod agent;
 mod agent_seen;
 mod attach;
@@ -97,6 +98,7 @@ mod sessions_saved;
 pub mod settings;
 mod speech;
 mod start_terminal;
+mod starts_in_flight;
 mod startup;
 pub mod state;
 mod state_writes;
@@ -104,6 +106,7 @@ mod status;
 pub mod structure;
 mod task_guard;
 mod terminal;
+pub mod terminal_token;
 pub mod test_hooks;
 mod transfer;
 pub mod update;
@@ -123,7 +126,7 @@ pub(crate) use conn::{Channel, Conn, Lane, TrustedConn};
 pub(crate) use credit::Credit;
 use events::Events;
 pub use file_body::declared_file_kinds;
-pub use grant::{Admission, Grant, Peer, SessionGrants, Starter};
+pub use grant::{Admission, Grant, Peer, RecordedStarter, SessionGrants, Starter};
 pub(crate) use grant_checks::{check_command, check_folder};
 pub(crate) use handover::InPlace;
 pub use handover::in_place_wait;
@@ -369,7 +372,15 @@ pub struct Daemon {
     helpers_starting: tokio::sync::Mutex<()>,
     /// The tokens of terminals whose program has ended, the newest
     /// [`MAX_ENDED_TOKENS`], each with its terminal's id ([`Daemon::ended_token`]).
-    ended_tokens: Mutex<std::collections::VecDeque<(String, u64, Option<Starter>)>>,
+    ended_tokens: Mutex<std::collections::VecDeque<state::EndedToken>>,
+    /// The Unix sessions of adopted programs with no record whose token
+    /// can't be known, by their terminals' keys: calls from them are refused.
+    unknown_programs: Mutex<BTreeMap<(u64, u64), holder::sweep::Session>>,
+    /// What its terminals' tokens are signed with ([`terminal_token`]).
+    token_key: terminal_token::TokenKey,
+    /// The records of terminals being started, from before their holder
+    /// is asked until they are listed or given up.
+    starts_in_flight: starts_in_flight::StartsInFlight,
     /// Every connection being served, by its id: a private move closes
     /// other members' channels on the terminal it moves.
     /// Taken out before its connection's writer is let finish.

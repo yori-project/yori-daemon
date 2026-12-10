@@ -54,7 +54,9 @@ impl Daemon {
             .collect();
         let mut gone = Vec::new();
         for k in &lost_kept {
-            if let Some(address) = self.list_lost_kept(k) {
+            if let Some(address) =
+                self.list_lost_kept(k, "its holder was never reached after the daemon started, so no screen was kept")
+            {
                 log!(
                     self.config.log,
                     "yori: kept terminal {address} was lost ({why}): it comes back as a fresh shell when the daemon next starts"
@@ -82,18 +84,17 @@ impl Daemon {
     }
 
     /// The kept terminal `k` its session held is lost (no holder that may
-    /// have it is left): listed `lost (kept)` with a blank screen, as one
-    /// lost while the daemon runs. Returns its address.
-    fn list_lost_kept(&self, k: &session::Kept) -> Option<String> {
+    /// have it is left, or it couldn't come back): listed `lost (kept)`
+    /// with a blank screen, `blank` saying why, as one lost while the
+    /// daemon runs. Returns its address.
+    pub(crate) fn list_lost_kept(&self, k: &session::Kept, blank: &str) -> Option<String> {
         let screen = new_screen(80, 24).ok()?;
         let (place, entry) = self.sessions.lock().unwrap().begin_adopted(Some(k), "");
         let Some(entry) = entry else {
             self.sessions.lock().unwrap().abandoned(place.session, place.id);
             return None;
         };
-        let approximate =
-            Some("its holder was never reached after the daemon started, so no screen was kept".to_string());
-        let t = Terminal::lost_kept_at(place, entry.started_by, entry.command, screen, approximate);
+        let t = Terminal::lost_kept_at(place, entry.started_by, entry.command, screen, Some(blank.to_string()));
         t.show_starter(self.starter_shown(entry.started_by, entry.started_name));
         t.started_in(entry.folder);
         self.saves(&t);

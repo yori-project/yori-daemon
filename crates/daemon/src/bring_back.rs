@@ -72,20 +72,7 @@ impl Daemon {
             if !entry.keep || entry.pending {
                 continue;
             }
-            let (place, _) = self.sessions.lock().unwrap().begin_adopted(Some(&kept), "");
-            let address = match &place.name {
-                Some(name) => format!("{}/{name}", place.session_name),
-                None => format!("{}/{}", place.session_name, place.number),
-            };
-            let starter = (entry.started_by, entry.started_name.clone());
-            match self.spawn_terminal(place, starter, None, None, entry.folder.clone(), 80, 24, true).await {
-                Ok(_) => log!(
-                    self.config.log,
-                    "yori: kept terminal {address} came back as a fresh shell in {}",
-                    entry.folder.as_deref().unwrap_or("its home")
-                ),
-                Err(e) => log!(self.config.log, "yori: kept terminal {address} couldn't come back: {e:#}"),
-            }
+            self.come_back(kept, entry).await;
         }
         // At most 32 exited terminals a session, whatever came back; and
         // only the listed ones' screens are kept, unless the sessions file
@@ -125,6 +112,30 @@ impl Daemon {
             .await;
         }
         self.save_sessions();
+    }
+
+    /// Kept terminal `entry`, whose program is gone without ending by
+    /// itself, comes back at `kept` as a fresh login shell in its last
+    /// known folder. If it can't, it is listed `lost (kept)`, its entry
+    /// kept in the sessions file as it was, and tried again when the daemon
+    /// next starts.
+    async fn come_back(&self, kept: session::Kept, entry: TerminalEntry) {
+        let (place, _) = self.sessions.lock().unwrap().begin_adopted(Some(&kept), "");
+        let address = place.address();
+        let starter = (entry.started_by, entry.started_name.clone());
+        let folder = entry.folder.clone();
+        let Err(e) = self.spawn_terminal(place, starter, None, None, folder.clone(), 80, 24, true).await else {
+            let folder = folder.as_deref().unwrap_or("its home");
+            log!(self.config.log, "yori: kept terminal {address} came back as a fresh shell in {folder}");
+            return;
+        };
+        log!(
+            self.config.log,
+            "yori: kept terminal {address} couldn't come back ({e:#}): it is listed lost (kept), and tried again \
+             when the daemon next starts"
+        );
+        self.sessions.lock().unwrap().hold(&kept, entry);
+        self.list_lost_kept(&kept, "it couldn't come back as a fresh shell when the daemon started");
     }
 
     /// An exited terminal the sessions file kept, listed again at `kept`

@@ -178,6 +178,9 @@ struct Held {
     /// if it is a folder, else the home, else `/`. `None` where that path
     /// isn't UTF-8 or is over [`yori_proto::holder::MAX_FOLDER`].
     started_in: Option<String>,
+    /// The token its program was started with ([`Descendants`]), said with
+    /// it to every daemon that takes it over.
+    token: Option<String>,
     /// Output came since its program was last read.
     program_wanted: AtomicBool,
     /// How many times its program's output had to wait for a watching
@@ -315,6 +318,7 @@ impl Holder {
                     end: out.ring.end(),
                     exited: out.exited,
                     started_in: t.started_in.clone(),
+                    token: t.token.clone(),
                 }
             })
             .collect()

@@ -153,18 +153,32 @@ pub fn is_set_aside(name: &str, of: &str) -> bool {
 }
 
 /// Remove the temp files that writes of `names` (in `dir`) left behind
-/// when their process died. Only one daemon writes a home's identity files
-/// (it holds the home's lock), so any temp of another process is stale.
+/// when their process died. A temp is named for the process writing it
+/// ([`temp_for`]), so one whose process still runs (this one, or another
+/// making the same file at the same moment) is left alone.
 pub fn clean_temps(dir: &Path, names: &[&str]) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mine = format!(".{}.tmp", std::process::id());
     for e in entries.filter_map(|e| e.ok()) {
         let file = e.file_name().to_string_lossy().into_owned();
-        let ours = names.iter().any(|n| file.starts_with(&format!(".{n}.")) && file.ends_with(".tmp"));
-        if ours && !file.ends_with(&mine) {
+        let Some(writer) = names.iter().find_map(|name| writer_of(&file, name)) else { continue };
+        if !runs(writer) {
             let _ = std::fs::remove_file(e.path());
         }
     }
+}
+
+/// The pid of the process that writes `name` through the temp file `file`,
+/// if `file` is one of its temps.
+fn writer_of(file: &str, name: &str) -> Option<u32> {
+    file.strip_prefix(&format!(".{name}."))?.strip_suffix(".tmp")?.parse().ok()
+}
+
+/// Whether process `pid` exists (another user's included).
+fn runs(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+    // SAFETY: signal 0 is never sent; kill only says whether `pid` exists.
+    let asked = unsafe { libc::kill(pid, 0) };
+    asked == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(test)]
@@ -289,14 +303,29 @@ pub(crate) mod tests {
         std::fs::write(&path, b"{").unwrap();
         let aside = set_aside(&path).unwrap();
         assert!(!path.exists() && aside.file_name().unwrap().to_string_lossy().starts_with("trust.json.corrupt-"));
-        std::fs::write(dir.0.join(".trust.json.1.tmp"), b"").unwrap();
-        std::fs::write(dir.0.join(".other.1.tmp"), b"").unwrap();
+        let ended = ended_pid();
+        let stale = format!(".trust.json.{ended}.tmp");
+        std::fs::write(dir.0.join(&stale), b"").unwrap();
+        std::fs::write(dir.0.join(format!(".other.{ended}.tmp")), b"").unwrap();
         let mine = format!(".device.key.{}.tmp", std::process::id());
         std::fs::write(dir.0.join(&mine), b"").unwrap();
+        let mut other = std::process::Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let others = format!(".trust.json.{}.tmp", other.id());
+        std::fs::write(dir.0.join(&others), b"").unwrap();
         clean_temps(&dir.0, &["trust.json", "device.key"]);
         let names = dir.names();
-        assert!(!names.contains(&".trust.json.1.tmp".to_string()), "{names:?}");
-        assert!(names.contains(&".other.1.tmp".to_string()), "not ours: left alone");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(!names.contains(&stale), "{names:?}");
+        assert!(names.contains(&format!(".other.{ended}.tmp")), "not ours: left alone");
         assert!(names.contains(&mine), "this process's own: left alone");
+        assert!(names.contains(&others), "another process's, writing still: left alone");
+    }
+
+    /// The pid of a process that has ended and been waited for.
+    fn ended_pid() -> u32 {
+        let mut ended = std::process::Command::new("/bin/true").spawn().unwrap();
+        ended.wait().unwrap();
+        ended.id()
     }
 }
