@@ -84,7 +84,7 @@ impl Daemon {
         Ok(daemon)
     }
 
-    fn with(config: Config) -> Arc<Self> {
+    pub(crate) fn with(config: Config) -> Arc<Self> {
         let events = Events::new();
         let history =
             history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());

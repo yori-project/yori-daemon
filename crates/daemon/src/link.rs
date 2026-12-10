@@ -6,23 +6,26 @@
 
 mod connect;
 mod dispatch;
+mod greet_legacy;
+mod greet_one;
 mod input;
 mod programs;
+mod speaks;
 
 use crate::TaskGuard;
 use crate::terminal::Terminal;
-use anyhow::{Result, bail};
-pub use connect::Handshake;
+use anyhow::Result;
+pub use connect::{Approach, Handshake, Introduced, Unspoken};
 pub use input::InputTaken;
 use input::{Holding, Waiting, tell_let_go};
+pub use speaks::Speaks;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncRead;
 use tokio::sync::{mpsc, oneshot};
-use yori_proto::holder::{self as hp, FromHolder, Hello, ToHolder};
-use yori_proto::{Stream, recv};
+use yori_proto::holder::{self as hp, Hello, ToHolder};
+use yori_proto::{HolderInfo, Stream};
 
 /// What a holder says of one of its execs, for the daemon's task running it.
 #[derive(Debug)]
@@ -59,8 +62,9 @@ pub fn hello_wait() -> Duration {
 /// its holder and not yet written to its PTY (a big or repeated paste into
 /// a program that reads slowly, or not at all). Every `Input` a frame can
 /// carry fits when nothing waits. Past it, input is refused
-/// ([`InputTaken::Refused`]). Holders of revision 6 or later say what they
-/// wrote (`Wrote`); an older one isn't bounded, for as long as it runs.
+/// ([`InputTaken::Refused`]). Holders say what they wrote (`Wrote`); one of
+/// legacy before revision 6 doesn't, and isn't bounded, for as long as it
+/// runs.
 pub const MAX_WAITING_INPUT: u64 = 16 << 20;
 
 /// The most input that may wait for all the programs of one holder
@@ -87,8 +91,8 @@ pub const MAX_HELD_INPUT: u64 = 64 << 10;
 type LetGo = Vec<(Arc<Terminal>, Vec<u64>)>;
 
 /// A program its holder started: what the holder says of it, and the
-/// folder it started in (holder revision 9: [`FromHolder::StartedIn`];
-/// `None` from an older holder, and for an exec).
+/// folder it started in (`None` from a holder of legacy before revision 9,
+/// and for an exec).
 #[derive(Debug)]
 pub struct Begun {
     pub started: hp::Started,
@@ -99,14 +103,12 @@ pub struct Begun {
 pub struct Link {
     /// What the holder said about itself.
     pub hello: Hello,
-    /// The revision both sides speak: the lower of the two. Messages added
-    /// in later revisions are only sent when this allows (`Nudge`: 2,
-    /// `Release`: 4).
-    pub revision: u32,
-    /// The protocol major the holder speaks, as its handshake said: a
-    /// legacy hello is legacy's. Each of its terminals' records keeps it,
-    /// so a daemon knows how to reach the holder before saying anything.
-    pub major: u32,
+    /// The holder protocol both speak: major 1, or legacy at the lower of
+    /// the two revisions, whose later messages are sent only when it
+    /// allows (`Nudge`: 2, `Release`: 4). Each of its terminals' records
+    /// keeps its major, so a daemon knows how to reach the holder before
+    /// saying anything.
+    pub speaks: Speaks,
     /// Where the holder listens (not for in-memory holders): checked when
     /// the connection ends, to tell a holder that died from one that
     /// stopped answering.
@@ -114,7 +116,7 @@ pub struct Link {
     out: mpsc::UnboundedSender<ToHolder>,
     inner: Mutex<Inner>,
     /// The folder each terminal it had when connected started in, as it
-    /// said with its terminal list (revision 9), checked as a `Folder` is.
+    /// said with its terminal list, checked as a `Folder` is.
     started_folders: BTreeMap<u64, String>,
     writer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The reader, stopped when the link is dropped.
@@ -124,7 +126,8 @@ pub struct Link {
     /// How long to wait before reaching the holder again if this
     /// connection breaks soon after it was made (see [`Link::backoff`]).
     backoff: Mutex<Duration>,
-    /// The holder's limits, as it last said (revision 3; `None` before).
+    /// The holder's limits, as it last said (`None` before it said them, or
+    /// from a holder of legacy before revision 3).
     limits: Mutex<Option<hp::Limits>>,
     /// Tests only ([`Config::watch_delay`](crate::Config)): how long each
     /// `Watch` waits before it is sent.
@@ -139,9 +142,10 @@ struct Inner {
     /// yet (between `Started` and [`Link::watch`]): still starting, so the
     /// holder isn't idle.
     starting: std::collections::BTreeSet<u64>,
-    /// Execs running in it (revision 5), by id.
+    /// Execs running in it, by id.
     execs: BTreeMap<u64, ExecRoute>,
-    /// Each terminal's input waiting to be written (revision 6), by id.
+    /// Each terminal's input waiting to be written (from a holder of
+    /// legacy, revision 6 or later), by id.
     input: BTreeMap<u64, Waiting>,
     /// Keys typed into its terminals since this connection was cut, by id,
     /// until the daemon reaches the holder again and sends them, or drops them.
@@ -184,13 +188,15 @@ impl Link {
     }
 
     /// The folder terminal `id`'s program started in, as the holder said
-    /// with its terminal list when connected (`None` from a holder before
-    /// revision 9, and for a terminal started since: its start said it).
+    /// with its terminal list when connected (`None` from a holder of
+    /// legacy before revision 9, and for a terminal started since: its
+    /// start said it).
     pub fn started_folder(&self, id: u64) -> Option<String> {
         self.started_folders.get(&id).cloned()
     }
 
-    /// The holder's limits, as it last said (`None` from a holder before revision 3).
+    /// The holder's limits, as it last said (`None` from a holder of legacy
+    /// before revision 3).
     pub fn limits(&self) -> Option<hp::Limits> {
         self.limits.lock().unwrap().clone()
     }
@@ -198,6 +204,22 @@ impl Link {
     /// The build of the daemon version this holder belongs to.
     pub fn build(&self) -> &str {
         &self.hello.build
+    }
+
+    /// What `Status` says of this holder, answering: its build, release,
+    /// pid and terminals, and the holder protocol in legacy's terms (a
+    /// holder of major 1 speaks all of generation 1's revision 9).
+    pub fn holder_info(&self) -> HolderInfo {
+        HolderInfo {
+            build: self.build().into(),
+            version: self.hello.release.clone(),
+            generation: yori_proto::legacy::holder::GENERATION,
+            revision: self.speaks.revision(),
+            pid: Some(self.hello.pid),
+            terminals: u32::try_from(self.terminal_count()).unwrap_or(u32::MAX),
+            current: false,
+            problem: None,
+        }
     }
 
     /// Its terminal `id`, if this daemon shows it.
@@ -342,25 +364,6 @@ impl Link {
     }
 }
 
-/// What a holder of revision 9 says after its terminal list (`first`):
-/// the folder each of those terminals started in (none from an older
-/// holder, nor after anything but its terminals). `None`: it hung up
-/// before saying them.
-async fn folders_after<R: AsyncRead + Unpin>(
-    rd: &mut hp::Reader<R>,
-    hello: &Hello,
-    first: &Option<FromHolder>,
-) -> Result<Option<Vec<hp::StartedFolder>>> {
-    if !matches!(first, Some(FromHolder::Terminals(_))) || hello.revision.min(hp::REVISION) < 9 {
-        return Ok(Some(Vec::new()));
-    }
-    match recv::<_, FromHolder>(rd).await? {
-        Some(FromHolder::StartedFolders(folders)) => Ok(Some(folders)),
-        None => Ok(None),
-        Some(other) => bail!("it sent {other:?} instead of its terminals' folders"),
-    }
-}
-
 /// A folder a holder said: only a full path within bounds is taken, a
 /// holder's word being checked as any other's.
 fn is_folder(folder: &str) -> bool {
@@ -368,8 +371,8 @@ fn is_folder(folder: &str) -> bool {
 }
 
 /// The folders a holder said its terminals started in, of those that are one.
-fn started_folders(folders: Vec<hp::StartedFolder>) -> BTreeMap<u64, String> {
-    folders.into_iter().filter_map(|f| Some((f.id, f.folder.filter(|f| is_folder(f))?))).collect()
+fn started_folders(held: &[hp::Held]) -> BTreeMap<u64, String> {
+    held.iter().filter_map(|h| Some((h.id, h.started_in.clone().filter(|f| is_folder(f))?))).collect()
 }
 
 #[cfg(test)]

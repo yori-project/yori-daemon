@@ -38,7 +38,7 @@ pub const MAX_HELLO: usize = 64 << 10;
 
 /// The capabilities a hello or a welcome lists, checked against
 /// [`MAX_CAPABILITIES`] and [`MAX_CAPABILITY`].
-fn capabilities(listed: Vec<String>) -> Result<Vec<String>> {
+pub(crate) fn capabilities(listed: Vec<String>) -> Result<Vec<String>> {
     if listed.len() > MAX_CAPABILITIES {
         bail!("{} capabilities listed: the most is {MAX_CAPABILITIES}", listed.len());
     }

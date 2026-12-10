@@ -779,6 +779,8 @@ async fn a_terminal_whose_holder_dies_is_lost_and_what_it_started_ends() {
     while !alice.lost {
         alice.next().await.expect("the daemon stays up");
     }
+    let socket = m.home.join("holders").join(format!("{holder}.sock"));
+    assert!(!socket.exists() && !socket.with_extension("major").exists(), "the dead holder's files are removed");
     // In a session of its own, nothing but the daemon's sweep reaches it.
     assert!(platform::exits_within(escaped, WAIT), "what the lost terminal's program started was ended");
     let mut bob = m.connect().await;
@@ -788,6 +790,26 @@ async fn a_terminal_whose_holder_dies_is_lost_and_what_it_started_ends() {
     // And the next terminal starts in a fresh holder.
     bob.create("next", vec!["/bin/cat".into()]).await;
     bob.end("next").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_says_its_major_beside_its_socket_until_it_exits_and_its_release_in_its_hello() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let m = Machine::new();
+    m.start_daemon(&m.build(1));
+    let mut alice = m.connect().await;
+    alice.create("work", vec!["/bin/cat".into()]).await;
+    let status = alice.status().await;
+    let holder = &status.holders[0];
+    // As major 1 says a build's release: never the commit.
+    assert_eq!(holder.version, yori_version::Version::parse(V).release);
+    let pid = holder.pid.unwrap();
+    let major = m.home.join("holders").join(format!("{pid}.major"));
+    assert_eq!(std::fs::read_to_string(&major).unwrap(), "1\n");
+    assert_eq!(std::fs::metadata(&major).unwrap().permissions().mode() & 0o777, 0o600);
+    alice.end("work").await;
+    assert!(platform::exits_within(pid, WAIT), "the holder exits once drained");
+    assert!(!major.exists() && !major.with_extension("sock").exists(), "it removes both as it exits");
 }
 
 /// What a program in a PTY printed, read on a thread, with waits for text.
@@ -1445,7 +1467,7 @@ async fn install_refuses_an_older_build_or_another_generation_and_installs_nothi
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install.sh");
     let newer = yori_proto::BuildInfo { version: "9.9.9".into(), ..yori_daemon::version::info("newerbuild00") };
     let other = yori_proto::BuildInfo {
-        generation: yori_proto::holder::GENERATION + 1,
+        generation: yori_proto::legacy::holder::GENERATION + 1,
         ..yori_daemon::version::info("othergen0000")
     };
     for (running, why) in [(newer, "older than the running"), (other, "generation")] {
@@ -2027,6 +2049,8 @@ async fn a_kept_terminal_lost_while_the_daemon_runs_comes_back_when_it_next_star
     while !alice.lost {
         alice.next().await.expect("the daemon stays up");
     }
+    let socket = m.home.join("holders").join(format!("{holder}.sock"));
+    assert!(!socket.exists() && !socket.with_extension("major").exists(), "the dead holder's files are removed");
     let mut carol = m.connect().await;
     let status = carol.status().await;
     assert_eq!(status.lost, ["work/1"]);

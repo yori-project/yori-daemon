@@ -1,0 +1,69 @@
+//! Reaching a holder on its socket in the protocol major it speaks: the
+//! major file beside its socket says it, else the records of its terminals,
+//! else it is legacy's. Never found by trying one and then another.
+
+use crate::Daemon;
+use crate::holder;
+use crate::link::{Handshake, Link, Unspoken};
+use crate::log::log;
+use crate::state::LEGACY_MAJOR;
+use anyhow::Result;
+use std::collections::BTreeSet;
+use std::path::Path;
+use tokio::net::UnixStream;
+use tokio::net::unix::OwnedReadHalf;
+use yori_proto::holder::SPOKEN;
+
+impl Daemon {
+    /// Say hello to the holder listening on `path`, over `stream`, in the
+    /// major it speaks. One whose major can't be told, or that speaks one
+    /// this daemon doesn't, is [`Handshake::Unspoken`], left running.
+    pub(crate) async fn connect_holder(&self, path: &Path, stream: UnixStream) -> Handshake<OwnedReadHalf> {
+        let major = match self.holder_major(path).await {
+            Ok(major) => major,
+            Err(e) => return Handshake::Unspoken(Unspoken::never(format!("its protocol major can't be told: {e:#}"))),
+        };
+        if !spoken(major) {
+            let why = format!("it speaks protocol major {major}, and this daemon speaks legacy's and {SPOKEN}");
+            return Handshake::Unspoken(Unspoken::never(why));
+        }
+        let (r, w) = stream.into_split();
+        Link::connect(r, w, &self.approach(), major, Some(path.to_path_buf())).await
+    }
+
+    /// The protocol major the holder on `path` speaks: as its major file
+    /// says, which whoever listens there now wrote; else as the records of
+    /// its terminals keep it; else [`LEGACY_MAJOR`] (a holder of 0.1.1 or
+    /// older writes no such file).
+    async fn holder_major(&self, path: &Path) -> Result<u32> {
+        if let Some(major) = holder::read_major(path).await? {
+            return Ok(major.into());
+        }
+        Ok(self.recorded_major(path).unwrap_or(LEGACY_MAJOR))
+    }
+
+    /// The major the records of the terminals on `path` keep, if any does.
+    /// Records that disagree (a pid one holder had, and a later holder of
+    /// another major has now) are said in the log, and the highest is
+    /// taken: only a daemon of this flow writes a major in a record, and the
+    /// later holder is the one this flow started.
+    fn recorded_major(&self, path: &Path) -> Option<u32> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let records = self.records.lock().unwrap();
+        let majors: BTreeSet<u32> = records.values().filter(|r| r.socket == name).map(|r| r.holder_major).collect();
+        let taken = majors.last().copied()?;
+        if majors.len() > 1 {
+            let path = path.display();
+            log!(self.config.log, "yori: the records of the holder on {path} say majors {majors:?}; taking {taken}");
+        }
+        Some(taken)
+    }
+}
+
+/// Does this build's daemon speak the holder protocol major `major`?
+fn spoken(major: u32) -> bool {
+    major == LEGACY_MAJOR || u8::try_from(major).is_ok_and(|m| SPOKEN.contains(m))
+}
+
+#[cfg(test)]
+mod tests;

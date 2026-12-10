@@ -3,7 +3,7 @@
 //! preamble from a legacy hello, and a client against each kind of
 //! daemon it may meet on its socket.
 
-use super::answer::{Answer, Heard, MAX_REFUSAL, answer_to, encode_answer, read_answer};
+use super::answer::{Answer, Heard, MAX_REFUSAL, Parties, answer_between, answer_to, encode_answer, read_answer};
 use super::dial::{Settled, settle};
 use super::majors::{MAX_RELEASE, MajorsFrame, encode_majors, read_majors};
 use super::opening::{Opening, read_opening};
@@ -30,6 +30,17 @@ fn the_preamble_the_answers_and_the_majors_frame_hold_their_golden_bytes() {
     golden().check("majors.bin", &encode_majors(&frame).unwrap());
     let named = MajorsFrame { majors: Majors { lowest: 2, highest: 3 }, release: "0.3.0".into() };
     golden().check("majors-with-release.bin", &encode_majors(&named).unwrap());
+}
+
+#[test]
+fn a_listener_chooses_from_what_it_speaks_and_says_that_it_speaks_it() {
+    let parties = Parties { listener: "the one", connector: "the other", speaks: Majors { lowest: 2, highest: 3 } };
+    assert_eq!(answer_between(&parties, Majors { lowest: 1, highest: 4 }), Answer::Chosen(3));
+    assert_eq!(answer_between(&parties, Majors { lowest: 1, highest: 2 }), Answer::Chosen(2));
+    let Answer::Refused(older) = answer_between(&parties, Majors { lowest: 1, highest: 1 }) else { panic!("refused") };
+    assert_eq!(older, "the one speaks protocol majors 2 to 3 and the other protocol major 1: update the other");
+    let Answer::Refused(newer) = answer_between(&parties, Majors { lowest: 4, highest: 5 }) else { panic!("refused") };
+    assert_eq!(newer, "the one speaks protocol majors 2 to 3 and the other protocol majors 4 to 5: update the one");
 }
 
 #[tokio::test]

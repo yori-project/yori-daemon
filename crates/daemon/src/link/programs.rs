@@ -33,7 +33,7 @@ impl Link {
         Ok((id, rx))
     }
 
-    /// Ask the holder (revision 5) to run an exec (`exec`, a
+    /// Ask the holder (of legacy, revision 5 or later) to run an exec (`exec`, a
     /// [`ToHolder::Exec`]), then send it `stdin` and close it: returns its
     /// id, its start to come, and what it says from then on.
     #[allow(clippy::type_complexity)] // the three things a caller waits on
@@ -42,7 +42,7 @@ impl Link {
         mut exec: ToHolder,
         stdin: Option<bytes::Bytes>,
     ) -> Result<(u64, oneshot::Receiver<Result<Begun, String>>, mpsc::UnboundedReceiver<ExecEvent>)> {
-        if self.revision < 5 {
+        if !self.speaks.has(5) {
             bail!("its holder is of an older build, which can't run commands: `yori restart` moves it onto this one");
         }
         let mut inner = self.inner.lock().unwrap();
@@ -132,10 +132,10 @@ impl Link {
     }
 
     /// This daemon won't watch the holder's terminal `id` (it can't show
-    /// it): a holder of revision 4 or later stops holding it back at once
-    /// (`Release`). An older one holds it until its own cap (5 s) runs out.
+    /// it): the holder stops holding it back at once (`Release`). One of
+    /// legacy before revision 4 holds it until its own cap (5 s) runs out.
     pub fn wont_watch(&self, id: u64) {
-        if self.revision >= 4 {
+        if self.speaks.has(4) {
             let _ = self.out.send(ToHolder::Release { id });
         }
     }

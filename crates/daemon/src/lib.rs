@@ -53,6 +53,7 @@ mod channel_closing;
 mod chat_relay;
 mod config;
 mod conn;
+mod connect_holder;
 mod connection;
 mod conversation;
 mod credit;

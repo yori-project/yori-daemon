@@ -214,7 +214,10 @@ answered or followed by `ChatWatching`, `ChatItem`, `ChatNews`,
 appended after every other server message, after `HomeRelay`), behind
 the capability `"chat"`, none of them ever sent to an older peer (Chat
 in a session, below; Version 39, below).
-The holder protocol is **Built**, revision 9: execs (5), what it wrote of each
+The holder protocol is **Built** in major 1 (Holder protocol, below): a
+holder this build starts speaks it alone, and its daemon still adopts
+and drives a holder of 0.1.1 or older in legacy, at that holder's
+revision up to 9: execs (5), what it wrote of each
 terminal's input (6), each terminal's foreground program (7), the
 folder its foreground process is in (8), and the folder each terminal's
 program started in, with its start and with the terminal list (9). State
@@ -978,7 +981,7 @@ an id (`#` and 16 hex digits).
 | `KillAll { id, session }` | End every running terminal in it (those that already ended are left as they are): an Owner, or an Editor who started every one. All or none, decided under one lock: one refused, unreachable, waiting for its holder to be connected to again or being started refuses it whole, and nothing ends. Reply `Done`. |
 | `Remove { id, terminal }` | Take an exited terminal, or a `lost (kept)` one, off its session's list (`yori rm`): an Owner any, an Editor one they started. One still running is refused. Subscribers get `TerminalRemoved` (and `SessionRemoved` with the session's last terminal). Reply `Done`. |
 | `Keep { id, terminal, keep }` | Mark a running terminal kept, or not (`yori keep`): an Owner any, an Editor one they started; one that has ended is refused, but for a `lost (kept)` one, which `keep: false` takes off the list (it never comes back, as any lost terminal) and `keep: true` leaves as it is. Its listing's `keep` changes (an event). Reply `Done`. |
-| `Status { id }` | Owner of the machine only. Reply `Status { id, status, limits }`: the daemon's build and pid; its holders (which one is current, which drain, the holder protocol revision spoken with each, which aren't answering and why); its terminals (the holder each runs in, why its screen is approximate if it is, whether it is unreachable); the terminals lost since it started; those whose program ended while no daemon was running, with their exit codes; and the limits (below). |
+| `Status { id }` | Owner of the machine only. Reply `Status { id, status, limits }`: the daemon's build and pid; its holders (which one is current, which drain, the holder protocol revision spoken with each (revision 9 for a holder of major 1), which aren't answering and why); its terminals (the holder each runs in, why its screen is approximate if it is, whether it is unreachable); the terminals lost since it started; those whose program ended while no daemon was running, with their exit codes; and the limits (below). |
 | `Update { id, version? }` | Owner of the machine only, over the network too (version 17). Update this machine to release `version` (`0.2.0`, a leading `v` allowed; none: the latest). The daemon starts its own `yori update [<version>] --report <home>/update.json`, detached (its own session, without any terminal's token, its output appended to `<home>/update.log`), and answers `Done` once it has: that process fetches the release, checks its signature with the key built into it, and restarts the daemon onto it in place, every terminal kept, as `yori update` at the command line. Refused while an update runs, for a version that isn't `major.minor.patch`, and by a daemon with no binary of its own (in-process ones). What is installed is decided by the release's signature, never by who asked. |
 | `SessionHistory { id, session, before?, limit }` | Version 22, `"session-history"`. Owner of the machine only, over the network too, as `Trust`: anyone else is refused exactly as for a session they may not see (`no session called "api"`). The history of `session` (a name or `#id` of a live session, or the `#id` of one removed whose history is kept, `SessionsEnded`): reply `SessionHistory { id, entries, more }`, the newest `limit` entries (at most 500, `MAX_HISTORY_PAGE`) with a number below `before` (or the newest of all), oldest first; `more` says older ones are kept (ask again with `before` the first one's number). Session history, below. |
 | `SessionsEnded { id }` | Version 22. Owner of the machine only. The sessions removed whose history is kept (30 days after each ended): reply `SessionsEnded { id, sessions: [EndedSession { id, name, ended, entries }] }`, the one that ended last first, `ended` in milliseconds since 1970. |
@@ -2994,21 +2997,66 @@ and nothing else: program output out, input and sizes in. Holders have no
 screens, members or roles; anyone who can open the socket is this
 machine's user, and only the daemon does.
 
-**Framing**: frames as above (no channels, no greeting: each side's
-first frame is its `Hello`), with a 1 MiB frame limit. Bytes from either side are
-untrusted: an oversized or undecodable frame ends that connection (never
-the holder, its programs, or the daemon), and sizes over 1000×500 (`yori_vt::MAX_COLS`, `MAX_ROWS`) are
-refused on both sides.
+Each holder speaks one protocol major. A holder this build starts speaks
+major 1 alone; one of 0.1.1 or older speaks legacy (major 0), which a
+daemon of this build still adopts and drives, at that holder's revision.
 
-**Hello.** Each side's first frame is `Hello { generation, revision,
-version, build, pid, instance }`. Its shape never changes in any
-generation. `instance` is a random number each holder picks when it
-starts (0 from a daemon): saved screens are matched by it and the
-terminal id, because every holder numbers its terminals from 1. A holder
-of another generation answers with its own hello and hangs up; the daemon
-reports it ("left running: it speaks holder protocol generation 2…") and
-never signals it. Within a generation, both sides record and speak the
-lower of the two revisions (`Status` shows it).
+**Which major a holder speaks** is known before a word is said to it,
+never found by trying. Before it listens, a holder of this build writes
+`holders/<pid>.major` beside its socket (0600): the major in decimal
+digits and a line's end (`1`, then a newline). The socket keeps its name
+in every major, since 0.1.1's tools read it as a pid. Each terminal's
+record (`state/terminals.state`) keeps its holder's major too, set from
+the link the daemon spoke to it on. To reach a holder, a daemon takes the
+major from its `.major` file, which whoever listens on the socket now
+wrote (a record may be of an older holder whose pid it took); else from
+the records of its terminals, the highest if they disagree, which the
+daemon logs; with neither, the holder is legacy's (a holder of 0.1.1 or
+older writes no such file). A `.major` file that can't be read or holds
+no number, or a major this daemon doesn't speak (`it speaks protocol major
+7, and this daemon speaks legacy's and protocol major 1`), leaves the
+holder reported and running, as one of another generation is. A dead
+holder's `.major` file goes with its socket, unless it is newer than the
+socket (a holder that took the dead one's pid wrote it, and listens
+next); a daemon that starts removes every `.major` file with no socket
+beside it.
+
+**Settling major 1.** The daemon writes the preamble, as a client does on
+the daemon's socket (above): `YORI`, then the lowest and highest holder
+major after legacy it speaks (`yori_proto::holder::SPOKEN`: 1 to 1, the
+majors this build's holders speak). The holder answers `YORI` and the major chosen,
+after which its frames begin; or a refusal in words (`the holder speaks
+protocol major 1 and the daemon protocol majors 2 to 3: update the
+holder`), and closes. A daemon of 0.1.1 that says its legacy hello where
+the preamble goes is told nothing: the holder hangs up and logs it.
+
+**Framing**: frames as above (no channels, no greeting), with a 1 MiB
+frame limit, each one Protocol Buffers message, an envelope
+(`yori.holder.m1` in `crates/proto/proto`): `ToHolder { oneof message }`
+from the daemon and `FromHolder { oneof message }` from the holder. Bytes
+from either side are untrusted: an oversized frame, or one that isn't an
+envelope, ends that connection (never the holder, its programs, or the
+daemon); so does a message its sender would make past the limit, which
+the sender logs rather than send. A message whose case the reader doesn't
+know (the `oneof` arrives unset: a later release's) is passed over, and
+the connection carries on; one with a size past 65535, or limits without
+a cap the reader knows, is refused alone where it is read (logged) and
+the connection carries on. A size the reader can hold but over 1000×500
+(`yori_vt::MAX_COLS`, `MAX_ROWS`) is the holder's to refuse: a `Spawn`
+answered `SpawnFailed`, a `Resize` ignored.
+
+**Hello.** Each side's first frame is a `HolderHello { release, build,
+pid, instance, capabilities }`, in its envelope's `hello` case (a second
+one ends the connection). `release` is the release alone (`0.1.2`),
+without the commit a build's version carries, as major 1 says a build to
+clients. `instance` is a random number each holder picks
+when it starts (0 from a daemon): saved screens are matched by it and the
+terminal id, because every holder numbers its terminals from 1.
+`capabilities` names what a later release of major 1 adds, at most 256 of
+at most 64 bytes each; this release adds none, so each side sends none,
+and a side sends a later addition only to a peer that named it. `Status`
+says a holder of major 1 in legacy's terms (generation 1, revision 9),
+which is everything a holder of revision 9 does.
 
 **One daemon at a time.** A holder serves one daemon connection. If
 another connection says hello meanwhile, the holder waits up to 2 s for
@@ -3016,53 +3064,79 @@ the first to end (its daemon may be going away: crashed, or handing
 over), then answers its hello with `Busy` and hangs up. No connection can
 take a holder from the daemon using it.
 
-**Generations.** Versions are grouped into generations (today: generation
-1, revision 9; revision 2 added `Nudge`, revision 3 `Limits`, revision 4
-`Release`, revision 5 execs, revision 6 `Wrote`, revision 7 `Program`,
-revision 8 `Folder`, revision 9 `StartedIn` and `StartedFolders`). Within a generation a newer revision only *adds* message
-variants at the end, so a newer daemon always speaks to that generation's
-older holders while they drain, sending them only what their revision
-knows. A change that can't be made by adding starts a new generation.
+After the hello the holder sends `Terminals { terminals: [Held], more }`:
+every terminal it has, with its id, name, command (at most 1024 bytes,
+`MAX_COMMAND`: a longer one is kept cut at a character's edge), pid,
+size, the offsets of the oldest and newest output it keeps (`start`,
+`end`), its exit status if the program has ended, and the folder its program started in (`started_in`, as
+`Started` said it), so a daemon that adopts a terminal whose start it
+never heard (a planned restart overtook it; sessions.md, Across
+restarts) knows it too. Then `Limits`.
 
-After the hello the holder sends `Terminals([Held])`: every terminal it
-has, with its id, name, command, pid, size, the offsets of the oldest and
-newest output it keeps (`start`, `end`), and its exit status if the program
-has ended. To a daemon of revision 9 or later it then sends
-`StartedFolders([StartedFolder { id, folder? }])`: the folder each of those
-terminals' programs started in, as `StartedIn` said it, so a daemon that
-adopts a terminal whose start it never heard (a planned restart overtook
-it; sessions.md, Across restarts) knows it too.
+The list comes in as many `Terminals` pieces as keep each frame within
+the 1 MiB limit, in order, `more` set on each but the last; a list that
+fits in one frame (an empty one too) is one piece. The daemon gathers the
+pieces before it acts on any terminal, at most 16 MiB of frames
+(`MAX_LIST`, some 3000 terminals at the most each may say): past that it
+refuses the holder as one it can't speak to, logs it, and reports it in
+`Status`, left running. One wait bounds the whole greeting, from the
+daemon's preamble to the list's last piece: 5 s, past which the holder
+isn't answering. A holder that hangs up between
+pieces is treated as one that hangs up between legacy's `Terminals` and
+`StartedFolders`: none of the list is adopted, and it is reached again.
+Something other than a piece after a piece that said `more` ends the
+connection.
 
 | Daemon → holder | Effect |
 |---|---|
-| `Spawn { id, name, command, argv?, cwd?, env, cols, rows }` | Start a program in a new PTY, in `cwd` if it is a folder, else in the holder's home (its `HOME`), else in `/`. Reply `Spawned { id, pid }` (`Started`, below, to a daemon of revision 3 or later; `StartedIn`, to one of revision 9 or later) or `SpawnFailed { id, reason }`. `env` carries the terminal's `YORI_TERMINAL_TOKEN` (32 hex digits): the holder takes it from there (no field of its own, so revision 1's messages are unchanged) and, once the program has exited, ends every process carrying it (sessions.md, ending a terminal). A `Spawn` without a valid token is swept by its program's session alone (and its cgroup, if it has one). |
+| `Spawn { id, name, command, argv?, cwd?, env, cols, rows }` | Start a program in a new PTY, in `cwd` if it is a folder, else in the holder's home (its `HOME`), else in `/`. Reply `Started` (below) or `SpawnFailed { id, reason }`. `env` carries the terminal's `YORI_TERMINAL_TOKEN` (32 hex digits): the holder takes it from there and, once the program has exited, ends every process carrying it (sessions.md, ending a terminal). A `Spawn` without a valid token is swept by its program's session alone (and its cgroup, if it has one). |
 | `Input { id, bytes }` | Bytes for the program (or an exec's stdin), at most 64 KiB (`MAX_INPUT`): the daemon splits a bigger input into several, in order, so none comes near the 1 MiB frame limit. |
 | `Resize { id, cols, rows }` | Resize the PTY. |
 | `Kill { id }` | End the program: hangup; 1 s later, if it still runs, SIGTERM to its process group; 1 s later, SIGKILL. Then, as after any exit, what it started. |
 | `Watch { id, from }` | Send output from byte offset `from` (or the oldest kept, if later), then live, then `Exited`. |
 | `Forget { id }` | The daemon knows the program ended: drop it. A holder left with no terminals exits. |
 | `Retire` | This holder's daemon version is no longer current: exit now if empty. |
-| `Nudge { id }` | Revision 2. Resize the PTY one row smaller and, 100 ms later, back to its size then (the last `Resize`), by itself: the program draws itself again, and it is finished even if the daemon goes away meanwhile. Ignored for one row. A daemon nudges a revision 1 holder with two `Resize`s instead. |
-| `Release { id }` | Revision 4. This daemon won't watch the terminal (it can't show it): stop holding it back for this connection (below), so its program runs on at once. A `Watch` already sent is unaffected. A daemon sends it only to a holder of revision 4 or later; an older holder holds such a terminal until its own cap (5 s) runs out. |
-| `Exec { id, argv, cwd?, env, stdin }` | Revision 5. Run a command without a terminal through the login shell its environment names (`$SHELL -l -c 'exec "$@"'`), in `cwd`, its stdin a pipe (with `stdin`) or nothing, in a session of its own, capped as a terminal is (`exec-<id>-…` cgroup or `RLIMIT_NPROC`). `id` comes from the terminals' numbers. Reply `Started` or `SpawnFailed`. Its input comes as `Input`, ended by `EndInput`; `Kill` ends it. It belongs to this connection: when the connection ends, the holder ends it. A daemon sends it only to a holder of revision 5. |
-| `EndInput { id }` | Revision 5. Close an exec's stdin. |
+| `Nudge { id }` | Resize the PTY one row smaller and, 100 ms later, back to its size then (the last `Resize`), by itself: the program draws itself again, and it is finished even if the daemon goes away meanwhile. Ignored for one row. |
+| `Release { id }` | This daemon won't watch the terminal (it can't show it): stop holding it back for this connection (below), so its program runs on at once. A `Watch` already sent is unaffected. |
+| `Exec { id, argv, cwd?, env, stdin }` | Run a command without a terminal through the login shell its environment names (`$SHELL -l -c 'exec "$@"'`), in `cwd`, its stdin a pipe (with `stdin`) or nothing, in a session of its own, capped as a terminal is (`exec-<id>-…` cgroup or `RLIMIT_NPROC`). `id` comes from the terminals' numbers. Reply `Started` or `SpawnFailed`. Its input comes as `Input`, ended by `EndInput`; `Kill` ends it. It belongs to this connection: when the connection ends, the holder ends it. |
+| `EndInput { id }` | Close an exec's stdin. |
 
 | Holder → daemon | Meaning |
 |---|---|
-| `Terminals([Held])` | After hello, once. |
+| `Terminals { terminals: [Held], more }` | After hello: a piece of the terminal list, more pieces following while `more` is set (above). |
 | `Busy` | After hello instead of `Terminals`: another daemon is connected. Then it hangs up. |
-| `Spawned { id, pid }`, `SpawnFailed { id, reason }` | The answer to `Spawn`. |
+| `Started { started, folder? }`, `SpawnFailed { id, reason }` | The answer to `Spawn` or `Exec`. `started` is `{ id, pid, started?, cgroup? }`: when the program started (it leads a session whose id is its pid; a later leader of that number is someone else) and its own cgroup's directory, if it has one; the daemon keeps both in `state/terminals.state`, so if the holder dies it can kill that cgroup and end what is left in that session. `folder`, for a terminal: the folder the holder started it in (the `cwd` asked for if it is a folder, else the holder's home, else `/`), a full path of at most 4096 bytes (`MAX_FOLDER`) in UTF-8 (none: it isn't, or an exec). Said with the start, so the daemon knows it before it lists the terminal or records its start, and before anything of its program can say it ended. The daemon records it on the session history's `TerminalStarted` for a terminal started with an agent's conversation (Session history, above), checked as `Folder`'s is. |
 | `Output { id, at, bytes }` | Output from offset `at` (at most 64 KiB). `at` later than asked means bytes were no longer kept: the daemon marks the screen approximate. |
 | `Exited { id, code? }` | The program ended, so did everything in its cgroup and every process carrying its token, and all its output was sent. |
-| `Started(Started)` | Revision 3, instead of `Spawned`, to a daemon of revision 3 or later: `Started { id, pid, started?, cgroup? }`, with when the program started (it leads a session whose id is its pid; a later leader of that number is someone else) and its own cgroup's directory, if it has one. The daemon keeps both in `state/terminals.state`, so if the holder dies it can kill that cgroup and end what is left in that session. |
-| `Limits(Limits)` | Revision 3, sent only to a daemon of revision 3 or later: after `Terminals`, after every `Spawned`, and whenever a terminal hits its process cap, each replacing the last. `Limits { cap, terminals }`: the `ProcessCap` new terminals get (above), and per terminal `{ id, cap, hit }`. |
-| `ExecOutput { id, stderr, bytes }` | Revision 5. An exec's output (at most 64 KiB), at most 1 MiB of each stream in all; the rest is read and dropped. |
-| `ExecEnded { id, code?, signal?, stdout_cut, stderr_cut }` | Revision 5. The exec ended, and so did everything in its cgroup, carrying its token or still in its session; all its output was sent first. A holder whose daemon connection has ended, and that has nothing left to run, exits (and one left with nothing while a daemon is connected exits on its `Retire`, which a daemon sends once nothing runs there). |
-| `Wrote { id, bytes }` | Revision 6, sent only to a daemon of revision 6 or later: `bytes` more of terminal `id`'s input have been written to its PTY, counted from that daemon's `Watch` of it (each write of an `Input`, as it is written). The daemon counts what it sent each terminal from its `Watch` on, less what the holder says it wrote, and bounds that (`MAX_WAITING_INPUT`, 16 MiB, `Input` above); the holder's own queue of a terminal's input, which a program that doesn't read lets grow, is bounded by it. Input the daemon sent before its `Watch` and written after it is told too, so the count can only come out short, never long. |
-| `Program { id, program? }` | Revision 7, sent only to a daemon of revision 7 or later, for a terminal it watches: terminal `id`'s foreground program is now `program` (`Program { name, script? }`, Events and snapshots above; none: it can't be told). Sent once as the watch starts, whatever it is then (none too, so a daemon watching again after the terminal was unreachable never keeps an old one), then whenever it changes, in order with the terminal's output. The holder reads it on a thread of its own (never the PTY's), with a second for the reads that may wait on a file system, at most once a second per terminal, only after output (or the program's start). |
-| `Folder { id, folder? }` | Revision 8, sent only to a daemon of revision 8 or later, for a terminal it watches: terminal `id`'s foreground process is now in `folder`, a full path of at most 4096 bytes (`MAX_FOLDER`) in UTF-8 (none: it can't be told). Read with the foreground program (`Program`), from the leader of the group in the PTY's foreground and only if it is in the terminal's own session, on the thread for reads that may wait (200 ms at most); one that can't be read leaves the last one. Sent as `Program` is: once as the watch starts, then whenever it changes, after the `Program` read with it. The daemon takes only a full path within the bound, and lists it as the terminal's folder while the program has reported none (OSC 7). |
-| `StartedIn { started, folder? }` | Revision 9, instead of `Started`, answering a `Spawn` of a daemon of revision 9 or later: the program started (`started`, as `Started` has it), in `folder`, the folder the holder started it in (the `cwd` asked for if it is a folder, else the holder's home, else `/`), a full path of at most 4096 bytes (`MAX_FOLDER`) in UTF-8 (none: it isn't). Said with the start, so the daemon knows it before it lists the terminal or records its start, and before anything of its program can say it ended. An exec's start is still `Started`. The daemon records it on the session history's `TerminalStarted` for a terminal started with an agent's conversation (Session history, above), checked as `Folder`'s is. A daemon starts terminals only in a holder of its own build, so only a holder of this revision is asked; a holder of an older revision answers `Started`, with no folder, and none is recorded for that start (which then has no Resume). |
-| `StartedFolders([StartedFolder { id, folder? }])` | Revision 9, sent only to a daemon of revision 9 or later, right after `Terminals`: the folder each listed terminal's program started in, as `StartedIn` said it (none: not UTF-8, or over 4096 bytes). A daemon reads it with the terminal list, and records it on the `TerminalStarted` of a terminal it adopts whose start was written down but never recorded (sessions.md, Across restarts). |
+| `Limits(Limits)` | After `Terminals`, after every start, and whenever a terminal hits its process cap, each replacing the last. `Limits { cap, terminals }`: the `ProcessCap` new terminals get (above), and per terminal `{ id, cap, hit }`. |
+| `ExecOutput { id, stderr, bytes }` | An exec's output (at most 64 KiB), at most 1 MiB of each stream in all; the rest is read and dropped. |
+| `ExecEnded { id, code?, signal?, stdout_cut, stderr_cut }` | The exec ended, and so did everything in its cgroup, carrying its token or still in its session; all its output was sent first. A holder whose daemon connection has ended, and that has nothing left to run, exits (and one left with nothing while a daemon is connected exits on its `Retire`, which a daemon sends once nothing runs there). |
+| `Wrote { id, bytes }` | `bytes` more of terminal `id`'s input have been written to its PTY, counted from that daemon's `Watch` of it (each write of an `Input`, as it is written). The daemon counts what it sent each terminal from its `Watch` on, less what the holder says it wrote, and bounds that (`MAX_WAITING_INPUT`, 16 MiB, `Input` above); the holder's own queue of a terminal's input, which a program that doesn't read lets grow, is bounded by it. Input the daemon sent before its `Watch` and written after it is told too, so the count can only come out short, never long. |
+| `Program { id, program? }` | For a terminal the daemon watches: terminal `id`'s foreground program is now `program` (`Program { name, script? }`, Events and snapshots above; none: it can't be told). Sent once as the watch starts, whatever it is then (none too, so a daemon watching again after the terminal was unreachable never keeps an old one), then whenever it changes, in order with the terminal's output. The holder reads it on a thread of its own (never the PTY's), with a second for the reads that may wait on a file system, at most once a second per terminal, only after output (or the program's start). |
+| `Folder { id, folder? }` | For a terminal the daemon watches: terminal `id`'s foreground process is now in `folder`, a full path of at most 4096 bytes (`MAX_FOLDER`) in UTF-8 (none: it can't be told). Read with the foreground program (`Program`), from the leader of the group in the PTY's foreground and only if it is in the terminal's own session, on the thread for reads that may wait (200 ms at most); one that can't be read leaves the last one. Sent as `Program` is: once as the watch starts, then whenever it changes, after the `Program` read with it. The daemon takes only a full path within the bound, and lists it as the terminal's folder while the program has reported none (OSC 7). |
+
+**Legacy: holders of 0.1.1 and older.** A holder with no record and no
+`.major` file is spoken to as 0.1.1 spoke to it, in `yori_proto::legacy`'s
+frozen types: postcard frames (1 MiB), and each side's first frame its
+`Hello { generation, revision, version, build, pid, instance }`, the
+daemon saying generation 1, revision 9, and its whole version, the
+release and the commit. A holder of another generation
+answers with its own hello and hangs up; the daemon reports it ("left
+running: it speaks holder protocol generation 2…") and never signals it.
+Within generation 1 the daemon speaks the lower of the two revisions
+(`Status` shows it), and sends a holder only what its revision knows:
+revision 2 added `Nudge` (a revision 1 holder is sent two `Resize`s
+instead), 3 `Limits` and `Started` (with when the program started and its
+cgroup; before, `Spawned { id, pid }`), 4 `Release` (an older holder holds
+a terminal the daemon won't watch until its own cap, 5 s, runs out), 5
+execs, 6 `Wrote` (an older holder's input isn't bounded), 7 `Program`, 8
+`Folder`, and 9 `StartedIn { started, folder? }` answering a `Spawn` and
+`StartedFolders([StartedFolder { id, folder? }])` right after
+`Terminals`. The daemon reads each as the one message of major 1 it
+means: `StartedIn` as `Started` with its folder, `StartedFolders` merged
+into the terminal list. A daemon starts terminals only in a holder of
+its own build, so a legacy holder is never asked to start one; it only
+runs on until its terminals end.
 
 Output is numbered by byte offset from the program's first byte, and each
 holder keeps the last 1 MiB per terminal. The daemon applies each byte
@@ -4584,8 +4658,11 @@ Settled on 2026-11-04, and built after M3.
   as a last guard (`ServerMsg::since`, `Change::since`). A field appended
   to another type from now on joins them, or goes in a message of its
   own.
-- The holder protocol follows its own rule: only add within a generation;
-  anything else is a new generation, which daemons never speak to.
+- The holder protocol follows its own rule: within major 1 a later
+  release only adds `oneof` cases and fields, sending one only to a peer
+  whose hello names it; anything else is a new major, which a holder's
+  `.major` file and its terminals' records say. Legacy's generation 1 is
+  frozen at revision 9; any other generation is never spoken to.
 - **Restarting an older build's daemon**.
   `yori restart` asks a daemon that speaks any version from
   `OLDEST_RESTARTABLE` (8) up to this build's in this build's own restart

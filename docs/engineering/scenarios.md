@@ -885,10 +885,14 @@ Tagged `restart`, `released`, `protocol`; milestone M9d.
 - What it doesn't hold yet, and why each waits:
   - A holder older than holder revision 9: every published release's
     holders (0.1.0's and 0.1.1's) speak revision 9, so no run can start
-    one. The daemon's tests hold it, its link to a holder tested at each
-    earlier revision a test holder plays; the task that moves the daemon's
-    legacy holder link onto the frozen legacy types adds one taking over
-    from 0.1.1's files with such a holder running.
+    one. The daemon's tests hold it: a holder of legacy that a test plays
+    at revisions 9, 5 and 1, adopted by a daemon with no `.major` file to
+    go by, handed over to the next, which drives it, sending nothing past
+    its revision (`tests/restart/holder_majors.rs`); a holder of legacy
+    released from revision 4 on and running commands from 5 on, and one
+    that hangs up between its terminals and where they started reached
+    again (`link`'s unit tests); 0.1.1's records read as holders of
+    legacy by the state files' golden tests.
   - History at format 1: 0.1.1 writes format 2 only. Its reader is held
     by the golden bytes captured from 0.1.1 and by the history files'
     task.

@@ -8,7 +8,8 @@
 
 use anyhow::{Context as _, Result};
 use std::path::Path;
-use yori_proto::{BuildInfo, holder};
+use yori_proto::BuildInfo;
+use yori_proto::legacy::holder;
 
 /// The last of legacy's formats of the files in `YORI_HOME/state/`, which
 /// this build reads and says in its build info, as 0.1.1's hand-over check
@@ -74,6 +75,13 @@ pub fn current() -> &'static str {
     VERSION.get().copied().unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
+/// The release `version` says (`0.2.0` of `0.2.0+a1b2c3d`): how major 1
+/// says a build's release, to clients and to holders alike. Legacy says
+/// the whole version.
+pub fn release_of(version: &str) -> &str {
+    yori_version::Version::parse(version).release
+}
+
 /// The build of the binary at `exe`, as this process's version ([`current`]).
 pub fn build_of(exe: &Path) -> Result<BuildInfo> {
     let id = std::fs::File::open(exe)
@@ -99,6 +107,9 @@ pub fn copy_build(from: &mut std::fs::File, to: &mut std::fs::File, exe: &Path) 
 
 /// A build with the given id and this crate's version and formats: for
 /// daemons that don't run from a binary of their own (in-process ones).
+/// Its holder protocol in legacy's terms, as 0.1.1's hand-over check asks:
+/// this build speaks legacy's generation 1 at revision 9 to the holders of
+/// 0.1.1 and older.
 pub fn info(build: &str) -> BuildInfo {
     BuildInfo {
         version: current().into(),

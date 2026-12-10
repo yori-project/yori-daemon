@@ -46,6 +46,11 @@ pub const SPOKEN: Majors = Majors { lowest: Major::Legacy.number(), highest: Maj
 pub const SPOKEN_AFTER_LEGACY: Majors = Majors { lowest: Major::One.number(), highest: Major::One.number() };
 
 impl Majors {
+    /// Whether `major` is one of these.
+    pub fn contains(self, major: u8) -> bool {
+        (self.lowest..=self.highest).contains(&major)
+    }
+
     /// What `self`, this program's majors, and `other`, another's, make
     /// of each other: the highest major both speak, or, sharing none,
     /// which is older and so the one to update. Two ranges share a major
