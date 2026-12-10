@@ -509,7 +509,7 @@ async fn a_stand_in_daemon() {
         "hold" => Some(yori_daemon::lock::DaemonLock::try_take(&home).unwrap().expect("the lock is free")),
         "wait" => {
             println!("waiting");
-            yori_daemon::lock::DaemonLock::take_within(&home, WAIT).unwrap()
+            yori_daemon::lock::DaemonLock::take_within(&home, WAIT, || {}).unwrap()
         }
         "blank" => {
             blank_lock(&home);

@@ -326,8 +326,14 @@ yori daemon (build B)                    its own session (setsid)
   lost), and exits once its last terminal has ended and the daemon has told
   it (`Forget`).
 - **Starting**, the daemon first takes `daemon.lock` (one daemon per
-  home: a second refuses to start), then binds its socket (connections
-  wait in the backlog), then connects to every socket in `holders/`, in
+  home: a second refuses to start), and checks the file it holds is
+  still the one at that path, device and inode (a home removed, or
+  removed and made again, while it waited has another, perhaps held by a
+  daemon of its own: it refuses to start, saying the home was replaced
+  while it waited); then binds its socket (connections
+  wait in the backlog), removing a socket file left there only if
+  connecting to it fails (one that answers is another daemon's: it
+  refuses to start, saying another daemon answers there), then connects to every socket in `holders/`, in
   the major its `.major` file says, else its terminals' records, else in
   legacy (a holder of 0.1.1 or older, spoken to in `yori_proto::legacy` at
   its revision): a socket nobody listens on is a dead holder's and is
@@ -767,7 +773,7 @@ All under `YORI_HOME` (default `~/.yori`, mode 0700):
 
 | Path | What |
 |---|---|
-| `daemon.sock` | Local socket (0600), bound by the daemon only after it holds `daemon.lock` and has written its pid there, and removed as it hands over or stops. Clients connect to it; `yori stop` asks the kernel which process listens on it (its peer credentials) and checks that it is the one holding the lock. A daemon killed outright leaves it, stale: nothing listens, and the next daemon binds it again. |
+| `daemon.sock` | Local socket (0600), bound by the daemon only after it holds `daemon.lock` and has written its pid there, and removed as it hands over or stops. Clients connect to it; `yori stop` asks the kernel which process listens on it (its peer credentials) and checks that it is the one holding the lock. A daemon killed outright leaves it, stale: nothing listens, and the next daemon binds it again; one that answers is never removed (the daemon finding it refuses to start). |
 | `daemon.lock` | Held (an exclusive `flock`) by the running daemon for its whole life; holds its pid, alone on its line: readers of every release (clients, `yori stop`, the scenario harness, `yori connect`'s remote steps) read its whole text as that pid, so nothing else is ever written there. A second daemon for the home refuses to start; a daemon started by `yori restart` waits for it. A daemon restarting in place keeps it across the exec (its descriptor is one of the two that cross). Whether it is held is asked with a shared `flock`, which is refused while a daemon holds it and let go of at once; `yori stop` opens it read-only and never makes it. |
 | `daemon.started` | Built. How the daemon holding `daemon.lock` was started, written by it (atomically, 0600) once it holds the home, before it serves (it accepts no connection until then): its pid on the first line, then `unit <name>` (by a unit of the user's own systemd manager, read from its cgroup), `agent <label>` (by its launch agent, as launchd's label for it says, when launchd is its parent), `manager` (by its service manager, `--service`, as a unit or agent it can't name: a system unit too) or `none`. `yori stop` believes it only for the pid it names (an older daemon writes none, and leaves one an earlier daemon wrote), to say how to start the daemon again under its manager. |
 | `daemon.log` | Daemon log when started in the background. |
