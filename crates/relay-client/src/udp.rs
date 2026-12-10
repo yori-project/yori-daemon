@@ -2,16 +2,19 @@
 //! ([`race::first`]), within the relay's UDP patience, which runs from the
 //! first handshake sent (a lookup of its name slow to answer that ends in
 //! no address is said as that, never as silence); then, on the one that
-//! finished, the stream the relay opens with its challenge. What each
+//! finished, the stream the relay opens with its challenge, in the protocol
+//! major the handshake settled by its application protocol name. What each
 //! attempt came to is kept, so an answer one got (a refusal, a
 //! certificate) is said even while another is still silent.
 //!
 //! Nothing a QUIC handshake that failed says is the relay's for certain:
 //! a refusal comes in a packet anyone on the path can send, and a
 //! certificate past its dates is shown before anything proves its key is
-//! there. So only this machine's own setup failing, or a name with no
-//! address, ends the attempt; for anything else TCP is tried too, where
-//! the relay's word comes inside TLS that checked.
+//! there. So only this machine's own setup failing, a name with no
+//! address, or the relay saying which protocol majors it speaks once the
+//! handshake has checked its certificate, ends the attempt; for anything
+//! else TCP is tried too, where the relay's word comes inside TLS that
+//! checked.
 
 use super::cut::Cut;
 use super::open::{Found, Opened, Outward, Relays, Transport, race, until};
@@ -180,10 +183,7 @@ const REFUSED: &str = "it refused the connection, in a packet anything on the pa
 async fn stream(connection: quinn::Connection) -> Result<Opened, UdpFailed> {
     let (link, exported) = match tokio::time::timeout(STREAM_PATIENCE, quic::accept(&connection)).await {
         Ok(Ok(accepted)) => accepted,
-        Ok(Err(Accepting::Connection(e))) => return Err(classified(e)),
-        Ok(Err(Accepting::Export)) => {
-            return Err(UdpFailed::Ends(Why::Failed(Words::new("the TLS session exported nothing"))));
-        }
+        Ok(Err(not)) => return Err(not_accepted(not)),
         Err(_) => {
             let why = "its QUIC handshake finished, and it opened no stream in time";
             return Err(UdpFailed::Unreached(Udp::Answered(Words::new(why))));
@@ -191,6 +191,21 @@ async fn stream(connection: quinn::Connection) -> Result<Opened, UdpFailed> {
     };
     let cut = Some(Cut::Quic(connection));
     Ok(Opened { link, exported, transport: Transport::Udp, cut, from: None })
+}
+
+/// What a QUIC connection whose handshake finished and that gave no link
+/// came to. The relay saying which protocol majors it speaks, none of them
+/// this machine's, is its own word, inside TLS that checked: TCP would be
+/// told the same. Anything else that answered may be cleared up over TCP.
+fn not_accepted(not: Accepting) -> UdpFailed {
+    let answered = |why: String| UdpFailed::Unreached(Udp::Answered(Words::new(why)));
+    match not {
+        Accepting::Connection(e) => classified(e),
+        Accepting::Export => UdpFailed::Ends(Why::Failed(Words::new("the TLS session exported nothing"))),
+        Accepting::NoMajorInCommon(majors) => UdpFailed::Ends(Why::NoMajorInCommon(majors)),
+        Accepting::NotMajors(not) => answered(format!("it speaks no protocol major this machine does, and {not}")),
+        Accepting::Unsettled => answered("its QUIC handshake settled no protocol this machine offered".to_string()),
+    }
 }
 
 #[cfg(test)]

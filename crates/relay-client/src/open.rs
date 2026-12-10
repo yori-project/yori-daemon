@@ -2,9 +2,12 @@
 //! to each of its addresses at once, and TLS over TCP when the relay's UDP
 //! port gives no connection within a second, as on a network that lets
 //! only web traffic out ([`super::tcp`]). Its addresses are those last
-//! looked up, raced with a fresh lookup ([`race`]). Both end in the same
-//! [`Link`], not yet proved to be anyone's; one that doesn't says why, as
-//! a case ([`Why`]).
+//! looked up, raced with a fresh lookup ([`race`]). Each offers every
+//! protocol major this release speaks, newest first, and the relay settles
+//! the newest it speaks too, before any frame: over QUIC by the application
+//! protocol name, over TCP by the request's `Upgrade`. Both end in the same
+//! [`Link`], in the major settled, not yet proved to be anyone's; one that
+//! doesn't says why, as a case ([`Why`]).
 
 use super::cut::Cut;
 use super::tcp::{TcpFailed, over_tcp};
@@ -16,9 +19,10 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use tokio::time::Instant;
 use yori_net::relay::{ConnectFailed, Outgoing, Why, Words};
-use yori_relay_protocol::frame::{ALPN, FromRelay, ToRelay};
+use yori_relay_protocol::frame::{FromRelay, ToRelay};
 use yori_relay_protocol::handshake::check::{self, Check};
 use yori_relay_protocol::link::Link;
+use yori_relay_protocol::major::{SPOKEN, quic_names};
 use yori_relay_protocol::proof::Exported;
 use yori_relay_protocol::proof::KnownAs;
 use yori_relay_protocol::upgrade;
@@ -168,14 +172,14 @@ pub(super) async fn open_by(
     let failed = |e: anyhow::Error| Why::Failed(Words::new(format!("{e:#}")));
     let relays = Relays { cached, port: at.port, host: at.host.as_str(), by };
     let from = outward.local();
-    let tls = check::tls(&at.check, ALPN).map_err(failed)?;
+    let tls = check::tls(&at.check, quic_names(&SPOKEN)).map_err(failed)?;
     let lookup = addresses(relays).map(|found| found.map_err(|e| Words::new(format!("{e:#}")))).shared();
     let over_udp = match over_udp(relays, &tls, outward, at.udp_patience, lookup.clone()).await {
         Ok(opened) => return Ok(Opened { from, ..opened }),
         Err(UdpFailed::Ends(why)) => return Err(why),
         Err(UdpFailed::Unreached(udp)) => udp,
     };
-    let tls = check::tls(&at.check, upgrade::ALPN).map_err(failed)?;
+    let tls = check::tls(&at.check, vec![upgrade::ALPN.to_vec()]).map_err(failed)?;
     match over_tcp(relays, tls, outward, lookup).await {
         Ok(opened) => Ok(Opened { from, ..opened }),
         Err(over_tcp) => Err(unreached(over_udp, over_tcp)),
@@ -183,11 +187,12 @@ pub(super) async fn open_by(
 }
 
 /// Why the relay wasn't reached, by what each transport came to. What
-/// TCP met that ends it (the relay turning it away, a certificate past
-/// its dates) is the case. A certificate past its dates over UDP is next,
-/// unless TCP was shown one that isn't the relay's: that may be a network
-/// reading the traffic, which UDP's certificate, shown before anything
-/// proved its key, never hides, so each is said. Otherwise, where nothing
+/// TCP met that ends it (the relay turning it away or speaking no
+/// protocol major this machine does, a certificate past its dates) is the
+/// case. A certificate past its dates over UDP is next, unless TCP was
+/// shown one that isn't the relay's: that may be a network reading the
+/// traffic, which UDP's certificate, shown before anything proved its
+/// key, never hides, so each is said. Otherwise, where nothing
 /// answered over UDP, what TCP met is; where something did, each is said
 /// as it is.
 fn unreached(over_udp: Udp, over_tcp: TcpFailed) -> Why {
@@ -195,6 +200,7 @@ fn unreached(over_udp: Udp, over_tcp: TcpFailed) -> Why {
         (_, TcpFailed::TurnedAway(TurnedAway::Busy)) => Why::Busy,
         (_, TcpFailed::TurnedAway(TurnedAway::TooFast)) => Why::TooFast,
         (_, TcpFailed::TurnedAway(TurnedAway::NearlyFull)) => Why::NearlyFull,
+        (_, TcpFailed::NoMajorInCommon(majors)) => Why::NoMajorInCommon(majors),
         (_, TcpFailed::Expired(why)) => Why::Expired(Words::new(why)),
         (Udp::Expired(udp), TcpFailed::Certificate(tcp)) => Why::Unreachable { udp, tcp: Words::new(tcp) },
         (Udp::Expired(why), _) => Why::Expired(why),

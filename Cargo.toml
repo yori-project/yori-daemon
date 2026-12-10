@@ -15,7 +15,7 @@ yori-version = { path = "crates/version", version = "0.1" }
 yori-proto = { path = "crates/proto", version = "0.1" }
 yori-net = { path = "crates/net", version = "0.1" }
 yori-chat = { path = "crates/chat", version = "0.1" }
-yori-relay-protocol = { version = "0.1" }
+yori-relay-protocol = { version = "0.2" }
 yori-relay-client = { path = "crates/relay-client", version = "0.1" }
 yori-test-relay = { path = "crates/test-relay" }
 yori-release = { path = "crates/release", version = "0.1" }

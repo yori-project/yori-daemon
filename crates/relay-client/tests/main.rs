@@ -12,6 +12,7 @@
 mod attempts;
 mod dial;
 mod limits;
+mod majors;
 mod proof;
 mod support;
 mod take_over;

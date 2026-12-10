@@ -16,6 +16,7 @@
 mod blocked;
 pub mod certificates;
 pub mod counts;
+pub mod release;
 mod running;
 mod scratch;
 pub mod waiting;
@@ -52,6 +53,9 @@ pub struct Options {
     pub timers: Vec<(Timer, Duration)>,
     /// What it shows, in place of the test's own certificate.
     pub shown: Option<Shown>,
+    /// The relay program to run, in place of the one every test runs
+    /// ([`program`]): a release's, for a test that needs that release.
+    pub program: Option<PathBuf>,
 }
 
 /// A relay's timers a test may set (the relay's README, "Its interface for
@@ -128,6 +132,11 @@ impl TestRelay {
     /// others.
     pub async fn try_with(options: Options) -> Result<TestRelay> {
         tokio::task::spawn_blocking(move || TestRelay::started_once(options)).await.unwrap()
+    }
+
+    /// Which release it is, as its `--version` says.
+    pub fn release(&self) -> Result<release::ReleaseNumber> {
+        release::release_of(&self.plan.program)
     }
 
     /// Where it listens for QUIC.
@@ -275,7 +284,10 @@ impl Plan {
     /// The plan for `options`: its files written in a scratch folder of its
     /// own, and the certificates made for the test.
     fn new(options: Options) -> Result<(Plan, Certificates)> {
-        let program = program()?;
+        let program = match &options.program {
+            Some(program) => program.clone(),
+            None => program()?,
+        };
         let scratch = Scratch::new()?;
         let certificates = Certificates::new();
         let shown = options.shown.as_ref().unwrap_or(&certificates.shown);

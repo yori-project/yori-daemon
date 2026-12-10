@@ -3374,9 +3374,11 @@ dependencies = [
  "rustls",
  "sha2 0.11.1",
  "socket2",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "yori-golden",
  "yori-net",
  "yori-proto",
  "yori-relay-client",
@@ -3386,9 +3388,9 @@ dependencies = [
 
 [[package]]
 name = "yori-relay-protocol"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f59eababb25aa61cdb7ba26b3289aa82c12d13a3214c1e5a8b69bd4f033ae222"
+checksum = "9e7ad8b0895d78a8c72102dabe5f840dd1095260e997d3ddb2c9866abc83849c"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3397,6 +3399,7 @@ dependencies = [
  "getrandom 0.4.3",
  "httparse",
  "postcard",
+ "prost",
  "quinn",
  "ring",
  "rustls",

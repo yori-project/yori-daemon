@@ -33,6 +33,16 @@ pub struct Through {
     pub key: PublicKey,
 }
 
+impl Through {
+    /// The machine it reaches, as a dial names it before the machine has
+    /// said its own name: by its key, never by where it is, which a dial
+    /// says beside the name (`can't reach the machine with key 4f2c…a91e
+    /// at the relay relay.example.org (…)`).
+    pub fn machine_by_key(&self) -> String {
+        format!("the machine with key {}", self.key.fingerprint().short())
+    }
+}
+
 /// An attempt through a relay that gave no connection.
 enum Unreached {
     /// The relay wasn't reached, and why.
@@ -143,7 +153,7 @@ impl Dialer {
         match self.connect_through(through, alpn).await {
             Ok(conn) => Tried::Connected(conn),
             Err(Unreached::Machine { answered: Some(other), .. }) if other != through.key => Tried::Other(format!(
-                "{name} through the relay {host} isn't the machine you know as {name}: it answered with key {}",
+                "the relay {host} passed this dial to a machine with key {}, not to {name}",
                 other.fingerprint().short()
             )),
             Err(Unreached::Machine { why, how, .. }) => Tried::Failed { how, why: format!("the relay {host} ({why})") },

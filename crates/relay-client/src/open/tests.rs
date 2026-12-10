@@ -13,7 +13,7 @@ async fn a_lookup_with_no_answer_by_its_time_found_nothing() {
 async fn over_tcp_with_no_address_kept_takes_the_connections_one_lookup() {
     let cached = Cached::default();
     let relays = Relays { cached: &cached, port: 443, host: "relay.yori.invalid", by: None };
-    let tls = check::tls(&Check::Web, upgrade::ALPN).unwrap();
+    let tls = check::tls(&Check::Web, vec![upgrade::ALPN.to_vec()]).unwrap();
     let lookup = async { Err(Words::new("no such name")) };
     let Err(TcpFailed::Unresolved(why)) = over_tcp(relays, tls, Outward::Own, lookup).await else {
         panic!("not said as a name with no address")

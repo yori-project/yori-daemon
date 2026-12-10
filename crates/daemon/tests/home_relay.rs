@@ -157,6 +157,46 @@ async fn a_machine_that_speaks_legacy_alone_pairs_by_a_y1_address_through_the_re
     pair_by_a_y1_address(Some(crate::pairing::LEGACY_PAIRING)).await;
 }
 
+#[tokio::test]
+async fn a_y1_address_nobody_listens_for_is_said_unreached_with_its_relay_named_once_pairing_and_joining() {
+    use yori_net::code::KeyCode;
+    use yori_net::join::Joining;
+    use yori_net::quic::{Dialer, Through, Timers};
+    let relay = relay().await;
+    let laptop = machine_at(&written(&relay)).await;
+    let mut l = Local::new(&laptop).await;
+    let nobody = yori_net::DeviceKey::generate().unwrap().public();
+    let unreached =
+        format!("can't reach the machine with key {} at the relay 127.0.0.1 (", nobody.fingerprint().short());
+    let said_once = |why: &str| {
+        assert!(why.contains(&unreached), "{why}");
+        assert_eq!(why.matches("the relay 127.0.0.1").count(), 1, "{why}");
+    };
+
+    // Pairing at its `y1:` address, through this machine's daemon.
+    let dial = l.dials(&format!("y1:{nobody}@{}", written(&relay)), true).await;
+    let ended = l.ended_on(dial).await;
+    let PairEnd::Refused(why) = ended else { panic!("not refused: {ended:?}") };
+    said_once(&why);
+
+    // Joining at it, as `yori join` does.
+    let through = Through { relay: Arc::new(relay_at(&relay)), key: nobody };
+    let dialer = Dialer::new(yori_net::DeviceKey::generate().unwrap(), Timers::default());
+    let joining = Joining::begin_through(&dialer, &through, &KeyCode::generate().unwrap(), "kai").await;
+    let Err(failed) = joining else { panic!("joined a machine nobody listens for") };
+    said_once(&format!("{failed:#}"));
+}
+
+/// Where `relay` is, known by its pin, as a dial through it is given it.
+fn relay_at(relay: &TestRelay) -> yori_relay_client::RelayAt {
+    yori_relay_client::RelayAt {
+        host: "127.0.0.1".into(),
+        port: relay.udp_addr().port(),
+        check: yori_relay_protocol::handshake::check::Check::Pinned(relay.pin()),
+        udp_patience: WAIT,
+    }
+}
+
 /// Studio and the laptop, both at one relay, pair both ways by studio's
 /// `y1:` address, the laptop's pairing dials offering `offers` alone if
 /// given; then each dials the other through the relay.
@@ -328,15 +368,7 @@ async fn a_machine_paired_from_the_lan_is_dialed_without_the_relay_until_its_own
 /// heard one or ended.
 async fn datagrams_heard_dialing(relay: &TestRelay, studio: [u8; 32], key: yori_net::DeviceKey) -> u64 {
     use yori_net::quic::{ALPN, Dialer, Through, Timers};
-    use yori_relay_client::RelayAt;
-    use yori_relay_protocol::handshake::check::Check;
-    let at = RelayAt {
-        host: "127.0.0.1".into(),
-        port: relay.udp_addr().port(),
-        check: Check::Pinned(relay.pin()),
-        udp_patience: WAIT,
-    };
-    let through = Through { relay: Arc::new(at), key: yori_net::PublicKey::from_bytes(studio).unwrap() };
+    let through = Through { relay: Arc::new(relay_at(relay)), key: yori_net::PublicKey::from_bytes(studio).unwrap() };
     let conn = Dialer::new(key, Timers::default()).dial_through("studio", &[], &through, ALPN).await.unwrap();
     let heard = || conn.path().stats().frame_rx.datagram;
     let _ = eventually(WAIT, async || holds(heard() > 0 || conn.ended().is_some())).await;

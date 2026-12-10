@@ -81,17 +81,16 @@ impl NotProved {
 /// What a relay's refusal of a proof is, as a case. A proof made right is
 /// refused over TCP only when the TLS it is bound to isn't the relay's:
 /// something on the way ended it and reads what passes. A relay saying
-/// what a take-over is told to a proof that took nothing over, or
-/// refusing a version (which no relay since 0.4.38 does, and which a
-/// relay of 0.4.38 never says to this build's version), broke the
-/// protocol.
+/// what a take-over is told to a proof that took nothing over broke the
+/// protocol. A reason this release doesn't know is a newer relay's.
 fn refusal(refused: Refused, transport: Transport) -> Why {
     match (refused, transport) {
         (Refused::NotProved, Transport::Tcp) => Why::Intercepted,
         (Refused::NotProved, Transport::Udp) => Why::ProofRefused,
         (Refused::TooManyConnections, _) => Why::KeyAtLimit,
         (Refused::TooManyFromAddress, _) => Why::AddressAtLimit,
-        (Refused::NotTakenOver | Refused::Version { .. }, _) => Why::Failed(Words::new(format!("it said {refused}"))),
+        (Refused::Unknown, _) => Why::ProofRefusedUnknown,
+        (Refused::NotTakenOver, _) => Why::Failed(Words::new(format!("it said {refused}"))),
     }
 }
 
@@ -105,8 +104,10 @@ fn untaken(untaken: Untaken, transport: Transport) -> NotProved {
 }
 
 /// Answer the relay's challenge with `key`'s proof, made as `proving`
-/// says, whatever version the challenge names, and wait for the relay to
-/// take it.
+/// says, and wait for the relay to take it. The proof lists no
+/// capabilities, whatever the relay's challenge lists: a machine uses
+/// what a relay can do only where the relay lists it, and this release
+/// has nothing to ask of any.
 async fn prove(
     link: &mut Link<ToRelay, FromRelay>,
     key: &DeviceKey,
@@ -123,41 +124,39 @@ mod tests {
     use bytes::Bytes;
     use futures_util::{SinkExt as _, StreamExt as _};
     use tokio_util::codec::{FramedRead, FramedWrite};
-    use yori_relay_protocol::frame::{VERSION, Wire};
+    use yori_relay_protocol::capabilities::Capabilities;
+    use yori_relay_protocol::frame::{Coded as _, Decoded, Wire};
     use yori_relay_protocol::link::{self, codec_by_hand};
+    use yori_relay_protocol::major::Major;
     use yori_relay_protocol::proof::{EXPORTED, Exported};
     use yori_relay_protocol::take_over::Secret;
 
     #[tokio::test]
-    async fn a_relay_whatever_version_its_challenge_names_is_proved_to() {
-        for version in [0, VERSION + 1, u16::MAX] {
-            let (machine, relay) = tokio::io::duplex(1 << 16);
-            let (machine_read, machine_write) = tokio::io::split(machine);
-            let (relay_read, relay_write) = tokio::io::split(relay);
-            let mut link = link::over(machine_read, machine_write, None);
-            let mut heard = FramedRead::new(relay_read, codec_by_hand());
-            let mut says = FramedWrite::new(relay_write, codec_by_hand());
-            let challenge = Wire::Control(FromRelay::Challenge { version, nonce: [1; 32] });
-            says.send(Bytes::from(postcard::to_stdvec(&challenge).unwrap())).await.unwrap();
+    async fn a_relay_listing_capabilities_this_release_doesnt_know_is_proved_to_by_a_proof_listing_none() {
+        let (machine, relay) = tokio::io::duplex(1 << 16);
+        let (machine_read, machine_write) = tokio::io::split(machine);
+        let (relay_read, relay_write) = tokio::io::split(relay);
+        let mut link = link::over(machine_read, machine_write, None, Major::One);
+        let mut heard = FramedRead::new(relay_read, codec_by_hand());
+        let mut says = FramedWrite::new(relay_write, codec_by_hand());
+        let said = |frame: FromRelay| Bytes::from(FromRelay::encode(Wire::Control(frame), Major::One).unwrap());
+        let later = Capabilities::new(["a-later-ability"]).unwrap();
+        says.send(said(FromRelay::Challenge { nonce: [1; 32], capabilities: later })).await.unwrap();
 
-            let key = DeviceKey::generate().unwrap();
-            let relay = KnownAs::Name("relay.test".to_string());
-            let exported = Exported::new([5; EXPORTED]);
-            let proving = Proving { relay: &relay, exported: &exported, takes_over: None };
-            let relay_heard = async {
-                let proof = postcard::from_bytes::<Wire<ToRelay>>(&heard.next().await.unwrap().unwrap()).unwrap();
-                let (address, secret) = ("192.0.2.7:4000".parse().unwrap(), Secret::new().unwrap());
-                let taken = Wire::Control(FromRelay::Proved { address, secret, keeps_place: 90 });
-                says.send(Bytes::from(postcard::to_stdvec(&taken).unwrap())).await.unwrap();
-                proof
-            };
-            let both = async { tokio::join!(prove(&mut link, &key, &proving), relay_heard) };
-            let (proved, proof) = tokio::time::timeout(PROVED_WITHIN, both).await.expect("the machine sent no proof");
-            assert!(
-                matches!(proof, Wire::Control(ToRelay::Prove { version: VERSION, .. })),
-                "to a relay of version {version}: {proof:?}"
-            );
-            assert!(proved.is_ok(), "a relay of version {version} didn't count as having taken the proof");
-        }
+        let key = DeviceKey::generate().unwrap();
+        let relay = KnownAs::Name("relay.test".to_string());
+        let exported = Exported::new([5; EXPORTED]);
+        let proving = Proving { relay: &relay, exported: &exported, takes_over: None };
+        let relay_heard = async {
+            let proof = ToRelay::decode(&heard.next().await.unwrap().unwrap(), Major::One);
+            let (address, secret) = ("192.0.2.7:4000".parse().unwrap(), Secret::new().unwrap());
+            says.send(said(FromRelay::Proved { address, secret, keeps_place: 90 })).await.unwrap();
+            proof
+        };
+        let both = async { tokio::join!(prove(&mut link, &key, &proving), relay_heard) };
+        let (proved, proof) = tokio::time::timeout(PROVED_WITHIN, both).await.expect("the machine sent no proof");
+        let Decoded::Frame(Wire::Control(ToRelay::Prove { capabilities, .. })) = proof else { panic!("{proof:?}") };
+        assert!(capabilities.names().is_empty(), "it listed {capabilities:?}");
+        assert!(proved.is_ok(), "a relay listing a capability this release doesn't know wasn't proved to");
     }
 }

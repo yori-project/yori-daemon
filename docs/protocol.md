@@ -3698,6 +3698,41 @@ relay", "Who is at a relay, and who is dialed through one").
     reaches through a relay (an address in 240.0.0.0/4, which no network
     routes, so it is never a real machine's; a datagram that claims to
     come from one is dropped), and never learns which way a packet went.
+    - **Reaching the relay** (`yori-relay-client`). A machine reaches its
+      relay over QUIC, and over TLS on TCP on the same port when the
+      relay's UDP gives no connection within a second, and speaks the
+      relay protocol (`yori-relay-protocol`) in a protocol major settled
+      before the first frame, the relay's list deciding, so the newest
+      both speak wins with no retry. Over QUIC the machine offers the
+      application protocol names `yori-relay/1` (major 1), `yori-relay`
+      (legacy: the protocol of the relay deployed at 0.1.0 and of Yori
+      0.1.1's machines) and `yori-majors`, in that order; over TCP its
+      HTTPS request asks `Upgrade: yori-relay/1, yori-relay`, and the
+      relay's `101` names the one it chose. A relay that speaks major 1
+      (`yori-relay` 0.2.0 and later) settles it, its frames Protocol
+      Buffers (`yori.relay.m1`); a relay that lists only `yori-relay`, as
+      the deployed one does, settles legacy, spoken byte for byte as
+      0.1.0 speaks it. A relay
+      that speaks none of the machine's majors says which it does (over
+      QUIC its majors answer on `yori-majors`, over TCP a `426` listing
+      them), and the machine says so, naming the side to update (`the
+      relay relay.example.org and this machine speak no protocol major in
+      common: it speaks protocol majors 2 to 3; this machine speaks 0 to
+      1: update this machine`), trying TCP after QUIC only where the
+      answer couldn't be read; a majors answer whose length says more
+      than 72 bytes is refused unread. In major 1 the relay's challenge
+      lists its capabilities and the machine's proof its own, each at
+      most 16 names of at most 32 bytes: a challenge past that ends the
+      connection, and a machine uses something new only where the relay
+      lists it (this release asks nothing new of a relay, and lists
+      nothing). A refusal for a reason this release doesn't know, a newer
+      relay's, is said as that (`the relay relay.example.org refused this
+      machine's proof of its key for a reason this release doesn't know`),
+      and the connection goes on as the refusal's kind says: a refused
+      listen or dial leaves it going. A take-over may settle another
+      major than the connection it takes over: its claim is bytes from
+      TLS and a MAC, the same in both. What two machines say through the
+      relay is their own QUIC, opaque to it and the same in every major.
     - **A listener** has one UDP socket. It takes direct connections on
       it as before, and reaches its relay from that same socket, so the
       address the relay sees it at is the one its direct traffic comes
@@ -3730,7 +3765,8 @@ relay", "Who is at a relay, and who is dialed through one").
     - **The relay is trusted with nothing.** Who is let in is decided
       by the key proved in the handshake between the two machines, as on
       a direct path (D3, D18): a relay that passes a dial to another
-      machine gets `isn't the machine you know as studio`, and one that
+      machine gets `the relay relay.example.org passed this dial to a
+      machine with key 9c1d…07b2, not to studio`, and one that
       changes packets gets nothing through (they don't decrypt, and the
       connection hears nothing). The one thing taken from a relay is
       where it says a dialer is (`Arrived`'s address), and it is

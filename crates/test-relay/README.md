@@ -18,13 +18,16 @@ through `scripts/with-test-yori.sh`, when it is unset, to a release's
 `yori-relay`, fetched and checked by the scenario runner; without it a
 test fails saying so. A runner that had a relay for its runs some other
 way (the daemon's end's fetches a release's when the variable is unset)
-gives it with `use_program`, which beats the variable.
+gives it with `use_program`, which beats the variable. A test that needs
+one release's relay beside it names that program in its `Options`
+(`program`), which beats both, for that relay alone.
 
 ## What a test gets
 
 - `TestRelay::start()`, or `TestRelay::with(Options)`: where it listens
   (a port on 127.0.0.1 the OS picks, unless given), TCP elsewhere, its
-  limits file's text, its timers and what certificate it shows. It runs
+  limits file's text, its timers, what certificate it shows and, where a
+  test needs another, the relay program. It runs
   with nothing of the test's environment but the marker (the test's own
   process, its parent) and the settings asked for, in a process group of
   its own, its files in a scratch folder under `/tmp`. A start whose port
@@ -34,6 +37,9 @@ gives it with `use_program`, which beats the variable.
 - `udp_addr()`, `tcp_addr()` and `pin()`, from its listening line; its
   certificates (`certificates.roots()`, `another()`, `expired()`), for a
   machine that checks it by name.
+- `release()`: which release it is, as its `--version` says, for a
+  test whose subject only a release from some point on has, which is
+  then skipped with an older one, saying so.
 - `counts()`: its counts, taken as it is asked; `logged()`: everything it
   said, in every start.
 - `stop()`: SIGTERM, which tells every machine, and its exit waited for;
@@ -50,7 +56,7 @@ test with no runtime calls `start_blocking()`, `counts_blocking()` and
 
 ## Tests
 
-`src/` tests the counts parser (a name it doesn't know passed over, one it
+`src/` tests reading a release from a version line, the counts parser (a name it doesn't know passed over, one it
 needs missing named), the listening line's two shapes, a relay without the
 interface for tests refused naming its version, a taken port told apart
 from a failure, and the scratch folder. `tests/` runs the relay program:

@@ -28,6 +28,7 @@ use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 use table::{Seen, Table};
 use yori_relay_protocol::Pin;
+use yori_relay_protocol::major::{SPOKEN, quic_names};
 use yori_relay_protocol::proof::KnownAs;
 use yori_scenario::{Machine, Steps, World, poll};
 
@@ -89,14 +90,16 @@ async fn start(steps: Arc<Steps>) -> Result<MeddlingRelay> {
 }
 
 /// Its QUIC endpoint on loopback, at a port the OS picks: TLS 1.3 with
-/// `certificate`, the relay protocol's ALPN, and a relay's transport.
+/// `certificate`, the names of every protocol major the relay protocol
+/// crate speaks, newest first, as a relay of it lists them, and a relay's
+/// transport.
 fn endpoint(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> Result<quinn::Endpoint> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_single_cert(vec![certificate], key)?;
-    tls.alpn_protocols = vec![yori_relay_protocol::frame::ALPN.to_vec()];
+    tls.alpn_protocols = quic_names(&SPOKEN);
     tls.max_early_data_size = 0;
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).context("setting up QUIC's TLS")?;
     let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
