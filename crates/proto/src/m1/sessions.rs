@@ -8,6 +8,8 @@ use super::listing::{
     conversation_of, member_of, session_of, terminal_of, wire_conversation, wire_member, wire_session, wire_terminal,
 };
 use super::people::{role_of, wire_role};
+use super::terminals::{command_of, wire_command};
+use crate::utf8_bytes::maybe_text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Change, ClientMsg, Resume, ServerMsg};
 use anyhow::Result;
@@ -50,8 +52,8 @@ fn create_of(id: u64, c: wire::Create) -> Result<ClientMsg> {
     Ok(ClientMsg::Create {
         id,
         name: c.name,
-        command: c.command.map(|c| c.argv),
-        cwd: c.cwd,
+        command: command_of(c.command)?,
+        cwd: maybe_text_of_bytes("the working folder", c.cwd)?,
         cols: u16_of("cols", c.cols)?,
         rows: u16_of("rows", c.rows)?,
         keep: c.keep,
@@ -68,8 +70,8 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
         ClientMsg::Create { name, command, cwd, cols, rows, keep, conversation, .. } => {
             ToDaemon::Create(wire::Create {
                 name: name.clone(),
-                command: command.clone().map(|argv| wire::Command { argv }),
-                cwd: cwd.clone(),
+                command: wire_command(command),
+                cwd: cwd.clone().map(String::into_bytes),
                 cols: (*cols).into(),
                 rows: (*rows).into(),
                 keep: *keep,

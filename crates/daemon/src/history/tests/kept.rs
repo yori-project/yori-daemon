@@ -86,6 +86,27 @@ async fn a_later_releases_history_is_written_again_with_all_it_had_and_numbered_
 }
 
 #[tokio::test]
+async fn an_entry_whose_folder_isnt_utf8_is_written_again_as_it_was_read_and_never_shown() {
+    let started = happened::TerminalStarted { folder: Some(b"/home/kai/caf\xe9".to_vec()), ..Default::default() };
+    let what = Some(history_entry::Happened { what: Some(happened::What::TerminalStarted(started)) });
+    let not_utf8 = files::HistoryEntry { number: 2, at: 6, what }.encode_to_vec();
+    let kept = history_file(&header(), &[&joined(1), &not_utf8]);
+    let (home, path) = home_with(&kept);
+    // Torn after them twice: each daemon that starts writes what it read
+    // again, the second what the first wrote.
+    for start in ["first", "second"] {
+        let mut torn = std::fs::read(&path).unwrap();
+        torn.extend([0, 0, 0, 40, 1]);
+        std::fs::write(&path, torn).unwrap();
+        let h = History::new(Some(&home.0), Events::new(), quiet(), test_clock(10).0);
+        h.load();
+        assert_eq!(std::fs::read(&path).unwrap(), kept, "{start}: written again as it was read");
+        let shown: Vec<u64> = h.page(7, None, 10).unwrap().0.iter().map(|e| e.number).collect();
+        assert_eq!(shown, [1], "{start}: the entry it doesn't understand isn't shown");
+    }
+}
+
+#[tokio::test]
 async fn a_history_needing_a_feature_this_build_lacks_is_left_alone_and_said() {
     let mut header = vec![0x0a, 5];
     header.extend(b"inbox");

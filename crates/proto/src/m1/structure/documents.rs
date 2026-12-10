@@ -4,6 +4,7 @@
 //! pane or a pin rests on it.
 
 use super::super::checked::{u16_of, usize_of};
+use crate::utf8_bytes::text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Axis, Part, Pin, Pinned, Pins, Structure, Tab, id_address};
 use anyhow::{Context as _, Result, bail};
@@ -90,10 +91,12 @@ pub(super) fn wire_pins(p: &Pins) -> wire::Pins {
 
 fn pinned_of(pinned: wire::pins::Pinned) -> Result<Pinned> {
     Ok(match pinned.item.context("a pinned item that is neither a pin nor a group")? {
-        Item::Pin(pin) => Pinned::Pin(pin_of(pin)),
-        Item::Group(group) => {
-            Pinned::Group { id: group.id, name: group.name, pins: group.pins.into_iter().map(pin_of).collect() }
-        }
+        Item::Pin(pin) => Pinned::Pin(pin_of(pin)?),
+        Item::Group(group) => Pinned::Group {
+            id: group.id,
+            name: group.name,
+            pins: group.pins.into_iter().map(pin_of).collect::<Result<_>>()?,
+        },
     })
 }
 
@@ -107,10 +110,10 @@ fn wire_pinned(pinned: &Pinned) -> wire::pins::Pinned {
     wire::pins::Pinned { item: Some(item) }
 }
 
-fn pin_of(pin: wire::pins::Pin) -> Pin {
-    Pin { id: pin.id, path: pin.path }
+fn pin_of(pin: wire::pins::Pin) -> Result<Pin> {
+    Ok(Pin { id: pin.id, path: text_of_bytes("a pin's path", pin.path)? })
 }
 
 fn wire_pin(pin: &Pin) -> wire::pins::Pin {
-    wire::pins::Pin { id: pin.id, path: pin.path.clone() }
+    wire::pins::Pin { id: pin.id, path: pin.path.clone().into_bytes() }
 }

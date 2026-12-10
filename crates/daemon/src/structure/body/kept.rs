@@ -107,8 +107,8 @@ pub struct KeptPins {
     items: Placed<body::Pinned>,
     /// Every id the kept items hold.
     ids: BTreeSet<u64>,
-    /// Every path their folders pin, where this release can read it.
-    paths: BTreeSet<String>,
+    /// Every path their folders pin, as its bytes.
+    paths: BTreeSet<Vec<u8>>,
     /// How many of them a person would see as an item of their own in
     /// "Pinned" (one at the top, a group with its pins, or a pin in no item
     /// there): the pins say so, since none of them is shown.
@@ -123,7 +123,7 @@ impl KeptPins {
 
     /// Whether a kept item pins `path`.
     pub fn pins(&self, path: &str) -> bool {
-        self.paths.contains(path)
+        self.paths.contains(path.as_bytes())
     }
 
     /// How many items of their own are kept unseen.

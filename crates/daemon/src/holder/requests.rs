@@ -49,7 +49,7 @@ impl Holder {
                                 id,
                                 pid,
                                 started: sweep::Session::of_program(pid).started,
-                                cgroup: held.cgroup.as_ref().map(|c| c.dir().to_string_lossy().into_owned()),
+                                cgroup: held.cgroup.as_ref().map(|c| c.dir().to_path_buf()),
                             };
                             first.insert(id, Watching::spawned(&held));
                             let folder = held.started_in.clone();

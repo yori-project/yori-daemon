@@ -83,7 +83,7 @@ fn terminals(what: &Happened) -> What {
                 by: by.as_ref().map(person),
                 command: command.clone(),
                 conversation: conversation.as_ref().map(self::conversation),
-                folder: folder.clone(),
+                folder: folder.clone().map(String::into_bytes),
             })
         }
         Happened::TerminalEnded { terminal, address, code } => {

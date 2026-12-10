@@ -11,6 +11,7 @@ pub(super) struct YoriOptions {
     file: Option<ExtensionDescriptor>,
     record: Option<ExtensionDescriptor>,
     key: Option<ExtensionDescriptor>,
+    text: Option<ExtensionDescriptor>,
     requires: Option<ExtensionDescriptor>,
     value_requires: Option<ExtensionDescriptor>,
 }
@@ -21,6 +22,7 @@ impl YoriOptions {
             file: pool.get_extension_by_name("yori.file"),
             record: pool.get_extension_by_name("yori.record"),
             key: pool.get_extension_by_name("yori.key"),
+            text: pool.get_extension_by_name("yori.text"),
             requires: pool.get_extension_by_name("yori.requires"),
             value_requires: pool.get_extension_by_name("yori.value_requires"),
         }
@@ -42,6 +44,12 @@ impl YoriOptions {
     pub fn is_key(&self, field: &FieldDescriptor) -> bool {
         let Some(key) = &self.key else { return false };
         field.options().get_extension(key).as_bool() == Some(true)
+    }
+
+    /// Whether `(yori.text)` marks a field.
+    pub fn is_utf8_field(&self, field: &FieldDescriptor) -> bool {
+        let Some(text) = &self.text else { return false };
+        field.options().get_extension(text).as_bool() == Some(true)
     }
 
     /// The feature `(yori.requires)` gives a `oneof` case, if any.

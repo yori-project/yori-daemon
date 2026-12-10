@@ -252,7 +252,7 @@ pub struct Started {
     /// is its pid; a later leader of that number is someone else).
     pub started: Option<u64>,
     /// Its own cgroup's directory under `/sys/fs/cgroup`, if it has one.
-    pub cgroup: Option<String>,
+    pub cgroup: Option<std::path::PathBuf>,
 }
 
 /// How a holder caps the processes of its terminals.

@@ -111,7 +111,7 @@ impl Held {
 
 impl From<Started> for own::Started {
     fn from(s: Started) -> own::Started {
-        own::Started { id: s.id, pid: s.pid, started: s.started, cgroup: s.cgroup }
+        own::Started { id: s.id, pid: s.pid, started: s.started, cgroup: s.cgroup.map(std::path::PathBuf::from) }
     }
 }
 

@@ -114,7 +114,7 @@ fn parse_item(
     let dynamic = decode(items, &contents)?;
     let key_field = schema.key_field(items).ok_or_else(|| format!("{}'s items have no key", field.full_name()))?;
     let key = ItemKey::of(&dynamic.get_field(&key_field)).ok_or("a key that is no integer, string or bytes")?;
-    if !is_message_understood(&dynamic) {
+    if !is_message_understood(schema, &dynamic) {
         return Ok((Held::Item(ReadItem { key, span, content: ItemContent::NotUnderstood }), None));
     }
     let parsed = parse(schema, items, &contents)?;
@@ -133,7 +133,7 @@ fn parse_entry(
     let dynamic = decode(entry, &contents)?;
     let key = ItemKey::of(&dynamic.get_field(&entry.map_entry_key_field())).ok_or("a map key of no known kind")?;
     let value_field = entry.map_entry_value_field();
-    if !is_understood(&dynamic.get_field(&value_field), &value_field.kind()) {
+    if !is_understood(schema, &dynamic.get_field(&value_field), &value_field.kind()) {
         return Ok((Held::Item(ReadItem { key, span, content: ItemContent::NotUnderstood }), None));
     }
     let Kind::Message(value) = value_field.kind() else {

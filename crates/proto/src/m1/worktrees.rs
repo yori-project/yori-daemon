@@ -6,6 +6,7 @@
 
 use super::areas::{Area, Taken};
 use super::checked::required;
+use crate::utf8_bytes::text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{
     AgainstDefault, BranchOutcome, ClientMsg, ComparedWith, Head, Repository, ServerMsg, Worktree, WorktreeFacts,
@@ -33,13 +34,12 @@ pub(super) const AREA: Area = Area {
 };
 
 fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
-    Taken::Mine(Ok(match case {
-        ToDaemon::Worktrees(_) => ClientMsg::Worktrees { id },
-        ToDaemon::RemoveWorktree(r) => {
-            ClientMsg::RemoveWorktree { id, path: r.path, force: r.force, delete_branch: r.delete_branch }
-        }
+    Taken::Mine(match case {
+        ToDaemon::Worktrees(_) => Ok(ClientMsg::Worktrees { id }),
+        ToDaemon::RemoveWorktree(r) => text_of_bytes("the worktree's path", r.path)
+            .map(|path| ClientMsg::RemoveWorktree { id, path, force: r.force, delete_branch: r.delete_branch }),
         other => return Taken::Not(other),
-    }))
+    })
 }
 
 fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
@@ -47,7 +47,7 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
         ClientMsg::Worktrees { .. } => ToDaemon::Worktrees(wire::Worktrees {}),
         ClientMsg::RemoveWorktree { path, force, delete_branch, .. } => {
             ToDaemon::RemoveWorktree(wire::RemoveWorktree {
-                path: path.clone(),
+                path: path.clone().into_bytes(),
                 force: *force,
                 delete_branch: *delete_branch,
             })
@@ -82,7 +82,7 @@ fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
 
 fn repository_of(r: wire::Repository) -> Result<Repository> {
     Ok(Repository {
-        path: r.path,
+        path: text_of_bytes("the repository's path", r.path)?,
         bare: r.bare,
         default_branch: r.default_branch,
         worktrees: r.worktrees.into_iter().map(worktree_of).collect::<Result<_>>()?,
@@ -95,7 +95,7 @@ fn worktree_of(w: wire::Worktree) -> Result<Worktree> {
         HeadCase::Detached(commit) => Head::Detached(commit),
     };
     Ok(Worktree {
-        path: w.path,
+        path: text_of_bytes("the worktree's path", w.path)?,
         main: w.main,
         head,
         locked: w.locked,
@@ -165,7 +165,7 @@ fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
 
 fn wire_repository(r: &Repository) -> wire::Repository {
     wire::Repository {
-        path: r.path.clone(),
+        path: r.path.clone().into_bytes(),
         bare: r.bare,
         default_branch: r.default_branch.clone(),
         worktrees: r.worktrees.iter().map(wire_worktree).collect(),
@@ -178,7 +178,7 @@ fn wire_worktree(w: &Worktree) -> wire::Worktree {
         Head::Detached(commit) => HeadCase::Detached(commit.clone()),
     };
     wire::Worktree {
-        path: w.path.clone(),
+        path: w.path.clone().into_bytes(),
         main: w.main,
         head: Some(wire::WorktreeHead { head: Some(head) }),
         locked: w.locked,

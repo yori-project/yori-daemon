@@ -1057,8 +1057,8 @@ pub mod history_entry {
             pub command: ::prost::alloc::string::String,
             #[prost(message, optional, tag = "5")]
             pub conversation: ::core::option::Option<terminal_started::Conversation>,
-            #[prost(string, optional, tag = "6")]
-            pub folder: ::core::option::Option<::prost::alloc::string::String>,
+            #[prost(bytes = "vec", optional, tag = "6")]
+            pub folder: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
         }
         /// Nested message and enum types in `TerminalStarted`.
         pub mod terminal_started {
@@ -1439,8 +1439,8 @@ pub mod restart_file {
             pub approximate: ::core::option::Option<::prost::alloc::string::String>,
             #[prost(string, tag = "9")]
             pub command: ::prost::alloc::string::String,
-            #[prost(string, optional, tag = "10")]
-            pub socket: ::core::option::Option<::prost::alloc::string::String>,
+            #[prost(bytes = "vec", optional, tag = "10")]
+            pub socket: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
             #[prost(message, optional, tag = "11")]
             pub agent: ::core::option::Option<terminal_screen::AgentRecords>,
         }
@@ -1778,8 +1778,8 @@ pub mod sessions_file {
             pub command: ::prost::alloc::string::String,
             #[prost(bool, tag = "5")]
             pub keep: bool,
-            #[prost(string, optional, tag = "6")]
-            pub folder: ::core::option::Option<::prost::alloc::string::String>,
+            #[prost(bytes = "vec", optional, tag = "6")]
+            pub folder: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
             /// Present once it has exited.
             #[prost(message, optional, tag = "7")]
             pub ended: ::core::option::Option<terminal_entry::ExitedEntry>,
@@ -2124,8 +2124,8 @@ pub mod structure_file {
     /// A pinned folder: its path on the machine, as resolved.
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct Folder {
-        #[prost(string, tag = "1")]
-        pub path: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "1")]
+        pub path: ::prost::alloc::vec::Vec<u8>,
     }
     impl ::prost::Name for Folder {
         const NAME: &'static str = "Folder";
@@ -2228,15 +2228,15 @@ pub mod terminals_file {
         #[prost(uint64, tag = "3")]
         pub terminal: u64,
         /// The file name of its holder's socket, if it has one.
-        #[prost(string, optional, tag = "4")]
-        pub socket: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(bytes = "vec", optional, tag = "4")]
+        pub socket: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
         #[prost(string, tag = "5")]
         pub name: ::prost::alloc::string::String,
         /// Present when its program's Unix session is known.
         #[prost(message, optional, tag = "6")]
         pub program_session: ::core::option::Option<terminal_record::ProgramSession>,
-        #[prost(string, optional, tag = "7")]
-        pub cgroup: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(bytes = "vec", optional, tag = "7")]
+        pub cgroup: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
         /// Present when it belongs to a Yori session.
         #[prost(message, optional, tag = "8")]
         pub session: ::core::option::Option<terminal_record::InSession>,

@@ -18,6 +18,11 @@ extend google.protobuf.FieldOptions {
   // puts the feature in the file's `required`, so a release without it
   // leaves the file alone.
   string requires = 50002;
+  // A `bytes` field a release holds as text (a path, say), in a file
+  // schema: a value that isn't UTF-8 makes the keyed list's item, map's
+  // value or record holding it one that release can't understand, kept
+  // whole as it was read and never acted on.
+  bool text = 50006;
 }
 
 extend google.protobuf.MessageOptions {

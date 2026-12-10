@@ -9,8 +9,10 @@ use super::*;
 use crate::wire::yori::files::m1::restart_file::holder_screens::{TerminalScreen, terminal_screen};
 use crate::wire::yori::files::m1::restart_file::{Build, HolderScreens};
 use crate::wire::yori::files::m1::sessions_file::{SessionRecord as WireSession, session_record::TerminalEntry};
-use crate::wire::yori::files::m1::{RestartFile, terminals_file::TerminalRecord as WireRecord};
+use crate::wire::yori::files::m1::terminals_file::TerminalRecord as WireRecord;
+use crate::wire::yori::files::m1::{RestartFile, SessionsFile as WireSessions, TerminalsFile};
 use prost::Message as _;
+use std::os::unix::ffi::OsStrExt as _;
 
 /// A field number no schema of this release has.
 const LATER_FIELD: u32 = 99;
@@ -220,5 +222,79 @@ fn a_screen_removed_and_added_again_holds_nothing_it_held_before() {
     save_restart(&home, &restart, &mut kept).unwrap();
     let written = std::fs::read(restart_file(&home)).unwrap();
     assert!(!holds(&written, "a screen of a later release"), "an item removed is gone");
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A path in Latin-1, as a machine whose file names aren't UTF-8 has it.
+const NOT_UTF8: &[u8] = b"/home/kai/caf\xe9";
+
+/// The file at `path` after it is written twice more by `rewrite`, with
+/// nothing changed: what each write left.
+fn written_twice(path: &Path, mut rewrite: impl FnMut()) -> [Vec<u8>; 2] {
+    [(), ()].map(|()| {
+        rewrite();
+        std::fs::read(path).unwrap()
+    })
+}
+
+#[test]
+fn a_sessions_entry_whose_folder_isnt_utf8_is_kept_whole_and_its_session_held() {
+    let home = scratch();
+    let entry = |id: u64, folder: &[u8]| TerminalEntry {
+        id,
+        number: id as u32,
+        folder: Some(folder.to_vec()),
+        ..Default::default()
+    };
+    let session =
+        WireSession { id: 42, name: "api".into(), terminals: vec![entry(1, b"/src/api"), entry(2, NOT_UTF8)] };
+    let read = file_of(&WireSessions { required: Vec::new(), sessions: vec![session] }.encode_to_vec());
+    write_atomic(&sessions_file(&home), &read).unwrap();
+    let Loaded::Read { value: file, mut kept } = load_sessions(&home).unwrap() else { panic!("not read") };
+    let folders: Vec<_> = file.sessions[0].terminals.iter().map(|t| (t.id, t.folder.clone())).collect();
+    assert_eq!(folders, [(1, Some("/src/api".to_string()))], "the good entry is used");
+    assert_eq!(kept.not_understood(), 1);
+    assert!(kept.terminals_kept_whole().contains(&2) && kept.sessions_holding_kept_whole().contains(&42));
+    let written = written_twice(&sessions_file(&home), || _ = save_sessions(&home, &file, &mut kept).unwrap());
+    assert_eq!(written, [read.clone(), read], "written back byte for byte");
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_terminals_record_whose_socket_and_cgroup_arent_utf8_is_read_and_written_as_their_bytes() {
+    let home = scratch();
+    let (socket, cgroup) = (Some(NOT_UTF8.to_vec()), Some([b"/sys/fs/cgroup/", NOT_UTF8].concat()));
+    let records = vec![WireRecord { socket, cgroup, ..wire_record('a', 1) }];
+    let read = file_of(&TerminalsFile { required: Vec::new(), records }.encode_to_vec());
+    write_atomic(&terminals_file(&home), &read).unwrap();
+    let Loaded::Read { value: (terminals, _), mut kept } = load_terminals(&home).unwrap() else { panic!("not read") };
+    let record = &terminals.records[0];
+    assert_eq!((record.token.clone(), kept.not_understood()), (token('a'), 0), "used, with its token");
+    assert_eq!(record.socket.as_deref().map(|p| p.as_os_str().as_bytes()), Some(NOT_UTF8));
+    assert!(record.cgroup.as_deref().is_some_and(|p| p.as_os_str().as_bytes().ends_with(NOT_UTF8)));
+    let written = written_twice(&terminals_file(&home), || _ = save_terminals(&home, &terminals, &mut kept).unwrap());
+    assert_eq!(written, [read.clone(), read], "written back byte for byte");
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_screen_whose_socket_isnt_utf8_is_read_and_written_as_its_bytes() {
+    let home = scratch();
+    let screen = TerminalScreen {
+        terminal: 1,
+        image: Some(terminal_screen::Image { image: Some(terminal_screen::image::Image::Redraw(b"x".to_vec())) }),
+        agent: Some(terminal_screen::AgentRecords::default()),
+        socket: Some(NOT_UTF8.to_vec()),
+        ..Default::default()
+    };
+    let holder = HolderScreens { instance: 5, terminals: vec![screen] };
+    let body = RestartFile { saved_by: Some(Build::default()), holders: vec![holder], ..Default::default() };
+    let read = file_of(&body.encode_to_vec());
+    write_atomic(&restart_file(&home), &read).unwrap();
+    let Loaded::Read { value: restart, mut kept } = load_restart(&home).unwrap() else { panic!("not read") };
+    let socket = restart.screens[0].socket.as_deref().map(|p| p.as_os_str().as_bytes());
+    assert_eq!((socket, kept.not_understood()), (Some(NOT_UTF8), 0), "used, as its bytes");
+    let written = written_twice(&restart_file(&home), || _ = save_restart(&home, &restart, &mut kept).unwrap());
+    assert_eq!(written, [read.clone(), read], "written back byte for byte");
     std::fs::remove_dir_all(&home).unwrap();
 }

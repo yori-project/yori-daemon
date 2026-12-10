@@ -3,6 +3,8 @@
 
 use super::{Received, cols, rows};
 use crate::holder::{FromHolder, Held, Limits, MAX_FRAME, ProcessCap, Started, TerminalLimits};
+use crate::path_bytes::{bytes_of_path, path_of_bytes};
+use crate::utf8_bytes::{maybe_text_of_bytes, said};
 use crate::wire::yori::holder::m1 as wire;
 use anyhow::{Context as _, Result, bail};
 use prost::Message as _;
@@ -73,7 +75,9 @@ fn message(msg: FromHolder) -> Message {
         }
         FromHolder::Wrote { id, bytes } => Message::Wrote(wire::Wrote { id, bytes }),
         FromHolder::Program { id, program } => Message::Program(wire_program(id, program)),
-        FromHolder::Folder { id, folder } => Message::Folder(wire::Folder { id, folder }),
+        FromHolder::Folder { id, folder } => {
+            Message::Folder(wire::Folder { id, folder: folder.map(String::into_bytes) })
+        }
     }
 }
 
@@ -82,7 +86,13 @@ fn wire_list(held: Vec<Held>) -> Vec<wire::Held> {
 }
 
 fn wire_started(started: Started, folder: Option<String>) -> wire::Started {
-    wire::Started { id: started.id, pid: started.pid, started: started.started, cgroup: started.cgroup, folder }
+    wire::Started {
+        id: started.id,
+        pid: started.pid,
+        started: started.started,
+        cgroup: started.cgroup.as_deref().map(bytes_of_path),
+        folder: folder.map(String::into_bytes),
+    }
 }
 
 fn wire_program(id: u64, program: Option<crate::Program>) -> wire::Program {
@@ -107,7 +117,7 @@ fn wire_held(h: Held) -> wire::Held {
         start: h.start,
         end: h.end,
         exited: h.exited.map(|code| wire::Exit { code }),
-        started_in: h.started_in,
+        started_in: h.started_in.map(String::into_bytes),
     }
 }
 
@@ -131,7 +141,7 @@ fn own(message: Message) -> Result<FromHolder, String> {
         Message::Hello(_) => return Err("a hello after the first frame".into()),
         Message::Terminals(t) => FromHolder::Terminals { held: own_list(t.terminals)?, more: t.more },
         Message::Busy(_) => FromHolder::Busy,
-        Message::Started(s) => own_started(s),
+        Message::Started(s) => own_started(s)?,
         Message::SpawnFailed(f) => FromHolder::SpawnFailed { id: f.id, reason: f.reason },
         Message::Output(o) => FromHolder::Output { id: o.id, at: o.at, bytes: o.bytes },
         Message::Exited(e) => FromHolder::Exited { id: e.id, code: e.code },
@@ -140,7 +150,9 @@ fn own(message: Message) -> Result<FromHolder, String> {
         Message::ExecEnded(e) => own_exec_ended(e),
         Message::Wrote(w) => FromHolder::Wrote { id: w.id, bytes: w.bytes },
         Message::Program(p) => own_program(p),
-        Message::Folder(f) => FromHolder::Folder { id: f.id, folder: f.folder },
+        Message::Folder(f) => {
+            FromHolder::Folder { id: f.id, folder: said(maybe_text_of_bytes("the terminal's folder", f.folder))? }
+        }
     })
 }
 
@@ -158,9 +170,10 @@ fn own_program(p: wire::Program) -> FromHolder {
     FromHolder::Program { id: p.id, program: p.program.map(|p| crate::Program { name: p.name, script: p.script }) }
 }
 
-fn own_started(s: wire::Started) -> FromHolder {
-    let started = Started { id: s.id, pid: s.pid, started: s.started, cgroup: s.cgroup };
-    FromHolder::Started { started, folder: s.folder }
+fn own_started(s: wire::Started) -> Result<FromHolder, String> {
+    let cgroup = s.cgroup.map(path_of_bytes);
+    let started = Started { id: s.id, pid: s.pid, started: s.started, cgroup };
+    Ok(FromHolder::Started { started, folder: said(maybe_text_of_bytes("the folder it started in", s.folder))? })
 }
 
 fn own_list(held: Vec<wire::Held>) -> Result<Vec<Held>, String> {
@@ -178,7 +191,7 @@ fn own_held(h: wire::Held) -> Result<Held, String> {
         start: h.start,
         end: h.end,
         exited: h.exited.map(|e| e.code),
-        started_in: h.started_in,
+        started_in: said(maybe_text_of_bytes("the folder it started in", h.started_in))?,
     })
 }
 

@@ -81,7 +81,7 @@ pub struct SavedScreen {
     /// The file name of its holder's socket in `YORI_HOME/holders/`: if
     /// that holder still listens but doesn't answer the next daemon, the
     /// terminal is kept, **unreachable**, until it does.
-    pub socket: Option<String>,
+    pub socket: Option<PathBuf>,
     /// Its program's status records and turns, the own record's words,
     /// when its state began and which program wrote it.
     pub agent: crate::agent::SavedRecords,

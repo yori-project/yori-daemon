@@ -21,11 +21,11 @@ message TerminalsFile {
     uint64 instance = 2;
     uint64 terminal = 3;
     // The file name of its holder's socket, if it has one.
-    optional string socket = 4;
+    optional bytes socket = 4;
     string name = 5;
     // Present when its program's Unix session is known.
     ProgramSession program_session = 6;
-    optional string cgroup = 7;
+    optional bytes cgroup = 7;
     // Present when it belongs to a Yori session.
     InSession session = 8;
     // The highest of its agent's turns this machine's owners have seen.

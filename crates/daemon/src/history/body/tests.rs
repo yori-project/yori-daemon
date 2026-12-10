@@ -57,6 +57,14 @@ fn an_entry_with_a_field_this_release_does_not_know_is_read_beside_it() {
 }
 
 #[test]
+fn an_entry_whose_folder_isnt_utf8_is_one_this_build_doesnt_understand() {
+    let started = happened::TerminalStarted { folder: Some(b"/home/kai/caf\xe9".to_vec()), ..Default::default() };
+    let what = Some(wire::history_entry::Happened { what: Some(What::TerminalStarted(started)) });
+    let read = read_entry(&wire::HistoryEntry { number: 7, at: 8, what }.encode_to_vec()).unwrap();
+    assert_eq!((read.entry, read.refused), (Entry::NotUnderstood { number: 7, at: 8 }, None));
+}
+
+#[test]
 fn an_entry_saying_what_yori_cannot_hold_is_placed_by_its_number_and_time_saying_why() {
     let mut short_fingerprint = to_wire::entry(&left(Some(Fingerprint([3; 8]))));
     if let Some(What::Left(left)) = short_fingerprint.what.as_mut().and_then(|h| h.what.as_mut()) {

@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use prost::{Message, Name};
@@ -37,7 +38,8 @@ pub struct Rewritten {
 /// this release knows of it.
 #[derive(Debug, Clone)]
 pub struct FileBody<T> {
-    schema: Schema,
+    // Shared with every `Kept` it reads, which a kind holds for each file.
+    schema: Arc<Schema>,
     descriptor: MessageDescriptor,
     kind: String,
     knows: &'static [&'static str],
@@ -62,7 +64,16 @@ impl<T: Message + Name + Default> FileBody<T> {
             bail!("field 1 of {name} isn't `repeated string required`");
         }
         schema.refuse_unkeyed_lists(&descriptor)?;
-        Ok(FileBody { schema, descriptor, kind, knows, body: PhantomData })
+        Ok(FileBody { schema: Arc::new(schema), descriptor, kind, knows, body: PhantomData })
+    }
+
+    /// `bytes`, a value of `M`'s field `field` in an item this release
+    /// understood, as the UTF-8 text it is. Panics, whatever the value,
+    /// when the schema doesn't mark that field `(yori.text)`: only a marked
+    /// field's values that aren't UTF-8 are kept whole before they get
+    /// here.
+    pub fn utf8_of<M: Name>(&self, field: &str, bytes: Vec<u8>) -> String {
+        self.schema.utf8_of(&M::full_name(), field, bytes)
     }
 
     /// The kind's name, its top message's `(yori.file)`: what a release
@@ -119,7 +130,7 @@ impl<T: Message + Name + Default> FileBody<T> {
 /// next write of its file to carry, and the features it said it requires.
 #[derive(Debug, Clone)]
 pub struct Kept<T> {
-    schema: Schema,
+    schema: Arc<Schema>,
     descriptor: MessageDescriptor,
     read: ReadMessage,
     required: BTreeSet<String>,

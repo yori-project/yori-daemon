@@ -10,9 +10,9 @@ package yori.client.m1;
 // Owner of the machine only. Run `argv` without a terminal: answered
 // `ExecStarted` on its channel, then `ExecOutput`, then `ExecEnded`.
 message Exec {
-  repeated string argv = 1;
+  repeated bytes argv = 1;
   // Absolute, or relative to home; none: home.
-  optional string cwd = 2;
+  optional bytes cwd = 2;
   // Added to its environment, in order.
   repeated Variable env = 3;
   // Its input; none: empty.
@@ -21,22 +21,22 @@ message Exec {
   optional uint32 timeout = 5;
 
   message Variable {
-    string name = 1;
-    string value = 2;
+    bytes name = 1;
+    bytes value = 2;
   }
 }
 
 // Owner of the machine only. Read the file at `path`: answered `Reading`
 // on its channel, then its bytes as `ReadBytes`, then `ReadEnded`.
 message ReadFile {
-  string path = 1;
+  bytes path = 1;
 }
 
 // Owner of the machine only. Replace the file at `path` (or make it) with
 // `size` bytes: answered `Ready` on its channel; the bytes go as
 // `UploadBytes`, then `Written`.
 message WriteFile {
-  string path = 1;
+  bytes path = 1;
   uint64 size = 2;
   // Only if the file is still as this says.
   Stamp unchanged = 3;
@@ -45,21 +45,21 @@ message WriteFile {
 // Owner of the machine only. Make every replacement in `edits`, in
 // order, all of them or none: answered `Edited`.
 message EditFile {
-  string path = 1;
+  bytes path = 1;
   repeated Replace edits = 2;
   Stamp unchanged = 3;
 }
 
 // One replacement: `old`, which occurs exactly once, becomes `new`.
 message Replace {
-  string old = 1;
-  string new = 2;
+  bytes old = 1;
+  bytes new = 2;
 }
 
 // Owner of the machine only. List the folder at `path`: answered
 // `FolderListing`.
 message ListFolder {
-  string path = 1;
+  bytes path = 1;
 }
 
 // An Owner, or the terminal's driver. Send a file of `size` bytes called
@@ -67,7 +67,7 @@ message ListFolder {
 // channel; the bytes go as `UploadBytes`, then `Written`.
 message Put {
   string terminal = 1;
-  string name = 2;
+  bytes name = 2;
   uint64 size = 3;
 }
 
@@ -95,7 +95,7 @@ message Stamp {
 // A file as the daemon found it.
 message FileInfo {
   // Absolute, symlinks followed.
-  string path = 1;
+  bytes path = 1;
   uint64 size = 2;
   Modified modified = 3;
   // Its permission bits.
@@ -112,14 +112,14 @@ message Edited {
 // The answer to `ListFolder`: the folder's path as resolved, its entries,
 // and whether it had more than the most listed.
 message FolderListing {
-  string folder = 1;
+  bytes folder = 1;
   repeated FolderEntry entries = 2;
   bool cut = 3;
 }
 
 // One entry of a folder.
 message FolderEntry {
-  string name = 1;
+  bytes name = 1;
   Kind kind = 2;
   // The size of what it is (of what a symlink leads to).
   uint64 size = 3;

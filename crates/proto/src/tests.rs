@@ -10,6 +10,7 @@ mod program;
 mod restart;
 mod shape;
 mod trust;
+mod utf8_bytes;
 
 fn build() -> BuildInfo {
     BuildInfo {

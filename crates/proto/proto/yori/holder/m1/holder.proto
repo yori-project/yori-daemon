@@ -67,13 +67,13 @@ message HolderHello {
 
 // An environment variable a program is started with.
 message Variable {
-  string name = 1;
-  string value = 2;
+  bytes name = 1;
+  bytes value = 2;
 }
 
 // A program's arguments, its program first.
 message Argv {
-  repeated string args = 1;
+  repeated bytes args = 1;
 }
 
 // Start a program in a new PTY, as terminal `id` (unique in the holder).
@@ -83,7 +83,7 @@ message Spawn {
   string name = 2;
   string command = 3;
   Argv argv = 4;
-  optional string cwd = 5;
+  optional bytes cwd = 5;
   repeated Variable env = 6;
   uint32 cols = 7;
   uint32 rows = 8;
@@ -136,8 +136,8 @@ message Release {
 // `spawn_failed`.
 message Exec {
   uint64 id = 1;
-  repeated string argv = 2;
-  optional string cwd = 3;
+  repeated bytes argv = 2;
+  optional bytes cwd = 3;
   repeated Variable env = 4;
   // Its input comes as `input` and ends with `end_input`.
   bool stdin = 5;
@@ -171,7 +171,7 @@ message Held {
   // Present once its program ended.
   Exit exited = 9;
   // The folder its program started in, if it is UTF-8 and short enough.
-  optional string started_in = 10;
+  optional bytes started_in = 10;
 }
 
 // How a program ended.
@@ -189,10 +189,10 @@ message Started {
   // When it started, as the OS counts it.
   optional uint64 started = 3;
   // Its own cgroup's directory, if it has one.
-  optional string cgroup = 4;
+  optional bytes cgroup = 4;
   // A terminal's: the folder its program started in, if it is UTF-8 and
   // short enough.
-  optional string folder = 5;
+  optional bytes folder = 5;
 }
 
 message SpawnFailed {
@@ -288,5 +288,5 @@ message ProgramName {
 // be told.
 message Folder {
   uint64 id = 1;
-  optional string folder = 2;
+  optional bytes folder = 2;
 }

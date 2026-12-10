@@ -21,6 +21,7 @@ pub(super) struct Schema {
     file: Option<ExtensionDescriptor>,
     record: Option<ExtensionDescriptor>,
     key: Option<ExtensionDescriptor>,
+    text: Option<ExtensionDescriptor>,
     requires: Option<ExtensionDescriptor>,
     value_requires: Option<ExtensionDescriptor>,
 }
@@ -34,6 +35,7 @@ impl Schema {
             file: option("yori.file"),
             record: option("yori.record"),
             key: option("yori.key"),
+            text: option("yori.text"),
             requires: option("yori.requires"),
             value_requires: option("yori.value_requires"),
             pool,
@@ -66,6 +68,29 @@ impl Schema {
     pub fn key_field(&self, items: &MessageDescriptor) -> Option<FieldDescriptor> {
         let key = self.key.as_ref()?;
         items.fields().find(|field| field.options().get_extension(key).as_bool() == Some(true))
+    }
+
+    /// Whether `(yori.text)` marks a field: bytes this release holds as
+    /// UTF-8 text, so a value that isn't UTF-8 is one it can't understand.
+    pub fn is_utf8_field(&self, field: &FieldDescriptor) -> bool {
+        let Some(text) = &self.text else { return false };
+        field.options().get_extension(text).as_bool() == Some(true)
+    }
+
+    /// `bytes`, a value of the field `field` of the message named
+    /// `message` in an item this release understood, as the UTF-8 text it
+    /// is. Panics, whatever the value, when the field isn't marked
+    /// `(yori.text)`: only for a marked field is every value that isn't
+    /// UTF-8 kept whole before it gets here, so reading any other field
+    /// this way would panic on the first such value, and this panics on
+    /// the first read instead.
+    pub fn utf8_of(&self, message: &str, field: &str, bytes: Vec<u8>) -> String {
+        let marked = self.message(message).ok().and_then(|held| held.get_field_by_name(field));
+        assert!(
+            marked.is_some_and(|marked| self.is_utf8_field(&marked)),
+            "{message}.{field} isn't marked (yori.text), so its values needn't be UTF-8"
+        );
+        String::from_utf8(bytes).expect("an item whose (yori.text) value isn't UTF-8 is kept whole")
     }
 
     /// The feature `(yori.requires)` marks a `oneof` case with.

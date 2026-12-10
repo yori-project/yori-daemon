@@ -10,6 +10,7 @@ use crate::session::Sessions;
 use crate::terminal::{Place, Terminal, new_screen};
 use crate::{Daemon, MEMBER_TERMINALS, holder, state, terminal};
 use anyhow::{Result, bail};
+use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use yori_proto::holder::ToHolder;
 use yori_proto::{self as proto, Role};
@@ -284,7 +285,7 @@ struct Spawned {
     token: String,
     /// Its Unix session, and its own cgroup's directory, if it has one.
     program: holder::sweep::Session,
-    cgroup: Option<String>,
+    cgroup: Option<PathBuf>,
     /// The folder its holder started it in, as the holder said it with
     /// its start (`None`: not a full path within the bound).
     folder: Option<String>,

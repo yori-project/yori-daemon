@@ -4,6 +4,7 @@
 use super::areas::{Area, Taken};
 use super::checked::u16_of;
 use super::listing::{conversation_of, wire_conversation};
+use crate::utf8_bytes::{bytes_of_texts, maybe_text_of_bytes, texts_of_bytes};
 use crate::wire::yori::client::m1 as wire;
 use crate::{ClientMsg, ServerMsg};
 use anyhow::Result;
@@ -41,13 +42,23 @@ fn start_of(id: u64, s: wire::Start) -> Result<ClientMsg> {
         id,
         session: s.session,
         name: s.name,
-        command: s.command.map(|c| c.argv),
-        cwd: s.cwd,
+        command: command_of(s.command)?,
+        cwd: maybe_text_of_bytes("the working folder", s.cwd)?,
         cols: u16_of("cols", s.cols)?,
         rows: u16_of("rows", s.rows)?,
         keep: s.keep,
         conversation: s.conversation.map(conversation_of),
     })
+}
+
+/// A terminal's program and its arguments, if a start names one.
+pub(super) fn command_of(command: Option<wire::Command>) -> Result<Option<Vec<String>>> {
+    command.map(|c| texts_of_bytes("an argument", c.argv)).transpose()
+}
+
+pub(super) fn wire_command(command: &Option<Vec<String>>) -> Option<wire::Command> {
+    let argv = command.as_ref()?;
+    Some(wire::Command { argv: bytes_of_texts(argv) })
 }
 
 /// An attach, with history first when it asks for some lines of it.
@@ -65,8 +76,8 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
             ToDaemon::Start(wire::Start {
                 session: session.clone(),
                 name: name.clone(),
-                command: command.clone().map(|argv| wire::Command { argv }),
-                cwd: cwd.clone(),
+                command: wire_command(command),
+                cwd: cwd.clone().map(String::into_bytes),
                 cols: (*cols).into(),
                 rows: (*rows).into(),
                 keep: *keep,

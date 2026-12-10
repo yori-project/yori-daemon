@@ -66,6 +66,8 @@ refused): `(yori.file)` marks a file's top message with its kind's
 name, `(yori.record)` a message written on its own inside a file of the
 kind it names (nothing holds it, it is never also a top message, and its
 kind holds within a major), `(yori.key)` the key of a keyed list's items,
+`(yori.text)` a `bytes` field a release holds as text (an item holding
+one that isn't UTF-8 is one it can't understand, kept whole),
 `(yori.requires)` the required feature a `oneof` case needs and
 `(yori.value_requires)` an enum value's (two options, as an extension's
 name is one per package).
@@ -78,8 +80,8 @@ options in `option_changes.rs`), one that holds for every schema in
 `every_schema.rs` (where a key may be, `keys.rs`), one for file schemas
 in `file_rules.rs` (a `oneof` alone in its message, growth only where
 it is kept, with `file_types.rs`, what a file body can hold,
-`top_messages.rs`, each file's top message, and `records.rs`, each
-record). Yori's options are read
+`top_messages.rs`, each file's top message, `records.rs`, each
+record, and `texts.rs`, where `(yori.text)` may be). Yori's options are read
 through `options.rs` alone. Give it a `Rule` in
 `src/breach.rs`, and a test in `src/schema_check/tests.rs` that a schema
 breaking it is refused and the change it allows passes. A rule of the

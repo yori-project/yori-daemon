@@ -3,6 +3,7 @@
 //! listing.
 
 use super::super::checked::required;
+use crate::utf8_bytes::text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Entry, EntryKind, FileInfo, Modified, Replace, ServerMsg, Stamp};
 use anyhow::{Result, bail};
@@ -12,7 +13,7 @@ use wire::folder_entry::Kind;
 pub(super) fn file_of(file: Option<wire::FileInfo>) -> Result<FileInfo> {
     let f = required("the file", file)?;
     Ok(FileInfo {
-        path: f.path,
+        path: text_of_bytes("the file's path", f.path)?,
         size: f.size,
         modified: modified_of("when the file was modified", f.modified)?,
         mode: f.mode,
@@ -23,7 +24,7 @@ pub(super) fn file_of(file: Option<wire::FileInfo>) -> Result<FileInfo> {
 
 pub(super) fn wire_file(f: &FileInfo) -> wire::FileInfo {
     wire::FileInfo {
-        path: f.path.clone(),
+        path: f.path.clone().into_bytes(),
         size: f.size,
         modified: Some(wire_modified(f.modified)),
         mode: f.mode,
@@ -70,34 +71,38 @@ fn wire_modified(m: Modified) -> wire::Modified {
     wire::Modified { secs: m.secs, nanos: m.nanos }
 }
 
-pub(super) fn replace_of(r: wire::Replace) -> Replace {
-    Replace { old: r.old, new: r.new }
+pub(super) fn replace_of(r: wire::Replace) -> Result<Replace> {
+    Ok(Replace {
+        old: text_of_bytes("the text an edit replaces", r.old)?,
+        new: text_of_bytes("an edit's new text", r.new)?,
+    })
 }
 
 pub(super) fn wire_replace(r: &Replace) -> wire::Replace {
-    wire::Replace { old: r.old.clone(), new: r.new.clone() }
+    wire::Replace { old: r.old.clone().into_bytes(), new: r.new.clone().into_bytes() }
 }
 
 /// A folder's listing, answering request `id`.
 pub(super) fn listing_of(id: u64, l: wire::FolderListing) -> Result<ServerMsg> {
     let entries = l.entries.into_iter().map(entry_of).collect::<Result<_>>()?;
-    Ok(ServerMsg::Listing { id, folder: l.folder, entries, cut: l.cut })
+    Ok(ServerMsg::Listing { id, folder: text_of_bytes("the folder", l.folder)?, entries, cut: l.cut })
 }
 
 pub(super) fn wire_listing(folder: &str, entries: &[Entry], cut: bool) -> wire::FolderListing {
-    wire::FolderListing { folder: folder.to_string(), entries: entries.iter().map(wire_entry).collect(), cut }
+    wire::FolderListing { folder: folder.as_bytes().to_vec(), entries: entries.iter().map(wire_entry).collect(), cut }
 }
 
 /// A folder's entry. A kind this build doesn't know (a later release's)
 /// is read as `Other`, which is anything that isn't a file or a folder.
 fn entry_of(e: wire::FolderEntry) -> Result<Entry> {
+    let name = text_of_bytes("a folder entry's name", e.name)?;
     let kind = match Kind::try_from(e.kind) {
         Ok(Kind::File) => EntryKind::File,
         Ok(Kind::Folder) => EntryKind::Folder,
         Ok(Kind::Other) | Err(_) => EntryKind::Other,
-        Ok(Kind::Unspecified) => bail!("what the entry {:?} is is missing", e.name),
+        Ok(Kind::Unspecified) => bail!("what the entry {name:?} is is missing"),
     };
-    Ok(Entry { name: e.name, kind, size: e.size, link: e.link })
+    Ok(Entry { name, kind, size: e.size, link: e.link })
 }
 
 fn wire_entry(e: &Entry) -> wire::FolderEntry {
@@ -106,5 +111,5 @@ fn wire_entry(e: &Entry) -> wire::FolderEntry {
         EntryKind::Folder => Kind::Folder,
         EntryKind::Other => Kind::Other,
     };
-    wire::FolderEntry { name: e.name.clone(), kind: kind.into(), size: e.size, link: e.link }
+    wire::FolderEntry { name: e.name.clone().into_bytes(), kind: kind.into(), size: e.size, link: e.link }
 }

@@ -3,6 +3,7 @@
 
 use super::super::checked::u16_of;
 use super::documents::{axis_of, tab_of, wire_axis, wire_tab};
+use crate::utf8_bytes::text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Arrange, PinEdit};
 use anyhow::{Context as _, Result};
@@ -53,7 +54,7 @@ pub(super) fn wire_arrange(edit: &Arrange) -> ArrangeEdit {
 
 pub(super) fn pin_edit_of(edit: Option<PinsEdit>) -> Result<PinEdit> {
     Ok(match edit.context(NO_EDIT)? {
-        PinsEdit::Pin(p) => PinEdit::Pin { pin: p.pin, path: p.path, before: p.before },
+        PinsEdit::Pin(p) => PinEdit::Pin { pin: p.pin, path: text_of_bytes("a pin's path", p.path)?, before: p.before },
         PinsEdit::Unpin(u) => PinEdit::Unpin { item: u.item },
         PinsEdit::Group(g) => PinEdit::Group { pin: g.pin, onto: g.onto, group: g.group },
         PinsEdit::Ungroup(u) => PinEdit::Ungroup { pin: u.pin, before: u.before },
@@ -65,7 +66,7 @@ pub(super) fn pin_edit_of(edit: Option<PinsEdit>) -> Result<PinEdit> {
 pub(super) fn wire_pin_edit(edit: &PinEdit) -> PinsEdit {
     match edit {
         PinEdit::Pin { pin, path, before } => {
-            PinsEdit::Pin(editing::Pin { pin: *pin, path: path.clone(), before: *before })
+            PinsEdit::Pin(editing::Pin { pin: *pin, path: path.clone().into_bytes(), before: *before })
         }
         PinEdit::Unpin { item } => PinsEdit::Unpin(editing::Unpin { item: *item }),
         PinEdit::Group { pin, onto, group } => {

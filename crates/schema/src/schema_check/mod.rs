@@ -14,6 +14,7 @@ mod records;
 mod reserved;
 #[cfg(test)]
 mod tests;
+mod texts;
 mod top_messages;
 
 use std::collections::{BTreeMap, BTreeSet};

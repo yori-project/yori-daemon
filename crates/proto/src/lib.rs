@@ -62,12 +62,14 @@ pub mod legacy;
 pub mod letter;
 pub mod m1;
 pub mod major;
+pub mod path_bytes;
 pub mod relay;
 pub mod release;
 pub mod settle;
 pub mod structure;
 pub mod test_started;
 pub mod timers;
+pub mod utf8_bytes;
 pub mod worktrees;
 
 mod agent;

@@ -200,6 +200,55 @@ fn a_size_out_of_range_refuses_its_message_alone() {
 }
 
 #[test]
+fn a_path_an_argument_or_a_variable_that_isnt_utf8_refuses_its_message_alone_naming_it() {
+    use wire::from_holder::Message as From;
+    use wire::to_holder::Message as To;
+    let not_utf8 = || b"/home/kai/caf\xe9".to_vec();
+    let argv = Some(wire::Argv { args: vec!["vim".into(), not_utf8()] });
+    let variable = |name, value| wire::Variable { name, value };
+    let to_holder = [
+        (To::Spawn(wire::Spawn { argv, ..Default::default() }), "an argument"),
+        (To::Spawn(wire::Spawn { cwd: Some(not_utf8()), ..Default::default() }), "the working folder"),
+        (To::Exec(wire::Exec { argv: vec![not_utf8()], ..Default::default() }), "an argument"),
+        (
+            To::Spawn(wire::Spawn { env: vec![variable(not_utf8(), "1".into())], ..Default::default() }),
+            "an environment variable's name",
+        ),
+        (
+            To::Exec(wire::Exec { env: vec![variable("LANG".into(), not_utf8())], ..Default::default() }),
+            "an environment variable's value",
+        ),
+    ];
+    for (message, field) in to_holder {
+        let frame = wire::ToHolder { message: Some(message) }.encode_to_vec();
+        assert_eq!(decode_to_holder(&frame).unwrap(), Received::Refused(format!("{field} isn't UTF-8")));
+    }
+    let held = wire::Held { started_in: Some(not_utf8()), ..Default::default() };
+    let from_holder = [
+        (From::Started(wire::Started { folder: Some(not_utf8()), ..Default::default() }), "the folder it started in"),
+        (From::Terminals(wire::Terminals { terminals: vec![held], more: false }), "the folder it started in"),
+        (From::Folder(wire::Folder { id: 1, folder: Some(not_utf8()) }), "the terminal's folder"),
+    ];
+    for (message, field) in from_holder {
+        let frame = wire::FromHolder { message: Some(message) }.encode_to_vec();
+        assert_eq!(decode_from_holder(&frame).unwrap(), Received::Refused(format!("{field} isn't UTF-8")));
+    }
+}
+
+#[test]
+fn a_cgroup_whose_directory_isnt_utf8_comes_through_as_its_exact_bytes() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let cgroup = b"/sys/fs/cgroup/caf\xe9".to_vec();
+    let started = wire::Started { id: 4, pid: 9, cgroup: Some(cgroup.clone()), ..Default::default() };
+    let frame = wire::FromHolder { message: Some(wire::from_holder::Message::Started(started)) }.encode_to_vec();
+    let Received::Message(FromHolder::Started { started, .. }) = decode_from_holder(&frame).unwrap() else {
+        panic!("not read")
+    };
+    assert_eq!(started.cgroup.as_deref().map(|dir| dir.as_os_str().as_bytes()), Some(cgroup.as_slice()));
+    assert_eq!(encode_from_holder(FromHolder::Started { started, folder: None })[..], frame[..], "said back alike");
+}
+
+#[test]
 fn limits_without_a_cap_this_release_knows_are_refused() {
     let limits = wire::Limits { cap: Some(wire::ProcessCap { cap: None }), terminals: vec![] };
     let frame = wire::FromHolder { message: Some(wire::from_holder::Message::Limits(limits)) }.encode_to_vec();

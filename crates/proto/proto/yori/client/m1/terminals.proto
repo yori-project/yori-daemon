@@ -15,7 +15,7 @@ message Start {
   optional string name = 2;
   // None: the user's shell.
   Command command = 3;
-  optional string cwd = 4;
+  optional bytes cwd = 4;
   uint32 cols = 5;
   uint32 rows = 6;
   // None: the daemon's `keep_by_default`.
@@ -26,7 +26,7 @@ message Start {
 
 // A program and its arguments.
 message Command {
-  repeated string argv = 1;
+  repeated bytes argv = 1;
 }
 
 // Watch a terminal (`session/terminal`, a session with one terminal, or
@@ -81,7 +81,7 @@ message TerminalInfo {
   optional string name = 3;
   string command = 4;
   // The folder its program is in now.
-  optional string folder = 5;
+  optional bytes folder = 5;
   optional string title = 6;
   uint32 cols = 7;
   uint32 rows = 8;

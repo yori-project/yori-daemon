@@ -105,7 +105,9 @@ fn terminal_started(started: happened::TerminalStarted) -> Result<Happened, Refu
         by: anyone(started.by)?,
         command: started.command,
         conversation: started.conversation.map(|c| Conversation { program: c.program, id: c.id }),
-        folder: started.folder,
+        folder: started
+            .folder
+            .map(|folder| super::SCHEMAS.entry.utf8_of::<happened::TerminalStarted>("folder", folder)),
     })
 }
 

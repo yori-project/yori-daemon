@@ -188,7 +188,7 @@ impl Daemon {
             );
         }
         // Another holder on its socket: the one it replaced is gone.
-        let (name, instance) = (path.file_name().map(|n| n.to_string_lossy().into_owned()), link.hello.instance);
+        let (name, instance) = (path.file_name().map(PathBuf::from), link.hello.instance);
         self.sweep_records(|r| r.socket == name && r.instance != instance);
         // Before they carry on, so their screens aren't kept once they do.
         self.write_unreachable_screens(&terminals).await;
@@ -209,7 +209,7 @@ impl Daemon {
             self.lose(s);
         }
         self.release_held(Some(path), "its holder is gone");
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map(PathBuf::from);
         self.sweep_records(|r| r.socket == name);
         self.write_unreachable_screens(&[]).await;
         self.prune_builds();

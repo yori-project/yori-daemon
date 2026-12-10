@@ -47,7 +47,7 @@ message RestartFile {
       Image image = 7;
       optional string approximate = 8;
       string command = 9;
-      optional string socket = 10;
+      optional bytes socket = 10;
       AgentRecords agent = 11;
 
       // How a screen is saved. A snapshot is the terminal library's own

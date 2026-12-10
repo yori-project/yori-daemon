@@ -31,7 +31,7 @@ message Resume {
 message Create {
   optional string name = 1;
   Command command = 2;
-  optional string cwd = 3;
+  optional bytes cwd = 3;
   uint32 cols = 4;
   uint32 rows = 5;
   optional bool keep = 6;

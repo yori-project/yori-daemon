@@ -39,7 +39,14 @@ message Drawer {
   Content content = 4;
   repeated Tray trays = 5;
   repeated Finish coats = 6;
+  repeated bytes paths = 7;
+  Place place = 8;
   uint32 depth = 20;
+}
+
+// Where a drawer's things go.
+message Place {
+  bytes path = 1;
 }
 
 // What a drawer holds.

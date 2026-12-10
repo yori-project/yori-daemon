@@ -83,6 +83,6 @@ fn pins(pins: &FilePins) -> Vec<body::Pinned> {
 }
 
 fn folder(id: u64, group: u64, path: &str) -> body::Pinned {
-    let kind = pinned_kind::Kind::Folder(Folder { path: path.to_string() });
+    let kind = pinned_kind::Kind::Folder(Folder { path: path.as_bytes().to_vec() });
     body::Pinned { id, group, kind: Some(PinnedKind { kind: Some(kind) }) }
 }

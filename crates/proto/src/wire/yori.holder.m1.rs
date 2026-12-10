@@ -137,10 +137,10 @@ impl ::prost::Name for HolderHello {
 /// An environment variable a program is started with.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Variable {
-    #[prost(string, tag = "1")]
-    pub name: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub value: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "1")]
+    pub name: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub value: ::prost::alloc::vec::Vec<u8>,
 }
 impl ::prost::Name for Variable {
     const NAME: &'static str = "Variable";
@@ -155,8 +155,8 @@ impl ::prost::Name for Variable {
 /// A program's arguments, its program first.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Argv {
-    #[prost(string, repeated, tag = "1")]
-    pub args: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", repeated, tag = "1")]
+    pub args: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
 }
 impl ::prost::Name for Argv {
     const NAME: &'static str = "Argv";
@@ -180,8 +180,8 @@ pub struct Spawn {
     pub command: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "4")]
     pub argv: ::core::option::Option<Argv>,
-    #[prost(string, optional, tag = "5")]
-    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "5")]
+    pub cwd: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(message, repeated, tag = "6")]
     pub env: ::prost::alloc::vec::Vec<Variable>,
     #[prost(uint32, tag = "7")]
@@ -339,10 +339,10 @@ impl ::prost::Name for Release {
 pub struct Exec {
     #[prost(uint64, tag = "1")]
     pub id: u64,
-    #[prost(string, repeated, tag = "2")]
-    pub argv: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    #[prost(string, optional, tag = "3")]
-    pub cwd: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", repeated, tag = "2")]
+    pub argv: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+    #[prost(bytes = "vec", optional, tag = "3")]
+    pub cwd: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(message, repeated, tag = "4")]
     pub env: ::prost::alloc::vec::Vec<Variable>,
     /// Its input comes as `input` and ends with `end_input`.
@@ -420,8 +420,8 @@ pub struct Held {
     #[prost(message, optional, tag = "9")]
     pub exited: ::core::option::Option<Exit>,
     /// The folder its program started in, if it is UTF-8 and short enough.
-    #[prost(string, optional, tag = "10")]
-    pub started_in: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "10")]
+    pub started_in: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
 }
 impl ::prost::Name for Held {
     const NAME: &'static str = "Held";
@@ -473,12 +473,12 @@ pub struct Started {
     #[prost(uint64, optional, tag = "3")]
     pub started: ::core::option::Option<u64>,
     /// Its own cgroup's directory, if it has one.
-    #[prost(string, optional, tag = "4")]
-    pub cgroup: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "4")]
+    pub cgroup: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     /// A terminal's: the folder its program started in, if it is UTF-8 and
     /// short enough.
-    #[prost(string, optional, tag = "5")]
-    pub folder: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "5")]
+    pub folder: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
 }
 impl ::prost::Name for Started {
     const NAME: &'static str = "Started";
@@ -764,8 +764,8 @@ impl ::prost::Name for ProgramName {
 pub struct Folder {
     #[prost(uint64, tag = "1")]
     pub id: u64,
-    #[prost(string, optional, tag = "2")]
-    pub folder: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bytes = "vec", optional, tag = "2")]
+    pub folder: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
 }
 impl ::prost::Name for Folder {
     const NAME: &'static str = "Folder";

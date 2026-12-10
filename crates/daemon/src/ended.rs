@@ -8,7 +8,7 @@ use crate::state::TerminalEntry;
 use crate::terminal::{Ending, Terminal, new_screen};
 use crate::{Daemon, files, session, state};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use yori_proto as proto;
@@ -23,9 +23,9 @@ impl Daemon {
     /// `lost (kept)`, as one lost while the daemon runs,
     /// and comes back as a fresh shell when the daemon next starts.
     pub(crate) fn release_held(&self, path: Option<&Path>, why: &str) {
-        let name = path.map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let name = path.map(|p| p.file_name().map(PathBuf::from));
         let others = self.may_have_unrecorded();
-        let sockets: BTreeMap<u64, Option<String>> = self
+        let sockets: BTreeMap<u64, Option<PathBuf>> = self
             .records
             .lock()
             .unwrap()

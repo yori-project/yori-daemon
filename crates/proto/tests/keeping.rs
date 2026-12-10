@@ -9,6 +9,7 @@ mod lists;
 mod maps;
 mod records;
 mod text;
+mod utf8;
 
 use prost::Message;
 use yori_proto::keeping::{FileBody, Kept};

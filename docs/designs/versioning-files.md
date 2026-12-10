@@ -117,7 +117,14 @@ in, recursively, every unknown field of what was read:
 - **an item this release can't turn into its own type** (an enum value or
   a `oneof` case it doesn't know) is kept as the bytes it was read as,
   written back unchanged, and never acted on: a terminal record of a kind
-  this release doesn't know is listed as not understood, not dropped;
+  this release doesn't know is listed as not understood, not dropped.
+  So is one holding a path that release holds as text and that isn't
+  UTF-8 (a path it holds as a path, a socket's or a cgroup's, is read as
+  its bytes): a `bytes` field a release
+  holds as text is marked `[(yori.text) = true]` in the schema, and a
+  value of it that isn't UTF-8 makes the item one that release can't
+  understand, decided where every item is, at each read (the read back
+  after a write too), never by a kind's own conversion;
 - **a record that never changes once written** (a history entry, a screen,
   a kept chat message) is copied as its bytes, never encoded again; a
   record this release can't understand is skipped and copied the same

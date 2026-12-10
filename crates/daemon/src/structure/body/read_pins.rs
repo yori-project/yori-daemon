@@ -72,7 +72,7 @@ fn take(
     not_understood: &NotUnderstoodItems,
 ) -> Result<(), String> {
     let own = match kind(item) {
-        Some(pinned_kind::Kind::Folder(folder)) => Pinned::Pin(Pin { id: item.id, path: folder.path.clone() }),
+        Some(pinned_kind::Kind::Folder(folder)) => Pinned::Pin(pin(item.id, folder)),
         Some(pinned_kind::Kind::Group(group)) => {
             let pins = in_it.iter().map(|pin| folder_in_group(pin, not_understood)).collect::<Result<_, _>>()?;
             Pinned::Group { id: item.id, name: group.name.clone(), pins }
@@ -89,11 +89,13 @@ fn take(
 
 fn folder_in_group(pin: &body::Pinned, not_understood: &NotUnderstoodItems) -> Result<Pin, String> {
     match kind(pin) {
-        Some(pinned_kind::Kind::Folder(folder)) if !not_understood.pinned(pin.id) => {
-            Ok(Pin { id: pin.id, path: folder.path.clone() })
-        }
+        Some(pinned_kind::Kind::Folder(folder)) if !not_understood.pinned(pin.id) => Ok(self::pin(pin.id, folder)),
         _ => Err(format!("it holds {}, which isn't a folder this release understands", id_address(pin.id))),
     }
+}
+
+fn pin(id: u64, folder: &body::Folder) -> Pin {
+    Pin { id, path: super::schema().utf8_of::<body::Folder>("path", folder.path.clone()) }
 }
 
 fn kind(item: &body::Pinned) -> Option<&pinned_kind::Kind> {

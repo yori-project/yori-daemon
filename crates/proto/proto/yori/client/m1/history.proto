@@ -164,7 +164,7 @@ message Happened {
     Person by = 3;
     string command = 4;
     Conversation conversation = 5;
-    optional string folder = 6;
+    optional bytes folder = 6;
   }
 
   // A terminal's program ended, with its exit code (none: by a signal).

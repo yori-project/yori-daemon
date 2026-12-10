@@ -88,7 +88,12 @@ it refuses:
   `(yori.file)` kind renamed, added or removed; a list's items' key moved
   to another field or given up (a message that had no key may gain one);
   a `(yori.requires)` or `(yori.value_requires)` added, removed or changed
-  on a released case or value.
+  on a released case or value; a `(yori.text)` added to a released field
+  (a release reads every value an earlier one of its major wrote). Taking
+  it off is allowed, and safe only when that release also holds the field
+  as bytes: the keeping helpers then keep no value of it whole, and their
+  UTF-8 reading of a field (`utf8_of`) panics on the first read of one
+  that isn't marked.
 
 Every schema, new ones too, is refused when it isn't `syntax =
 "proto3";`, its package isn't `yori.<protocol>.m<major>`, an enum's zero
@@ -119,6 +124,10 @@ rules more:
 - a `oneof` has its message to itself: no other field, nor another
   `oneof`, beside it, so a field a release doesn't know beside an unset
   `oneof` is always a case it doesn't know;
+- `[(yori.text) = true]` marks a `bytes` field a release holds as text
+  (a path, a working folder), only in a message inside a keyed list's
+  items, a map's values or a record, so a value that isn't UTF-8 has an
+  item to be kept whole in;
 - a `oneof` gains a case, or an enum a value, only inside a keyed list's
   items, a map's values or a record (an older release keeps one it can't
   understand whole), or marked with the feature it needs,
@@ -158,8 +167,9 @@ and every kind of file is read and written through them:
     written back as they were, after what this release writes;
   - an item of a keyed list, or a map's value, it can't understand: an
     enum number or a `oneof` case it doesn't know in it (outside its own
-    lists and maps, which are matched on their own), or its `oneof`
-    unset beside fields it doesn't know. It is left out of the value,
+    lists and maps, which are matched on their own), a value of a field
+    marked `(yori.text)` that isn't UTF-8, or its `oneof` unset beside
+    fields it doesn't know. It is left out of the value,
     listed by `Kept::not_understood` (its list, its key, and the keys of
     the items it is inside) for the kind to show and never act on, and
     written back as the bytes read, after the item it followed when
