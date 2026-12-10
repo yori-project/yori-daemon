@@ -1,0 +1,8 @@
+relay = relay.example.org
+y1 = y1:xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda@relay.example.org
+relay = relay.example.org:8443
+y1 = y1:xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda@relay.example.org:8443
+relay = [2001:db8::7]:8443
+y1 = y1:xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda@[2001:db8::7]:8443
+relay = 203.0.113.7:8443#sha256:abababababababababababababababababababababababababababababababab
+y1 = y1:xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda@203.0.113.7:8443#sha256:abababababababababababababababababababababababababababababababab

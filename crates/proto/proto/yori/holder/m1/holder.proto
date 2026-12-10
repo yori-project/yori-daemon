@@ -1,0 +1,295 @@
+// The holder protocol's frames in major 1, between a daemon and one of its
+// holders: each frame's body is one envelope, a big-endian `u32` length
+// before it, at most 1 MiB (docs/protocol.md, "Holders"). The first frame
+// each way is `hello`. A message the other side doesn't know arrives with
+// its `oneof` unset and is passed over; each side sends what the other's
+// capabilities say it reads.
+syntax = "proto3";
+
+package yori.holder.m1;
+
+// A frame a daemon sends its holder.
+message ToHolder {
+  oneof message {
+    // The first frame, and only that.
+    HolderHello hello = 1;
+    Spawn spawn = 2;
+    Input input = 3;
+    Resize resize = 4;
+    Kill kill = 5;
+    Watch watch = 6;
+    Forget forget = 7;
+    Retire retire = 8;
+    Nudge nudge = 9;
+    Release release = 10;
+    Exec exec = 11;
+    EndInput end_input = 12;
+  }
+}
+
+// A frame a holder sends its daemon.
+message FromHolder {
+  oneof message {
+    // The first frame, and only that.
+    HolderHello hello = 1;
+    // Right after `hello`: every terminal the holder has, in as many
+    // pieces as keep each frame within the limit.
+    Terminals terminals = 2;
+    // Right after `hello`, instead of `terminals`: another daemon is
+    // connected; then the holder hangs up.
+    Busy busy = 3;
+    Started started = 4;
+    SpawnFailed spawn_failed = 5;
+    Output output = 6;
+    Exited exited = 7;
+    Limits limits = 8;
+    ExecOutput exec_output = 9;
+    ExecEnded exec_ended = 10;
+    Wrote wrote = 11;
+    Program program = 12;
+    Folder folder = 13;
+  }
+}
+
+// Who speaks: the first frame each way. No version: what each side can do
+// is its capabilities.
+message HolderHello {
+  // The sender's release, `0.1.2`.
+  string release = 1;
+  // The build the holder belongs to (from a daemon: its own build).
+  string build = 2;
+  uint32 pid = 3;
+  // Tells apart holders of one build: a random number each holder picks
+  // when it starts, never 0. 0 from a daemon.
+  uint64 instance = 4;
+  repeated string capabilities = 5;
+}
+
+// An environment variable a program is started with.
+message Variable {
+  bytes name = 1;
+  bytes value = 2;
+}
+
+// A program's arguments, its program first.
+message Argv {
+  repeated bytes args = 1;
+}
+
+// Start a program in a new PTY, as terminal `id` (unique in the holder).
+// Answered `started` or `spawn_failed`. No `argv`: the user's shell.
+message Spawn {
+  uint64 id = 1;
+  string name = 2;
+  string command = 3;
+  Argv argv = 4;
+  optional bytes cwd = 5;
+  repeated Variable env = 6;
+  uint32 cols = 7;
+  uint32 rows = 8;
+}
+
+// Bytes for terminal or exec `id`'s program.
+message Input {
+  uint64 id = 1;
+  bytes bytes = 2;
+}
+
+message Resize {
+  uint64 id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+// End terminal or exec `id`'s program.
+message Kill {
+  uint64 id = 1;
+}
+
+// Send terminal `id`'s output from byte offset `from` on (or the oldest
+// still kept), then live, then `exited`.
+message Watch {
+  uint64 id = 1;
+  uint64 from = 2;
+}
+
+// The daemon knows terminal `id` ended: the holder drops it.
+message Forget {
+  uint64 id = 1;
+}
+
+// The holder no longer belongs to the current daemon's build: it exits once
+// it has no terminals.
+message Retire {}
+
+// Make terminal `id`'s program draw itself again.
+message Nudge {
+  uint64 id = 1;
+}
+
+// The daemon won't watch terminal `id`: it runs on at once.
+message Release {
+  uint64 id = 1;
+}
+
+// Run `argv` without a terminal, as exec `id`. Answered `started` or
+// `spawn_failed`.
+message Exec {
+  uint64 id = 1;
+  repeated bytes argv = 2;
+  optional bytes cwd = 3;
+  repeated Variable env = 4;
+  // Its input comes as `input` and ends with `end_input`.
+  bool stdin = 5;
+}
+
+// Exec `id`'s input is all sent.
+message EndInput {
+  uint64 id = 1;
+}
+
+// A piece of the holder's list of terminals: the list is every piece's
+// terminals, in order, up to the first piece that says no more follow.
+message Terminals {
+  repeated Held terminals = 1;
+  // More pieces follow this one.
+  bool more = 2;
+}
+
+// A terminal a holder has.
+message Held {
+  uint64 id = 1;
+  string name = 2;
+  string command = 3;
+  uint32 pid = 4;
+  uint32 cols = 5;
+  uint32 rows = 6;
+  // The offset of the oldest output byte still kept.
+  uint64 start = 7;
+  // The offset just after the newest: everything it wrote.
+  uint64 end = 8;
+  // Present once its program ended.
+  Exit exited = 9;
+  // The folder its program started in, if it is UTF-8 and short enough.
+  optional bytes started_in = 10;
+  // The token its program was started with (`YORI_TERMINAL_TOKEN` in the
+  // spawn's environment), if it was given one.
+  optional string token = 11;
+}
+
+// How a program ended.
+message Exit {
+  // None: no exit code (a signal ended it).
+  optional uint32 code = 1;
+}
+
+message Busy {}
+
+// A program started: a terminal's, answering `spawn`, or an exec's.
+message Started {
+  uint64 id = 1;
+  uint32 pid = 2;
+  // When it started, as the OS counts it.
+  optional uint64 started = 3;
+  // Its own cgroup's directory, if it has one.
+  optional bytes cgroup = 4;
+  // A terminal's: the folder its program started in, if it is UTF-8 and
+  // short enough.
+  optional bytes folder = 5;
+}
+
+message SpawnFailed {
+  uint64 id = 1;
+  string reason = 2;
+}
+
+// Output starting at byte offset `at` of everything the program wrote.
+message Output {
+  uint64 id = 1;
+  uint64 at = 2;
+  bytes bytes = 3;
+}
+
+// Terminal `id`'s program ended, and every byte of its output was sent.
+message Exited {
+  uint64 id = 1;
+  optional uint32 code = 2;
+}
+
+// How a holder caps its terminals' processes, and each terminal's cap.
+message Limits {
+  ProcessCap cap = 1;
+  repeated TerminalLimits terminals = 2;
+}
+
+message TerminalLimits {
+  uint64 id = 1;
+  ProcessCap cap = 2;
+  // Starting a process in it failed at its cap, at least once.
+  bool hit = 3;
+}
+
+message ProcessCap {
+  oneof cap {
+    // Its own cgroup, at most `max` processes.
+    CgroupCap cgroup = 1;
+    // `RLIMIT_NPROC`, which counts all of the user's processes.
+    RlimitCap rlimit = 2;
+    // No cap at all.
+    NoCap none = 3;
+  }
+}
+
+message CgroupCap {
+  uint32 max = 1;
+}
+
+message RlimitCap {
+  uint64 max = 1;
+  string why = 2;
+}
+
+message NoCap {
+  string why = 1;
+}
+
+// Output of exec `id`.
+message ExecOutput {
+  uint64 id = 1;
+  bool stderr = 2;
+  bytes bytes = 3;
+}
+
+// Exec `id` ended, and so did everything it started.
+message ExecEnded {
+  uint64 id = 1;
+  optional uint32 code = 2;
+  optional uint32 signal = 3;
+  bool stdout_cut = 4;
+  bool stderr_cut = 5;
+}
+
+// `bytes` more of terminal `id`'s input were written to its PTY.
+message Wrote {
+  uint64 id = 1;
+  uint64 bytes = 2;
+}
+
+// Terminal `id`'s foreground program; absent: it can't be told.
+message Program {
+  uint64 id = 1;
+  ProgramName program = 2;
+}
+
+// A program by name only, never its arguments.
+message ProgramName {
+  string name = 1;
+  optional string script = 2;
+}
+
+// The folder terminal `id`'s foreground process is in; absent: it can't
+// be told.
+message Folder {
+  uint64 id = 1;
+  optional bytes folder = 2;
+}

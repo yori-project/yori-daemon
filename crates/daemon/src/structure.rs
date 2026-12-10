@@ -18,28 +18,41 @@
 //! goes from its tab ([`prune`]); a session's structure goes with it.
 //!
 //! **The file** (`state/structure.state`): every session's
-//! tabs and the machine's pins, its format version first (a big-endian
-//! `u32`, [`FORMAT`]), then postcard; written atomically (0600) on each
-//! change, changes that come while a write waits sharing it; at most
-//! [`MAX_FILE`] read or written. One in a newer format is left alone (and
-//! edits are refused, saying why); one that can't be read is moved aside
-//! (`structure.state.corrupt-<seconds>`), and sessions start again with no
-//! structure.
+//! tabs and the machine's pins, its file major first (a big-endian `u32`,
+//! [`FORMAT`]), then its body ([`body`]), read and written through the
+//! keeping helpers, so a rewrite carries every tab, part, pinned item and
+//! field a later release of its file major wrote that this one doesn't
+//! understand; written atomically (0600) on each change, changes that
+//! come while a write waits sharing it; at most [`MAX_FILE`] read or
+//! written. A tab or pinned item this release can't show (one holding a
+//! part it doesn't understand, or past its bounds) is kept unseen and
+//! written back as it was, and what it holds stays taken. One at 0.1.1's
+//! number is read once and written at [`FORMAT`] before the daemon
+//! answers anyone. One at a newer file major, or needing a feature this
+//! build lacks, is left alone (and edits are refused, saying why); one
+//! that can't be read is moved aside (`structure.state.corrupt-<seconds>`),
+//! and sessions start again with no structure.
 
+pub mod body;
+mod dropped;
+mod format_1;
 mod pins;
 mod state_file;
 mod tabs;
 
 use crate::{Conn, Daemon, files};
 use anyhow::{Result, anyhow, bail};
+use body::KeptTabs;
+pub use dropped::Dropped;
 pub use pins::edit_pins;
-pub use state_file::{File, Loaded, file, load, save};
+pub(crate) use state_file::file_kind;
+pub use state_file::{Loaded, file, load, save};
 use std::collections::VecDeque;
 pub use tabs::{arrange, prune};
 use yori_proto::{Arrange, PinEdit, id_address};
 
-/// The structure file's own format version.
-pub const FORMAT: u32 = 1;
+/// The structure file's own number, its file major.
+pub const FORMAT: u32 = 2;
 
 /// The largest `structure.state` a daemon reads or writes.
 pub const MAX_FILE: u64 = 32 << 20;
@@ -78,12 +91,14 @@ impl Gone {
 
 /// Who an edit is from and what it may name: the session's name, a listed
 /// terminal's address by id (`None`: not one of this session's listed
-/// terminals), and where the edit was made (a device's name, or this
-/// machine's: `closed on desktop`).
+/// terminals), where the edit was made (a device's name, or this
+/// machine's: `closed on desktop`), and the session's tabs kept unseen,
+/// whose ids and terminals no edit may take.
 pub struct Editing<'a> {
     pub session: &'a str,
     pub terminal: &'a dyn Fn(u64) -> Option<String>,
     pub on: &'a str,
+    pub kept: &'a KeptTabs,
 }
 
 impl Editing<'_> {

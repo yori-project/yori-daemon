@@ -1,0 +1,126 @@
+// This machine's key and who may connect: devices, the Owners of this
+// machine, and members, with roles in sessions; their names, roles and
+// removal, and the news that who has access changed.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/people.proto";
+
+// This machine's name, fingerprint and key: answered `KeyInfo`. With `new`
+// (Owner of the machine only), a new key replaces it first: every machine
+// that trusted the old one must pair again.
+message Key {
+  bool new = 1;
+}
+
+// This machine as other machines know it.
+message KeyInfo {
+  string name = 1;
+  // 8 bytes.
+  bytes fingerprint = 2;
+  // The public key's 32 bytes.
+  bytes key = 3;
+}
+
+// Owner of the machine only. Who may connect here: answered `TrustInfo`.
+message Trust {}
+
+// Who may connect here.
+message TrustInfo {
+  // Owners of this machine: its owner's own devices.
+  repeated TrustedDevice devices = 1;
+  // People with roles in some sessions.
+  repeated TrustedMember members = 2;
+}
+
+// A device trusted as an Owner of this machine.
+message TrustedDevice {
+  // Its name here: a label.
+  string name = 1;
+  bytes fingerprint = 2;
+  bytes key = 3;
+  Added added = 4;
+  // When it was added, in milliseconds since 1970.
+  uint64 since_ms = 5;
+  // When it last connected, in milliseconds since 1970, if it has.
+  optional uint64 last_seen_ms = 6;
+
+  // How it came to be trusted.
+  enum Added {
+    ADDED_UNSPECIFIED = 0;
+    // Paired, matching a code on both screens.
+    ADDED_PAIR = 1;
+    // Added on this machine (`yori trust add`).
+    ADDED_SSH = 2;
+  }
+}
+
+// Someone with a role in some sessions.
+message TrustedMember {
+  string name = 1;
+  bytes fingerprint = 2;
+  bytes key = 3;
+  // When they were first let in, in milliseconds since 1970.
+  uint64 since_ms = 4;
+  repeated MemberSession sessions = 5;
+}
+
+// A role in one session.
+message MemberSession {
+  uint64 session = 1;
+  // Its name, while it has terminals listed.
+  optional string name = 2;
+  Role role = 3;
+}
+
+// Owner of the machine only. Stop trusting `who` (a name, or a unique
+// prefix of a fingerprint), entirely or only in `session`; with `check`,
+// only say what would end. Answered `Untrusted`.
+message Untrust {
+  string who = 1;
+  optional string session = 2;
+  bool check = 3;
+}
+
+// Who was untrusted, and what ended (or would end).
+message Untrusted {
+  string name = 1;
+  bytes fingerprint = 2;
+  bytes key = 3;
+  // Nothing is left of it here: its key may no longer connect.
+  bool entirely = 4;
+  // The sessions it lost its role in.
+  repeated string sessions = 5;
+  // How many of its connections were closed, having nothing left.
+  uint32 disconnected = 6;
+  // The terminals it had attached where it lost its role, and those it
+  // drove.
+  repeated string watching = 7;
+  repeated string driving = 8;
+}
+
+// Owner of the machine only. Call `who` `name` here: answered `Done`.
+message TrustName {
+  string who = 1;
+  string name = 2;
+}
+
+// On this machine's own socket only: trust `key` as a device, an Owner of
+// this machine, called `name`. Answered `TrustedDevice`.
+message TrustAdd {
+  bytes key = 1;
+  string name = 2;
+}
+
+// Owner of the machine only. Give member `who` `role` in `session`, where
+// they have one: a Viewer or an Editor. Answered `Done`.
+message MemberRole {
+  string who = 1;
+  string session = 2;
+  Role role = 3;
+}
+
+// Who has access to this machine changed: a client that shows it asks
+// `Trust` and `Invites` again. No event: it takes no seq.
+message AccessChanged {}

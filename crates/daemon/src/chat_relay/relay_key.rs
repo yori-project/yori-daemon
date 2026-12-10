@@ -46,7 +46,7 @@ pub(super) fn load_or_make(home: Option<(&Path, &dyn Disk)>) -> Result<RelayKey,
 /// `bytes` as the new file `path`, lasting: a temp file written and synced,
 /// linked to `path`, which fails if something has that name (a rename
 /// would replace it), then its folder synced. Whether it was written.
-fn write_new(disk: &dyn Disk, path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+pub(super) fn write_new(disk: &dyn Disk, path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     let temp = path.with_file_name(format!(".{KEY_FILE}.{}.tmp", std::process::id()));
     let linked = disk.write_synced(&temp, bytes).and_then(|()| disk.link(&temp, path));
     let _ = disk.remove(&temp);

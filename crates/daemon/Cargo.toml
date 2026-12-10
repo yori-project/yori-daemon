@@ -11,10 +11,14 @@ autotests = false
 
 [dependencies]
 yori-build-id.workspace = true
+# A build's release, read from the version it says, for major 1's welcome.
+yori-version.workspace = true
 yori-proto.workspace = true
 yori-net.workspace = true
 yori-chat.workspace = true
 getrandom.workspace = true
+# The MAC that signs the terminals' tokens.
+ring.workspace = true
 # A machine's end of the relay protocol: how this daemon reaches its home
 # relay and the relay of a machine it pairs with.
 yori-relay-client.workspace = true
@@ -25,8 +29,12 @@ libc.workspace = true
 memchr.workspace = true
 rustix.workspace = true
 postcard.workspace = true
+# The generated Protocol Buffers types of the bodies of the files it keeps.
+prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# A terminal's token as the sessions file keeps it: its hash.
+sha2.workspace = true
 portable-pty.workspace = true
 tokio.workspace = true
 toml.workspace = true
@@ -34,6 +42,8 @@ yori-vt.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+# Golden bytes: the files 0.1.1 writes, captured through its writers.
+yori-golden.workspace = true
 # The daemon's own tests stop it where they ask (`test-hooks`).
 yori-daemon = { path = ".", features = ["test-hooks"] }
 # The chat tests' changed client: the MLS library used directly on a
@@ -56,8 +66,9 @@ harness = []
 # Places a test stops the daemon at (`Daemon::pause_*`, src/test_hooks.rs).
 # The daemon's tests turn it on through the dev-dependency on this crate
 # above, and the scenario harness in its dependency, so the workspace
-# builds one way; nothing shipped has it.
-test-hooks = []
+# builds one way; nothing shipped has it. Its pairing dials offering
+# names of a test's (`Config::pairing_offers`) need the network crate's.
+test-hooks = ["yori-net/test-hooks"]
 
 [[test]]
 name = "integration"

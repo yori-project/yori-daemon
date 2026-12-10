@@ -1,15 +1,17 @@
-//! `yori holders`: which holders keep the terminals running, and the
-//! limits each terminal runs under.
+//! `yori holders`: which holders keep the terminals running, the files
+//! the daemon left as they are or set aside, and the limits each terminal
+//! runs under.
 
-use super::{Running, ended};
+use super::Running;
+use super::restarted::ended;
 use crate::home;
 use crate::ls::count;
 use anyhow::Result;
-use yori_proto::{DaemonStatus, LimitsStatus, MemoryGuard, ProcessCap};
+use yori_proto::{DaemonStatus, FileLeftAlone, FileSetAside, LeftAlone, LimitsStatus, MemoryGuard, ProcessCap};
 
 pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dials) -> Result<()> {
     let mut running = match target {
-        crate::machines::Target::On(_) => Running::Current(target.connect(dials).await?),
+        crate::machines::Target::On(_) => Running::of(target.connect(dials).await?),
         crate::machines::Target::Here => {
             let Some(stream) = home::existing_daemon().await else {
                 println!("no daemon running");
@@ -19,19 +21,21 @@ pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dial
         }
     };
     let (s, l) = running.status().await?;
-    print_holders(&s);
+    for line in holders_lines(&s).into_iter().chain(files_lines(&s)) {
+        println!("{line}");
+    }
     print_terminal_notes(&s);
-    for line in limits(l.as_ref()) {
+    for line in limits(&l) {
         println!("{line}");
     }
     Ok(())
 }
 
 /// `yori holders`'s daemon line and a line for each holder.
-fn print_holders(s: &DaemonStatus) {
-    println!("daemon {} (pid {})", s.build, s.pid);
+pub(super) fn holders_lines(s: &DaemonStatus) -> Vec<String> {
+    let mut lines = vec![format!("daemon {} (pid {})", s.build, s.pid)];
     if !s.holders.iter().any(|h| h.current) {
-        println!("current holder: none yet (build {} starts with the next terminal)", s.build.build);
+        lines.push(format!("current holder: none yet (build {} starts with the next terminal)", s.build.build));
     }
     for h in &s.holders {
         let pid = h.pid.map_or_else(|| "?".to_string(), |p| p.to_string());
@@ -40,7 +44,32 @@ fn print_holders(s: &DaemonStatus) {
             (None, true) => format!("current, {}", count(h.terminals as usize, "terminal")),
             (None, false) => format!("draining, {}", count(h.terminals as usize, "terminal")),
         };
-        println!("holder {} (build {})\tpid {pid}\t{what}", h.version, h.build);
+        lines.push(format!("holder {} (build {})\tpid {pid}\t{what}", h.version, h.build));
+    }
+    lines
+}
+
+/// A line for each file the daemon left as it is, and why, and for each
+/// it found damaged and set aside, and where its copy went: what each held
+/// is lost to the daemon until someone acts on it. `yori holders` and `yori
+/// restart` both say them.
+pub(super) fn files_lines(s: &DaemonStatus) -> Vec<String> {
+    let left =
+        s.left_alone.iter().map(|FileLeftAlone { kind, why }| format!("{kind} file left as it is: {}", left_why(why)));
+    let set_aside = s.set_aside.iter().map(|FileSetAside { kind, copy }| match copy {
+        Some(copy) => format!("{kind} file was damaged and set aside: its copy is at {copy}"),
+        None => format!("{kind} file was damaged and couldn't be set aside: left as it is"),
+    });
+    left.chain(set_aside).collect()
+}
+
+/// Why the daemon left a file as it is, in this client's words: this
+/// `yori` may be another release than the daemon, so the daemon is named,
+/// never "this release".
+fn left_why(why: &LeftAlone) -> String {
+    match why {
+        LeftAlone::NewerMajor(major) => format!("a later release wrote it (file major {major})"),
+        LeftAlone::Lacks(features) => format!("it needs features the running daemon lacks: {}", features.join(", ")),
     }
 }
 
@@ -68,10 +97,7 @@ fn print_terminal_notes(s: &DaemonStatus) {
 }
 
 /// The limits lines of `yori holders`: never a silent "none".
-fn limits(l: Option<&LimitsStatus>) -> Vec<String> {
-    let Some(l) = l else {
-        return vec!["limits: unknown (the running daemon is an older build and doesn't report them)".into()];
-    };
+fn limits(l: &LimitsStatus) -> Vec<String> {
     let mut lines = vec![memory(&l.memory)];
     for h in &l.holders {
         let pid = h.pid.map_or_else(|| "?".to_string(), |p| p.to_string());
@@ -122,6 +148,40 @@ fn cap(cap: &ProcessCap) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_file_left_as_it_is_or_set_aside_is_said_with_why_or_where_its_copy_went() {
+        let build = yori_proto::Build { release: "0.1.2".into(), build: "d4e5f6a".into() };
+        let none = DaemonStatus {
+            build,
+            pid: 1,
+            holders: vec![],
+            terminals: vec![],
+            lost: vec![],
+            ended: vec![],
+            left_alone: vec![],
+            set_aside: vec![],
+        };
+        let mut status = none.clone();
+        status.left_alone = vec![
+            FileLeftAlone { kind: "sessions".into(), why: LeftAlone::NewerMajor(2) },
+            FileLeftAlone { kind: "trust".into(), why: LeftAlone::Lacks(vec!["expiring-devices".into()]) },
+        ];
+        status.set_aside = vec![
+            FileSetAside { kind: "structure".into(), copy: Some("/h/state/structure.state.damaged".into()) },
+            FileSetAside { kind: "sessions".into(), copy: None },
+        ];
+        assert_eq!(
+            files_lines(&status),
+            [
+                "sessions file left as it is: a later release wrote it (file major 2)",
+                "trust file left as it is: it needs features the running daemon lacks: expiring-devices",
+                "structure file was damaged and set aside: its copy is at /h/state/structure.state.damaged",
+                "sessions file was damaged and couldn't be set aside: left as it is",
+            ]
+        );
+        assert!(files_lines(&none).is_empty(), "nothing said of none");
+    }
 
     #[test]
     fn a_terminal_with_no_cap_says_why() {

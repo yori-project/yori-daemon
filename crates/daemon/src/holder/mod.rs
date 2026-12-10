@@ -20,8 +20,10 @@
 
 pub mod builds;
 mod capping;
+mod claimed;
 mod exec;
 mod held;
+mod major_file;
 mod output;
 pub mod program;
 mod requests;
@@ -32,6 +34,7 @@ pub mod sweep;
 
 use capping::{Capping, IN_PROCESS, Program};
 pub use capping::{Limiting, Tasks};
+pub use major_file::{THIS_MAJOR, listen, major_file, read_major, remove_dead, remove_strays};
 pub use output::adopt_hold;
 pub use ring::{RING_BYTES, Ring};
 use serve::Spare;
@@ -50,7 +53,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
-use yori_proto::holder::{self as hp, FromHolder, Held as HeldInfo, ProcessCap};
+use yori_proto::holder::{Held as HeldInfo, ProcessCap};
 use yori_vt::{MAX_COLS, MAX_ROWS};
 
 /// How long a nudged terminal ([`ToHolder::Nudge`]) stays one row smaller:
@@ -149,8 +152,8 @@ struct Held {
     /// Bytes for the program; `None` closes the input side (the hangup).
     input: std::sync::mpsc::Sender<Option<Vec<u8>>>,
     /// How many bytes of input have been written to the PTY, in all: each
-    /// watching daemon of revision 6 or later is told as it grows
-    /// (`Wrote`), so it can bound what waits here.
+    /// watching daemon is told as it grows (`Wrote`), so it can bound what
+    /// waits here.
     written: AtomicU64,
     /// `None` once the PTY was hung up (its program ended).
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -165,16 +168,19 @@ struct Held {
     /// A fork in it failed at its cap (seen, and logged, once).
     hit: AtomicBool,
     /// Its foreground program, as last read ([`program`]); a change bumps
-    /// `changed`, so each watching daemon of revision 7 or later is told.
+    /// `changed`, so each watching daemon is told.
     program: Mutex<Option<yori_proto::Program>>,
     /// The folder its foreground process is in, as last read with its
     /// program ([`program`]); a change bumps `changed`, so each watching
-    /// daemon of revision 8 or later is told.
+    /// daemon is told.
     folder: Mutex<Option<String>>,
-    /// The folder its program started in (revision 9): the one asked for
+    /// The folder its program started in: the one asked for
     /// if it is a folder, else the home, else `/`. `None` where that path
-    /// isn't UTF-8 or is over [`hp::MAX_FOLDER`].
+    /// isn't UTF-8 or is over [`yori_proto::holder::MAX_FOLDER`].
     started_in: Option<String>,
+    /// The token its program was started with ([`Descendants`]), said with
+    /// it to every daemon that takes it over.
+    token: Option<String>,
     /// Output came since its program was last read.
     program_wanted: AtomicBool,
     /// How many times its program's output had to wait for a watching
@@ -210,17 +216,6 @@ struct Out {
     sent: Option<(u64, u64)>,
     /// Numbers the watches, so an ended one never clears a newer one.
     watches: u64,
-}
-
-/// The reply to a daemon of holder protocol `revision` that a program
-/// started: revision 9 also says the folder it started in, revision 3
-/// when it started and where its cgroup is.
-fn spawned_reply(revision: u32, started: hp::Started, folder: Option<String>) -> FromHolder {
-    match revision {
-        9.. => FromHolder::StartedIn { started, folder },
-        3.. => FromHolder::Started(started),
-        _ => FromHolder::Spawned { id: started.id, pid: started.pid },
-    }
 }
 
 fn size_ok(cols: u16, rows: u16) -> bool {
@@ -322,16 +317,11 @@ impl Holder {
                     start: out.ring.start(),
                     end: out.ring.end(),
                     exited: out.exited,
+                    started_in: t.started_in.clone(),
+                    token: t.token.clone(),
                 }
             })
             .collect()
-    }
-
-    /// The folder each terminal's program started in, in [`Holder::list`]'s
-    /// order (revision 9).
-    fn started_folders(&self) -> Vec<hp::StartedFolder> {
-        let terminals = self.terminals.lock().unwrap();
-        terminals.values().map(|t| hp::StartedFolder { id: t.id, folder: t.started_in.clone() }).collect()
     }
 
     fn get(&self, id: u64) -> Option<Arc<Held>> {

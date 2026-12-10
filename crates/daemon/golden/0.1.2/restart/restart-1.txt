@@ -1,0 +1,186 @@
+Restart {
+    saved_by: SavedBy {
+        release: "s1",
+        build: "s2",
+    },
+    screens: [
+        SavedScreen {
+            holder: "s6",
+            instance: 18446744073709551608,
+            terminal: 18446744073709551607,
+            name: "s9",
+            cols: 65525,
+            rows: 65524,
+            offset: 18446744073709551603,
+            screen: Snapshot {
+                format: 65522,
+                ghostty: "s14",
+                bytes: [
+                    240,
+                    239,
+                ],
+            },
+            approximate: Some(
+                "s17",
+            ),
+            command: "s18",
+            socket: Some(
+                "s19",
+            ),
+            agent: SavedRecords {
+                records: [
+                    (
+                        "s20",
+                        Record {
+                            state: Idle,
+                            needs: Some(
+                                Permission,
+                            ),
+                            app: Some(
+                                "s21",
+                            ),
+                            title: Some(
+                                "s22",
+                            ),
+                            msg: Some(
+                                "s23",
+                            ),
+                            progress: Some(
+                                231,
+                            ),
+                        },
+                    ),
+                    (
+                        "s25",
+                        Record {
+                            state: Idle,
+                            needs: Some(
+                                Permission,
+                            ),
+                            app: Some(
+                                "s26",
+                            ),
+                            title: Some(
+                                "s27",
+                            ),
+                            msg: Some(
+                                "s28",
+                            ),
+                            progress: Some(
+                                226,
+                            ),
+                        },
+                    ),
+                ],
+                turn: 18446744073709551585,
+                held_from: Some(
+                    18446744073709551584,
+                ),
+                writer: Some(
+                    Writer {
+                        pid: 4294967263,
+                        started: Some(
+                            18446744073709551582,
+                        ),
+                    },
+                ),
+                asked_at: Some(
+                    18446744073709551581,
+                ),
+                moved: true,
+            },
+        },
+        SavedScreen {
+            holder: "s36",
+            instance: 18446744073709551578,
+            terminal: 18446744073709551577,
+            name: "s39",
+            cols: 65495,
+            rows: 65494,
+            offset: 18446744073709551573,
+            screen: Snapshot {
+                format: 65492,
+                ghostty: "s44",
+                bytes: [
+                    210,
+                    209,
+                ],
+            },
+            approximate: Some(
+                "s47",
+            ),
+            command: "s48",
+            socket: Some(
+                "s49",
+            ),
+            agent: SavedRecords {
+                records: [
+                    (
+                        "s50",
+                        Record {
+                            state: Idle,
+                            needs: Some(
+                                Permission,
+                            ),
+                            app: Some(
+                                "s51",
+                            ),
+                            title: Some(
+                                "s52",
+                            ),
+                            msg: Some(
+                                "s53",
+                            ),
+                            progress: Some(
+                                201,
+                            ),
+                        },
+                    ),
+                    (
+                        "s55",
+                        Record {
+                            state: Idle,
+                            needs: Some(
+                                Permission,
+                            ),
+                            app: Some(
+                                "s56",
+                            ),
+                            title: Some(
+                                "s57",
+                            ),
+                            msg: Some(
+                                "s58",
+                            ),
+                            progress: Some(
+                                196,
+                            ),
+                        },
+                    ),
+                ],
+                turn: 18446744073709551555,
+                held_from: Some(
+                    18446744073709551554,
+                ),
+                writer: Some(
+                    Writer {
+                        pid: 4294967233,
+                        started: Some(
+                            18446744073709551552,
+                        ),
+                    },
+                ),
+                asked_at: Some(
+                    18446744073709551551,
+                ),
+                moved: true,
+            },
+        },
+    ],
+    events: Some(
+        Carried {
+            epoch: 18446744073709551549,
+            seq: 18446744073709551548,
+        },
+    ),
+}

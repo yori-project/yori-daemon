@@ -4,7 +4,7 @@
 use super::dial::{dialer, telling};
 use super::{machines, relay, shown_ssh};
 use crate::Conn;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use std::time::Duration;
 use yori_client::Dials;
 use yori_client::reach::dial::Dialed;
@@ -86,13 +86,14 @@ async fn answer(link: &Connection, left: Duration) -> (Option<String>, Option<Ro
 /// Say hello on a new stream of `link`: the roles the machine gives this
 /// home now, where it says them.
 async fn roles_now(link: &Connection) -> Result<Option<Roles>> {
+    let major = link.major().context("it agreed on no protocol major")?;
     let (send, recv) = link.open_stream().await?;
-    match crate::hello_over(Box::new(recv), Box::new(send)).await {
+    match crate::hello_over(Box::new(recv), Box::new(send), major).await {
         // Another version's daemon, which answered: reached all the same.
         Err(e) if crate::speaks(&e).is_some() => Ok(None),
         Err(e) => Err(e),
-        // The roles it gives this home now, where it says them.
-        Ok(mut conn) if conn.version >= yori_proto::TELLS_SINCE => {
+        // The roles it gives this home now.
+        Ok(mut conn) => {
             let listed = conn.request(|id| ClientMsg::Subscribe { id, session: None, after: None }).await;
             Ok(match listed {
                 Ok(ServerMsg::Snapshot { sessions, .. }) => {
@@ -101,7 +102,6 @@ async fn roles_now(link: &Connection) -> Result<Option<Roles>> {
                 _ => None,
             })
         }
-        Ok(_) => Ok(None),
     }
 }
 
@@ -153,7 +153,7 @@ async fn tell_found(conn: &mut Conn, all: &[MachineInfo], checks: &[Check]) -> b
         };
         if let Some(refused) = tell {
             reached |= refused.is_none();
-            let tell = telling(conn, m.key, refused);
+            let tell = telling(m.key, refused);
             let _ = conn.request(tell).await;
         }
     }

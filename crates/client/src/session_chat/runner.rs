@@ -373,16 +373,20 @@ impl Runner {
     }
 
     /// Runs `work` as one step, on a blocking thread: it may wait for
-    /// another client of the home to let go of the folder. A step that
-    /// failed is told, and the runner stops.
+    /// another client of the home to let go of the folder. What a step that
+    /// succeeded has to tell is told; a step that failed is told, and the
+    /// runner stops.
     async fn step<T: Send + 'static>(
         &mut self,
         work: impl FnOnce(&Step<'_>) -> Result<T, Failure> + Send + 'static,
     ) -> Result<T, Stop> {
         let (place, clock) = (self.place.clone(), self.clock.clone());
-        let done = tokio::task::spawn_blocking(move || Step::begin(&place, clock).and_then(|step| work(&step))).await;
+        let done = tokio::task::spawn_blocking(move || Step::run(&place, clock, work)).await;
         let failure = match done {
-            Ok(Ok(value)) => return Ok(value),
+            Ok(Ok((value, told))) => {
+                told.into_iter().try_for_each(|event| self.tell(event))?;
+                return Ok(value);
+            }
             Ok(Err(failure)) => failure,
             Err(_) => return Err(Stop::Dropped),
         };

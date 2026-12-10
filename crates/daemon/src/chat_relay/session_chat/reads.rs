@@ -15,8 +15,10 @@
 //! reads where the chat is, so the newest few always cover it.
 
 use super::Roles;
-use serde::{Deserialize, Serialize};
+use crate::chat_relay::file_values::{device, present};
+use crate::wire::yori::files::m1 as wire;
 use std::collections::{BTreeMap, VecDeque};
+use wire::chat_relay_hot::reads::sent::reader::Reader as ReaderCase;
 use yori_proto::ChatDevice;
 
 /// How many of a chat's latest messages are remembered, with who sent
@@ -24,7 +26,7 @@ use yori_proto::ChatDevice;
 const LATELY: usize = 256;
 
 /// Whose read mark: a person, as D26 tells them apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::chat_relay) enum Reader {
     /// This machine's owners: its own socket and every device it trusts.
     Owners,
@@ -40,14 +42,14 @@ impl Reader {
 }
 
 /// A person's read mark, and what they haven't read past it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Mark {
     through: u64,
     unread: u64,
 }
 
 /// What each person has read of a chat.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::chat_relay) struct Reads {
     marks: BTreeMap<Reader, Mark>,
     /// The latest messages: each one's order and who sent it, oldest first.
@@ -71,7 +73,8 @@ impl Reads {
                 mark.unread += 1;
             }
         }
-        if self.lately.len() == LATELY
+        // A list a later release kept longer is cut to this one's length.
+        while self.lately.len() >= LATELY
             && let Some((forgotten, _)) = self.lately.pop_front()
         {
             self.forgotten_through = forgotten;
@@ -110,6 +113,66 @@ impl Reads {
             Reader::Member(key) => roles.has_role(key),
         });
         self.marks.len() != before
+    }
+
+    /// Its hot file's part.
+    pub fn to_wire(&self) -> wire::chat_relay_hot::Reads {
+        let owners = self
+            .marks
+            .get(&Reader::Owners)
+            .map(|mark| wire::chat_relay_hot::reads::ReadMark { through: mark.through, unread: mark.unread });
+        let members = self.marks.iter().filter_map(|(reader, mark)| match reader {
+            Reader::Member(device) => Some(wire::chat_relay_hot::reads::MemberMark {
+                device: device.to_vec(),
+                through: mark.through,
+                unread: mark.unread,
+            }),
+            Reader::Owners => None,
+        });
+        let sent = |(order, from): &(u64, Reader)| wire::chat_relay_hot::reads::Sent {
+            order: *order,
+            from: Some(from.to_wire()),
+        };
+        wire::chat_relay_hot::Reads {
+            owners,
+            members: members.collect(),
+            lately: self.lately.iter().map(sent).collect(),
+            forgotten_through: self.forgotten_through,
+        }
+    }
+
+    /// What its hot file's part holds.
+    pub fn from_wire(reads: wire::chat_relay_hot::Reads) -> Result<Reads, String> {
+        let owners = reads.owners.map(|mark| (Reader::Owners, Mark { through: mark.through, unread: mark.unread }));
+        let member = |mark: wire::chat_relay_hot::reads::MemberMark| {
+            Ok((Reader::Member(device(mark.device, "reader")?), Mark { through: mark.through, unread: mark.unread }))
+        };
+        let members = reads.members.into_iter().map(member).collect::<Result<Vec<_>, String>>()?;
+        let sent = |sent: wire::chat_relay_hot::reads::Sent| {
+            Ok((sent.order, Reader::from_wire(present(sent.from, "sender")?)?))
+        };
+        Ok(Reads {
+            marks: owners.into_iter().chain(members).collect(),
+            lately: reads.lately.into_iter().map(sent).collect::<Result<_, String>>()?,
+            forgotten_through: reads.forgotten_through,
+        })
+    }
+}
+
+impl Reader {
+    fn to_wire(self) -> wire::chat_relay_hot::reads::sent::Reader {
+        let reader = match self {
+            Reader::Owners => ReaderCase::Owners(wire::chat_relay_hot::reads::sent::reader::Owners {}),
+            Reader::Member(device) => ReaderCase::Member(device.to_vec()),
+        };
+        wire::chat_relay_hot::reads::sent::Reader { reader: Some(reader) }
+    }
+
+    fn from_wire(reader: wire::chat_relay_hot::reads::sent::Reader) -> Result<Reader, String> {
+        match present(reader.reader, "sender")? {
+            ReaderCase::Owners(_) => Ok(Reader::Owners),
+            ReaderCase::Member(key) => Ok(Reader::Member(device(key, "sender")?)),
+        }
     }
 }
 
@@ -169,5 +232,17 @@ mod tests {
         assert_eq!(reads.unread(KAI), LATELY as u64, "what is remembered after the mark");
         assert!(reads.read(KAI, many - 3, many));
         assert_eq!(reads.unread(KAI), 3);
+    }
+
+    #[test]
+    fn a_list_longer_than_this_release_keeps_is_cut_to_its_length_by_the_next_message() {
+        let mut longer = Reads::default();
+        let many = LATELY as u64 + 5;
+        longer.lately.extend((1..=many).map(|order| (order, Reader::Owners)));
+        let mut reads = Reads::from_wire(longer.to_wire()).unwrap();
+        reads.message(many + 1, Reader::Owners);
+        assert_eq!(reads.lately.len(), LATELY);
+        assert_eq!(reads.lately.front(), Some(&(7, Reader::Owners)));
+        assert_eq!(reads.forgotten_through, 6, "the newest of those cut");
     }
 }

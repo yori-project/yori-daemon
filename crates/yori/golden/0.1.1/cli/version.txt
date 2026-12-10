@@ -1,0 +1,3 @@
+yori 0.1.1 (a1b2c3d)
+yori 0.1.1 (a1b2c3d, local build)
+yori 0.1.1

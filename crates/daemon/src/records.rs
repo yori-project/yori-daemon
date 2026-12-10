@@ -2,12 +2,12 @@
 //! reconciled with the holders found, each terminal recorded where it
 //! belongs as it starts, and swept with a holder that is gone.
 
-use crate::grant::Starter;
-use crate::link::Link;
+use crate::file_body::say_replaced;
+use crate::grant::{RecordedStarter, Starter};
 use crate::log::log;
 use crate::state::{InSession, TerminalRecord};
 use crate::terminal::Terminal;
-use crate::{Daemon, holder, platform, state, terminal};
+use crate::{Daemon, holder, platform, state, terminal, test_hooks};
 use anyhow::{Context as _, Result, bail};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -21,34 +21,41 @@ impl Daemon {
         let loaded = tokio::task::spawn_blocking(move || state::load_terminals(&reading)).await;
         let mut migrated = Vec::new();
         match loaded.map_err(anyhow::Error::from).and_then(|r| r) {
-            Ok(Some((t, sessions))) => {
-                // The sessions and terminals these come back as keep their
-                // ids: nothing new takes one.
-                let ids = t.records.iter().filter_map(|r| r.session.as_ref()).flat_map(|s| [s.session, s.id]);
-                self.sessions.lock().unwrap().reserve(ids);
-                *self.records.lock().unwrap() = t.records.into_iter().map(|r| ((r.instance, r.terminal), r)).collect();
-                // A format 4 file held the sessions themselves.
+            Ok(state::Loaded::None) => {}
+            Ok(state::Loaded::Read { value: (t, sessions), kept, .. }) => {
+                self.take_records(t);
+                self.say_not_understood(&state::terminals_file(home), kept.not_understood());
+                for why in kept.skipped() {
+                    log!(self.config.log, "yori: a terminal's record this release can't hold is kept as it is: {why}");
+                }
+                *self.records_kept.lock().unwrap() = kept;
+                // A legacy format 4 file held the sessions themselves.
                 migrated = sessions;
             }
-            Ok(None) => {
+            Ok(state::Loaded::LeftAlone(file)) => {
                 self.records_left_alone.store(true, Ordering::SeqCst);
+                let why = self.note_left_alone(file);
                 log!(
                     self.config.log,
-                    "yori: {} is in a newer state format than this build reads; it is left as it is, and what \
-                     the programs of terminals already running started can't be ended if their holder dies",
+                    "yori: {} is left as it is ({why}), so if a running terminal's holder dies, what its program \
+                     started can't be ended",
                     state::terminals_file(home).display()
                 );
             }
             // Damaged: moved aside (never written over: the tokens of
             // running terminals may be in it), and this daemon starts afresh.
             Err(e) => match state::set_aside(&state::terminals_file(home)) {
-                Ok(aside) => log!(
-                    self.config.log,
-                    "yori: the terminals' records can't be read ({e:#}); moved them to {} and carrying on \
-                     without them",
-                    aside.display()
-                ),
+                Ok(aside) => {
+                    self.note_set_aside(&state::terminals_kind().kind, Some(&aside));
+                    log!(
+                        self.config.log,
+                        "yori: the terminals' records can't be read ({e:#}); moved them to {} and carrying on \
+                         without them",
+                        aside.display()
+                    )
+                }
                 Err(moving) => {
+                    self.note_set_aside(&state::terminals_kind().kind, None);
                     self.records_left_alone.store(true, Ordering::SeqCst);
                     log!(
                         self.config.log,
@@ -59,6 +66,38 @@ impl Daemon {
             },
         }
         self.load_sessions(home, migrated).await;
+    }
+
+    /// On start: the records, and the ended terminals' tokens, the last
+    /// daemon kept, its token key checked against this daemon's.
+    fn take_records(&self, t: state::Terminals) {
+        if t.token_key_fingerprint.is_some_and(|f| f != self.token_key.fingerprint()) {
+            log!(
+                self.config.log,
+                "yori: the terminals' tokens were signed with another key than {} holds now (it was replaced, \
+                 removed or couldn't be read): a call carrying a token the old key signed, of a terminal this \
+                 daemon doesn't know, is taken as from outside every terminal: it acts as this machine's owner",
+                crate::terminal_token::KEY_FILE
+            );
+        }
+        // The sessions and terminals these come back as keep their ids:
+        // nothing new takes one.
+        let ids = t.records.iter().filter_map(|r| r.session.as_ref()).flat_map(|s| [s.session, s.id]);
+        self.sessions.lock().unwrap().reserve(ids);
+        *self.records.lock().unwrap() = t.records.into_iter().map(|r| ((r.instance, r.terminal), r)).collect();
+        // The newest, as many as this daemon keeps.
+        let at_most = test_hooks::settings::ended_tokens_at_most(&self.config, MAX_ENDED_TOKENS);
+        let skip = t.ended.len().saturating_sub(at_most);
+        *self.ended_tokens.lock().unwrap() = t.ended.into_iter().skip(skip).collect();
+    }
+
+    /// On start: `items` of the state file at `path` are a later release's
+    /// that this one can't understand, kept as they are and never acted on.
+    pub(crate) fn say_not_understood(&self, path: &Path, items: usize) {
+        if items > 0 {
+            let items = crate::file_body::not_understood_items(items);
+            log!(self.config.log, "yori: {} holds {items}: kept as they are, never acted on", path.display());
+        }
     }
 
     /// On start, once every holder has been tried: a record of a terminal
@@ -81,34 +120,29 @@ impl Daemon {
         self.save_records();
     }
 
-    /// Terminal `t` started in `link`'s holder as `id`, with `token` in its
-    /// environment: keep its record, with its session. The caller writes it
-    /// down ([`Daemon::records_written`]; at start, [`Daemon::reconcile_records`]).
+    /// Terminal `t` started as `id` of holder `instance` with `token`, its
+    /// record kept from before its program started
+    /// ([`Daemon::record_start`]): the record has its program's Unix
+    /// session, its cgroup and its conversation too. The caller writes it
+    /// down ([`Daemon::records_written`]). An error if its record is gone
+    /// (its holder's sweep took it: its connection broke): the start
+    /// failed, since nothing would say whose a call from it is.
     pub(crate) fn record(
         &self,
-        link: &Link,
-        id: u64,
+        (instance, id): (u64, u64),
+        token: &str,
         t: &Terminal,
-        token: String,
         program_session: holder::sweep::Session,
-        cgroup: Option<String>,
-    ) {
-        let socket = link.socket.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let instance = link.hello.instance;
-        let record = TerminalRecord {
-            socket,
-            instance,
-            terminal: id,
-            name: t.address(),
-            token,
-            program_session: Some(program_session),
-            cgroup,
-            session: self.in_session(t),
-            seen: Vec::new(),
-            turns: 0,
-            conversation: t.conversation(),
+        cgroup: Option<PathBuf>,
+    ) -> Result<()> {
+        let mut records = self.records.lock().unwrap();
+        let Some(r) = records.get_mut(&(instance, id)).filter(|r| r.token == token) else {
+            bail!("its record went before it was listed (its holder's connection broke)");
         };
-        self.records.lock().unwrap().insert((record.instance, id), record);
+        r.program_session = Some(program_session);
+        r.cgroup = cgroup;
+        r.conversation = t.conversation();
+        Ok(())
     }
 
     /// Who started a terminal, as its listing names them: by
@@ -118,9 +152,10 @@ impl Daemon {
     /// socket (the name its local members go by); with their key's
     /// fingerprint; and as the person they are (D26): this machine's
     /// owners for its socket and its devices, else their key. `None` when
-    /// nothing says who started it (a build before M4).
-    pub(crate) fn starter_shown(&self, starter: Option<Starter>, name: Option<String>) -> Option<terminal::StartedBy> {
-        let starter = starter?;
+    /// it names nobody (a build before M4, or nobody the daemon can know):
+    /// never shown as anyone, the owners included.
+    pub(crate) fn starter_shown(&self, starter: RecordedStarter, name: Option<String>) -> Option<terminal::StartedBy> {
+        let starter = starter.starter()?;
         let (fingerprint, known, person) = match starter {
             Starter::ThisMachine => {
                 let user = std::env::var("USER").ok().filter(|u| !u.is_empty());
@@ -128,8 +163,10 @@ impl Daemon {
             }
             Starter::Key(bytes) => {
                 let key = yori_net::PublicKey::from_bytes(bytes).ok();
-                let trusted = key
-                    .and_then(|k| self.identity.read(|t| (t.name_of(&k).map(str::to_string), t.device(&k).is_some())));
+                let trusted = key.and_then(|k| {
+                    self.identity
+                        .read(|t| (t.name_of(&k).map(str::to_string), t.device(&k).is_some_and(|d| d.lets_in())))
+                });
                 let fingerprint = yori_net::fingerprint(&bytes);
                 let (known, device) = trusted.unwrap_or((None, false));
                 let person = if device { terminal::Person::Owner } else { terminal::Person::Key(bytes) };
@@ -183,24 +220,28 @@ impl Daemon {
         if self.records.lock().unwrap().remove(&(instance, id)).is_some() {
             self.save_records();
         }
+        self.forget_unknown_program((instance, id));
     }
 
-    /// Terminal record `r` goes as its program ended: its token still
-    /// names its starter, so a process of its that outlived
-    /// it (one the sweep didn't end) acts as that starter still, after
-    /// the terminal is removed too. The newest [`MAX_ENDED_TOKENS`] are
-    /// kept, in this daemon's memory only: after a restart such a process
-    /// is outside every terminal (sharing-and-security.md, the threat
-    /// model's honest limit).
-    fn ended_token(&self, r: &TerminalRecord) {
+    /// Terminal record `r` goes as its program ended (or as its start was
+    /// given up once its program may have run): its token still names its
+    /// starter, as the record has it, so a process of its that outlived it
+    /// (one the sweep didn't end) acts as that starter still, after the
+    /// terminal is removed too. The newest [`MAX_ENDED_TOKENS`] are kept,
+    /// and written down with the records, so a restart or a hand-over
+    /// keeps them: the caller saves the records. Once that many terminals
+    /// have ended since, the token names none; one this daemon made is
+    /// still known for its own ([`crate::terminal_token`]), and a call
+    /// carrying it is refused.
+    pub(crate) fn ended_token(&self, r: &TerminalRecord) {
         let Some(id) = r.session.as_ref().map(|s| s.id) else { return };
-        let starter = self.terminal_by_id(id).and_then(|t| t.started_by());
         let mut ended = self.ended_tokens.lock().unwrap();
-        ended.retain(|e| e.0 != r.token);
-        if ended.len() >= MAX_ENDED_TOKENS {
+        ended.retain(|e| e.token != r.token);
+        ended.push_back(state::EndedToken { token: r.token.clone(), terminal: id, starter: r.starter });
+        let at_most = test_hooks::settings::ended_tokens_at_most(&self.config, MAX_ENDED_TOKENS);
+        while ended.len() > at_most {
             ended.pop_front();
         }
-        ended.push_back((r.token.clone(), id, starter));
     }
 
     /// The holder of the terminals matching `which` is gone: end every
@@ -221,7 +262,7 @@ impl Daemon {
                 // Its cgroup first, which nothing in it can escape or
                 // outrun; then whatever left it, by token and session.
                 if let Some(cgroup) = &r.cgroup {
-                    match platform::limits::kill_terminal_cgroup(std::path::Path::new(cgroup)) {
+                    match platform::limits::kill_terminal_cgroup(cgroup) {
                         Ok(true) => {}
                         Ok(false) => {
                             log!(log, "yori: terminal {}'s cgroup still had processes after it was killed", r.name)
@@ -235,22 +276,32 @@ impl Daemon {
                 }
             }
             let Some(d) = me.upgrade() else { return };
+            d.stops.before_sweeping_records();
             for r in &swept {
                 d.ended_token(r);
             }
             let mut records = d.records.lock().unwrap();
             for r in &swept {
-                records.remove(&(r.instance, r.terminal));
+                // Only the record swept: a start since may have taken its
+                // key, with a token of its own.
+                let key = (r.instance, r.terminal);
+                if records.get(&key).is_some_and(|now| now.token == r.token) {
+                    records.remove(&key);
+                }
             }
             drop(records);
             d.save_records_now();
+            d.stops.records_swept();
         });
     }
 
     /// Write the terminals' records (off the async threads), unless this
-    /// daemon has no home or the file is a newer build's.
+    /// daemon has no home or the file is a later release's.
     pub(crate) fn save_records(&self) {
-        if self.config.home.is_none() || self.records_left_alone.load(Ordering::SeqCst) {
+        if self.config.home.is_none()
+            || self.records_left_alone.load(Ordering::SeqCst)
+            || !test_hooks::settings::background_writes(&self.config)
+        {
             return;
         }
         let me = self.me.clone();
@@ -262,7 +313,7 @@ impl Daemon {
     }
 
     /// [`Daemon::save_records`], returning once it is written, or why it
-    /// couldn't be (which it logs too). A newer build's file, left alone,
+    /// couldn't be (which it logs too). A later release's file, left alone,
     /// isn't an error: nothing is written to it, ever.
     pub(crate) async fn records_written(&self) -> Result<()> {
         let me = self.me.upgrade().context("the daemon is stopping")?;
@@ -306,12 +357,22 @@ impl Daemon {
     fn write_records_locked(&self) -> Result<()> {
         let Some(home) = &self.config.home else { return Ok(()) };
         self.stops.before_writing_records();
-        let records = state::Terminals { records: self.records.lock().unwrap().values().cloned().collect() };
-        let saved = state::save_terminals(home, &records);
-        if let Err(e) = &saved {
-            log!(self.config.log, "yori: the terminals' records couldn't be kept: {e:#}");
+        let records = state::Terminals {
+            records: self.records.lock().unwrap().values().cloned().collect(),
+            ended: self.ended_tokens.lock().unwrap().iter().cloned().collect(),
+            token_key_fingerprint: Some(self.token_key.fingerprint()),
+        };
+        let saved = state::save_terminals(home, &records, &mut self.records_kept.lock().unwrap());
+        match saved {
+            Ok(replaced) => {
+                say_replaced(&self.config.log, "the terminals' records", &replaced);
+                Ok(())
+            }
+            Err(e) => {
+                log!(self.config.log, "yori: the terminals' records couldn't be kept: {e:#}");
+                Err(e)
+            }
         }
-        saved
     }
 }
 

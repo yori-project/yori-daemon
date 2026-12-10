@@ -3,8 +3,9 @@
 //! program joins its terminal's cgroup and gets its `RLIMIT_NPROC`
 //! ([`BeforeExec`]) before it can start anything.
 //!
-//! In the child, in order: the limits; signal dispositions and the signal
-//! mask back to their defaults; a new session, with the PTY as its
+//! In the child, in order: every signal blocked; the limits; signal
+//! dispositions back to their defaults; no signal blocked (as for every
+//! program, `platform::command`); a new session, with the PTY as its
 //! controlling terminal; every descriptor but the PTY marked
 //! close-on-exec. The program is the user's shell as a login shell
 //! (`-zsh`), or `argv[0]` found on the program's `PATH`; it runs in `cwd`
@@ -88,13 +89,13 @@ pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std:
     let mut cmd = match program.argv {
         None => {
             let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
-            let mut cmd = std::process::Command::new(&shell);
+            let mut cmd = crate::platform::command::new(&shell);
             cmd.arg0(format!("-{name}"));
             cmd
         }
         Some(argv) => {
             let Some((first, rest)) = argv.split_first() else { bail!("the command is empty") };
-            let mut cmd = std::process::Command::new(resolve(first, &cwd, get("PATH").as_deref())?);
+            let mut cmd = crate::platform::command::new(resolve(first, &cwd, get("PATH").as_deref())?);
             cmd.arg0(first).args(rest);
             cmd
         }
@@ -106,16 +107,17 @@ pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std:
         .open(slave)
         .with_context(|| format!("opening {}", slave.display()))?;
     cmd.env_clear().envs(env).current_dir(&cwd).stdin(tty.try_clone()?).stdout(tty.try_clone()?).stderr(tty);
+    let masks = crate::platform::command::Masks::new();
     // SAFETY: everything below is async-signal-safe system calls on values
     // made before the fork; nothing allocates.
     unsafe {
         cmd.pre_exec(move || {
+            masks.block_all();
             before.apply()?;
             for signal in [libc::SIGCHLD, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGALRM] {
                 libc::signal(signal, libc::SIG_DFL);
             }
-            let empty: libc::sigset_t = std::mem::zeroed();
-            libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
+            masks.unblock_all();
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -163,22 +165,23 @@ pub fn spawn_exec(program: ExecProgram, before: BeforeExec, stdio: Stdio) -> Res
         bail!("{} isn't a folder", cwd.display());
     }
     let (login, args) = login_command(&shell, &program.argv);
-    let mut cmd = std::process::Command::new(&login);
+    let mut cmd = crate::platform::command::new(&login);
     cmd.args(&args);
     let (stdin, stdout, stderr) = stdio;
     cmd.env_clear().envs(env).current_dir(&cwd).stdin(stdin).stdout(stdout).stderr(stderr);
+    let masks = crate::platform::command::Masks::new();
     // SAFETY: as in `spawn`: async-signal-safe system calls on values made
     // before the fork; nothing allocates.
     unsafe {
         cmd.pre_exec(move || {
+            masks.block_all();
             before.apply()?;
             for signal in
                 [libc::SIGCHLD, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGALRM, libc::SIGPIPE]
             {
                 libc::signal(signal, libc::SIG_DFL);
             }
-            let empty: libc::sigset_t = std::mem::zeroed();
-            libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
+            masks.unblock_all();
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }

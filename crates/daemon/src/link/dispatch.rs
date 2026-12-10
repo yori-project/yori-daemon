@@ -3,11 +3,12 @@
 
 use super::input::tell_let_go;
 use super::{Begun, ExecEvent, Link, is_folder};
+use crate::log::log;
 use crate::{Daemon, TaskGuard};
 use std::sync::{Arc, Weak};
 use tokio::io::AsyncRead;
-use yori_proto::holder::{self as hp, FromHolder};
-use yori_proto::{MAX_EXEC_OUTPUT, Stream, recv};
+use yori_proto::holder::{self as hp, FromHolder, Received};
+use yori_proto::{MAX_EXEC_OUTPUT, Stream, recv_frame};
 
 impl Link {
     /// Start reading the holder: output to its terminals, exits and the end of
@@ -16,11 +17,21 @@ impl Link {
         let link = Arc::downgrade(self);
         let reader = TaskGuard::spawn(async move {
             loop {
-                let msg = recv::<_, FromHolder>(&mut rd).await;
+                let frame = recv_frame(&mut rd).await;
                 let (Some(link), Some(daemon)) = (link.upgrade(), daemon.upgrade()) else { return };
-                match msg {
-                    Ok(Some(msg)) => link.dispatch(&daemon, msg),
+                let received = match frame {
+                    Ok(Some(frame)) => link.speaks.decode(&frame),
                     Ok(None) => return daemon.holder_gone(&link, "it hung up"),
+                    Err(e) => Err(e),
+                };
+                match received {
+                    Ok(Received::Message(msg)) => link.dispatch(&daemon, msg),
+                    // A later release's, which it sends only to a daemon
+                    // whose capabilities say it reads it.
+                    Ok(Received::Unknown) => {}
+                    Ok(Received::Refused(why)) => {
+                        log!(daemon.config.log, "yori: a message from holder {} was refused: {why}", link.hello.pid);
+                    }
                     Err(e) => return daemon.holder_gone(&link, &format!("{e:#}")),
                 }
             }
@@ -30,11 +41,7 @@ impl Link {
 
     pub(super) fn dispatch(self: &Arc<Self>, daemon: &Daemon, msg: FromHolder) {
         match msg {
-            FromHolder::Spawned { id, pid } => {
-                self.started(hp::Started { id, pid, started: None, cgroup: None }, None);
-            }
-            FromHolder::Started(started) => self.started(started, None),
-            FromHolder::StartedIn { started, folder } => self.started(started, folder.filter(|f| is_folder(f))),
+            FromHolder::Started { started, folder } => self.started(started, folder.filter(|f| is_folder(f))),
             FromHolder::SpawnFailed { id, reason } => {
                 let was_exec = {
                     let mut inner = self.inner.lock().unwrap();
@@ -97,7 +104,7 @@ impl Link {
                 }
             }
             // Only ever the first messages, read by `connect`.
-            FromHolder::Terminals(_) | FromHolder::Busy | FromHolder::StartedFolders(_) => {}
+            FromHolder::Terminals { .. } | FromHolder::Busy => {}
         }
     }
 

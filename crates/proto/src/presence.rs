@@ -1,6 +1,6 @@
 //! Who is at one terminal, on its channel.
 
-use crate::{Fingerprint, Role, shape};
+use crate::{Fingerprint, Role};
 use serde::{Deserialize, Serialize};
 
 /// One terminal's presence, on its channel: its size, who
@@ -27,28 +27,6 @@ impl Presence {
     pub fn watchers(&self) -> impl Iterator<Item = &Present> {
         self.members.iter().filter(|m| m.watching)
     }
-
-    /// Whether member `id` is "you" to connection `me`: [`same_person`],
-    /// by the roles this presence gives them.
-    pub fn is_you(&self, me: u64, id: u64) -> bool {
-        let owner = |id| self.member(id).is_some_and(|m| m.role == Role::Owner);
-        same_person(me, owner(me), id, owner(id))
-    }
-}
-
-/// Whether connection `them` (an Owner of the session or not: `owner`) is
-/// the same person as connection `me` (an Owner of this machine, or not:
-/// `me_owner`), as far as a client can tell (D26): the same connection,
-/// or both Owners, since every Owner of a session is one of this machine's
-/// owners (a member's grant never gives Owner) and its owners are one
-/// person, whichever device or socket each window is on. A member's other
-/// windows (their key) are matched by key, by the client.
-///
-/// An interim rule, in one place for the client crate (the app) and
-/// `yori attach`: protocol 20 gives each `Present` a `you` from the daemon,
-/// which decides who is one person, and this goes.
-pub fn same_person(me: u64, me_owner: bool, them: u64, owner: bool) -> bool {
-    me == them || (me_owner && owner)
 }
 
 /// A member of a session as one terminal's [`Presence`] shows them.
@@ -66,24 +44,19 @@ pub struct Present {
     /// who drives it (D26), the lead or another of their connections.
     pub driving: bool,
     /// They look at this terminal now, as their client said (`Looking`): only
-    /// while they watch it. A report, deciding nothing. Version 16.
-    #[serde(default, skip_serializing_if = "shape::before_16", deserialize_with = "shape::since_16")]
+    /// while they watch it. A report, deciding nothing.
     pub looking: bool,
     /// They ask this terminal's driver for control now:
     /// every watcher sees who asks. Per person, as `driving` (D26): every
-    /// window of the asker's that watches it. Version 18.
-    #[serde(default, skip_serializing_if = "shape::before_18", deserialize_with = "shape::since_18")]
+    /// window of the asker's that watches it.
     pub asking: bool,
     /// They are the receiving connection's own person (D26), as the
-    /// daemon decides it: replaces a client's guess
-    /// ([`same_person`]). Version 20.
-    #[serde(default, skip_serializing_if = "shape::before_20", deserialize_with = "shape::since_20")]
+    /// daemon decides it, never a client.
     pub you: bool,
     /// The connection that asked, and its ask's place among those waiting
     /// on this terminal, 0 the first: the order the daemon
     /// keeps, so the driver's card is the first's. `None` on every other
-    /// window of the asker, and for anyone not asking. Version 20.
-    #[serde(default, skip_serializing_if = "shape::before_20", deserialize_with = "shape::since_20")]
+    /// window of the asker, and for anyone not asking.
     pub ask_order: Option<u32>,
 }
 

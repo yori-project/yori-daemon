@@ -1,26 +1,32 @@
 //! TLS over TCP to a relay:
 //! straight to it, never through a web proxy, to an address of each kind
 //! at once; then TLS, end to end with the relay, and the HTTPS request
-//! that switches it to the relay's frames ([`yori_relay_protocol::handshake::tcp`]). Its
+//! that switches it to the relay's frames in the newest protocol major
+//! both speak ([`yori_relay_protocol::handshake::tcp`]). Its
 //! addresses are those the relay was last found at that this machine has
 //! a route to, looked up again if there are none; it goes from the address
 //! the endpoint it stands in for is bound to alone, when it is, and only
 //! to those its send rule holds toward (a relay
 //! connection over TCP goes by the rule its socket's flows do).
 //!
-//! How it failed is told apart ([`TcpFailed`]): no connection made, one
-//! made that then said nothing in time, a certificate that isn't the
-//! relay's or is past its dates, the relay turning it away at a limit, or
-//! anything else ([`yori_net::relay::Why`] says what each is).
+//! How it failed is told apart ([`TcpFailed`]): the relay's name with no
+//! address, no connection made, one made that then said nothing in time,
+//! a certificate that isn't the relay's or is past its dates, the relay
+//! turning it away at a limit or speaking no protocol major this machine
+//! does, or anything else
+//! ([`yori_net::relay::Why`] says what each is).
 
 use super::cut::Cuttable;
 use super::first::{first, first_of_each};
-use super::open::{Opened, Outward, Relays, Transport, addresses, race, until};
+use super::open::{Found, Opened, Outward, Relays, Transport, race, until};
 use anyhow::Context as _;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use tokio::net::TcpStream;
+use yori_net::relay::Words;
 use yori_relay_protocol::handshake::tcp::{self, Opening};
+use yori_relay_protocol::major::SPOKEN;
+use yori_relay_protocol::majors::Majors;
 use yori_relay_protocol::upgrade::answer::{NotSwitched, TurnedAway};
 
 /// How long a TCP connection to the relay has to be made.
@@ -34,6 +40,9 @@ pub(super) const TCP_PATIENCE: Duration = CONNECT_PATIENCE.saturating_add(ANSWER
 
 /// Why TLS over TCP gave no connection.
 pub enum TcpFailed {
+    /// No address of the relay's this machine has a route to was kept, and
+    /// the lookup of its name found none, and why.
+    Unresolved(Words),
     /// No TCP connection was made at all, and why.
     Unconnected(String),
     /// A connection was made, and its TLS or the relay's answer didn't
@@ -47,15 +56,20 @@ pub enum TcpFailed {
     /// The relay turned the connection away at one of its limits, and
     /// why.
     TurnedAway(TurnedAway),
+    /// The relay speaks none of the protocol majors this machine asked
+    /// for: those it listed.
+    NoMajorInCommon(Majors),
     Other(anyhow::Error),
 }
 
 impl std::fmt::Display for TcpFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            TcpFailed::Unresolved(why) => why.fmt(f),
             TcpFailed::Unconnected(why) | TcpFailed::Certificate(why) | TcpFailed::Expired(why) => f.write_str(why),
             TcpFailed::Stalled => f.write_str("it connected, then said nothing in time"),
             TcpFailed::TurnedAway(why) => why.fmt(f),
+            TcpFailed::NoMajorInCommon(majors) => majors.fmt(f),
             TcpFailed::Other(e) => write!(f, "{e:#}"),
         }
     }
@@ -63,13 +77,16 @@ impl std::fmt::Display for TcpFailed {
 
 /// TLS over TCP to the relay `relays` names, from `outward`, checked
 /// with `tls`, then the request that switches to the relay protocol;
-/// every wait cut to what is left before `relays.by`.
+/// every wait cut to what is left before `relays.by`. Where no address of
+/// the relay's is kept, it takes what `lookup`, the connection's one lookup
+/// of its name, found.
 pub(super) async fn over_tcp(
     relays: Relays<'_>,
     tls: rustls::ClientConfig,
     outward: Outward<'_>,
+    lookup: impl Future<Output = Found>,
 ) -> Result<Opened, TcpFailed> {
-    let stream = connect(relays, outward).await?;
+    let stream = connect(relays, outward, lookup).await?;
     match tokio::time::timeout_at(until(ANSWER_PATIENCE, relays.by), opened(relays.host, relays.port, tls, stream))
         .await
     {
@@ -80,11 +97,15 @@ pub(super) async fn over_tcp(
 
 /// A TCP connection to the relay: to an address of each kind at once of
 /// those it goes to ([`over_tcp_to`]), the first made taken.
-async fn connect(relays: Relays<'_>, outward: Outward<'_>) -> Result<TcpStream, TcpFailed> {
+async fn connect(
+    relays: Relays<'_>,
+    outward: Outward<'_>,
+    lookup: impl Future<Output = Found>,
+) -> Result<TcpStream, TcpFailed> {
     let Relays { cached, port, .. } = relays;
     let mut routed = over_tcp_to(cached.addresses(), outward, race::has_route);
     if routed.is_empty() {
-        let found = addresses(relays).await.map_err(|e| TcpFailed::Unconnected(format!("{e:#}")))?;
+        let found = lookup.await.map_err(TcpFailed::Unresolved)?;
         cached.found(&found);
         routed = over_tcp_to(cached.addresses(), outward, |_| true);
     }
@@ -125,7 +146,7 @@ async fn opened(host: &str, port: u16, tls: rustls::ClientConfig, stream: TcpStr
     // Each frame is a packet someone waits for: never held for the next.
     stream.set_nodelay(true).map_err(|e| TcpFailed::Other(e.into()))?;
     let (stream, cut) = Cuttable::new(stream);
-    let (link, exported) = tcp::over_stream(stream, host, port, tls).await.map_err(failed)?;
+    let (link, exported) = tcp::over_stream(stream, host, port, tls, &SPOKEN).await.map_err(failed)?;
     Ok(Opened { link, exported, transport: Transport::Tcp, cut: Some(cut), from: None })
 }
 
@@ -134,6 +155,7 @@ fn failed(opening: Opening) -> TcpFailed {
     match opening {
         Opening::Tls(e) => failed_tls(e),
         Opening::Switch(NotSwitched::TurnedAway(why)) => TcpFailed::TurnedAway(why),
+        Opening::Switch(NotSwitched::NoMajorInCommon(majors)) => TcpFailed::NoMajorInCommon(majors),
         Opening::Switch(other) => TcpFailed::Other(other.into()),
         Opening::Name(why) => TcpFailed::Other(anyhow::anyhow!(why)),
         Opening::Request(e) => TcpFailed::Other(e.into()),

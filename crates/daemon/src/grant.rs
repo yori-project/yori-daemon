@@ -2,7 +2,6 @@
 //! **peer**, handed to [`crate::Daemon::serve`] by the transport that
 //! accepted it (D3, D18), never taken from anything the client says.
 
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use yori_net::PublicKey;
@@ -148,12 +147,47 @@ impl Peer {
 /// Who started a terminal: a key, so every connection with
 /// it counts (another window of the same device, a reconnect, after a
 /// restart), or this machine's own socket. Kept in `sessions.state`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Starter {
     ThisMachine,
     /// The device key's 32 bytes: decided by the key itself, never by its
     /// fingerprint, which is only a label.
     Key([u8; 32]),
+}
+
+/// Who started a terminal, as the daemon knows it: kept with it in
+/// memory, in its record (`terminals.state`) and in its entry in
+/// `sessions.state`. It decides whose authority a call from inside the
+/// terminal has, and whether a member counts as its starter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordedStarter {
+    /// Who started it.
+    Named(Starter),
+    /// Nobody named: a terminal of a build before M4, which only this
+    /// machine's own socket could start, so this machine's owner's; or a
+    /// record of legacy, given its starter as its terminal is adopted.
+    Unnamed,
+    /// Nothing says who started it: its record was made again from its
+    /// holder's word as its terminal was taken over, with no entry in the
+    /// sessions file to name its starter. A call from inside it is
+    /// refused, and no member counts as its starter, so a member's
+    /// terminal is never taken for the owner's.
+    Unknown,
+}
+
+impl RecordedStarter {
+    /// Who started it, if it names anyone.
+    pub fn starter(self) -> Option<Starter> {
+        match self {
+            RecordedStarter::Named(starter) => Some(starter),
+            RecordedStarter::Unnamed | RecordedStarter::Unknown => None,
+        }
+    }
+
+    /// Whether `me` is named its starter: never for one that names nobody.
+    pub fn is(self, me: Starter) -> bool {
+        self == RecordedStarter::Named(me)
+    }
 }
 
 /// Where a connection was made from: a fact of its own, since a call from

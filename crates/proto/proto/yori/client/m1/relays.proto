@@ -1,0 +1,93 @@
+// What a client and a daemon say about relays: pairing and inviting
+// someone outside this machine's networks, adding a machine reached at its
+// relay, what this home keeps of a machine's relay, letting a key in
+// through this machine's relay, and this machine's own home relay.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/invites.proto";
+import "yori/client/m1/machines.proto";
+import "yori/client/m1/pairing.proto";
+
+// What a daemon is asked about relays, each on channel 0. Refused, where
+// it needs one, when this machine uses no relay.
+message RelayAsk {
+  oneof ask {
+    // As `PairOpen`, at this machine's home relay while the window lasts.
+    PairOpen pair_open = 1;
+    // As `Invite`, at this machine's home relay while the invite lives.
+    Invite invite = 2;
+    // As `MachineAdd`, for a machine whose home relay is `relay`.
+    MachineAdd machine_add = 3;
+    // Owner of the machine, on its own socket only: change what this home
+    // keeps of machine `who`'s relay. Answered `Done`.
+    MachineRelayChange machine_relay = 4;
+    // An Owner of the machine, from another machine: let this
+    // connection's key in through this machine's home relay from now on,
+    // or no longer. Answered `Done`.
+    bool reach_me = 5;
+  }
+
+  message MachineAdd {
+    bytes key = 1;
+    string name = 2;
+    repeated string addresses = 3;
+    Gives gives = 4;
+    string relay = 5;
+    // 32 bytes.
+    optional bytes let_in_by = 6;
+    JoinedAt joined_at = 7;
+  }
+
+  // Where a join reached the machine, and so how it is dialed from then
+  // on.
+  enum JoinedAt {
+    JOINED_AT_UNSPECIFIED = 0;
+    // At its `y1:` address: dialed through its relay.
+    JOINED_AT_RELAY = 1;
+    // At one of its addresses: dialed there.
+    JOINED_AT_ADDRESSES = 2;
+  }
+
+  message MachineRelayChange {
+    string who = 1;
+    oneof change {
+      // The machine's home relay is this now, as it told, or it has none.
+      Home home = 2;
+      // Dial it through its home relay from now on, or only at its
+      // addresses.
+      bool dial = 3;
+      // The addresses it told last, inside a connection through its
+      // relay.
+      Addresses told = 4;
+    }
+  }
+
+  message Home {
+    oneof home {
+      string relay = 1;
+      NoRelay none = 2;
+    }
+  }
+
+  message Addresses {
+    repeated string addresses = 1;
+  }
+}
+
+// To every connection of an Owner of the machine, after `Welcome`: this
+// machine's home relay, or why it has none.
+message HomeRelay {
+  oneof relay {
+    At at = 1;
+    NoRelay none = 2;
+  }
+
+  message At {
+    // The relay, as it is written.
+    string relay = 1;
+    // This machine's `y1:` address there.
+    string address = 2;
+  }
+}

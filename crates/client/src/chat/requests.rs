@@ -11,10 +11,9 @@ impl Client {
     /// device (again whatever wasn't said taken, [`Client::chat_taken`]),
     /// each thing posted from then on, and the chat's status as it
     /// changes ([`chat::Watch::next`]). The watch is kept across
-    /// connections. Anyone with a role in the session may; a daemon
-    /// without [`Feature::Chat`](crate::Feature::Chat) is never asked. Dropping the watch ends it.
+    /// connections. Anyone with a role in the session may. Dropping the
+    /// watch ends it.
     pub fn watch_chat(&self, session: &SessionId) -> Result<chat::Watch, Error> {
-        self.core.needs_chat()?;
         let (told, events) = mpsc::channel(64);
         // Not aborted when the watch is dropped: it then sees its events
         // end and closes the watch's channel first.

@@ -9,6 +9,7 @@ use crate::key_changing::ChangingKeys;
 use crate::log::log;
 use crate::session::Sessions;
 use crate::state_writes::Writes;
+use crate::terminal_token::TokenKey;
 use crate::{
     Daemon, chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees,
 };
@@ -23,7 +24,7 @@ impl Daemon {
     /// A daemon with no home: its holders run in this process and nothing
     /// outlives it. For tests and the scenario harness's in-process machines.
     pub fn new() -> Arc<Self> {
-        Self::with(Config::new(None, None, version::info("in-process"), Launch::InProcess))
+        Self::with(Config::new(None, None, version::info("in-process"), Launch::InProcess, Vec::new()))
     }
 
     /// Start a daemon: adopt the holders in its home and restore their
@@ -44,6 +45,10 @@ impl Daemon {
             state::clean_temps(&home.join("state"));
             state::clean_temps(&state::screens_dir(&home));
             state::clean_temps(&history::dir(&home));
+            // Every last screen in its file major before anyone is answered.
+            let screens = home.clone();
+            let left = tokio::task::spawn_blocking(move || state::write_legacy_screens_again(&screens)).await?;
+            daemon.say_screens_left(left);
             // Each session takes its tabs back as it comes back.
             daemon.load_structure(&home).await;
             // Each session's history, before any comes back.
@@ -51,8 +56,10 @@ impl Daemon {
             tokio::task::spawn_blocking(move || history.load()).await?;
             daemon.adopt_all(&home).await?;
             // Every terminal that comes back has: a pane of one that didn't
-            // leaves its tab now.
-            daemon.sessions.lock().unwrap().settle_structure();
+            // leaves its tab now, and a session that isn't there ended
+            // while no daemon ran.
+            let there = daemon.sessions_there();
+            daemon.sessions.lock().unwrap().settle_structure(there.as_ref());
             // Solo sessions' tabs are gone from the file, nothing copied.
             let dropped = daemon.sessions.lock().unwrap().take_dropped_solo();
             if dropped > 0 {
@@ -63,11 +70,12 @@ impl Daemon {
                     if dropped == 1 { "" } else { "s" }
                 );
             }
-            // A session that didn't come back ended while no daemon ran.
-            let live: BTreeSet<u64> = daemon.sessions.lock().unwrap().iter().map(|s| s.id).collect();
-            daemon.history.settle(&live);
-            // And so did its chat.
-            daemon.read_chats(live).await;
+            // A session that isn't there: its history says it ended, and
+            // its chat goes.
+            if let Some(there) = &there {
+                daemon.history.settle(there);
+            }
+            daemon.read_chats(there).await;
             // A helper whose parent ended while no daemon ran ends now.
             daemon.end_orphaned_helpers();
         }
@@ -79,13 +87,17 @@ impl Daemon {
         Ok(daemon)
     }
 
-    fn with(config: Config) -> Arc<Self> {
+    pub(crate) fn with(config: Config) -> Arc<Self> {
         let events = Events::new();
         let history =
             history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
         // Said once the daemon listens ([`Daemon::limits_said`]).
         let (identity, mut said) = Identity::load(config.home.as_deref().or(config.identity.as_deref()));
         said.extend(config::for_tests_said(&config));
+        let (token_key, token_said) = TokenKey::of_home(config.home.as_deref());
+        said.extend(token_said);
+        // A later release's trust store, left as it is from the start.
+        let left_alone = identity.left_alone().into_iter().collect();
         let join_log = config.log.clone();
         let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
         let repositories = worktrees::Repositories::new(
@@ -103,12 +115,12 @@ impl Daemon {
                 Sessions::with_events(events.clone())
                     .with_history(history.clone())
                     .on_removed({
-                        // Its invites and members go with it, off
-                        // the sessions' lock.
+                        // Whether it ended is decided off the sessions'
+                        // lock, and what it had goes with it only then.
                         let me = me.clone();
                         Arc::new(move |id| {
                             if let (Some(d), Ok(runtime)) = (me.upgrade(), tokio::runtime::Handle::try_current()) {
-                                runtime.spawn(async move { d.session_gone(id).await });
+                                runtime.spawn(async move { d.session_removed(id).await });
                             }
                         })
                     })
@@ -129,6 +141,9 @@ impl Daemon {
             keyed: Mutex::new(BTreeMap::new()),
             helpers_starting: tokio::sync::Mutex::new(()),
             ended_tokens: Mutex::new(std::collections::VecDeque::new()),
+            unknown_programs: Mutex::new(BTreeMap::new()),
+            token_key,
+            starts_in_flight: Default::default(),
             conns: Mutex::new(BTreeMap::new()),
             moving: tokio::sync::Mutex::new(()),
             member_ids: Mutex::new(BTreeSet::new()),
@@ -157,7 +172,10 @@ impl Daemon {
             repositories,
             worktree_generations,
             worktree_sizes,
-            state_too_new: AtomicBool::new(false),
+            left_alone: Mutex::new(left_alone),
+            set_aside: Mutex::new(Vec::new()),
+            restart_left_alone: AtomicBool::new(false),
+            restart_kept: Mutex::new(state::RestartKept::default()),
             lost: Mutex::new(Vec::new()),
             ended: Mutex::new(Vec::new()),
             records: Mutex::new(BTreeMap::new()),
@@ -165,6 +183,7 @@ impl Daemon {
             seen_owed: AtomicBool::new(false),
             seen_writing: AtomicBool::new(false),
             records_left_alone: AtomicBool::new(false),
+            records_kept: Mutex::new(state::TerminalsKept::default()),
             records_sealed: AtomicBool::new(false),
             kept_sessions: Mutex::new(BTreeMap::new()),
             kept_terminals: Mutex::new(BTreeMap::new()),
@@ -172,8 +191,9 @@ impl Daemon {
             sessions_due: AtomicBool::new(false),
             sessions_sealed: AtomicBool::new(false),
             sessions_left_alone: AtomicBool::new(false),
-            sessions_unread: AtomicBool::new(false),
-            writing_structure: Mutex::new(()),
+            sessions_kept: Mutex::new(state::SessionsKept::default()),
+            sessions_of_a_later_release: AtomicBool::new(false),
+            writing_structure: Mutex::new(None),
             structure_due: AtomicBool::new(false),
             structure_sealed: AtomicBool::new(false),
             structure_left_alone: AtomicBool::new(false),
@@ -200,6 +220,20 @@ impl Daemon {
     /// Give the slice its memory guard (unless it has one) and say which
     /// limits are in force. Moves this daemon out of a terminal's cgroup
     /// first, if it was started in one, so ending that terminal never ends it.
+    /// Say each last screen left as it was at start: one a later release
+    /// wrote is noted for the status, too.
+    fn say_screens_left(&self, left: Vec<state::ScreenLeft>) {
+        for screen in left {
+            match screen {
+                state::ScreenLeft::Unwritten(words) => log!(self.config.log, "yori: {words}"),
+                state::ScreenLeft::Newer(path, file) => {
+                    let why = self.note_left_alone(file);
+                    log!(self.config.log, "yori: the last screen {} is left as it is: {why}", path.display());
+                }
+            }
+        }
+    }
+
     async fn guard_memory(&self) {
         match platform::limits::leave_terminal_cgroup() {
             Ok(None) => {}

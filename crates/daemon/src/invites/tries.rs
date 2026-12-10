@@ -31,7 +31,7 @@ impl Daemon {
         };
         let now = identity::now();
         match self.identity.read(|t| t.invite(invite).cloned()).flatten() {
-            Some(i) if !i.is_live(now) => return Err(GONE.into()),
+            Some(i) if i.lets_in(now).is_none() => return Err(GONE.into()),
             Some(i) if i.joins_all_taken() => return Err(ALL_TAKEN.into()),
             Some(_) => {}
             None => return Err(GONE.into()),
@@ -64,6 +64,6 @@ impl Daemon {
             }
             Err(e) => log!(self.config.log, "yori: invite {} couldn't be taken away: {e:#}", show_id(id)),
         }
-        self.invite_ended(id, InviteEnd::Failed, "3 joins with it failed, so it was revoked").await;
+        self.invite_ended(id, InviteEnd::Failed).await;
     }
 }

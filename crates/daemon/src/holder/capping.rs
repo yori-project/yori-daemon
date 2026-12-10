@@ -185,7 +185,7 @@ impl Holder {
         }
     }
 
-    /// Its limits, for the daemon (revision 3).
+    /// Its limits, for the daemon.
     pub(super) fn limits(&self) -> hp::Limits {
         let terminals: Vec<Arc<Held>> = self.terminals.lock().unwrap().values().cloned().collect();
         let terminals = terminals

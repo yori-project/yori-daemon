@@ -7,6 +7,7 @@ use crate::log::Log;
 use crate::{files, holder, link, platform};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use yori_proto::keeping::FileKind;
 use yori_proto::{self as proto, BuildInfo};
 
 /// Where a daemon starts its holders.
@@ -32,8 +33,7 @@ pub struct Config {
     pub home: Option<PathBuf>,
     /// The daemon's socket, removed when it hands over.
     pub socket: Option<PathBuf>,
-    /// Which build this daemon is: its holders are this build's, and it
-    /// decides by it which builds may take over (the forward-only rule).
+    /// Which build this daemon is: its holders are this build's.
     pub build: BuildInfo,
     /// Where it starts its holders.
     pub launch: Launch,
@@ -54,8 +54,35 @@ pub struct Config {
     /// been tried and before it prunes the exited screens, until let go.
     #[cfg(feature = "test-hooks")]
     pub before_pruning: Option<std::sync::Arc<crate::test_hooks::holds::HoldEnded>>,
+    /// Tests only: the terminals' records and the sessions are written
+    /// only where the daemon waits for the write, never behind a change, so
+    /// a test sees what those writes alone leave.
+    #[cfg(feature = "test-hooks")]
+    pub only_awaited_writes: bool,
+    /// Tests only: how long a call from a terminal being started, and a
+    /// hand-over, wait for starts in flight to settle, in place of the
+    /// daemon's own bounds.
+    #[cfg(feature = "test-hooks")]
+    pub starts_settle_within: Option<Duration>,
+    /// Tests only: how many ended terminals' tokens it keeps, in place of
+    /// the daemon's own bound.
+    #[cfg(feature = "test-hooks")]
+    pub ended_tokens_at_most: Option<usize>,
+    /// Tests only: how many reads of a legacy holder's program's own
+    /// environment, as its terminal is taken over with no record, read as
+    /// none, as a program's in the middle of an exec does.
+    #[cfg(feature = "test-hooks")]
+    pub program_reads_missed: usize,
+    /// Tests only: its pairing dials offer these protocol names alone, as
+    /// a daemon of another release's do (`yori-pair` alone: 0.1.1's).
+    #[cfg(feature = "test-hooks")]
+    pub pairing_offers: Option<&'static [&'static [u8]]>,
     /// Where file requests and execs start, and where puts go.
     pub places: Places,
+    /// The kinds of file in its home that clients keep (the chat
+    /// folder's), which it never opens: a hand-over checks the successor
+    /// reads them too.
+    pub clients_files: Vec<FileKind>,
     /// Where its device key, trust store and `config.toml` are kept when
     /// it has no `home` (the scenario harness's in-process machines, whose
     /// state outlives nothing but whose identity and settings are on disk
@@ -166,6 +193,12 @@ pub(crate) const ANY_PORT_NOTE: &str =
 /// [`proto::timers::SWITCH_VAR`], [`yori_net::nearby::TEST_LAN_VAR`]).
 pub use yori_proto::test_started::TEST_STARTED_VAR;
 
+/// Set (to anything) by a test for a `yori daemon` it starts with a piped
+/// stdin: a daemon it marked ([`TEST_STARTED_VAR`]) holds before it says it
+/// listens, and before it restarts in place, each time until a line comes
+/// on its stdin, or it ends.
+pub const HOLDS_VAR: &str = "YORI_TEST_HOLDS";
+
 /// What the log says of a daemon on the harness's LAN.
 const TEST_LAN_NOTE: &str =
     "YORI_TEST_LAN is set: this daemon announces and looks for machines on the harness's LAN alone (for tests only)";
@@ -223,8 +256,17 @@ impl Config {
     /// one: [`Limits::from_env`]). An in-process daemon's puts never go to
     /// the runtime folder ([`Places::in_process`]). An in-process daemon
     /// is a test's or the scenario harness's, so it runs this process on
-    /// the short timers ([`proto::timers::use_short`]).
-    pub fn new(home: Option<PathBuf>, socket: Option<PathBuf>, build: BuildInfo, launch: Launch) -> Config {
+    /// the short timers ([`proto::timers::use_short`]). `clients_files`
+    /// are the kinds of file clients keep in its home
+    /// ([`Config::clients_files`]): every caller says them, so no daemon
+    /// hands over without checking them by mistake.
+    pub fn new(
+        home: Option<PathBuf>,
+        socket: Option<PathBuf>,
+        build: BuildInfo,
+        launch: Launch,
+        clients_files: Vec<FileKind>,
+    ) -> Config {
         let places = match launch {
             Launch::InProcess => {
                 proto::timers::use_short();
@@ -244,7 +286,18 @@ impl Config {
             no_screens: false,
             #[cfg(feature = "test-hooks")]
             before_pruning: None,
+            #[cfg(feature = "test-hooks")]
+            only_awaited_writes: false,
+            #[cfg(feature = "test-hooks")]
+            starts_settle_within: None,
+            #[cfg(feature = "test-hooks")]
+            ended_tokens_at_most: None,
+            #[cfg(feature = "test-hooks")]
+            program_reads_missed: 0,
+            #[cfg(feature = "test-hooks")]
+            pairing_offers: None,
             places,
+            clients_files,
             identity: None,
             any_port: false,
             chat_bounds: ChatBounds::Real,

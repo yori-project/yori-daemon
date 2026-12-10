@@ -7,17 +7,18 @@ use crate::grant::{Grant, MadeFrom, Peer};
 use crate::hang_up::tell_why_hung_up;
 use crate::log::log;
 use crate::served::{self, Served};
+use crate::speech::{Heard, Speech};
 use crate::task_guard::TaskGuard;
 use crate::{Daemon, flush_wait};
 use anyhow::{Result, bail};
+use bytes::Bytes;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
-use yori_proto::{self as proto, ClientMsg, Greeting, PROTOCOL_VERSION, ServerMsg, Welcome};
-
-pub(crate) use what::what;
+use writing::{Flushes, Queues, write_out};
+use yori_proto::{self as proto, ClientMsg, ServerMsg, Welcome};
 
 /// The channel number a connection's writer takes as "everything before
 /// this has been written" ([`Conn::flushed`]): never a real channel.
@@ -43,8 +44,9 @@ fn ends_the_daemon(asked: u64, now: Option<u64>) -> bool {
 }
 
 impl Daemon {
-    /// Serve connection `id` once it has said hello in `version` (what it
-    /// is sent is shaped for that version). `registering`: it was
+    /// Serve connection `id` once it has said hello, in the major it
+    /// speaks (`speech`): legacy and major 1 alike, but for how each
+    /// message is read and said. `registering`: it was
     /// let in by the trust store, which may not change until it is
     /// registered for changes (this holds the lock that keeps it so).
     #[allow(clippy::too_many_arguments)] // One call, from serve_admitted.
@@ -54,7 +56,7 @@ impl Daemon {
         mut wr: proto::Writer<W>,
         id: u64,
         name: String,
-        version: u32,
+        speech: Speech,
         grant: Grant,
         peer: Peer,
         (path, caller): (Option<yori_net::quic::Path>, MadeFrom),
@@ -64,7 +66,6 @@ impl Daemon {
         R: AsyncRead + Unpin,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let log = self.config.log.clone();
         let network = path.is_some();
         let capabilities = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
         let welcome = Welcome { client_id: id, role: grant.most(), capabilities };
@@ -72,8 +73,8 @@ impl Daemon {
         // Everything this connection sends goes through one queue, so the
         // channels' forwarders and the answers to requests never interleave
         // frames. Each channel's output is bounded by its credit.
-        let (out, mut out_rx) = mpsc::channel::<(u16, ServerMsg)>(OUT_QUEUE);
-        let flushes: Arc<Mutex<BTreeMap<u64, tokio::sync::oneshot::Sender<()>>>> = Arc::default();
+        let (out, out_rx) = mpsc::channel::<(u16, ServerMsg)>(OUT_QUEUE);
+        let flushes: Flushes = Arc::default();
         // Its hangup is watched from now, before it is registered, so a
         // removal made at any moment after (while `Welcome` is written, say)
         // is seen.
@@ -91,7 +92,6 @@ impl Daemon {
             hangup: Arc::new(hangup_tx),
             flushes: flushes.clone(),
             looking: Arc::new(Mutex::new(LookingGate::default())),
-            version,
             caller,
         };
         self.conns.lock().unwrap().insert(id, conn.clone());
@@ -109,14 +109,14 @@ impl Daemon {
         // meanwhile, it has [`flush_wait`] more to take it, as anything it is
         // owed, and is ended there if it doesn't. Welcomed, it is ended as
         // any connection is, told why (#231).
-        let greeting = Greeting::Welcome(welcome);
         let hung_up_and_waited = async {
             let _ = hangup.wait_for(Option::is_some).await;
             tokio::time::sleep(flush_wait()).await;
         };
+        let greeting = speech.welcome(welcome, self.build_said());
         let welcomed = tokio::select! {
             biased;
-            sent = proto::send_greeting(&mut wr, &greeting) => sent,
+            sent = async { proto::send_frame(&mut wr, greeting?).await } => sent,
             _ = hung_up_and_waited => Err(anyhow::anyhow!("closed before it was welcomed: it was hung up on")),
         };
         if let Err(e) = welcomed {
@@ -124,41 +124,14 @@ impl Daemon {
             self.conns.lock().unwrap().remove(&id);
             let cut_off = served::cut_off(&self, conn.hangup.borrow().clone(), network, false);
             ended.0.send_replace(true);
-            return Served { ended: Err(e), cut_off, reader: rd };
+            return Served { ended: Err(e), cut_off, reader: Some(rd) };
         }
 
-        let flushed = flushes;
-        let mut writer = tokio::spawn(async move {
-            while let Some((channel, msg)) = out_rx.recv().await {
-                if channel == FLUSH {
-                    // Everything queued before it has been written.
-                    if let Some(done) = msg.id().and_then(|token| flushed.lock().unwrap().remove(&token)) {
-                        let _ = done.send(());
-                    }
-                    continue;
-                }
-                // Never a message it can't read: each is kept from an older
-                // client where it is made; this is the last guard.
-                if msg.since() > version {
-                    log!(log, "yori: not sending client {id} (protocol {version}) a message of {}", msg.since());
-                    continue;
-                }
-                // In the shape the version it said hello in reads: what
-                // two versions share works (protocol.md).
-                if let Err(e) = proto::send_server_on(&mut wr, channel, &msg, version).await {
-                    // A message that can't be framed (too big) leaves the
-                    // connection as it was: say so (answering its request,
-                    // if it was a reply) and carry on. If even the error
-                    // can't be sent, the connection is gone.
-                    log!(log, "yori: couldn't send a message to client {id}: {e:#}");
-                    let message = format!("the daemon couldn't send a message: {e:#}");
-                    let note = ServerMsg::Error { id: msg.id(), message };
-                    if proto::send_on(&mut wr, channel, &note).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        });
+        // What the reader answers at once in major 1's own words (a request
+        // it doesn't know) goes to the writer beside the queue.
+        let (answers, answers_rx) = mpsc::channel::<Bytes>(OUT_QUEUE);
+        let queues = Queues { out: out_rx, answers: answers_rx, flushes };
+        let mut writer = tokio::spawn(write_out(wr, queues, speech, (self.config.log.clone(), id)));
         // An owner is told the latest release before anything it asks is
         // answered, and as it changes.
         let telling_release = self.tell_what_owners_are_told(&conn).await;
@@ -194,23 +167,18 @@ impl Daemon {
                 }
                 got = proto::recv_frame(&mut rd) => got,
             };
-            // A message this build can't read (another version's) is
-            // answered with an error on its channel, and the rest go on. Read
-            // in the client's own shape: an older one's `Create` has no
-            // conversation.
-            let got = match got {
-                Ok(Some(frame)) => match proto::decode_client_on(&frame, conn.version) {
-                    Ok(msg) => Ok(Some(msg)),
-                    Err(e) => {
-                        let channel = postcard::take_from_bytes::<u16>(&frame).map_or(0, |(c, _)| c);
-                        let message = format!(
-                            "this daemon couldn't read that message ({e:#}): it speaks protocol {PROTOCOL_VERSION}, \
-                             so it may be from another version of Yori"
-                        );
-                        let _ = conn.out.send((channel, ServerMsg::Error { id: None, message })).await;
-                        continue;
-                    }
-                },
+            // What its major can't read, or answers at once, is answered,
+            // and the rest go on.
+            let got = match got.and_then(|frame| frame.map(|f| speech.heard(&f)).transpose()) {
+                Ok(Some(Heard::Message(channel, msg))) => Ok(Some((channel, msg))),
+                Ok(Some(Heard::Answered(frame))) => {
+                    let _ = answers.send(frame).await;
+                    continue;
+                }
+                Ok(Some(Heard::Unreadable(channel, note) | Heard::Refused(channel, note))) => {
+                    let _ = conn.out.send((channel, *note)).await;
+                    continue;
+                }
                 Ok(None) => Ok(None),
                 Err(e) => Err(e),
             };
@@ -234,7 +202,7 @@ impl Daemon {
                 Err(e) => break Err(e),
             }
         };
-        drop(requests);
+        drop((requests, answers));
         if hung_up {
             self.stop_hung_up(&conn, &mut worker).await;
         } else {
@@ -287,7 +255,7 @@ impl Daemon {
         if handed_over {
             self.handed_over.send_replace(true);
         }
-        Served { ended: result, cut_off, reader: rd }
+        Served { ended: result, cut_off, reader: Some(rd) }
     }
 
     /// One message on `channel` that isn't a request on channel 0 (those
@@ -296,8 +264,8 @@ impl Daemon {
     /// every refusal is an `Error` and changes nothing.
     async fn handle(&self, conn: &Conn, channel: u16, msg: ClientMsg) -> Result<()> {
         match (channel, msg.is_request()) {
-            (0, _) => bail!("{} goes on a terminal's channel, not channel 0", what(&msg)),
-            (_, true) => bail!("{} goes on channel 0, not a terminal's channel", what(&msg)),
+            (0, _) => bail!("{} goes on a terminal's channel, not channel 0", msg.kind()),
+            (_, true) => bail!("{} goes on channel 0, not a terminal's channel", msg.kind()),
             (_, false) => self.on_channel(conn, channel, msg).await,
         }
     }
@@ -313,4 +281,4 @@ const REQUEST_QUEUE: usize = 64;
 
 #[cfg(test)]
 mod tests;
-mod what;
+mod writing;

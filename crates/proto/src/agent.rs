@@ -1,7 +1,7 @@
 //! A terminal's own status record, as its channel and its listing say it.
 
+use crate::TITLE_EVERY;
 use crate::program::unsafe_char;
-use crate::{TITLE_EVERY, shape};
 use serde::{Deserialize, Serialize};
 
 /// A terminal's own status record, as its daemon keeps it: what its program
@@ -73,21 +73,15 @@ pub struct AgentInfo {
     /// **seen**: filled for each receiver, as
     /// [`Person::you`](crate::Person::you) is, and never anyone else's. Turns past it ended
     /// unseen by them. 0 before they have seen any. Kept by the daemon
-    /// across restarts and crashes. [`SEEN_SINCE`](crate::SEEN_SINCE), in the other side's
-    /// shape: 0 from an older daemon.
-    #[serde(default, skip_serializing_if = "shape::before_seen", deserialize_with = "shape::since_seen")]
+    /// across restarts and crashes.
     pub seen: u64,
     /// Its turns when a `Send`, `Keys` or a helper's task was last
     /// delivered to it: a turn owed since is one past this.
-    /// `None` if it never was. [`ORCHESTRATE_SINCE`](crate::ORCHESTRATE_SINCE), in the other side's
-    /// shape.
-    #[serde(default, skip_serializing_if = "shape::before_orchestrate", deserialize_with = "shape::since_orchestrate")]
+    /// `None` if it never was.
     pub asked_at: Option<u64>,
     /// Its own state has changed since it was last asked:
     /// a `blocked` or `error` from before then is what the asking answered,
-    /// not news. False if it never was. [`ORCHESTRATE_SINCE`](crate::ORCHESTRATE_SINCE), in the other
-    /// side's shape.
-    #[serde(default, skip_serializing_if = "shape::before_orchestrate", deserialize_with = "shape::since_orchestrate")]
+    /// not news. False if it never was.
     pub moved_since_asked: bool,
 }
 

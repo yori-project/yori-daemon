@@ -18,7 +18,7 @@
 //! bytes past a gap, an acknowledgement of bytes never sent) is broken
 //! ([`Pump::broken`]): its connection is over.
 
-use super::frame::{Frame, MOST_DATA};
+use super::frame::{Frame, Framed, MOST_DATA};
 use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::sync::{Arc, Mutex};
@@ -35,9 +35,10 @@ const ACK_EVERY: u64 = 64 << 10;
 /// The pipe's buffer each way.
 const PIPE: usize = 64 << 10;
 
-/// A stream's halves, as the pump writes to and reads from them.
-pub(crate) type Writer = Box<dyn AsyncWrite + Send + Unpin>;
-pub(crate) type Reader = Box<dyn AsyncRead + Send + Unpin>;
+/// A stream's halves, as the pump writes to and reads from them, each in
+/// the major of the connection it is on.
+pub(crate) type Writer = Framed<Box<dyn AsyncWrite + Send + Unpin>>;
+pub(crate) type Reader = Framed<Box<dyn AsyncRead + Send + Unpin>>;
 
 /// One connection's pump: what moves it from stream to stream. Dropping
 /// it ends both tasks, and with them the pipe.
@@ -170,7 +171,7 @@ async fn outgoing(
                     Some(Out::GoOn { writer: new, from }) => (writer, next) = (Some(new), from),
                     None => return,
                 },
-                written = frame.write(stream) => if written.is_err() { writer = None },
+                written = stream.write(frame) => if written.is_err() { writer = None },
             }
             continue;
         }
@@ -210,10 +211,11 @@ async fn incoming(
                 }
                 None => return,
             },
-            frame = Frame::read(stream) => frame,
+            frame = stream.read() => frame,
         };
         match frame {
-            Ok(frame) => match shared.heard(frame, &mut protocol).await {
+            Ok(None) => {}
+            Ok(Some(frame)) => match shared.heard(frame, &mut protocol).await {
                 Heard::Carried => {}
                 Heard::ProtocolGone => return,
                 Heard::Broken(why) => return shared.breaks(why),

@@ -58,7 +58,7 @@ async fn daemon_with(
     any_port: bool,
     set: impl FnOnce(&mut Config),
 ) -> (Arc<Daemon>, yori_daemon::network::OnTheNetwork) {
-    let mut config = Config::new(Some(home.into()), None, version::info("network"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, version::info("network"), Launch::InProcess, Vec::new());
     config.any_port = any_port;
     set(&mut config);
     let daemon = Daemon::start(config).await.unwrap();
@@ -174,7 +174,9 @@ async fn remote(
     key: &DeviceKey,
     alpn: &[u8],
 ) -> (yori_net::quic::Connection, Result<(proto::Reader<QRecv>, proto::Writer<QSend>), String>) {
+    // Spoken in legacy by hand, as 0.1.1 dials.
     let dialer = Dialer::new(key.clone(), Timers::default());
+    let dialer = if alpn == ALPN { dialer.offering_legacy() } else { dialer.offering(crate::pairing::LEGACY_PAIRING) };
     let conn = dialer.dial("studio", &[at.to_string()], Expect::Key(server), alpn).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
     let (mut rd, mut wr) = (proto::reader(recv), proto::writer(send));
@@ -264,10 +266,12 @@ async fn a_device_is_owner_over_quic_but_for_a_restart_and_is_listed_by_where_it
         }
     };
     assert!(matches!(ask(ClientMsg::Status { id: 1 }).await, ServerMsg::Status { .. }));
+    // A hand-over in legacy is refused wherever it comes from, as only
+    // 0.1.1 says it.
     let build = version::info("network");
-    let refused = ask(ClientMsg::Handover { id: 2, successor: build, force: false, check: true }).await;
+    let refused = ask(ClientMsg::LegacyHandover { id: 2, successor: build, force: false, check: true }).await;
     assert!(
-        matches!(&refused, ServerMsg::Error { message, .. } if message.contains("never over the network")),
+        matches!(&refused, ServerMsg::Error { message, .. } if message.contains("whose files 0.1.1 can't read")),
         "{refused:?}"
     );
     let key = [7; 32];
@@ -639,34 +643,6 @@ async fn a_trust_store_from_before_a_machines_last_reach_is_read_with_none_and_k
 }
 
 #[tokio::test]
-async fn a_client_before_the_machines_last_reach_is_listed_them_in_its_own_shape() {
-    // `MachineInfo::seen_ago` came with `MACHINE_SEEN_SINCE`: a client of
-    // the version before reads the list as it always did.
-    let home = Scratch::new(LOOPBACK);
-    let (daemon, _on) = daemon_in(&home.0, true).await;
-    let mut local = Local::new(&daemon).await;
-    let build = *DeviceKey::generate().unwrap().public().as_bytes();
-    add_machine(&mut local, build, "build").await;
-    local.ask(|id| ClientMsg::MachineReached { id, key: build, refused: None }).await;
-    let older = proto::MACHINE_SEEN_SINCE - 1;
-    let (ours, theirs) = tokio::io::duplex(1 << 20);
-    let (r, w) = tokio::io::split(theirs);
-    drop(tokio::spawn(daemon.clone().serve(r, w, Grant::Machine)));
-    let (r, w) = tokio::io::split(ours);
-    let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-    proto::send_hello(&mut wr, &Hello { version: older, name: "alice".into() }).await.unwrap();
-    assert!(matches!(proto::recv_greeting(&mut rd).await.unwrap(), Some(Greeting::Welcome(_))));
-    proto::send_on(&mut wr, 0, &ClientMsg::Machines { id: 1 }).await.unwrap();
-    let frame = timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap().unwrap().unwrap();
-    match proto::decode_server_on(&frame, older).unwrap() {
-        (0, ServerMsg::Machines { machines, .. }) => assert_eq!(machines[0].seen_ago, None),
-        other => panic!("{other:?}"),
-    }
-    // Read in this version's shape, it is a byte short: it was left out.
-    assert!(proto::decode_server_on(&frame, proto::MACHINE_SEEN_SINCE).is_err());
-}
-
-#[tokio::test]
 async fn a_member_leaving_for_good_is_answered_before_a_daemon_left_with_nobody_stops_listening() {
     // The last member's key gives up its only role. With
     // nobody left to let in the daemon stops listening, which closes every
@@ -825,7 +801,8 @@ async fn an_ssh_address_is_set_shown_kept_and_cleared_here_only_and_a_bad_one_ch
     // Kept in the trust store: what a daemon started on this home reads.
     let (kept, _) = yori_daemon::identity::Identity::load(Some(&home.0));
     let read = kept.read(|t| t.machines[0].ssh.clone()).unwrap();
-    assert_eq!(read, Some(yori_net::trust::Ssh { address: "alice@build".into(), port: Some(2222) }));
+    let other = Default::default();
+    assert_eq!(read, Some(yori_net::trust::Ssh { address: "alice@build".into(), port: Some(2222), other }));
     // Cleared: none, and one event.
     let cleared = local.ask(|id| ClientMsg::MachineSsh { id, who: "build".into(), ssh: None }).await;
     assert!(matches!(cleared, ServerMsg::Done { .. }), "{cleared:?}");

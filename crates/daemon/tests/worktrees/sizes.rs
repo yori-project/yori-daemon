@@ -1,7 +1,6 @@
-//! What a client of protocol 35 is listed: only what
-//! can be cleaned up, each worktree with its size on disk once the daemon
-//! has measured it, told a second time with nothing asked again; and a
-//! client of 34, released before, exactly what it always was.
+//! What a client is listed: only what can be cleaned up, each worktree
+//! with its size on disk once the daemon has measured it, told a second
+//! time with nothing asked again.
 
 use super::harness::{Conn, Listed, Scratch, daemon, isolated};
 use std::os::unix::fs::PermissionsExt as _;
@@ -78,34 +77,6 @@ fn a_client_of_35_is_listed_only_linked_worktrees_and_told_their_sizes_once_meas
         // Kept for the next daemon, beside the repositories found.
         let kept = std::fs::read_to_string(scratch.home().join("../yori/state/worktree-sizes.json")).unwrap();
         assert!(kept.contains(&scratch.at("links")) && !kept.contains(&format!("\"{api}\":{{")), "{kept}");
-    });
-}
-
-#[test]
-fn a_client_of_34_is_still_listed_every_checkout_without_sizes_and_once() {
-    isolated(async {
-        let scratch = home();
-        let d = daemon(&scratch).await;
-        let mut released = Conn::before_sizes(&d, Grant::Machine).await;
-
-        let listed = released.worktrees().await;
-        let (api, web, bare) = (scratch.at("api"), scratch.at("web"), scratch.at("store/api.git"));
-        let (links, typo, fix) = (scratch.at("links"), scratch.at("typo"), scratch.at("store/fix"));
-        let every = [
-            (api.as_str(), vec![api.as_str(), links.as_str(), typo.as_str()]),
-            (bare.as_str(), vec![fix.as_str()]),
-            (web.as_str(), vec![web.as_str()]),
-        ];
-        assert_eq!(folders(&listed), every);
-        assert!(listed.repository(&api).worktrees[0].main);
-        assert_eq!(sizes(&listed), [None; 5]);
-        // One answer for each ask, whatever a newer client is told meanwhile.
-        let mut newer = Conn::connect(&d, Grant::Machine).await;
-        let first = newer.worktrees().await;
-        assert_eq!(sizes(&Listed::from(newer.heard().await)).len(), sizes(&first).len());
-        assert_eq!(lists_before_the_next_answer(&mut released).await, 0);
-        // Asked again once everything is measured: as before, with no size.
-        assert_eq!(sizes(&released.worktrees().await), [None; 5]);
     });
 }
 

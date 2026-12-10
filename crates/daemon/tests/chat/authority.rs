@@ -4,7 +4,7 @@
 //! a proposal; a key package is given once, to a device in the chat, of a
 //! device with a role.
 
-use super::harness::{Link, Person, Room, Took, start_session};
+use super::harness::{Person, Room, Took, start_session};
 use super::rogue::{leaf_of, naming_relay, rogue_chat};
 use bytes::Bytes;
 use mls_rs::MlsMessage;
@@ -16,7 +16,7 @@ use yori_net::DeviceKey;
 use yori_proto::{ChatPost, ChatRefusal, ChatStanding, ClientMsg, Role, ServerMsg};
 
 /// Every chat request about `session`.
-fn every_request(session: &str) -> Vec<Box<dyn FnOnce(u64) -> ClientMsg>> {
+pub(super) fn every_request(session: &str) -> Vec<Box<dyn FnOnce(u64) -> ClientMsg>> {
     let name = || session.to_string();
     let (a, b, c, d, e, f) = (name(), name(), name(), name(), name(), name());
     let (g, h) = (name(), name());
@@ -210,19 +210,4 @@ async fn a_session_with_no_chat_takes_nothing_until_one_is_opened_by_the_one_dev
     assert!(matches!(refused, ServerMsg::ChatRefused { refusal: ChatRefusal::Invalid { .. }, .. }), "{refused:?}");
     // The chat this device made is still its to open here.
     assert!(matches!(room.alice.open().await, ServerMsg::Done { .. }));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_from_before_chat_is_refused_in_words_and_never_sent_a_chat_message() {
-    let mut room = Room::new().await;
-    room.alice.say("held for alice").await;
-    let mut older = Link::connect_speaking(&room.d, "alice", None, yori_proto::CHAT_SINCE - 1).await;
-    for ask in every_request("api") {
-        match older.ask(ask).await {
-            (0, ServerMsg::Error { message, .. }) => assert!(message.starts_with("chat needs a client"), "{message}"),
-            other => panic!("an older client was answered: {other:?}"),
-        }
-    }
-    // Nothing was done for it: what is held is still held, untaken.
-    assert_eq!(room.alice.take().await, Took::Own);
 }

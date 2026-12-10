@@ -13,9 +13,11 @@
 use super::store;
 use super::store::switch::{Change, Superseded};
 use super::{ChatRelays, Inner};
+use crate::file_body::say_replaced;
 use crate::log::{Log, log};
 use anyhow::Result;
 use std::time::{Duration, Instant};
+use yori_proto::keeping::NotUnderstood;
 
 /// How soon after a `NotKept` the relay first tries a write itself.
 const FIRST_TRY: Duration = Duration::from_secs(1);
@@ -83,9 +85,13 @@ impl Inner {
     pub(super) fn try_writes(&mut self, sessions: Vec<u64>, now: Instant, log: &Log) {
         for session in sessions {
             let Some(retry) = self.refused_since.get(&session).cloned() else { continue };
-            let Err(why) = self.try_a_write(session) else {
-                self.kept(session);
-                continue;
+            let why = match self.try_a_write(session) {
+                Ok(replaced) => {
+                    say_replaced(log, &format!("the chat of session #{session:016x}"), &replaced);
+                    self.kept(session);
+                    continue;
+                }
+                Err(why) => why,
             };
             let said = format!("{why:#}");
             if retry.said != said {
@@ -96,12 +102,20 @@ impl Inner {
         }
     }
 
-    /// A write of `session` through every operation a change makes.
-    fn try_a_write(&self, session: u64) -> Result<()> {
-        let Some(store) = &self.store else { return Ok(()) };
-        let Some(chat) = self.chats.get(&session) else { return store.try_a_write() };
-        let hot = store::encode_hot(&chat.hot_file())?;
-        let change = Change { items: Vec::new(), cold: None, hot, superseded: Superseded::default() };
-        store.switch(session, change).map(drop)
+    /// A write of `session` through every operation a change makes: each
+    /// item kept whole that one of this release's at its key replaced.
+    fn try_a_write(&self, session: u64) -> Result<Vec<NotUnderstood>> {
+        let Some(store) = &self.store else { return Ok(Vec::new()) };
+        let Some(chat) = self.chats.get(&session) else { return store.try_a_write().map(|()| Vec::new()) };
+        let hot = store::encode_hot(&chat.hot_file(), chat.carried().hot.as_ref())?;
+        let change = Change {
+            items: Vec::new(),
+            converted: Vec::new(),
+            cold: None,
+            hot: hot.bytes,
+            superseded: Superseded::default(),
+        };
+        store.switch(session, change)?;
+        Ok(hot.replaced)
     }
 }

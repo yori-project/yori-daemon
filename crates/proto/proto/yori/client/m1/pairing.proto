@@ -1,0 +1,97 @@
+// Pairing two machines: opening a window, dialing one, and on a pairing's
+// channel the code both screens compare and each attempt's end.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Owner of the machine only. Open a pairing window here, on a channel of
+// its own: `Pairing` first there.
+message PairOpen {}
+
+// Owner of the machine only. Pair with the machine at `address`, which
+// must have a window open, on a channel of its own: `Pairing` first
+// there.
+message PairDial {
+  string address = 1;
+  // The key it must have: 32 bytes.
+  optional bytes key = 2;
+  // Else the fingerprint its key must have, as it announced itself
+  // nearby: 8 bytes.
+  optional bytes fingerprint = 3;
+  // It lets that machine in as an owner of this one too.
+  bool both = 4;
+  // What to call it here; else what it calls itself.
+  optional string name = 5;
+}
+
+// On a pairing's channel: the person's answer to "does the other screen
+// show the same code?" for attempt `attempt`. No answer.
+message PairConfirm {
+  uint64 attempt = 1;
+  bool yes = 2;
+}
+
+// The first message on a pairing's channel: this machine as the other
+// will know it, and for a window, how long it stays open.
+message Pairing {
+  string name = 1;
+  bytes fingerprint = 2;
+  // A window: the seconds it stays open. None when this machine dials.
+  optional uint32 window_secs = 3;
+  // A window for someone outside this machine's networks: the `y1:`
+  // address they pair with.
+  optional string anywhere = 4;
+}
+
+// The code to compare, for attempt `attempt`.
+message PairCode {
+  uint64 attempt = 1;
+  // The other machine, as it says it is.
+  Peer peer = 2;
+  // Both ways: each machine lets the other in as an owner.
+  bool both = 3;
+  // The six digits, shown only to the person comparing them.
+  string code = 4;
+
+  message Peer {
+    // What it calls itself, and the user it runs as: labels.
+    string name = 1;
+    string user = 2;
+    bytes fingerprint = 3;
+    bytes key = 4;
+    // Where it was dialed, or where it dialed in from.
+    string address = 5;
+  }
+}
+
+// The other side's person said yes.
+message PairConfirmed {}
+
+// One attempt ended.
+message PairEnded {
+  oneof end {
+    // Paired.
+    Paired paired = 1;
+    // Not paired, and why: nothing was recorded.
+    string refused = 2;
+  }
+
+  message Paired {
+    // The other machine, as it is called here now.
+    string name = 1;
+    bytes fingerprint = 2;
+    // The device that let this machine in there, as the other side named
+    // it: 32 bytes.
+    optional bytes let_in_by = 3;
+  }
+}
+
+// Nothing more comes on a pairing's channel but `Closed`, and why.
+message PairClosed {
+  string why = 1;
+}
+
+// News on a pairing's or an invite's channel that ends nothing.
+message PairNotice {
+  string why = 1;
+}

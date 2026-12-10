@@ -73,7 +73,7 @@ impl Systemd {
     /// program's. `delegate`: the scope's cgroup is the program's to divide
     /// (a holder's is). Add the program's arguments to it.
     pub fn scoped(&self, unit: &str, delegate: bool, program: &Path) -> std::process::Command {
-        let mut cmd = std::process::Command::new(&self.run);
+        let mut cmd = crate::platform::command::new(&self.run);
         cmd.env("XDG_RUNTIME_DIR", &self.runtime_dir)
             .args(["--user", "--scope", "--quiet", "--collect"])
             .arg(format!("--slice={}", self.slice))
@@ -90,7 +90,7 @@ impl Systemd {
 
     /// `systemctl --user` with the manager's runtime dir.
     fn systemctl(&self, args: &[&str]) -> Result<String, String> {
-        let out = std::process::Command::new(&self.ctl)
+        let out = crate::platform::command::new(&self.ctl)
             .env("XDG_RUNTIME_DIR", &self.runtime_dir)
             .arg("--user")
             .args(args)

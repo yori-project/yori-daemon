@@ -51,7 +51,8 @@ mod members;
 
 use crate::events::{Events, Shape};
 use crate::state::{SessionRecord, TerminalEntry};
-use crate::structure::{self, Gone};
+use crate::structure::body::{KeptPins, KeptTabs, SessionTabs};
+use crate::structure::{self, Dropped, Gone};
 use crate::terminal::{Terminal, Who};
 pub use begin::automatic_base;
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +104,9 @@ pub struct Session {
     written: Vec<TerminalEntry>,
     /// Its tabs and splits.
     tabs: Vec<Tab>,
+    /// Its tabs the structure file keeps unseen, as a later release wrote
+    /// them: written back, never shown or changed.
+    kept_tabs: KeptTabs,
     /// What took the tabs, panes and splits it no longer has.
     gone: Gone,
 }
@@ -140,8 +144,8 @@ impl Session {
         &self.tabs
     }
 
-    /// What its listing needs from it; `read_only`: why its structure
-    /// can't be changed, if it can't.
+    /// What its listing needs from it; `read_only`: why the machine's
+    /// structure can't be changed, if it can't, else why its own can't.
     fn shape(&self, read_only: &Option<String>, shared: bool) -> Shape {
         Shape {
             id: self.id,
@@ -154,7 +158,11 @@ impl Session {
                 .collect(),
             persons: self.members.iter().map(|(&id, who)| (id, who.person)).collect(),
             terminals: self.terminals.iter().map(|t| t.id()).collect(),
-            structure: Structure { tabs: self.tabs.clone(), read_only: read_only.clone() },
+            structure: Structure {
+                tabs: self.tabs.clone(),
+                read_only: read_only.clone().or_else(|| self.kept_whole()),
+                kept_unseen: self.kept_tabs.unseen(),
+            },
             shared,
         }
     }
@@ -211,22 +219,30 @@ pub struct Sessions {
     /// The order the next terminal to exit gets.
     next_exit: u64,
     /// Told the id of each session removed (its last terminal gone), under
-    /// the sessions' lock: it must only hand the work on.
+    /// the sessions' lock: it must only hand the work on, deciding whether
+    /// the session ended.
     on_removed: Option<Arc<dyn Fn(u64) + Send + Sync>>,
     /// Each session's history: told who is in each session
-    /// whenever that may have changed, and when one ends; and handed to
-    /// each terminal put in its session, for its control moves.
+    /// whenever that may have changed; and handed to each terminal put in
+    /// its session, for its control moves.
     history: Option<Arc<crate::history::History>>,
     /// This machine's pins and groups.
     pins: Vec<Pinned>,
+    /// Its pinned items the structure file keeps unseen.
+    kept_pins: KeptPins,
     /// What took the pins and groups it no longer has.
     pins_gone: Gone,
     /// Why no structure can be changed, if it can't: the structure file is
-    /// a newer build's, left alone.
+    /// a later release's, left alone.
     read_only: Option<String>,
-    /// The tabs the structure file kept for sessions not back yet, while
-    /// the daemon starts: each session takes its own as it comes back.
-    waiting_tabs: BTreeMap<u64, Vec<Tab>>,
+    /// The tabs the structure file kept for sessions not here: while the
+    /// daemon starts, each session takes its own as it comes back; after,
+    /// those of a session that may still be there
+    /// ([`Sessions::settle_structure`]), written back as they were read.
+    waiting_tabs: BTreeMap<u64, SessionTabs>,
+    /// The sessions whose entry left the structure file's contents since
+    /// a write took that in.
+    structure_dropped: Dropped,
     /// The daemon is still bringing terminals back: a pane of one not back
     /// yet stays until [`Sessions::settle_structure`].
     bringing_back: bool,
@@ -240,8 +256,9 @@ pub struct Sessions {
     /// The sessions a person other than this machine's owners has a role
     /// in, as the daemon last told ([`Sessions::set_shared`]):
     /// only these keep a structure. Ids of sessions not here yet too (one
-    /// coming back after a restart).
-    shared: BTreeSet<u64>,
+    /// coming back after a restart). None until told, and while the trust
+    /// store can't be read: nothing is dropped for being solo then.
+    shared: Option<BTreeSet<u64>>,
     /// How many solo sessions' tabs the structure file had that were
     /// dropped as the daemon started.
     dropped_solo: usize,
@@ -260,8 +277,8 @@ impl Sessions {
         self
     }
 
-    /// Record each session's people and its end in `history`, and each
-    /// terminal's control moves.
+    /// Record each session's people in `history`, and each terminal's
+    /// control moves.
     pub fn with_history(mut self, history: Arc<crate::history::History>) -> Sessions {
         self.history = Some(history);
         self
@@ -289,7 +306,7 @@ impl Sessions {
             _ => false,
         };
         match self.by_id.get(&id) {
-            Some(s) => self.events.session(s.shape(&self.read_only, self.shared.contains(&id))),
+            Some(s) => self.events.session(s.shape(&self.read_only, self.is_shared(id))),
             None => self.events.session_gone(id),
         }
         // Who is in it now, as people: a key, or the

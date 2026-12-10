@@ -48,6 +48,42 @@ limits against abuse.
 - **Install from a release**: pulled forward as M9a, releases by version,
   built (the owner, 2026-11-10, after `yori connect` sent a server a
   stale static build whose protocol the app couldn't speak).
-- Reset the client protocol, holder protocol and state-file versions to 1 for the first release (the owner chose no versioning before launch).
 - Signed auto-update, packaging for macOS, Linux, Windows.
 - Security review of every network path.
+
+### M9d: Versioning and compatibility ([gate](gates/M9d.md), locked)
+
+- **T9d.1 Versioning and compatibility**: messages and binary files in
+  Protocol Buffers, behaviour behind capabilities, a protocol major
+  chosen at connection, and every release of a major working with every
+  other, files included; 0.1.1's protocol spoken as the major before.
+  Shipped as 0.1.2; a machine on 0.1.1 takes it by the normal update and
+  keeps everything. Design: `designs/versioning.md` (the reset to 1 it
+  replaces: `designs/versions-reset.md`; its tasks:
+  `designs/versioning-build-order.md`).
+
+  Built (tasks a to j, l and m): legacy frozen and its golden bytes;
+  the schemas, the schema check and the capability registry; protocol
+  major 1 agreed on by a preamble on the socket and by ALPN over the
+  network, legacy spoken to 0.1.1; every client message, holders,
+  pairing, joining, moving and direct paths in major 1; the hand-over's
+  successor check, and going back to 0.1.1 refused; every file kind at
+  its new file major through the keeping helpers, files a later release
+  wrote left as they are and damaged ones set aside, of every kind, both
+  in the daemon's status and said by `yori holders`, `yori restart` and
+  `yori connect`; paths kept as bytes where they aren't UTF-8; the relay
+  client on the relay's protocol majors; S-139 and S-140; a terminal's
+  calls acting as its starter or refused, not taken for the machine's
+  owner by accident (tokens signed with the token key, ended terminals'
+  tokens kept, a holder saying its terminals' tokens at takeover; the
+  windows that stay are in `sharing-and-security.md`); and the docs'
+  last pass.
+
+  Left:
+  - **T9d.1k The app**: moved onto the new crates once they are
+    published, its version gates gone, its own files' rules, and the
+    kept-unseen counts shown.
+  - **T9d.1n The release**: version 0.1.2, the crates published, the
+    relay's 0.2.0 deployed first, the release made.
+  - **T9d.1o Owner demo**: the owner's machines on 0.1.1 take 0.1.2 by
+    Update.

@@ -43,25 +43,21 @@ impl Events {
     }
 
     /// Session `session`'s history has a new entry: every subscription of an
-    /// Owner of the machine in 22 or later, to every session or to that one, is
-    /// sent it as `HistoryAdded`, so an open history needs no asking again;
-    /// never a member's. No event: it takes no seq, so an owner of 21 or older,
-    /// never sent it, sees no gap; a client reads again on every snapshot
-    /// and resume. Not while sealed (a handover), when nothing is recorded
-    /// anyway. One that falls [`KEPT_EVENTS`] entries behind is sent
-    /// `Missed` and a fresh snapshot, and reads again. An entry told again
-    /// (a typing entry whose count grew) replaces it if not yet sent.
+    /// Owner of the machine, to every session or to that one, is sent it as
+    /// `HistoryAdded`, so an open history needs no asking again; never a
+    /// member's. No event: it takes no seq, so a member, never sent it, sees
+    /// no gap; a client reads again on every snapshot and resume. Not while
+    /// sealed (a handover), when nothing is recorded anyway. One that falls
+    /// [`KEPT_EVENTS`] entries behind is sent `Missed` and a fresh snapshot,
+    /// and reads again. An entry told again (a typing entry whose count
+    /// grew) replaces it if not yet sent.
     pub fn history(&self, session: u64, entry: yori_proto::HistoryEntry) {
         let mut log = self.log();
         if log.sealed {
             return;
         }
         for sub in log.subs.values_mut() {
-            if !sub.grant.owns_machine()
-                || sub.version < yori_proto::HISTORY_SINCE
-                || sub.missed
-                || sub.only.is_some_and(|o| o != session)
-            {
+            if !sub.grant.owns_machine() || sub.missed || sub.only.is_some_and(|o| o != session) {
                 continue;
             }
             // One not sent yet that comes again (a typing entry's count
@@ -80,16 +76,15 @@ impl Events {
     }
 
     /// Who has access to this machine changed: every subscription of an Owner
-    /// of the machine in version 20 or later is sent `AccessChanged`, whose
-    /// client asks `Trust` and `Invites` again. Never in the numbered log: it
-    /// takes no seq, so a subscriber not sent it (a member, a client of 19)
-    /// sees no gap, and a client asks again on every snapshot and resume, so
+    /// of the machine is sent `AccessChanged`, whose client asks `Trust` and
+    /// `Invites` again. Never in the numbered log: it takes no seq, so a
+    /// subscriber not sent it (a member) sees no gap, and a client asks again on every snapshot and resume, so
     /// one missed while it wasn't connected leaves nothing stale. Several
     /// changes before it is sent are told once.
     pub fn access(&self) {
         let mut log = self.log();
         for sub in log.subs.values_mut() {
-            if sub.grant.owns_machine() && sub.version >= yori_proto::TELLS_SINCE {
+            if sub.grant.owns_machine() {
                 sub.access = true;
                 sub.wake.notify_one();
             }
@@ -97,14 +92,14 @@ impl Events {
     }
 
     /// Connection `conn`'s grant gives it `role` in session `id` now: if its
-    /// subscription has been told of the session, and reads version 20, it is
+    /// subscription has been told of the session, it is
     /// told so (`Change::Role`), after what it was owed before. One
     /// subscriber's own, so never kept for resuming.
     pub fn role_changed(&self, conn: u64, id: u64, role: Role) {
         let mut log = self.log();
         let seq = log.seq;
         let Some(sub) = log.subs.get_mut(&conn) else { return };
-        if sub.version < yori_proto::TELLS_SINCE || sub.missed || !sub.known.contains(&id) {
+        if sub.missed || !sub.known.contains(&id) {
             return;
         }
         sub.queue_up(seq, Change::Role { session: id, role });

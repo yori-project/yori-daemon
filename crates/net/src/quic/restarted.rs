@@ -38,3 +38,16 @@ pub(super) fn listener_endpoint_config(key: &DeviceKey) -> quinn::EndpointConfig
     config.cid_generator(move || Box::new(quinn_proto::HashedConnectionIdGenerator::from_key(ids)));
     config
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn release_agrees_with_legacy_on_the_derivation_labels() {
+        use crate::legacy::quic as legacy;
+        assert_eq!(
+            [super::RESET_LABEL, super::IDS_LABEL],
+            [legacy::RESET_LABEL, legacy::IDS_LABEL],
+            "0.1.1 derives otherwise"
+        );
+    }
+}

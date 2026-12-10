@@ -6,9 +6,8 @@
 //! build nothing is kept here, and every stop passes at once. So are what
 //! tests see of the daemon that nothing else may (how many ended
 //! terminals' last screens have settled) and the settings only a test
-//! gives it (`Config::no_screens`, `Config::before_pruning`).
+//! gives it in its `Config` ([`settings`]).
 
-use crate::Config;
 #[cfg(feature = "test-hooks")]
 use crate::Daemon;
 #[cfg(feature = "test-hooks")]
@@ -18,6 +17,8 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "test-hooks")]
 pub mod holds;
+pub(crate) mod settings;
+mod starts;
 
 /// Where the daemon stops, as a test asked.
 #[derive(Default)]
@@ -28,31 +29,10 @@ pub(crate) struct Stops {
     /// out ([`Daemon::last_screens_settled`]).
     #[cfg(feature = "test-hooks")]
     last_screens: tokio::sync::watch::Sender<u64>,
+    /// What calls from a terminal being started met ([`starts`]).
+    #[cfg(feature = "test-hooks")]
+    starts: starts::StartWaits,
 }
-
-/// Whether no screen may be made for any terminal the daemon adopts
-/// (`Config::no_screens`).
-#[cfg(feature = "test-hooks")]
-pub(crate) fn no_screens(config: &Config) -> bool {
-    config.no_screens
-}
-
-#[cfg(not(feature = "test-hooks"))]
-pub(crate) fn no_screens(_: &Config) -> bool {
-    false
-}
-
-/// A starting daemon, once every holder has been tried and before it
-/// prunes the exited screens (`Config::before_pruning`).
-#[cfg(feature = "test-hooks")]
-pub(crate) fn before_pruning(config: &Config) {
-    if let Some(hold) = &config.before_pruning {
-        hold.hold();
-    }
-}
-
-#[cfg(not(feature = "test-hooks"))]
-pub(crate) fn before_pruning(_: &Config) {}
 
 /// What a test asked for, each slot set by its `Daemon::pause_*`.
 #[cfg(feature = "test-hooks")]
@@ -191,7 +171,9 @@ impl Stops {
     }
 
     /// The next terminal's start, its program started by its holder,
-    /// before it is listed or recorded (blocking the thread it runs on).
+    /// before its history says so or it is listed (its record, written
+    /// before its holder was asked, still in flight), blocking the thread
+    /// it runs on.
     pub(crate) fn before_recording_start(&self) {
         #[cfg(feature = "test-hooks")]
         held(&self.asked.before_recording_start, HoldEnded::hold);
@@ -352,8 +334,9 @@ impl Daemon {
     }
 
     /// The next terminal's start stops once its holder has started its
-    /// program, before the daemon lists it or records it anywhere (blocking
-    /// a runtime thread: use a multi-threaded runtime), until the returned
+    /// program, before its history says so or the daemon lists it (its
+    /// record, written before its holder was asked, in flight), blocking a
+    /// runtime thread (use a multi-threaded runtime), until the returned
     /// handle is let go. For tests of a planned restart that overtakes a
     /// start; not in any protocol.
     pub fn pause_before_recording_start(&self) -> Arc<HoldEnded> {

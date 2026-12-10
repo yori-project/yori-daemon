@@ -1,49 +1,62 @@
 //! The holder protocol: between a daemon and one of its holders.
 //!
 //! A holder is the process that owns the PTYs of every terminal started
-//! while one daemon version was current, so programs keep running while
+//! while one daemon build was current, so programs keep running while
 //! daemons restart. It relays bytes and nothing else:
 //! program output out, input and sizes in. Screens, members and control
 //! stay in the daemon.
 //!
-//! Framing is the client protocol's (a big-endian `u32` length, then a
-//! postcard message) with a smaller limit, [`MAX_FRAME`]. Each side first
-//! sends a [`Hello`], whose shape never changes in any generation; after
-//! it, both sides speak [`ToHolder`] and [`FromHolder`] at the lower of the
-//! two revisions.
-//!
-//! **Generations.** Versions of this protocol are grouped into generations.
-//! Within a generation a newer revision only *adds* (new variants at the
-//! end; nothing is removed or changed), so a newer daemon always speaks to
-//! that generation's older holders while they drain, sending them only the
-//! variants their revision knows. A daemon never speaks to a holder of
-//! another generation: it reports it and leaves it running.
+//! These are Yori's own types, and major 1 is how they are said: the
+//! daemon writes the preamble ([`crate::settle`]) on connecting, the
+//! holder answers it, and then each frame (a big-endian `u32` length, at
+//! most [`MAX_FRAME`]) is one Protocol Buffers envelope (`yori.holder.m1`,
+//! in `proto/`), [`Hello`] first each way, turned into these types where
+//! it arrives and checked there ([`m1`]). A holder speaks major 1 alone;
+//! the daemon also speaks legacy's revisions 1 to 9 to the holders of
+//! 0.1.1 and older still running, through [`crate::legacy::holder`].
+
+pub mod m1;
+pub mod settling;
+
+use crate::major::{Major, Majors};
+
+pub use m1::Received;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::codec::{FramedRead, FramedWrite};
 
-/// This build's holder protocol generation.
-pub const GENERATION: u32 = 1;
-
-/// This build's revision within [`GENERATION`]. Revision 2 added
-/// [`ToHolder::Nudge`], revision 3 [`FromHolder::Limits`], revision 4
-/// [`ToHolder::Release`], revision 5 execs ([`ToHolder::Exec`]), revision 6
-/// [`FromHolder::Wrote`] (the daemon bounds the input waiting for each
-/// terminal), revision 7 [`FromHolder::Program`] (each terminal's foreground
-/// program), revision 8 [`FromHolder::Folder`] (its foreground process's
-/// folder), revision 9 [`FromHolder::StartedIn`] and
-/// [`FromHolder::StartedFolders`] (the folder a terminal's program started in,
-/// with its start and with the terminal list).
-pub const REVISION: u32 = 9;
-
 /// The longest folder [`FromHolder::Folder`] carries, in bytes: a path's
 /// (Linux's `PATH_MAX`). A longer one is never told.
 pub const MAX_FOLDER: usize = 4096;
 
+/// The holder protocol's majors after legacy this build speaks: those its
+/// holders speak, and those its daemon offers a holder that writes its
+/// major. The one place they are said: its daemon also speaks legacy, to
+/// the holders of 0.1.1 and older, which say no major.
+pub const SPOKEN: Majors = Majors { lowest: Major::One.number(), highest: Major::One.number() };
+
+/// The most of a terminal's command a holder keeps and says in [`Held`],
+/// in bytes. With its folder within [`MAX_FOLDER`], it bounds what each
+/// terminal adds to a holder's list of them, which is one frame.
+pub const MAX_COMMAND: usize = 1024;
+
+/// A terminal's command as a holder keeps it: cut to [`MAX_COMMAND`]
+/// bytes, at a character's edge.
+pub fn kept_command(mut command: String) -> String {
+    command.truncate(command.floor_char_boundary(MAX_COMMAND));
+    command
+}
+
 /// The largest frame either side accepts. Bytes from the other side are
 /// untrusted: anything larger ends the connection.
 pub const MAX_FRAME: usize = 1 << 20;
+
+/// The most bytes of frames a daemon gathers into a holder's list of
+/// terminals ([`FromHolder::Terminals`]): past it the holder is refused,
+/// so no holder makes it hold more. Some 3000 terminals at the most each
+/// may say.
+pub const MAX_LIST: usize = 16 << 20;
 
 /// The most output one [`FromHolder::Output`] carries.
 pub const MAX_OUTPUT: usize = 64 << 10;
@@ -53,14 +66,12 @@ pub const MAX_OUTPUT: usize = 64 << 10;
 /// exec's stdin) into frames of this size, in order.
 pub const MAX_INPUT: usize = 64 << 10;
 
-/// The first frame each way. Its fields never change, in any generation,
-/// so any two builds can always tell whether they speak the same protocol.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The first frame each way: who speaks. No version: what each side can
+/// do is its capabilities.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hello {
-    pub generation: u32,
-    pub revision: u32,
-    /// The sender's release version, `0.1.0`.
-    pub version: String,
+    /// The sender's release, `0.1.2`.
+    pub release: String,
     /// The build the holder belongs to (from the daemon: its own build).
     pub build: String,
     pub pid: u32,
@@ -68,28 +79,29 @@ pub struct Hello {
     /// picks when it starts. Saved screens are matched by it and the
     /// terminal id. 0 from a daemon.
     pub instance: u64,
+    pub capabilities: Vec<String>,
 }
 
 impl Hello {
     /// This build's hello, from a daemon (instance 0).
-    pub fn new(version: &str, build: &str) -> Hello {
+    pub fn new(release: &str, build: &str) -> Hello {
         Hello {
-            generation: GENERATION,
-            revision: REVISION,
-            version: version.into(),
+            release: release.into(),
             build: build.into(),
             pid: std::process::id(),
             instance: 0,
+            // The holder protocol has no capability past its first
+            // release's yet.
+            capabilities: Vec::new(),
         }
     }
 }
 
 /// Daemon → holder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToHolder {
     /// Start a program in a new PTY. `id` is chosen by the daemon, unique
-    /// within this holder. Reply `Spawned` (`Started` to a daemon of
-    /// revision 3 or later) or `SpawnFailed`. `argv: None`
+    /// within this holder. Reply [`FromHolder::Started`] or `SpawnFailed`. `argv: None`
     /// runs the user's shell. `name` and `command` are kept only so a
     /// daemon adopting this holder later can list the terminal.
     Spawn {
@@ -118,38 +130,52 @@ pub enum ToHolder {
     /// This holder no longer belongs to the current daemon version: exit
     /// now if it has no terminals (otherwise it exits after the last `Forget`).
     Retire,
-    /// Revision 2. Make the program draw itself again: the holder resizes
+    /// Make the program draw itself again: the holder resizes
     /// the PTY one row smaller and, a moment later, back to its size, by
     /// itself, so it is done even if the daemon goes away meanwhile.
     Nudge { id: u64 },
-    /// Revision 4. This daemon won't watch terminal `id` (it can't show
+    /// This daemon won't watch terminal `id` (it can't show
     /// it): stop holding it back for this connection, so its program runs
     /// on at once instead of waiting out the hold cap. A `Watch` already
     /// sent for it is left as it is.
     Release { id: u64 },
-    /// Revision 5. Run `argv` without a terminal, through
+    /// Run `argv` without a terminal, through
     /// the login shell of its environment (`$SHELL -l -c 'exec "$@"'`), in
     /// `cwd`, with `env` added, capped and ended as a terminal's program is
     /// (its own cgroup, or `RLIMIT_NPROC`; its token's sweep). `id` comes
-    /// from the same numbers as the terminals'. Reply `Started` or
-    /// `SpawnFailed`; then `ExecOutput` (at most
+    /// from the same numbers as the terminals'. Reply [`FromHolder::Started`]
+    /// or `SpawnFailed`; then `ExecOutput` (at most
     /// [`crate::MAX_EXEC_OUTPUT`] of each stream) and `ExecEnded`. With
     /// `stdin`, its input comes as `Input` and ends with `EndInput`;
     /// without, it reads nothing. `Kill` ends it. It belongs to the
     /// connection that started it, and ends when that connection does.
     Exec { id: u64, argv: Vec<String>, cwd: Option<String>, env: Vec<(String, String)>, stdin: bool },
-    /// Revision 5. An exec's input is all sent: close its stdin.
+    /// An exec's input is all sent: close its stdin.
     EndInput { id: u64 },
 }
 
 /// Holder → daemon.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FromHolder {
-    /// Sent right after `Hello`: every terminal this holder has.
-    Terminals(Vec<Held>),
-    Spawned {
-        id: u64,
-        pid: u32,
+    /// Sent right after [`Hello`]: every terminal this holder has, in as
+    /// many pieces as keep each frame within [`MAX_FRAME`] ([`m1::pieces`]),
+    /// each but the last saying `more`. A daemon gathers them, at most
+    /// [`MAX_LIST`] bytes of them, before it acts on any.
+    Terminals {
+        held: Vec<Held>,
+        more: bool,
+    },
+    /// Sent right after [`Hello`], instead of `Terminals`, when another
+    /// daemon is connected and doesn't let go: a holder serves one daemon
+    /// at a time. Then it hangs up.
+    Busy,
+    /// A program started: a terminal's, answering a `Spawn`, with the
+    /// folder it started in (`None`: not UTF-8, or over [`MAX_FOLDER`]):
+    /// the `cwd` asked for if it is a folder, else the holder's home, else
+    /// `/`; or an exec's, with no folder.
+    Started {
+        started: Started,
+        folder: Option<String>,
     },
     SpawnFailed {
         id: u64,
@@ -167,19 +193,10 @@ pub enum FromHolder {
         id: u64,
         code: Option<u32>,
     },
-    /// Sent right after `Hello`, instead of `Terminals`, when another
-    /// daemon is connected and doesn't let go: a holder serves one daemon
-    /// at a time. Then it hangs up.
-    Busy,
-    // Revision 3.
     /// How this holder caps its terminals' processes, and each terminal's
-    /// cap: sent after `Terminals`, after every `Spawned`, and whenever a
-    /// terminal hits its cap. Each one replaces the last.
+    /// cap: sent after `Terminals`, after every terminal's start, and
+    /// whenever a terminal hits its cap. Each one replaces the last.
     Limits(Limits),
-    /// Revision 3, instead of `Spawned`: the program started, and what a
-    /// daemon needs to end what it starts should the holder die.
-    Started(Started),
-    // Revision 5.
     /// Output of exec `id` (at most [`MAX_OUTPUT`]), from stderr if
     /// `stderr`, else stdout.
     ExecOutput {
@@ -198,63 +215,36 @@ pub enum FromHolder {
         stdout_cut: bool,
         stderr_cut: bool,
     },
-    // Revision 6.
     /// `bytes` more of terminal `id`'s input (its `Input`s, in order) have
     /// been written to its PTY since the last `Wrote` on this connection.
-    /// Sent only to a daemon of revision 6 or later, which counts what it
-    /// sent a terminal that hasn't been written yet, and bounds it.
+    /// The daemon counts what it sent a terminal that hasn't been written
+    /// yet, and bounds it.
     Wrote {
         id: u64,
         bytes: u64,
     },
-    // Revision 7.
     /// Terminal `id`'s foreground program is now `program` (`None`: it
-    /// can't be told). Sent only to a daemon of revision 7 or later that
-    /// watches the terminal: once when the watch starts, if it is known,
-    /// then whenever it changes. Names only, never arguments.
+    /// can't be told), told to a daemon that watches the terminal: once
+    /// when the watch starts, if it is known, then whenever it changes.
+    /// Names only, never arguments.
     Program {
         id: u64,
         program: Option<crate::Program>,
     },
-    // Revision 8.
     /// Terminal `id`'s foreground process is now in `folder`, as the
     /// system says (`None`: it can't be told), a full path of at most
-    /// [`MAX_FOLDER`] bytes. Sent only to a daemon of revision 8 or later
-    /// that watches the terminal, read when its program is: once when the
-    /// watch starts, then whenever it changes. The daemon lists it as the
-    /// terminal's folder unless the program reported one itself (OSC 7).
+    /// [`MAX_FOLDER`] bytes, told to a daemon that watches the terminal,
+    /// read when its program is: once when the watch starts, then whenever
+    /// it changes. The daemon lists it as the terminal's folder unless the
+    /// program reported one itself (OSC 7).
     Folder {
         id: u64,
         folder: Option<String>,
     },
-    // Revision 9.
-    /// Instead of `Started`, to a daemon of revision 9 or later, answering
-    /// a `Spawn`: the program started, and the folder it started in
-    /// (`None`: not UTF-8, or over [`MAX_FOLDER`]): the `cwd` asked for if
-    /// it is a folder, else the holder's home, else `/`. An exec's start
-    /// is still `Started`.
-    StartedIn {
-        started: Started,
-        folder: Option<String>,
-    },
-    /// Revision 9, sent only to a daemon of revision 9 or later, right
-    /// after `Terminals`: the folder each of those terminals' programs
-    /// started in, as `StartedIn` said it, so a daemon adopting a terminal
-    /// whose start it never heard (a planned restart overtook it) knows
-    /// it too. One entry per terminal listed, in the same order.
-    StartedFolders(Vec<StartedFolder>),
 }
 
-/// The folder terminal `id`'s program started in (revision 9; `None`: not
-/// UTF-8, or over [`MAX_FOLDER`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StartedFolder {
-    pub id: u64,
-    pub folder: Option<String>,
-}
-
-/// A program that started (revision 3).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A program that started.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Started {
     pub id: u64,
     pub pid: u32,
@@ -262,10 +252,10 @@ pub struct Started {
     /// is its pid; a later leader of that number is someone else).
     pub started: Option<u64>,
     /// Its own cgroup's directory under `/sys/fs/cgroup`, if it has one.
-    pub cgroup: Option<String>,
+    pub cgroup: Option<std::path::PathBuf>,
 }
 
-/// How a holder caps the processes of its terminals (revision 3).
+/// How a holder caps the processes of its terminals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProcessCap {
     /// The terminal's program and everything it starts run in the
@@ -281,7 +271,7 @@ pub enum ProcessCap {
 }
 
 /// One terminal's cap.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalLimits {
     pub id: u64,
     pub cap: ProcessCap,
@@ -290,17 +280,18 @@ pub struct TerminalLimits {
 }
 
 /// A holder's limits: how it caps new terminals, and each terminal's cap.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     pub cap: ProcessCap,
     pub terminals: Vec<TerminalLimits>,
 }
 
 /// A terminal a holder has.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub id: u64,
     pub name: String,
+    /// At most [`MAX_COMMAND`] bytes ([`kept_command`]).
     pub command: String,
     pub pid: u32,
     pub cols: u16,
@@ -311,17 +302,27 @@ pub struct Held {
     pub end: u64,
     /// `Some` once the program ended (with its exit code, if it had one).
     pub exited: Option<Option<u32>>,
+    /// The folder its program started in, as [`FromHolder::Started`] said
+    /// it, so a daemon adopting a terminal whose start it never heard (a
+    /// planned restart overtook it) knows it too. `None`: not UTF-8, over
+    /// [`MAX_FOLDER`], or from a holder of legacy before revision 9.
+    pub started_in: Option<String>,
+    /// The token its program was started with, from the spawn's
+    /// environment, so a daemon adopting it knows who its calls come from
+    /// even when its own record of the start is lost. `None`: the spawn
+    /// gave none, or a holder of legacy, which never says it.
+    pub token: Option<String>,
 }
 
 pub type Reader<R> = FramedRead<R, tokio_util::codec::LengthDelimitedCodec>;
 pub type Writer<W> = FramedWrite<W, tokio_util::codec::LengthDelimitedCodec>;
 
-/// Read holder-protocol frames (at most [`MAX_FRAME`]) with [`crate::recv`].
+/// Read holder-protocol frames, at most [`MAX_FRAME`] each.
 pub fn reader<R: AsyncRead>(r: R) -> Reader<R> {
     FramedRead::new(r, crate::framing::codec(MAX_FRAME))
 }
 
-/// Write holder-protocol frames with [`crate::send`].
+/// Write holder-protocol frames.
 pub fn writer<W: AsyncWrite>(w: W) -> Writer<W> {
     FramedWrite::new(w, crate::framing::codec(MAX_FRAME))
 }

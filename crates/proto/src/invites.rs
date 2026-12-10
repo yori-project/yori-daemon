@@ -1,6 +1,6 @@
 //! Invites: what one is, how joining with one went, and how one ended.
 
-use crate::{MemberSession, Role, shape};
+use crate::{MemberSession, Role};
 use serde::{Deserialize, Serialize};
 
 /// How long an invite's key code works when `yori invite` names no time,
@@ -47,12 +47,9 @@ pub struct InviteInfo {
     pub waiting: bool,
     /// Seconds left before it expires, by the machine's own clock as it
     /// answered, so a countdown needs no other clock.
-    /// Version 20, in the other side's shape: `None` from an older daemon.
-    #[serde(default, skip_serializing_if = "shape::before_20", deserialize_with = "shape::since_20")]
     pub expires_in: Option<u32>,
     /// An invite for someone outside this machine's networks: the `y1:`
-    /// address they join at. [`RELAY_SINCE`](crate::RELAY_SINCE), in the other side's shape.
-    #[serde(default, skip_serializing_if = "shape::before_relay", deserialize_with = "shape::since_relay")]
+    /// address they join at.
     pub anywhere: Option<String>,
 }
 

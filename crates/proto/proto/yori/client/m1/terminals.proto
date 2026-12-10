@@ -1,0 +1,173 @@
+// Terminals: starting one in a session, attaching to it (a channel of its
+// own), ending, removing and keeping it, and how a listing tells it.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/answers.proto";
+import "yori/client/m1/people.proto";
+
+// Start another terminal in `session` (its Owners and Editors): answered
+// `Created`.
+message Start {
+  string session = 1;
+  // Unique in the session, never a number; none: only numbered.
+  optional string name = 2;
+  // None: the user's shell.
+  Command command = 3;
+  optional bytes cwd = 4;
+  uint32 cols = 5;
+  uint32 rows = 6;
+  // None: the daemon's `keep_by_default`.
+  optional bool keep = 7;
+  // The agent's conversation its program runs.
+  Conversation conversation = 8;
+}
+
+// A program and its arguments.
+message Command {
+  repeated bytes argv = 1;
+}
+
+// Watch a terminal (`session/terminal`, a session with one terminal, or
+// an id), joining its session: a channel opens for it, whose first message
+// is `Attached`.
+message Attach {
+  string terminal = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+  // The newest lines of its scrollback to send first, as `History`; none:
+  // no history at all.
+  optional uint32 history = 4;
+}
+
+// End a terminal's program: answered `Done` once it is asked to end.
+message Kill {
+  string terminal = 1;
+}
+
+// Remove an exited terminal from its session's list: answered `Done`.
+message Remove {
+  string terminal = 1;
+}
+
+// Mark a running terminal kept, or not: answered `Done`.
+message Keep {
+  string terminal = 1;
+  bool keep = 2;
+}
+
+// The answer to `Create` and `Start`: the new terminal's address.
+message Created {
+  string terminal = 1;
+}
+
+// The answer to `Attach`, the first message on the channel it opened: the
+// terminal's address, its id (what attaching again asks for), its size and
+// its screen as it is now.
+message Attached {
+  string terminal = 1;
+  uint64 terminal_id = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+  bytes screen = 5;
+}
+
+// One terminal, as a listing tells it.
+message TerminalInfo {
+  uint64 id = 1;
+  // Its number in its session, from 1.
+  uint32 number = 2;
+  optional string name = 3;
+  string command = 4;
+  // The folder its program is in now.
+  optional bytes folder = 5;
+  optional string title = 6;
+  uint32 cols = 7;
+  uint32 rows = 8;
+  TerminalState state = 9;
+  // Its screen was rebuilt from what its holder kept.
+  bool approximate = 10;
+  // Starting a process in it failed on its cap.
+  bool cap_hit = 11;
+  bool keep = 12;
+  // Its foreground program.
+  Program program = 13;
+  // Who started it; none for this machine's own socket before people.
+  Person started_by = 14;
+  Agent agent = 15;
+  // The terminal whose helper it is.
+  optional uint64 parent = 16;
+  Conversation conversation = 17;
+}
+
+// Where a terminal is in its life.
+message TerminalState {
+  oneof state {
+    Nothing running = 1;
+    // Its program ended, with its exit code if it had one.
+    Exited exited = 2;
+    // Its holder stopped answering but still runs.
+    Nothing unreachable = 3;
+    // Its holder stopped without saying how the program ended.
+    Nothing lost = 4;
+    // Lost, and kept: it comes back as a fresh login shell when the daemon
+    // next starts.
+    Nothing lost_kept = 5;
+  }
+
+  message Exited {
+    optional uint32 code = 1;
+  }
+}
+
+// A terminal's foreground program.
+message Program {
+  string name = 1;
+  // The script it runs, for an interpreter.
+  optional string script = 2;
+}
+
+// An agent's conversation, which a terminal's program runs.
+message Conversation {
+  string program = 1;
+  string id = 2;
+}
+
+// A terminal's agent, as everyone who may see the terminal is told it.
+message Agent {
+  AgentState state = 1;
+  optional AgentNeeds needs = 2;
+  optional string app = 3;
+  optional string title = 4;
+  optional string msg = 5;
+  // Percent, 0 to 100.
+  optional uint32 progress = 6;
+  // The turns its program has ended.
+  uint64 turn = 7;
+  // Seconds its state has held.
+  uint64 since = 8;
+  // The turn the connection's person has seen it up to.
+  uint64 seen = 9;
+  // The turn it was last asked at by another terminal.
+  optional uint64 asked_at = 10;
+  bool moved_since_asked = 11;
+}
+
+// What an agent is doing.
+enum AgentState {
+  AGENT_STATE_UNSPECIFIED = 0;
+  AGENT_STATE_IDLE = 1;
+  AGENT_STATE_WORKING = 2;
+  AGENT_STATE_DONE = 3;
+  AGENT_STATE_BLOCKED = 4;
+  AGENT_STATE_ERROR = 5;
+}
+
+// What a blocked agent needs.
+enum AgentNeeds {
+  AGENT_NEEDS_UNSPECIFIED = 0;
+  AGENT_NEEDS_PERMISSION = 1;
+  AGENT_NEEDS_QUESTION = 2;
+  AGENT_NEEDS_AUTH = 3;
+}

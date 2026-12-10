@@ -23,6 +23,8 @@
 
 mod events;
 mod folder;
+#[cfg(test)]
+mod golden;
 pub(crate) mod invitations;
 mod names;
 mod order;
@@ -36,7 +38,14 @@ mod shown;
 mod status;
 mod work;
 
-pub use events::{ChatEvent, Entry, Failure, Happened, MessageNumber, Placed, Refused, Remover};
+/// The chat folder's kinds of file as they lie on disk.
+pub fn file_kinds() -> Vec<yori_proto::keeping::FileKind> {
+    folder::file_kinds()
+}
+
+pub use events::{
+    ChatEvent, ChatFileKind, Entry, Failure, Happened, MessageNumber, Placed, Refused, Remover, Replaced,
+};
 pub use folder::sessions::let_in::{LetIn, let_in};
 pub use names::{DeviceName, DeviceNames};
 pub use order::in_order;
@@ -73,12 +82,10 @@ impl Client {
     /// the chat is kept by the id the machine resolves it to. Its events
     /// say first as much of what this home kept before as `backlog` asks
     /// for, then what is kept and where this home stands
-    /// ([`SessionChat::next`]); it sends, and adds a waiting device. A
-    /// daemon without [`crate::Feature::Chat`] is never asked. Dropping
-    /// it stops this client's work on the chat: what the machine holds
+    /// ([`SessionChat::next`]); it sends, and adds a waiting device.
+    /// Dropping it stops this client's work on the chat: what the machine holds
     /// for this home waits there for the next client.
     pub fn chat(&self, session: &SessionId, backlog: Backlog) -> Result<SessionChat, Error> {
-        self.core.needs_chat()?;
         let (commands, commands_rx) = mpsc::channel(COMMANDS_QUEUE);
         let (told, events) = mpsc::channel(EVENTS_QUEUE);
         let start = Start {
@@ -197,6 +204,19 @@ impl SessionChat {
     /// [`ChatEvent::Ended`] or [`ChatEvent::Failed`]).
     pub async fn next(&mut self) -> Option<ChatEvent> {
         self.events.recv().await
+    }
+
+    /// Tests only: stop this client's work on the chat, as dropping it
+    /// does, and return once its runner has stopped: a step it was in
+    /// the middle of is done, its client's mark is gone, and nothing of it
+    /// writes to the home's chat folder any more. A handle to its requests
+    /// kept elsewhere keeps it running.
+    #[cfg(feature = "test-hooks")]
+    pub async fn close_for_tests(self) {
+        let SessionChat { requests, mut events, _open } = self;
+        drop((requests, _open));
+        // The runner holds the other end until its mark is gone.
+        while events.recv().await.is_some() {}
     }
 
     /// A handle to ask what this chat's methods ask, while

@@ -72,9 +72,6 @@ impl Core {
     ) -> Result<(Arc<Link>, InviteOpening), Error> {
         let role = proto_role(r)?;
         let expires = u32::try_from(expires.as_secs()).unwrap_or(u32::MAX);
-        if from == crate::JoinFrom::Anywhere {
-            self.home_keeps_relays()?;
-        }
         let link = self.current()?;
         let id = self.id();
         let (reply, opened) = oneshot::channel();
@@ -175,15 +172,8 @@ impl Core {
         }
     }
 
-    /// `MemberRole`, only to a daemon that offers it: one
-    /// that doesn't is refused here, saying so, with nothing sent.
+    /// `MemberRole`.
     pub async fn set_role(&self, who: &str, session: &str, r: Role) -> Result<(), Error> {
-        if !self.can(crate::Feature::Roles) {
-            return Err(Error::NotAnswered(
-                "that machine's yori is older: it can't change a role (update it, or remove them and invite them again)"
-                    .into(),
-            ));
-        }
         let role = match r {
             Role::Viewer => proto::Role::Viewer,
             Role::Editor => proto::Role::Editor,
@@ -219,15 +209,10 @@ impl Core {
     /// relay) with this home's key and prove the key code
     /// `code` there as `name` (this machine's name if `None`), on
     /// `yori-pair`; then the code exchange shows the six
-    /// digits to compare. A `y1:` address is refused before anything is
-    /// dialed when this home's daemon couldn't record a machine reached
-    /// so (one from before relays).
+    /// digits to compare.
     pub async fn begin_join(&self, code: &str, at: &str, name: Option<&str>) -> Result<(Joining, String), Error> {
         let code = yori_net::code::KeyCode::parse(code).map_err(|e| Error::NotAnswered(format!("{e:#}")))?;
         let at = JoinAt::typed(at)?;
-        if let JoinAt::Relay(_) = at {
-            self.home_keeps_relays()?;
-        }
         let name = match name {
             Some(n) => n.to_string(),
             None => self.key().await?.name,
@@ -331,11 +316,6 @@ pub(crate) async fn run_invitation(
                         InviteEvent::NotLetIn { join: JoinId(join), why }
                     }
                     ServerMsg::PairNotice { why } => InviteEvent::Notice(why),
-                    ServerMsg::InviteEnded { why } => {
-                        let _ = events.send(InviteEvent::Ended(InviteEnd::Said(why))).await;
-                        link.close(channel, &key).await;
-                        return;
-                    }
                     ServerMsg::InviteOver { how } => {
                         let _ = events.send(InviteEvent::Ended(invite_end(how))).await;
                         link.close(channel, &key).await;

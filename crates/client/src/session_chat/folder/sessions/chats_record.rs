@@ -13,19 +13,22 @@
 //! set aside ([`super::super::kept_chat::stillborn`]), and tells a reused
 //! id from the same chat. A file that can't be read is moved aside, with
 //! why beside it, and the record starts empty (as one put back from an
-//! older copy, it then lacks chats); a newer build's is refused in words.
+//! older copy, it then lacks chats); a later release's is refused in
+//! words. A time this home came into a chat that a later release recorded
+//! and this one doesn't understand is kept whole, and its number is never
+//! given again.
+
+pub(in crate::session_chat::folder) mod file;
 
 use crate::session_chat::events::Failure;
 use crate::session_chat::folder::chat::chat_state::chat_folder;
+use crate::session_chat::folder::chat_file::{Loaded, Opened};
 use crate::session_chat::folder::chat_folder::{Locked, hex};
 use crate::session_chat::folder::sessions::session_files::{MACHINES, SessionFiles};
-use serde::{Deserialize, Serialize};
+use crate::wire::yori::files::m1 as wire;
+use file::{CHAT_CHATS, with_kept_rejoins};
 use std::path::PathBuf;
-use yori_net::file_format::{FileFormat, NotThisFormat};
-
-/// What a session's record of its chats starts with: format 1, the only
-/// one there has been.
-const FORMAT: FileFormat = FileFormat { magic: b"yorichts", writes: 1, reads: 1..=1, what: "a session's chats" };
+use yori_proto::keeping::Kept;
 
 /// The record's file, in the session's folder.
 const CHATS_FILE: &str = "chats";
@@ -39,7 +42,7 @@ pub(crate) const MOST_CHATS: usize = 64;
 pub(crate) const MOST_REJOINS: usize = 64;
 
 /// A session's chats as this home had them, oldest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ChatsRecord {
     entries: Vec<ChatEntry>,
     /// The chats let go past the most kept, oldest first.
@@ -47,15 +50,20 @@ pub(crate) struct ChatsRecord {
 }
 
 /// One chat of a session, as this home had it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChatEntry {
     /// The chat's id, all 32 bytes.
     pub(crate) id: Vec<u8>,
     /// The chat's epoch as this home last held it.
     pub(crate) epoch: u64,
     /// Each time this home came into it, oldest first: how it first had
-    /// it, then each rejoin (the last [`MOST_REJOINS`]). Never empty.
+    /// it, then each rejoin (the last [`MOST_REJOINS`]). Never empty with
+    /// `kept_came_in`.
     pub(crate) came_in: Vec<CameIn>,
+    /// The numbers of the times this home came into it that a later
+    /// release recorded and this one keeps whole without understanding:
+    /// counted wherever numbers are, never shown.
+    pub(crate) kept_came_in: Vec<u64>,
     /// The rejoins let go past the most kept.
     pub(crate) rejoins_let_go: u64,
 }
@@ -63,14 +71,14 @@ pub(crate) struct ChatEntry {
 /// One time this home came into a chat, with the number this home gave
 /// it, counting from 1 across the session's chats and rejoins: never the
 /// machine's word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CameIn {
     pub(crate) sequence: u64,
     pub(crate) how: How,
 }
 
 /// How this home came into a chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum How {
     /// It opened it.
     Opened,
@@ -90,28 +98,28 @@ pub(crate) struct NotAReAdd {
 impl ChatEntry {
     /// The number the chat took as this home first had it.
     pub(crate) fn sequence(&self) -> u64 {
-        self.came_in[0].sequence
+        self.sequences().min().expect("an entry is never empty")
+    }
+
+    /// The number of every time this home came into it, those kept whole
+    /// too.
+    fn sequences(&self) -> impl Iterator<Item = u64> + '_ {
+        self.came_in.iter().map(|came| came.sequence).chain(self.kept_came_in.iter().copied())
+    }
+
+    /// How this home last came into it, unless that is a time it keeps
+    /// whole without understanding.
+    pub(crate) fn last_how(&self) -> Option<How> {
+        let last = self.came_in.last()?;
+        let kept_later = self.kept_came_in.iter().any(|kept| *kept > last.sequence);
+        (!kept_later).then_some(last.how)
     }
 }
 
 impl ChatsRecord {
     /// The session's record, as `files` keep it.
     pub(crate) fn read(locked: &Locked, files: &SessionFiles) -> Result<ChatsRecord, Failure> {
-        let path = record_file(files);
-        let Some(bytes) = locked.read(&path)? else { return Ok(ChatsRecord::default()) };
-        let decoded = FORMAT.unframe(&bytes).and_then(|framed| {
-            postcard::from_bytes(framed.body).map_err(|e| NotThisFormat::Unreadable(format!("it doesn't decode: {e}")))
-        });
-        match decoded {
-            Ok(record) => Ok(record),
-            Err(NotThisFormat::Newer(format)) => Err(Failure::Folder(format!(
-                "this session's record of its chats was written by a newer yori (format {format}): update yori to open it"
-            ))),
-            Err(NotThisFormat::Unreadable(why)) => {
-                locked.set_aside(&path, &why)?;
-                Ok(ChatsRecord::default())
-            }
-        }
+        Ok(load(locked, files)?.0)
     }
 
     /// The session's chats as this home had them, oldest first.
@@ -131,7 +139,7 @@ impl ChatsRecord {
 
     /// The sequence number the session's next chat, or rejoin, takes.
     pub(crate) fn next_sequence(&self) -> u64 {
-        let last = self.entries.iter().flat_map(|entry| &entry.came_in).map(|came| came.sequence).max();
+        let last = self.entries.iter().flat_map(ChatEntry::sequences).max();
         last.map_or(1, |last| last + 1)
     }
 
@@ -166,10 +174,10 @@ impl ChatsRecord {
         }
         entry.epoch = epoch;
         entry.came_in.push(CameIn { sequence, how });
-        if entry.came_in.len() > MOST_REJOINS + 1 {
-            entry.came_in.remove(1);
-            entry.rejoins_let_go += 1;
-        }
+        // Past the most, by one, or by more as a later release kept them.
+        let past = entry.came_in.len().saturating_sub(MOST_REJOINS + 1);
+        entry.came_in.drain(1..=past);
+        entry.rejoins_let_go += u64::try_from(past).unwrap_or(u64::MAX);
         Ok(Vec::new())
     }
 
@@ -178,8 +186,8 @@ impl ChatsRecord {
     /// there, or the very welcome it was let in by, taken again.
     pub(crate) fn may_join(&self, id: &[u8], epoch: u64, order: u64) -> Result<(), NotAReAdd> {
         let Some(entry) = self.entry(id) else { return Ok(()) };
-        let last = entry.came_in.last().map(|came| came.how);
-        let again = entry.epoch == epoch && matches!(last, Some(How::Joined { order: at, .. }) if at == order);
+        let again =
+            entry.epoch == epoch && matches!(entry.last_how(), Some(How::Joined { order: at, .. }) if at == order);
         match epoch > entry.epoch || again {
             true => Ok(()),
             false => Err(NotAReAdd { held: entry.epoch }),
@@ -188,7 +196,7 @@ impl ChatsRecord {
 
     fn push(&mut self, id: &[u8], epoch: u64, how: How) -> Vec<Vec<u8>> {
         let came_in = vec![CameIn { sequence: self.next_sequence(), how }];
-        self.entries.push(ChatEntry { id: id.to_vec(), epoch, came_in, rejoins_let_go: 0 });
+        self.entries.push(ChatEntry { id: id.to_vec(), epoch, came_in, kept_came_in: Vec::new(), rejoins_let_go: 0 });
         let past = self.entries.len().saturating_sub(MOST_CHATS);
         self.chats_let_go += u64::try_from(past).unwrap_or(u64::MAX);
         self.entries.drain(..past).map(|entry| entry.id).collect()
@@ -200,12 +208,39 @@ impl ChatsRecord {
             entry.epoch = epoch;
         }
     }
+}
 
-    /// Write it, whole or not at all.
-    pub(crate) fn write(&self, locked: &Locked, files: &SessionFiles) -> Result<(), Failure> {
-        let body = postcard::to_stdvec(self).map_err(|e| Failure::Folder(e.to_string()))?;
-        locked.write(&record_file(files), &FORMAT.frame(&body))
+/// The session's record, as `files` keep it, and what the file carries that
+/// this release doesn't understand.
+fn load(locked: &Locked, files: &SessionFiles) -> Result<(ChatsRecord, Option<Kept<wire::ChatChats>>), Failure> {
+    let path = record_file(files);
+    let loaded = match CHAT_CHATS.open(locked, &path)? {
+        Opened::Missing => return Ok((ChatsRecord::default(), None)),
+        Opened::Loaded(Loaded { value, kept }) => with_kept_rejoins(value, &kept).map(|record| (record, kept)),
+        Opened::LeftAlone(why) => {
+            return Err(Failure::Folder(format!(
+                "this session's record of its chats was written by a later release ({why}): update yori to open it"
+            )));
+        }
+        Opened::Damaged(why) => Err(why),
+    };
+    match loaded {
+        Ok((record, kept)) => Ok((record, Some(kept))),
+        Err(why) => {
+            locked.set_aside(&path, &why)?;
+            Ok((ChatsRecord::default(), None))
+        }
     }
+}
+
+/// Writes `record`, whole or not at all, carrying what `kept` holds.
+fn save(
+    locked: &Locked,
+    files: &SessionFiles,
+    record: &ChatsRecord,
+    kept: Option<Kept<wire::ChatChats>>,
+) -> Result<(), Failure> {
+    CHAT_CHATS.save(locked, &record_file(files), record, kept.as_ref()).map(drop)
 }
 
 fn record_file(files: &SessionFiles) -> PathBuf {
@@ -226,9 +261,9 @@ pub(crate) fn held_a_chat(locked: &Locked, files: &SessionFiles) -> Result<bool,
 /// `epoch` (its opening answered, or a status showed it): recorded at
 /// once, and the kept chats let go of past the most deleted.
 pub(crate) fn record_opened(locked: &Locked, files: &SessionFiles, id: &[u8], epoch: u64) -> Result<(), Failure> {
-    let mut record = ChatsRecord::read(locked, files)?;
+    let (mut record, kept) = load(locked, files)?;
     let let_go = record.opened(id, epoch);
-    record.write(locked, files)?;
+    save(locked, files, &record, kept)?;
     forget_kept(locked, files, &let_go)
 }
 
@@ -247,9 +282,9 @@ pub(crate) fn record_joined(
     if kept_elsewhere(locked, files, id)? {
         return Err(kept_elsewhere_refused());
     }
-    let mut record = ChatsRecord::read(locked, files)?;
+    let (mut record, kept) = load(locked, files)?;
     let let_go = record.joined(id, epoch, how).map_err(|not| not_a_re_add(epoch, not))?;
-    record.write(locked, files)?;
+    save(locked, files, &record, kept)?;
     forget_kept(locked, files, &let_go)
 }
 
@@ -310,12 +345,12 @@ fn forget_kept(locked: &Locked, files: &SessionFiles, chats: &[Vec<u8>]) -> Resu
 /// The chat `id` of the session `files` keep is at `epoch` now (a commit
 /// taken): recorded at once, before the state.
 pub(crate) fn record_epoch(locked: &Locked, files: &SessionFiles, id: &[u8], epoch: u64) -> Result<(), Failure> {
-    let mut record = ChatsRecord::read(locked, files)?;
+    let (mut record, kept) = load(locked, files)?;
     if record.entry(id).is_none_or(|entry| entry.epoch == epoch) {
         return Ok(());
     }
     record.at_epoch(id, epoch);
-    record.write(locked, files)
+    save(locked, files, &record, kept)
 }
 
 #[cfg(test)]

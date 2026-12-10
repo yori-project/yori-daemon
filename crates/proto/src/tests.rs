@@ -6,11 +6,11 @@ mod change;
 mod files;
 mod machines;
 mod messages;
-mod presence;
 mod program;
 mod restart;
 mod shape;
 mod trust;
+mod utf8_bytes;
 
 fn build() -> BuildInfo {
     BuildInfo {
@@ -103,6 +103,7 @@ fn structure() -> Structure {
             ],
         }],
         read_only: None,
+        kept_unseen: 0,
     }
 }
 
@@ -113,7 +114,8 @@ fn pins() -> Pins {
             Pinned::Pin(pin(21, "/src/api")),
             Pinned::Group { id: 22, name: "Client work".into(), pins: vec![pin(23, "/a"), pin(24, "/b")] },
         ],
-        read_only: Some("structure.state is a newer build's".into()),
+        read_only: Some("structure.state is a later release's".into()),
+        kept_unseen: 0,
     }
 }
 
@@ -152,7 +154,7 @@ fn every_change() -> Vec<Change> {
 fn status() -> (DaemonStatus, LimitsStatus) {
     let build = build();
     let status = DaemonStatus {
-        build: build.clone(),
+        build: crate::Build { release: build.version.clone(), build: build.build.clone() },
         pid: 42,
         holders: vec![HolderInfo {
             build: build.build.clone(),
@@ -172,6 +174,8 @@ fn status() -> (DaemonStatus, LimitsStatus) {
         }],
         lost: vec!["api/2".into()],
         ended: vec![EndedTerminal { name: "api/3".into(), code: Some(7) }],
+        left_alone: Vec::new(),
+        set_aside: Vec::new(),
     };
     let limits = LimitsStatus {
         memory: MemoryGuard::Slice { slice: "yori.slice".into(), max: 1 << 30, ram: 1 << 31 },
@@ -229,7 +233,7 @@ fn every_client_msg() -> Vec<(u16, ClientMsg)> {
         (0, ClientMsg::Kill { id: 6, terminal: "api/1".into() }),
         (0, ClientMsg::KillAll { id: 7, session: "api".into() }),
         (0, ClientMsg::Status { id: 8 }),
-        (0, ClientMsg::Handover { id: u64::MAX, successor: build(), force: true, check: false }),
+        (0, ClientMsg::LegacyHandover { id: u64::MAX, successor: build(), force: true, check: false }),
         (1, ClientMsg::Input(Bytes::from_static(b"ls\r"))),
         (2, ClientMsg::Resize { id: 9, cols: 100, rows: 30 }),
         (3, ClientMsg::TakeControl { id: 10 }),
@@ -811,22 +815,6 @@ fn every_server_msg() -> Vec<(u16, ServerMsg)> {
 fn every_new_instance_is_its_own() {
     let made: std::collections::BTreeSet<u128> = (0..64).map(|_| new_instance()).collect();
     assert_eq!(made.len(), 64, "{made:?}");
-}
-
-fn a_presence() -> Presence {
-    let present = |id, looking, asking| Present {
-        id,
-        name: format!("m{id}"),
-        fingerprint: Some(Fingerprint([id as u8; 8])),
-        role: Role::Editor,
-        watching: true,
-        driving: id == 3,
-        looking,
-        asking,
-        you: id == 4,
-        ask_order: asking.then_some(0),
-    };
-    Presence { members: vec![present(3, true, false), present(4, false, true)], driver: Some(3), cols: 80, rows: 24 }
 }
 
 #[test]

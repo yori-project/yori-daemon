@@ -2,8 +2,9 @@
 //! the decision table asks ([`super::decision`]), again and again until it
 //! decides or the wait ends. The connection is half-closed and never says
 //! hello: a daemon that serves closes it as soon as it accepts it and reads
-//! its end, and only a daemon serving accepts. A connection reset while
-//! waiting (the listener died) is a look that found nothing listening.
+//! its end, and only a daemon serving accepts. A connection reset, as it
+//! is made or while waiting (the listener went away), is a look that found
+//! nothing listening.
 
 use super::Home;
 use super::decision::{Decision, ListenerSeen, Look, Looked, Time, decide, once_more_before_refusing};
@@ -93,20 +94,26 @@ async fn look(home: &Home, deadline: Instant) -> Result<Seen> {
 }
 
 /// A connection to `socket`, and the pid and uid of the process listening
-/// there, as the kernel says; `None` if nothing listens (no socket file,
-/// or refused).
+/// there, as the kernel says; `None` if nothing listens.
 async fn connect(socket: &Path) -> std::io::Result<Option<(UnixStream, u32, u32)>> {
     let stream = match UnixStream::connect(socket).await {
         Ok(stream) => stream,
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => {
-            return Ok(None);
-        }
+        Err(e) if nothing_listens(&e) => return Ok(None),
         Err(e) => return Err(e),
     };
     let peer = stream.peer_cred()?;
     let pid = peer.pid().and_then(|pid| u32::try_from(pid).ok());
     let pid = pid.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::Unsupported))?;
     Ok(Some((stream, pid, peer.uid())))
+}
+
+/// Connecting found nothing listening: no socket file, refused, or the
+/// listener went away with the connection still waiting to be taken (a
+/// daemon stopping), which the kernel says as a reset before `connect`
+/// returns.
+fn nothing_listens(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    matches!(e.kind(), NotFound | ConnectionRefused) || is_gone(e)
 }
 
 /// How a half-closed connection ended.
@@ -150,3 +157,6 @@ fn my_uid() -> u32 {
     // SAFETY: getuid has no preconditions.
     unsafe { libc::getuid() }
 }
+
+#[cfg(test)]
+mod tests;

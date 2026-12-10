@@ -1,0 +1,49 @@
+# The capability registry: every capability once, with the protocol it
+# belongs to and the release it came in. A peer lists its capabilities to
+# the other side, and new behaviour is used only where the other side
+# lists it. Code names each one by the constant `just protos` generates
+# from this list (crates/proto/src/capability.rs), so a name used is a name
+# registered. `just check` refuses removing one, or moving it to another
+# protocol, within a major (crates/schema/README.md).
+#
+# Those 0.1.1 listed are major 1's first, so a legacy peer and a major-1
+# peer read them alike.
+capability = [
+    { name = "sessions", protocol = "client", release = "0.1.1" },
+    { name = "events", protocol = "client", release = "0.1.1" },
+    { name = "keep", protocol = "client", release = "0.1.1" },
+    { name = "exec", protocol = "client", release = "0.1.1" },
+    { name = "files", protocol = "client", release = "0.1.1" },
+    { name = "put", protocol = "client", release = "0.1.1" },
+    { name = "trust", protocol = "client", release = "0.1.1" },
+    { name = "machines", protocol = "client", release = "0.1.1" },
+    { name = "pairing", protocol = "client", release = "0.1.1" },
+    { name = "invites", protocol = "client", release = "0.1.1" },
+    { name = "in-place", protocol = "client", release = "0.1.1" },
+    { name = "structure", protocol = "client", release = "0.1.1" },
+    { name = "program", protocol = "client", release = "0.1.1" },
+    { name = "leave-for-good", protocol = "client", release = "0.1.1" },
+    { name = "history", protocol = "client", release = "0.1.1" },
+    { name = "update", protocol = "client", release = "0.1.1" },
+    { name = "asks", protocol = "client", release = "0.1.1" },
+    { name = "roles", protocol = "client", release = "0.1.1" },
+    { name = "control-news", protocol = "client", release = "0.1.1" },
+    { name = "access-news", protocol = "client", release = "0.1.1" },
+    { name = "agent-status", protocol = "client", release = "0.1.1" },
+    { name = "session-history", protocol = "client", release = "0.1.1" },
+    { name = "agent-list", protocol = "client", release = "0.1.1" },
+    { name = "seen", protocol = "client", release = "0.1.1" },
+    { name = "orchestrate", protocol = "client", release = "0.1.1" },
+    { name = "shared", protocol = "client", release = "0.1.1" },
+    { name = "private-move", protocol = "client", release = "0.1.1" },
+    { name = "machine-seen", protocol = "client", release = "0.1.1" },
+    { name = "reach-kind", protocol = "client", release = "0.1.1" },
+    { name = "nearby-pushed", protocol = "client", release = "0.1.1" },
+    { name = "restarting", protocol = "client", release = "0.1.1" },
+    { name = "release", protocol = "client", release = "0.1.1" },
+    { name = "worktrees", protocol = "client", release = "0.1.1" },
+    { name = "worktree-sizes", protocol = "client", release = "0.1.1" },
+    { name = "conversation", protocol = "client", release = "0.1.1" },
+    { name = "relay", protocol = "client", release = "0.1.1" },
+    { name = "chat", protocol = "client", release = "0.1.1" },
+]

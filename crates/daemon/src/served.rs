@@ -17,7 +17,7 @@ pub(crate) struct Served<R> {
     /// connection is closed, so its client is never told the daemon stopped
     /// reading (and ends the connection at its next write) while its last
     /// message is still on its way (#231).
-    pub reader: proto::Reader<R>,
+    pub reader: Option<proto::Reader<R>>,
 }
 
 /// Why the daemon hangs up on a connection ([`crate::Conn`]'s `hangup`).

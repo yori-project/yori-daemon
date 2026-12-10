@@ -1,7 +1,8 @@
 //! The histories' tests: entries recorded and held for reconnects, typing,
 //! the bounds, the files on disk and their damage, and loading them back.
 
-use super::on_disk::{FILE_FORMAT, encode, file, read_file, typing_file};
+use super::on_disk::{FILE_FORMAT, file, read_file, typing_file};
+use super::stored::Stored;
 use super::*;
 use crate::events::Events;
 use crate::log::Log;
@@ -140,7 +141,7 @@ async fn a_reconnect_within_a_minute_is_neither_a_leave_nor_a_join_and_a_longer_
     assert_eq!(h.page(7, None, 10).unwrap().0.len(), 3);
 }
 
-/// One entry of each kind, as [`BEFORE_CONVERSATION`] knew them.
+/// One entry of each kind, as history format 1 knew them.
 fn every_kind() -> Vec<Happened> {
     let kai = kai();
     let moved = ControlMove { from: Some(alice()), to: Some(kai.clone()), how: ControlHow::Handed { by: alice() } };
@@ -170,37 +171,13 @@ fn every_kind() -> Vec<Happened> {
     ]
 }
 
-/// The file holds entries in the protocol's own types: a change to
-/// any of them changes these bytes, and must come with a new
-/// [`FORMAT`] (and a reading of the old one), never move files aside.
-#[test]
-fn the_files_entries_are_these_bytes_until_the_format_changes() {
-    let conversation = Some(yori_proto::Conversation { program: "a".into(), id: "c".into() });
-    let resumable = Happened::TerminalStarted {
-        terminal: 7,
-        address: "a/1".into(),
-        by: None,
-        command: "sh".into(),
-        conversation,
-        folder: Some("/w".into()),
-    };
-    let hex: String = every_kind()
-        .into_iter()
-        .chain([resumable])
-        .map(|what| encode(&HistoryEntry { number: 1, at: 2, what }))
-        .map(|b| b.iter().map(|x| format!("{x:02x}")).collect::<String>())
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert_eq!(hex, GOLDEN, "the history file's entries changed: give them a new FORMAT");
-}
-
-/// A history written before a terminal's start had its
-/// conversation and folder is read whole, each start without them, and
+/// A history of format 1, written before a terminal's start had its
+/// conversation and folder, is read whole, each start without them, and
 /// marked to be written again in this build's format.
 #[test]
-fn a_file_of_the_format_before_is_read_and_written_again() {
+fn a_file_of_format_1_is_read_and_written_again() {
     let home = Scratch::new();
-    let mut bytes = yori_net::file_format::FileFormat { writes: BEFORE_CONVERSATION, ..FILE_FORMAT }.frame(&[]);
+    let mut bytes = yori_net::file_format::FileFormat { writes: legacy::OLDEST, ..FILE_FORMAT }.frame(&[]);
     bytes.extend([0, 3, b'a', b'p', b'i']);
     for (number, entry) in (1..).zip(GOLDEN_BEFORE_CONVERSATION.split(' ')) {
         let hex = |i| u8::from_str_radix(&entry[i..i + 2], 16).unwrap();
@@ -213,16 +190,11 @@ fn a_file_of_the_format_before_is_read_and_written_again() {
     let path = home.0.join("old.log");
     std::fs::write(&path, bytes).unwrap();
     let read = read_file(&path).unwrap();
-    let entries: Vec<Happened> = read.entries.into_iter().map(|e| e.what).collect();
+    let entries: Vec<Happened> = understood(&read.entries).into_iter().map(|e| e.what).collect();
     assert_eq!((read.name.as_str(), entries, read.torn, read.older), ("api", every_kind(), false, true));
 }
 
-/// Each kind above as this format writes it, one entry each, space
-/// apart, then a start with its conversation ("a", "c") and folder
-/// ("/w").
-const GOLDEN: &str = "00000014010200036b616901040404040404040400010109 00000011010201036b616901040404040404040400 00000026010202036b61690104040404040404040001010001066c6170746f7001010101010101010101 0000001801020309066c6170746f700101010101010101010100d804 0000001301020409036b61690104040404040404040000 00000006010205090200 0000003b0102060703612f3101066c6170746f700101010101010101010101036b61690104040404040404040001066c6170746f7001010101010101010101 0000000e0102070703612f31000273680000 0000000a0102080703612f310101 000000080102090703612f31 0000000901020a0703612f3100 0000001701020b0703612f3101036b616901040404040404040400 0000000401020c03 0000000301020d 000000150102070703612f3100027368010161016301022f77";
-
-/// Each kind of [`every_kind`] as [`BEFORE_CONVERSATION`] wrote it.
+/// Each kind of [`every_kind`] as history format 1 wrote it.
 const GOLDEN_BEFORE_CONVERSATION: &str = "00000014010200036b616901040404040404040400010109 00000011010201036b616901040404040404040400 00000026010202036b61690104040404040404040001010001066c6170746f7001010101010101010101 0000001801020309066c6170746f700101010101010101010100d804 0000001301020409036b61690104040404040404040000 00000006010205090200 0000003b0102060703612f3101066c6170746f700101010101010101010101036b61690104040404040404040001066c6170746f7001010101010101010101 0000000c0102070703612f3100027368 0000000a0102080703612f310101 000000080102090703612f31 0000000901020a0703612f3100 0000001701020b0703612f3101036b616901040404040404040400 0000000401020c03 0000000301020d";
 
 #[tokio::test]
@@ -412,7 +384,7 @@ async fn past_2_mib_the_oldest_tenth_goes_too() {
     }
     let all = h.page(7, None, MAX_ENTRIES).unwrap().0;
     assert!(matches!(all[0].what, Happened::Dropped { .. }), "{:?}", all[0].what);
-    let bytes: usize = all.iter().map(|e| encode(e).len()).sum();
+    let bytes: usize = all.iter().map(size).sum();
     assert!(bytes <= MAX_BYTES, "{bytes}");
     let Happened::TerminalStarted { command, folder, .. } = &all[1].what else { panic!() };
     assert_eq!(command.len(), MAX_COMMAND, "a command is cut");
@@ -496,7 +468,8 @@ async fn a_torn_last_entry_is_cut_off_and_a_file_that_cant_be_read_is_moved_asid
     // 7's file was written whole again, without the torn bytes.
     written(&next).await;
     let read = read_file(&seven).unwrap();
-    assert_eq!((read.name.as_str(), read.entries, read.torn), ("api", next.page(7, None, 10).unwrap().0, false));
+    let entries = understood(&read.entries);
+    assert_eq!((read.name.as_str(), entries, read.torn), ("api", next.page(7, None, 10).unwrap().0, false));
     // And 8's starts again from 1.
     next.people(8, "web", vec![(alice(), Role::Owner)]);
     assert_eq!(next.page(8, None, 10).unwrap().0[0].number, 1);
@@ -555,6 +528,16 @@ fn typed(from: Option<u64>, by: Person, terminal: u64) -> Happened {
     }
 }
 
+/// What `e` takes on disk, its length included.
+fn size(e: &HistoryEntry) -> usize {
+    Stored::new(e.clone()).size()
+}
+
+/// The entries of `stored` this build understands.
+fn understood(stored: &[Stored]) -> Vec<HistoryEntry> {
+    stored.iter().filter_map(Stored::understood).cloned().collect()
+}
+
 fn is_typing(e: &HistoryEntry) -> bool {
     matches!(e.what, Happened::TypedInto { .. } | Happened::TypingDropped { .. })
 }
@@ -576,7 +559,7 @@ fn typing(h: &History, id: u64) -> Vec<(u64, u64, u64, u64)> {
 fn totals(h: &History) -> (usize, usize) {
     let inner = h.inner.lock().unwrap();
     let entries = inner.sessions.values().flat_map(|s| s.entries.iter().chain(&s.typing));
-    (inner.total, entries.map(|(e, _)| encode(e).len()).sum())
+    (inner.total, entries.map(Stored::size).sum())
 }
 
 #[tokio::test]
@@ -663,7 +646,7 @@ async fn ten_thousand_sends_keep_their_newest_500_and_never_displace_another_ent
     assert_eq!(counted, sum);
     let inner = h.inner.lock().unwrap();
     let log = &inner.sessions[&7];
-    assert_eq!(log.bytes, others.iter().map(|e| encode(e).len()).sum::<usize>(), "not the session's bound");
+    assert_eq!(log.bytes, others.iter().map(size).sum::<usize>(), "not the session's bound");
 }
 
 #[tokio::test]
@@ -720,7 +703,7 @@ async fn typing_counts_are_kept_through_a_restart_and_a_crash_loses_only_an_open
         h.record(7, "api", typed(Some(1), kai(), 2));
     }
     let kept = h.page(7, None, usize::MAX).unwrap().0;
-    let notes: Vec<&Happened> = kept.iter().filter(|e| is_note(e)).map(|e| &e.what).collect();
+    let notes: Vec<&Happened> = kept.iter().filter(|e| is_note(&Stored::new((*e).clone()))).map(|e| &e.what).collect();
     assert_eq!(notes, [&Happened::TypingDropped { entries: 104 }]);
     assert_eq!(kept.iter().filter(|e| matches!(e.what, Happened::TypedInto { .. })).count(), MAX_TYPING);
     written(&h).await;
@@ -778,11 +761,16 @@ async fn past_64_mib_for_the_machine_typing_entries_go_first() {
     // No other entry went; typing entries did, the first ended's first.
     for (id, s) in &inner.sessions {
         assert_eq!(s.entries.len(), 1700 + usize::from(*id <= 10), "session {id}");
-        assert!(!s.entries.iter().any(|(e, _)| is_note(e)), "session {id}");
+        assert!(!s.entries.iter().any(is_note), "session {id}");
     }
     assert!(inner.sessions[&1].typing_kept() < 500);
     assert_eq!(inner.sessions[&30].typing_kept(), 500);
-    assert!(inner.sessions[&1].typing.front().is_some_and(|(e, _)| matches!(e.what, Happened::TypingDropped { .. })));
+    let first = inner.sessions[&1].typing.front().and_then(Stored::understood);
+    assert!(first.is_some_and(|e| matches!(e.what, Happened::TypingDropped { .. })));
 }
 
+mod golden;
+mod kept;
 mod released;
+mod required;
+mod unwritten;

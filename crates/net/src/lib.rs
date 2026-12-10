@@ -27,6 +27,7 @@ pub mod file_format;
 pub mod fs;
 pub mod join;
 pub mod key;
+pub(crate) mod legacy;
 pub mod name;
 pub mod nearby;
 pub mod pair;
@@ -36,6 +37,7 @@ pub mod relay;
 pub mod secret;
 pub mod tls;
 pub mod trust;
+mod wire;
 
 pub use key::{DeviceKey, KeyFile, PublicKey, fingerprint};
 pub use secret::Secret;

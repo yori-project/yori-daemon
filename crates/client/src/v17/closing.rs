@@ -42,7 +42,7 @@ impl Core {
     /// machine's own socket, or if it hasn't said.
     pub(super) async fn how_closed(&self, quic: Option<&yori_net::quic::Connection>) -> Option<yori_net::quic::Ended> {
         #[cfg(feature = "test-hooks")]
-        if self.loses_close_reasons.load(Ordering::Relaxed) {
+        if self.for_tests.loses_close_reasons.load(Ordering::Relaxed) {
             return None;
         }
         tokio::time::timeout(proto::timers::get().close_reason_wait, quic?.closed()).await.ok()

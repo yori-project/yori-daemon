@@ -2,9 +2,11 @@
 //! answers, the machine they own or join with a role, and a person with a
 //! client of a kind an end adds.
 
+use crate::cli::CommandLineSetup;
 use crate::person::{AddedClient, Inner, Person, PersonBuilder, Swap, an, at_cli, valid_name};
 use crate::{Machine, World};
 use anyhow::{Result, bail};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use yori_proto::Role;
@@ -25,7 +27,7 @@ pub struct BuilderParts<'w> {
 
 impl<'w> PersonBuilder<'w> {
     pub(crate) fn new(world: &'w mut World, name: &str) -> Self {
-        PersonBuilder { world, name: name.into(), cli: false, answering: None, at: None }
+        PersonBuilder { world, name: name.into(), cli: false, answering: None, yori: None, at: None }
     }
 
     /// They use the real `yori` command line in a real terminal (80x24)
@@ -33,6 +35,15 @@ impl<'w> PersonBuilder<'w> {
     /// machine's socket, which makes everyone an owner.
     pub fn cli(mut self) -> Self {
         self.cli = true;
+        self
+    }
+
+    /// At the command line, running `yori` (a release's, fetched and
+    /// checked by its end) in place of their machine's own: what one
+    /// release's command line does with another's daemon.
+    pub fn cli_running(mut self, yori: &Path) -> Self {
+        self.cli = true;
+        self.yori = Some(yori.to_path_buf());
         self
     }
 
@@ -62,7 +73,7 @@ impl<'w> PersonBuilder<'w> {
     /// Join `machine` with exactly `role`. Viewers and editors need an
     /// in-process machine until networking exists.
     pub async fn joins(self, machine: &Machine, role: Role) -> Result<Person> {
-        let PersonBuilder { world, name, cli, answering, at, .. } = self;
+        let PersonBuilder { world, name, cli, answering, yori, at, .. } = self;
         if let Some(at) = at.filter(|at| at.name() != machine.name()) {
             bail!(
                 "{name} is at {}: `.connects_to(&{})` reaches {} across the network; `joins` is for someone at it",
@@ -76,6 +87,9 @@ impl<'w> PersonBuilder<'w> {
         if cli {
             what.push_str(", at the yori command line");
         }
+        if let Some(yori) = &yori {
+            what.push_str(&format!(" running {}", yori.display()));
+        }
         let person = steps
             .record(&name, what, async {
                 if !valid_name(&name) {
@@ -86,7 +100,7 @@ impl<'w> PersonBuilder<'w> {
                 }
                 let key = yori_net::DeviceKey::generate()?.public();
                 let (client, cli) = if cli {
-                    (None, Some(at_cli::joins(world, machine, &name, role, answering)?))
+                    (None, Some(at_cli::joins(world, machine, &name, role, CommandLineSetup { answering, yori })?))
                 } else {
                     let client = machine.connect_as(&name, role, key).await?;
                     if client.role != role {

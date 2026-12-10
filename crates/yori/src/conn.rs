@@ -1,9 +1,17 @@
 //! A connection to a daemon, this machine's or another's, and saying
 //! hello on it.
 
+mod settled;
+mod speech;
+
+pub use settled::{Settled, settle_here};
+pub use speech::Speech;
+use speech::{Heard, NotAnswered};
+
 use crate::home;
 use anyhow::{Context as _, Result, bail};
 use tokio::io::{AsyncRead, AsyncWrite};
+use yori_proto::major::Major;
 use yori_proto::{self as proto, ClientMsg, Greeting, Hello, PROTOCOL_VERSION, ServerMsg};
 
 /// What a connection reads from and writes to: this machine's socket, or
@@ -31,9 +39,10 @@ pub struct Conn {
     pub on: Option<String>,
     /// What its daemon's `Welcome` said it can do.
     pub capabilities: Vec<String>,
-    /// The version its daemon speaks ([`proto::daemon_version`]): what it
-    /// sends is read in that version's shape.
-    pub version: u32,
+    /// How it is spoken: in legacy, the version its daemon speaks
+    /// ([`proto::daemon_version`]), what it sends read in that version's
+    /// shape.
+    pub speech: Speech,
 }
 
 /// A connection to another machine let go of closes its link there and
@@ -65,6 +74,21 @@ impl Conn {
         }
     }
 
+    /// A connection on `r` and `w` spoken as `speech`, not yet greeted.
+    fn new(r: Rd, w: Wr, speech: Speech) -> Conn {
+        Conn {
+            rd: proto::reader(r),
+            wr: proto::writer(w),
+            id: 0,
+            next: 0,
+            link: None,
+            telling: None,
+            on: None,
+            capabilities: vec![],
+            speech,
+        }
+    }
+
     /// An id no request on this connection has had yet.
     pub fn next_id(&mut self) -> u64 {
         self.next += 1;
@@ -74,22 +98,34 @@ impl Conn {
     /// Send `msg` on `channel`: 0 for a request, a terminal's own for
     /// what is for that terminal. No answer is waited for.
     pub async fn send(&mut self, channel: u16, msg: ClientMsg) -> Result<()> {
-        proto::send_client_on(&mut self.wr, channel, &msg, self.version).await
+        proto::send_frame(&mut self.wr, self.speech.frame(channel, &msg)?).await
     }
 
     /// The next message, passing over one this build can't read (another
-    /// version's daemon). Cancel-safe, so a loop can `select!` on it.
+    /// version's daemon) that answers no request. A request the daemon
+    /// left not answered (major 1 alone) is the `Err`. Cancel-safe, so a
+    /// loop can `select!` on it.
     pub async fn recv(&mut self) -> Result<(u16, ServerMsg)> {
+        match self.heard().await? {
+            Heard::Message(channel, msg) => Ok((channel, *msg)),
+            Heard::NotAnswered { why, .. } => Err(NotAnswered(why).into()),
+        }
+    }
+
+    /// The next frame this build can read, or a request it leaves not
+    /// answered. Cancel-safe.
+    async fn heard(&mut self) -> Result<Heard> {
         loop {
             let frame = proto::recv_frame(&mut self.rd).await?.context("the daemon closed the connection")?;
-            if let Ok(got) = proto::decode_server_on(&frame, self.version) {
-                return Ok(got);
+            if let Some(heard) = self.speech.read(&frame) {
+                return Ok(heard);
             }
         }
     }
 
     /// Send the request `ask` makes with a new id and wait for its answer:
-    /// its reply, or its error as an `Err`. Anything else that arrives
+    /// its reply, or as an `Err` the daemon's error or, apart from it, the
+    /// request not answered ([`NotAnswered`]). Anything else that arrives
     /// meanwhile is passed over.
     pub async fn request(&mut self, ask: impl FnOnce(u64) -> ClientMsg) -> Result<ServerMsg> {
         Ok(self.ask(ask).await?.1)
@@ -101,9 +137,14 @@ impl Conn {
         let id = self.next_id();
         self.send(0, ask(id)).await?;
         loop {
-            match self.recv().await? {
-                (_, ServerMsg::Error { id: Some(i), message }) if i == id => bail!(message),
-                (channel, msg) if msg.id() == Some(id) => return Ok((channel, msg)),
+            let (channel, msg) = match self.heard().await? {
+                Heard::NotAnswered { id: i, why } if i == id => return Err(NotAnswered(why).into()),
+                Heard::NotAnswered { .. } => continue,
+                Heard::Message(channel, msg) => (channel, *msg),
+            };
+            match msg {
+                ServerMsg::Error { id: Some(i), message } if i == id => bail!(message),
+                msg if msg.id() == Some(id) => return Ok((channel, msg)),
                 _ => {}
             }
         }
@@ -112,82 +153,60 @@ impl Conn {
 
 /// Connect to this machine's daemon, starting it if it isn't running.
 pub(crate) async fn connect() -> Result<Conn> {
-    match hello(home::daemon_stream().await?).await {
-        Ok(conn) => Ok(conn),
-        // A daemon from before daemons let in any protocol version
-        // refuses this version, saying the one it speaks: said hello to in
-        // that.
-        // One too old to be said hello to so (it greets otherwise) is
-        // told as before: `yori restart` moves it onto this build.
-        Err(e) => match speaks(&e).filter(|v| *v != PROTOCOL_VERSION) {
-            Some(v) => match hello_with(home::daemon_stream().await?, v).await {
-                Ok(conn) => Ok(conn),
-                Err(_) => Err(older_daemon(e)),
-            },
-            None => Err(older_daemon(e)),
-        },
-    }
+    hello(home::daemon_stream().await?).await.map_err(older_daemon)
 }
 
-/// A daemon that refused this build's hello is an older build: say what
-/// to do about it.
+/// A daemon that refused this build's hello is older than 0.1.1, too old
+/// to hand its terminals over to this build: say what to do about it.
 fn older_daemon(e: anyhow::Error) -> anyhow::Error {
     match speaks(&e) {
         Some(v) if v < PROTOCOL_VERSION => e.context(
-            "the running daemon is an older build; `yori restart` moves it onto this one, keeping every terminal",
+            "the running daemon is older than 0.1.1 and can't hand its terminals over to this build: stop it (its \
+             terminals end with it), and the next yori command starts this one",
         ),
         _ => e,
     }
 }
 
-/// Say hello with this build's protocol (version 11), the only one its
-/// daemon speaks. A daemon that doesn't speak it says which it does: an
-/// `Err` that [`speaks`] reads.
+/// Say hello to this machine's daemon on `stream`, nothing said on it
+/// yet, in the newest major both speak: major 1 with a daemon of this
+/// build, settled by the preamble; legacy with one of 0.1.1, on a new
+/// connection ([`hello_in_legacy`]).
 pub async fn hello(stream: tokio::net::UnixStream) -> Result<Conn> {
+    match settle_here(stream).await? {
+        Settled::One(conn) => Ok(*conn),
+        Settled::Legacy(stream) => hello_in_legacy(stream).await,
+    }
+}
+
+/// Say hello in legacy on `stream`, a daemon of 0.1.1's, nothing said on
+/// it yet, at 0.1.1's version. A daemon older than 0.1.1 refuses it,
+/// saying the version it speaks: an `Err` that [`speaks`] reads.
+pub async fn hello_in_legacy(stream: tokio::net::UnixStream) -> Result<Conn> {
     let (r, w) = stream.into_split();
-    hello_over(Box::new(r), Box::new(w)).await
+    hello_over(Box::new(r), Box::new(w), Major::Legacy).await
 }
 
-/// Say hello with `version`, an older one than this build's: only for
-/// `yori restart` asking a daemon of the last build to hand over, in what
-/// both versions encode alike ([`proto::restartable`]).
-pub async fn hello_with(stream: tokio::net::UnixStream, version: u32) -> Result<Conn> {
-    let (r, w) = stream.into_split();
-    hello_as(Box::new(r), Box::new(w), version).await
-}
-
-/// As [`hello`], over any transport (another machine's stream).
-pub async fn hello_over(r: Rd, w: Wr) -> Result<Conn> {
-    hello_as(r, w, PROTOCOL_VERSION).await
-}
-
-/// As [`hello_over`], saying `version` (one a daemon said it speaks).
-pub async fn hello_over_as(r: Rd, w: Wr, version: u32) -> Result<Conn> {
-    hello_as(r, w, version).await
-}
-
-async fn hello_as(r: Rd, w: Wr, version: u32) -> Result<Conn> {
-    let mut conn = Conn {
-        rd: proto::reader(r),
-        wr: proto::writer(w),
-        id: 0,
-        next: 0,
-        link: None,
-        telling: None,
-        on: None,
-        capabilities: vec![],
-        version,
-    };
-    proto::send_hello(&mut conn.wr, &Hello { version, name: user_name() }).await?;
+/// Say hello over any transport (another machine's stream) in `major`,
+/// the major its protocol name settled.
+pub async fn hello_over(r: Rd, w: Wr, major: Major) -> Result<Conn> {
     // A daemon that never answers (one stuck handing over, say) is never
     // waited for for ever: a daemon still starting answers well within this.
-    let greeting = tokio::time::timeout(HELLO_WAIT, proto::recv_greeting(&mut conn.rd))
-        .await
-        .map_err(|_| anyhow::anyhow!("the daemon didn't answer within {} s", HELLO_WAIT.as_secs()))?;
-    match greeting? {
+    let greeting = match major {
+        Major::Legacy => tokio::time::timeout(HELLO_WAIT, greeted_in_legacy(r, w)).await,
+        Major::One => tokio::time::timeout(HELLO_WAIT, settled::greeted(r, w)).await,
+    };
+    greeting.map_err(|_| anyhow::anyhow!("the daemon didn't answer within {} s", HELLO_WAIT.as_secs()))?
+}
+
+/// Say hello in legacy on `r` and `w`, the major settled.
+async fn greeted_in_legacy(r: Rd, w: Wr) -> Result<Conn> {
+    let version = PROTOCOL_VERSION;
+    let mut conn = Conn::new(r, w, Speech::Legacy);
+    proto::send_hello(&mut conn.wr, &Hello { version, name: user_name() }).await?;
+    match proto::recv_greeting(&mut conn.rd).await? {
         Some(Greeting::Welcome(w)) => {
             conn.id = w.client_id;
-            conn.version = proto::daemon_version(version, &w.capabilities);
             conn.capabilities = w.capabilities;
         }
         Some(Greeting::Refused(e)) => bail!(e),
@@ -224,7 +243,7 @@ mod hello_tests {
     async fn a_daemon_that_never_answers_the_hello_is_given_up_on() {
         let (ours, theirs) = tokio::io::duplex(1 << 16);
         let (r, w) = tokio::io::split(ours);
-        let asked = hello_over(Box::new(r), Box::new(w)).await;
+        let asked = hello_over(Box::new(r), Box::new(w), Major::Legacy).await;
         let e = asked.err().expect("no daemon answered, yet the hello succeeded");
         assert!(format!("{e:#}").contains(&format!("didn't answer within {} s", HELLO_WAIT.as_secs())), "{e:#}");
         drop(theirs);

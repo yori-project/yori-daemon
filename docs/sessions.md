@@ -437,17 +437,21 @@ it types or is resized while looked at.
   holds that terminal back from the oldest output it still keeps, so a
   planned restart never loses output once the new daemon is there:
   programs pause briefly instead. A terminal the daemon can't show (no
-  screen could be made for it) it **releases** at once (`Release`, holder
-  protocol revision 4), so its program runs on without
+  screen could be made for it) it **releases** at once (`Release`), so its program runs on without
   waiting. One it neither watches nor releases (a daemon that hangs) runs
-  on after 30 s, a safety net only; a holder from before revision 4 still
-  holds it for its own 5 s. With no daemon connected
+  on after 30 s, a safety net only; a holder of legacy before revision 4
+  still holds it for its own 5 s. With no daemon connected
   (between the old daemon letting go and the new one connecting, or
   after a crash), programs run freely and the holder keeps the newest
   1 MiB.
 - **One daemon per home.** A daemon takes `YORI_HOME/daemon.lock` before
   anything else and holds it for its life; a second one refuses to start
-  ("a daemon is already running for this home"). A holder serves one
+  ("a daemon is already running for this home"). Holding it, a daemon
+  checks that the lock is still the home's lock file (a home removed, or
+  removed and made again, while it waited has another) and that nothing
+  answers on the home's socket before it takes that socket for a dead
+  daemon's; if either fails it refuses to start, so it never cuts off
+  another daemon, which would run on with nobody able to reach it. A holder serves one
   daemon at a time: anyone else who says hello to it is told it is busy.
 - **Planned restart** (`just install`, `yori restart`, updates): binaries
   are replaced atomically, and each build's holders run from that build's
@@ -467,9 +471,17 @@ it types or is resized while looked at.
   of their own meanwhile). The old daemon's lock goes last, as it exits;
   the new daemon waits for it. A program that ends during the restart is
   reported as ended, with its exit code (`yori restart`, `yori holders`).
-  Saved state only moves
-  forward: an older build, or another holder protocol generation, is
-  refused unless forced (`yori restart --force`, `just install --force`).
+  A build takes over only if it speaks the protocol major of every holder
+  running terminals (or still starting) and reads every file the running
+  daemon reads, needing no feature it lacks; otherwise `yori restart` is
+  refused, naming those terminals ("end them first") or those files, and
+  `--force` changes nothing. A file the running daemon leaves alone (a
+  later release's) stays as it is and blocks nothing. Which release is
+  newer decides nothing. A `yori restart` of 0.1.1 is refused by a daemon
+  of 0.1.2 or later, naming the release it runs ("this machine runs Yori
+  0.1.2, whose files 0.1.1 can't read: install 0.1.2 or later"). A daemon
+  older than 0.1.1 is left running: `yori restart` exits with 3 and says
+  to stop it.
   A snapshot that can't be decoded (damaged, another snapshot format,
   another Ghostty build) falls back to the rebuild from what the holder
   kept, marked approximate; the program is never ended for it. So does a
@@ -590,7 +602,7 @@ it types or is resized while looked at.
   terminal has really gone.
 - **A terminal ends with its program, and so does everything it started**: a
   job left in the background or disowned, a daemon it started by forking
-  twice, a process that left its session, one that cleared its environment.
+  twice, a process that left its Unix session, one that cleared its environment.
   When the program exits, its holder:
   1. finds every process of the same user whose environment carries
      exactly the terminal's `YORI_TERMINAL_TOKEN`, or which is still in
@@ -1023,7 +1035,9 @@ Built (as the owner changed it on 2026-11-04;
   that moment refuses it whole. A start counts as being started from when
   its place is taken until it is listed or given up: refused, failed, or its
   request dropped at any point (its connection gone, or its member's access
-  taken away), so one given up never holds `KillAll` off. A refusal is an
+  taken away), so one given up never holds `KillAll` off. One given up
+  once its holder was asked to start its program, before it was listed,
+  has its holder end that program, whose record goes. A refusal is an
   `Error` and changes nothing.
 - **Across restarts**:
   `state/sessions.state` keeps each session's id and name, in the order
@@ -1031,16 +1045,49 @@ Built (as the owner changed it on 2026-11-04;
   terminal's record in `state/terminals.state` (format 5) keeps its
   session's id and its own id, number and name. So a planned restart or a
   crash puts every terminal back in its session exactly as it was, and
-  nothing new takes an id a restart may bring back. A start is answered
-  only once its record is written (a kept one also once the sessions
-  file says it started), so a crash any time after the answer brings it
-  back with the id the answer gave: the record alone says where it
-  belongs, so for one not kept the sessions file is written in the
-  background. A kept start whose record can't be written is refused,
-  with nothing left running; for one not kept that is only logged. One
-  its holder has that no record names (the daemon stopped between
-  starting it and writing its record, the record couldn't be written, or
-  `terminals.state` was lost or damaged) is found in `sessions.state` by
+  nothing new takes an id a restart may bring back. A terminal's record
+  is written before its holder is asked to start its program, with its
+  place, its token and who started it, so a crash or a restart at any
+  moment of a start leaves the next daemon a record of every program
+  started (which it adopts as its starter's); a start whose record can't
+  be written then is refused, and nothing is started. A start is
+  answered only once its record is written again with what its holder
+  said (a kept one also once the sessions file says it started), so a
+  crash any time after the answer brings it back with the id the answer
+  gave: the record alone says where it belongs, so for one not kept the
+  sessions file is written in the background. A kept start whose record
+  can't be written that second time is refused, with nothing left
+  running; for one not kept that is only logged, its first record
+  standing. A holder of major 1 says each terminal's token with its
+  terminal list (`token`), the one its program carries, so the next
+  daemon sets the record right from it: a record with another token
+  takes the holder's, and one its holder has that no record names
+  (`terminals.state` lost, damaged or left alone, or its record one this
+  release can't hold) has its record made again. Its starter is the one
+  its entry in `sessions.state` names only if that entry carries the
+  hash of the token (an entry found by the address alone may be another
+  terminal's, one that came back renamed; nobody named there: this
+  machine's owner, as for a terminal of a build before M4). With no
+  entry, an entry carrying another token's hash, or one of a build
+  before that kept no hash, nobody the daemon can know started it: a
+  call from inside it is then refused. A holder that answers only after
+  the daemon started is checked the same way once it lists its
+  terminals; until then they are listed unreachable, started by whom
+  their entry names, or by nobody known with no entry. A holder of
+  legacy says no token: a terminal of one that no record names (one
+  whose start a hand-over from 0.1.1 overtook, say) has its record made
+  again from the token its running program's environment shows (read
+  again twice over 100 ms while it shows none, as a program in the
+  middle of an exec does, then taken from the other processes of its
+  Unix session, if they all carry the same one), unless
+  another record carries that token; with none to be had, nobody the
+  daemon can know started it, and a call from its program's Unix
+  session is refused while it lasts. Each is said in the log. A record
+  made again keeps no Unix session or cgroup of its program, so if its
+  holder dies, only what carries its token is ended. One its holder has
+  that no record names (started by an
+  earlier build, which wrote the record only once it was listed, or
+  `terminals.state` lost or damaged) is found in `sessions.state` by
   the address its holder was given when it started: the one running (or
   pending) terminal there at that address that no record claims, the
   holder's running terminals tried before those that ended while no
@@ -1050,10 +1097,10 @@ Built (as the owner changed it on 2026-11-04;
   through every write until it is listed or refused (its session keeps
   its entry meanwhile), a handover's last write included, so a planned
   restart that overtakes a start (its program started in its holder, not
-  yet listed or recorded) leaves the next daemon what it needs: the entry
+  yet listed) leaves the next daemon what it needs: the entry
   (state format 15 keeps the conversation in it, written before the start),
   and the folder its holder says the program started in with its terminal
-  list (holder revision 9, `StartedFolders`). That daemon lists it with its
+  list (`started_in`; from a holder of legacy, `StartedFolders`). That daemon lists it with its
   conversation, refuses a second start of it, and records its start in
   the session history as the old daemon would have (by its starter, with
   its conversation and that folder; a helper's as its parent's helper,
@@ -1087,7 +1134,13 @@ Built (as the owner changed it on 2026-11-04;
   no longer kept, it never comes back; otherwise it comes back as a
   fresh shell when the daemon next starts. A daemon that starts with
   no holder that may have it brings a kept one back as a fresh shell at
-  once, and drops one not kept. A terminal of a build from before sessions (M2), or one
+  once, and drops one not kept. Bringing one back is a start like any
+  other, so it needs `state/terminals.state` writable: its record is
+  written before its shell starts. One that can't come back (that file
+  can't be written, no holder can be started, or its shell can't start)
+  is said in the log and listed `lost (kept)` with a blank screen, its
+  entry kept in the sessions file as it was, so the next start tries
+  again. A terminal of a build from before sessions (M2), or one
   neither file has, comes back in a session of its own, named after it
   (so a restart from an M2 build loses no terminal). From state format 7
   `sessions.state` also keeps each session's terminals (below).
@@ -1107,7 +1160,8 @@ starter, found by the daemon from the calling process.
   (exits, is ended or lost), each running helper not started
   `--outlive` is ended as `yori kill` ends one, and theirs as they end;
   a daemon that starts ends the helpers whose parent ended while none
-  ran. Removing a parent removes its exited helpers. At most 32 running
+  ran, never one whose parent may still run: a later release's terminal
+  it keeps whole, or one whose holder hasn't answered yet. Removing a parent removes its exited helpers. At most 32 running
   per parent, 256 per session.
 - **Typing as an agent.** `Send` and `Keys` type as the caller's person,
   never taking control (D26): while that person drives, or nobody does
@@ -1198,11 +1252,23 @@ What follows is the structure of a shared session.
   writes it last before handing over, and the next daemon gives each
   session its tabs as its terminals come back. A pane of a kept terminal
   whose holder isn't answering yet stays; once every holder has been
-  tried, the panes of terminals that didn't come back leave their tabs. A
-  file in a newer format is left alone, and every session's structure
-  then says why it can't be changed (`read_only`), every edit refused
-  with that reason; a damaged one is moved aside, and sessions start with
-  no tabs.
+  tried, the panes of terminals that didn't come back leave their tabs,
+  and a session that didn't come back loses its tabs, unless it may
+  still be there (the sessions file keeps it for a later release's
+  terminals, or is a later release's, left alone): those are written
+  back as they were read. A session removed while the daemon runs keeps
+  its tabs by the same rule. A
+  file a later release of its file major wrote is read, and a tab or
+  pinned item this release can't show (one holding a kind it doesn't know
+  or a path that isn't UTF-8, or past this release's bounds) is kept in its place, unseen, and written
+  back as it was; no edit takes a terminal, path or id one holds. How many
+  tabs a session keeps unseen, and how many pinned items the machine does,
+  is told to clients in major 1 (`kept_unseen`), so an app says so. A file of a newer file major, or
+  needing a feature this release lacks, is left alone, and every session's
+  structure then says why it can't be changed (`read_only`), every edit
+  refused with that reason; a damaged one is moved aside, and sessions
+  start with no tabs. A damaged sessions file ends its sessions as the
+  daemon starts (architecture.md, Persistence): their tabs go.
 
 ### Exited and kept terminals
 
@@ -1287,8 +1353,8 @@ Built:
   comes first leaves none behind) and removed with
   it; one too big, or whose file is gone, comes back blank, marked
   approximate. A daemon starting removes the screens no exited terminal
-  names any more (none, if it couldn't read the sessions file: a newer
-  build's, left as it is, or a damaged one moved aside), and the temp
+  names any more (none, if it couldn't read the sessions file: a later
+  release's, left as it is, or a damaged one moved aside), and the temp
   files of writes that stopped half way.
 
 ### The session history
@@ -1315,10 +1381,10 @@ and no setting records it):
   command, at most 1 KiB of it; for one started with an agent's
   conversation, and only then, that conversation and the folder its
   holder started the program in, as the holder says it with the start
-  (holder revision 9): the one asked for if it is a folder, else the
+  (`Started`): the one asked for if it is a folder, else the
   holder's home, else `/`, which is where the agent ran and keeps its
-  conversation (none is recorded from a holder of an older revision,
-  which this daemon never starts a terminal in): these entries alone
+  conversation (none is recorded from a holder of legacy before
+  revision 9, which this daemon never starts a terminal in): these entries alone
   name a folder, since a resume needs it; one longer than
   4096 bytes names no folder and isn't kept), ended (its exit code), lost, removed (by
   whom, or by the daemon, the oldest of too many exited), kept or no
@@ -1357,17 +1423,29 @@ and no setting records it):
   api/1") and before a removal, however soon one follows: every terminal
   that ends has its "ended" entry.
 - **Where**: `state/history/<session id, 16 hex digits>.log`
-  (0600, in a 0700 folder), its own format (`yorihist`, format 2, the
-  session's name), then each entry length-delimited (postcard). Format 2
-  is format 1 with a start's conversation and folder: a
-  file of format 1 is read, each start without them, and written whole
-  again in format 2. The files take the shared rule for kept files
-  (`yori_net::file_format`): every format a released build wrote (1 up to
-  v0.4.28, 2 since v0.4.29) is read, each body by its own format, and
-  never moved aside for its format; a session's files a newer yori wrote
-  (a later format) are left as they are, said in the log, and this build
-  keeps none of that session's history on disk (never writing over or
-  deleting them). A writer
+  (0600, in a 0700 folder), its own format (`yorihist`, format 3, the
+  history's file major), then its header (the session's name, and the
+  features its entries need) and each entry, length-delimited, in
+  Protocol Buffers, no part over 64 KiB (a rule of the file major). An
+  entry is never encoded again once written: rewriting a file copies each
+  entry as it was read, so an entry a later release of the file major
+  wrote that this release doesn't understand (one holding a folder that
+  isn't UTF-8 too), or one saying what Yori can't hold (said in the
+  log), is kept in its place, never shown, and
+  what a later release added to the header or to an entry this release
+  does understand is kept too. An entry needing a feature the header
+  lacks is written with the whole file again, the header then requiring
+  it. Formats 1 (up to v0.4.28; a start without its
+  conversation and folder) and 2 (v0.4.29 to 0.1.1) are read, and
+  written whole again in format 3 as the daemon starts, before it
+  answers anyone; if that write fails, nothing is appended to the file
+  as it is, and the next entry writes it whole. The files take the shared rule for kept files
+  (`yori_net::file_format`): every format a released build wrote is
+  read, each body by its own format, and never moved aside for its
+  format; a session's files a later release wrote (a later format), or that
+  need a feature this release lacks, are left as they are, said in the
+  log, and this release keeps none of that session's history on disk
+  (never writing over or deleting them). A writer
   thread of the daemon appends each entry as it is decided, never before,
   and syncs within a second: a crash loses at most that second, and a
   planned restart waits for every write first. A write that fails part
@@ -1410,7 +1488,12 @@ and no setting records it):
   deleted, by a timer that waits for the next expiry (looked at again at
   least hourly, the wall clock may jump) and on start; nothing is
   recorded in it after its end. A session that didn't come back after a
-  daemon started (it ended while no daemon ran) ends then.
+  daemon started and isn't there (it ended while no daemon ran) ends
+  then; none does while the sessions file is a later release's, which
+  sessions are there not being known, and one removed while the daemon
+  runs ends only once it isn't there (architecture.md, Persistence). A
+  damaged sessions file's sessions ended as the daemon started: theirs
+  end then, but those whose terminals still run.
 - **Who reads it**: an Owner of the machine only, over the network
   too (`SessionHistory`, `SessionsEnded`); a member is refused as for a
   session they may not see, and only an Owner's subscription is told of
@@ -1509,7 +1592,7 @@ protocol.md, Exec, files and put):
   terminal's session or the connection that drives it when the put
   begins; one for a terminal outside the grant is refused as one that
   doesn't exist.
-- **An exec runs in the current holder** (holder protocol revision 5),
+- **An exec runs in the current holder**,
   so it runs under exactly a terminal's limits: its own cgroup
   (`exec-<id>-…`, at most 4096 processes) in `yori.slice` with the memory
   guard, or `RLIMIT_NPROC` without cgroups, and a token of its own

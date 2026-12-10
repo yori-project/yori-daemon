@@ -2,18 +2,21 @@
 //! subscriber, so a snapshot plus its events equals a fresh one; who may change
 //! a session's layout and who is sent the pins; a pane going with its terminal
 //! and a structure with its session; and `state/structure.state` across a
-//! planned restart, newer, damaged and missing. Only a shared
+//! planned restart, newer, needing a feature this build lacks, damaged,
+//! missing, and written by a later release. Only a shared
 //! session has a structure: each test of one shares it first ([`share`]), and
 //! the last tests here are the two homes': a solo session refusing every edit,
 //! the shared fact following who has a role, a shared session's first tabs
 //! from an Owner, its structure dropped when it goes solo, and a solo
 //! session's tabs dropped from the file when the daemon starts.
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use tokio::time::timeout;
+use yori_daemon::structure::body::{SessionTabs, StructureFile};
 use yori_daemon::{Config, Daemon, Grant, Launch, structure, version};
 use yori_net::DeviceKey;
 use yori_proto::{
@@ -40,7 +43,7 @@ impl Scratch {
     }
 
     async fn daemon(&mut self, build: &str) -> Arc<Daemon> {
-        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess);
+        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
         let d = Daemon::start(config).await.unwrap();
         self.1.push(d.clone());
         d
@@ -401,8 +404,8 @@ async fn a_pane_goes_with_its_terminal_and_a_structure_with_its_session() {
     let late = alice.arrange("api", Arrange::CloseTab { tab: 20 }).await.unwrap_err();
     assert_eq!(late, "that tab was closed with its last pane: its terminal api/2 was removed");
     // The file keeps it, then the session's structure goes with it.
-    let saved = until_saved(&home.0, |f| f.sessions.len() == 1 && f.sessions[0].1.len() == 1).await;
-    assert_eq!(saved.sessions[0].1, vec![tab(10, one)]);
+    let saved = until_saved(&home.0, |f| f.sessions.len() == 1 && f.sessions[0].1.shown.len() == 1).await;
+    assert_eq!(saved.sessions[0].1.shown, vec![tab(10, one)]);
     alice.ask(|id| ClientMsg::Kill { id, terminal: "api".into() }).await;
     alice
         .until(|c| c.session("api").terminals.iter().all(|t| !matches!(t.state, yori_proto::TerminalState::Running)))
@@ -412,10 +415,15 @@ async fn a_pane_goes_with_its_terminal_and_a_structure_with_its_session() {
     until_saved(&home.0, |f| f.sessions.is_empty()).await;
 }
 
+/// Each session's tabs a structure file shows.
+fn shown(file: &StructureFile) -> Vec<(u64, Vec<Tab>)> {
+    file.sessions.iter().map(|(id, tabs)| (*id, tabs.shown.clone())).collect()
+}
+
 /// The structure file once it passes `done`: written a moment after a change.
-async fn until_saved(home: &Path, done: impl Fn(&structure::File) -> bool) -> structure::File {
+async fn until_saved(home: &Path, done: impl Fn(&StructureFile) -> bool) -> StructureFile {
     eventually(WAIT, async || match structure::load(home) {
-        Ok(structure::Loaded::Read(f)) if done(&f) => Ok(f),
+        Ok(structure::Loaded::Read(read)) if done(&read.file) => Ok(read.file),
         _ => Err(()),
     })
     .await
@@ -440,8 +448,7 @@ async fn the_structure_and_pins_come_back_after_a_planned_restart() {
         .await
         .unwrap();
     let (before, pins) = alice.fresh().await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(alice);
 
@@ -460,26 +467,148 @@ async fn the_structure_and_pins_come_back_after_a_planned_restart() {
 }
 
 #[tokio::test]
+async fn while_the_sessions_cant_be_read_a_sessions_tabs_are_written_back_as_they_were() {
+    let mut home = Scratch::new();
+    let old = home.daemon("aaaaaaaaaaaa").await;
+    let mut alice = Client::owner(&old).await;
+    alice.create(&home.0, "api").await;
+    alice.subscribe().await;
+    let one = alice.terminal("api", 1);
+    let session = old.session_id("api").unwrap();
+    let kai = DeviceKey::generate().unwrap().public();
+    old.trust_member(&kai, "kai", session, Role::Viewer).await.unwrap();
+    alice.until(|c| c.session("api").shared).await;
+    alice.arrange("api", Arrange::Begin { tabs: vec![tab(10, one)] }).await.unwrap();
+    // No terminal of it runs: only the sessions file brings it back.
+    alice.ask(|id| ClientMsg::Kill { id, terminal: "api".into() }).await;
+    support::later_sessions::until_ended_on_disk(&home.0, session, WAIT).await;
+    let answer = support::hand_over::hand_over(&old, support::hand_over::successor("bbbbbbbbbbbb"), false).await;
+    assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
+    let readable = support::later_sessions::needing_a_later_feature(&home.0);
+
+    // A daemon that can't read the sessions file holds none of the
+    // session, and the structure file it writes keeps the session's tabs.
+    let earlier = home.daemon("bbbbbbbbbbbb").await;
+    assert_eq!(earlier.session_id("api"), None, "the session came back without its file");
+    let pin = PinEdit::Pin { pin: 1, path: home.0.join("api").display().to_string(), before: None };
+    Client::owner(&earlier).await.edit_pins(pin).await.unwrap();
+    let saved = until_saved(&home.0, |f| !f.pins.shown.is_empty()).await;
+    assert_eq!(shown(&saved), [(session, vec![tab(10, one)])], "the session's tabs went");
+    earlier.stop_writing();
+
+    // The release that reads the sessions file gives the session its tabs.
+    std::fs::write(yori_daemon::state::sessions_file(&home.0), readable).unwrap();
+    let later = home.daemon("cccccccccccc").await;
+    let (sessions, _) = Client::owner(&later).await.fresh().await;
+    let api = sessions.iter().find(|s| s.id == session).expect("the session came back");
+    assert_eq!(api.structure.tabs, vec![tab(10, one)]);
+}
+
+#[tokio::test]
 async fn a_newer_structure_file_is_left_alone_and_every_edit_says_why() {
+    let mut newer = (structure::FORMAT + 1).to_be_bytes().to_vec();
+    newer.extend(b"a later release's");
+    left_alone_and_every_edit_says_why(newer, "is a later release's").await;
+}
+
+#[tokio::test]
+async fn a_structure_file_needing_a_feature_this_build_lacks_is_left_alone_and_every_edit_says_why() {
+    let mut needing = structure::FORMAT.to_be_bytes().to_vec();
+    needing.extend(text_field(1, "holograms"));
+    left_alone_and_every_edit_says_why(needing, "needs features this release lacks (holograms)").await;
+}
+
+/// A daemon starting on the structure file `contents` leaves it as it is,
+/// and refuses every edit, saying why (which says `said`).
+async fn left_alone_and_every_edit_says_why(contents: Vec<u8>, said: &str) {
     let mut home = Scratch::new();
     yori_daemon::state::make_dir(&home.0).unwrap();
-    let mut newer = (structure::FORMAT + 1).to_be_bytes().to_vec();
-    newer.extend(b"a newer build's");
-    std::fs::write(structure::file(&home.0), &newer).unwrap();
+    std::fs::write(structure::file(&home.0), &contents).unwrap();
     let d = home.daemon("aaaaaaaaaaaa").await;
     let mut alice = Client::owner(&d).await;
     alice.create(&home.0, "api").await;
     let (sessions, pins) = alice.fresh().await;
     let why = sessions[0].structure.read_only.clone().expect("said read-only");
-    assert!(why.contains("newer build's"), "{why}");
+    assert!(why.contains(said), "{why}");
     assert_eq!(pins.and_then(|p| p.read_only), Some(why.clone()));
     let one = alice.terminal("api", 1);
     let refused = alice.arrange("api", Arrange::Begin { tabs: vec![tab(10, one)] }).await.unwrap_err();
     assert_eq!(refused, format!("the layout can't be changed: {why}"));
     let refused = alice.edit_pins(PinEdit::Unpin { item: 1 }).await.unwrap_err();
     assert_eq!(refused, format!("the pins can't be changed: {why}"));
-    assert_eq!(std::fs::read(structure::file(&home.0)).unwrap(), newer, "never written over");
+    assert_eq!(std::fs::read(structure::file(&home.0)).unwrap(), contents, "never written over");
     alice.ask(|id| ClientMsg::Kill { id, terminal: "api".into() }).await;
+}
+
+/// A file a later release of the structure file's major wrote: a field at
+/// the top and a pinned item of a kind this build doesn't know are written
+/// back around an edit, the item after the nearest earlier one still
+/// there, else first.
+#[tokio::test]
+async fn a_later_releases_pinned_item_and_field_are_written_back_around_an_edit() {
+    let mut home = Scratch::new();
+    yori_daemon::state::make_dir(&home.0).unwrap();
+    let later_item = pinned(2, &text_field(20, "a later kind"));
+    let later_field = number_field(30, 7);
+    let mut later = structure::FORMAT.to_be_bytes().to_vec();
+    for part in [folder(1, "/src/api"), later_item.clone(), folder(3, "/src/web"), later_field.clone()] {
+        later.extend(part);
+    }
+    std::fs::write(structure::file(&home.0), &later).unwrap();
+    let d = home.daemon("aaaaaaaaaaaa").await;
+    let mut alice = Client::owner(&d).await;
+    let (_, pins) = alice.fresh().await;
+    let pin = |id, path: &str| Pinned::Pin(yori_proto::Pin { id, path: path.into() });
+    assert_eq!(pins.map(|p| p.pinned), Some(vec![pin(1, "/src/api"), pin(3, "/src/web")]), "the later item unseen");
+    alice.edit_pins(PinEdit::Unpin { item: 1 }).await.unwrap();
+    until_saved(&home.0, |f| f.pins.shown == vec![pin(3, "/src/web")]).await;
+    let mut kept = structure::FORMAT.to_be_bytes().to_vec();
+    for part in [later_item, folder(3, "/src/web"), later_field] {
+        kept.extend(part);
+    }
+    assert_eq!(std::fs::read(structure::file(&home.0)).unwrap(), kept);
+}
+
+/// A pinned folder as the structure file's body holds it (field 3).
+pub(crate) fn folder(id: u64, path: &str) -> Vec<u8> {
+    pinned(id, &message_field(1, &text_field(1, path)))
+}
+
+/// A pinned item `id` at the top whose kind is `kind`, its kind's fields.
+pub(crate) fn pinned(id: u64, kind: &[u8]) -> Vec<u8> {
+    let mut fields = number_field(1, id);
+    fields.extend(message_field(3, kind));
+    message_field(3, &fields)
+}
+
+/// Field `number` of a Protocol Buffers message: text.
+pub(crate) fn text_field(number: u64, text: &str) -> Vec<u8> {
+    message_field(number, text.as_bytes())
+}
+
+/// Field `number`: a length and the bytes.
+fn message_field(number: u64, bytes: &[u8]) -> Vec<u8> {
+    let mut field = varint(number << 3 | 2);
+    field.extend(varint(bytes.len() as u64));
+    field.extend(bytes);
+    field
+}
+
+/// Field `number`: a number.
+fn number_field(number: u64, value: u64) -> Vec<u8> {
+    let mut field = varint(number << 3);
+    field.extend(varint(value));
+    field
+}
+
+fn varint(mut value: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while value >= 0x80 {
+        bytes.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    bytes.push(value as u8);
+    bytes
 }
 
 #[tokio::test]
@@ -532,14 +661,12 @@ async fn an_edit_caught_by_a_handover_sealing_the_structure_is_refused_never_ans
         (alice, answer)
     });
     timeout(WAIT, pause.reached.notified()).await.expect("the pin never got that far");
-    let mut bob = Client::owner(&old).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = bob.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     pause.go.notify_one();
     let (alice, answer) = timeout(WAIT, editing).await.unwrap().unwrap();
     assert_eq!(answer, Err("the daemon is restarting; try again in a moment".to_string()));
-    drop((alice, bob));
+    drop(alice);
     // What the next daemon finds is what the old one said: one pin.
     let new = home.daemon("bbbbbbbbbbbb").await;
     let mut carol = Client::owner(&new).await;
@@ -722,19 +849,18 @@ async fn a_solo_sessions_tabs_are_dropped_from_the_file_when_the_daemon_starts()
     old.trust_member(&kai, "kai", api_id, Role::Viewer).await.unwrap();
     alice.until(|c| c.session("api").shared).await;
     alice.arrange("api", Arrange::Begin { tabs: vec![tab(10, api)] }).await.unwrap();
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(alice);
     // The file as a build from before only shared sessions had a structure
     // left it: web, solo, has tabs too.
     let mut kept = match structure::load(&home.0).unwrap() {
-        structure::Loaded::Read(f) => f,
+        structure::Loaded::Read(read) => read.file,
         other => panic!("{other:?}"),
     };
-    assert_eq!(kept.sessions, vec![(api_id, vec![tab(10, api)])]);
-    kept.sessions.push((web_id, vec![tab(20, web)]));
-    structure::save(&home.0, &kept).unwrap();
+    assert_eq!(shown(&kept), vec![(api_id, vec![tab(10, api)])]);
+    kept.sessions.push((web_id, SessionTabs { shown: vec![tab(20, web)], ..SessionTabs::default() }));
+    structure::save(&home.0, &kept, None).unwrap();
 
     let new = home.daemon("bbbbbbbbbbbb").await;
     let mut bob = Client::owner(&new).await;
@@ -742,7 +868,7 @@ async fn a_solo_sessions_tabs_are_dropped_from_the_file_when_the_daemon_starts()
     let of = |name: &str| after.iter().find(|s| s.name == name).unwrap().clone();
     assert_eq!(of("api").structure.tabs, vec![tab(10, api)], "a shared session's come back");
     assert!(of("web").structure.tabs.is_empty() && !of("web").shared, "a solo session's are dropped");
-    until_saved(&home.0, |f| f.sessions == vec![(api_id, vec![tab(10, api)])]).await;
+    until_saved(&home.0, |f| shown(f) == vec![(api_id, vec![tab(10, api)])]).await;
     bob.ask(|id| ClientMsg::Kill { id, terminal: "api".into() }).await;
     bob.ask(|id| ClientMsg::Kill { id, terminal: "web".into() }).await;
 }

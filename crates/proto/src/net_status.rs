@@ -1,6 +1,6 @@
 //! How this machine is reached: its connections and direct paths.
 
-use crate::{Fingerprint, MemberSession, shape};
+use crate::{Fingerprint, MemberSession};
 use serde::{Deserialize, Serialize};
 
 /// The reply to `Net`.
@@ -17,8 +17,6 @@ pub struct NetStatus {
     pub connections: Vec<NetConnection>,
     /// Whether it goes direct to the machines it reaches through a relay
     /// (the owner's answer of 2026-11-24).
-    /// [`RELAY_SINCE`](crate::RELAY_SINCE), in the other side's shape.
-    #[serde(default, skip_serializing_if = "shape::before_relay", deserialize_with = "shape::since_relay")]
     pub direct_paths: DirectPaths,
 }
 

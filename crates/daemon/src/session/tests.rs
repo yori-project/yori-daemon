@@ -16,7 +16,7 @@ fn terminal(place: Place) -> Arc<Terminal> {
         std::path::PathBuf::from("/nonexistent.sock"),
     );
     let screen = crate::terminal::new_screen(80, 24).unwrap();
-    Terminal::new(place, None, "sh".into(), link, 1, screen, 0, None)
+    Terminal::new(place, crate::grant::RecordedStarter::Unnamed, "sh".into(), link, 1, screen, 0, None)
 }
 
 fn start_new(s: &mut Sessions, base: &str, name: Option<&str>) -> Arc<Terminal> {
@@ -214,4 +214,106 @@ fn the_automatic_name_is_the_repository_else_the_folder() {
     assert_eq!(clean_name("a\u{7}b/c"), "ab-c");
     assert_eq!(clean_name("##"), "session");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Tab 500 kept unseen, as a later release wrote it: a pane of `terminal`
+/// beside a part of a later kind.
+fn kept_tab_showing(terminal: u64) -> crate::structure::body::KeptTabs {
+    use crate::structure::body::{self, later};
+    let parts = [later::split(501, 1, 5000, 502, 503), later::pane(502, terminal, &[]), later::later_part(503)];
+    let read = body::read(&later::body(&[later::session(7, &[later::tab(500, &parts, &[])])], &[], &[])).unwrap();
+    read.file.sessions[0].1.kept.clone()
+}
+
+#[test]
+fn a_session_keeps_its_tabs_kept_unseen_until_its_structure_goes() {
+    use yori_proto::{Arrange, Part, Role, Tab};
+    let mut s = Sessions::default();
+    let one = start_new(&mut s, "api", None);
+    let id = one.session();
+    let two = start_in(&mut s, id, None);
+    s.set_shared([id].into());
+    let kept = kept_tab_showing(two.id());
+    s.by_id.get_mut(&id).unwrap().kept_tabs = kept.clone();
+    let written =
+        |s: &Sessions| s.structure_file().0.sessions.into_iter().map(|(id, tabs)| (id, tabs.shown, tabs.kept));
+    assert_eq!(written(&s).collect::<Vec<_>>(), [(id, vec![], kept.clone())], "only kept tabs: written");
+    let listed = |s: &Sessions| s.by_id[&id].shape(&None, true).structure.kept_unseen;
+    assert_eq!(listed(&s), 1, "its listing counts the tab kept unseen");
+    // Its first tabs from its owner, which can't show what a kept tab does.
+    let owner = |_: &str| Ok(Role::Owner);
+    let tab = |terminal| Tab { id: 100, parts: vec![Part::Pane { id: 101, terminal }] };
+    let refused = s.arrange(id, &Arrange::Begin { tabs: vec![tab(two.id())] }, "desktop", owner).unwrap_err();
+    assert!(refused.to_string().contains("in a pane of a later release's tab"), "{refused}");
+    s.arrange(id, &Arrange::Begin { tabs: vec![tab(one.id())] }, "desktop", owner).unwrap();
+    // Its last tab shown closed: the kept one stays.
+    s.arrange(id, &Arrange::CloseTab { tab: 100 }, "desktop", owner).unwrap();
+    assert_eq!(written(&s).collect::<Vec<_>>(), [(id, vec![], kept)], "closing every tab shown");
+    // Gone solo: its structure goes, kept tabs too, and the next write
+    // carries nothing of its entry, until one has.
+    s.set_shared(BTreeSet::new());
+    assert_eq!(written(&s).count(), 0);
+    assert_eq!(listed(&s), 0);
+    let (file, mark) = s.structure_file();
+    assert_eq!(file.dropped, [id].into());
+    s.structure_written(mark);
+    assert!(s.structure_file().0.dropped.is_empty());
+}
+
+#[test]
+fn a_session_kept_whole_is_listed_read_only_saying_why_and_every_edit_is_refused_so() {
+    use yori_proto::{Arrange, Role};
+    let mut s = Sessions::default();
+    let id = start_new(&mut s, "api", None).session();
+    s.set_shared([id].into());
+    s.by_id.get_mut(&id).unwrap().kept_tabs = crate::structure::body::KeptTabs::of_whole(&[]);
+    let structure = s.by_id[&id].shape(&None, true).structure;
+    let why = "api's tabs are a later release's: they are kept as they are";
+    assert_eq!((structure.read_only.as_deref(), structure.kept_unseen), (Some(why), 1));
+    let owner = |_: &str| Ok(Role::Owner);
+    let refused = s.arrange(id, &Arrange::CloseTab { tab: 1 }, "desktop", owner).unwrap_err();
+    assert_eq!(refused.to_string(), why);
+}
+
+#[test]
+fn a_removed_sessions_tabs_wait_until_it_is_known_to_have_ended() {
+    let mut s = Sessions::default();
+    let one = start_new(&mut s, "api", None);
+    let id = one.session();
+    s.set_shared([id].into());
+    let kept = kept_tab_showing(one.id());
+    s.by_id.get_mut(&id).unwrap().kept_tabs = kept.clone();
+    let written =
+        |s: &Sessions| s.structure_file().0.sessions.into_iter().map(|(id, tabs)| (id, tabs.kept)).collect::<Vec<_>>();
+    // Its last terminal removed, it may still be there (a later
+    // release's): its tabs are written back as they were.
+    s.remove(&one);
+    assert!(s.get(id).is_none());
+    assert_eq!(written(&s), [(id, kept)], "its tabs went with it");
+    // Once it ended, they go.
+    s.forget_waiting_tabs(id);
+    assert_eq!(written(&s), []);
+    assert_eq!(s.structure_file().0.dropped, [id].into());
+}
+
+#[test]
+fn while_which_sessions_are_shared_isnt_known_no_sessions_tabs_are_dropped() {
+    use crate::structure::body::{SessionTabs, StructureFile};
+    use yori_proto::{Arrange, Role};
+    let mut s = Sessions::default();
+    let one = start_new(&mut s, "api", None);
+    let id = one.session();
+    let tabs = |terminal| SessionTabs { shown: vec![], kept: kept_tab_showing(terminal) };
+    let file =
+        StructureFile { sessions: vec![(7, tabs(1)), (8, tabs(2))], pins: Default::default(), dropped: [].into() };
+    s.kept_structure(file);
+    assert_eq!(s.take_dropped_solo(), 0, "none dropped as solo");
+    assert_eq!(s.waiting_tabs.keys().copied().collect::<Vec<_>>(), [7, 8]);
+    assert!(!s.is_shared(id), "never said to be shared");
+    let refused = s.arrange(id, &Arrange::CloseTab { tab: 1 }, "desktop", |_| Ok(Role::Owner)).unwrap_err();
+    assert_eq!(refused.to_string(), "who api is shared with can't be read now: its tabs are kept as they are");
+
+    // Known, a solo session's tabs go.
+    s.set_shared([7].into());
+    assert_eq!(s.waiting_tabs.keys().copied().collect::<Vec<_>>(), [7]);
 }

@@ -10,6 +10,8 @@
 //!   from there a few files at a time as the caller has room;
 //! - where this home stands: the latest only;
 //! - refusals: the first [`MOST_REFUSALS`], then how many more;
+//! - a later release's items replaced: the first [`MOST_REPLACED`]
+//!   writes', then how many more;
 //! - adds given up: each device once;
 //! - up to date, and the machine away: whether it is so;
 //! - the end: last, once everything before it was told; the first end
@@ -20,7 +22,7 @@
 //! kept chat and a few events; deciding only, no files.
 
 use crate::chat::{DeviceKey, End};
-use crate::session_chat::events::{ChatEvent, Entry, Failure, Refused};
+use crate::session_chat::events::{ChatEvent, Entry, Failure, Refused, Replaced};
 use crate::session_chat::status::ChatStatus;
 use std::collections::VecDeque;
 
@@ -28,9 +30,13 @@ use std::collections::VecDeque;
 /// past it, they are counted ([`Refused::More`]).
 pub(super) const MOST_REFUSALS: usize = 16;
 
+/// The most writes' replacements held one by one for a caller that hasn't
+/// read them: past it, they are counted ([`Replaced::More`]).
+pub(super) const MOST_REPLACED: usize = 16;
+
 /// What the caller hasn't been told, in the order it is told: what was
-/// kept, where this home stands, refusals, adds given up, up to date, the
-/// machine away, then the end.
+/// kept, where this home stands, refusals, replacements, adds given up, up
+/// to date, the machine away, then the end.
 #[derive(Default)]
 pub(super) struct Untold {
     /// Entries read from the kept chat and not yet told.
@@ -41,6 +47,9 @@ pub(super) struct Untold {
     refused: VecDeque<Refused>,
     /// Refusals past the first few, counted.
     more_refused: u64,
+    replaced: VecDeque<Replaced>,
+    /// Writes' replacements past the first few, counted.
+    more_replaced: u64,
     given_up: Vec<DeviceKey>,
     up_to_date: bool,
     away: bool,
@@ -109,6 +118,7 @@ impl Untold {
             ChatEvent::Status(status) => self.status = Some(status),
             ChatEvent::Kept(entry) => self.entries.push_back(entry),
             ChatEvent::Refused(refused) => self.refused(refused),
+            ChatEvent::Replaced(replaced) => self.replaced(replaced),
             ChatEvent::AddGivenUp { device } => self.given_up(device),
             ChatEvent::UpToDate => self.up_to_date = true,
             ChatEvent::Away => self.away = true,
@@ -121,6 +131,15 @@ impl Untold {
         match self.refused.len() < MOST_REFUSALS {
             true => self.refused.push_back(refused),
             false => self.more_refused += 1,
+        }
+    }
+
+    /// One by one up to a few, then counted.
+    fn replaced(&mut self, replaced: Replaced) {
+        match (replaced, self.replaced.len() < MOST_REPLACED) {
+            (Replaced::More { count }, _) => self.more_replaced += count,
+            (items, true) => self.replaced.push_back(items),
+            (Replaced::Items { .. }, false) => self.more_replaced += 1,
         }
     }
 
@@ -166,6 +185,8 @@ impl Untold {
             && self.status.is_none()
             && self.refused.is_empty()
             && self.more_refused == 0
+            && self.replaced.is_empty()
+            && self.more_replaced == 0
             && self.given_up.is_empty()
             && !self.up_to_date
             && !self.away
@@ -187,6 +208,12 @@ impl Untold {
         if self.more_refused > 0 {
             return Some(ChatEvent::Refused(Refused::More { count: std::mem::take(&mut self.more_refused) }));
         }
+        if let Some(replaced) = self.replaced.pop_front() {
+            return Some(ChatEvent::Replaced(replaced));
+        }
+        if self.more_replaced > 0 {
+            return Some(ChatEvent::Replaced(Replaced::More { count: std::mem::take(&mut self.more_replaced) }));
+        }
         if !self.given_up.is_empty() {
             return Some(ChatEvent::AddGivenUp { device: self.given_up.remove(0) });
         }
@@ -202,10 +229,13 @@ impl Untold {
 
 #[cfg(test)]
 mod tests {
-    use super::{MOST_REFUSALS, Untold};
+    use super::{MOST_REFUSALS, MOST_REPLACED, Untold};
     use crate::chat::End;
-    use crate::session_chat::events::{ChatEvent, Entry, Failure, Happened, MessageNumber, Placed, Refused};
+    use crate::session_chat::events::{
+        ChatEvent, ChatFileKind, Entry, Failure, Happened, MessageNumber, Placed, Refused, Replaced,
+    };
     use crate::session_chat::status::{ChatStatus, Standing};
+    use yori_proto::keeping::{ItemKey, NotUnderstood};
 
     fn status(waiting: u8) -> ChatStatus {
         ChatStatus {
@@ -233,10 +263,18 @@ mod tests {
             + one(untold.status.is_some())
             + untold.refused.len()
             + one(untold.more_refused > 0)
+            + untold.replaced.len()
+            + one(untold.more_replaced > 0)
             + untold.given_up.len()
             + one(untold.up_to_date)
             + one(untold.away)
             + one(!untold.ending.is_told())
+    }
+
+    /// A write's replacement of the later release's item at `key`.
+    fn replaced(key: u64) -> Replaced {
+        let items = vec![NotUnderstood { list: "chat.items".into(), key: ItemKey::Unsigned(key), inside: vec![] }];
+        Replaced::Items { file: ChatFileKind::Chats, items }
     }
 
     fn told(untold: &mut Untold) -> Vec<ChatEvent> {
@@ -249,20 +287,26 @@ mod tests {
         for n in 0..100_000u64 {
             untold.tell(ChatEvent::Status(status(u8::try_from(n % 200).unwrap())));
             untold.tell(ChatEvent::Refused(Refused::Item { order: n, why: "not signed".into() }));
+            untold.tell(ChatEvent::Replaced(replaced(n)));
             untold.tell(ChatEvent::AddGivenUp { device: [7; 32] });
             untold.tell(ChatEvent::UpToDate);
             untold.tell(ChatEvent::Away);
             untold.back();
             untold.kept();
         }
-        // One of each kind, the refusals told one by one up to a few.
-        assert!(held(&untold) <= MOST_REFUSALS + 5, "it holds {}", held(&untold));
+        // One of each kind, the refusals and replacements told one by one
+        // up to a few.
+        assert!(held(&untold) <= MOST_REFUSALS + MOST_REPLACED + 6, "it holds {}", held(&untold));
         let told = told(&mut untold);
         assert_eq!(told.first(), Some(&ChatEvent::Status(status(199))), "the latest status");
         let refused = told.iter().filter(|event| matches!(event, ChatEvent::Refused(Refused::Item { .. }))).count();
         assert_eq!(refused, MOST_REFUSALS);
         let more = u64::try_from(100_000 - MOST_REFUSALS).unwrap();
         assert!(told.contains(&ChatEvent::Refused(Refused::More { count: more })), "{told:?}");
+        let replaced = told.iter().filter(|event| matches!(event, ChatEvent::Replaced(Replaced::Items { .. })));
+        assert_eq!(replaced.count(), MOST_REPLACED);
+        let more = u64::try_from(100_000 - MOST_REPLACED).unwrap();
+        assert!(told.contains(&ChatEvent::Replaced(Replaced::More { count: more })), "{told:?}");
         assert!(!told.contains(&ChatEvent::Away), "the machine is back: an away nobody read is over");
     }
 

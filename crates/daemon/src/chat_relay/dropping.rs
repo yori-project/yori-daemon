@@ -25,7 +25,7 @@ impl Inner {
         if self.sealed {
             return Ok(Err(ChatRefusal::Restarting));
         }
-        // Roles that can't be read are a newer build's: an update ends it.
+        // Roles that can't be read are a later release's: an update ends it.
         let Some(roles) = (self.roles)(session) else { return Ok(Err(ChatRefusal::NotStuck)) };
         if !roles.owns_the_machine(device) {
             return Ok(Err(ChatRefusal::OwnersOnly));

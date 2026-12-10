@@ -10,6 +10,7 @@
 //! store's unit tests (`crates/daemon/src/history.rs`) and the CLI's
 //! (`crates/yori/tests/restart.rs`).
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,16 +49,15 @@ impl Drop for Scratch {
 }
 
 async fn daemon(home: &Scratch, build: &str) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
     config.any_port = true;
     Daemon::start(config).await.unwrap()
 }
 
-/// One connection, reading what it is sent in its version's shape.
+/// One connection, reading what it is sent.
 struct Client {
     rd: proto::Reader<ReadHalf<DuplexStream>>,
     wr: proto::Writer<WriteHalf<DuplexStream>>,
-    version: u32,
     next_id: u64,
     /// Every history entry its subscription was told, in order, with its
     /// session.
@@ -92,7 +92,6 @@ impl Client {
         let mut c = Client {
             rd: proto::reader(r),
             wr: proto::writer(w),
-            version,
             next_id: 1,
             told: Vec::new(),
             channels: Vec::new(),
@@ -112,11 +111,10 @@ impl Client {
         proto::send_on(&mut self.wr, channel, msg).await.unwrap();
     }
 
-    /// The next message, read in its version's shape, granting back its
-    /// credit and keeping every history entry told.
+    /// The next message, granting back its credit and keeping every history entry told.
     async fn next(&mut self) -> (u16, ServerMsg) {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("the daemon is quiet").unwrap();
-        let (channel, msg) = proto::decode_server_on(&frame.expect("the daemon hung up"), self.version).unwrap();
+        let (channel, msg) = proto::decode_on::<ServerMsg>(&frame.expect("the daemon hung up")).unwrap();
         if msg.credited() > 0 {
             let credit = ClientMsg::Credit { bytes: u32::try_from(msg.credited()).unwrap() };
             self.send(channel, &credit).await;
@@ -438,32 +436,6 @@ async fn each_change_is_recorded_as_the_daemon_decided_it_told_to_owners_and_rea
     assert_eq!(kai.attached_ids, [("api/1".to_string(), Some(api1))]);
 }
 
-/// A client of 21 is told no history and no terminal id: what it can't
-/// read is kept from it (protocol.md, Rules for changing the protocol).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_of_21_is_told_nothing_of_the_history_and_attached_in_its_shape() {
-    let home = Scratch::new();
-    let d = daemon(&home, "history").await;
-    let mut old = Client::speaking(&d, "alice", None, 21).await;
-    let mut alice = Client::owner(&d, "alice").await;
-    api(&home, &mut alice).await;
-    old.attach("api/1").await;
-    alice.until_recorded("api", |w| matches!(w, Happened::Joined { .. })).await;
-    // What it was sent since its snapshot: every seq, none missing (an
-    // entry takes none, so an owner of 21 sees no gap).
-    alice.done(|id| ClientMsg::Keep { id, terminal: "api/1".into(), keep: true }).await;
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while old.seqs.len() < 2 || alice.history("api").await.unwrap().len() < 4 {
-        assert!(tokio::time::Instant::now() < deadline, "{:?}", old.seqs);
-        let _ = timeout(Duration::from_millis(50), old.next()).await;
-    }
-    while timeout(Duration::from_millis(200), old.next()).await.is_ok() {}
-    assert!(old.seqs.windows(2).all(|w| w[1] == w[0] + 1), "a gap: {:?}", old.seqs);
-    assert!(old.told.is_empty(), "{:?}", old.told);
-    assert_eq!(old.attached_ids, [("api/1".to_string(), None)]);
-    assert!(!alice.told.is_empty());
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconnect_within_a_minute_records_neither_a_leave_nor_a_join_nor_driving_that_stopped() {
     let home = Scratch::new();
@@ -494,8 +466,7 @@ async fn a_history_is_kept_across_a_planned_restart_and_after_its_session_ends()
     api(&home, &mut alice).await;
     alice.attach("api/1").await;
     let before = alice.until_recorded("api", |w| matches!(w, Happened::Control { .. })).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let handed = alice.request(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     drop(alice);
 
@@ -550,8 +521,7 @@ async fn a_program_that_ends_during_a_handover_is_recorded_ended_by_the_next_dae
     let script = format!("read x < {}; exit 3", fifo.display());
     assert!(matches!(alice.request(start("api", &["/bin/sh", "-c", &script])).await, ServerMsg::Created { .. }));
     alice.until_recorded("api", |w| matches!(w, Happened::TerminalStarted { address, .. } if address == "api/2")).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let handed = alice.request(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     // It ends now, the old daemon having handed it over.
     tokio::task::spawn_blocking(move || std::fs::write(fifo, b"go\n")).await.unwrap().unwrap();

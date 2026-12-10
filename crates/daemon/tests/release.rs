@@ -2,7 +2,7 @@
 //! `yori update --check` (here a stand-in script in a scratch folder) at
 //! start and then every `release_check`, one at a time, and tells every
 //! Owner of the machine the version it prints, at hello and as it changes.
-//! Nobody else is told, nor a client from before version 33; a check that
+//! Nobody else is told; a check that
 //! fails changes nothing and is logged once; `check_for_updates = false`
 //! and a daemon with no `yori` of its own never check.
 
@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use tokio::time::timeout;
 use yori_daemon::{Config, Daemon, Grant, Launch, Log, version};
-use yori_proto::{self as proto, ClientMsg, Greeting, Hello, PROTOCOL_VERSION, RELEASE_SINCE, ServerMsg};
+use yori_proto::{self as proto, ClientMsg, Greeting, Hello, PROTOCOL_VERSION, ServerMsg};
 
 use crate::support::eventually;
 
@@ -95,7 +95,7 @@ impl Drop for Yori {
 /// A daemon in `yori`'s home whose own `yori` is the stand-in, and what
 /// it logs.
 async fn daemon(yori: &Yori, updater: Option<&Path>) -> (Arc<Daemon>, Arc<Mutex<Vec<String>>>) {
-    let mut config = Config::new(Some(yori.home()), None, version::info("test"), Launch::InProcess);
+    let mut config = Config::new(Some(yori.home()), None, version::info("test"), Launch::InProcess, Vec::new());
     config.updater = updater.map(Path::to_path_buf);
     let logged = Arc::new(Mutex::new(Vec::new()));
     let into = logged.clone();
@@ -165,12 +165,10 @@ async fn release_told_to_owners_is_the_latest_signed_one_at_hello_and_as_it_chan
     let _checks = d.check_for_releases().expect("it checks");
 
     // Nothing to fetch yet: an owner is told so at hello, before anything
-    // it asks is answered; a member and a client of the version before
-    // are told nothing.
+    // it asks is answered; a member is told nothing.
     let mut owner = Conn::connect(&d, Grant::Machine, PROTOCOL_VERSION).await;
     assert_eq!(owner.told().await, None);
     let mut member = Conn::connect(&d, Grant::sessions([]), PROTOCOL_VERSION).await;
-    let mut older = Conn::connect(&d, Grant::Machine, RELEASE_SINCE - 1).await;
     yori.checked_again().await;
     assert_eq!(failures(&logged), 1, "failing checks are logged once: {:?}", logged.lock().unwrap());
 
@@ -191,11 +189,9 @@ async fn release_told_to_owners_is_the_latest_signed_one_at_hello_and_as_it_chan
     assert_eq!(owner.told().await.as_deref(), Some("0.4.19"));
     assert_eq!(later.told().await.as_deref(), Some("0.4.19"));
 
-    // Through all of it, neither the member nor the older client was told.
-    for (who, conn) in [("a member", &mut member), ("a client of the version before", &mut older)] {
-        let sent = conn.sent_before_an_answer().await;
-        assert!(sent.is_empty(), "{who} was sent {sent:?}");
-    }
+    // Through all of it, the member was told nothing.
+    let sent = member.sent_before_an_answer().await;
+    assert!(sent.is_empty(), "a member was sent {sent:?}");
     assert!(!yori.0.join("overlaps").exists(), "two checks ran at once");
 }
 

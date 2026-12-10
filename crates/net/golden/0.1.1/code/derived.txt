@@ -1,0 +1,11 @@
+HASH_LABEL = b"yori key code\x00"
+TAG_LABEL = b"yori key code tag\x00"
+PROOF_LABEL = b"yori key code proof\x00"
+EXPORTER_LABEL = b"EXPORTER-yori-join"
+DECOY_SALT_LABEL = b"yori decoy salt\x00"
+typed = "  Otter LAMP 49-river "
+canonical = otter-lamp-49-river
+verifier = f1acb5b6118e4dfc800b00746553d31248cfbe777877cc9449915fa192f43758
+tag = 0c5f
+proof = 32bf014b97c5945e30afb2605baf7cb6762fff5032136f6d768503f8d0f47240
+decoy_salt = dd365dbe28baf66d4e811b1d5aa7c49b

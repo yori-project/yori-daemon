@@ -40,22 +40,9 @@ pub enum RelayAsk {
         gives: Gives,
         relay: String,
         /// As `MachineAdd`'s: the device that let this home in there, kept
-        /// with the machine's record. Chat's version
-        /// ([`crate::CHAT_SINCE`]), in the other side's shape.
-        #[serde(
-            default,
-            skip_serializing_if = "crate::shape::before_chat",
-            deserialize_with = "crate::shape::since_chat"
-        )]
+        /// with the machine's record.
         let_in_by: Option<[u8; 32]>,
-        /// Where the join reached it (chat's version, in place, in the other
-        /// side's shape): an older peer's is read as at its relay, as every
-        /// such add was before.
-        #[serde(
-            default,
-            skip_serializing_if = "crate::shape::before_chat",
-            deserialize_with = "crate::shape::since_chat"
-        )]
+        /// Where the join reached it.
         joined_at: JoinedAt,
     },
     /// Owner of the machine, on this machine's own socket only. Change
@@ -153,11 +140,11 @@ pub struct HomeRelay {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::{
-        CAPABILITIES, CHAT_SINCE, CONVERSATION_SINCE, ClientMsg, PROTOCOL_VERSION, RELAY_SINCE, ServerMsg,
-        daemon_version, decode_client_on, decode_on, encode_client_on, encode_on,
+        CAPABILITIES, CONVERSATION_SINCE, ClientMsg, PROTOCOL_VERSION, RELAY_SINCE, ServerMsg, daemon_version,
+        decode_on, encode_on,
     };
 
     #[test]
@@ -184,66 +171,10 @@ pub(crate) mod tests {
         bytes.extend(b"y1:k@r.example");
         assert_eq!(encode_on(0, &told).unwrap(), bytes);
         for msg in [off, unnamed, told] {
-            assert_eq!((msg.since(), msg.id()), (RELAY_SINCE, None), "{msg:?}");
+            assert_eq!(msg.id(), None, "{msg:?}");
             let frame = encode_on(0, &msg).unwrap();
             assert_eq!(decode_on::<ServerMsg>(&frame).unwrap(), (0, msg.clone()));
         }
-    }
-
-    /// `msg` holds a type with a field of this version's: a machine this
-    /// home dials, an invite, a pairing's channel, or the network's status. It is shaped for an
-    /// older peer even when the field says nothing.
-    pub(crate) fn says_of_relays(msg: &ServerMsg) -> bool {
-        match msg {
-            ServerMsg::Machines { machines, .. } => !machines.is_empty(),
-            ServerMsg::Invites { invites, .. } => !invites.is_empty(),
-            ServerMsg::MachineAdded { .. }
-            | ServerMsg::Inviting { .. }
-            | ServerMsg::Pairing { .. }
-            | ServerMsg::Net { .. } => true,
-            _ => false,
-        }
-    }
-
-    #[test]
-    fn the_fields_of_this_version_are_left_out_for_an_older_peer_and_read_as_none() {
-        let relay = MachineRelay { relay: "relay.example.org".into(), on: true, relay_only: false };
-        let pairing = crate::PairingInfo {
-            name: "studio".into(),
-            fingerprint: crate::Fingerprint([1; 8]),
-            window_secs: Some(300),
-            anywhere: Some("y1:key@relay.example.org".into()),
-        };
-        let told = ServerMsg::Pairing { id: 1, pairing: pairing.clone() };
-        let older = crate::encode_server_on(0, &told, RELAY_SINCE - 1).unwrap();
-        let newer = crate::encode_server_on(0, &told, RELAY_SINCE).unwrap();
-        // The address is what a peer of this version is sent besides.
-        assert_eq!(newer.len(), older.len() + 2 + "y1:key@relay.example.org".len());
-        let without = ServerMsg::Pairing { id: 1, pairing: crate::PairingInfo { anywhere: None, ..pairing } };
-        assert_eq!(crate::decode_server_on(&older, RELAY_SINCE - 1).unwrap(), (0, without));
-        assert_eq!(crate::decode_server_on(&newer, RELAY_SINCE).unwrap(), (0, told));
-        // A machine's relay travels the same way (`MachineRelay` is a
-        // string and two flags).
-        let bytes = postcard::to_stdvec(&relay).unwrap();
-        assert_eq!(bytes.len(), 1 + "relay.example.org".len() + 2);
-    }
-
-    #[test]
-    fn direct_paths_off_is_said_to_a_peer_of_this_version_and_left_out_for_an_older_one() {
-        let net = |direct_paths| crate::NetStatus {
-            listening: vec!["[::]:4710".into()],
-            not_listening: None,
-            problems: Vec::new(),
-            connections: Vec::new(),
-            direct_paths,
-        };
-        let told = ServerMsg::Net { id: 1, net: net(crate::DirectPaths::OffNetworksUnreadable) };
-        let older = crate::encode_server_on(0, &told, RELAY_SINCE - 1).unwrap();
-        let newer = crate::encode_server_on(0, &told, RELAY_SINCE).unwrap();
-        assert_eq!(newer.len(), older.len() + 1, "one byte: which of the two");
-        let read_on = ServerMsg::Net { id: 1, net: net(crate::DirectPaths::On) };
-        assert_eq!(crate::decode_server_on(&older, RELAY_SINCE - 1).unwrap(), (0, read_on));
-        assert_eq!(crate::decode_server_on(&newer, RELAY_SINCE).unwrap(), (0, told));
     }
 
     #[test]
@@ -252,8 +183,7 @@ pub(crate) mod tests {
         let told = ServerMsg::DirectPaths { direct_paths: crate::DirectPaths::OffNetworksUnreadable };
         assert_eq!(encode_on(0, &told).unwrap(), [0, 86, 1]);
         assert_eq!(decode_on::<ServerMsg>(&[0, 86, 1]).unwrap(), (0, told.clone()));
-        // The daemon's writer keeps it from a client older than that.
-        assert_eq!((told.id(), told.since()), (None, CHAT_SINCE));
+        assert_eq!(told.id(), None, "news, answering nothing");
     }
 
     #[test]
@@ -286,55 +216,6 @@ pub(crate) mod tests {
             let msg = ClientMsg::Relay(ask);
             assert_eq!(decode_on::<ClientMsg>(&encode_on(0, &msg).unwrap()).unwrap(), (0, msg));
         }
-    }
-
-    #[test]
-    fn the_relays_machine_add_names_its_letter_only_to_and_from_a_daemon_of_chats_version() {
-        let add = |let_in_by| {
-            let (name, relay) = ("s".into(), "r".into());
-            let gives = Gives::Owner;
-            ClientMsg::Relay(RelayAsk::MachineAdd {
-                id: 3,
-                key: [7; 32],
-                name,
-                addresses: vec![],
-                gives,
-                relay,
-                let_in_by,
-                joined_at: JoinedAt::Relay,
-            })
-        };
-        // An older daemon is never sent it, and an older client's is read
-        // as naming no letter.
-        let older = encode_client_on(0, &add(Some([2; 32])), CHAT_SINCE - 1).unwrap();
-        assert_eq!(older, encode_on(0, &add(None)).unwrap()[..older.len()]);
-        assert_eq!(decode_client_on(&older, CHAT_SINCE - 1).unwrap(), (0, add(None)));
-        // From chat's version: appended, `Some` (1) and the key, then
-        // where the join reached it (at its relay, 0).
-        let named = encode_client_on(0, &add(Some([2; 32])), CHAT_SINCE).unwrap();
-        assert_eq!(named, [&older[..], &[1], &[2; 32], &[0]].concat());
-        assert_eq!(decode_client_on(&named, CHAT_SINCE).unwrap(), (0, add(Some([2; 32]))));
-    }
-
-    #[test]
-    fn where_a_join_reached_a_machine_is_said_from_chats_version_and_read_as_its_relay_before() {
-        let add = |joined_at| {
-            ClientMsg::Relay(RelayAsk::MachineAdd {
-                id: 3,
-                key: [7; 32],
-                name: "s".into(),
-                addresses: vec!["studio.example".into()],
-                gives: Gives::Owner,
-                relay: "r".into(),
-                let_in_by: None,
-                joined_at,
-            })
-        };
-        let older = encode_client_on(0, &add(JoinedAt::Addresses), CHAT_SINCE - 1).unwrap();
-        assert_eq!(decode_client_on(&older, CHAT_SINCE - 1).unwrap(), (0, add(JoinedAt::Relay)));
-        let now = encode_client_on(0, &add(JoinedAt::Addresses), CHAT_SINCE).unwrap();
-        assert_eq!(now, [&older[..], &[0], &[1]].concat(), "no letter (0), then at its addresses (1)");
-        assert_eq!(decode_client_on(&now, CHAT_SINCE).unwrap(), (0, add(JoinedAt::Addresses)));
     }
 
     #[test]

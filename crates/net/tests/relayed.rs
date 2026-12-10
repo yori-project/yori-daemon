@@ -159,7 +159,9 @@ async fn the_key_proved_between_the_machines_decides_whatever_the_relay_does() {
     *misled.meddling.dials_instead.lock().unwrap() = Some(other_key.public());
     let refused = dialer().dial_through("studio", &[], &through(misled, &studio), ALPN).await.unwrap_err();
     let DialError::WrongKey(why) = refused else { panic!("{refused:?}") };
-    assert!(why.contains("isn't the machine you know as studio"), "{why}");
+    let passed =
+        format!("passed this dial to a machine with key {}, not to studio", other_key.public().fingerprint().short());
+    assert!(why.contains(&passed), "{why}");
 }
 
 #[tokio::test]
@@ -297,7 +299,7 @@ async fn a_dial_through_a_relay_alone_says_what_is_true_of_a_relay_not_of_a_rout
     let unreached = impatient.dial_through("studio", &[], &through(relay.at(), &studio), ALPN).await.unwrap_err();
     let why = unreached.to_string();
     assert!(why.starts_with(&format!("can't reach studio at the relay {}", relay.at().host())), "{why}");
-    assert!(why.ends_with("studio is at its relay only while it runs and lets this device in through it"), "{why}");
+    assert!(why.ends_with("; it is at its relay only while it runs and lets this device in through it"), "{why}");
     assert!(!why.contains("router") && !why.contains("UDP port"), "{why}");
 
     // With an address of its own tried too, the router in front of it is

@@ -1,0 +1,49 @@
+// Updating a machine through its daemon, how its last update went, and the
+// newest signed release its daemon knows of.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Owner of the machine only, over the network too. Update this machine to
+// `version` (none: the latest): answered `Done` once the update has
+// started.
+message Update {
+  optional string version = 1;
+}
+
+// Owner of the machine only. How this machine's last update went:
+// answered `LastUpdateReport`.
+message LastUpdate {}
+
+// The answer to `LastUpdate`: none if this machine was never updated so,
+// or its record can't be read.
+message LastUpdateReport {
+  UpdateReport update = 1;
+}
+
+// How a machine's last update went.
+message UpdateReport {
+  // The version asked for; none: the latest.
+  optional string asked = 1;
+  // When it started, in milliseconds since 1970.
+  uint64 started = 2;
+  // How it ended; none while it runs.
+  UpdateEnd ended = 3;
+}
+
+// How an update ended.
+message UpdateEnd {
+  oneof end {
+    // Installed and restarted onto this version.
+    string updated = 1;
+    // Nothing was installed, and why.
+    string failed = 2;
+  }
+}
+
+// On channel 0, to every connection of an Owner of the machine, after its
+// welcome and whenever it changes: the newest signed release the daemon
+// knows of; none until a check has succeeded.
+message LatestRelease {
+  optional string latest = 1;
+}

@@ -1,0 +1,198 @@
+// Exec, files and put: a command run without a terminal, a file read,
+// written, edited or put in a terminal's folder, a folder listed. `Exec`,
+// `ReadFile`, `WriteFile` and `Put` each open a channel of their own: its
+// first message answers the request, its bytes flow on it under its
+// credit, and one last message ends it.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Owner of the machine only. Run `argv` without a terminal: answered
+// `ExecStarted` on its channel, then `ExecOutput`, then `ExecEnded`.
+message Exec {
+  repeated bytes argv = 1;
+  // Absolute, or relative to home; none: home.
+  optional bytes cwd = 2;
+  // Added to its environment, in order.
+  repeated Variable env = 3;
+  // Its input; none: empty.
+  optional bytes stdin = 4;
+  // In seconds; none: the daemon's default.
+  optional uint32 timeout = 5;
+
+  message Variable {
+    bytes name = 1;
+    bytes value = 2;
+  }
+}
+
+// Owner of the machine only. Read the file at `path`: answered `Reading`
+// on its channel, then its bytes as `ReadBytes`, then `ReadEnded`.
+message ReadFile {
+  bytes path = 1;
+}
+
+// Owner of the machine only. Replace the file at `path` (or make it) with
+// `size` bytes: answered `Ready` on its channel; the bytes go as
+// `UploadBytes`, then `Written`.
+message WriteFile {
+  bytes path = 1;
+  uint64 size = 2;
+  // Only if the file is still as this says.
+  Stamp unchanged = 3;
+}
+
+// Owner of the machine only. Make every replacement in `edits`, in
+// order, all of them or none: answered `Edited`.
+message EditFile {
+  bytes path = 1;
+  repeated Replace edits = 2;
+  Stamp unchanged = 3;
+}
+
+// One replacement: `old`, which occurs exactly once, becomes `new`.
+message Replace {
+  bytes old = 1;
+  bytes new = 2;
+}
+
+// Owner of the machine only. List the folder at `path`: answered
+// `FolderListing`.
+message ListFolder {
+  bytes path = 1;
+}
+
+// An Owner, or the terminal's driver. Send a file of `size` bytes called
+// `name` to a private folder for `terminal`: answered `Ready` on its
+// channel; the bytes go as `UploadBytes`, then `Written`.
+message Put {
+  string terminal = 1;
+  bytes name = 2;
+  uint64 size = 3;
+}
+
+// On an upload's channel: bytes of the file, within the channel's credit.
+message UploadBytes {
+  bytes bytes = 1;
+}
+
+// When a file was last modified, or its inode changed: seconds and
+// nanoseconds since 1970 (negative seconds before it), kept exact so a
+// stamp compares alike.
+message Modified {
+  int64 secs = 1;
+  uint32 nanos = 2;
+}
+
+// A file as it was seen, for "only if unchanged since".
+message Stamp {
+  uint64 size = 1;
+  Modified modified = 2;
+  uint64 inode = 3;
+  Modified changed = 4;
+}
+
+// A file as the daemon found it.
+message FileInfo {
+  // Absolute, symlinks followed.
+  bytes path = 1;
+  uint64 size = 2;
+  Modified modified = 3;
+  // Its permission bits.
+  uint32 mode = 4;
+  uint64 inode = 5;
+  Modified changed = 6;
+}
+
+// The answer to `EditFile`: the file as it is now.
+message Edited {
+  FileInfo file = 1;
+}
+
+// The answer to `ListFolder`: the folder's path as resolved, its entries,
+// and whether it had more than the most listed.
+message FolderListing {
+  bytes folder = 1;
+  repeated FolderEntry entries = 2;
+  bool cut = 3;
+}
+
+// One entry of a folder.
+message FolderEntry {
+  bytes name = 1;
+  Kind kind = 2;
+  // The size of what it is (of what a symlink leads to).
+  uint64 size = 3;
+  // It is a symlink.
+  bool link = 4;
+
+  // What it is, symlinks followed.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    FILE = 1;
+    FOLDER = 2;
+    // Anything else: a device, a socket, a symlink that leads nowhere.
+    OTHER = 3;
+  }
+}
+
+// The answer to `Exec`, on its channel: the command runs.
+message ExecStarted {}
+
+// The answer to `ReadFile`, on its channel: the file, whose bytes follow.
+message Reading {
+  FileInfo file = 1;
+}
+
+// The answer to `WriteFile` and `Put`, on its channel: send the bytes.
+message Ready {}
+
+// On an exec's channel: its output, as it was written.
+message ExecOutput {
+  Stream stream = 1;
+  bytes bytes = 2;
+
+  enum Stream {
+    STREAM_UNSPECIFIED = 0;
+    STDOUT = 1;
+    STDERR = 2;
+  }
+}
+
+// On a read's channel: bytes of the file.
+message ReadBytes {
+  bytes bytes = 1;
+}
+
+// On an upload's channel: the daemon has written this many more of its
+// bytes, that much credit back.
+message UploadCredit {
+  uint32 bytes = 1;
+}
+
+// On an exec's channel, its last message before `Closed`: how it ended.
+message ExecEnded {
+  optional uint32 code = 1;
+  optional uint32 signal = 2;
+  bool timed_out = 3;
+  bool stdout_cut = 4;
+  bool stderr_cut = 5;
+}
+
+// On a read's channel, its last message before `Closed`: every byte was
+// sent (`cut`: the file had more than the most read).
+message ReadEnded {
+  bool cut = 1;
+}
+
+// On an upload's channel, its last message before `Closed`: the file as
+// it is now.
+message Written {
+  FileInfo file = 1;
+}
+
+// On a transfer's channel, its last message before `Closed`: it couldn't
+// finish, and why.
+message TransferFailed {
+  string message = 1;
+}

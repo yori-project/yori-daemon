@@ -1,48 +1,74 @@
 //! `trust.json`'s bytes: decoded and checked when read, encoded when
 //! written.
 
-use super::{
-    Decoded, Device, FORMAT, Invite, MAX_INVITES, MAX_MACHINES, MAX_TRUST_FILE, MAX_TRUSTED, Machine, Member, Ssh,
-    Trust, aside, relay,
-};
+use super::{Decoded, FORMAT, KIND, MAX_INVITES, MAX_MACHINES, MAX_TRUST_FILE, MAX_TRUSTED, Ssh, Trust, aside};
 use crate::key::PublicKey;
 use crate::name::{unique_name, usable_name};
-use crate::secret::Secret;
 use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
+use serde_json::Value;
+use yori_proto::LeftAlone;
+use yori_proto::keeping::{FileKind, Lies, NotRead, read_json};
 
-/// How `trust.json` is written: its format first.
+/// The features of `trust.json` this release knows: a file requiring any
+/// other is left alone. None yet: a change that a release of format 1
+/// must not ignore comes with one.
+const KNOWS: &[&str] = &[];
+
+/// `trust.json` as it lies on disk, its format under `format`.
+pub fn file_kind() -> FileKind {
+    FileKind {
+        kind: KIND.into(),
+        reads: FORMAT..=FORMAT,
+        first_major: FORMAT,
+        knows: KNOWS.iter().map(|feature| feature.to_string()).collect(),
+        lies: Lies::Text { at: super::trust_file, key: FORMAT_KEY },
+    }
+}
+
+/// The key of `trust.json`'s format.
+const FORMAT_KEY: &str = "format";
+
+/// The file's own keys, beside the store's: taken out before the store is
+/// read, so they aren't kept as keys it doesn't know.
+const FILE_KEYS: [&str; 3] = [FORMAT_KEY, "required", "aside"];
+
+/// How `trust.json` is written: its format and the features it requires
+/// first, then the store with what it keeps of a later release's.
 #[derive(Serialize)]
 struct Written<'a> {
     format: u32,
-    devices: &'a [Device],
-    members: &'a [Member],
-    machines: &'a [Machine],
-    invites: &'a [Invite],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    decoys: &'a Option<Secret<String>>,
+    required: &'a [&'a str],
+    #[serde(flatten)]
+    trust: &'a Trust,
     /// This build wrote it ([`aside`]): a released build drops it.
     aside: u32,
 }
 
 impl Trust {
-    /// `trust.json`'s bytes: never panics, whatever they are.
+    /// `trust.json`'s bytes: never panics, whatever they are. Its format
+    /// is read first and then the features it requires, so a file this
+    /// release can't read is left alone, never taken for a damaged one.
     pub fn decode(bytes: &[u8]) -> Result<Decoded> {
         if bytes.len() as u64 > MAX_TRUST_FILE {
             bail!("it is more than the {MAX_TRUST_FILE} bytes read");
         }
-        let mut value: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|e| anyhow::anyhow!("it isn't JSON: {e}"))?;
-        let format = value.get("format").and_then(|f| f.as_u64()).context("it has no format")?;
-        if format > u64::from(FORMAT) {
-            return Ok(Decoded::TooNew(u32::try_from(format).unwrap_or(u32::MAX)));
+        let value: Value = serde_json::from_slice(bytes).map_err(|e| anyhow::anyhow!("it isn't JSON: {e}"))?;
+        if let Some(newer) = newer_format(&value)? {
+            return Ok(Decoded::LeftAlone(LeftAlone::NewerMajor(newer)));
         }
-        if format != u64::from(FORMAT) {
-            bail!("it is in format {format}, which no build wrote");
+        let text = std::str::from_utf8(bytes).context("it isn't UTF-8")?;
+        let mut value: Value = match read_json(text, KNOWS) {
+            Ok(value) => value,
+            Err(NotRead::NeedsFeatures(needs)) => return Ok(Decoded::LeftAlone(LeftAlone::Lacks(needs.lacking))),
+            Err(malformed) => bail!("{malformed}"),
+        };
+        if let Some(fields) = value.as_object_mut() {
+            for key in FILE_KEYS {
+                fields.remove(key);
+            }
         }
-        let dropped = relay::drop_unreadable_relays(&mut value);
         let mut trust: Trust = serde_json::from_value(value).map_err(|e| anyhow::anyhow!("{e}"))?;
-        trust.notes.extend(dropped);
         trust.check()?;
         Ok(Decoded::Trust(trust))
     }
@@ -161,17 +187,10 @@ impl Trust {
     }
 
     /// As `trust.json` holds it: JSON, its format first. Refused if it
-    /// would be more than a daemon reads.
+    /// would be more than a daemon reads. It requires no feature: this
+    /// release writes nothing a release of format 1 must not ignore.
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let written = Written {
-            format: FORMAT,
-            devices: &self.devices,
-            members: &self.members,
-            machines: &self.machines,
-            invites: &self.invites,
-            decoys: &self.decoys,
-            aside: aside::MARKED,
-        };
+        let written = Written { format: FORMAT, required: &[], trust: self, aside: aside::MARKED };
         let mut bytes = serde_json::to_vec_pretty(&written).context("encoding the trust store")?;
         bytes.push(b'\n');
         if bytes.len() as u64 > MAX_TRUST_FILE {
@@ -180,3 +199,21 @@ impl Trust {
         Ok(bytes)
     }
 }
+
+/// The format `store` is in, if it is newer than this release reads;
+/// refused if it is in none this release reads.
+fn newer_format(store: &Value) -> Result<Option<u32>> {
+    let format = store.get(FORMAT_KEY).and_then(|f| f.as_u64()).context("it has no format")?;
+    let no_build = || anyhow::anyhow!("it is in format {format}, which no build wrote");
+    let format = u32::try_from(format).map_err(|_| no_build())?;
+    if format > FORMAT {
+        return Ok(Some(format));
+    }
+    if format != FORMAT {
+        return Err(no_build());
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests;

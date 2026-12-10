@@ -1,8 +1,6 @@
 //! A session's history: its entries and the sessions whose history is kept.
 
-use crate::{
-    ControlMove, Conversation, HISTORY_SINCE, InviteEnd, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, Person, Role, shape,
-};
+use crate::{ControlMove, Conversation, InviteEnd, Person, Role};
 use serde::{Deserialize, Serialize};
 
 /// The most entries one `SessionHistory` answer carries:
@@ -60,25 +58,13 @@ pub enum Happened {
     /// `terminal` started, by `by` (`None`: the daemon, bringing a kept
     /// one back), running `command`. With its `conversation`, and only then,
     /// the `folder` its holder started the program in, as the holder said it
-    /// (`None` from a holder before revision 9): what a resume asks for. Both
-    /// [`CONVERSATION_SINCE`](crate::CONVERSATION_SINCE), in the other side's
-    /// shape.
+    /// (`None` from a holder before revision 9): what a resume asks for.
     TerminalStarted {
         terminal: u64,
         address: String,
         by: Option<Person>,
         command: String,
-        #[serde(
-            default,
-            skip_serializing_if = "shape::before_conversation",
-            deserialize_with = "shape::since_conversation"
-        )]
         conversation: Option<Conversation>,
-        #[serde(
-            default,
-            skip_serializing_if = "shape::before_conversation",
-            deserialize_with = "shape::since_conversation"
-        )]
         folder: Option<String>,
     },
     /// Its program ended, with its exit code (`None`: ended by a signal).
@@ -96,8 +82,6 @@ pub enum Happened {
     /// The session ended: its last terminal went. Its history is kept for
     /// 30 days from now.
     SessionEnded,
-
-    // Version 25, never sent to an older peer.
     /// Terminal `parent` (its address then) started helper `terminal` with
     /// `yori run`, for `by`, its starter (the helper's too). In place of
     /// the helper's `TerminalStarted`.
@@ -123,27 +107,11 @@ pub enum Happened {
     /// bounds. `entries` of them; where
     /// the newest of those was.
     TypingDropped { entries: u64 },
-
-    // Version 27, never sent to an older peer.
     /// `by`, an Owner of the session, took `terminal` (`address` here) into
     /// a private session of their own, where it is `to` now. In the session it
     /// left; never content. **No longer recorded**: read back from a history
     /// written before.
     TakenPrivate { terminal: u64, address: String, to: String, by: Person },
-}
-
-impl Happened {
-    /// The version that added it: a peer of an older one is never sent it.
-    pub fn since(&self) -> u32 {
-        match self {
-            Happened::HelperStarted { .. } | Happened::TypedInto { .. } | Happened::TypingDropped { .. } => {
-                ORCHESTRATE_SINCE
-            }
-            Happened::TakenPrivate { .. } => PRIVATE_MOVE_SINCE,
-            Happened::Control { moved, .. } => moved.how.since().max(HISTORY_SINCE),
-            _ => HISTORY_SINCE,
-        }
-    }
 }
 
 /// A session removed whose history its machine still keeps: the answer to

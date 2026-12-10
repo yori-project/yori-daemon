@@ -25,17 +25,7 @@ async fn the_handshake_round_trips() {
 }
 
 #[test]
-fn the_hello_and_a_refusal_keep_the_encoding_of_every_older_version() {
-    // An M2 build's hello with version 3 is what a version 4 one is,
-    // but for the number, so a daemon of either build reads it.
-    let hello = postcard::to_stdvec(&HelloFrame::Hello { version: 3, name: "a".into() }).unwrap();
-    assert_eq!(hello, [0, 3, 1, b'a']);
-    // A refusal is versions 1 to 3's `ServerMsg::Error(text)`: either
-    // build reads the other's.
-    let refused = encode_greeting(&Greeting::Refused("x".into())).unwrap();
-    assert_eq!(refused, [10, 1, b'x']);
+fn a_greeting_is_read_from_its_bytes_and_one_cut_short_is_none() {
     assert_eq!(decode_greeting(&[10, 2, b'n', b'o']).unwrap(), Greeting::Refused("no".into()));
-    // An M2 daemon's welcome (it accepted a version 1 to 3 hello) isn't
-    // a version 4 welcome: a client never mistakes the two.
-    assert!(decode_greeting(&[0, 1, 2]).is_err());
+    assert!(decode_greeting(&[0, 1, 2]).is_err(), "a welcome too short for one");
 }

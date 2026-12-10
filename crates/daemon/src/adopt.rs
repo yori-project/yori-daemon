@@ -25,6 +25,7 @@ impl Daemon {
         saved: &mut BTreeMap<(u64, u64), SavedScreen>,
     ) {
         let held = running_first(held);
+        let tokens = self.programs_tokens(&link, &held).await;
         let ids: Vec<u64> = held.iter().map(|h| h.id).collect();
         let jobs: Vec<(Held, Option<SavedScreen>)> =
             held.into_iter().map(|h| (saved.remove(&(link.hello.instance, h.id)), h)).map(|(s, h)| (h, s)).collect();
@@ -34,7 +35,8 @@ impl Daemon {
         match restoring.await {
             Ok(restored) => {
                 for (screen, h) in restored {
-                    self.adopt_one(&link, h, screen);
+                    let program_token = tokens.get(&h.id).map(String::as_str);
+                    self.adopt_one(&link, h, screen, program_token);
                 }
             }
             Err(e) => {
@@ -59,9 +61,14 @@ impl Daemon {
 
     /// Take over one terminal of a running holder, with its restored screen
     /// ([`restore`]), and start its output. One whose program ended while no
-    /// daemon was there is reported as ended, with its code.
-    pub(crate) fn adopt_one(&self, link: &Arc<Link>, h: Held, restored: Option<Restored>) {
-        let restored = restored.filter(|_| !test_hooks::no_screens(&self.config));
+    /// daemon was there is reported as ended, with its code. `program_token`:
+    /// the token its program carries, read from it, if it has no record and
+    /// its holder says none ([`Daemon::programs_tokens`]).
+    pub(crate) fn adopt_one(&self, link: &Arc<Link>, h: Held, restored: Option<Restored>, program_token: Option<&str>) {
+        if self.left_to_a_later_release(link.hello.instance, h.id, &h.name) {
+            return;
+        }
+        let restored = restored.filter(|_| !test_hooks::settings::no_screens(&self.config));
         if let Some(code) = h.exited {
             let said = code.map_or_else(|| "with no exit code".to_string(), |c| format!("with exit code {c}"));
             // Its address as its record has it, else as its holder knew it.
@@ -92,9 +99,10 @@ impl Daemon {
         };
         let (place, kept) = self.adopted_place(link.hello.instance, h.id, &h.name);
         let nudge = approximate.is_some() && h.exited.is_none();
-        // Who started it, as the sessions file says (none from builds before M4).
-        let starter = kept.as_ref().and_then(|e| e.started_by);
+        // Who started it (nobody named, from builds before M4).
+        let starter = self.adopted_starter(link, &h, kept.as_ref(), program_token);
         let t = Terminal::new(place, starter, h.command.clone(), link.clone(), h.id, screen, from, approximate);
+        t.set_token_hash(self.adopted_token_hash((link.hello.instance, h.id), kept.as_ref()));
         if let Some(e) = &kept {
             t.set_parent(e.parent, e.outlive);
         }
@@ -121,6 +129,25 @@ impl Daemon {
         if nudge {
             self.nudge(&t);
         }
+    }
+
+    /// Whether terminal `id` of holder `instance` is one whose entry in the
+    /// sessions file this release keeps whole without understanding it (a
+    /// later release's): never adopted, so that entry's id is never taken,
+    /// and left running in its holder, untouched, for a release that
+    /// understands it. Said in the log.
+    pub(crate) fn left_to_a_later_release(&self, instance: u64, id: u64, name: &str) -> bool {
+        let entry = self.records.lock().unwrap().get(&(instance, id)).and_then(|r| r.session.as_ref().map(|s| s.id));
+        let Some(entry) = entry else { return false };
+        if !self.sessions_kept.lock().unwrap().terminals_kept_whole().contains(&entry) {
+            return false;
+        }
+        log!(
+            self.config.log,
+            "yori: terminal {name} is a later release's, which this one doesn't understand: it is left running in \
+             its holder, untouched"
+        );
+        true
     }
 
     /// Where terminal `id` of holder `instance` goes when adopted: back in

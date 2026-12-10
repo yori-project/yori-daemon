@@ -6,8 +6,8 @@ use yori_proto::Present;
 use yori_proto::{Presence, ServerMsg};
 
 /// Attached as `pair/1`, at 80×24, on connection `me`.
-fn attaching((me, tells): (u64, bool), screen: Bytes, history: bool) -> Attaching<'static> {
-    Attaching { me, tells, terminal: "pair/1", cols: 80, rows: 24, screen, history }
+fn attaching(me: u64, screen: Bytes, history: bool) -> Attaching<'static> {
+    Attaching { me, terminal: "pair/1", cols: 80, rows: 24, screen, history }
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn kai() -> Member {
 #[test]
 fn from_protocol_20_you_the_order_of_asks_and_control_news_are_the_daemons() {
     let mut m = Mapper::default();
-    m.attached(attaching((5, true), Bytes::new(), false));
+    m.attached(attaching(5, Bytes::new(), false));
     // Window 5 is this client; 6 is another window of its person (the
     // daemon says so); 2 and 3 ask, 3 first.
     let member = |id, name: &str, you, ask_order| Present {
@@ -124,49 +124,16 @@ fn but_watchers(events: Vec<Event>) -> Vec<Event> {
 }
 
 #[test]
-fn every_window_of_this_machines_owners_is_you_to_an_owner_and_only_its_own_to_a_member() {
-    // The owner's Mac app (1) and a `yori attach` on the machine's own
-    // socket ("desktop", 2), both Owners; Kai (3), an editor.
-    let members = |driver: Option<u64>| {
-        vec![
-            present(1, "me", yori_proto::Role::Owner, true, driver == Some(1) || driver == Some(2)),
-            present(2, "desktop", yori_proto::Role::Owner, true, driver == Some(1) || driver == Some(2)),
-            present(3, "kai", yori_proto::Role::Editor, true, driver == Some(3)),
-        ]
-    };
-    let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
-    let (events, _) =
-        m.message(ServerMsg::Presence(Presence { members: members(Some(2)), driver: Some(2), cols: 80, rows: 24 }));
-    let watchers = events.iter().find_map(|e| if let Event::Watchers(w) = e { Some(w.clone()) } else { None }).unwrap();
-    assert_eq!(
-        watchers.iter().map(|w| (w.name.as_str(), w.is_you)).collect::<Vec<_>>(),
-        [("me", true), ("desktop", true), ("kai", false)]
-    );
-    assert!(events.contains(&Event::Driver(Some(me()))), "{events:?}");
-    // To Kai's connection, the owners are someone else.
-    let mut k = Mapper::default();
-    k.attached(attaching((3, false), Bytes::new(), false));
-    let (events, _) =
-        k.message(ServerMsg::Presence(Presence { members: members(Some(2)), driver: Some(2), cols: 80, rows: 24 }));
-    let watchers = events.iter().find_map(|e| if let Event::Watchers(w) = e { Some(w.clone()) } else { None }).unwrap();
-    assert_eq!(
-        watchers.iter().map(|w| (w.name.as_str(), w.is_you)).collect::<Vec<_>>(),
-        [("me", false), ("desktop", false), ("kai", true)]
-    );
-}
-
-#[test]
 fn attaching_tells_the_size_before_the_redraw() {
     let mut m = Mapper::default();
-    let events = m.attached(attaching((1, false), Bytes::from_static(b"screen"), false));
+    let events = m.attached(attaching(1, Bytes::from_static(b"screen"), false));
     assert_eq!(events, [Event::Size { cols: 80, rows: 24 }, Event::Redraw(Bytes::from_static(b"screen"))]);
 }
 
 #[test]
 fn history_comes_between_the_size_and_the_redraw() {
     let mut m = Mapper::default();
-    let events = m.attached(attaching((1, false), Bytes::from_static(b"screen"), true));
+    let events = m.attached(attaching(1, Bytes::from_static(b"screen"), true));
     assert_eq!(events, [Event::Size { cols: 80, rows: 24 }], "the redraw waits for the history");
     let piece = |b: &'static [u8], last| ServerMsg::History { bytes: Bytes::from_static(b), last };
     assert_eq!(m.message(piece(b"one\r\n", false)).0, [Event::History(Bytes::from_static(b"one\r\n"))]);
@@ -179,7 +146,7 @@ fn history_comes_between_the_size_and_the_redraw() {
         [Event::Output(Bytes::from_static(b"live"))]
     );
     // With none to tell, an empty last piece, then the redraw.
-    m.attached(attaching((1, false), Bytes::from_static(b"again"), true));
+    m.attached(attaching(1, Bytes::from_static(b"again"), true));
     assert_eq!(
         m.message(piece(b"", true)).0,
         [Event::History(Bytes::new()), Event::Redraw(Bytes::from_static(b"again"))]
@@ -189,7 +156,7 @@ fn history_comes_between_the_size_and_the_redraw() {
 #[test]
 fn a_presence_tells_only_what_changed_driver_and_watchers_before_the_size() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     let (events, after) = m.message(presence(Some(1), 80, 24));
     assert_eq!(
         events,
@@ -213,7 +180,7 @@ fn a_presence_tells_only_what_changed_driver_and_watchers_before_the_size() {
 #[test]
 fn who_looks_is_told_when_it_changes_watchers_only_after_who_watches() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     let looks = |kai_looks: bool, kai_watches: bool| {
         let members = vec![
             Present { looking: false, ..present(1, "me", yori_proto::Role::Owner, true, true) },
@@ -246,7 +213,7 @@ fn who_looks_is_told_when_it_changes_watchers_only_after_who_watches() {
 #[test]
 fn unreachable_is_told_once_and_the_next_presence_says_reachable() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     m.message(presence(Some(1), 80, 24));
     let why = "t is unreachable: its holder isn't answering. The program may still be running; \
                    the daemon keeps trying to reach it";
@@ -275,7 +242,7 @@ fn unreachable_is_told_once_and_the_next_presence_says_reachable() {
 #[test]
 fn a_channel_closed_unasked_after_a_notice_keeps_the_notice_as_why() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     let why = "your access to pair was removed";
     let notice = ServerMsg::Error { id: None, message: why.into() };
     assert_eq!(m.message(notice), (vec![Event::Error(why.into())], After::Carry));
@@ -303,7 +270,7 @@ fn a_refused_request_on_the_channel_reaches_the_app_in_the_daemons_words() {
 #[test]
 fn someone_asking_to_drive_is_named_from_the_presence() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     m.message(presence(Some(1), 80, 24));
     assert_eq!(m.message(ServerMsg::ControlRequested { by: 2 }).0, [Event::ControlRequested(kai())]);
 }
@@ -313,7 +280,7 @@ fn while_its_person_drives_from_another_window_the_driver_is_this_connection() {
     // D26: the lead is another connection of this one's person (both
     // marked driving): this client drives, and says it is it.
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     let members = vec![
         present(1, "me", yori_proto::Role::Owner, true, true),
         present(3, "me", yori_proto::Role::Owner, true, true),
@@ -328,11 +295,15 @@ fn while_its_person_drives_from_another_window_the_driver_is_this_connection() {
 #[test]
 fn who_asks_is_told_when_it_changes_and_how_an_ask_ended_is_named() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     let asks = |kai_asks: bool| {
         let members = vec![
             present(1, "me", yori_proto::Role::Owner, true, true),
-            Present { asking: kai_asks, ..present(2, "kai", yori_proto::Role::Editor, true, false) },
+            Present {
+                asking: kai_asks,
+                ask_order: kai_asks.then_some(0),
+                ..present(2, "kai", yori_proto::Role::Editor, true, false)
+            },
         ];
         ServerMsg::Presence(Presence { members, driver: Some(1), cols: 80, rows: 24 })
     };
@@ -376,7 +347,7 @@ fn the_end_of_a_terminal_ends_the_attachment_and_closed_ends_it() {
 #[test]
 fn a_redraw_after_catching_up_comes_after_the_size_it_has() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     m.message(presence(Some(2), 80, 24));
     // Caught up: the redraw, then the presence with the size it is at.
     assert_eq!(m.message(ServerMsg::Screen(Bytes::from_static(b"at 100x30"))), (vec![], After::Carry));
@@ -400,7 +371,7 @@ fn a_redraw_after_catching_up_comes_after_the_size_it_has() {
 #[test]
 fn a_held_redraw_goes_before_anything_but_its_presence() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     m.message(ServerMsg::Screen(Bytes::from_static(b"redraw")));
     let notice = ServerMsg::Error { id: None, message: "the screen is too big to send".into() };
     let (events, _) = m.message(notice);
@@ -416,7 +387,7 @@ fn a_held_redraw_goes_before_anything_but_its_presence() {
 #[test]
 fn an_agents_status_is_passed_on_as_the_daemon_said_it() {
     let mut m = Mapper::default();
-    m.attached(attaching((1, false), Bytes::new(), false));
+    m.attached(attaching(1, Bytes::new(), false));
     let status = yori_proto::AgentStatus {
         state: Some(yori_proto::AgentState::Blocked),
         needs: Some(yori_proto::AgentNeeds::Auth),

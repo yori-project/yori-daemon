@@ -42,7 +42,7 @@ impl Daemon {
 pub(crate) fn may_end(role: Role, me: Starter, t: &Terminal) -> Result<()> {
     match role {
         Role::Owner => Ok(()),
-        Role::Editor if t.started_by() == Some(me) => Ok(()),
+        Role::Editor if t.started_by().is(me) => Ok(()),
         Role::Editor => {
             bail!("editors can end only the terminals they started, and {} isn't one of them", t.address())
         }
@@ -56,7 +56,7 @@ pub(crate) fn may_end(role: Role, me: Starter, t: &Terminal) -> Result<()> {
 pub(crate) fn may_change(role: Role, me: Starter, t: &Terminal, what: &str) -> Result<()> {
     match role {
         Role::Owner => Ok(()),
-        Role::Editor if t.started_by() == Some(me) => Ok(()),
+        Role::Editor if t.started_by().is(me) => Ok(()),
         Role::Editor => {
             bail!("editors can {what} only the terminals they started, and {} isn't one of them", t.address())
         }

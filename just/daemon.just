@@ -18,12 +18,41 @@
 # the scenario harness turn on (the daemon's `harness` and `test-hooks`,
 # the client's and the network crate's `test-hooks`), so nothing shipped
 # can use `Admission::keyed` or a test hook, and what only a test hook
-# reads, which warns only in that build, fails it.
+# reads, which warns only in that build, fails it. The generated
+# Protocol Buffers code and capability constants are what the schemas and
+# the registry make, and every change since the last release's baseline
+# is an addition within its protocol major (`yori-schema check`), the
+# keeping helpers' example's too.
 # The daemon's rules, which its `check` runs.
-daemon-rules: pins-stand-alone zig-stand-alone daemon-scenario-ends-apart (ships-without-harness "yori")
+daemon-rules: pins-stand-alone zig-stand-alone daemon-scenario-ends-apart (ships-without-harness "yori") (daemon-yori-schema "check") (daemon-yori-schema "check" keeping-example)
     cargo run --locked --quiet --bin yori-pins -- check
     cargo run --locked --quiet --bin yori-pins -- package
     cargo clippy --locked -p yori -- -D warnings
+
+# yori-schema, built as `just check` builds it (docs/engineering/testing.md,
+# "One build"), run in `folder`, where `schemas.toml` says what it
+# generates and checks (crates/schema/README.md): here, or the keeping
+# helpers' example.
+[private]
+daemon-yori-schema command folder=".":
+    cargo build --quiet --locked --workspace --bin yori-schema
+    binary="$(realpath "${CARGO_TARGET_DIR:-target}")/debug/yori-schema" && cd {{ folder }} && "$binary" {{ command }}
+
+# The keeping helpers' example (crates/proto/tests/keeping/example): its
+# schemas, generated and checked as this repository's are.
+keeping-example := "crates/proto/tests/keeping/example"
+
+# Every schema's generated Rust and descriptors, and the capability
+# constants, written again from the schemas and the registry. Never edit
+# them by hand; after a rebase, run this rather than merge them.
+# Generate the Protocol Buffers code and the capability constants.
+daemon-protos: (daemon-yori-schema "generate") (daemon-yori-schema "generate" keeping-example)
+
+# Run at each release, before its version is committed
+# (docs/engineering/releases.md, "Each release"): `just check` compares
+# every later change with what this writes.
+# Make the schemas and capabilities as they are now the baseline.
+daemon-schema-baseline: (daemon-yori-schema "baseline")
 
 # Fail if `yori-pins` reaches any Yori crate, through a normal, build or
 # dev dependency alike: its checks must never build `yori-vt`.
@@ -57,14 +86,6 @@ daemon-slow-tests: zig
 # (docs/engineering/daemon-testing.md, "Where tests run").
 daemon-root-tests: zig
     scripts/capped.sh scripts/with-test-yori.sh cargo nextest run --locked --run-ignored only -E 'package(yori-net) & (test(=namespace::a_dialer_whose_real_address_disappears_goes_back_to_the_relay_then_direct_from_where_it_is_now) | test(=namespace::same_address::a_dialer_whose_network_changes_under_the_same_address_goes_on_from_a_new_socket_each_time) | test(=namespace::same_address::a_dialer_whose_route_moves_to_a_second_link_goes_direct_again_over_it_to_a_listener_bound_as_a_daemon_is) | test(=namespace::rebinding::a_relayed_dialer_whose_nat_forgets_its_mapping_takes_its_relay_over_idle_and_typing) | test(=namespace::dual_stack::a_take_over_from_a_machine_that_lost_ipv4_goes_to_a_dual_stack_relay_over_ipv6_and_udp) | test(=namespace::epochs::a_link_dropped_and_back_ends_its_epoch_and_a_router_swapped_at_the_same_address_ends_one_without_a_carrier_change) | test(=namespace::per_address::a_link_made_again_with_its_name_and_address_sends_nothing_from_the_old_sockets) | test(=namespace::per_address::a_relay_connection_over_tcp_whose_epoch_ends_sends_one_reset_from_its_port_then_nothing) | test(=namespace::per_address::a_carrier_flap_on_a_second_network_moves_nothing_on_the_first) | test(=namespace::send_rule::a_tunnel_taking_a_dialer_s_route_takes_its_relay_over_from_the_tunnel_and_ends_its_path_at_the_look) | test(=namespace::send_rule::a_policy_by_source_on_a_dialer_s_first_address_stops_everything_from_it_at_the_look_until_it_is_lifted) | test(=namespace::send_rule::a_tunnel_taking_a_listener_s_route_stops_its_path_and_its_relay_connection_from_the_first_address_at_the_look) | test(=namespace::send_rule::a_policy_by_source_on_a_listener_s_first_address_stops_its_path_and_its_relay_connection_until_it_is_lifted))'
-
-# The proof, with a real M2 build, that installing a new build loses no
-# terminal of an M2 daemon (requirement 20): build M2's `yori` once (cached in
-# target/m2-bridge/), start its daemon with terminals in a scratch home, and
-# restart it onto this build, keeping every terminal. Too slow for
-# `cargo test`: run it by hand, or in the soak.
-daemon-m2-bridge: zig
-    scripts/m2-bridge.sh
 
 # yori for x86_64 and aarch64 Linux, musl, with the pinned Zig as C
 # compiler (and x86_64's linker), into ~/.local/share/yori/servers/linux-<arch>/. Not

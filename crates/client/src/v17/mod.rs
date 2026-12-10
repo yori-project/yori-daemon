@@ -32,7 +32,9 @@ pub(crate) mod exec;
 #[cfg(test)]
 mod fake;
 pub(crate) mod files;
+mod greeting;
 mod hearing;
+mod here;
 pub(crate) mod history;
 pub(crate) mod home_relay;
 pub(crate) mod home_socket;
@@ -48,6 +50,7 @@ mod reader;
 pub(crate) mod release;
 pub(crate) mod sessions;
 pub(crate) mod sharing;
+mod speech;
 pub(crate) mod structure;
 mod supervise;
 mod telling;
@@ -55,6 +58,7 @@ mod terminals;
 #[cfg(any(test, feature = "test-hooks"))]
 mod test_hooks;
 mod this_machine;
+mod unread;
 pub(crate) mod worktrees;
 
 use crate::daemon::Daemon;
@@ -117,22 +121,19 @@ struct Remote {
 
 impl Remote {
     /// `machine`, as this home's daemon lists it, dialed with the home's
-    /// `key`, waiting for `dialing` before each dial when given, saying
-    /// and hearing what `dials` gives.
-    fn of(
-        machine: &proto::MachineInfo,
-        key: yori_net::DeviceKey,
-        dialing: Option<Arc<tokio::sync::Semaphore>>,
-        dials: &crate::Dials,
-    ) -> Result<Remote, Error> {
+    /// `key` as `options` say: waiting for their `dialing` before each dial
+    /// when given, saying and hearing what their `dials` give, offering the
+    /// majors they offer.
+    fn of(machine: &proto::MachineInfo, key: yori_net::DeviceKey, options: &Options) -> Result<Remote, Error> {
         let listed = home_socket::Listed::of(machine)?;
+        let dialer = options.dials.dialer(key, yori_net::quic::Timers::default());
         Ok(Remote {
             name: listed.reach.name.clone(),
             key: listed.reach.key,
             listed: Mutex::new(listed),
-            dialer: dials.dialer(key, yori_net::quic::Timers::default()),
+            dialer: options.offers.dialer(dialer),
             transport: Transport { owns_machine: matches!(machine.gives, proto::Gives::Owner) },
-            dialing,
+            dialing: options.dialing.clone(),
         })
     }
 }
@@ -154,14 +155,11 @@ pub(crate) struct Core {
     /// Start this machine's daemon again once none comes back after a
     /// connection ended ([`Options::start_again`]).
     start_again: bool,
+    /// The majors it offers ([`Options::offers`]).
+    offers: crate::options::Offers,
     way: Way,
     /// The name this client says hello with.
     name: String,
-    /// The protocol version it says hello in: this build's, until a daemon
-    /// refuses it saying it speaks another, which it is then said hello to
-    /// in (no version keeps a client from
-    /// a daemon; a message one of them can't read fails alone).
-    speak: std::sync::atomic::AtomicU32,
     /// The connection now, while there is one.
     link: watch::Sender<Option<Arc<Link>>>,
     /// Why there is none, for requests made meanwhile.
@@ -212,11 +210,6 @@ pub(crate) struct Core {
     /// [`telling`]'s `tell_in_order` (started with the first): so a reach told before
     /// a refusal never lands after it and undoes it.
     telling: Mutex<Option<mpsc::UnboundedSender<Tell>>>,
-    /// This home's daemon keeps when another machine was last reached
-    /// (`"machine-seen"`), as its last answer to [`Core::tell_home`] said:
-    /// until one says it doesn't, a client says so as a connection ends
-    /// and once a minute while it answers, as well as when it reaches it.
-    home_keeps_seen: std::sync::atomic::AtomicBool,
     /// The connection that ended last and when, until it is asked why:
     /// another machine that stopped trusting this home closes it saying
     /// so, and one whose daemon restarts says that.
@@ -235,10 +228,9 @@ pub(crate) struct Core {
     /// How many times the transport was asked to dial the machine:
     /// counted, for tests.
     dials: AtomicU64,
-    /// Tests only ([`Core::lose_close_reasons`]): every closing packet's
-    /// reason is taken as lost, as one the network dropped.
+    /// What tests have it do ([`test_hooks::ForTests`]).
     #[cfg(feature = "test-hooks")]
-    loses_close_reasons: std::sync::atomic::AtomicBool,
+    for_tests: test_hooks::ForTests,
 }
 
 impl Core {
@@ -253,9 +245,9 @@ impl Core {
             daemon: Daemon::new(options.home, options.yori, options.env),
             dials_with: options.dials,
             start_again: options.start_again,
+            offers: options.offers,
             way,
             name: options.name.unwrap_or_else(default_name),
-            speak: std::sync::atomic::AtomicU32::new(VERSION),
             link: watch::channel(None).0,
             why: Mutex::new(Error::Disconnected),
             capabilities: Mutex::new(Vec::new()),
@@ -276,7 +268,6 @@ impl Core {
             quiet: Arc::new(AtomicU64::new(0)),
             seen: Mutex::new(None),
             telling: Mutex::new(None),
-            home_keeps_seen: std::sync::atomic::AtomicBool::new(true),
             ended: Mutex::new(None),
             doubts: Doubts::default(),
             got_in: AtomicU64::new(0),
@@ -284,7 +275,7 @@ impl Core {
             none_taken: std::sync::atomic::AtomicBool::new(false),
             dials: AtomicU64::new(0),
             #[cfg(feature = "test-hooks")]
-            loses_close_reasons: std::sync::atomic::AtomicBool::new(false),
+            for_tests: test_hooks::ForTests::default(),
         }
     }
 

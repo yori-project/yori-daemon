@@ -46,7 +46,7 @@ async fn a_dialer_reaches_a_machine_by_key_and_each_learns_the_others_proved_key
     .await;
     assert_eq!(dialed.peer(), server_key.public());
     assert_eq!(arrived.peer(), laptop.public(), "the key the dialer proved");
-    assert_eq!(arrived.alpn(), Alpn::Yori);
+    assert_eq!(arrived.alpn(), Alpn::Yori(yori_proto::major::Major::One), "the client protocol's newest major");
     assert!(arrived.remote().address().unwrap().ip().is_loopback());
 
     // One stream each way carries bytes.
@@ -69,7 +69,7 @@ async fn an_address_answering_with_another_key_is_refused_saying_so() {
     let dialer = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
     let e = dialer.dial("studio", &at(&l), Expect::Key(someone_else), ALPN).await.unwrap_err();
     let DialError::WrongKey(why) = e else { panic!("expected another key: {e}") };
-    assert!(why.starts_with(&format!("studio at {} isn't the machine you know as studio", l.local_addr())), "{why}");
+    assert!(why.starts_with(&format!("studio at {} answered with another key (", l.local_addr())), "{why}");
 }
 
 #[tokio::test]

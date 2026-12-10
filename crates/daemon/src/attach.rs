@@ -4,7 +4,6 @@
 
 use crate::catch_up::send_events;
 use crate::conn::{Channel, Conn, Lane};
-use crate::connection::what;
 use crate::credit::Credit;
 use crate::events::Begun;
 use crate::forward::forward;
@@ -38,8 +37,7 @@ impl Daemon {
         if let Some(mut before) = before {
             before.stop().await;
         }
-        let who =
-            events::Subscriber { id: conn.id, grant: conn.grant.clone(), person: conn.person(), version: conn.version };
+        let who = events::Subscriber { id: conn.id, grant: conn.grant.clone(), person: conn.person() };
         let (wake, begun) = self.events.subscribe_as(who, only, after);
         let answer = match begun {
             Begun::Resumed { seq } => vec![ServerMsg::Resumed { id, seq }],
@@ -52,7 +50,7 @@ impl Daemon {
             conn.out.send((0, msg)).await?;
         }
         // Only now, so its events come after the answer.
-        let sending = send_events(self.events.clone(), (conn.id, conn.version), wake, conn.out.clone());
+        let sending = send_events(self.events.clone(), conn.id, wake, conn.out.clone());
         *conn.subscription.lock().unwrap() = Some(TaskGuard::spawn(sending));
         Ok(())
     }
@@ -149,7 +147,7 @@ impl Daemon {
         let ended = ended.map(Ending::event);
         let forwarding = forward(
             found,
-            (conn.id, conn.person(), conn.version),
+            (conn.id, conn.person()),
             channel,
             events,
             ended,
@@ -179,7 +177,7 @@ impl Daemon {
         if let Some(invite) = invite {
             // An invite's channel: who joins with it is confirmed here.
             let ClientMsg::ConfirmJoin { id, join, yes } = msg else {
-                bail!("{} goes elsewhere: an invite's channel takes only ConfirmJoin and Close", what(&msg));
+                bail!("{} goes elsewhere: an invite's channel takes only ConfirmJoin and Close", msg.kind());
             };
             self.confirm_join(conn, invite, join, yes)?;
             conn.out.send((channel, ServerMsg::Done { id })).await?;
@@ -212,7 +210,7 @@ impl Daemon {
         };
         if let Some(answers) = pairing {
             let ClientMsg::PairConfirm { attempt, yes } = msg else {
-                bail!("{} goes on channel 0, not a pairing's channel", what(&msg));
+                bail!("{} goes on channel 0, not a pairing's channel", msg.kind());
             };
             // A few answers wait at most; more meanwhile are dropped. One
             // for another attempt is passed over there.
@@ -229,7 +227,7 @@ impl Daemon {
             }
             // A transfer's channel (an exec, a read, a write, a put).
             let ClientMsg::Data(bytes) = msg else {
-                bail!("{} goes on a terminal's channel, not a transfer's", what(&msg));
+                bail!("{} goes on a terminal's channel, not a transfer's", msg.kind());
             };
             // Data for one that takes none (an exec, a read), or no more
             // (it ended), is dropped, as input to a channel that isn't open is.
@@ -270,7 +268,7 @@ impl Daemon {
             ClientMsg::GiveControl { to, .. } => t.give_control(conn.id, to)?,
             ClientMsg::TurnDown { by, .. } => t.turn_down(conn.id, by)?,
             ClientMsg::CancelAsk { .. } => t.cancel_ask(conn.id)?,
-            other => bail!("{} goes on channel 0, not a terminal's channel", what(&other)),
+            other => bail!("{} goes on channel 0, not a terminal's channel", other.kind()),
         }
         if let Some(id) = id {
             conn.out.send((channel, ServerMsg::Done { id })).await?;
@@ -362,9 +360,6 @@ impl Daemon {
             },
         };
         let limit = usize::try_from(limit.min(proto::MAX_HISTORY_PAGE)).unwrap_or(0);
-        // Never an entry its version can't read,
-        // and a page as long as asked of those it can.
-        let readable = |e: &proto::HistoryEntry| e.what.since() <= conn.version;
-        Ok(self.history.page_readable(id, before, limit, readable).unwrap_or_default())
+        Ok(self.history.page(id, before, limit).unwrap_or_default())
     }
 }

@@ -3,6 +3,7 @@
 
 use super::harness::{COMMITTED, Conn, Scratch, WAIT, counts_of, daemon, facts, isolated, refused};
 use crate::support::eventually;
+use crate::support::hand_over::{hand_over, successor};
 use yori_daemon::Grant;
 use yori_proto::{AgainstDefault, ClientMsg, ComparedWith, Head, Role, ServerMsg, WorktreeFacts, WorktreeState};
 
@@ -15,7 +16,7 @@ fn record_born(scratch: &Scratch, repository: &str, record: &str) -> Option<u64>
 }
 
 #[test]
-fn an_owner_is_listed_every_repository_under_the_home_with_each_worktrees_facts() {
+fn an_owner_is_listed_every_linked_worktree_under_the_home_with_its_facts() {
     isolated(async {
         let scratch = Scratch::new();
         scratch.repository("work/api");
@@ -29,37 +30,32 @@ fn an_owner_is_listed_every_repository_under_the_home_with_each_worktrees_facts(
         scratch.write("work/api-links/README.md", "one\nmore\n");
         scratch.write("work/api-links/notes.txt", "new\n");
         // One locked on no branch, one whose folder is gone, and a repository
-        // with no commit at all.
+        // with no commit and no linked worktree.
         scratch.git("work/api", &["worktree", "add", "-q", "--detach", &scratch.at("pinned")]);
         scratch.git("work/api", &["worktree", "lock", &scratch.at("pinned")]);
         scratch.worktree("work/api", "lost", "feat/lost");
         std::fs::remove_dir_all(scratch.home().join("lost")).unwrap();
+        // One on a branch with no commit yet.
+        scratch.git("work/api", &["worktree", "add", "-q", "--orphan", "-b", "fresh", &scratch.at("fresh")]);
         scratch.git("empty", &["init", "-q"]);
         let head = scratch.git("work/api", &["rev-parse", "HEAD"]);
 
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         let in_links = owner.terminal_in(&scratch.home().join("work/api-links")).await;
-        let in_main = owner.terminal_in(&scratch.home().join("work/api")).await;
-        owner.terminal_in(&scratch.home().join("work")).await;
+        owner.terminal_in(&scratch.home().join("work/api")).await;
 
         let listed = owner.worktrees().await;
         assert!(listed.searched_at > COMMITTED * 1000 && !listed.cut);
-        // By main checkout: the linked worktrees the search found too are no
-        // repositories of their own.
-        assert_eq!(listed.paths(), [scratch.at("empty"), scratch.at("work/api")]);
+        // By main checkout, which isn't listed itself: the linked worktrees
+        // the search found too are no repositories of their own.
+        assert_eq!(listed.paths(), [scratch.at("work/api")]);
         let api = listed.repository(&scratch.at("work/api"));
         assert_eq!((api.default_branch.as_deref(), api.bare), (Some("main"), false));
-        // The main checkout first, then the linked ones as git orders them.
-        assert_eq!((api.worktrees.len(), api.worktrees[0].path.as_str()), (4, scratch.at("work/api").as_str()));
-        let main = &api.worktrees[0];
-        let [links, pinned, lost] =
-            ["work/api-links", "pinned", "lost"].map(|w| listed.worktree(&scratch.at(w)).unwrap());
+        assert_eq!(api.worktrees.len(), 4);
+        let [links, pinned, lost, fresh] =
+            ["work/api-links", "pinned", "lost", "fresh"].map(|w| listed.worktree(&scratch.at(w)).unwrap());
         let level = AgainstDefault { ahead: 0, behind: 0, files_changed: 0, insertions: 0, deletions: 0 };
-
-        assert_eq!((main.main, &main.head), (true, &Head::Branch("main".into())));
-        assert_eq!((main.made_at, facts(main).last_commit_at), (None, Some(COMMITTED * 1000)));
-        assert_eq!((counts_of(main), facts(main).uncommitted, &main.terminals[..]), (Some(level), 0, &[in_main][..]));
 
         assert_eq!((links.main, &links.head), (false, &Head::Branch("feat/links".into())));
         assert_eq!((links.locked, links.gone), (false, false));
@@ -83,12 +79,9 @@ fn an_owner_is_listed_every_repository_under_the_home_with_each_worktrees_facts(
         );
         assert_eq!(lost.made_at, record_born(&scratch, "work/api", "lost"));
 
-        let empty = listed.repository(&scratch.at("empty"));
-        assert_eq!(empty.default_branch, None);
-        let [only] = &empty.worktrees[..] else { panic!("{empty:?}") };
-        assert_eq!((only.main, &only.head), (true, &Head::Branch("main".into())));
+        assert_eq!((fresh.main, &fresh.head), (false, &Head::Branch("fresh".into())));
         // A branch with no commit is compared with nothing.
-        assert_eq!((facts(only).last_commit_at, &facts(only).compared_with), (None, &ComparedWith::Nothing));
+        assert_eq!((facts(fresh).last_commit_at, &facts(fresh).compared_with), (None, &ComparedWith::Nothing));
     });
 }
 
@@ -108,15 +101,19 @@ fn the_default_branch_is_the_one_origin_names_else_main_else_master() {
         scratch.git("old", &["branch", "-m", "main", "master"]);
         scratch.repository("other");
         scratch.git("other", &["branch", "-m", "main", "develop"]);
+        // Each with a linked worktree, so it is listed.
+        for repository in ["named", "old", "other"] {
+            scratch.worktree(repository, &format!("{repository}-fix"), "fix");
+        }
 
         let d = daemon(&scratch).await;
-        let listed = Conn::before_sizes(&d, Grant::Machine).await.worktrees().await;
+        let listed = Conn::connect(&d, Grant::Machine).await.worktrees().await;
         let default_of = |name: &str| listed.repository(&scratch.at(name)).default_branch.clone();
         assert_eq!(default_of("named").as_deref(), Some("origin/trunk"));
         assert_eq!(default_of("old").as_deref(), Some("master"));
         assert_eq!(default_of("other"), None);
         // With no default branch, a worktree is compared with its own commit.
-        assert_eq!(facts(&listed.repository(&scratch.at("other")).worktrees[0]).compared_with, ComparedWith::Head);
+        assert_eq!(facts(listed.worktree(&scratch.at("other-fix")).unwrap()).compared_with, ComparedWith::Head);
     });
 }
 
@@ -126,12 +123,12 @@ fn only_an_owner_of_the_machine_is_listed_its_worktrees() {
         let scratch = Scratch::new();
         scratch.repository("api");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         owner.terminal_in(&scratch.home().join("api")).await;
         let session = d.session_id("api").unwrap();
         // A viewer, an editor and even an Owner of that one session.
         for role in [Role::Viewer, Role::Editor, Role::Owner] {
-            let mut member = Conn::before_sizes(&d, Grant::sessions([(session, role)])).await;
+            let mut member = Conn::connect(&d, Grant::sessions([(session, role)])).await;
             let answer = member.ask(|id| ClientMsg::Worktrees { id }).await;
             assert_eq!(refused(&answer), "only an owner of this machine can list worktrees", "{role:?}");
         }
@@ -145,24 +142,25 @@ fn reading_never_rewrites_a_worktrees_index() {
     isolated(async {
         let scratch = Scratch::new();
         scratch.repository("api");
+        scratch.worktree("api", "api-fix", "fix");
         // The file's times no longer match the index: a status that may
         // write refreshes the index.
-        let index = scratch.home().join("api/.git/index");
+        let index = scratch.home().join("api/.git/worktrees/api-fix/index");
         let before = std::fs::read(&index).unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
         std::fs::File::options()
             .write(true)
-            .open(scratch.home().join("api/README.md"))
+            .open(scratch.home().join("api-fix/README.md"))
             .unwrap()
             .set_modified(later)
             .unwrap();
 
         let d = daemon(&scratch).await;
-        let listed = Conn::before_sizes(&d, Grant::Machine).await.worktrees().await;
-        assert_eq!(facts(&listed.repository(&scratch.at("api")).worktrees[0]).uncommitted, 0);
+        let listed = Conn::connect(&d, Grant::Machine).await.worktrees().await;
+        assert_eq!(facts(listed.worktree(&scratch.at("api-fix")).unwrap()).uncommitted, 0);
         assert_eq!(std::fs::read(&index).unwrap(), before, "the daemon's read wrote the index");
         // The same status with optional locks on does write it: the check above can fail.
-        scratch.git("api", &["status"]);
+        scratch.git("api-fix", &["status"]);
         assert_ne!(std::fs::read(&index).unwrap(), before);
     });
 }
@@ -174,9 +172,11 @@ fn a_repository_made_later_shows_after_the_next_search_and_one_gone_is_dropped()
         yori_proto::timers::use_short();
         let scratch = Scratch::new();
         scratch.repository("api");
+        scratch.worktree("api", "api-one", "one");
         scratch.repository("old");
+        scratch.worktree("old", "spare", "one");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         let first = owner.worktrees().await;
         assert_eq!(first.paths(), [scratch.at("api"), scratch.at("old")]);
         let kept = scratch.home().join("../yori/state/worktrees.json");
@@ -194,6 +194,7 @@ fn a_repository_made_later_shows_after_the_next_search_and_one_gone_is_dropped()
         // A new repository shows once an ask has found the search old and
         // the search it started has ended: in an answer after that.
         scratch.repository("deep/down/web");
+        scratch.worktree("deep/down/web", "web-fix", "fix");
         let shown = eventually(WAIT, async || {
             let listed = owner.worktrees().await;
             if listed.paths().contains(&scratch.at("deep/down/web").as_str()) {
@@ -229,13 +230,12 @@ fn a_worktree_git_cant_read_is_told_as_unreadable_with_gits_reason_and_the_other
         // Its index is no index.
         scratch.write("api/.git/worktrees/api-broken/index", "not an index at all");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
 
         let listed = owner.worktrees().await;
         let api = listed.repository(&scratch.at("api"));
-        assert_eq!(api.worktrees.len(), 3, "its repository and its other worktrees are still told");
+        assert_eq!(api.worktrees.len(), 2, "its repository and its other worktrees are still told");
         let level = AgainstDefault { ahead: 0, behind: 0, files_changed: 0, insertions: 0, deletions: 0 };
-        assert_eq!(api.worktrees[0].state, read(&scratch, "api", level, 0));
         assert_eq!(listed.worktree(&scratch.at("api-good")).unwrap().state, read(&scratch, "api", level, 0));
         // What git listed of it is told; what it couldn't read is said.
         let broken = listed.worktree(&scratch.at("api-broken")).unwrap();
@@ -255,7 +255,7 @@ fn a_bare_repositorys_worktrees_are_listed_under_it_with_no_main_checkout() {
         scratch.git("store/api.git", &["worktree", "add", "-q", "-b", "fix", &scratch.at("store/fix")]);
         scratch.write("store/fix/fix.rs", "fixed\n");
         let d = daemon(&scratch).await;
-        let listed = Conn::before_sizes(&d, Grant::Machine).await.worktrees().await;
+        let listed = Conn::connect(&d, Grant::Machine).await.worktrees().await;
 
         assert_eq!(listed.paths(), [scratch.at("store/api.git")]);
         let api = &listed.repositories[0];
@@ -275,6 +275,7 @@ fn reading_runs_no_program_a_repositorys_config_names_and_counts_new_files_whate
     isolated(async {
         let scratch = Scratch::new();
         scratch.repository("api");
+        scratch.worktree("api", "api-fix", "fix");
         // A file system monitor, a diff program and a text converter of
         // the repository's own, each saying when it is run; and new files
         // hidden from its status.
@@ -284,18 +285,18 @@ fn reading_runs_no_program_a_repositorys_config_names_and_counts_new_files_whate
             scratch.git("api", &["config", setting, told]);
         }
         scratch.git("api", &["config", "status.showUntrackedFiles", "no"]);
-        scratch.write("api/.gitattributes", "*.md diff=told\n");
-        scratch.write("api/README.md", "one\nmore\n");
+        scratch.write("api-fix/.gitattributes", "*.md diff=told\n");
+        scratch.write("api-fix/README.md", "one\nmore\n");
 
         let d = daemon(&scratch).await;
-        let listed = Conn::before_sizes(&d, Grant::Machine).await.worktrees().await;
+        let listed = Conn::connect(&d, Grant::Machine).await.worktrees().await;
         let changed = AgainstDefault { ahead: 0, behind: 0, files_changed: 1, insertions: 1, deletions: 0 };
         // The changed file and the new one.
-        assert_eq!(listed.repository(&scratch.at("api")).worktrees[0].state, read(&scratch, "api", changed, 2));
+        assert_eq!(listed.worktree(&scratch.at("api-fix")).unwrap().state, read(&scratch, "api", changed, 2));
         let ran = std::path::Path::new(told).with_file_name("ran");
         assert!(!ran.exists(), "a program of the repository's was run: {:?}", std::fs::read_to_string(&ran));
         // The same status as git runs it by itself does run the monitor: the check above can fail.
-        scratch.git("api", &["status"]);
+        scratch.git("api-fix", &["status"]);
         assert!(ran.exists());
     });
 }
@@ -306,8 +307,9 @@ fn a_repository_that_cant_be_looked_at_for_now_is_still_known() {
     isolated(async {
         let scratch = Scratch::new();
         scratch.repository("disk/api");
+        scratch.worktree("disk/api", "disk/api-fix", "fix");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
+        let mut owner = Conn::connect(&d, Grant::Machine).await;
         assert_eq!(owner.worktrees().await.paths(), [scratch.at("disk/api")]);
         // Its folder can't be entered: whether it still holds `.git` can't be told.
         let disk = scratch.home().join("disk");
@@ -328,10 +330,8 @@ fn a_daemon_handing_over_refuses_both_requests() {
         scratch.repository("api");
         scratch.worktree("api", "api-fix", "fix");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::before_sizes(&d, Grant::Machine).await;
-        let mut late = Conn::before_sizes(&d, Grant::Machine).await;
-        let successor = yori_daemon::version::info("bbbbbbbbbbbb");
-        let handed = owner.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+        let mut late = Conn::connect(&d, Grant::Machine).await;
+        let handed = hand_over(&d, successor("bbbbbbbbbbbb"), false).await;
         assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
         let restarting = "the daemon is restarting; try again in a moment";
         assert_eq!(refused(&late.ask(|id| ClientMsg::Worktrees { id }).await), restarting);

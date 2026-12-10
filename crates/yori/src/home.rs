@@ -2,8 +2,12 @@
 //! this binary is, and how the command line finds or starts the daemon.
 
 mod daemon_process;
+mod interrupt;
+mod serving;
+mod taking_home;
 
 pub use daemon_process::{Crossed, Start, crossed, run_daemon};
+pub use interrupt::block_sigint;
 
 use anyhow::{Context as _, Result, bail};
 use std::path::PathBuf;
@@ -161,7 +165,7 @@ fn spawn_daemon(
     let exe = std::env::current_exe()?;
     let mut cmd = match systemd {
         Ok(systemd) => systemd.scoped("yori-daemon", false, &exe),
-        Err(_) => std::process::Command::new(&exe),
+        Err(_) => yori_daemon::platform::command::new(&exe),
     };
     cmd.arg("daemon").stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
     // Started from inside a terminal (`just install`), it mustn't carry

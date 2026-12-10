@@ -1,5 +1,5 @@
 //! `yori attach` against daemons the test plays (the client crate's fakes,
-//! `yori_client::fake`): of this version, and older ones, which say less. Who
+//! `yori_client::fake`). Who
 //! has control is heard from the scripts the app's pane hears in its own test
 //! (`yori_client::fake::control_script`), and asserted as the same
 //! literal sequences there.
@@ -8,19 +8,16 @@ use super::keys::{Action, act, type_in};
 use super::shown::Shown;
 use super::*;
 use yori_client::Role;
-use yori_client::fake::control_script::{
-    self, as_the_asker, as_the_driver, attached, every_version, hear_until, mark, presence,
-};
+use yori_client::fake::control_script::{self, as_the_asker, as_the_driver, attached, hear_until, mark, presence};
 use yori_client::fake::{self, CHANNEL, proto};
 
-/// A fake daemon of each version is that version, as its client reads it.
+/// A fake daemon is the version it speaks, as its client reads it.
 #[tokio::test]
-async fn a_fake_daemon_of_each_version_is_read_as_that_version() {
-    for version in every_version() {
-        assert_eq!(proto::daemon_version(proto::PROTOCOL_VERSION, &fake::capabilities(version)), version);
-        let (_client, d) = fake::client(version, 1).await.unwrap();
-        assert_eq!(d.speaks(), version);
-    }
+async fn a_fake_daemon_is_read_as_the_version_it_speaks() {
+    let version = proto::PROTOCOL_VERSION;
+    assert_eq!(proto::daemon_version(proto::PROTOCOL_VERSION, &fake::capabilities(version)), version);
+    let (_client, d) = fake::client(version, 1).await.unwrap();
+    assert_eq!(d.speaks(), version);
 }
 
 /// What attach's status came to, hearing one daemon of `version` play a
@@ -52,69 +49,44 @@ async fn heard(version: u32, steps: Vec<Vec<proto::ServerMsg>>) -> Heard {
     Heard { news, askers, status }
 }
 
-/// The driver's side, on a daemon of every version: the
+/// The driver's side: the
 /// same askers and news as the app's pane says
 /// (`model::pane_hears_control`).
 #[tokio::test]
 async fn attach_hears_who_has_control_as_the_driver() {
-    for version in every_version() {
-        let heard = heard(version, as_the_driver()).await;
-        let first = heard.askers.first().map(|a| a.iter().map(String::as_str).collect::<Vec<_>>());
-        match version {
-            // The daemon says who is you, the order of asks and how
-            // control moved.
-            v if v >= proto::TELLS_SINCE => {
-                assert_eq!(first.as_deref(), Some(&["mia", "kai"][..]), "{version}");
-                assert_eq!(
-                    heard.news,
-                    ["kai handed back: you drive", "mia asked to drive: no answer, so the ask ended"]
-                );
-            }
-            // Older daemons say less:
-            // the asks in the order listed, nothing of who moved control;
-            // a daemon of 17 knows no asks at all.
-            18 | 19 => {
-                assert_eq!(first.as_deref(), Some(&["kai", "mia"][..]), "{version}");
-                assert_eq!(heard.news, ["mia asked to drive: no answer, so the ask ended"], "{version}");
-            }
-            _ => assert!(heard.askers.is_empty() && heard.news.is_empty(), "{version}"),
-        }
-        let you = heard.status.presence.watchers.iter().filter(|m| m.is_you).count();
-        assert_eq!(you, 1, "{version}: alice alone is you");
-        assert!(heard.status.presence.is_driving());
-        assert_eq!(heard.status.line(&shown_at((80, 24))), "yori pair · you drive · with kai, mia · ^] ? keys");
-    }
+    let version = proto::PROTOCOL_VERSION;
+    let heard = heard(version, as_the_driver()).await;
+    let first = heard.askers.first().map(|a| a.iter().map(String::as_str).collect::<Vec<_>>());
+    // The daemon says who is you, the order of asks and how control
+    // moved.
+    assert_eq!(first.as_deref(), Some(&["mia", "kai"][..]), "{version}");
+    assert_eq!(heard.news, ["kai handed back: you drive", "mia asked to drive: no answer, so the ask ended"]);
+    let you = heard.status.presence.watchers.iter().filter(|m| m.is_you).count();
+    assert_eq!(you, 1, "{version}: alice alone is you");
+    assert!(heard.status.presence.is_driving());
+    assert_eq!(heard.status.line(&shown_at((80, 24))), "yori pair · you drive · with kai, mia · ^] ? keys");
 }
 
-/// The asker's side, and control moved every way, on a daemon of every
-/// version: the same news as the app's pane says
+/// The asker's side, and control moved every way: the same news as the app's pane says
 /// (`model::pane_hears_control`). Who isn't known is "someone".
 #[tokio::test]
 async fn attach_hears_who_has_control_as_the_asker() {
-    for version in every_version() {
-        let heard = heard(version, as_the_asker()).await;
-        let asks = ["kai said not now", "kai didn't answer", "mia drives now: you asked them instead"];
-        let expected: Vec<&str> = match version {
-            v if v >= proto::TELLS_SINCE => asks
-                .into_iter()
-                .chain([
-                    "mia handed you control: your keys go here",
-                    "kai took control",
-                    "nobody drives pair now",
-                    "someone said not now",
-                    "someone asked to drive: no answer, so the ask ended",
-                    "kai made you a viewer: you watch pair",
-                ])
-                .collect(),
-            18 | 19 => asks
-                .into_iter()
-                .chain(["someone said not now", "someone asked to drive: no answer, so the ask ended"])
-                .collect(),
-            _ => Vec::new(),
-        };
-        assert_eq!(heard.news, expected, "{version}");
-        assert!(!heard.status.presence.is_driving() && heard.status.presence.role() == Some(Role::Viewer), "{version}");
-    }
+    let version = proto::PROTOCOL_VERSION;
+    let heard = heard(version, as_the_asker()).await;
+    let asks = ["kai said not now", "kai didn't answer", "mia drives now: you asked them instead"];
+    let expected: Vec<&str> = asks
+        .into_iter()
+        .chain([
+            "mia handed you control: your keys go here",
+            "kai took control",
+            "nobody drives pair now",
+            "someone said not now",
+            "someone asked to drive: no answer, so the ask ended",
+            "kai made you a viewer: you watch pair",
+        ])
+        .collect();
+    assert_eq!(heard.news, expected, "{version}");
+    assert!(!heard.status.presence.is_driving() && heard.status.presence.role() == Some(Role::Viewer), "{version}");
 }
 
 /// `^] d` is a detach as the daemon counts it, never a connection
@@ -124,19 +96,18 @@ async fn attach_hears_who_has_control_as_the_asker() {
 /// read the `Close`, so a client that went first fails here.
 #[tokio::test]
 async fn detaching_closes_the_channel_before_the_client_goes_whatever_waits_unread() {
-    for version in [proto::PROTOCOL_VERSION, 17] {
-        let (client, mut d, a) = attached(version).await;
-        for n in 0..32u8 {
-            d.send(CHANNEL, &proto::ServerMsg::Output(bytes::Bytes::from(vec![b'a' + n % 26; 64]))).await;
-        }
-        let leaving = tokio::spawn(async move {
-            a.close().await;
-            client.close().await;
-        });
-        while !matches!(d.next_on(CHANNEL).await, proto::ClientMsg::Close) {}
-        d.send(CHANNEL, &proto::ServerMsg::Closed).await;
-        tokio::time::timeout(Duration::from_secs(10), leaving).await.expect("it left").unwrap();
+    let version = proto::PROTOCOL_VERSION;
+    let (client, mut d, a) = attached(version).await;
+    for n in 0..32u8 {
+        d.send(CHANNEL, &proto::ServerMsg::Output(bytes::Bytes::from(vec![b'a' + n % 26; 64]))).await;
     }
+    let leaving = tokio::spawn(async move {
+        a.close().await;
+        client.close().await;
+    });
+    while !matches!(d.next_on(CHANNEL).await, proto::ClientMsg::Close) {}
+    d.send(CHANNEL, &proto::ServerMsg::Closed).await;
+    tokio::time::timeout(Duration::from_secs(10), leaving).await.expect("it left").unwrap();
 }
 
 /// A paste bigger than everything that can wait for a slow link (the
@@ -279,28 +250,24 @@ async fn a_terminal_is_attached_again_by_its_own_id_never_by_a_stale_listing() {
     assert_eq!(attached_again_as("pair/build", running).await, proto::id_address(0x07));
 }
 
-/// From protocol 22 the daemon names the terminal's id in `Attached`:
-/// one attached by its
+/// The daemon names the terminal's id in `Attached`: one attached by its
 /// address is attached again by that id, whatever the list says there
 /// (here it lags: a removed `pair/build` still listed running, the new
-/// one not yet). A daemon of 21 sends no id, and the list's rule holds
-/// (its known limit: the stale one).
+/// one not yet).
 #[tokio::test]
-async fn from_22_a_terminal_is_attached_again_by_the_id_its_daemon_named() {
+async fn a_terminal_is_attached_again_by_the_id_its_daemon_named() {
     let stale = listing(0x0b, proto::TerminalState::Running);
-    for (version, want) in [(21, 0x0b), (22, 0xaa), (proto::PROTOCOL_VERSION, 0xaa)] {
-        let (client, mut d) = fake::client_listing(version, 1, stale.clone()).await.unwrap();
-        let size = Size::new(80, 24);
-        let _a =
-            fake::attach_named(&client, &mut d, "pair/build", "pair/build", Some(0xaa), size, b"$ ").await.unwrap();
-        let mut again = fake::reconnect(&client, version, 1, stale.clone()).await.unwrap();
-        let asked = loop {
-            if let (0, proto::ClientMsg::Attach { terminal, .. }) = again.next().await {
-                break terminal;
-            }
-        };
-        assert_eq!(asked, proto::id_address(want), "a daemon of {version}");
-    }
+    let version = proto::PROTOCOL_VERSION;
+    let (client, mut d) = fake::client_listing(version, 1, stale.clone()).await.unwrap();
+    let size = Size::new(80, 24);
+    let _a = fake::attach_named(&client, &mut d, "pair/build", "pair/build", Some(0xaa), size, b"$ ").await.unwrap();
+    let mut again = fake::reconnect(&client, version, 1, stale.clone()).await.unwrap();
+    let asked = loop {
+        if let (0, proto::ClientMsg::Attach { terminal, .. }) = again.next().await {
+            break terminal;
+        }
+    };
+    assert_eq!(asked, proto::id_address(0xaa));
 }
 
 fn shown_at(size: (u16, u16)) -> Shown {
@@ -309,51 +276,37 @@ fn shown_at(size: (u16, u16)) -> Shown {
     s
 }
 
-/// Hand back, hand over, take and "Not now" go as each version takes
-/// them: from 20 the daemon hands back; to 19 and 17 `^] r` only stops
-/// driving; to 17, which knows no asks, nobody is shown asking.
+/// Hand back, hand over, take and "Not now" go to the daemon as asks:
+/// `^] r` has the daemon hand back.
 #[tokio::test]
-async fn each_key_asks_a_daemon_of_its_version_what_it_can_do() {
-    for version in every_version() {
-        let (_client, mut d, mut a) = attached(version).await;
-        let mut status = Status::new("pair".into(), None);
-        d.send(CHANNEL, &presence(1, &[2])).await;
-        mark(&mut d, b"m").await;
-        hear_until(&mut a, b"m", |e| {
-            status.hear(e);
-        })
-        .await;
-        let line = status.line(&shown_at((80, 24)));
-        match version {
-            17 => assert_eq!(line, "yori pair · you drive · with kai, mia · ^] ? keys", "17 sends no asks"),
-            _ => assert_eq!(line, "yori pair · you drive · with kai, mia · kai asks to drive: ^] y · ^] ? keys"),
-        }
-        assert_eq!(act(&status, &a, Action::Release), None);
-        let released = d.next_on(CHANNEL).await;
-        match version {
-            v if v >= proto::TELLS_SINCE => {
-                assert!(matches!(released, proto::ClientMsg::HandBack { .. }), "{version}: {released:?}")
-            }
-            _ => assert!(matches!(released, proto::ClientMsg::ReleaseControl { .. }), "{version}: {released:?}"),
-        }
-        if version == 17 {
-            assert_eq!(act(&status, &a, Action::HandOver).as_deref(), Some("nobody asks to drive this"));
-            continue;
-        }
-        assert_eq!(act(&status, &a, Action::HandOver), None);
-        assert!(matches!(d.next_on(CHANNEL).await, proto::ClientMsg::GiveControl { to: 2, .. }));
-        assert_eq!(act(&status, &a, Action::NotNow), None);
-        assert!(matches!(d.next_on(CHANNEL).await, proto::ClientMsg::TurnDown { by: 2, .. }));
-        // Watching now, Kai driving: `^] t` takes (an owner), or cancels
-        // while asking.
-        d.send(CHANNEL, &presence(2, &[1])).await;
-        mark(&mut d, b"n").await;
-        hear_until(&mut a, b"n", |e| {
-            status.hear(e);
-        })
-        .await;
-        assert_eq!(act(&status, &a, Action::HandOver).as_deref(), Some("you don't drive this"));
-        assert_eq!(act(&status, &a, Action::Take), None);
-        assert!(matches!(d.next_on(CHANNEL).await, proto::ClientMsg::CancelAsk { .. }));
-    }
+async fn each_key_asks_the_daemon_what_it_can_do() {
+    let version = proto::PROTOCOL_VERSION;
+    let (_client, mut d, mut a) = attached(version).await;
+    let mut status = Status::new("pair".into(), None);
+    d.send(CHANNEL, &presence(1, &[2])).await;
+    mark(&mut d, b"m").await;
+    hear_until(&mut a, b"m", |e| {
+        status.hear(e);
+    })
+    .await;
+    let line = status.line(&shown_at((80, 24)));
+    assert_eq!(line, "yori pair · you drive · with kai, mia · kai asks to drive: ^] y · ^] ? keys");
+    assert_eq!(act(&status, &a, Action::Release), None);
+    let released = d.next_on(CHANNEL).await;
+    assert!(matches!(released, proto::ClientMsg::HandBack { .. }), "{version}: {released:?}");
+    assert_eq!(act(&status, &a, Action::HandOver), None);
+    assert!(matches!(d.next_on(CHANNEL).await, proto::ClientMsg::GiveControl { to: 2, .. }));
+    assert_eq!(act(&status, &a, Action::NotNow), None);
+    assert!(matches!(d.next_on(CHANNEL).await, proto::ClientMsg::TurnDown { by: 2, .. }));
+    // Watching now, Kai driving: `^] t` takes (an owner), or cancels
+    // while asking.
+    d.send(CHANNEL, &presence(2, &[1])).await;
+    mark(&mut d, b"n").await;
+    hear_until(&mut a, b"n", |e| {
+        status.hear(e);
+    })
+    .await;
+    assert_eq!(act(&status, &a, Action::HandOver).as_deref(), Some("you don't drive this"));
+    assert_eq!(act(&status, &a, Action::Take), None);
+    assert!(matches!(d.next_on(CHANNEL).await, proto::ClientMsg::CancelAsk { .. }));
 }

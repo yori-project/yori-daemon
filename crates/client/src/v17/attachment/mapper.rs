@@ -33,9 +33,6 @@ pub(super) enum After {
 pub(super) struct Mapper {
     /// This connection's member id.
     me: u64,
-    /// Its daemon tells what only it knows (protocol 20):
-    /// who is "you", the order of asks.
-    tells: bool,
     size: Option<Size>,
     /// Who it said drives (`None`: it hasn't said yet).
     driver: Option<Option<Member>>,
@@ -76,8 +73,6 @@ pub(super) struct Mapper {
 pub(super) struct Attaching<'a> {
     /// This connection's member id.
     pub me: u64,
-    /// Its daemon tells what only it knows (protocol 20).
-    pub tells: bool,
     /// The terminal's address, as `Attached` gave it.
     pub terminal: &'a str,
     /// The terminal's size, across.
@@ -95,19 +90,12 @@ impl Mapper {
     /// redraw only after the history that comes next. Everything it told
     /// before is told afresh.
     pub fn attached(&mut self, at: Attaching<'_>) -> Vec<Event> {
-        let Attaching { me, tells, terminal, cols, rows, screen, history } = at;
+        let Attaching { me, terminal, cols, rows, screen, history } = at;
         let (taken_again, refused_once) =
             (yori_proto::input_taken_again(terminal), yori_proto::input_refused_once(terminal));
         let address = terminal.to_string();
-        *self = Mapper {
-            me,
-            tells,
-            size: Some(Size::new(cols, rows)),
-            taken_again,
-            refused_once,
-            address,
-            ..Mapper::default()
-        };
+        *self =
+            Mapper { me, size: Some(Size::new(cols, rows)), taken_again, refused_once, address, ..Mapper::default() };
         if history {
             self.before_history = Some(screen);
             return vec![Event::Size { cols, rows }];
@@ -180,13 +168,6 @@ impl Mapper {
             ServerMsg::Error { message, .. } => events.push(Event::Error(message)),
             ServerMsg::Notice(notice) => self.notice_told(notice, events),
             ServerMsg::AgentStatus(status) => events.push(Event::Agent(status)),
-            // Taken private: its `Closed` follows, and the
-            // attachment's `Detached` says so in words too.
-            ServerMsg::TakenPrivate { by } => {
-                let by = person(by);
-                self.notice = Some(format!("{} moved {} to a private session", by.name, self.address));
-                events.push(Event::TakenPrivate { by });
-            }
             ServerMsg::Exited { code } => {
                 events.push(Event::Exited(code));
                 return After::End;
@@ -273,21 +254,15 @@ impl Mapper {
     }
 
     /// Member `id` as the last presence named them: "you" as the daemon
-    /// says from protocol 20; from an older one, this
-    /// connection, or, while this connection is an Owner, another window
-    /// of this machine's owners ([`proto::same_person`]).
+    /// says it, and always this connection.
     fn member(&self, id: u64) -> Member {
-        let owner = |id: u64| self.members.iter().any(|m| m.id == id && m.role == proto::Role::Owner);
         match self.members.iter().find(|m| m.id == id) {
             Some(m) => Member {
                 id: MemberId(id),
                 name: m.name.clone(),
                 fingerprint: m.fingerprint.map(|f| Fingerprint(f.0)),
                 role: role(m.role),
-                is_you: match self.tells {
-                    true => m.you || id == self.me,
-                    false => proto::same_person(self.me, owner(self.me), id, owner(id)),
-                },
+                is_you: m.you || id == self.me,
             },
             None => Member {
                 id: MemberId(id),
@@ -330,16 +305,10 @@ impl Mapper {
             self.looking = Some(looking.clone());
             events.push(Event::Looking(looking));
         }
-        // From 20, the windows that asked, in the daemon's order of asks;
-        // before, every window of each asker.
-        let asking: Vec<Member> = match self.tells {
-            true => {
-                let mut asked: Vec<&proto::Present> = p.watchers().filter(|m| m.ask_order.is_some()).collect();
-                asked.sort_by_key(|m| m.ask_order);
-                asked.into_iter().map(|m| self.member(m.id)).collect()
-            }
-            false => p.watchers().filter(|m| m.asking).map(|m| self.member(m.id)).collect(),
-        };
+        // The windows that asked, in the daemon's order of asks.
+        let mut asked: Vec<&proto::Present> = p.watchers().filter(|m| m.ask_order.is_some()).collect();
+        asked.sort_by_key(|m| m.ask_order);
+        let asking: Vec<Member> = asked.into_iter().map(|m| self.member(m.id)).collect();
         if self.asking.as_ref() != Some(&asking) {
             self.asking = Some(asking.clone());
             events.push(Event::Asking(asking));

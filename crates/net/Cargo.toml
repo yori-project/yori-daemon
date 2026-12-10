@@ -16,6 +16,7 @@ repository.workspace = true
 # to tell in place of a machine's own (`AtRelay::tells`, `Dialer::telling`,
 # `OwnAddresses`), sockets given whole, a test network's whose addresses
 # come and go (`Listener::on_socket`, `Dialer::placing`, `PlaceSockets`),
+# a dialer offering other names (`Dialer::offering`, `offering_legacy`),
 # and a look into connections that move and a move tried
 # by hand (`Connection::move_ticket`, `tries_to_carry_on`, `carries_on_saying`,
 # `carried_by`, `underlying_open`, `underlying_held`, `takes_datagrams`).
@@ -39,6 +40,8 @@ if-addrs.workspace = true
 libc.workspace = true
 mdns-sd.workspace = true
 postcard.workspace = true
+# Pairing's and moving's messages in major 1: the generated code's runtime.
+prost.workspace = true
 quinn.workspace = true
 quinn-proto.workspace = true
 # The tags of the probes that take a connection direct:
@@ -54,6 +57,8 @@ subtle.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+# Golden bytes: 0.1.1's encodings, which `legacy` is held to.
+yori-golden.workspace = true
 proptest.workspace = true
 # Paused time, for what waits out timers.
 tokio = { workspace = true, features = ["test-util"] }

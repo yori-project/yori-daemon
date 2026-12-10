@@ -10,13 +10,15 @@
 //!
 //! A failure before the switch's rename is done is a change that didn't
 //! happen (`Err`): what was written for it is named by nothing, and is
-//! removed now, best effort, else at the next read. One after it is a
+//! removed now, best effort, else at the next read. Not the items a
+//! conversion wrote again in this release's file major: they are the only
+//! copies, and read alike whichever cold file is named. One after it is a
 //! change that stands in this boot ([`Switched::Unsynced`]), which
 //! nothing after it makes lasting: a power loss may undo it. `rename` is
 //! trusted to say whether it happened: true of local filesystems, not of
 //! network ones, which chat doesn't support.
 
-use super::{HOT_FILE, Store, cold_name, item_file};
+use super::{HOT_FILE, Store, cold_name, formats, item_file};
 use crate::chat_relay::disk::Disk;
 use crate::chat_relay::held::Held;
 use anyhow::{Context as _, Result, anyhow};
@@ -30,6 +32,9 @@ pub(in crate::chat_relay) const TRY: &str = ".write-test";
 pub(in crate::chat_relay) struct Change<'a> {
     /// The items held since it was last written.
     pub items: Vec<&'a Held>,
+    /// The items a legacy reader read, written again in their place in
+    /// this release's file major.
+    pub converted: Vec<&'a Held>,
     /// The new generation of its cold file and its bytes, when it changed.
     pub cold: Option<(u64, Vec<u8>)>,
     pub hot: Vec<u8>,
@@ -77,13 +82,17 @@ impl Store {
         Ok(Switched::Synced)
     }
 
-    /// The parts written first: each new item and the new cold file, named by
-    /// nothing until the hot file is, then the folder synced. What was put
-    /// in place is noted in `named`.
+    /// The parts written first: each item a conversion writes again in its
+    /// place, then each new item and the new cold file, named by nothing
+    /// until the hot file is; then the folder synced. What nothing named
+    /// before is noted in `named`.
     fn write_unnamed(&self, folder: &Path, change: &Change<'_>, named: &mut Vec<PathBuf>) -> Result<()> {
+        for item in &change.converted {
+            write_renamed(&*self.disk, &item_file(folder, item.order), &formats::encode_item(item)?)?;
+        }
         for item in &change.items {
             let path = item_file(folder, item.order);
-            let bytes = postcard::to_stdvec(item).context("encoding a held item")?;
+            let bytes = formats::encode_item(item)?;
             write_renamed(&*self.disk, &path, &bytes)?;
             named.push(path);
         }
@@ -92,7 +101,7 @@ impl Store {
             write_renamed(&*self.disk, &path, bytes)?;
             named.push(path);
         }
-        if named.is_empty() {
+        if named.is_empty() && change.converted.is_empty() {
             return Ok(());
         }
         sync_dir(&*self.disk, folder)

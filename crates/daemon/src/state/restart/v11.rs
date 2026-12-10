@@ -2,13 +2,13 @@
 //! without the turn it was last asked at.
 
 use serde::Deserialize;
-use yori_proto::BuildInfo;
+use yori_proto::legacy::BuildInfo;
 
 #[derive(Deserialize)]
 pub struct Restart {
     pub saved_by: BuildInfo,
     pub screens: Vec<SavedScreen>,
-    pub events: Option<super::Carried>,
+    pub events: Option<super::v15::Carried>,
 }
 
 #[derive(Deserialize)]
@@ -20,7 +20,7 @@ pub struct SavedScreen {
     pub cols: u16,
     pub rows: u16,
     pub offset: u64,
-    pub screen: super::SavedImage,
+    pub screen: super::v15::SavedImage,
     pub approximate: Option<String>,
     pub command: String,
     pub socket: Option<String>,
@@ -29,16 +29,16 @@ pub struct SavedScreen {
 
 #[derive(Deserialize)]
 pub struct SavedRecords {
-    pub records: Vec<(String, crate::agent::Record)>,
+    pub records: Vec<(String, super::v15::Record)>,
     pub turn: u64,
     pub held_from: Option<u64>,
-    pub writer: Option<crate::agent::Writer>,
+    pub writer: Option<super::v15::Writer>,
 }
 
-impl From<SavedScreen> for super::SavedScreen {
-    fn from(s: SavedScreen) -> super::SavedScreen {
+impl From<SavedScreen> for super::v15::SavedScreen {
+    fn from(s: SavedScreen) -> super::v15::SavedScreen {
         let a = s.agent;
-        super::SavedScreen {
+        super::v15::SavedScreen {
             holder: s.holder,
             instance: s.instance,
             terminal: s.terminal,
@@ -50,7 +50,7 @@ impl From<SavedScreen> for super::SavedScreen {
             approximate: s.approximate,
             command: s.command,
             socket: s.socket,
-            agent: crate::agent::SavedRecords {
+            agent: super::v15::SavedRecords {
                 records: a.records,
                 turn: a.turn,
                 held_from: a.held_from,
@@ -62,9 +62,9 @@ impl From<SavedScreen> for super::SavedScreen {
     }
 }
 
-impl From<Restart> for super::Restart {
-    fn from(r: Restart) -> super::Restart {
-        let screens = r.screens.into_iter().map(super::SavedScreen::from).collect();
-        super::Restart { saved_by: r.saved_by, screens, events: r.events }
+impl From<Restart> for super::v15::Restart {
+    fn from(r: Restart) -> super::v15::Restart {
+        let screens = r.screens.into_iter().map(super::v15::SavedScreen::from).collect();
+        super::v15::Restart { saved_by: r.saved_by, screens, events: r.events }
     }
 }

@@ -5,6 +5,9 @@
 //! code. A new file is a new `mod` line here; without it the file isn't
 //! built.
 
+#![allow(clippy::disallowed_methods, reason = "tests start their programs as they like")]
+
+mod adopted_record;
 mod agents;
 mod chat;
 mod control;
@@ -18,6 +21,7 @@ mod home_relay;
 mod identity;
 mod invites;
 mod log;
+mod major_one;
 mod moved_in;
 mod network;
 mod orchestrate;
@@ -28,7 +32,10 @@ mod remote;
 mod restart;
 mod session_history;
 mod sessions;
+mod settling;
 mod sharing;
+mod signed_tokens;
+mod starts_in_flight;
 mod structure;
 mod support;
 mod worktrees;

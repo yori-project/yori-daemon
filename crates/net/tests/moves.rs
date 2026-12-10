@@ -9,7 +9,11 @@ use crate::relay_support::until;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use yori_net::DeviceKey;
-use yori_net::quic::{ALPN, ALPN_MOVE, Dialer, Ended, Hearing, PER_KEY, Timers, Via, handshake_time};
+use yori_net::quic::{
+    ALPN, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR, Alpn, Dialer, Ended, Hearing,
+    PER_KEY, Timers, Via, handshake_time,
+};
+use yori_proto::major::Major;
 
 #[tokio::test]
 async fn a_key_with_every_place_taken_still_moves() {
@@ -233,6 +237,7 @@ async fn a_dialer_whose_addresses_change_while_a_move_is_under_way_finishes_that
     pair.dialer_told.as_ref().unwrap().are(&[GAINED]);
     until("both ends go direct", || pair.both(Via::Direct)).await;
     assert_eq!(*pair.moves.settled.borrow(), [true], "the move under way took its place");
+    assert_eq!(*pair.moves.majors.borrow(), [Major::One], "two of this build move in major 1");
     stays_direct(&mut pair).await;
     assert_eq!(*pair.moves.tried.borrow(), 1, "moved again");
 }
@@ -249,12 +254,18 @@ async fn stays_direct(pair: &mut Pair) {
     pair.carries(b"on the path it had").await;
 }
 
-/// A connection on `yori-move` to the pair's listener through its relay,
-/// where anyone may dial it, with `dialer`'s key.
+/// A connection on `yori-move/1` to the pair's listener through its
+/// relay, where anyone may dial it, with `dialer`'s key.
 async fn a_move_from(dialer: &Dialer, pair: &Pair) -> yori_net::quic::Connection {
+    a_move_on(ALPN_MOVE_1, dialer, pair).await
+}
+
+/// A connection on `alpn` alone, `yori-move` or `yori-move/1`, as
+/// [`a_move_from`].
+async fn a_move_on(alpn: &[u8], dialer: &Dialer, pair: &Pair) -> yori_net::quic::Connection {
     let relay = std::sync::Arc::new(pair.relay.at());
     let through = yori_net::quic::Through { relay, key: pair.studio };
-    dialer.dial_through("studio", &[], &through, ALPN_MOVE).await.unwrap()
+    dialer.dial_through("studio", &[], &through, alpn).await.unwrap()
 }
 
 #[tokio::test]
@@ -278,16 +289,20 @@ async fn a_connection_its_daemon_never_let_go_direct_is_carried_on_by_none() {
 
 #[tokio::test]
 async fn a_stream_that_carries_what_none_does_ends_its_connection() {
-    let pair = Pair::admitted(|_| Vec::new()).await;
-    let ticket = pair.dialed.move_ticket().unwrap();
-    let not_a_frame = [0, 0, 0, 2, 0xff, 0xff];
-    let moved = a_move_from(&pair.dialer, &pair).await;
-    let _ = tokio::time::timeout(Duration::from_secs(5), moved.carries_on_saying(ticket, &not_a_frame)).await;
-    let ended = tokio::time::timeout(Duration::from_secs(5), pair.arrived.closed()).await.expect("it never ended");
-    assert!(ended.to_string().contains("its stream broke"), "{ended}");
-    // The other end is told why.
-    let told = tokio::time::timeout(Duration::from_secs(5), moved.closed()).await.expect("never told");
-    assert!(told.to_string().contains("its stream broke: "), "{told}");
+    // A move taken in either major: its handshake, then what no frame is.
+    for (alpn, major) in [(ALPN_MOVE, Major::Legacy), (ALPN_MOVE_1, Major::One)] {
+        let pair = Pair::admitted(|_| Vec::new()).await;
+        let ticket = pair.dialed.move_ticket().unwrap();
+        let not_a_frame = [0, 0, 0, 2, 0xff, 0xff];
+        let moved = a_move_on(alpn, &pair.dialer, &pair).await;
+        assert_eq!(moved.alpn(), Alpn::Move(major));
+        let _ = tokio::time::timeout(Duration::from_secs(5), moved.carries_on_saying(ticket, &not_a_frame)).await;
+        let ended = tokio::time::timeout(Duration::from_secs(5), pair.arrived.closed()).await.expect("it never ended");
+        assert!(ended.to_string().contains("its stream broke"), "{major:?}: {ended}");
+        // The other end is told why.
+        let told = tokio::time::timeout(Duration::from_secs(5), moved.closed()).await.expect("never told");
+        assert!(told.to_string().contains("its stream broke: "), "{major:?}: {told}");
+    }
 }
 
 /// A process of the dialer's: one thread, driven only while it waits,
@@ -385,3 +400,42 @@ async fn a_move_straight_from_where_no_ping_came_is_turned_away_for_now() {
     let closed = straight.closed().await;
     assert!(matches!(closed, Ended::Busy(_)), "{closed:?}");
 }
+
+#[tokio::test]
+async fn a_session_of_major_1_goes_direct_and_moves_in_major_1_carrying_its_bytes() {
+    let mut pair = Pair::new(|front| vec![front], ALPN_MOVABLE_1).await;
+    assert_eq!((pair.dialed.major(), pair.arrived.major()), (Some(Major::One), Some(Major::One)));
+    pair.arrived.go_direct();
+    until("both ends go direct", || pair.both(Via::Direct)).await;
+    assert_eq!(*pair.moves.majors.borrow(), [Major::One], "moved in another major");
+    pair.carries(b"moved in major 1").await;
+    assert!(pair.dialed.ended().is_none() && pair.arrived.ended().is_none());
+}
+
+#[tokio::test]
+async fn a_session_with_a_listener_of_0_1_1_goes_direct_and_moves_in_legacy_carrying_its_bytes() {
+    let mut pair = Pair::listing(|front| vec![front], ALPN, &LISTED_BY_0_1_1).await;
+    assert_eq!((pair.dialed.major(), pair.arrived.major()), (Some(Major::Legacy), Some(Major::Legacy)));
+    pair.arrived.go_direct();
+    until("both ends go direct", || pair.both(Via::Direct)).await;
+    assert_eq!(*pair.moves.majors.borrow(), [Major::Legacy], "moved in another major");
+    pair.carries(b"moved in legacy, as 0.1.1 does").await;
+    assert!(pair.dialed.ended().is_none() && pair.arrived.ended().is_none());
+}
+
+#[tokio::test]
+async fn a_move_that_shares_no_major_with_its_listener_leaves_the_session_on_its_old_path() {
+    // A later release's listener: it moves in major 2 alone.
+    const LISTED_BY_A_LATER_RELEASE: [&[u8]; 4] = [ALPN_MOVABLE, ALPN, b"yori-move/2", ALPN_MAJORS];
+    let mut pair = Pair::listing(|front| vec![front], ALPN, &LISTED_BY_A_LATER_RELEASE).await;
+    pair.arrived.go_direct();
+    until("the dialer says it moves to direct", || pair.dialed.path().moving_to_direct()).await;
+    until("it says it moves no longer", || !pair.dialed.path().moving_to_direct()).await;
+    pair.carries(b"still through the relay").await;
+    assert!(pair.both(Via::Relayed));
+    assert_eq!(*pair.moves.tried.borrow(), 0, "a move took no major");
+    assert!(pair.dialed.ended().is_none() && pair.arrived.ended().is_none());
+}
+
+/// The names 0.1.1 listens on: no major among them.
+const LISTED_BY_0_1_1: [&[u8]; 4] = [ALPN_MOVABLE, ALPN, ALPN_PAIR, ALPN_MOVE];

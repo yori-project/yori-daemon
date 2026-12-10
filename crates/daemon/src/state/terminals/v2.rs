@@ -16,12 +16,12 @@ pub struct TerminalRecord {
     pub token: String,
 }
 
-impl From<Terminals> for super::Terminals {
-    fn from(t: Terminals) -> super::Terminals {
+impl From<Terminals> for super::v15_terminals::Terminals {
+    fn from(t: Terminals) -> super::v15_terminals::Terminals {
         let records = t
             .records
             .into_iter()
-            .map(|r| super::TerminalRecord {
+            .map(|r| super::v15_terminals::TerminalRecord {
                 socket: r.socket,
                 instance: r.instance,
                 terminal: r.terminal,
@@ -35,6 +35,6 @@ impl From<Terminals> for super::Terminals {
                 conversation: None,
             })
             .collect();
-        super::Terminals { records }
+        super::v15_terminals::Terminals { records }
     }
 }

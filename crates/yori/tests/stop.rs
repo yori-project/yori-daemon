@@ -9,7 +9,7 @@
 //! and every wait is for a process, a line or a file, polled to a deadline
 //! where nothing announces it. `STOP_WAIT` runs on the short timers.
 
-use crate::restart::{Machine, WAIT};
+use crate::restart::{Machine, WAIT, interrupt};
 use crate::support::{eventually_blocking, holds};
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
@@ -368,7 +368,7 @@ async fn stopping_a_real_daemon_keeps_its_terminal_running_in_its_holder() {
         )
     );
     // It exited by itself, 0, not of a signal.
-    let ended = m.children.lock().unwrap()[0].wait().unwrap();
+    let ended = m.ended(0);
     assert_eq!(ended.code(), Some(0), "{ended:?}");
     assert!(!m.home.join("daemon.sock").exists(), "its socket stayed");
     assert_eq!(yori_daemon::lock::holder(&m.home), None, "its lock is held");
@@ -390,8 +390,103 @@ async fn stopping_a_real_daemon_keeps_its_terminal_running_in_its_holder() {
         assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
         assert!(said.starts_with("stopped the daemon (pid ") || said.starts_with("no daemon running in "), "{said}");
     }
-    assert_eq!(m.children.lock().unwrap()[1].wait().unwrap().code(), Some(0));
+    let ended = m.ended(1);
+    assert_eq!(ended.code(), Some(0), "{ended:?}");
     assert!(runs(program), "its program ended");
+}
+
+/// The SIGINT `yori stop` sends stops a daemon cleanly even before it
+/// says it listens: held there until the signal has been sent, it then
+/// exits 0 by itself, its socket removed and its lock free, never ended by
+/// the signal.
+#[test]
+fn a_sigint_before_a_daemon_says_it_listens_stops_it_cleanly() {
+    let m = Machine::new();
+    let bin = m.build(1);
+    let holds = m.start_daemon_held(&bin, &[]);
+    interrupt(m.children.lock().unwrap()[0].id());
+    drop(holds);
+    let ended = m.ended(0);
+    assert_eq!(ended.code(), Some(0), "{ended:?}");
+    assert!(!m.home.join("daemon.sock").exists(), "its socket stayed");
+    assert_eq!(yori_daemon::lock::holder(&m.home), None, "its lock is held");
+}
+
+/// A daemon started with SIGINT ignored, as whatever started it may
+/// leave it, is still stopped by the one `yori stop` sends: it sets SIGINT
+/// back to its default action before it blocks it. (Linux queues a blocked
+/// signal even if it is ignored, so there the stop works either way and
+/// the daemon's own word is checked; macOS discards it.)
+#[test]
+fn a_daemon_started_with_sigint_ignored_still_stops() {
+    let m = Machine::new();
+    let bin = m.build(1);
+    m.start_daemon_ignoring_sigint(&bin);
+    #[cfg(target_os = "linux")]
+    {
+        let daemon = m.children.lock().unwrap()[0].id();
+        assert!(!sigint_in(daemon, "SigIgn:"), "the daemon ignores SIGINT");
+    }
+    let stopped = stop(&m);
+    assert_eq!(stopped.code, Some(0), "{stopped:?}");
+    let ended = m.ended(0);
+    assert_eq!(ended.code(), Some(0), "{ended:?}");
+    assert!(!m.home.join("daemon.sock").exists(), "its socket stayed");
+}
+
+/// A signal the daemon handles (SIGCHLD, once it has started a holder)
+/// never stops it: only a SIGINT does. On Linux `sigwait` never ends for
+/// another signal; macOS ends it with no signal, which the daemon tells
+/// apart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_the_daemon_handles_never_stops_it() {
+    let m = Machine::new();
+    let bin = m.build(1);
+    m.start_daemon(&bin);
+    let daemon = m.children.lock().unwrap()[0].id();
+    let mut alice = m.connect().await;
+    alice.create("first", vec!["/bin/cat".into()]).await;
+    for _ in 0..20 {
+        // SAFETY: a signal to the daemon this test started and hasn't waited for.
+        let sent = unsafe { libc::kill(daemon as libc::pid_t, libc::SIGCHLD) };
+        assert_eq!(sent, 0, "{}", std::io::Error::last_os_error());
+    }
+    alice.create("second", vec!["/bin/cat".into()]).await;
+    assert!(m.children.lock().unwrap()[0].try_wait().unwrap().is_none(), "the daemon ended");
+    assert!(m.home.join("daemon.sock").exists(), "its socket is gone");
+}
+
+/// SIGINT is blocked in the daemon, which takes it only where it acts on
+/// it, and in nothing it starts: its holder and the program in a terminal
+/// get it as any program does.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_daemon_blocks_sigint_not_its_holders_or_their_programs() {
+    let m = Machine::new();
+    let bin = m.build(1);
+    m.start_daemon(&bin);
+    let daemon = m.children.lock().unwrap()[0].id();
+    let mut alice = m.connect().await;
+    alice.create("ticks", ticking()).await;
+    alice.attach("ticks/1").await;
+    alice.until_screen_shows("tick-1").await;
+    let program: u32 = crate::restart::number_after(&alice.screen.text(), "pid-").parse().unwrap();
+    let holders = m.holders();
+    assert_eq!(holders.len(), 1, "{holders:?}");
+    assert!(sigint_in(daemon, "SigBlk:"), "the daemon doesn't block SIGINT");
+    for (what, pid) in [("its holder", holders[0]), ("the program", program)] {
+        assert!(!sigint_in(pid, "SigBlk:"), "{what} (pid {pid}) has SIGINT blocked");
+    }
+}
+
+/// Whether SIGINT is in process `pid`'s set `field` of
+/// `/proc/<pid>/status` (`SigBlk:`, blocked in its main thread; `SigIgn:`,
+/// ignored).
+#[cfg(target_os = "linux")]
+fn sigint_in(pid: u32, field: &str) -> bool {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let mask = status.lines().find_map(|l| l.strip_prefix(field)).unwrap().trim();
+    u64::from_str_radix(mask, 16).unwrap() & (1 << (libc::SIGINT - 1)) != 0
 }
 
 /// What a daemon wrote in `home` of how it was started, once it has.
@@ -509,7 +604,7 @@ async fn a_stand_in_daemon() {
         "hold" => Some(yori_daemon::lock::DaemonLock::try_take(&home).unwrap().expect("the lock is free")),
         "wait" => {
             println!("waiting");
-            yori_daemon::lock::DaemonLock::take_within(&home, WAIT).unwrap()
+            yori_daemon::lock::DaemonLock::take_within(&home, WAIT, || {}).unwrap()
         }
         "blank" => {
             blank_lock(&home);

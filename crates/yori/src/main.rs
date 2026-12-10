@@ -1,6 +1,8 @@
 //! `yori`: the command line. Runs the daemon, and is a minimal terminal
 //! client for it until the native app exists.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start their programs as they like"))]
+
 mod attach;
 mod chat;
 mod chat_folder;
@@ -10,6 +12,8 @@ mod conn;
 mod connect;
 mod direct_paths;
 mod failed_why;
+#[cfg(test)]
+mod golden;
 mod history;
 mod home;
 mod invite;
@@ -34,7 +38,9 @@ use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, Command, DaemonArgs, On, SharingCommand};
 use conn::connect;
-pub use conn::{Conn, HELLO_WAIT, Rd, Wr, hello, hello_over, hello_over_as, hello_with, speaks, user_name};
+pub use conn::{
+    Conn, HELLO_WAIT, Rd, Settled, Speech, Wr, hello, hello_in_legacy, hello_over, settle_here, speaks, user_name,
+};
 pub use ls::list;
 use ls::listing;
 pub(crate) use ls::role_word;
@@ -49,12 +55,17 @@ fn main() {
         Command::Daemon(DaemonArgs { in_place: Some(carried), .. }) => Some(home::crossed(carried)),
         _ => None,
     };
+    // `yori daemon` takes SIGINT only where it acts on it: blocked here,
+    // before the runtime starts a thread, it is blocked in every thread.
+    if matches!(cli.command, Command::Daemon(_)) {
+        block_sigint();
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = match runtime {
         Ok(r) => r,
         Err(e) => {
             eprintln!("yori: starting the async runtime: {e}");
-            std::process::exit(1);
+            std::process::exit(FAILED);
         }
     };
     // `connect` and `pair` read the person's answers from stdin on a
@@ -79,9 +90,27 @@ fn main() {
         runtime.shutdown_background();
     }
     if let Err(e) = ran {
-        eprintln!("yori: {e:#}");
-        std::process::exit(1);
+        eprintln!("{}", failed_saying(&e));
+        std::process::exit(FAILED);
     }
+}
+
+/// The exit code of a command that failed, saying why on stderr
+/// ([`failed_saying`]).
+const FAILED: i32 = 1;
+
+/// Block SIGINT in this thread ([`home::block_sigint`]), or exit saying
+/// why not.
+fn block_sigint() {
+    if let Err(e) = home::block_sigint() {
+        eprintln!("yori: blocking SIGINT: {e}");
+        std::process::exit(FAILED);
+    }
+}
+
+/// What a command that failed with `e` says on stderr.
+fn failed_saying(e: &anyhow::Error) -> String {
+    format!("yori: {e:#}")
 }
 
 async fn run(

@@ -4,7 +4,7 @@
 
 use super::{Invite, digits_after};
 use crate::across;
-use crate::cli::{Cli, Purpose};
+use crate::cli::{Cli, CommandLineSetup, Purpose};
 use crate::client::Client;
 use crate::machine::Machine;
 use crate::person::{Inner, Person, PersonBuilder, Swap, Terminal, an, valid_name};
@@ -29,7 +29,7 @@ impl<'w> PersonBuilder<'w> {
     /// several, and every later `yori` command of theirs names the machine
     /// (`--on`).
     pub async fn joins_with(self, invite: &Invite, t: &Terminal) -> Result<Person> {
-        let PersonBuilder { world, name, cli, at, .. } = self;
+        let PersonBuilder { world, name, cli, at, yori, .. } = self;
         let steps = world.steps();
         let net = world.net().clone();
         let tracker = if cli { Some(world.tracker()?) } else { None };
@@ -59,7 +59,7 @@ impl<'w> PersonBuilder<'w> {
                 let address = link.address_of(&machine)?;
                 let key = at.device_key()?.public();
                 if let Some(tracker) = tracker {
-                    let cli = Cli::new(&name, &at, steps.clone(), tracker, None);
+                    let cli = Cli::new(&name, &at, steps.clone(), tracker, CommandLineSetup { answering: None, yori });
                     cli.set_on(machine.name());
                     join_at_the_command_line(&cli, &name, invite, t).await?;
                     return Ok(Person(Arc::new(Inner {
@@ -130,7 +130,7 @@ impl<'w> PersonBuilder<'w> {
         inviter: &Person,
         t: &Terminal,
     ) -> Result<Person> {
-        let PersonBuilder { world, name, cli, at, .. } = self;
+        let PersonBuilder { world, name, cli, at, yori, .. } = self;
         let steps = world.steps();
         let net = world.net().clone();
         let tracker = if cli { Some(world.tracker()?) } else { None };
@@ -154,7 +154,7 @@ impl<'w> PersonBuilder<'w> {
                 }
                 let address = link.address_of(machine)?;
                 let key = at.device_key()?.public();
-                let cli = Cli::new(&name, &at, steps.clone(), tracker, None);
+                let cli = Cli::new(&name, &at, steps.clone(), tracker, CommandLineSetup { answering: None, yori });
                 cli.set_on(machine.name());
                 let args: Vec<String> =
                     ["join", code, "--at", &address.to_string(), "--name", &name].map(str::to_string).to_vec();

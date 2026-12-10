@@ -287,7 +287,7 @@ impl Terminal {
             screen,
             approximate: state.approximate.clone(),
             command: self.command.clone(),
-            socket: link.socket.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()),
+            socket: link.socket_name(),
             agent: state.agent.saved(),
         }
     }

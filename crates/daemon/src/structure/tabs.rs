@@ -38,13 +38,32 @@ fn shown(tabs: &[Tab]) -> impl Iterator<Item = u64> + '_ {
     })
 }
 
-/// Refused unless every one of `new` is an id nothing in `tabs` has, and
-/// not 0.
-fn fresh(tabs: &[Tab], new: &[u64]) -> Result<()> {
+/// Refused unless every one of `new` is an id nothing in `tabs`, nor in
+/// the session's tabs kept unseen, has, and not 0.
+fn fresh(tabs: &[Tab], by: &Editing<'_>, new: &[u64]) -> Result<()> {
     for (i, id) in new.iter().enumerate() {
-        if *id == 0 || new[..i].contains(id) || ids(tabs).any(|t| t == *id) {
+        if *id == 0 || new[..i].contains(id) || ids(tabs).any(|t| t == *id) || by.kept.holds(*id) {
             bail!("the id {} is taken: choose another", id_address(*id));
         }
+    }
+    Ok(())
+}
+
+/// Refused if `tabs`, a session's first, take an id or a terminal one of
+/// its tabs kept unseen holds.
+fn clear_of_kept(tabs: &[Tab], by: &Editing<'_>) -> Result<()> {
+    fresh(&[], by, &ids(tabs).collect::<Vec<u64>>())?;
+    shown(tabs).try_for_each(|t| not_in_a_pane(&[], by, t, &by.terminal(t)?))
+}
+
+/// Refused if `terminal`, at `address`, is in a pane of `tabs` or of one
+/// of the session's tabs kept unseen.
+fn not_in_a_pane(tabs: &[Tab], by: &Editing<'_>, terminal: u64, address: &str) -> Result<()> {
+    if shown(tabs).any(|t| t == terminal) {
+        bail!("{address} is in a pane already");
+    }
+    if by.kept.shows(terminal) {
+        bail!("{address} is in a pane of a later release's tab, kept as it is");
     }
     Ok(())
 }
@@ -135,10 +154,11 @@ pub fn arrange(tabs: &[Tab], gone: &mut Gone, edit: &Arrange, by: &Editing<'_>) 
                 by.terminal(t)?;
             }
             trees = self::trees_checked(new)?;
+            clear_of_kept(new, by)?;
         }
         Arrange::AddTab { tab, pane, terminal, before } => {
-            fresh(tabs, &[*tab, *pane])?;
-            by.terminal(*terminal)?;
+            fresh(tabs, by, &[*tab, *pane])?;
+            not_in_a_pane(tabs, by, *terminal, &by.terminal(*terminal)?)?;
             let at = match before {
                 Some(b) => trees.iter().position(|t| t.id == *b).ok_or_else(|| missing("tab", *b))?,
                 None => trees.len(),
@@ -174,11 +194,8 @@ pub fn arrange(tabs: &[Tab], gone: &mut Gone, edit: &Arrange, by: &Editing<'_>) 
         }
         Arrange::Split { pane, axis, split, new, terminal } => {
             let at = tab_of_pane(&trees, *pane).ok_or_else(|| missing("pane", *pane))?;
-            fresh(tabs, &[*split, *new])?;
-            let address = by.terminal(*terminal)?;
-            if shown(tabs).any(|t| t == *terminal) {
-                bail!("{address} is in a pane already");
-            }
+            fresh(tabs, by, &[*split, *new])?;
+            not_in_a_pane(tabs, by, *terminal, &by.terminal(*terminal)?)?;
             let place = pane_mut(&mut trees[at].root, *pane).expect("its tab has it");
             let old = std::mem::replace(place, Node::Pane { id: 0, terminal: 0 });
             *place = Node::Split {
@@ -216,9 +233,7 @@ pub fn arrange(tabs: &[Tab], gone: &mut Gone, edit: &Arrange, by: &Editing<'_>) 
             let place = pane_mut(&mut trees[at].root, *pane).expect("its tab has it");
             let Node::Pane { terminal: showing, .. } = place else { unreachable!("a pane is found as a pane") };
             if *showing != *terminal {
-                if shown(tabs).any(|t| t == *terminal) {
-                    bail!("{address} is in a pane already");
-                }
+                not_in_a_pane(tabs, by, *terminal, &address)?;
                 *showing = *terminal;
             }
         }

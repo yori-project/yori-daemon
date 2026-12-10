@@ -9,6 +9,7 @@ use anyhow::{Result, bail};
 use yori_net::PublicKey;
 use yori_net::relay::RelayAddress;
 use yori_net::trust::{GivenSession, Gives, Machine, NewMachine, Trust, TrustRole, needs_an_address};
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 use yori_proto::letter::Covers;
 use yori_proto::relay::JoinedAt;
 use yori_proto::{self as proto, MachineInfo, Role, ServerMsg};
@@ -86,7 +87,7 @@ impl Daemon {
 
     fn added(&self, machine: &Machine) -> MachineInfo {
         let fingerprint = machine.key.fingerprint().short();
-        let at = match (&machine.relay, machine.addresses.is_empty()) {
+        let at = match (machine.known_relay(), machine.addresses.is_empty()) {
             (Some(relay), true) if relay.on => format!("through the relay {}", relay.at.host),
             (Some(relay), false) if relay.on => {
                 format!("at {} and through the relay {}", machine.addresses.join(", "), relay.at.host)
@@ -109,7 +110,7 @@ fn given(gives: proto::Gives) -> Result<Gives> {
             Role::Owner => bail!("a machine gives a viewer or an editor in a session, never an owner"),
         };
         let name = session.name.unwrap_or_else(|| proto::id_address(session.session));
-        Ok(GivenSession { session: session.session, name, role })
+        Ok(GivenSession { session: session.session, name, role: OrUnknown::Known(role), other: OtherKeys::default() })
     });
     Ok(Gives::Sessions(sessions.collect::<Result<Vec<_>>>()?))
 }

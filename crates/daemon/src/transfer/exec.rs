@@ -196,7 +196,7 @@ async fn run_exec(
                 let Ending { token, started, spare, log } = ending;
                 let swept = tokio::task::spawn_blocking(move || {
                     if let Some(dir) = &started.cgroup
-                        && let Err(why) = crate::platform::limits::kill_terminal_cgroup(std::path::Path::new(dir))
+                        && let Err(why) = crate::platform::limits::kill_terminal_cgroup(dir)
                     {
                         crate::log::log!(log, "yori: an exec's cgroup wasn't killed: {why}");
                     }

@@ -9,18 +9,26 @@
 //! Everything runs in a scratch home under `/tmp/yori-*`, with scratch
 //! copies of the binary; "a new build" is a copy whose build salt differs
 //! (crates/yori/src/home.rs), so it is another build that behaves the same.
-//! Every daemon and holder started here is stopped on drop. No sleeps:
-//! every wait is for a message, a process exit or a FIFO, or, for what
-//! nothing announces, a condition polled until a deadline (`support::eventually`).
+//! Every process of a scratch machine is stopped on drop, its daemons and
+//! holders and any its test never learned of, such as the daemon `yori
+//! restart` starts. No sleeps: every wait is for a message, a process exit
+//! or a FIFO, or, for what nothing announces, a condition polled until a
+//! deadline (`support::eventually`).
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use support::{eventually, eventually_blocking, holds};
+use tokio::io::AsyncWriteExt as _;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::timeout;
+use yori_proto::keeping::{Body, FileKind, Lies, Step};
+use yori_proto::m1;
+use yori_proto::major::SPOKEN_AFTER_LEGACY;
+use yori_proto::settle::answer::{Answer, Heard, read_answer};
+use yori_proto::settle::preamble::encode_preamble;
 use yori_proto::{self as proto, ClientMsg, DaemonStatus, Greeting, Hello, PROTOCOL_VERSION, ServerMsg, TerminalState};
 
 use crate::support;
@@ -43,7 +51,6 @@ pub(crate) struct Machine {
     root: PathBuf,
     pub(crate) home: PathBuf,
     bins: PathBuf,
-    daemons: Mutex<Vec<u32>>,
     pub(crate) children: Mutex<Vec<Child>>,
     /// Daemons running in this test process ([`Machine::in_process_daemon`]).
     in_process: Mutex<Vec<Arc<yori_daemon::Daemon>>>,
@@ -59,27 +66,26 @@ impl Machine {
         let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
         assert!(!made.is_null(), "mkdtemp: {}", std::io::Error::last_os_error());
         let root = PathBuf::from(std::str::from_utf8(&template[..template.len() - 1]).unwrap());
-        let home = root.join("home");
-        std::fs::create_dir(&home).unwrap();
-        // Private whatever the umask, as a home is (and its puts go here).
-        std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        // Never on a LAN: no announcing, no looking; and,
-        // should it ever trust someone, on loopback only, on a port the OS
-        // picks ([`yori_daemon::ANY_PORT_VAR`]), never the real 4710.
-        std::fs::write(home.join("config.toml"), "[network]\nlisten = [\"127.0.0.1\"]\nlan = false\n").unwrap();
         let name = root.file_name().unwrap().to_string_lossy().into_owned();
         let bins = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         std::fs::create_dir_all(bins.join("home-builds")).unwrap();
-        std::os::unix::fs::symlink(bins.join("home-builds"), home.join("builds")).unwrap();
+        let home = root.join("home");
+        make_home(&home, &bins);
         Machine {
             root,
             home,
             bins,
-            daemons: Mutex::new(Vec::new()),
             children: Mutex::new(Vec::new()),
             in_process: Mutex::new(Vec::new()),
             said: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Remove the home and make it again, empty, as a person might while a
+    /// daemon still runs there.
+    fn make_home_again(&self) {
+        std::fs::remove_dir_all(&self.home).unwrap();
+        make_home(&self.home, &self.bins);
     }
 
     /// `yori` at `path` as build number `n`: a link to [`salted`]'s copy
@@ -136,6 +142,41 @@ impl Machine {
         self.start_daemon_copying_with(bin, args, env);
     }
 
+    /// [`Machine::start_daemon_with`], the daemon holding where a test
+    /// may hold it ([`yori_daemon::HOLDS_VAR`]): returned once it holds
+    /// before it says it listens, with its stdin, a line on which lets
+    /// each hold go (and dropping it, every one).
+    pub(crate) fn start_daemon_held(&self, bin: &Path, args: &[&str]) -> std::process::ChildStdin {
+        self.place_copy_of(bin);
+        let mut cmd = self.cmd(bin);
+        cmd.env(yori_daemon::HOLDS_VAR, "1").arg("daemon").args(args).stdin(Stdio::piped());
+        self.start_daemon_until(cmd, HELD_BEFORE_LISTENING);
+        self.children.lock().unwrap().last_mut().unwrap().stdin.take().unwrap()
+    }
+
+    /// How the `n`th daemon this test started directly ended, waiting for
+    /// it at most [`WAIT`].
+    pub(crate) fn ended(&self, n: usize) -> std::process::ExitStatus {
+        let ended = eventually_blocking(WAIT, || self.children.lock().unwrap()[n].try_wait().unwrap().ok_or(()));
+        ended.unwrap_or_else(|()| panic!("daemon {n} still ran {} s on", WAIT.as_secs()))
+    }
+
+    /// [`Machine::start_daemon`], through a program that ignores SIGINT
+    /// first, as whatever starts a daemon might: what it inherits.
+    pub(crate) fn start_daemon_ignoring_sigint(&self, bin: &Path) {
+        self.place_copy_of(bin);
+        let mut cmd = self.cmd(Path::new("/usr/bin/perl"));
+        cmd.args(["-e", "$SIG{INT} = 'IGNORE'; exec @ARGV or die \"exec: $!\\n\""]).arg(bin).arg("daemon");
+        self.start_daemon_command(cmd);
+    }
+
+    /// Wait until the daemons this test started directly have said
+    /// `what` `times` times in all.
+    pub(crate) fn until_said(&self, what: &str, times: usize) {
+        let said = eventually_blocking(WAIT, || holds(said_with(self, what).len() >= times));
+        assert!(said.is_ok(), "{what:?} wasn't said {times} times: {:?}", self.said.lock().unwrap());
+    }
+
     /// Put the copy of `bin`'s build in the home, as a link to the shared
     /// build, as if a daemon of that build had already run there: a daemon
     /// finds it checks out and copies nothing.
@@ -165,19 +206,25 @@ impl Machine {
 
     /// Start `daemon`, a `yori daemon` command, and wait until it says it's
     /// listening, failing with what it said if it exits first.
-    fn start_daemon_command(&self, mut daemon: Command) {
+    fn start_daemon_command(&self, daemon: Command) {
+        self.start_daemon_until(daemon, "daemon listening on");
+    }
+
+    /// Start `daemon`, a `yori daemon` command, and wait until it says
+    /// `until`, failing with what it said if it exits first.
+    fn start_daemon_until(&self, mut daemon: Command, until: &'static str) {
         // Its `Child` is kept (and ended on drop), never its bare pid: once
         // it has been waited for, the pid may be someone else's.
         let mut child = daemon.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let (said, listening) = std::sync::mpsc::channel();
+        let (said, saying) = std::sync::mpsc::channel();
         let stderr = child.stderr.take().unwrap();
         let all = self.said.clone();
-        // Keeps reading after "listening", so the daemon never blocks on stderr.
+        // Keeps reading after `until`, so the daemon never blocks on stderr.
         std::thread::spawn(move || {
             let mut before = Vec::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 all.lock().unwrap().push(line.clone());
-                if line.contains("daemon listening on") {
+                if line.contains(until) {
                     let _ = said.send(Ok(()));
                 } else {
                     before.push(line);
@@ -186,10 +233,10 @@ impl Machine {
             let _ = said.send(Err(before.join("\n")));
         });
         self.children.lock().unwrap().push(child);
-        match listening.recv_timeout(WAIT) {
+        match saying.recv_timeout(WAIT) {
             Ok(Ok(())) => {}
-            Ok(Err(said)) => panic!("the daemon exited before it listened, saying:\n{said}"),
-            Err(_) => panic!("the daemon didn't start listening within {} s", WAIT.as_secs()),
+            Ok(Err(said)) => panic!("the daemon exited before it said {until:?}, saying:\n{said}"),
+            Err(_) => panic!("the daemon didn't say {until:?} within {} s", WAIT.as_secs()),
         }
     }
 
@@ -200,14 +247,14 @@ impl Machine {
         }
     }
 
-    /// A daemon this test caused to start but didn't start itself (`yori
-    /// restart` starts the next one): ended on drop by its pid.
-    fn track(&self, pid: u32) {
-        self.daemons.lock().unwrap().push(pid);
-    }
-
     pub(crate) async fn connect(&self) -> Client {
         Client::connect(&self.home.join("daemon.sock")).await
+    }
+
+    /// A connection in major 1, as `yori restart` makes to a daemon of
+    /// this flow: the only one it hands over on.
+    async fn connect_in_major_one(&self) -> Client {
+        Client::connect_in_major_one(&self.home.join("daemon.sock")).await
     }
 
     /// A clean `/bin/sh` for terminals, as scenarios use,
@@ -239,31 +286,82 @@ impl Machine {
     }
 }
 
+/// Make the home at `home`, the copies its daemons keep going in `bins`.
+fn make_home(home: &Path, bins: &Path) {
+    std::fs::create_dir(home).unwrap();
+    // Private whatever the umask, as a home is (and its puts go here).
+    std::fs::set_permissions(home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    // Never on a LAN: no announcing, no looking; and,
+    // should it ever trust someone, on loopback only, on a port the OS
+    // picks ([`yori_daemon::ANY_PORT_VAR`]), never the real 4710.
+    std::fs::write(home.join("config.toml"), "[network]\nlisten = [\"127.0.0.1\"]\nlan = false\n").unwrap();
+    std::os::unix::fs::symlink(bins.join("home-builds"), home.join("builds")).unwrap();
+}
+
 impl Drop for Machine {
     fn drop(&mut self) {
-        let holders = self.holders();
-        let daemons = self.daemons.lock().unwrap().clone();
-        for &pid in holders.iter().chain(&daemons) {
-            // SAFETY: kill has no memory effects; these are processes this test started.
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
-                libc::kill(pid as i32, libc::SIGKILL);
-            }
-        }
-        for child in self.children.lock().unwrap().iter_mut() {
-            // Signals nothing if it was already waited for.
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        for pid in holders.into_iter().chain(daemons) {
-            platform::exits_within(pid, WAIT);
-        }
+        let outlived = self.stop_every_process();
         // Nothing written in the home while it is removed.
-        for daemon in self.in_process.lock().unwrap().drain(..) {
+        for daemon in self.in_process.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
             daemon.stop_writing();
         }
         let _ = std::fs::remove_dir_all(&self.root);
         let _ = std::fs::remove_dir_all(&self.bins);
+        // A second panic while the test unwinds would abort the run.
+        if !outlived.is_empty() && !std::thread::panicking() {
+            panic!("processes of this machine outlived it: {outlived:?}");
+        }
+    }
+}
+
+impl Machine {
+    /// Stop every process of this machine, whether its test knows of it or
+    /// not: the daemons and holders it started and any started for it,
+    /// such as the daemon `yori restart` starts, which may still be waiting
+    /// for the one handing over to let go of the home. Left alone, that one
+    /// takes the home once the daemon before it is stopped, and runs on
+    /// after the home is removed, reachable by nobody. A process stopped as
+    /// it starts another leaves that one, so they are looked for again
+    /// until none is left. What still runs once [`WAIT`] is up.
+    fn stop_every_process(&self) -> Vec<(u32, String)> {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let found = self.processes();
+            if found.is_empty() || Instant::now() >= deadline {
+                return found;
+            }
+            for &(pid, _) in &found {
+                // SAFETY: kill has no memory effects; each runs from or for this machine.
+                unsafe {
+                    libc::kill(-(pid as i32), libc::SIGKILL);
+                    libc::kill(pid as i32, libc::SIGKILL);
+                }
+            }
+            // This test's own children are waited for here; any other is
+            // waited for by whoever its parent is now. Taken poisoned too:
+            // a test that panicked holding it still has them stopped.
+            for child in self.children.lock().unwrap_or_else(PoisonError::into_inner).iter_mut() {
+                // Signals nothing if it was already waited for.
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            for &(pid, _) in &found {
+                platform::exits_within(pid, deadline.saturating_duration_since(Instant::now()));
+            }
+        }
+    }
+
+    /// Every process but this test's whose command line names this
+    /// machine's folders, with that line: each runs a build of `yori` from
+    /// them (a daemon, a successor, a holder from its build's copy) or was
+    /// given a path in them. The folders are made for this machine alone,
+    /// so no other test's process, nor a person's, names them.
+    fn processes(&self) -> Vec<(u32, String)> {
+        let folders = [format!("{}/", self.root.display()), format!("{}/", self.bins.display())];
+        platform::command_lines()
+            .into_iter()
+            .filter(|(pid, line)| *pid != std::process::id() && folders.iter().any(|f| line.contains(f)))
+            .collect()
     }
 }
 
@@ -278,12 +376,35 @@ pub(crate) struct Client {
     home: PathBuf,
     /// The channel of the terminal attached last.
     channel: Option<u16>,
+    /// Whether it speaks major 1, else legacy.
+    in_major_one: bool,
 }
 
 impl Client {
     async fn connect(socket: &Path) -> Client {
         let (r, w) = tokio::net::UnixStream::connect(socket).await.expect("connecting to the daemon").into_split();
-        let mut c = Client {
+        let mut c = Client::on(socket, r, w, false);
+        proto::send_hello(&mut c.wr, &Hello { version: PROTOCOL_VERSION, name: "test".into() }).await.unwrap();
+        assert!(matches!(proto::recv_greeting(&mut c.rd).await.unwrap(), Some(Greeting::Welcome(_))));
+        c
+    }
+
+    /// Connected in major 1, settled by the preamble.
+    async fn connect_in_major_one(socket: &Path) -> Client {
+        let (mut r, mut w) =
+            tokio::net::UnixStream::connect(socket).await.expect("connecting to the daemon").into_split();
+        w.write_all(&encode_preamble(SPOKEN_AFTER_LEGACY)).await.unwrap();
+        assert_eq!(read_answer(&mut r).await.unwrap(), Heard::Answer(Answer::Chosen(1)));
+        let mut c = Client::on(socket, r, w, true);
+        let hello = m1::Hello { name: "test".into(), capabilities: vec![] };
+        proto::send_frame(&mut c.wr, m1::encode_hello(&hello).into()).await.unwrap();
+        let frame = proto::recv_frame(&mut c.rd).await.unwrap().expect("a greeting");
+        assert!(matches!(m1::decode_greeting(&frame).unwrap(), m1::Greeting::Welcome(_)));
+        c
+    }
+
+    fn on(socket: &Path, r: OwnedReadHalf, w: OwnedWriteHalf, in_major_one: bool) -> Client {
+        Client {
             rd: proto::reader(r),
             wr: proto::writer(w),
             screen: yori_vt::Screen::new(80, 24).unwrap(),
@@ -291,24 +412,44 @@ impl Client {
             lost: false,
             home: socket.parent().unwrap().to_path_buf(),
             channel: None,
-        };
-        proto::send_hello(&mut c.wr, &Hello { version: PROTOCOL_VERSION, name: "test".into() }).await.unwrap();
-        assert!(matches!(proto::recv_greeting(&mut c.rd).await.unwrap(), Some(Greeting::Welcome(_))));
-        c
+            in_major_one,
+        }
     }
 
     /// Send `msg`: a request on channel 0, anything else on the channel of
     /// the terminal attached last.
     async fn send(&mut self, msg: ClientMsg) {
         let channel = if msg.is_request() { 0 } else { self.channel.expect("attach a terminal first") };
-        proto::send_on(&mut self.wr, channel, &msg).await.unwrap();
+        self.send_on(channel, &msg).await.unwrap();
+    }
+
+    async fn send_on(&mut self, channel: u16, msg: &ClientMsg) -> anyhow::Result<()> {
+        if !self.in_major_one {
+            return proto::send_on(&mut self.wr, channel, msg).await;
+        }
+        let frame = m1::encode_client(channel, msg).expect("major 1 carries it");
+        proto::send_frame(&mut self.wr, frame.into()).await
+    }
+
+    /// The next message on its channel, `None` once the daemon hung up. In
+    /// major 1 a request refused as it was heard is its error.
+    async fn received(&mut self) -> Option<(u16, ServerMsg)> {
+        if !self.in_major_one {
+            return proto::recv_on(&mut self.rd).await.ok().flatten();
+        }
+        let frame = proto::recv_frame(&mut self.rd).await.ok().flatten()?;
+        Some(match m1::decode_told(&frame).unwrap() {
+            m1::Told::Message { channel, msg } => (channel, msg),
+            m1::Told::Refused(r) => (0, ServerMsg::Error { id: Some(r.id), message: r.why }),
+            other => panic!("expected a message, got {other:?}"),
+        })
     }
 
     /// The next message, granting back the credit of what it shows; `None`
     /// once the daemon hung up.
     async fn next(&mut self) -> Option<ServerMsg> {
-        let msg = timeout(WAIT, proto::recv_on(&mut self.rd)).await.expect("timed out waiting for the daemon");
-        let (channel, msg) = msg.ok().flatten()?;
+        let msg = timeout(WAIT, self.received()).await.expect("timed out waiting for the daemon");
+        let (channel, msg) = msg?;
         match &msg {
             ServerMsg::Attached { screen, cols, rows, .. } => {
                 self.channel = Some(channel);
@@ -327,7 +468,7 @@ impl Client {
         }
         if msg.credited() > 0 {
             let credit = ClientMsg::Credit { bytes: u32::try_from(msg.credited()).unwrap() };
-            proto::send_on(&mut self.wr, channel, &credit).await.ok()?;
+            self.send_on(channel, &credit).await.ok()?;
         }
         Some(msg)
     }
@@ -554,7 +695,7 @@ fn write_binary(path: &Path, bytes: &[u8]) {
 }
 
 /// The number after `marker` on the screen.
-fn number_after(screen: &str, marker: &str) -> String {
+pub(crate) fn number_after(screen: &str, marker: &str) -> String {
     let after = screen.rsplit(marker).next().unwrap_or_default();
     let n: String = after.chars().take_while(char::is_ascii_digit).collect();
     assert!(!n.is_empty(), "no number after {marker:?} in {screen:?}");
@@ -597,7 +738,6 @@ async fn restarting_onto_a_new_build_keeps_the_program_and_its_exact_screen() {
 
     let mut bob = m.connect().await;
     let status = bob.status().await;
-    m.track(status.pid);
     assert_eq!(status.build.build, build_id(&new));
     bob.attach("work").await;
     bob.until_screen_shows("before-42").await;
@@ -620,6 +760,27 @@ async fn restarting_onto_a_new_build_keeps_the_program_and_its_exact_screen() {
     assert!(eventually(WAIT, async || holds(!old_copy.exists())).await.is_ok(), "the drained build's copy is removed");
     assert!(m.copy_of(&build_id(&new)).exists(), "the running daemon's build's copy is kept");
     bob.end("fresh").await;
+}
+
+/// `yori restart` says each file the daemon it restarted onto left as it
+/// is, and why, in the words `yori holders` says it: here a trust store
+/// of a later file major, which no build of this release reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_says_each_file_the_new_daemon_left_as_it_is_as_yori_holders_does() {
+    let m = Machine::new();
+    let (old, new) = (m.build(1), m.build(2));
+    std::fs::write(m.home.join("trust.json"), r#"{"format": 99}"#).unwrap();
+    m.start_daemon(&old);
+
+    let out = m.cmd(&new).arg("restart").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    let line = "trust file left as it is: a later release wrote it (file major 99)";
+    let lines: Vec<&str> = said.trim().lines().collect();
+    assert_eq!(lines.last(), Some(&line), "said after the summary: {said}");
+    let holders = m.cmd(&new).arg("holders").output().unwrap();
+    let holders = String::from_utf8_lossy(&holders.stdout);
+    assert!(holders.lines().any(|l| l == line), "the same words as yori holders: {holders}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -648,7 +809,6 @@ async fn a_holder_stopped_across_a_restart_keeps_its_terminal_unreachable_then_r
 
     let mut bob = m.connect().await;
     let status = bob.status().await;
-    m.track(status.pid);
     assert!(status.lost.is_empty(), "never reported lost: {status:?}");
     assert!(status.terminals[0].unreachable, "{status:?}");
     assert!(m.home.join("state").join("restart.state").exists(), "its saved screen is kept");
@@ -779,6 +939,8 @@ async fn a_terminal_whose_holder_dies_is_lost_and_what_it_started_ends() {
     while !alice.lost {
         alice.next().await.expect("the daemon stays up");
     }
+    let socket = m.home.join("holders").join(format!("{holder}.sock"));
+    assert!(!socket.exists() && !socket.with_extension("major").exists(), "the dead holder's files are removed");
     // In a session of its own, nothing but the daemon's sweep reaches it.
     assert!(platform::exits_within(escaped, WAIT), "what the lost terminal's program started was ended");
     let mut bob = m.connect().await;
@@ -788,6 +950,26 @@ async fn a_terminal_whose_holder_dies_is_lost_and_what_it_started_ends() {
     // And the next terminal starts in a fresh holder.
     bob.create("next", vec!["/bin/cat".into()]).await;
     bob.end("next").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_says_its_major_beside_its_socket_until_it_exits_and_its_release_in_its_hello() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let m = Machine::new();
+    m.start_daemon(&m.build(1));
+    let mut alice = m.connect().await;
+    alice.create("work", vec!["/bin/cat".into()]).await;
+    let status = alice.status().await;
+    let holder = &status.holders[0];
+    // As major 1 says a build's release: never the commit.
+    assert_eq!(holder.version, yori_version::Version::parse(V).release);
+    let pid = holder.pid.unwrap();
+    let major = m.home.join("holders").join(format!("{pid}.major"));
+    assert_eq!(std::fs::read_to_string(&major).unwrap(), "1\n");
+    assert_eq!(std::fs::metadata(&major).unwrap().permissions().mode() & 0o777, 0o600);
+    alice.end("work").await;
+    assert!(platform::exits_within(pid, WAIT), "the holder exits once drained");
+    assert!(!major.exists() && !major.with_extension("sock").exists(), "it removes both as it exits");
 }
 
 /// What a program in a PTY printed, read on a thread, with waits for text.
@@ -895,7 +1077,6 @@ async fn yori_attach_reconnects_by_itself_when_the_daemon_restarts() {
     pat.until("you drive", redrawn);
     pat.types(b"two-after\r");
     pat.until("two-after", redrawn);
-    m.track(m.connect().await.status().await.pid);
 
     pat.types(b"\x1dd");
     pat.until("[detached]", redrawn);
@@ -970,7 +1151,6 @@ async fn just_install_from_inside_a_terminal_restarts_the_daemon_and_the_termina
 
     let mut bob = m.connect().await;
     let status = bob.status().await;
-    m.track(status.pid);
     assert_eq!(status.build.build, build_id(&new), "the daemon runs the new build");
     // The installed binary was replaced; the old holder runs on, from its copy.
     assert!(runs_from(old_holder, &m.copy_of(&old_build)), "{:?}", platform::command_line(old_holder));
@@ -1022,6 +1202,32 @@ async fn restart_with_no_daemon_running_only_says_so() {
     assert!(checked.status.success() && checked.stdout.is_empty());
 }
 
+/// A test that panics while it holds its machine's children still has
+/// every process of the machine stopped, and its folders removed, as the
+/// machine is dropped: the poisoned list doesn't stop the cleanup.
+#[test]
+fn a_machine_stops_its_processes_after_a_panic_while_its_children_are_held() {
+    let (said, seen) = std::sync::mpsc::channel();
+    let panicked = std::thread::spawn(move || {
+        let m = Machine::new();
+        let bin = m.build(1);
+        m.start_daemon(&bin);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async { m.connect().await.create("work", vec!["/bin/cat".into()]).await });
+        said.send((m.processes(), m.root.clone())).unwrap();
+        let _children = m.children.lock().unwrap();
+        panic!("a test failing while it holds its machine's children");
+    })
+    .join();
+    assert!(panicked.is_err(), "the test's thread didn't panic");
+    let (running, root) = seen.recv().unwrap();
+    assert!(running.iter().any(|(_, line)| line.contains(" holder --home ")), "no holder to stop: {running:?}");
+    let folder = format!("{}/", root.display());
+    let left: Vec<_> = platform::command_lines().into_iter().filter(|(_, line)| line.contains(&folder)).collect();
+    assert!(left.is_empty(), "still running once the machine was dropped: {left:?}");
+    assert!(!root.exists(), "its folders stayed");
+}
+
 mod platform {
     use std::time::Duration;
 
@@ -1035,6 +1241,19 @@ mod platform {
         let out = std::process::Command::new("/bin/ps").args(["-o", "args=", "-p", &pid.to_string()]).output().ok()?;
         let args = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (!args.is_empty()).then(|| format!("{args} "))
+    }
+
+    /// Every process's pid and arguments joined by spaces, at full length
+    /// (`-ww`). A zombie has none: it shows only its name.
+    pub fn command_lines() -> Vec<(u32, String)> {
+        let out = std::process::Command::new("/bin/ps").args(["-A", "-ww", "-o", "pid=,args="]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (pid, args) = line.trim_start().split_once(' ')?;
+                Some((pid.parse().ok()?, args.to_string()))
+            })
+            .collect()
     }
 
     /// Whether `pid` has exited and been reaped by its parent: gone, not a
@@ -1114,21 +1333,30 @@ mod platform {
 }
 
 // What the review found: daemons racing, the lock passing on a handover,
-// a daemon from before holders (and, since protocol 4, one of M2's, asked
-// through the version 2 bridge), stubborn programs, output during the
+// a daemon older than 0.1.1, stubborn programs, output during the
 // handover window, refused installs, and attach never starting a daemon.
 
-/// The frames an older daemon was sent after the hello, in order.
+/// The frames a daemon older than 0.1.1 was sent after the hello, in order.
 type Asked = Arc<Mutex<Vec<Vec<u8>>>>;
 
 impl Machine {
     /// A daemon inside this test process on the machine's socket, of
-    /// `build`. Its holders run in this process.
-    async fn in_process_daemon(&self, build: yori_proto::BuildInfo) -> tokio::task::JoinHandle<()> {
+    /// `build`, its clients keeping `clients'` kinds of file. Its holders
+    /// run in this process.
+    async fn in_process_daemon(
+        &self,
+        build: yori_proto::BuildInfo,
+        clients: Vec<FileKind>,
+    ) -> tokio::task::JoinHandle<()> {
         let socket = self.home.join("daemon.sock");
         let listener = yori_daemon::Daemon::bind_unix(&socket).unwrap();
-        let mut config =
-            yori_daemon::Config::new(Some(self.home.clone()), Some(socket), build, yori_daemon::Launch::InProcess);
+        let mut config = yori_daemon::Config::new(
+            Some(self.home.clone()),
+            Some(socket),
+            build,
+            yori_daemon::Launch::InProcess,
+            clients,
+        );
         // As the processes' daemons: never on the real port.
         config.any_port = true;
         let daemon = yori_daemon::Daemon::start(config).await.unwrap();
@@ -1138,11 +1366,10 @@ impl Machine {
         })
     }
 
-    /// A daemon of an older build on the machine's socket, standing in for
-    /// an M2 one: it speaks client protocols 1 to `speaks` as those builds
-    /// encoded them, and only `Status` and `Handover` of them. It answers
-    /// a handover (recorded in the returned list) as M2 did, and stops
-    /// listening once the connection that asked closes.
+    /// A daemon older than 0.1.1 on the machine's socket: it speaks only
+    /// client protocol `speaks`, and refuses this build's hello saying so.
+    /// Every frame it is sent after a hello is recorded in the returned
+    /// list.
     fn older_daemon(&self, speaks: u32) -> (tokio::task::JoinHandle<()>, Asked) {
         let socket = self.home.join("daemon.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -1154,41 +1381,10 @@ impl Machine {
                 let (r, w) = stream.into_split();
                 let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
                 let Ok(Some(hello)) = proto::recv_hello(&mut rd).await else { continue };
-                if hello.version > speaks {
-                    let no = format!("protocol {} is not supported (this daemon speaks {speaks})", hello.version);
-                    let _ = proto::send_greeting(&mut wr, &Greeting::Refused(no)).await;
-                    continue;
-                }
-                // M2's `Welcome { client_id: 1, role: Owner }`.
-                let _ = proto::send_frame(&mut wr, vec![0, 1, 2].into()).await;
-                let mut handed_over = false;
+                let no = format!("protocol {} is not supported (this daemon speaks {speaks})", hello.version);
+                let _ = proto::send_greeting(&mut wr, &Greeting::Refused(no)).await;
                 while let Ok(Some(frame)) = proto::recv_frame(&mut rd).await {
                     recorded.lock().unwrap().push(frame.to_vec());
-                    let answer = match frame.first() {
-                        // `Status`: M2's `ServerMsg::Status`, variant 11.
-                        Some(11) => {
-                            let status = DaemonStatus {
-                                build: yori_daemon::version::info("m2build00000"),
-                                pid: 1,
-                                holders: vec![],
-                                terminals: vec![],
-                                lost: vec![],
-                                ended: vec![],
-                            };
-                            [vec![11], postcard::to_stdvec(&status).unwrap()].concat()
-                        }
-                        // `Handover`: `HandoverOk { terminals: 2 }`, variant 12.
-                        Some(12) => {
-                            handed_over = frame.last() == Some(&0);
-                            vec![12, 2]
-                        }
-                        _ => [vec![10], postcard::to_stdvec("unknown").unwrap()].concat(),
-                    };
-                    let _ = proto::send_frame(&mut wr, answer.into()).await;
-                }
-                if handed_over {
-                    let _ = std::fs::remove_file(&socket);
-                    return;
                 }
             }
         });
@@ -1218,22 +1414,29 @@ impl Machine {
 }
 
 impl Client {
-    /// Ask the daemon to hand over in place to the build at `successor`
-    /// (installed where the daemon was started from);
+    /// Ask the daemon, in major 1, to hand over in place to the build at
+    /// `successor` (installed where the daemon was started from);
     /// the connection stays open (the daemon execs only once it closes).
     async fn hand_over_in_place_to(&mut self, successor: &Path) -> ServerMsg {
-        let build = yori_daemon::version::build_of(successor).unwrap();
-        self.send(ClientMsg::HandoverInPlace { id: 0, successor: build, force: false }).await;
+        let successor = successor_at(successor);
+        self.send(ClientMsg::HandoverInPlace { id: 1, successor, force: false }).await;
         self.reply().await
     }
 
-    /// Ask the daemon to hand over to `successor`; the connection stays
-    /// open (the daemon exits only once it closes).
+    /// Ask the daemon, in major 1, to hand over to `successor`; the
+    /// connection stays open (the daemon exits only once it closes).
     async fn hand_over_to(&mut self, successor: &Path) -> ServerMsg {
-        let successor = yori_daemon::version::build_of(successor).unwrap();
-        self.send(ClientMsg::Handover { id: 0, successor, force: false, check: false }).await;
+        let successor = successor_at(successor);
+        self.send(ClientMsg::Handover { id: 1, successor, force: false, check: false }).await;
         self.reply().await
     }
+}
+
+/// The build at `binary` as a hand-over's successor: everything this
+/// build speaks and reads.
+fn successor_at(binary: &Path) -> yori_proto::Successor {
+    let build = yori_daemon::version::build_of(binary).unwrap();
+    yori_daemon::this_build_as_successor(yori_daemon::version::release_of(&build.version), &build.build, &[])
 }
 
 fn mkfifo(path: &Path) {
@@ -1243,70 +1446,33 @@ fn mkfifo(path: &Path) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_daemon_from_before_holders_is_left_running_and_the_cli_says_why() {
+async fn a_daemon_older_than_0_1_1_is_left_running_and_the_cli_says_to_stop_it() {
+    // From before holders (protocol 1), and the last build before 0.1.1.
+    for speaks in [1, yori_proto::PROTOCOL_VERSION - 1] {
+        is_left_running_and_told_to_stop(speaks).await;
+    }
+}
+
+/// A daemon older than 0.1.1, speaking `speaks`, is asked nothing: each
+/// command says to stop it, `yori restart` and `yori holders` with exit 3.
+async fn is_left_running_and_told_to_stop(speaks: u32) {
     let m = Machine::new();
     let bin = m.build(1);
-    let (serving, asked) = m.older_daemon(1);
-    for command in ["holders", "restart"] {
-        let out = m.cmd(&bin).arg(command).output().unwrap();
+    let (serving, asked) = m.older_daemon(speaks);
+    for command in ["holders", "restart", "restart --check"] {
+        let out = m.cmd(&bin).args(command.split(' ')).output().unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(3), "yori {command}: {said}");
-        assert!(said.contains("from before holders"), "yori {command}: {said}");
+        assert!(said.contains("is older than 0.1.1") && said.contains("Stop it"), "yori {command}: {said}");
     }
-    // Nothing else of an older protocol is left: the CLI says what to do.
     let ls = m.cmd(&bin).arg("ls").output().unwrap();
     let said = String::from_utf8_lossy(&ls.stderr);
     assert!(!ls.status.success(), "{said}");
-    assert!(said.contains("is an older build; `yori restart` moves it onto this one"), "{said}");
-    let refused = format!("protocol {} is not supported (this daemon speaks 1)", yori_proto::PROTOCOL_VERSION);
+    assert!(said.contains("is older than 0.1.1 and can't hand its terminals over to this build: stop it"), "{said}");
+    let refused = format!("protocol {} is not supported (this daemon speaks {speaks})", yori_proto::PROTOCOL_VERSION);
     assert!(said.contains(&refused), "{said}");
     assert!(asked.lock().unwrap().is_empty(), "nothing was asked of it");
     serving.abort();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_m2_daemon_is_asked_to_hand_over_in_protocol_2() {
-    // The bridge. An M2 daemon speaks versions 1 to 3.
-    let m = Machine::new();
-    let bin = m.build(1);
-    let (serving, asked) = m.older_daemon(3);
-    // The binary says the version it was stamped with; this process
-    // (whose daemons say the crate's) only reads its build.
-    let me = yori_proto::BuildInfo { version: V.into(), ..yori_daemon::version::build_of(&bin).unwrap() };
-
-    let ls = m.cmd(&bin).arg("ls").output().unwrap();
-    let said = String::from_utf8_lossy(&ls.stderr);
-    assert!(!ls.status.success() && said.contains("`yori restart` moves it onto this one"), "{said}");
-    let holders = m.cmd(&bin).arg("holders").output().unwrap();
-    let listed = String::from_utf8_lossy(&holders.stdout);
-    assert!(holders.status.success(), "{}", String::from_utf8_lossy(&holders.stderr));
-    // The stand-in runs in this process, whose daemons say the crate's version.
-    let v = yori_daemon::version::current();
-    assert!(listed.starts_with(&format!("daemon {v} (build m2build00000)")), "{listed}");
-    assert!(listed.contains("limits: unknown (the running daemon is an older build"), "{listed}");
-
-    let check = m.cmd(&bin).args(["restart", "--check"]).output().unwrap();
-    let said = String::from_utf8_lossy(&check.stdout);
-    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
-    assert!(said.contains("can hand 2 terminals over to"), "{said}");
-    // What it was sent is M2's `Status` and `Handover` (with this build), byte for byte.
-    let handover = |check: bool| {
-        let body = postcard::to_stdvec(&(&me, false, check)).unwrap();
-        [vec![12], body].concat()
-    };
-    assert_eq!(*asked.lock().unwrap(), [vec![11], vec![11], handover(true)]);
-
-    // The restart itself: it hands over, and this build's daemon starts.
-    let out = m.cmd(&bin).arg("restart").output().unwrap();
-    let said = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("handing 2 terminals over to") && said.contains(&format!("restarted onto {me}")), "{said}");
-    assert_eq!(asked.lock().unwrap().last(), Some(&handover(false)));
-    serving.await.unwrap();
-    let mut c = m.connect().await;
-    let status = c.status().await;
-    assert_eq!(status.build.build, me.build);
-    m.track(status.pid);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1359,11 +1525,10 @@ async fn the_next_daemon_waits_for_the_one_handing_over_to_let_go() {
     let old_pid = m.children.lock().unwrap()[0].id();
     m.connect().await.create("work", vec!["/bin/cat".into()]).await;
 
-    let mut asking = m.connect().await;
-    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 0, terminals: 1 });
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 1, terminals: 1 });
     let (lines, said) = std::sync::mpsc::channel();
     let next = m.spawn_daemon(&new, &["--after-handover"], 0, lines);
-    m.track(next.id());
     // The old daemon still holds the home: the new one waits for it.
     assert_eq!(yori_daemon::lock::holder(&m.home), Some(old_pid));
     assert!(said.try_recv().is_err(), "the new daemon started while the old one held the home");
@@ -1381,6 +1546,40 @@ async fn the_next_daemon_waits_for_the_one_handing_over_to_let_go() {
     assert_eq!(status.terminals.len(), 1);
     m.children.lock().unwrap().push(next);
     m.connect().await.end("work").await;
+}
+
+/// A test that ends while a hand-over is under way, its successor still
+/// waiting for the home and never made known to the machine (as the one
+/// `yori restart` starts isn't), leaves nothing running: the machine
+/// stops the successor with everything else of its own, before the daemon
+/// handing over lets go of the home. Stopped later, it would take the
+/// home once that daemon is stopped, and run on after the home is removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successor_still_waiting_for_the_home_is_stopped_with_its_machine() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let m = Machine::new();
+    let (old, new) = (m.build(1), m.build(2));
+    m.start_daemon(&old);
+    m.connect().await.create("work", vec!["/bin/cat".into()]).await;
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 1, terminals: 1 });
+    let mut next =
+        m.cmd(&new).args(["daemon", "--after-handover"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let pid = next.id();
+    // Waited for here, at once, so whatever ends it finds it gone.
+    let (ended, ending) = std::sync::mpsc::channel();
+    std::thread::spawn(move || ended.send(next.wait().unwrap()));
+
+    drop(m);
+    drop(asking);
+    let ended = ending.recv_timeout(WAIT);
+    if ended.is_err() {
+        // It outlived its machine: this test stops it.
+        // SAFETY: kill has no memory effects; the successor is this test's child.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+    let signal = ended.as_ref().ok().and_then(|status| status.signal());
+    assert_eq!(signal, Some(libc::SIGKILL), "the machine didn't stop the successor: {ended:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1421,8 +1620,8 @@ async fn output_printed_during_the_handover_is_replayed_exactly() {
     alice.attach("printer").await;
     alice.until_screen_shows("before-42").await;
 
-    let mut asking = m.connect().await;
-    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 0, terminals: 1 });
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 1, terminals: 1 });
     // No daemon is watching now: the program prints into its holder.
     std::fs::write(&go, b"go\n").unwrap();
     assert_eq!(wait_for_fifo(&printed).trim(), "");
@@ -1431,7 +1630,6 @@ async fn output_printed_during_the_handover_is_replayed_exactly() {
 
     m.start_daemon(&new);
     let mut bob = m.connect().await;
-    m.track(bob.status().await.pid);
     bob.attach("printer").await;
     bob.until_screen_shows("during-the-6").await;
     let text = bob.screen.text();
@@ -1441,22 +1639,27 @@ async fn output_printed_during_the_handover_is_replayed_exactly() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn install_refuses_an_older_build_or_another_generation_and_installs_nothing() {
+async fn install_refuses_a_build_that_cant_take_over_even_forced_and_installs_nothing() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install.sh");
-    let newer = yori_proto::BuildInfo { version: "9.9.9".into(), ..yori_daemon::version::info("newerbuild00") };
-    let other = yori_proto::BuildInfo {
-        generation: yori_proto::holder::GENERATION + 1,
-        ..yori_daemon::version::info("othergen0000")
-    };
-    for (running, why) in [(newer, "older than the running"), (other, "generation")] {
+    for force in [&[][..], &["--force"][..]] {
         let m = Machine::new();
         let bin = m.build(1);
-        let serving = m.in_process_daemon(running).await;
+        // The running daemon's clients keep notes, which this build's
+        // don't: it can't read them.
+        let mut clients = yori_client::session_chat::file_kinds();
+        clients.push(notes());
+        let serving = m.in_process_daemon(yori_daemon::version::info("runningbuild"), clients).await;
+        std::fs::create_dir_all(m.home.join("notes")).unwrap();
+        let note = m.home.join("notes").join("first");
+        std::fs::write(&note, [&b"yorinote"[..], &1u32.to_be_bytes()].concat()).unwrap();
         let dir = m.bins.join("bin");
-        let out = m.cmd(Path::new("/bin/bash")).arg(&script).arg(&dir).env("YORI_INSTALL_FROM", &bin).output().unwrap();
+        let mut install = m.cmd(Path::new("/bin/bash"));
+        install.arg(&script).args(force).arg(&dir).env("YORI_INSTALL_FROM", &bin);
+        let out = install.output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(!out.status.success(), "{said}");
-        assert!(said.contains(why) && said.contains("nothing was replaced"), "{said}");
+        let why = format!("{} (notes file) is in file major 1", note.display());
+        assert!(said.contains(&why) && said.contains("nothing was replaced"), "{force:?}: {said}");
         assert!(!dir.join("yori").exists(), "nothing was installed: {said}");
         serving.abort();
     }
@@ -1474,6 +1677,48 @@ async fn install_refuses_an_older_build_or_another_generation_and_installs_nothi
     assert!(!out.status.success() && said.contains("missing or isn't a working yori binary"), "{said}");
 }
 
+/// A kind of file a running daemon's clients keep and this build's don't:
+/// each in `notes/` of the home, starting `yorinote`, in file major 1.
+fn notes() -> FileKind {
+    const NOTES: &[Step] = &[Step::Each(|_| true)];
+    let lies = Lies::Magic { folder: |home| home.join("notes"), path: NOTES, magic: b"yorinote", body: Body::Whole };
+    FileKind { kind: "notes".into(), reads: 1..=1, first_major: 1, knows: Vec::new(), lies }
+}
+
+/// A file of the chat folder, which only clients open, is checked as the
+/// daemon's own files are: a successor that doesn't read its kind is
+/// refused naming it, and one that does takes over. Only the places its
+/// kind's files are at are checked: a copy set aside, or another file in
+/// its chat's folder, isn't one, whatever its first bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successor_that_doesnt_read_a_chat_folder_file_is_refused_naming_it() {
+    let m = Machine::new();
+    let clients = yori_client::session_chat::file_kinds();
+    let chat_state = clients.iter().find(|kind| kind.kind == "chat-state").unwrap();
+    let Lies::Magic { folder, magic, .. } = &chat_state.lies else { panic!("{:?}", chat_state.lies) };
+    let state = folder(&m.home).join("chats").join("0a1b").join("state");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    let header = [&magic[..], &chat_state.reads.end().to_be_bytes()].concat();
+    std::fs::write(&state, &header).unwrap();
+    for other in ["state.corrupt-1", "pieces"] {
+        std::fs::write(state.with_file_name(other), &header).unwrap();
+    }
+    let serving = m.in_process_daemon(yori_daemon::version::info("runningbuild"), clients.clone()).await;
+    let mut asking = m.connect_in_major_one().await;
+    let release = yori_daemon::version::release_of(yori_daemon::version::current());
+    let mut successor = yori_daemon::this_build_as_successor(release, "nextbuild000", &clients);
+    successor.files.retain(|reading| reading.kind != "chat-state");
+    let why = asking.refused(ClientMsg::Handover { id: 1, successor, force: true, check: true }).await;
+    let major = chat_state.reads.end();
+    assert!(why.contains(&format!("{} (chat-state file) is in file major {major}", state.display())), "{why}");
+    assert!(!why.contains("corrupt") && !why.contains("pieces"), "{why}");
+    let successor = yori_daemon::this_build_as_successor(release, "nextbuild000", &clients);
+    let asked = ClientMsg::Handover { id: 1, successor, force: false, check: true };
+    asking.send(asked).await;
+    assert_eq!(asking.answer().await, ServerMsg::HandoverOk { id: 1, terminals: 0 });
+    serving.abort();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconnecting_attach_never_starts_a_daemon_of_its_own() {
     let m = Machine::new();
@@ -1484,8 +1729,8 @@ async fn a_reconnecting_attach_never_starts_a_daemon_of_its_own() {
     pat.until("you drive", 0);
     let mark = pat.len();
 
-    let mut asking = m.connect().await;
-    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 0, terminals: 1 });
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 1, terminals: 1 });
     drop(asking);
     m.wait_for_started_daemons_to_exit();
     let reconnecting = pat.until("reconnecting", mark);
@@ -1495,7 +1740,6 @@ async fn a_reconnecting_attach_never_starts_a_daemon_of_its_own() {
     m.start_daemon(&new);
     let redrawn = pat.until("you drive", reconnecting);
     let status = m.connect().await.status().await;
-    m.track(status.pid);
     assert_eq!(status.build.build, yori_daemon::version::build_of(&new).unwrap().build);
     // The attach (the old binary) never started one: anything started in
     // the background logs to daemon.log.
@@ -1926,70 +2170,6 @@ async fn the_command_line_addresses_terminals_and_refuses_to_pick_one() {
     assert_eq!(ls, "no sessions; start one with `yori new`\n");
 }
 
-/// The version 2 bridge's proof, with a real M2 build: its daemon with two
-/// terminals (no systemd user manager in reach: the environment is
-/// cleared), then this build's `yori restart`, which asks it in protocol
-/// version 2. Each terminal is kept: the same program, with its screen.
-/// `just m2-bridge` builds M2's `yori` and runs this.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs an M2 build of yori in YORI_M2_BIN: `just m2-bridge` builds one and runs this"]
-async fn an_m2_build_hands_every_terminal_over_to_this_one_with_its_screen() {
-    let m2 =
-        PathBuf::from(std::env::var_os("YORI_M2_BIN").expect("YORI_M2_BIN: an M2 build of yori (`just m2-bridge`)"));
-    let m = Machine::new();
-    let bin = m.build(1);
-    m.start_daemon(&m2);
-    let shell = m.shell();
-    let mut pids = Vec::new();
-    for name in ["one", "two"] {
-        let folder = m.home.join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        let mut args = vec!["new", name, "--"];
-        args.extend(shell.iter().map(String::as_str));
-        let mut t = Pty::spawn_in(&m, &m2, &args, &folder);
-        t.until("you drive", 0);
-        t.types(format!("echo before-{name}-$((6*7)) pid-$$\r").as_bytes());
-        let at = t.until(&format!("before-{name}-42 pid-"), 0);
-        let end = t.until("\r", at);
-        let pid = String::from_utf8_lossy(&t.seen.0.lock().unwrap()[at..end - 1]).into_owned();
-        assert!(!pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()), "{pid:?}");
-        t.types(b"\x1dd");
-        t.until("[detached]", 0);
-        pids.push(pid);
-    }
-    let listed = m.cmd(&m2).arg("ls").output().unwrap();
-    assert!(String::from_utf8_lossy(&listed.stdout).lines().count() == 2, "{listed:?}");
-
-    // This build restarts it: M2's daemon is asked in protocol 2.
-    let out = m.cmd(&bin).arg("restart").output().unwrap();
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success(), "{said}");
-    assert!(said.contains("handing 2 terminals over to") && said.contains("2 terminals kept"), "{said}");
-    let mut c = m.connect().await;
-    let now = c.status().await;
-    m.track(now.pid);
-    // The same binary, by its hash: the version string the daemon says is
-    // stamped into it (`0.4.14+a1b2c3d.local`), which this test's own copy
-    // of the version crate isn't, so only the build id is compared.
-    assert_eq!(now.build.build, yori_daemon::version::build_of(&bin).unwrap().build);
-    assert_eq!(now.terminals.len(), 2, "{now:?}");
-    assert!(now.terminals.iter().all(|t| t.approximate.is_none()), "every screen exact: {now:?}");
-
-    // Each the same program, with its screen.
-    for (name, pid) in ["one", "two"].into_iter().zip(&pids) {
-        let mut t = Pty::spawn(&m, &bin, &["attach", name]);
-        t.until(&format!("before-{name}-42 pid-{pid}"), 0);
-        t.until("you drive", 0);
-        let from = t.len();
-        t.types(format!("echo after-{name}-$((5*5)) pid-$$\r").as_bytes());
-        t.until(&format!("after-{name}-25 pid-{pid}"), from);
-        t.types(b"\x1dd");
-        t.until("[detached]", 0);
-        let ended = m.cmd(&bin).args(["kill", name]).output().unwrap();
-        assert!(ended.status.success(), "{ended:?}");
-    }
-}
-
 /// A kept terminal whose holder dies while the daemon runs is listed `lost
 /// (kept)` (not running, read-only), and comes back as a fresh login shell
 /// in its folder, as itself, when the daemon next starts.
@@ -2027,6 +2207,8 @@ async fn a_kept_terminal_lost_while_the_daemon_runs_comes_back_when_it_next_star
     while !alice.lost {
         alice.next().await.expect("the daemon stays up");
     }
+    let socket = m.home.join("holders").join(format!("{holder}.sock"));
+    assert!(!socket.exists() && !socket.with_extension("major").exists(), "the dead holder's files are removed");
     let mut carol = m.connect().await;
     let status = carol.status().await;
     assert_eq!(status.lost, ["work/1"]);
@@ -2150,10 +2332,12 @@ async fn a_kept_terminal_back_after_a_reboot_takes_exec_file_and_put_and_an_exit
     // Written down before the reboot, as the daemon does in the background.
     assert!(
         eventually(WAIT, async || holds({
-            yori_daemon::state::load_sessions(&m.home).ok().flatten().is_some_and(|f| {
-                f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.id == work_id && t.keep)
-                    && f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.ended.is_some())
-            })
+            yori_daemon::state::load_sessions(&m.home).ok().and_then(yori_daemon::state::Loaded::value).is_some_and(
+                |f| {
+                    f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.id == work_id && t.keep)
+                        && f.sessions.iter().flat_map(|s| &s.terminals).any(|t| t.ended.is_some())
+                },
+            )
         }))
         .await
         .is_ok(),
@@ -2234,6 +2418,21 @@ async fn a_kept_terminal_back_after_a_reboot_takes_exec_file_and_put_and_an_exit
 // the new build in the same process, so the manager keeps tracking it. It
 // copies the new build from the binary it was started from, as a server's
 // unit runs `~/.local/bin/yori`, so each test installs there.
+
+/// What a daemon a test holds says once it holds before it says it
+/// listens ([`Machine::start_daemon_held`]).
+pub(crate) const HELD_BEFORE_LISTENING: &str = "held before it says it listens";
+
+/// What a daemon a test holds says once it holds before it restarts in
+/// place.
+pub(crate) const HELD_BEFORE_RESTARTING: &str = "held before it restarts in place";
+
+/// Send SIGINT, as `yori stop` does, to `pid`, a daemon this test started.
+pub(crate) fn interrupt(pid: u32) {
+    // SAFETY: a signal to a daemon this test started and hasn't waited for.
+    let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) };
+    assert_eq!(sent, 0, "{}", std::io::Error::last_os_error());
+}
 
 /// The lines the daemons of `m` wrote that contain `what`.
 fn said_with(m: &Machine, what: &str) -> Vec<String> {
@@ -2460,6 +2659,65 @@ async fn an_update_that_restarts_the_daemon_in_place_is_reaped_by_the_image_it_r
     no_zombie_child_of(pid).await;
 }
 
+/// A SIGINT sent while a daemon's next image, restarted in place, holds
+/// before it says it listens stops that image cleanly: the next image
+/// blocks it as the first did (the mask crosses the exec), so it waits
+/// pending until the image takes it and never takes the default action.
+#[test]
+fn a_sigint_before_the_next_image_listens_stops_a_daemon_restarted_in_place() {
+    let m = Machine::new();
+    let (pid, mut holds, restarting) = restarting_held(&m);
+    m.until_said(HELD_BEFORE_RESTARTING, 1);
+    writeln!(holds).unwrap();
+    m.until_said(HELD_BEFORE_LISTENING, 2);
+    interrupt(pid);
+    drop(holds);
+    stopped_cleanly(&m, restarting);
+}
+
+/// A SIGINT that comes once a daemon has stopped serving to restart in
+/// place, before it execs, stops the next image before it ever serves:
+/// the first image took it and hands it over in what the exec carries.
+#[test]
+fn a_sigint_as_a_daemon_restarts_in_place_stops_the_next_image() {
+    let m = Machine::new();
+    let (pid, holds, restarting) = restarting_held(&m);
+    m.until_said(HELD_BEFORE_RESTARTING, 1);
+    interrupt(pid);
+    // Every hold goes: the first image execs, and the next stops.
+    drop(holds);
+    stopped_cleanly(&m, restarting);
+    // Only the first image said it listens.
+    assert_eq!(said_with(&m, "daemon listening on").len(), 1, "{:?}", m.said.lock().unwrap());
+}
+
+/// A service daemon of build 1, started from [`Machine::installed`] and
+/// held where a test may hold it, let go on to serve, then asked to
+/// restart in place onto build 2 by `yori restart`, left running: its
+/// pid, its stdin (a line lets the next hold go) and the restart.
+fn restarting_held(m: &Machine) -> (u32, std::process::ChildStdin, Child) {
+    let first = m.build_at(&m.installed(), 1);
+    let mut holds = m.start_daemon_held(&first, &["--service"]);
+    let pid = m.children.lock().unwrap()[0].id();
+    writeln!(holds).unwrap();
+    m.until_said("daemon listening on", 1);
+    let next = m.install(2, true);
+    let restarting = m.cmd(&next).arg("restart").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    (pid, holds, restarting)
+}
+
+/// `m`'s first daemon exited 0 by itself, its socket removed and its lock
+/// free; `restarting`, the `yori restart` that asked it to restart in
+/// place, is ended.
+fn stopped_cleanly(m: &Machine, mut restarting: Child) {
+    let ended = m.ended(0);
+    let _ = restarting.kill();
+    let _ = restarting.wait();
+    assert_eq!(ended.code(), Some(0), "{ended:?}: {:?}", m.said.lock().unwrap());
+    assert!(!m.home.join("daemon.sock").exists(), "its socket stayed");
+    assert_eq!(yori_daemon::lock::holder(&m.home), None, "its lock is held");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_in_place_whose_exec_fails_carries_on_in_the_old_image_unsealed() {
     let m = Machine::new();
@@ -2480,8 +2738,8 @@ async fn a_restart_in_place_whose_exec_fails_carries_on_in_the_old_image_unseale
     let installed = m.install(2, false);
     let new = build_id(&installed);
     m.place_unrunnable_copy_of(&installed);
-    let mut asking = m.connect().await;
-    assert_eq!(asking.hand_over_in_place_to(&installed).await, ServerMsg::HandingOverInPlace { id: 0, terminals: 1 });
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_in_place_to(&installed).await, ServerMsg::HandingOverInPlace { id: 1, terminals: 1 });
     // It handed over, its screens saved in `restart.state`: it says so,
     // as that file goes again once it carries on (perhaps already: it
     // execs within `in_place_wait` of its answer).
@@ -2562,9 +2820,9 @@ async fn a_restart_in_place_copies_only_the_binary_the_daemon_started_from() {
     // A build elsewhere, named by its build: the daemon looks only at the
     // binary it was started from, which is still build 1.
     let elsewhere = m.build(2);
-    let mut asking = m.connect().await;
-    let successor = yori_daemon::version::build_of(&elsewhere).unwrap();
-    let why = asking.refused(ClientMsg::HandoverInPlace { id: 0, successor, force: false }).await;
+    let mut asking = m.connect_in_major_one().await;
+    let successor = successor_at(&elsewhere);
+    let why = asking.refused(ClientMsg::HandoverInPlace { id: 1, successor, force: false }).await;
     let (installed, one) = (m.installed(), build_id(&m.installed()));
     assert!(why.contains(&format!("{} (the binary this daemon starts from) is build {one}", installed.display())));
     assert!(why.contains("nothing changed"), "{why}");
@@ -2573,6 +2831,31 @@ async fn a_restart_in_place_copies_only_the_binary_the_daemon_started_from() {
     assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     // Nothing was handed over: the daemon still serves, and starts terminals.
     drop(asking);
+    let mut bob = m.connect().await;
+    bob.create("fresh", vec!["/bin/cat".into()]).await;
+    let status = bob.status().await;
+    assert_eq!((status.terminals.len(), status.build.build), (2, one));
+    bob.end("work").await;
+    bob.end("fresh").await;
+}
+
+/// A restart in place checks its successor as a hand-over does, before
+/// anything is copied: refused, with `--force` too, it changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_in_place_onto_a_successor_that_cant_take_over_is_refused_copying_nothing() {
+    let m = Machine::new();
+    m.start_service_daemon(1);
+    m.connect().await.create("work", vec!["/bin/cat".into()]).await;
+    let one = build_id(&m.installed());
+    let installed = m.install(2, false);
+    let mut asking = m.connect_in_major_one().await;
+    let mut successor = successor_at(&installed);
+    successor.holder_majors.retain(|&major| major != 1);
+    let why = asking.refused(ClientMsg::HandoverInPlace { id: 1, successor, force: true }).await;
+    assert!(why.contains("a holder of protocol major 1, which it doesn't speak, runs"), "{why}");
+    assert!(!m.copy_of(&build_id(&installed)).exists(), "nothing was copied");
+    drop(asking);
+    // Nothing was handed over: the daemon still serves, and starts terminals.
     let mut bob = m.connect().await;
     bob.create("fresh", vec!["/bin/cat".into()]).await;
     let status = bob.status().await;
@@ -2591,14 +2874,14 @@ async fn of_two_restarts_in_place_at_once_one_is_refused_and_the_other_restarts_
     // comes before the copy, so either order is that).
     let installed = m.install(2, false);
     let new = build_id(&installed);
-    let (mut a, mut b) = (m.connect().await, m.connect().await);
-    let build = yori_daemon::version::build_of(&installed).unwrap();
-    a.send(ClientMsg::HandoverInPlace { id: 0, successor: build.clone(), force: false }).await;
-    b.send(ClientMsg::HandoverInPlace { id: 0, successor: build, force: false }).await;
+    let (mut a, mut b) = (m.connect_in_major_one().await, m.connect_in_major_one().await);
+    let build = successor_at(&installed);
+    a.send(ClientMsg::HandoverInPlace { id: 1, successor: build.clone(), force: false }).await;
+    b.send(ClientMsg::HandoverInPlace { id: 1, successor: build, force: false }).await;
     let (ra, rb) = (a.reply().await, b.reply().await);
     let refused =
         |r: &ServerMsg| matches!(r, ServerMsg::Error { message, .. } if message.contains("already handing over"));
-    let in_place = |r: &ServerMsg| *r == ServerMsg::HandingOverInPlace { id: 0, terminals: 1 };
+    let in_place = |r: &ServerMsg| *r == ServerMsg::HandingOverInPlace { id: 1, terminals: 1 };
     assert!((in_place(&ra) && refused(&rb)) || (in_place(&rb) && refused(&ra)), "{ra:?}\n{rb:?}");
     drop(a);
     drop(b);
@@ -2618,8 +2901,8 @@ async fn a_restart_in_place_whose_asker_never_hangs_up_still_restarts() {
     let pid = m.start_service_daemon(1);
     m.connect().await.create("work", vec!["/bin/cat".into()]).await;
     let installed = m.install(2, true);
-    let mut asking = m.connect().await;
-    assert_eq!(asking.hand_over_in_place_to(&installed).await, ServerMsg::HandingOverInPlace { id: 0, terminals: 1 });
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_in_place_to(&installed).await, ServerMsg::HandingOverInPlace { id: 1, terminals: 1 });
     // The asker stays connected: within the wait, the daemon execs anyway,
     // which ends the asker's connection, and whoever connected meanwhile
     // is answered by the new build.
@@ -2646,8 +2929,8 @@ async fn an_asker_hanging_up_after_a_timed_exec_failed_never_stops_the_daemon() 
     let old = build_id(&m.installed());
     let installed = m.install(2, false);
     m.place_unrunnable_copy_of(&installed);
-    let mut asking = m.connect().await;
-    assert_eq!(asking.hand_over_in_place_to(&installed).await, ServerMsg::HandingOverInPlace { id: 0, terminals: 1 });
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_in_place_to(&installed).await, ServerMsg::HandingOverInPlace { id: 1, terminals: 1 });
     // The copy is unrunnable, and the asker stays connected past the wait:
     // the daemon tries the exec anyway, which fails, and it carries on.
     let mut bob = m.connect().await;
@@ -2711,4 +2994,76 @@ async fn a_stale_daemon_lock_file_never_makes_a_service_daemon_exit() {
     let status = m.connect().await.status().await;
     assert_eq!(status.pid, pid);
     assert_eq!(yori_daemon::lock::holder(&m.home), Some(pid));
+}
+
+/// A home removed and made again while the next daemon waited for the one
+/// handing over, with a daemon started in the new home meanwhile: once the
+/// one handing over lets go of the old home's lock, the waiting daemon
+/// finds that lock is no longer the home's and refuses to start, and the
+/// new home's daemon is never cut off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successor_whose_home_was_made_again_while_it_waited_refuses_and_the_new_daemon_stays_reachable() {
+    let m = Machine::new();
+    let (old, new) = (m.build(1), m.build(2));
+    m.start_daemon(&old);
+    let mut asking = m.connect_in_major_one().await;
+    assert_eq!(asking.hand_over_to(&new).await, ServerMsg::HandoverOk { id: 1, terminals: 0 });
+    let (lines, said) = std::sync::mpsc::channel();
+    let next = m.spawn_daemon(&new, &["--after-handover"], 0, lines);
+    m.children.lock().unwrap().push(next);
+    let waiting = lines_until(&said, "waiting up to");
+    assert!(waiting.last().is_some_and(|l| l.contains("for the daemon handing over to let go of")), "{waiting:?}");
+
+    m.make_home_again();
+    m.start_daemon(&old);
+    let fresh = m.children.lock().unwrap()[2].id();
+    drop(asking); // the daemon handing over exits, letting go of the old home's lock
+    let ended = lines_until(&said, "<closed>");
+    let replaced = format!(
+        "the home {} was removed, or removed and made again, while this daemon waited for it",
+        m.home.display()
+    );
+    assert!(ended.iter().any(|l| l.contains(&replaced)), "{ended:?}");
+    assert!(!m.children.lock().unwrap()[1].wait().unwrap().success());
+    let status = m.connect().await.status().await;
+    assert_eq!(status.pid, fresh, "the new home's daemon answers");
+    assert_eq!(yori_daemon::lock::holder(&m.home), Some(fresh));
+}
+
+/// A socket file something answers on is never taken for a dead daemon's,
+/// even with the home's lock free: it is left as it is, and the daemon
+/// refuses to start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_socket_something_answers_on_is_never_removed_and_the_daemon_refuses_to_start() {
+    let m = Machine::new();
+    let bin = m.build(1);
+    let socket = m.home.join("daemon.sock");
+    let answering = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (lines, said) = std::sync::mpsc::channel();
+    let daemon = m.spawn_daemon(&bin, &[], 0, lines);
+    m.children.lock().unwrap().push(daemon);
+    let ended = lines_until(&said, "<closed>");
+    let refused = format!("another daemon answers on {}: not starting", socket.display());
+    assert!(ended.iter().any(|l| l.contains(&refused)), "{ended:?}");
+    assert!(!m.children.lock().unwrap()[0].wait().unwrap().success());
+    // Still this test's socket: a connection reaches its listener.
+    answering.set_nonblocking(true).unwrap();
+    let _reaching = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    let reached = eventually_blocking(WAIT, || answering.accept().map(drop).map_err(drop));
+    assert!(reached.is_ok(), "the socket was replaced");
+}
+
+/// The lines a daemon spawned by [`Machine::spawn_daemon`] says, up to the
+/// first that contains `until` (`<closed>`: until its stderr closes), or
+/// until it says it listens or its stderr closes, that one last.
+fn lines_until(said: &std::sync::mpsc::Receiver<(usize, String)>, until: &str) -> Vec<String> {
+    let mut seen = Vec::new();
+    loop {
+        let (_, line) = said.recv_timeout(WAIT).unwrap_or_else(|_| panic!("waited for {until:?}: {seen:?}"));
+        let last = line.contains(until) || line.contains("listening on") || line == "<closed>";
+        seen.push(line);
+        if last {
+            return seen;
+        }
+    }
 }

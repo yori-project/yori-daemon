@@ -26,7 +26,8 @@ const ASKED_AFTER: u64 = 77;
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_an_untrusted_member_sends_is_acted_on_and_its_chat_watch_says_why_first() {
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess);
+    let mut config =
+        Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let d = Daemon::start(config).await.unwrap();
     let mut alice = Link::connect(&d, None).await;
@@ -198,7 +199,8 @@ fn busy_chat_watch(conn: &crate::Conn) -> Arc<Notify> {
 }
 
 async fn in_process(home: &Scratch) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess);
+    let mut config =
+        Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess, Vec::new());
     config.any_port = true;
     Daemon::start(config).await.unwrap()
 }
@@ -296,7 +298,7 @@ impl Link {
     /// The next message, credit granted for it; `None` once hung up.
     async fn read(&mut self) -> Option<(u16, ServerMsg)> {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("the daemon is quiet").ok()??;
-        let (channel, msg) = proto::decode_server_on(&frame, proto::PROTOCOL_VERSION).unwrap();
+        let (channel, msg) = proto::decode_on::<ServerMsg>(&frame).unwrap();
         if msg.credited() > 0 {
             let credit = ClientMsg::Credit { bytes: u32::try_from(msg.credited()).unwrap() };
             let _ = proto::send_on(&mut self.wr, channel, &credit).await;

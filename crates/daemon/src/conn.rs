@@ -62,9 +62,6 @@ pub(crate) struct Conn {
     pub(crate) flushes: Arc<Mutex<BTreeMap<u64, tokio::sync::oneshot::Sender<()>>>>,
     /// The `Looking` reports it sent, bounded.
     pub(crate) looking: Arc<Mutex<LookingGate>>,
-    /// The version it said hello in: what it is told as values (version
-    /// 20 on) and what in words.
-    pub(crate) version: u32,
     /// Where it was made from: from inside a terminal, its
     /// grant and person are that terminal's starter's.
     pub(crate) caller: MadeFrom,
@@ -169,15 +166,11 @@ impl Conn {
     }
 
     /// What it is told when what it asked for fails with `e` (request
-    /// `id`, if it had one): a value where the daemon has one and it reads
-    /// version 20 ([`terminal::Told`]), else the daemon's
-    /// words, as ever.
+    /// `id`, if it had one): a value where the daemon has one
+    /// ([`terminal::Told`]), else the daemon's words.
     pub(crate) fn refused(&self, id: Option<u64>, e: &anyhow::Error) -> ServerMsg {
         let words = || ServerMsg::Error { id, message: format!("{e:#}") };
         let Some(told) = e.downcast_ref::<terminal::Told>() else { return words() };
-        if self.version < proto::TELLS_SINCE {
-            return words();
-        }
         match (told, id) {
             (terminal::Told::NotNow { by, seconds }, Some(id)) => {
                 let refusal = proto::Refusal::NotNow { by: by.told(self.person()), seconds: *seconds };

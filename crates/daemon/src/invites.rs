@@ -135,9 +135,6 @@ struct Waiter {
     conn: u64,
     channel: u16,
     out: mpsc::Sender<(u16, yori_proto::ServerMsg)>,
-    /// The version its connection said hello in: told how the invite ended
-    /// as a value from 20, in words before.
-    version: u32,
     /// Its connection's device key (this machine's own on its own socket
     /// or from inside a terminal here): whose yes lets a joiner in, named
     /// to the joiner (the letter).
@@ -201,15 +198,15 @@ impl Daemon {
         self.decide_listening_again();
     }
 
-    /// The invite's listing: never its code.
-    fn invite_info(&self, i: &Invite) -> InviteInfo {
+    /// The invite's listing, never its code: none for a role this release can't read.
+    fn invite_info(&self, i: &Invite) -> Option<InviteInfo> {
         let anywhere = i.anywhere.then(|| self.key_address().ok()).flatten().map(|address| address.to_string());
         let session_name = self.sessions.lock().unwrap().get(i.session).map(|s| s.name().to_string());
-        InviteInfo {
+        Some(InviteInfo {
             id: i.id,
             session: i.session,
             session_name,
-            role: i.role.into(),
+            role: (*i.role.known()?).into(),
             expires: i.expires,
             uses: i.uses,
             failures: i.failures,
@@ -218,7 +215,7 @@ impl Daemon {
             // own.
             expires_in: Some(u32::try_from(i.expires.saturating_sub(identity::now())).unwrap_or(u32::MAX)),
             anywhere,
-        }
+        })
     }
 
     pub(crate) fn invites_owner_only(&self, conn: &Conn) -> Result<()> {
@@ -274,7 +271,7 @@ impl Daemon {
         let made = Happened::InviteMade { invite: invite.id, by: conn.told(), role: role.into(), seconds: expires };
         self.record_in(session, made);
         // It waits from the moment it is answered.
-        let info = InviteInfo { waiting: true, ..self.invite_info(&invite) };
+        let info = InviteInfo { waiting: true, ..self.invite_info(&invite).context("a new invite grants nothing")? };
         let msg = ServerMsg::Inviting { id, invite: info, code: Some(code.expose().to_string()) };
         self.open_invite_channel(conn, invite.id, msg).await
     }
@@ -284,12 +281,13 @@ impl Daemon {
         self.invites_owner_only(conn)?;
         let now = identity::now();
         let found = self.store_read(|t| t.live_invites(now).find(|i| i.id == invite).cloned())?;
-        let Some(found) = found else { bail!("there is no live invite {}", show_id(invite)) };
+        let Some(found) = found.and_then(|i| self.invite_info(&i)) else {
+            bail!("there is no live invite {}", show_id(invite))
+        };
         if self.invites.waiting.lock().unwrap().contains_key(&invite) {
             bail!("another connection already confirms who joins with invite {}", show_id(invite));
         }
-        let msg =
-            ServerMsg::Inviting { id, invite: InviteInfo { waiting: true, ..self.invite_info(&found) }, code: None };
+        let msg = ServerMsg::Inviting { id, invite: InviteInfo { waiting: true, ..found }, code: None };
         self.open_invite_channel(conn, invite, msg).await
     }
 
@@ -305,8 +303,8 @@ impl Daemon {
             if waiting.contains_key(&invite) {
                 bail!("another connection already confirms who joins with invite {}", show_id(invite));
             }
-            let (out, version) = (conn.out.clone(), conn.version);
-            waiting.insert(invite, Waiter { token, conn: conn.id, channel, out, version, key });
+            let out = conn.out.clone();
+            waiting.insert(invite, Waiter { token, conn: conn.id, channel, out, key });
         }
         // Made first: if this is dropped while it waits, nobody waits.
         let guard = WaitGuard { daemon: self.me.clone(), invite, token };
@@ -328,7 +326,7 @@ impl Daemon {
         self.invites_owner_only(conn)?;
         let now = identity::now();
         let live = self.store_read(|t| t.live_invites(now).cloned().collect::<Vec<_>>())?;
-        Ok(live.iter().map(|i| self.invite_info(i)).collect())
+        Ok(live.iter().filter_map(|i| self.invite_info(i)).collect())
     }
 
     /// `InviteRemove`: take a live invite away; a join with it in progress
@@ -341,7 +339,7 @@ impl Daemon {
         log!(self.config.log, "yori: invite {} was taken away", show_id(gone.id));
         let revoked = Happened::InviteEnded { invite: gone.id, how: InviteEnd::Revoked, by: Some(conn.told()) };
         self.record_in(gone.session, revoked);
-        self.invite_ended(invite, InviteEnd::Revoked, "it was taken away (`yori invite rm`)").await;
+        self.invite_ended(invite, InviteEnd::Revoked).await;
         Ok(())
     }
 
@@ -359,20 +357,16 @@ impl Daemon {
     }
 
     /// Invite `invite` lets nobody in any more, `how`: its waiting
-    /// connection is told (and stops waiting), as a value from version 20, else
-    /// in `words`; and so is any join asked meanwhile.
-    async fn invite_ended(&self, invite: u64, how: InviteEnd, words: &str) {
+    /// connection is told (and stops waiting), as a value; and so is any join
+    /// asked meanwhile.
+    async fn invite_ended(&self, invite: u64, how: InviteEnd) {
         // A joiner meanwhile is told how it ended, not that nobody waits.
         self.join_ends_with(invite, &how);
         let waiter = self.invites.waiting.lock().unwrap().remove(&invite);
         self.invites.asked.lock().unwrap().retain(|_, a| a.invite != invite);
         self.waiting_changed();
         if let Some(w) = waiter {
-            let msg = match w.version >= yori_proto::TELLS_SINCE {
-                true => ServerMsg::InviteOver { how },
-                false => ServerMsg::InviteEnded { why: words.to_string() },
-            };
-            tell(&w, msg).await;
+            tell(&w, ServerMsg::InviteOver { how }).await;
         }
     }
 

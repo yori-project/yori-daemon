@@ -165,6 +165,9 @@ pub struct Structure {
     /// build's structure file): show its terminals side by side, read-only,
     /// saying this.
     pub read_only: Option<String>,
+    /// How many of its tabs its machine keeps without showing them (a
+    /// later release's), none of them in `tabs`: say so.
+    pub kept_unseen: usize,
 }
 
 impl Structure {
@@ -276,6 +279,9 @@ pub struct Pins {
     pub pinned: Vec<Pinned>,
     /// Why they can't be changed now, if they can't.
     pub read_only: Option<String>,
+    /// How many pinned items the machine keeps without showing them (a
+    /// later release's), none of them in `pinned`: say so.
+    pub kept_unseen: usize,
 }
 
 /// A pin or a group, where an edit may name either.

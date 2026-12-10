@@ -1,7 +1,7 @@
 //! A terminal's events passed on to one channel within its credit: output,
 //! a redraw when it fell behind, and what control, asks and presence say.
 
-use crate::catch_up::{catch_up, end_message, said_by, send_history, taken_again};
+use crate::catch_up::{catch_up, end_message, said_by, send_history};
 use crate::credit::Credit;
 use crate::events::Events;
 use crate::terminal;
@@ -28,7 +28,7 @@ use yori_proto::{self as proto, ServerMsg};
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn forward(
     terminal: Arc<Terminal>,
-    (me, person, version): (u64, terminal::Person, u32),
+    (me, person): (u64, terminal::Person),
     channel: u16,
     mut events: broadcast::Receiver<Event>,
     already: Option<Event>,
@@ -121,41 +121,27 @@ pub(crate) async fn forward(
                 ServerMsg::AskWithdrawn { by, outcome: said_by(outcome, said, person) }
             }
             Ok(Event::AskEnded { .. } | Event::AskWithdrawn { .. }) => continue,
-            // Control ended with a private move: only a
-            // peer of 27 reads how; to an older one its presence says it.
-            Ok(Event::ControlMoved { how: terminal::How::TakenPrivate { .. }, .. })
-                if version < proto::PRIVATE_MOVE_SINCE =>
-            {
-                continue;
-            }
-            // How control moved, as a value: still told
-            // while behind, as asks are; never to an older client.
-            Ok(Event::ControlMoved { from, to, how }) if version >= proto::TELLS_SINCE => {
+            // How control moved, as a value: still told while behind, as
+            // asks are.
+            Ok(Event::ControlMoved { from, to, how }) => {
                 let told = |w: &Option<terminal::Who>| w.as_ref().map(|w| w.told(person));
                 ServerMsg::ControlMoved(proto::ControlMove { from: told(&from), to: told(&to), how: how.told(person) })
             }
-            Ok(Event::ControlMoved { .. }) => continue,
             Ok(Event::Unreachable) => ServerMsg::Error { id: None, message: unreachable_why(&terminal.address()) },
             Ok(Event::Notice { to, notice: terminal::Notice::TakenAgain }) if to == me => {
                 terminal.taken_again_sent(me);
-                taken_again(&terminal, version)
+                ServerMsg::Notice(proto::Notice::InputTakenAgain)
             }
-            Ok(Event::Notice { to, notice: terminal::Notice::KeysGoNowhere { driver } })
-                if to == me && version >= proto::TELLS_SINCE =>
-            {
+            Ok(Event::Notice { to, notice: terminal::Notice::KeysGoNowhere { driver } }) if to == me => {
                 ServerMsg::Notice(proto::Notice::KeysGoNowhere { driver: driver.map(|w| w.told(person)) })
             }
             // Keys held while its holder was reached again: refused as
             // they were sent, as any input is told, or dropped.
-            Ok(Event::Notice { to, notice: terminal::Notice::HeldRefused(told) }) if to == me => {
-                match (&told, version >= proto::TELLS_SINCE) {
-                    (terminal::Told::InputStopped { .. }, true) => ServerMsg::Notice(proto::Notice::InputStopped),
-                    (terminal::Told::InputRefusedOnce { .. }, true) => {
-                        ServerMsg::Notice(proto::Notice::InputRefusedOnce)
-                    }
-                    _ => ServerMsg::Error { id: None, message: told.to_string() },
-                }
-            }
+            Ok(Event::Notice { to, notice: terminal::Notice::HeldRefused(told) }) if to == me => match &told {
+                terminal::Told::InputStopped { .. } => ServerMsg::Notice(proto::Notice::InputStopped),
+                terminal::Told::InputRefusedOnce { .. } => ServerMsg::Notice(proto::Notice::InputRefusedOnce),
+                _ => ServerMsg::Error { id: None, message: told.to_string() },
+            },
             Ok(Event::Notice { to, notice: terminal::Notice::HeldDropped(why) }) if to == me => {
                 ServerMsg::Error { id: None, message: why }
             }
@@ -192,7 +178,9 @@ pub(crate) async fn forward(
                 // that went nowhere is told again from its next key.
                 terminal.nowhere_lost(me);
                 // Its notices were dropped with the rest: one still owed is said now.
-                if terminal.taken_again_owed(me) && send(taken_again(&terminal, version)).await.is_err() {
+                if terminal.taken_again_owed(me)
+                    && send(ServerMsg::Notice(proto::Notice::InputTakenAgain)).await.is_err()
+                {
                     return;
                 }
                 if let Some(how) = how {

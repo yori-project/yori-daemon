@@ -211,7 +211,38 @@ host, its slice), and takes that daemon on as it does one `yori restart`
 started; or `studio.daemon_starts_again()` starts it. A machine whose
 daemon is a release's, fetched and checked by its end, is
 `w.machine("studio").running(released.yori())`: its daemon, its holders,
-and its daemon started again run that `yori`.
+its daemon started again and its CLI people run that `yori`, a copy
+installed in the machine's scratch install folder (`bin/` beside its
+builds), as a person installs a release; a CLI person given
+`.cli_running(&yori)` runs that one instead, whatever the machine's.
+`.started_by_its_service_manager()` starts its daemon as the user unit or
+launch agent `yori connect` writes does (`yori daemon --service`), every
+time, so asked to restart it restarts in place, keeping its pid.
+`studio.installs_as_an_update(&yori)` installs another `yori` there as
+`yori update` installs a release it has fetched and checked: a copy beside
+the installed one is asked `yori restart --check`, then renamed over it,
+and the installed `yori restart` run, both of which must succeed; the
+harness then takes on the daemon, the same process restarted in place
+where its service manager started it, else the one the restart started,
+and checks that it runs the build installed.
+Before `yori restart --check`, the copy's `yori --version` must read as every
+release's `yori update` reads it: `yori <release> (<commit>)`, or
+`(<commit>, local build)`. Every restart the harness runs or is told of
+(`restarts_onto_a_new_build`, `takes_on_its_restarted_daemon`, an update)
+takes the daemon on the same way, in place or a new process, as the
+machine was started.
+`studio.refuses_restarting_onto(&yori, &["--force"])` runs that `yori`'s
+`yori restart --force` and expects it refused: it ends with neither 0 nor
+3 (no daemon to hand over to), and the same daemon, by pid and build,
+answers afterwards; it returns what was said, for its words. One that
+isn't refused, or that leaves another daemon answering, fails the step,
+that daemon taken on first so nothing outlives the run.
+The daemon's end reads the number each of its state files, screens and
+history files says it is at, by their headers as the architecture's
+"Persistence" lays them out: `studio.keeps_every_file_at(FileNumbers {
+state, structure, screen, history })?` checks at once that each is at its
+kind's number, the sessions and terminals files among them, and fails on
+a file set aside as unreadable.
 
 **Releases.** No run's daemon ever asks the real releases' host: the
 harness writes `check_for_updates = false` in every machine's and
@@ -242,14 +273,20 @@ releases' host lays them out: the release of a released `yori` the run
 uses, under `download/v<version>/` (with its static Linux build when a
 scenario reaches a server), and the latest release for a story that
 installs one (S-120), which becomes its latest (`latest/download/`) when
-`w.run_release_host()?.publishes_the_latest_release()` says so. A release
+`w.run_release_host()?.publishes_the_latest_release()` says so. A story
+that runs a pinned release's `yori connect` has the host serve that
+release too, under its version: `w.run_release_host()?.serves(released.its_files())`,
+with `Released::fetched_with_its_server_build(version)` (the daemon's end)
+fetching its static Linux build beside its `yori`. A release
 build checks what it fetches with the key built into it, so the release
 checks itself. S-120's machines each
 `runs_the_latest_release_stamped_older()`: their daemons restart (`yori
-restart --force`) onto the latest release's own `yori`, its version stamp
+restart`) onto the latest release's own `yori`, its version stamp
 rewritten in place to the release before it written as long
-(`release_build.rs`: `0.4.38` to `0.4.37`, `0.4.10` to `0.3.10`), so the
-update installs the real release from the run's host.
+(`release_build.rs`: `0.4.38` to `0.4.37`, `0.4.10` to `0.3.10`). Release
+order decides nothing, so the stamp keeps no daemon from taking over,
+and no `--force` is said. The update then installs the real release from
+the run's host.
 `studio.is_updated_and_reached_again()` waits for the update its daemon
 was asked for, takes on the daemon it restarted onto, and has the
 run's network reach it where it listens now. A protocol person
@@ -521,10 +558,16 @@ machine (`--on studio`, inserted after the command's name). Every
 machine's `config.toml` names it as the story does (`name = "studio"`), so
 that is the name it offers and the joiner's home records it under.
 `alice.sees_the_invite_end(&invite, "it expired")` waits for the invite to
-end saying that; `w.person("kai").on(&laptop).is_refused_joining(&studio,
+end saying that; `carol.waits_on(&invite)` has another owner confirm who
+joins with a live invite from now on (`InviteWait`), as after a daemon
+restart ended the connection that invited, and returns the invite as
+hers to confirm; `w.person("kai").on(&laptop).is_refused_joining(&studio,
 code, reason)` tries a code and is refused; `alice.removes_member(&kai)`
 is `yori trust rm kai --yes` (`Untrust`); `alice.sees_members_trusted(&[
-"kai"])` is what `yori trust ls` lists; `kai.is_refused_reconnecting_to(
+"kai"])` is what `yori trust ls` lists, and `alice.sees_member_trusted_as(
+&kai, &t, Role::Editor)` his role there; `alice.reads_the_session_history_of(
+&t)` (a protocol owner) is the newest page of the session's history
+(`SessionHistory`); `kai.is_refused_reconnecting_to(
 &studio, reason)` dials again with his key and is refused. A CLI person's
 `starts_another(&t, program)` is `yori new --in <session>`, its address
 read off the window's title (`yori pair/2 on studio · …`).
@@ -791,12 +834,146 @@ sees the same program, by its pid, still printing. Tagged `restart`,
 - Its **released** run, tagged `released` too (skipped where no release
   runs, as S-137): studio's daemon, the harness's child, and so its holder
   are the latest release's (`Released::latest()`, fetched and checked as
-  S-137's release is). This build's `yori stop` stops it with the same
+  S-137's release is), and so is Alice's `yori` there. This build's `yori stop` stops it with the same
   checks, and the release's daemon, started again, adopts the terminal.
 - Seen failing with `yori stop` sending SIGTERM in place of SIGINT (both
   runs: the daemon ended by a signal), and, in `crates/yori/tests/stop.rs`,
   with it signalling a daemon that listens before it has taken the
   connection (the starting daemon's test).
+
+**S-139 notes.** In `scenarios/legacy_update.rs`, tagged `restart`,
+`released` and `protocol` (skipped where no release runs, as S-137), with
+`machine/updates.rs` (`installs_as_an_update`) and, in the daemon's end,
+`src/machine/file_numbers.rs`. Studio runs release 0.1.1, pinned
+(`Released::fetched`), not the latest: its protocols are legacy, the
+protocol major before major 1. Alice, an owner, starts a terminal running
+a shell that prints a line of its own, its pid and how the line ends
+(`pid-<pid> end-6`: a pid read once the line is whole, and matched with
+its end, so a longer pid never passes for it), and another whose shell
+prints a line and exits (so its last screen is kept); Bob, a protocol
+person at the laptop, joins the first session as an editor with a key
+code and watches. Alice reads the session's history: the terminal's start
+and Bob's join, and makes another invite to it, as a viewer, which nobody
+uses yet. Studio's state files, screens and histories are read by their
+headers as `docs/architecture.md` ("Persistence") lays them out: all at
+0.1.1's numbers (state 15, structure 1, screens 15, history 2). Then this
+build is installed as 0.1.1's `yori update` installs a release once it
+has fetched and checked it (0.1.1 is a release build: it takes only a
+release signed by the real release key, so no run can serve it this
+build; the fetch and checks are 0.1.1's own code, unchanged): this
+build's `yori --version` first line reads as `yori <release> (<commit>)`
+(or `(<commit>, local build)`), its `yori restart --check` exits 0, and
+its `yori restart` succeeds, neither with `--force`. At once, with
+nothing waited for (a daemon writes what it converted before it answers
+anyone), every state file, screen and history file is at this build's
+numbers, each kind's next (state 16, structure 2, screens 16, history 3).
+Then Carol, an owner, sees Bob still a member, an editor there, the
+history holding every entry it held, and the ended terminal listed; she
+attaches to it and reads its kept last screen, exact. Alice's other
+invite is still live: Carol waits on it, and Dee, at a third machine,
+joins with its key code as a viewer. Carol attaches and sees the same
+program, by its pid, with its screen exact, and types into it; Bob
+connects again and is shown it exact too. `yori holders` lists 0.1.1's
+holder, known by the commit 0.1.1's signed list names (before the version
+moves this build says 0.1.1 too), which keeps the terminal running.
+Tagged `restart`, `released`, `protocol`; milestone M9d.
+- Run twice: studio's daemon started as the harness starts one (0.1.1
+  hands over to a new process, which `yori restart` starts), and started
+  by its service manager (`started_by_its_service_manager`, `yori daemon
+  --service`: 0.1.1 restarts in place onto this build, keeping its pid).
+- `yori connect` from a machine of this build, the other way 0.1.1 takes
+  it, is S-140's `yori connect` run. The app's Update, its chats and its
+  layout are the app's scenarios'; this end drives no app.
+- What it doesn't hold yet, and why each waits:
+  - A holder older than holder revision 9: every published release's
+    holders (0.1.0's and 0.1.1's) speak revision 9, so no run can start
+    one. The daemon's tests hold it: a holder of legacy that a test plays
+    at revisions 9, 5 and 1, adopted by a daemon with no `.major` file to
+    go by, handed over to the next, which drives it, sending nothing past
+    its revision (`tests/restart/holder_majors.rs`); a holder of legacy
+    released from revision 4 on and running commands from 5 on, and one
+    that hangs up between its terminals and where they started reached
+    again (`link`'s unit tests); 0.1.1's records read as holders of
+    legacy by the state files' golden tests.
+  - History at format 1: 0.1.1 writes format 2 only. Its reader is held
+    by the golden bytes captured from 0.1.1 and by the history files'
+    task.
+  - Chat relay files: written only when a session chat goes through a
+    relay, and their next numbers are their files' task's; they join this
+    story in the round that finishes it, once that task has given them.
+  - Pins and tabs: the structure file's number is checked here; what it
+    holds, kept across the crossing, joins this story in the round that
+    finishes it, with the structure and pins task.
+
+**S-140 notes.** In `scenarios/legacy_together.rs` and
+`scenarios/legacy_connect.rs`, tagged `released` and `cli` (skipped where
+no release runs, as S-137), and each run as its parts need: `network`,
+`restart`, `ssh`. Release 0.1.1 is pinned. A refusal to go back is
+expected in words naming the release this build's daemon runs, "this
+machine runs Yori <release>, whose files 0.1.1 can't read: install 0.1.2
+or later", the release read from this build's version as the daemon reads
+it (0.1.2 once the version moves, 0.1.1 before).
+Run five times:
+- Pairing both ways: studio runs 0.1.1, the laptop this build; Bob, at
+  studio's command line, runs 0.1.1's `yori` (his `yori --version` says
+  so), Alice at the laptop's this build's. Bob opens a pairing window and
+  Alice pairs the laptop with it, found nearby, and starts and drives a
+  terminal there from the laptop; then Alice opens one and Bob pairs
+  studio with it, and starts and drives a terminal there. Each machine's
+  daemon runs the exchange, so both daemons of each release pair, as the
+  one that dials and as the one dialed.
+- Pairing both ways through a relay, with no other path between the two
+  machines, once through each relay a machine of 0.1.1 meets, both
+  started by the run: the deployed one (relay release 0.1.0, pinned),
+  which speaks legacy alone, and the latest (the run's relay: the latest
+  relay release, or the build `YORI_RELAY_BIN` names or the release
+  `YORI_RELAY_RELEASE` names, which name it alone), which speaks major 1
+  too. At each, a machine of 0.1.1 and one of this build, made once the
+  relay runs, each with its owner at its command line (studio and Bob,
+  the laptop and Alice; then workshop and Carol, the notebook and Dee):
+  the 0.1.1 owner opens a pairing window for anywhere, and once the relay
+  listens for that machine, the other pairs at the `y1:` address it
+  shows and starts and drives a terminal there; then the reverse, once
+  the relay listens for both. The 0.1.1 machine reaches each relay in
+  legacy, this build's in the newest major the relay speaks, and the
+  relay carries what they say to each other unread. While the latest is
+  older than relay 0.2.0, the first that speaks major 1, it speaks legacy
+  alone as the deployed one does: its half is left out, and the story
+  says so where it would be.
+- Joining both ways: Alice, at studio (0.1.1), invites someone to a
+  session there as an editor, and Kai, at the laptop, joins it with this
+  build's `yori join` and sees what she types; Bob, at the laptop,
+  invites, and Dee, at studio, joins with 0.1.1's.
+- Each release's command line with the other's daemon, on one machine:
+  first this build's client crate connects to each daemon and settles
+  legacy with studio's (0.1.1) and major 1 with the laptop's (this
+  build); then Kai runs this build's `yori` at studio (0.1.1's daemon),
+  Dee 0.1.1's at the laptop (this build's daemon), each given it with
+  `cli_running`; each starts a terminal, types into it, detaches and
+  attaches again.
+  Then 0.1.1's `yori restart` at the laptop, and `yori restart --force`,
+  are refused in those words (`refuses_restarting_onto`), and Dee's
+  terminal runs on.
+- `yori connect` both ways, with a server (the SSH bootstrap's container):
+  the laptop runs 0.1.1, and the run's release host serves release 0.1.1
+  with its static Linux build (`RunReleaseHost::serves`), which 0.1.1's
+  `yori connect` sends a server. Bob, at the laptop's command line
+  (0.1.1's), installs 0.1.1 on studio and starts a terminal there; Alice,
+  at the same command line given this build's `yori`, updates studio to
+  this build, told the terminal is kept, and attaches to it; Bob's
+  `yori connect` again plans to put 0.1.1 back and is refused in those
+  words, and studio still runs this build, whose terminal Bob's 0.1.1
+  command line reaches.
+- What it doesn't hold yet, and why each waits:
+  - The app's part (a 0.1.1 app with this build's daemon and the
+    reverse): the app's scenarios'; this end drives no app.
+  - Moving between releases: it joins with the task that brings pairing,
+    joining and moving into major 1, which gives moving its legacy
+    speaker.
+  - `--force` through `yori update` and `yori connect`: 0.1.1's `yori
+    update` can't be pointed at this build (it takes only the real
+    release key), and with `--force` it runs exactly the `yori restart
+    --force` refused here; 0.1.1's `yori connect` passes no `--force`.
 
 **S-115, S-117, S-118 and S-121 notes.** In `scenarios/worktrees.rs`, with `person/worktrees.rs` and
 `person/worktree_sizes.rs`: the protocol's part of each story, what the
@@ -836,12 +1013,7 @@ words with nothing changed, then removed with `force`; an unmerged
 branch is kept, saying why; the main checkout is refused whatever is
 asked, and with no linked worktree left nothing of its repository is
 listed. S-118: an editor of a shared session (so an in-process machine)
-is refused both requests. Its other half, a daemon before protocol 35,
-is no scenario's: the runner has only this build's daemon, so the
-client crate's test plays one of 34
-(`a_daemon_a_test_plays_answers_both_requests_and_one_before_the_worktrees_is_never_asked`),
-and what a client of 34 is still sent is the daemon's tests'
-(`tests/worktrees/`, which speak 34 but for `sizes.rs`). S-121: a
+is refused both requests. S-121: a
 repository with two linked worktrees, one holding 2 MB of build output
 (random bytes, which no file system stores in less), and one with none:
 one ask lists the two, unmeasured, then their sizes come unasked, the
@@ -1629,7 +1801,8 @@ pairing code on both sides through two links of the run's network. Bob
 opens a window at studio; Alice is given Mallory's address for studio
 (`pairs_at("studio", mallory.address_for(&laptop)?)`). Mallory answers her
 as studio and pairs with studio himself, saying yes on both sides. He
-speaks pairing version 3 on each side: he keeps Alice's home relay to
+speaks pairing's major 1 on each side (`yori-pair/1`), as both daemons
+do, so what he says is read as theirs is: he keeps Alice's home relay to
 himself and tells each side he has none (`HomeRelay` with none), and the
 device her `LetInBy` names (a pairing both ways) he passes on to studio
 as his own, after his `HomeRelay`. Each
@@ -1997,6 +2170,8 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-135 | A machine paired at the command line is let into a session's chat by the client of the window it paired through, and offered it by the machine | cli | M8b |
 | S-137 | A relay and a machine of different releases work together: this build's machines pass packets through a released relay, and a released daemon dials through this build's relay | protocol | M9c |
 | S-138 | Stopping this machine's daemon keeps its terminals running | cli | M9c |
+| S-139 | A machine on release 0.1.1 takes this build as an update and keeps every session, member, history, invite and running terminal | protocol | M9d |
+| S-140 | Release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs | cli | M9d |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.

@@ -41,12 +41,12 @@ mod seen;
 mod watching;
 
 use crate::events::Events;
-use crate::grant::Starter;
+use crate::grant::RecordedStarter;
+use crate::holder::sweep::TokenHash;
 use crate::link::Link;
 pub use agents::{AgentTyping, Typed};
 use anyhow::{Result, bail};
 use asks::{Asked, NotNow};
-pub use control::How;
 pub use event::{Ending, Event, Joining, Notice, Resync, Told};
 use people::Watcher;
 pub use people::{Keyed, Person, StartedBy, Who};
@@ -74,9 +74,11 @@ pub struct Terminal {
     /// The name it was given when it started, if any; it never changes.
     name: Option<String>,
     /// Who started it (an Editor may end only the terminals they started):
-    /// a key, or this machine's own socket. Kept in the
-    /// sessions file; `None` for terminals from builds before M4.
-    started_by: Option<Starter>,
+    /// a key, or this machine's own socket; nobody named for terminals
+    /// from builds before M4; or nobody the daemon can know. Kept in the
+    /// sessions file. Set again once its holder, unreachable when the
+    /// daemon started, says the token its program carries.
+    started_by: Mutex<RecordedStarter>,
     /// Who started it, as its listing names them: the name
     /// they were known by here, their key's fingerprint and their person.
     /// Set by the daemon before it is listed.
@@ -196,6 +198,9 @@ struct State {
     /// Its program's pid, the leader of its Unix session, if the daemon
     /// knows it: whose foreground says which program wrote a report.
     program_pid: Option<u32>,
+    /// The hash of the token its program carries, as the sessions file
+    /// keeps it, if the daemon knows it.
+    token_hash: Option<TokenHash>,
     /// Output before this offset was written before this daemon took the
     /// terminal over (its holder replays it): a status query in it was
     /// asked of another daemon, or of none, and isn't answered now, so no
@@ -295,6 +300,15 @@ pub struct Place {
     pub id: u64,
     pub number: u32,
     pub name: Option<String>,
+}
+
+impl Place {
+    /// The address the terminal here has: `session/name`, or
+    /// `session/number` for one with no name.
+    pub(crate) fn address(&self) -> String {
+        let terminal = self.name.clone().unwrap_or_else(|| self.number.to_string());
+        format!("{}/{terminal}", self.session_name)
+    }
 }
 
 impl std::fmt::Debug for Terminal {

@@ -43,11 +43,11 @@ async fn dial(from: &DeviceKey, to: &mut Machine) -> ((Connection, Wire), (Conne
     )
     .await;
     let (send, recv) = dialed.open_stream().await.unwrap();
-    let mut d = Wire::new(recv, send);
+    let mut d = Wire::new(dialed.major().unwrap(), recv, send);
     // A stream is announced to the other end by its first bytes.
     d.send(&Msg::Confirm(true)).await.unwrap();
     let (send, recv) = arrived.accept_stream(WAIT).await.unwrap();
-    let mut a = Wire::new(recv, send);
+    let mut a = Wire::new(arrived.major().unwrap(), recv, send);
     assert_eq!(a.recv().await.unwrap(), Msg::Confirm(true));
     ((dialed, d), (arrived, a))
 }

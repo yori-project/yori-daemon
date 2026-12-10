@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client"]
+members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema", "crates/golden"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
@@ -15,7 +15,7 @@ yori-version = { path = "crates/version", version = "0.1" }
 yori-proto = { path = "crates/proto", version = "0.1" }
 yori-net = { path = "crates/net", version = "0.1" }
 yori-chat = { path = "crates/chat", version = "0.1" }
-yori-relay-protocol = { version = "0.1" }
+yori-relay-protocol = { version = "0.2" }
 yori-relay-client = { path = "crates/relay-client", version = "0.1" }
 yori-test-relay = { path = "crates/test-relay" }
 yori-release = { path = "crates/release", version = "0.1" }
@@ -23,6 +23,7 @@ yori-install-folders = { path = "crates/install-folders" }
 yori-daemon = { path = "crates/daemon" }
 yori-vt = { path = "crates/vt", version = "0.1" }
 yori-client = { path = "crates/client" }
+yori-golden = { path = "crates/golden" }
 yori-scenario = { path = "crates/scenario" }
 yori-scenario-macros = { path = "crates/scenario-macros", version = "0.1" }
 anyhow = "1"
@@ -48,6 +49,15 @@ portable-pty = "0.9"
 postcard = { version = "1", features = ["use-std"] }
 proc-macro2 = "1"
 proptest = "1"
+# Protocol Buffers: the generated code's runtime (prost) and the schemas'
+# descriptors read at run time (prost-reflect), in the crates that own a
+# protocol; the compiler of schemas (protox, pure Rust, no protoc) and the
+# code generator (prost-build) in yori-schema alone.
+prost = "0.14"
+prost-build = "0.14"
+prost-reflect = "0.16"
+prost-types = "0.14"
+protox = "0.10"
 # Chat's group cryptography: MLS (RFC 9420) by mls-rs with
 # its RustCrypto provider. Pinned exactly, as the QUIC stack is. Without
 # the thread pool for large groups and X.509 identities
@@ -81,10 +91,13 @@ quote = "1"
 # Find's patterns, in the client crate.
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Every float a text file holds reads back as the value written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Fingerprints.
 sha2 = "0.11"
 syn = { version = "2", features = ["full"] }
+# yori-schema's scratch folder, which `check` generates into.
+tempfile = "3"
 tokio = { version = "1.54", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 # TOML: configs, catalogs and manifests.
@@ -95,6 +108,9 @@ subtle = "2"
 zeroize = "1"
 # Checking a release's minisign signature.
 minisign-verify = "0.3"
+# Logs (standards.md, Logging): the facade alone, which the QUIC stack
+# already brings; what prints them is the program's to install.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 # Signing stand-in releases in tests, as the release pipeline's minisign does.
 minisign = { version = "0.9", default-features = false }
 

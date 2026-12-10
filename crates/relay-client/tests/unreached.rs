@@ -46,7 +46,7 @@ async fn reading_proxy(relay: &TestRelay) -> (SocketAddr, JoinHandle<()>) {
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
     let onward = tokio_rustls::TlsConnector::from(Arc::new(
-        check::tls(&Check::Roots(relay.certificates.roots()), ALPN).unwrap(),
+        check::tls(&Check::Roots(relay.certificates.roots()), vec![ALPN.to_vec()]).unwrap(),
     ));
     let relay_at = relay.tcp_addr();
     let reading = tokio::spawn(async move {
@@ -159,11 +159,15 @@ async fn a_refusal_over_udp_alone_is_said_as_it_is_never_as_a_network_that_lets_
 }
 
 #[tokio::test]
-async fn a_relay_whose_name_has_no_address_says_so() {
-    let at = RelayAt { host: "relay.yori.invalid".to_string(), ..at_loopback(443) };
-    let said = failed(&at).await;
-    assert!(matches!(said.why, Why::Unresolved(_)), "{said}");
-    assert!(said.to_string().starts_with("the relay's name relay.yori.invalid has no address"), "{said}");
+async fn a_relay_whose_name_has_no_address_says_so_over_udp_and_over_tcp_alone() {
+    // Over TCP alone it is TCP that looks the name up.
+    let over_udp = RelayAt { host: "relay.yori.invalid".to_string(), ..at_loopback(443) };
+    let over_tcp = RelayAt { udp_patience: Duration::ZERO, ..over_udp.clone() };
+    for at in [over_udp, over_tcp] {
+        let said = failed(&at).await;
+        assert!(matches!(said.why, Why::Unresolved(_)), "{said}");
+        assert!(said.to_string().starts_with("the relay's name relay.yori.invalid has no address"), "{said}");
+    }
 }
 
 #[tokio::test]

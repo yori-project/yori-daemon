@@ -10,21 +10,18 @@
 //! order the chats were given up, each chat's in the order of their
 //! message numbers (their counters), never of the files' names.
 
+pub(in crate::session_chat::folder) mod file;
+
 use crate::session_chat::events::{Entry, Failure, Happened, MessageNumber, Placed};
 use crate::session_chat::folder::chat::chat_state::{ChatStates, Unordered, chat_folder};
+use crate::session_chat::folder::chat_file::{Loaded, Opened};
 use crate::session_chat::folder::chat_folder::{Locked, hex};
 use crate::session_chat::folder::kept_chat::kept::KeptMessage;
 use crate::session_chat::folder::sessions::chats_record::ChatsRecord;
 use crate::session_chat::folder::sessions::session_files::SessionFiles;
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use file::CHAT_STILLBORN;
+use std::path::{Path, PathBuf};
 use yori_chat::MessageId;
-use yori_net::file_format::{FileFormat, NotThisFormat};
-
-/// What a stillborn message's file starts with: format 1, the only one
-/// there has been.
-const FORMAT: FileFormat =
-    FileFormat { magic: b"yoristbn", writes: 1, reads: 1..=1, what: "a message of a chat never opened" };
 
 /// The folder of a session's stillborn messages, in its folder.
 const STILLBORN: &str = "stillborn";
@@ -34,7 +31,7 @@ const STILLBORN: &str = "stillborn";
 const SEQUENCE_DIGITS: usize = 20;
 
 /// One message set aside in a chat never opened.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 struct StillbornMessage {
     /// The chat it was sealed in: its number names it.
     chat: Vec<u8>,
@@ -74,7 +71,7 @@ pub(crate) fn give_up(locked: &Locked, states: &ChatStates, files: &SessionFiles
 /// Keeps each of `messages` (the ciphertext each was sealed as, and the
 /// message), set aside in the stillborn chat `chat`, as not sent at the
 /// place of the session's chat numbered `sequence`.
-fn keep(
+pub(crate) fn keep(
     locked: &Locked,
     files: &SessionFiles,
     sequence: u64,
@@ -87,9 +84,12 @@ fn keep(
     let nth = chats_already(locked, files, sequence, chat)? + 1;
     for (ciphertext, message) in messages {
         let kept = StillbornMessage { chat: chat.to_vec(), nth, message: message.clone() };
-        let body = postcard::to_stdvec(&kept).map_err(|e| Failure::Folder(e.to_string()))?;
         let name = format!("{sequence:0SEQUENCE_DIGITS$}-g{}", hex(MessageId::of(ciphertext).as_bytes()));
-        locked.write(&folder(files).join(name), &FORMAT.frame(&body))?;
+        let path = folder(files).join(name);
+        if let Some(why) = CHAT_STILLBORN.left_alone(locked, &path)? {
+            return Err(newer(&path, &why));
+        }
+        CHAT_STILLBORN.save(locked, &path, &kept, None)?;
     }
     Ok(())
 }
@@ -127,20 +127,17 @@ fn chats_already(locked: &Locked, files: &SessionFiles, sequence: u64, chat: &[u
     Ok(chats.len() as u64)
 }
 
-fn read_one(locked: &Locked, path: &std::path::Path) -> Result<Option<StillbornMessage>, Failure> {
-    let Some(bytes) = locked.read(path)? else { return Ok(None) };
-    let unreadable = |why: &dyn std::fmt::Display| Failure::Folder(format!("{} can't be read: {why}", path.display()));
-    let body = match FORMAT.unframe(&bytes) {
-        Ok(framed) => framed.body,
-        Err(NotThisFormat::Newer(format)) => {
-            return Err(Failure::Folder(format!(
-                "{} was written by a newer yori (format {format}): update yori to read this chat",
-                path.display()
-            )));
-        }
-        Err(NotThisFormat::Unreadable(why)) => return Err(unreadable(&why)),
-    };
-    postcard::from_bytes(body).map(Some).map_err(|e| unreadable(&e))
+fn read_one(locked: &Locked, path: &Path) -> Result<Option<StillbornMessage>, Failure> {
+    match CHAT_STILLBORN.open(locked, path)? {
+        Opened::Missing => Ok(None),
+        Opened::Loaded(Loaded { value, .. }) => Ok(Some(value)),
+        Opened::LeftAlone(why) => Err(newer(path, &why)),
+        Opened::Damaged(why) => Err(Failure::Folder(format!("{} can't be read: {why}", path.display()))),
+    }
+}
+
+fn newer(path: &Path, why: &str) -> Failure {
+    Failure::Folder(format!("{} was written by a later release ({why}): update yori to read this chat", path.display()))
 }
 
 fn sequence_of(name: &str) -> Option<u64> {

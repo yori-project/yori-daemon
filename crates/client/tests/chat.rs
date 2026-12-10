@@ -9,7 +9,7 @@ use std::sync::Arc;
 use yori_chat::{ChatKey, Clock, Home, MemoryStores, RelayIdentity, Text, Time};
 use yori_client::chat::{End, Event, Item, Now, Passed, Post, Refusal, Standing, Status, Watch};
 use yori_client::fake::{self, proto};
-use yori_client::{Client, Error, Feature, SessionId, Size, StartTerminal};
+use yori_client::{Client, Feature, SessionId, Size, StartTerminal};
 
 struct WallClock;
 
@@ -96,7 +96,7 @@ async fn a_device_opens_a_sessions_chat_posts_to_it_and_is_passed_what_is_held_u
 }
 
 #[tokio::test]
-async fn a_daemon_a_test_plays_refuses_as_values_ends_a_watch_and_one_before_chat_is_never_asked() {
+async fn a_daemon_a_test_plays_refuses_as_values_and_ends_a_watch() {
     let (client, mut daemon) = fake::client(proto::PROTOCOL_VERSION, 1).await.unwrap();
     let session = SessionId::new("api");
     let device = [7; 32];
@@ -151,11 +151,4 @@ async fn a_daemon_a_test_plays_refuses_as_values_ends_a_watch_and_one_before_cha
         assert_eq!(watch.next().await, None);
     };
     within("every request", async { tokio::join!(ask, play) }).await;
-
-    // A daemon of the version before says no "chat": never asked.
-    let (older, _daemon) = fake::client(proto::CHAT_SINCE - 1, 1).await.unwrap();
-    assert!(!older.can(Feature::Chat));
-    assert!(matches!(older.watch_chat(&session), Err(Error::NotAnswered(_))));
-    let asked = older.chat_taken(&session, b"a chat", 1).await;
-    assert!(matches!(&asked, Err(Error::NotAnswered(why)) if why.contains("too old for chat")), "{asked:?}");
 }

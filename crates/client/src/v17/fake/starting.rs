@@ -27,7 +27,7 @@ async fn sent_for_start(core: &Arc<Core>, d: &mut Daemon, start: crate::StartTer
 }
 
 #[tokio::test]
-async fn a_conversation_goes_only_to_a_daemon_that_keeps_one_and_an_older_one_is_sent_starts_in_its_shape() {
+async fn a_conversation_goes_only_to_a_daemon_that_keeps_one_and_an_older_one_is_sent_starts_without_it() {
     // A daemon of the version before says everything but
     // "conversation".
     let older = proto::CAPABILITIES.iter().filter(|c| **c != "conversation").map(|c| c.to_string()).collect();
@@ -35,7 +35,7 @@ async fn a_conversation_goes_only_to_a_daemon_that_keeps_one_and_an_older_one_is
     let conversation = proto::Conversation { program: "an-agent".into(), id: "c-1".into() };
     let refused = core.start(agent_start(Some(conversation.clone()))).await;
     assert!(matches!(&refused, Err(Error::NotAnswered(why)) if why.contains("older")), "{refused:?}");
-    // The next thing it hears is the next start, in its own shape.
+    // The next thing it hears is the next start, without one.
     let sent = sent_for_start(&core, &mut d, agent_start(None)).await;
     assert!(matches!(sent, ClientMsg::Create { conversation: None, .. }), "{sent:?}");
     // One that keeps one is sent it.

@@ -3,12 +3,14 @@
 //! does.
 
 use crate::adopt::restore_image;
-use crate::link::{Handshake, Link};
+use crate::file_body::say_replaced;
+use crate::grant::RecordedStarter;
+use crate::link::{Handshake, Introduced, Link, Unspoken};
 use crate::log::log;
 use crate::reaching::FIRST_RETRY;
 use crate::state::SavedScreen;
-use crate::terminal::{Terminal, new_screen};
-use crate::{Daemon, holder, state, version};
+use crate::terminal::{self, Terminal, new_screen};
+use crate::{Daemon, holder, state};
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -22,43 +24,8 @@ impl Daemon {
     /// terminals' screens.
     pub(crate) async fn adopt_all(&self, home: &Path) -> Result<()> {
         self.load_records(home).await;
-        let mut had_file = false;
-        let mut saved: BTreeMap<(u64, u64), SavedScreen> = BTreeMap::new();
-        let reading = home.to_path_buf();
-        let loaded = tokio::task::spawn_blocking(move || state::load_restart(&reading)).await?;
-        match loaded {
-            Ok(state::Loaded::None) => {}
-            Ok(state::Loaded::Restart(r)) => {
-                had_file = true;
-                // A planned restart: the same epoch, and seqs after the last
-                // daemon's. (After a crash the file carries none.)
-                if let Some(c) = r.events {
-                    self.events.carry_on(c.epoch, c.seq);
-                }
-                saved = r.screens.into_iter().map(|s| ((s.instance, s.terminal), s)).collect();
-            }
-            Ok(state::Loaded::TooNew(format)) => {
-                self.state_too_new.store(true, Ordering::SeqCst);
-                log!(
-                    self.config.log,
-                    "yori: {} is in state format {format}, newer than this build reads ({}); \
-                     it is left as it is and screens are rebuilt from the holders' output",
-                    state::restart_file(home).display(),
-                    version::STATE_FORMAT
-                )
-            }
-            Err(e) => log!(self.config.log, "yori: the saved screens can't be read, so screens are rebuilt: {e:#}"),
-        }
-        let dir = holder::dir(home);
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e.filter_map(|e| e.ok()).map(|e| e.path()).collect(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
-        };
-        let mut sockets: Vec<PathBuf> =
-            entries.into_iter().filter(|p| p.extension().is_some_and(|x| x == "sock")).collect();
-        sockets.sort();
-        let hello = self.hello();
+        let (had_file, mut saved) = self.load_saved_screens(home).await?;
+        let sockets = holder_sockets(&holder::dir(home))?;
         // Those that listen but don't answer: tried again once all are seen.
         let mut waiting = Vec::new();
         // The running terminals of the holders that answered.
@@ -68,7 +35,7 @@ impl Daemon {
                 Ok(s) => s,
                 Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
                     // Nobody listens: its holder is gone (and so are its programs).
-                    let _ = std::fs::remove_file(&path);
+                    holder::remove_dead(&path);
                     continue;
                 }
                 Err(e) => {
@@ -77,10 +44,9 @@ impl Daemon {
                     continue;
                 }
             };
-            let (r, w) = stream.into_split();
-            match Link::connect(r, w, &hello, Some(path.clone()), self.config.holder_hello_wait).await {
-                Handshake::Unspoken { hello, why, never } => {
-                    self.not_answering(&path, hello, why, never);
+            match self.connect_holder(&path, stream).await {
+                Handshake::Unspoken(Unspoken { introduced, why, never }) => {
+                    self.not_answering(&path, introduced, why, never);
                     waiting.push(path);
                 }
                 Handshake::Spoken(link, held, rd) => {
@@ -115,7 +81,7 @@ impl Daemon {
         }
         self.bring_back().await;
         self.reconcile_records(home, &holding);
-        self.save_sessions();
+        self.state_written_at_start().await;
         self.prune_builds();
         let (sessions, terminals) = {
             let s = self.sessions.lock().unwrap();
@@ -134,23 +100,67 @@ impl Daemon {
         Ok(())
     }
 
-    /// On start: the holder on `path` listens but isn't answering (`hello`:
+    /// On start: the screens the last daemon saved, by holder instance and
+    /// terminal, and whether it left a file of them.
+    async fn load_saved_screens(&self, home: &Path) -> Result<(bool, BTreeMap<(u64, u64), SavedScreen>)> {
+        let reading = home.to_path_buf();
+        let loaded = tokio::task::spawn_blocking(move || state::load_restart(&reading)).await?;
+        let r = match loaded {
+            Ok(state::Loaded::None) => return Ok((false, BTreeMap::new())),
+            Ok(state::Loaded::Read { value, kept, .. }) => {
+                self.say_not_understood(&state::restart_file(home), kept.not_understood());
+                *self.restart_kept.lock().unwrap() = kept;
+                value
+            }
+            Ok(state::Loaded::LeftAlone(file)) => {
+                self.restart_left_alone.store(true, Ordering::SeqCst);
+                let why = self.note_left_alone(file);
+                let path = state::restart_file(home);
+                let rebuilt = "screens are rebuilt from the holders' output";
+                log!(self.config.log, "yori: {} is left as it is ({why}), and {rebuilt}", path.display());
+                return Ok((false, BTreeMap::new()));
+            }
+            Err(e) => {
+                log!(self.config.log, "yori: the saved screens can't be read, so screens are rebuilt: {e:#}");
+                return Ok((false, BTreeMap::new()));
+            }
+        };
+        // A planned restart: the same epoch, and seqs after the last
+        // daemon's. (After a crash the file carries none.)
+        if let Some(c) = r.events {
+            self.events.carry_on(c.epoch, c.seq);
+        }
+        Ok((true, r.screens.into_iter().map(|s| ((s.instance, s.terminal), s)).collect()))
+    }
+
+    /// On start, once the terminals are back: the terminals' records and
+    /// the sessions written, before the daemon answers anyone, so a file
+    /// read in a legacy format is in its file major from then on.
+    async fn state_written_at_start(&self) {
+        // Each write says in the log why it failed, and the daemon carries
+        // on: what it couldn't write is written with the next change.
+        let _ = self.records_written().await;
+        let Some(me) = self.me.upgrade() else { return };
+        let _ = tokio::task::spawn_blocking(move || me.save_sessions_now()).await;
+    }
+
+    /// On start: the holder on `path` listens but isn't answering (`introduced`:
     /// what it said, if anything; `never`: it answered as no holder this
     /// daemon can speak to). It is left running and tried again.
-    fn not_answering(&self, path: &Path, hello: Option<Hello>, why: String, never: bool) {
+    fn not_answering(&self, path: &Path, introduced: Option<Introduced>, why: String, never: bool) {
         log!(self.config.log, "yori: the holder {} isn't answering ({why}); trying it again", path.display());
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let info = HolderInfo {
-            build: hello.as_ref().map_or_else(|| "?".into(), |h| h.build.clone()),
-            version: hello.as_ref().map_or_else(|| "?".into(), |h| h.version.clone()),
-            generation: hello.as_ref().map_or(0, |h| h.generation),
-            revision: hello.as_ref().map_or(0, |h| h.revision),
-            pid: hello.as_ref().map(|h| h.pid).or_else(|| stem.parse().ok()),
+            build: introduced.as_ref().map_or_else(|| "?".into(), |h| h.hello.build.clone()),
+            version: introduced.as_ref().map_or_else(|| "?".into(), |h| h.hello.release.clone()),
+            generation: introduced.as_ref().map_or(0, |h| h.generation),
+            revision: introduced.as_ref().map_or(0, |h| h.revision),
+            pid: introduced.as_ref().map(|h| h.hello.pid).or_else(|| stem.parse().ok()),
             terminals: 0,
             current: false,
             problem: Some(why),
         };
-        let instance = hello.map(|h| h.instance);
+        let instance = introduced.map(|h| h.hello.instance);
         self.unanswered
             .lock()
             .unwrap()
@@ -180,31 +190,24 @@ impl Daemon {
         };
         let mut links: BTreeMap<PathBuf, Arc<Link>> = BTreeMap::new();
         for (path, s, image) in restored {
+            if self.left_to_a_later_release(s.instance, s.terminal, &s.name) {
+                continue;
+            }
             // Its status records go with the screen they were saved with.
             let agent = if image.is_ok() { s.agent.clone() } else { Default::default() };
-            let (screen, from, approximate) = match image {
-                Ok(screen) => (screen, s.offset, s.approximate.clone()),
-                // Rebuilt from all the output its holder kept, once it answers.
-                Err(e) => match new_screen(s.cols, s.rows) {
-                    Ok(screen) => (screen, 0, Some(format!("rebuilt from the output its holder kept: {e:#}"))),
-                    Err(_) => {
-                        log!(
-                            self.config.log,
-                            "yori: terminal {} can't be shown (no screen could be made for it)",
-                            s.name
-                        );
-                        continue;
-                    }
-                },
-            };
+            let Some((screen, from, approximate)) = self.unreachable_screen(&s, image) else { continue };
             let link = links.entry(path.clone()).or_insert_with(|| {
                 let pid = path.file_stem().and_then(|p| p.to_string_lossy().parse().ok()).unwrap_or(0);
                 let hello = Hello { pid, instance: s.instance, ..Hello::new("?", &s.holder) };
                 Link::unanswered(hello, path.clone())
             });
             let (place, kept) = self.adopted_place(s.instance, s.terminal, &s.name);
-            let starter = kept.as_ref().and_then(|e| e.started_by);
+            // Until its holder answers, as the sessions file says, or nobody
+            // known with no entry; then its holder's word on its token
+            // checks it ([`Daemon::adopted_starter`]).
+            let starter = kept.as_ref().map_or(RecordedStarter::Unknown, |e| e.started_by);
             let t = Terminal::new(place, starter, s.command, link.clone(), s.terminal, screen, from, approximate);
+            t.set_token_hash(self.adopted_token_hash((s.instance, s.terminal), kept.as_ref()));
             if let Some(e) = &kept {
                 t.set_parent(e.parent, e.outlive);
             }
@@ -232,36 +235,69 @@ impl Daemon {
         }
     }
 
+    /// The screen an unreachable terminal shows, from its saved screen `s`
+    /// restored as `image`: with the output offset it reflects, and why it
+    /// is approximate, if it is. One that couldn't be restored is rebuilt
+    /// from all the output its holder kept, once it answers. `None`: no
+    /// screen could be made, said in the log.
+    fn unreachable_screen(
+        &self,
+        s: &SavedScreen,
+        image: Result<terminal::Screen>,
+    ) -> Option<(terminal::Screen, u64, Option<String>)> {
+        let e = match image {
+            Ok(screen) => return Some((screen, s.offset, s.approximate.clone())),
+            Err(e) => e,
+        };
+        let Ok(screen) = new_screen(s.cols, s.rows) else {
+            log!(self.config.log, "yori: terminal {} can't be shown (no screen could be made for it)", s.name);
+            return None;
+        };
+        Some((screen, 0, Some(format!("rebuilt from the output its holder kept: {e:#}"))))
+    }
+
     /// Keep the screens of the unreachable terminals in `restart.state`, for
     /// whichever daemon reaches their holders (this one later, or the next
     /// after a crash), leaving out `reached` (whose holder just answered);
     /// with none, the file is done with and removed. Never while handing
-    /// over (that writes every screen), never over a newer build's file.
+    /// over (that writes every screen), never over a file left alone. Only
+    /// this write carries what the file read had that this release doesn't
+    /// understand: its screens are the ones read.
     pub(crate) async fn write_unreachable_screens(&self, reached: &[Arc<Terminal>]) {
         let Some(home) = self.config.home.clone() else { return };
-        if self.handing_over.load(Ordering::SeqCst) || self.state_too_new.load(Ordering::SeqCst) {
+        if self.handing_over.load(Ordering::SeqCst) || self.restart_left_alone.load(Ordering::SeqCst) {
             return;
         }
         let all = self.sessions.lock().unwrap().terminals();
         let unreachable: Vec<Arc<Terminal>> =
             all.into_iter().filter(|t| t.is_unreachable() && !reached.iter().any(|r| Arc::ptr_eq(r, t))).collect();
-        let saved_by = self.config.build.clone();
+        let saved_by = state::SavedBy::from(&self.config.build);
         let Some(me) = self.me.upgrade() else { return };
         let written = tokio::task::spawn_blocking(move || {
             let Some(_writing) = me.writes.begin() else { return Ok(()) };
             if unreachable.is_empty() {
                 state::consumed_restart(&home);
+                // Gone with the file: the next one is a new file.
+                *me.restart_kept.lock().unwrap() = state::RestartKept::default();
                 return Ok(());
             }
             let screens = unreachable.iter().map(|s| s.saved()).collect();
             // Not the events: a daemon that starts after this one crashed
             // starts a new epoch.
-            state::save_restart(&home, &state::Restart { saved_by, screens, events: None })
+            me.save_restart(&home, &state::Restart { saved_by, screens, events: None })
         })
         .await;
         if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {
             log!(self.config.log, "yori: the screens of unreachable terminals couldn't be kept: {e:#}");
         }
+    }
+
+    /// Save `restart` in `home`, carrying what the file read held, and say
+    /// each item kept whole that one of this release's replaced.
+    fn save_restart(&self, home: &Path, restart: &state::Restart) -> Result<()> {
+        let replaced = state::save_restart(home, restart, &mut self.restart_kept.lock().unwrap())?;
+        say_replaced(&self.config.log, "the restart file", &replaced);
+        Ok(())
     }
 }
 
@@ -278,4 +314,19 @@ pub(crate) struct Unanswered {
     /// (`Handshake::Unspoken`'s `never`): it can't be the one that has a
     /// terminal no record names.
     pub(crate) never: bool,
+}
+
+/// The holder sockets in `dir`, in order. A major file with no socket
+/// beside it is a holder's that is gone, and is removed.
+fn holder_sockets(dir: &Path) -> Result<Vec<PathBuf>> {
+    let entries: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(e) => e.filter_map(|e| e.ok()).map(|e| e.path()).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+    };
+    holder::remove_strays(&entries);
+    let mut sockets: Vec<PathBuf> =
+        entries.into_iter().filter(|p| p.extension().is_some_and(|x| x == "sock")).collect();
+    sockets.sort();
+    Ok(sockets)
 }

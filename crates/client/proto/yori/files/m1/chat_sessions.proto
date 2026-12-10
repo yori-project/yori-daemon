@@ -1,0 +1,139 @@
+// What a home's chat folder keeps of the sessions of each machine: the
+// devices its clients let in (`chat/let-in`), and in each session's folder,
+// `chat/machines/<machine>/<session>/`, its record of the session's chats
+// (`chats`), the devices it knows there (`known`) and what it can't follow
+// (`cannot-follow`). Each file starts with its own magic and file major.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// The devices this home's clients let in, by the machine they were let in
+// on, then by the device: a person here compared the six digits with each.
+message ChatLetIn {
+  option (yori.file) = "chat-let-in";
+  repeated string required = 1;
+  repeated Machine machines = 2;
+
+  // What was let in on one machine, by its device key, 32 bytes.
+  message Machine {
+    bytes machine = 1 [(yori.key) = true];
+    repeated Device devices = 2;
+
+    // One device let in, by its whole key, 32 bytes, as the machine proved
+    // it, and the sessions it was let into. A release drops a device it
+    // lets into nothing it knows of any more, so a new way of letting a
+    // device in needs a feature in `required`: a release that lacks it
+    // leaves the file alone, and never drops a device let in only so.
+    message Device {
+      bytes device = 1 [(yori.key) = true];
+      // Paired as an owner of the machine: into every session, those
+      // started later too, but those it was taken out of the chat of.
+      Every every = 2;
+      // Each session it was let into by an invite, by its id.
+      repeated string sessions = 3;
+
+      message Every {
+        repeated string except = 1;
+      }
+    }
+  }
+}
+
+// A session's chats as this home had them, oldest first.
+message ChatChats {
+  option (yori.file) = "chat-chats";
+  repeated string required = 1;
+  repeated Entry entries = 2;
+  // The chats let go past the most a record keeps.
+  uint64 chats_let_go = 3;
+
+  // One chat of the session, by its id.
+  message Entry {
+    bytes id = 1 [(yori.key) = true];
+    // Its epoch as this home last held it.
+    uint64 epoch = 2;
+    // Each time this home came into it, oldest first: how it first had
+    // it, then each rejoin kept.
+    repeated CameIn came_in = 3;
+    // The rejoins let go past the most kept.
+    uint64 rejoins_let_go = 4;
+
+    // One time this home came into the chat, by the number it gave it,
+    // counting from 1 across the session's chats and rejoins, never used
+    // twice.
+    message CameIn {
+      uint64 sequence = 1 [(yori.key) = true];
+      How how = 2;
+
+      // How this home came into the chat.
+      message How {
+        oneof how {
+          // It opened it.
+          Opened opened = 1;
+          // A welcome let it in.
+          Joined joined = 2;
+        }
+
+        message Opened {}
+
+        // A welcome let this home in, at `order`, from the commit of `by`
+        // (32 bytes); `machine_itself` when that is the session's
+        // machine's own device, `accepted` when a person here accepted
+        // it.
+        message Joined {
+          bytes by = 1;
+          bool machine_itself = 2;
+          bool accepted = 3;
+          uint64 order = 4;
+        }
+      }
+    }
+  }
+}
+
+// The devices this home knows in a session: those it saw in the chat it
+// was last in, and those a person here accepted.
+message ChatKnown {
+  option (yori.file) = "chat-known";
+  repeated string required = 1;
+  // The chat this home was last in, by its id.
+  bytes chat = 2;
+  // The devices it saw there, 32 bytes each.
+  repeated bytes devices = 3;
+  repeated Accepted accepted = 4;
+
+  // The devices a person here accepted for one chat, by its id: the chat
+  // each one's welcome was to.
+  message Accepted {
+    bytes chat = 1 [(yori.key) = true];
+    repeated bytes devices = 2;
+  }
+}
+
+// That this home can't follow a chat, until the machine took it out of it.
+message ChatCannotFollow {
+  option (yori.file) = "chat-cannot-follow";
+  repeated string required = 1;
+  // The chat, by its id.
+  bytes chat = 2;
+  // The epoch this home tells the machine.
+  uint64 epoch = 3;
+  Why why = 4;
+  // The order of the item this home gave the chat up at.
+  uint64 at = 5;
+
+  // Why this home can't follow the chat.
+  enum Why {
+    WHY_UNSPECIFIED = 0;
+    // The commit made in the epoch named doesn't open for it.
+    WHY_COMMIT = 1;
+    // It was passed something of a later epoch than its state is in.
+    WHY_MISSED = 2;
+    // It holds nothing of the chat.
+    WHY_NO_STATE = 3;
+    // Its welcome can't be joined.
+    WHY_WELCOME = 4;
+  }
+}

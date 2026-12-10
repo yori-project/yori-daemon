@@ -34,6 +34,7 @@ mod stand_in_app;
 pub(crate) mod starting;
 mod stopped;
 mod stopping;
+mod taking_on;
 mod trust;
 mod updates;
 mod yori_command;
@@ -42,6 +43,7 @@ pub(crate) use builds::{Preparing, salted_again, time_preparing, write_executabl
 pub use reachable::a_client_on_loopback;
 pub(crate) use settings::{NEVER_CHECKS, Settings, path_for};
 use settings::{RELEASES_VAR, from_the_run};
+use starting::StartedBy;
 pub use yori_command::Said;
 
 use crate::World;
@@ -126,6 +128,8 @@ struct Process {
     /// The machine's own capped slice its daemon and holders run in, when
     /// there is a systemd user manager (crate::slice).
     slice: Option<MachineSlice>,
+    /// Who starts its daemon, the first time and every time after.
+    started_by: StartedBy,
 }
 
 /// A `yori` binary, and when it was last modified: shown in `story.md`
@@ -187,6 +191,7 @@ pub struct MachineBuilder<'w> {
     without: Vec<String>,
     /// The `yori` its daemon runs, if not this build's: a release's.
     binary: Option<PathBuf>,
+    started_by: StartedBy,
 }
 
 /// How long a daemon may take to say it listens, once started: far longer

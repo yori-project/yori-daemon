@@ -13,11 +13,11 @@ use yori_install_folders::check::Asked;
 #[derive(Subcommand)]
 pub(crate) enum UpkeepCommand {
     /// Restart the daemon onto this build, keeping every terminal running.
-    /// Refused for an older build or another protocol generation unless --force.
+    /// The running daemon refuses a build that doesn't speak a running
+    /// holder's protocol or read a file it reads, naming what blocks it.
     Restart {
-        /// Restart onto this build even if it is older, or another generation
-        /// (whose daemon can't take over the running terminals: they keep
-        /// running, but it can't show them).
+        /// Accepted as older releases' installers say it: the running
+        /// daemon refuses whatever would lose terminals or files all the same.
         #[arg(long)]
         force: bool,
         /// Only say whether the running daemon would hand over to this build.

@@ -35,14 +35,16 @@
 //! fell behind), so the next to open chat starts one afresh.
 //!
 //! Who has a role is read under the relay's lock as each change is
-//! decided ([`RolesOf`]). While it can't be read (the trust store is a
-//! newer build's) nothing is changed and nobody is asked out.
+//! decided ([`RolesOf`]). While it can't be read (the trust store is left
+//! alone: a later release's, or one needing a feature this release lacks)
+//! nothing is changed and nobody is asked out.
 
 mod bounds;
 mod changing;
 pub(crate) mod disk;
 mod dropping;
 mod ending;
+mod file_values;
 mod held;
 mod held_back;
 mod keeping;
@@ -67,6 +69,7 @@ use bounds::Bounds;
 pub(crate) use bounds::SMALL_CHAT_BOUNDS_NOTE;
 pub use bounds::{CHAT_BOUNDS_VAR, ChatBounds};
 use session_chat::Roles;
+pub(crate) use store::file_kinds;
 
 use crate::log::{Log, log};
 use anyhow::{Result, anyhow};
@@ -82,7 +85,9 @@ use tokio::sync::watch as told;
 use yori_chat::{Clock, Time};
 use yori_net::DeviceKey;
 use yori_proto::chat_id::Next;
-use yori_proto::{CannotFollow, ChatDevice, ChatItem, ChatPost, ChatRefusal, ChatStatus, WhyWaits};
+use yori_proto::{
+    CannotFollow, ChatDevice, ChatItem, ChatPost, ChatRefusal, ChatStatus, FileLeftAlone, FileSetAside, WhyWaits,
+};
 
 /// The machine's own clock.
 pub(crate) struct WallClock;
@@ -96,17 +101,29 @@ impl Clock for WallClock {
 /// Who has a role in a session now, or `None` while that can't be read.
 pub(crate) type RolesOf = Arc<dyn Fn(u64) -> Option<Roles> + Send + Sync>;
 
-/// Whether a session lives now. Asked under the relay's lock: a session
-/// is removed before its chat is told it ended, so whatever asks after
-/// that is refused, and whatever asked before is undone by the end.
-pub(crate) type SessionLives = Arc<dyn Fn(u64) -> bool + Send + Sync>;
+/// Each session as its chat goes by now ([`SessionNow`]). Asked under the
+/// relay's lock, once for each look or request: a session is removed
+/// before its chat is told it ended, so whatever asks after that is
+/// refused, and whatever asked before is undone by the end.
+pub(crate) type SessionNowOf = Arc<dyn Fn(u64) -> SessionNow + Send + Sync>;
+
+/// A session as its chat goes by now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionNow {
+    Lives,
+    Ended,
+    /// This daemon doesn't hold it, and it may be there still (a later
+    /// release keeps it, or which sessions are there couldn't be read):
+    /// its chat waits, as `why` says, and nothing of it is let go.
+    MayBeThere(WhyWaits),
+}
 
 /// What a machine's relays go by.
 pub(crate) struct Setup {
     pub clock: Arc<dyn Clock>,
     pub bounds: Bounds,
     pub roles: RolesOf,
-    pub lives: SessionLives,
+    pub session_now: SessionNowOf,
     pub log: Log,
     /// Where its files are written.
     pub disk: Arc<dyn Disk>,
@@ -160,18 +177,21 @@ struct Inner {
     keys: Result<Arc<Keys>, String>,
     /// Each session's chat, exactly as last written.
     chats: BTreeMap<u64, SessionChat>,
-    /// The sessions whose kept chat is a newer build's: never opened anew
-    /// over it.
-    too_new: BTreeSet<u64>,
+    /// The sessions whose kept chat is a later release's (a newer file
+    /// major, or a feature this release lacks): never opened anew over it,
+    /// never written; each with its file that is.
+    too_new: BTreeMap<u64, FileLeftAlone>,
     /// The sessions whose kept chat couldn't be had back when it was read,
     /// and why it waits: read again at each ask and tending.
     left_alone: BTreeMap<u64, WhyWaits>,
+    /// Each chat found damaged and set aside, and where its copy went.
+    set_aside: Vec<FileSetAside>,
     store: Option<Store>,
     clock: Arc<dyn Clock>,
     bounds: Bounds,
     roles: RolesOf,
     /// A session that ended is never given a chat or a `next` again.
-    lives: SessionLives,
+    session_now: SessionNowOf,
     /// A handover took the files, or the daemon stopped writing: nothing
     /// is changed any more.
     sealed: bool,
@@ -211,13 +231,14 @@ impl ChatRelays {
             home: home.map(Path::to_path_buf),
             keys,
             chats: BTreeMap::new(),
-            too_new: BTreeSet::new(),
+            too_new: BTreeMap::new(),
             left_alone: BTreeMap::new(),
+            set_aside: Vec::new(),
             store: home.map(|home| Store::new(home, setup.disk.clone())),
             clock: setup.clock,
             bounds: setup.bounds,
             roles: setup.roles,
-            lives: setup.lives,
+            session_now: setup.session_now,
             sealed: false,
             next: BTreeMap::new(),
             unended: BTreeMap::new(),
@@ -248,18 +269,29 @@ impl ChatRelays {
         inner.read_all(&self.log);
     }
 
+    /// Each kind of file of the chats kept that is a later release's, and
+    /// why: left alone, for the daemon's status to say.
+    pub fn left_alone(&self) -> Vec<FileLeftAlone> {
+        self.inner.lock().unwrap().too_new.values().cloned().collect()
+    }
+
+    /// Each chat found damaged and set aside, and where its copy went.
+    pub fn set_aside(&self) -> Vec<FileSetAside> {
+        self.inner.lock().unwrap().set_aside.clone()
+    }
+
     /// Told of every change to `session`'s chat.
     fn changes(&self, session: u64) -> told::Receiver<Woken> {
         self.wakes.lock().unwrap().entry(session).or_insert_with(|| told::channel(Woken::default()).0).subscribe()
     }
 
-    /// As [`ChatRelays::changes`], unless `lives`, asked once they are
+    /// As [`ChatRelays::changes`], unless `not_ended`, asked once they are
     /// subscribed, says the session ended: then nothing (its end was told
     /// before, or will be to what was subscribed before), and nothing is
     /// left of it here that no watch waits on.
-    pub fn changes_if(&self, session: u64, lives: impl FnOnce() -> bool) -> Option<told::Receiver<Woken>> {
+    pub fn changes_if(&self, session: u64, not_ended: impl FnOnce() -> bool) -> Option<told::Receiver<Woken>> {
         let changes = self.changes(session);
-        if lives() {
+        if not_ended() {
             return Some(changes);
         }
         drop(changes);
@@ -275,6 +307,15 @@ impl ChatRelays {
         if let Some(wake) = self.wakes.lock().unwrap().get(&session) {
             wake.send_modify(|woken| woken.changes += 1);
         }
+    }
+
+    /// Whether this machine keeps a chat of `session`: open, or one it
+    /// can't have back now.
+    pub fn keeps(&self, session: u64) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.chats.contains_key(&session)
+            || inner.too_new.contains_key(&session)
+            || inner.left_alone.contains_key(&session)
     }
 
     /// `device` posts to `session`'s chat.

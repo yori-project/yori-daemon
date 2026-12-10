@@ -22,6 +22,7 @@ writing code and update them in the same change when behaviour changes.
 | [decisions.md](decisions.md) | Why a technology or rule was chosen; add an entry when you make a lasting choice |
 | [engineering/standards.md](engineering/standards.md) | Always, before writing code |
 | [engineering/toolchain.md](engineering/toolchain.md) | Zig and the Ghostty pins |
+| [engineering/schemas.md](engineering/schemas.md) | Changing a Protocol Buffers schema or a capability: where they are, the generated code, and what `just check` refuses |
 | [engineering/testing.md](engineering/testing.md) | Always, before writing tests |
 | [engineering/daemon-testing.md](engineering/daemon-testing.md) | Testing the daemon: its layers of tests, its interfaces for tests, and where and how its tests run |
 | [engineering/scenarios.md](engineering/scenarios.md) | Validating your own work end to end: the scenario harness and the daemon's catalog |

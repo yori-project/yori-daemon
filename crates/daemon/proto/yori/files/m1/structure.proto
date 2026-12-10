@@ -1,0 +1,117 @@
+// The structure file, `state/structure.state`: each shared session's tabs
+// and this machine's pins and groups, as the daemon keeps them. Its types
+// are nested in its top message, so no other kind of file in the package
+// can take their names.
+//
+// Every list is keyed by the id the protocol names its items by, and
+// nothing is placed by where it sits in another message: a release that
+// moves an item (a pane into a split, a pin into a group) keeps whatever a
+// later release wrote in it.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// The structure file's body.
+message StructureFile {
+  option (yori.file) = "structure";
+  repeated string required = 1;
+  // Each session's tabs, in the order sessions were started.
+  repeated SessionTabs sessions = 2;
+  // The machine's pins and groups, in the order it lists them, each
+  // group's pins after it. An item a release can't understand is kept in
+  // its place.
+  repeated Pinned pins = 3;
+
+  // One session's tabs, matched by the session's id.
+  message SessionTabs {
+    uint64 session = 1 [(yori.key) = true];
+    // In order. A tab a release can't understand, or that holds a part it
+    // can't, is kept whole in its place, and not shown.
+    repeated Tab tabs = 2;
+  }
+
+  // One tab, matched by its id: its layout as its parts, each matched by
+  // its id. The one part no split names is the layout's root; every other
+  // is named by exactly one split.
+  message Tab {
+    uint64 id = 1 [(yori.key) = true];
+    // In preorder, as this release writes them; read in any order.
+    repeated Part parts = 2;
+  }
+
+  // One part of a tab's layout, matched by its id.
+  message Part {
+    uint64 id = 1 [(yori.key) = true];
+    // Always set.
+    PartKind kind = 2;
+  }
+
+  // What a part is. A new kind of part is a new case here, never a new
+  // field of `Part`, so a release that doesn't know it keeps the part as
+  // it was.
+  message PartKind {
+    oneof kind {
+      Pane pane = 1;
+      Split split = 2;
+    }
+  }
+
+  // A pane, showing a terminal of the session, by its id.
+  message Pane {
+    uint64 terminal = 1;
+  }
+
+  // A split of two parts, side by side or one above the other.
+  message Split {
+    Axis axis = 1;
+    // The first part's share, in ten-thousandths.
+    uint32 ratio = 2;
+    // Left or top, by its id.
+    uint64 first = 3;
+    // Right or below, by its id.
+    uint64 second = 4;
+  }
+
+  // Which way a split puts its two parts.
+  enum Axis {
+    AXIS_UNSPECIFIED = 0;
+    // Side by side: the second part right of the first.
+    AXIS_RIGHT = 1;
+    // One above the other: the second part below the first.
+    AXIS_DOWN = 2;
+  }
+
+  // One of the machine's pinned items, matched by its id, which is what
+  // the protocol's pin edits name it by: a folder at the top or in a
+  // group, or a group.
+  message Pinned {
+    uint64 id = 1 [(yori.key) = true];
+    // The group it is in, by its id; 0 at the top. Only a folder is in a
+    // group.
+    uint64 group = 2;
+    // Always set.
+    PinnedKind kind = 3;
+  }
+
+  // What a pinned item is. A new kind of item is a new case here, never a
+  // new field of `Pinned`, so a release that doesn't know it keeps the
+  // item as it was.
+  message PinnedKind {
+    oneof kind {
+      Folder folder = 1;
+      Group group = 2;
+    }
+  }
+
+  // A pinned folder: its path on the machine, as resolved.
+  message Folder {
+    bytes path = 1 [(yori.text) = true];
+  }
+
+  // A named group of pins: those whose `group` is its id.
+  message Group {
+    string name = 1;
+  }
+}

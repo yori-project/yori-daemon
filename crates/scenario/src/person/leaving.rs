@@ -23,11 +23,13 @@ impl Person {
     }
 
     /// Hang up: close the connection, or kill their command line windows.
+    /// Never panics on a lock a panicking thread left poisoned: it runs from
+    /// destructors.
     pub(crate) fn leave(&self) {
         if let Some(c) = &self.0.client {
             c.get().close();
         }
-        if let Some(c) = self.0.events.lock().unwrap().take() {
+        if let Some(c) = self.0.events.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
             c.close();
         }
         if let Some(cli) = &self.0.cli {

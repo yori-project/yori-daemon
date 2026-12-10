@@ -3,12 +3,13 @@
 //! took it, and how far each device has got. Deciding only: nothing here
 //! reads a clock or a file.
 
-use serde::{Deserialize, Serialize};
+mod file;
+
 use std::collections::{BTreeMap, VecDeque};
 use yori_proto::{ChatDevice, ChatPassed};
 
 /// One item held: bytes devices made, which the relay can't open.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Held {
     /// Where it comes among everything taken for its chat.
     pub order: u64,
@@ -21,7 +22,7 @@ pub(super) struct Held {
 }
 
 /// Who an item is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum To {
     /// Every device in the chat when it was taken.
     Everyone,
@@ -38,7 +39,7 @@ impl Held {
 }
 
 /// How far one device has got with what is held for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Follower {
     /// It has taken every item for it up to this order: those after are
     /// owed to it.

@@ -1,7 +1,9 @@
 //! A listener's places for the connections it keeps open:
 //! one for each, counted against its key and the machine's total until
 //! it is dropped. `yori-pair` has places of its own, which any key may
-//! take, so strangers never take one a trusted key needs.
+//! take, so strangers never take one a trusted key needs. So has
+//! `yori-majors`, counted by address too, since any key may ask for it
+//! and its key proves nothing: strangers asking never take pairing's.
 //!
 //! A `yori-move` connection, which may take another connection's place on
 //! another path, has places of its own
@@ -9,8 +11,9 @@
 //! with every place taken still moves, and its own place is given up
 //! then. One that never takes over keeps its place until it closes.
 
-use super::{Alpn, CONNECTIONS, Counts, PAIR_CONNECTIONS, PER_KEY};
+use super::{Alpn, CONNECTIONS, Counts, MAJORS_CONNECTIONS, MAJORS_PER_ADDRESS, PAIR_CONNECTIONS, PER_KEY, Source};
 use crate::key::PublicKey;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// The most `yori-move` connections waiting to take another's place at
@@ -22,25 +25,27 @@ const MOVES: usize = CONNECTIONS;
 /// An open connection's place, counted until it is dropped.
 pub(super) struct Slot {
     counts: Arc<Mutex<Counts>>,
-    key: PublicKey,
     pool: Pool,
 }
 
+/// Which places a connection takes, and what it is counted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pool {
     Pair,
-    Key,
-    Move,
+    Key(PublicKey),
+    Move(PublicKey),
+    Majors(Source),
 }
 
 impl Slot {
-    /// A place for a connection of `peer` on `alpn` among `counts`, or why
-    /// there is none.
-    pub(super) fn take(counts: &Arc<Mutex<Counts>>, peer: PublicKey, alpn: Alpn) -> Result<Slot, String> {
+    /// A place for a connection of `peer`, from `from`, on `alpn` among
+    /// `counts`, or why there is none.
+    pub(super) fn take(counts: &Arc<Mutex<Counts>>, peer: PublicKey, from: Source, alpn: Alpn) -> Result<Slot, String> {
         let pool = match alpn {
-            Alpn::Pair => Pool::Pair,
-            Alpn::Yori => Pool::Key,
-            Alpn::Move => Pool::Move,
+            Alpn::Pair(_) => Pool::Pair,
+            Alpn::Yori(_) => Pool::Key(peer),
+            Alpn::Move(_) => Pool::Move(peer),
+            Alpn::Majors => Pool::Majors(from),
         };
         let mut c = counts.lock().unwrap();
         let c = &mut *c;
@@ -49,21 +54,32 @@ impl Slot {
                 return Err(format!("this machine already has {PAIR_CONNECTIONS} pairing connections open"));
             }
             Pool::Pair => c.pair_connections += 1,
-            Pool::Key => take(&mut c.connections, c.by_key.entry(peer).or_insert(0), CONNECTIONS, PER_KEY, "")?,
-            Pool::Move => take(&mut c.moves, c.moves_by_key.entry(peer).or_insert(0), MOVES, MOVES_PER_KEY, "moving ")?,
+            Pool::Key(key) => take(&mut c.connections, mine(&mut c.by_key, key), CONNECTIONS, PER_KEY, "", "your key")?,
+            Pool::Move(key) => {
+                take(&mut c.moves, mine(&mut c.moves_by_key, key), MOVES, MOVES_PER_KEY, "moving ", "your key")?;
+            }
+            Pool::Majors(from) => {
+                let mine = mine(&mut c.majors_by_address, from);
+                take(&mut c.majors, mine, MAJORS_CONNECTIONS, MAJORS_PER_ADDRESS, "yori-majors ", "your address")?;
+            }
         }
-        Ok(Slot { counts: counts.clone(), key: peer, pool })
+        Ok(Slot { counts: counts.clone(), pool })
     }
 }
 
-/// One more of `all`, at most `most`, and of `mine`, at most `per_key`:
-/// or why not, `what` saying of which.
-fn take(all: &mut usize, mine: &mut usize, most: usize, per_key: usize, what: &str) -> Result<(), String> {
+/// What `by` counts of `whose`.
+fn mine<K: Ord>(by: &mut BTreeMap<K, usize>, whose: K) -> &mut usize {
+    by.entry(whose).or_insert(0)
+}
+
+/// One more of `all`, at most `most`, and of `mine`, at most `each`:
+/// or why not, `what` saying of which and `whose` whose `mine` are.
+fn take(all: &mut usize, mine: &mut usize, most: usize, each: usize, what: &str, whose: &str) -> Result<(), String> {
     if *all >= most {
         return Err(format!("this machine already has {most} {what}connections open"));
     }
-    if *mine >= per_key {
-        return Err(format!("this machine already has {per_key} {what}connections open with your key"));
+    if *mine >= each {
+        return Err(format!("this machine already has {each} {what}connections open with {whose}"));
     }
     *all += 1;
     *mine += 1;
@@ -74,20 +90,54 @@ impl Drop for Slot {
     fn drop(&mut self) {
         let mut c = self.counts.lock().unwrap();
         let c = &mut *c;
-        let (all, by_key) = match self.pool {
-            Pool::Pair => {
-                c.pair_connections -= 1;
-                return;
-            }
-            Pool::Key => (&mut c.connections, &mut c.by_key),
-            Pool::Move => (&mut c.moves, &mut c.moves_by_key),
-        };
-        *all -= 1;
-        if let Some(n) = by_key.get_mut(&self.key) {
-            *n -= 1;
-            if *n == 0 {
-                by_key.remove(&self.key);
-            }
+        match self.pool {
+            Pool::Pair => c.pair_connections -= 1,
+            Pool::Key(key) => give_back(&mut c.connections, &mut c.by_key, key),
+            Pool::Move(key) => give_back(&mut c.moves, &mut c.moves_by_key, key),
+            Pool::Majors(from) => give_back(&mut c.majors, &mut c.majors_by_address, from),
         }
+    }
+}
+
+/// One fewer of `all`, and of `whose` in `by`.
+fn give_back<K: Ord>(all: &mut usize, by: &mut BTreeMap<K, usize>, whose: K) {
+    *all -= 1;
+    if let Some(n) = by.get_mut(&whose) {
+        *n -= 1;
+        if *n == 0 {
+            by.remove(&whose);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::key::DeviceKey;
+    use std::net::{IpAddr, Ipv4Addr};
+    use yori_proto::major::Major;
+
+    fn from(n: u8) -> Source {
+        Source::Direct(IpAddr::V4(Ipv4Addr::new(192, 0, 2, n)))
+    }
+
+    #[test]
+    fn yori_majors_has_places_of_its_own_bounded_by_address_and_never_takes_pairings() {
+        let counts = Arc::new(Mutex::new(Counts::default()));
+        let stranger = DeviceKey::generate().unwrap().public();
+        let take = |n: u8, alpn: Alpn| Slot::take(&counts, stranger, from(n), alpn);
+        let one_address: Vec<_> = (0..MAJORS_PER_ADDRESS).map(|_| take(1, Alpn::Majors).unwrap()).collect();
+        let refused = take(1, Alpn::Majors).err().unwrap();
+        assert_eq!(
+            refused,
+            format!("this machine already has {MAJORS_PER_ADDRESS} yori-majors connections open with your address")
+        );
+        let others: Vec<_> =
+            (2..).take(MAJORS_CONNECTIONS - MAJORS_PER_ADDRESS).map(|n| take(n, Alpn::Majors).unwrap()).collect();
+        assert!(take(200, Alpn::Majors).is_err(), "past the most in all");
+        let pairings: Vec<_> = (0..PAIR_CONNECTIONS).map(|_| take(1, Alpn::Pair(Major::One)).unwrap()).collect();
+        drop(one_address);
+        assert!(take(1, Alpn::Majors).is_ok(), "given back once dropped");
+        drop((others, pairings));
     }
 }

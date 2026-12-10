@@ -2,8 +2,9 @@
 //! rustls, dialed by device key over raw-public-key TLS ([`crate::tls`]),
 //! on a direct path or through a relay ([`crate::relay`]).
 //!
-//! - **Accepting** ([`Listener`]): one UDP socket, the two ALPNs a daemon
-//!   offers (`yori` and `yori-pair`), and fixed limits:
+//! - **Accepting** ([`Listener`]): one UDP socket, the ALPNs a daemon
+//!   offers (the client protocol's, pairing's and moving's, each in every
+//!   major it speaks, and `yori-majors`), and fixed limits:
 //!   at most [`HANDSHAKES`] handshakes in progress and
 //!   [`HANDSHAKES_PER_ADDRESS`] from one address, past [`RETRY_PAST`] the
 //!   dialer must first prove its address (QUIC's Retry), each handshake
@@ -63,6 +64,7 @@ pub(crate) mod going_direct;
 mod hearing;
 mod listen;
 mod listener;
+mod majors;
 mod movable;
 pub(crate) mod moving;
 mod path;
@@ -79,7 +81,9 @@ mod unreached;
 mod via;
 
 use accepting::{Counts, accept};
-pub use alpn::{ALPN, ALPN_MOVABLE, ALPN_MOVE, ALPN_PAIR, Alpn};
+pub use alpn::{
+    ALPN, ALPN_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR, ALPN_PAIR_1, Alpn,
+};
 use alpn::{agreed_to_move, alpn_of};
 pub use connection::{Closer, Connection};
 use connection::{Told, Watching, peer_key};
@@ -121,6 +125,13 @@ pub const CONNECTIONS: usize = 64;
 /// a machine has open at once: counted apart from [`CONNECTIONS`], so
 /// strangers dialing `yori-pair` never take a place a trusted key needs.
 pub const PAIR_CONNECTIONS: usize = 8;
+/// The most connections on `yori-majors` a machine has open at once:
+/// counted apart from every other, so strangers asking which majors it
+/// speaks never take a place pairing needs. Each is open until its one
+/// frame is acknowledged, at most a handshake's time.
+pub const MAJORS_CONNECTIONS: usize = 8;
+/// The most of those from one address, so one stranger can't take them all.
+pub const MAJORS_PER_ADDRESS: usize = 2;
 /// Receive windows: per stream, and per connection; and the send window.
 pub const STREAM_WINDOW: u32 = 4 << 20;
 pub const CONNECTION_WINDOW: u32 = 8 << 20;
@@ -171,7 +182,9 @@ impl Default for Timers {
 }
 
 /// The transport both ends use: one bidirectional stream (the dialer's),
-/// nothing else, and bounded windows.
+/// on the dialer's end one unidirectional stream too (the listener's
+/// majors frame, on a connection settled on `yori-majors`, which no other
+/// connection opens), nothing else, and bounded windows.
 ///
 /// `asks` is what the accepting end's controllers ask for a probe through
 /// ([`Asks`]): one for each connection, so its transport is made for each
@@ -182,7 +195,7 @@ fn transport(timers: Timers, accepting: bool, asks: Option<Asks>) -> Result<quin
     t.max_idle_timeout(Some(idle))
         .keep_alive_interval(Some(timers.keepalive))
         .max_concurrent_bidi_streams(quinn::VarInt::from_u32(u32::from(accepting)))
-        .max_concurrent_uni_streams(quinn::VarInt::from_u32(0))
+        .max_concurrent_uni_streams(quinn::VarInt::from_u32(u32::from(!accepting)))
         .stream_receive_window(quinn::VarInt::from_u32(STREAM_WINDOW))
         .receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW))
         .send_window(SEND_WINDOW)

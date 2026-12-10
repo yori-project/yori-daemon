@@ -27,7 +27,6 @@ fn no_other_notice_reads_as_input_taken_again() {
         include_str!("../config.rs"),
         include_str!("../conn.rs"),
         include_str!("../connection.rs"),
-        include_str!("../connection/what.rs"),
         include_str!("../credit.rs"),
         include_str!("../ended.rs"),
         include_str!("../forward.rs"),
@@ -115,7 +114,16 @@ fn no_other_notice_reads_as_input_taken_again() {
     }
     let link = Link::ended();
     let place = Place { session: 1, session_name: "pair".into(), id: 9, number: 1, name: None };
-    let t = Terminal::new(place, None, "sh".into(), link, 1, new_screen(80, 24).unwrap(), 0, None);
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        link,
+        1,
+        new_screen(80, 24).unwrap(),
+        0,
+        None,
+    );
     for other in [
         unreachable_why(&t.address()),
         Told::InputStopped { address: t.address() }.to_string(),
@@ -123,7 +131,6 @@ fn no_other_notice_reads_as_input_taken_again() {
     ] {
         assert!(!other.ends_with(yori_proto::INPUT_TAKEN_AGAIN), "{other}");
     }
-    assert_eq!(t.taken_again_why(), yori_proto::input_taken_again("pair/1"));
 }
 
 /// Each change of the program's own status is told, in
@@ -133,7 +140,16 @@ fn no_other_notice_reads_as_input_taken_again() {
 fn each_change_of_an_agents_own_status_is_told_in_order() {
     use yori_proto::AgentState::{Blocked, Done, Working};
     let place = Place { session: 1, session_name: "pair".into(), id: 9, number: 1, name: None };
-    let t = Terminal::new(place, None, "sh".into(), Link::ended(), 1, new_screen(80, 24).unwrap(), 0, None);
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        Link::ended(),
+        1,
+        new_screen(80, 24).unwrap(),
+        0,
+        None,
+    );
     let mut events = t.events.subscribe();
     let bytes = b"\x1b]7501;state=working\x1b\\\x1b]7501;state=done:id=sub\x1b\\\x1b]7501;state=done\x1b\\\x1b]7501;state=done\x1b\\\x1b]7501;state=working\x1b\\\x1b]7501;state=blocked\x1b\\";
     t.output(0, bytes);
@@ -165,7 +181,16 @@ fn each_change_of_an_agents_own_status_is_told_in_order() {
 async fn a_program_flipping_its_state_in_a_loop_changes_the_listing_ten_times_a_second_at_most() {
     use crate::events::{Events, Next, Shape};
     let place = Place { session: 1, session_name: "pair".into(), id: 9, number: 1, name: None };
-    let t = Terminal::new(place, None, "sh".into(), Link::ended(), 1, new_screen(80, 24).unwrap(), 0, None);
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        Link::ended(),
+        1,
+        new_screen(80, 24).unwrap(),
+        0,
+        None,
+    );
     let e = Events::new();
     t.publish_to(e.clone(), None);
     e.session(Shape {
@@ -226,7 +251,16 @@ async fn a_program_flipping_its_state_in_a_loop_changes_the_listing_ten_times_a_
 async fn a_turn_seen_before_the_listing_says_it_is_kept_and_told_once_it_does() {
     use crate::events::{Events, Next, Shape};
     let place = Place { session: 1, session_name: "pair".into(), id: 9, number: 1, name: None };
-    let t = Terminal::new(place, None, "sh".into(), Link::ended(), 1, new_screen(80, 24).unwrap(), 0, None);
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        Link::ended(),
+        1,
+        new_screen(80, 24).unwrap(),
+        0,
+        None,
+    );
     let e = Events::new();
     t.publish_to(e.clone(), None);
     e.session(Shape {
@@ -301,7 +335,16 @@ async fn a_turn_seen_before_the_listing_says_it_is_kept_and_told_once_it_does() 
 #[test]
 fn the_folder_is_the_reported_one_else_the_one_read_else_where_it_started() {
     let place = Place { session: 1, session_name: "pair".into(), id: 9, number: 1, name: None };
-    let t = Terminal::new(place, None, "sh".into(), Link::ended(), 1, new_screen(80, 24).unwrap(), 0, None);
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        Link::ended(),
+        1,
+        new_screen(80, 24).unwrap(),
+        0,
+        None,
+    );
     let listed = || t.entry().folder;
     t.started_in(Some("/work/api".into()));
     assert_eq!(listed().as_deref(), Some("/work/api"));
@@ -353,6 +396,7 @@ fn state() -> State {
         agent: Default::default(),
         listed_agent: None,
         program_pid: None,
+        token_hash: None,
         answers_from: 0,
         exiting: false,
         exit_order: None,

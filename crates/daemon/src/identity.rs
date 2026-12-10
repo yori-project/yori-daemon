@@ -5,10 +5,11 @@
 //! connect is written down first, atomically, and only then made in
 //! memory, so a change that can't be written changes nothing.
 //!
-//! Networking fails closed: a key that can't be read, or a trust store of a
-//! newer build's, turns it off with the reason (in the log and `yori net`),
-//! and nobody is let in over the network until that is fixed. The local
-//! socket works as before either way.
+//! Networking fails closed: a key that can't be read, or a trust store this
+//! release leaves alone (a newer format's, or one requiring a feature it
+//! lacks), turns it off with the reason (in the log and `yori net`), and
+//! nobody is let in over the network until that is fixed. The local socket
+//! works as before either way.
 
 use crate::settings::Settings;
 use anyhow::{Result, bail};
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use yori_net::trust::{self, Trust, TrustLoad};
 use yori_net::{DeviceKey, KeyFile, PublicKey, key};
-use yori_proto::{KeyInfo, Role};
+use yori_proto::{FileLeftAlone, FileSetAside, KeyInfo, LeftAlone, Role};
 
 /// The identity files a write may leave a temp of.
 const FILES: &[&str] = &[key::KEY_FILE, trust::TRUST_FILE, trust::aside::ASIDE_FILE];
@@ -41,14 +42,17 @@ pub struct Identity {
     /// What it couldn't use when it started, each saying what it did
     /// instead: settings ignored, a key made anew, a trust store moved aside.
     problems: Mutex<Vec<String>>,
+    /// The trust store, when it was found damaged and set aside.
+    set_aside: Option<FileSetAside>,
 }
 
 /// The trust store, as the daemon holds it.
 enum Store {
     Read(Trust),
-    /// A newer build's `trust.json`, in this format: left alone, and no
-    /// trust change is made.
-    TooNew(u32),
+    /// A `trust.json` this release can't read (a newer format, or one
+    /// requiring a feature it lacks), and why: left alone, and no trust
+    /// change is made.
+    LeftAlone(LeftAlone),
 }
 
 /// What a key is let in as, by the trust store.
@@ -71,7 +75,7 @@ impl Identity {
             None => (Settings::default(), Vec::new()),
         };
         let name = settings.name.clone().unwrap_or_else(|| yori_net::name::machine_name(&host_name()));
-        let mut on_disk = None;
+        let (mut on_disk, mut set_aside) = (None, None);
         // Said in the log when the daemon starts, but no problem.
         let mut said_early: Vec<String> = Vec::new();
         let (key, trust) = match home {
@@ -111,20 +115,13 @@ impl Identity {
                         problems.extend(
                             std::mem::take(&mut t.notes).into_iter().map(|n| format!("{}: {n}", trust::TRUST_FILE)),
                         );
-                        said_early.extend(take_over_invites_away(h, &mut t, &mut problems));
+                        said_early.extend(invites_over::take_over_invites_away(h, &mut t, &mut problems));
                         on_disk = read_trust_file(h);
                         Store::Read(reserving(t))
                     }
-                    TrustLoad::TooNew(format) => Store::TooNew(format),
+                    TrustLoad::LeftAlone(why) => Store::LeftAlone(why),
                     TrustLoad::Damaged { why, aside } => {
-                        let moved = match aside {
-                            Some(p) => format!("it was moved to {}", p.display()),
-                            None => "it couldn't even be moved aside".into(),
-                        };
-                        problems.push(format!(
-                            "{} couldn't be read ({why}); {moved}, so nobody is trusted until you pair again",
-                            trust::TRUST_FILE
-                        ));
+                        set_aside = Some(trust_set_aside(&why, aside.as_deref(), &mut problems));
                         Store::Read(reserving(Trust::default()))
                     }
                 };
@@ -136,8 +133,8 @@ impl Identity {
         if let Err(why) = &key {
             said.push(why.clone());
         }
-        if let Store::TooNew(format) = trust {
-            said.push(too_new(format));
+        if let Store::LeftAlone(why) = &trust {
+            said.push(left_alone(why));
         }
         // A daemon with no home has no identity that outlives it: nothing said.
         if let (Ok(k), Some(_)) = (&key, home) {
@@ -152,6 +149,7 @@ impl Identity {
             on_disk: Mutex::new(on_disk),
             notes: Mutex::new(Vec::new()),
             problems: Mutex::new(problems),
+            set_aside,
         };
         (identity, said)
     }
@@ -199,15 +197,30 @@ impl Identity {
     }
 
     /// Why nobody may be let in over the network now, if so: the key can't
-    /// be used, or the trust store is a newer build's (fail closed).
+    /// be used, or the trust store is left alone (fail closed).
     pub fn networking_off(&self) -> Option<String> {
         if let Err(why) = &*self.key.lock().unwrap() {
             return Some(why.clone());
         }
         match &*self.trust.lock().unwrap() {
-            Store::TooNew(format) => Some(too_new(*format)),
+            Store::LeftAlone(why) => Some(left_alone(why)),
             Store::Read(_) => None,
         }
+    }
+
+    /// The trust store, if this release can't read it: left as it is, for
+    /// the daemon's status to say.
+    pub fn left_alone(&self) -> Option<FileLeftAlone> {
+        match &*self.trust.lock().unwrap() {
+            Store::LeftAlone(why) => Some(FileLeftAlone { kind: trust::KIND.into(), why: why.clone() }),
+            Store::Read(_) => None,
+        }
+    }
+
+    /// The trust store, if it was found damaged as it started and set
+    /// aside: for the daemon's status to say.
+    pub fn set_aside(&self) -> Option<FileSetAside> {
+        self.set_aside.clone()
     }
 
     /// What it couldn't use when it started (and still can't).
@@ -240,23 +253,25 @@ impl Identity {
     pub fn read<R>(&self, look: impl FnOnce(&Trust) -> R) -> Option<R> {
         match &*self.trust.lock().unwrap() {
             Store::Read(t) => Some(look(t)),
-            Store::TooNew(_) => None,
+            Store::LeftAlone(_) => None,
         }
     }
 
     /// Change the trust store: `change` is made on a copy, which is written
     /// down (blocking on the disk) and only then kept. Refused, with nothing
-    /// changed, if `change` refuses, it can't be written, or the store is a
-    /// newer build's. Callers make one change at a time.
+    /// changed, if `change` refuses, it can't be written, or the store is
+    /// left alone. Callers make one change at a time.
     pub fn change<R>(&self, change: impl FnOnce(&mut Trust) -> Result<R>) -> Result<R> {
         // Held from the copy to its being kept: a caller that stopped waiting
         // leaves its change running, and another made meanwhile would be lost.
         let mut on_disk = self.on_disk.lock().unwrap();
         let mut copy = match &*self.trust.lock().unwrap() {
             Store::Read(t) => t.clone(),
-            Store::TooNew(format) => bail!("{}", too_new(*format)),
+            Store::LeftAlone(why) => bail!("{}", left_alone(why)),
         };
         let result = change(&mut copy)?;
+        // Said once the change is kept, never for one that wasn't.
+        let said = std::mem::take(&mut copy.notes);
         if let Some(h) = &self.home {
             if read_trust_file(h) != *on_disk {
                 self.notes.lock().unwrap().push(format!(
@@ -269,6 +284,7 @@ impl Identity {
             *on_disk = Some(trust::save(h, &copy)?);
         }
         *self.trust.lock().unwrap() = Store::Read(copy);
+        self.notes.lock().unwrap().extend(said.into_iter().map(|note| format!("{}: {note}", trust::TRUST_FILE)));
         // Written again: a damaged store set aside is behind us.
         self.problems.lock().unwrap().retain(|p| !p.starts_with(trust::TRUST_FILE));
         Ok(result)
@@ -279,11 +295,17 @@ impl Identity {
         std::mem::take(&mut *self.notes.lock().unwrap())
     }
 
-    /// Someone may be let in over the network: a device or a member is
-    /// trusted, or an invite is live (an open pairing window is counted
-    /// by the pairing itself).
+    /// Someone may be let in over the network: a device or a member the
+    /// store lets in, or an invite that does (an open pairing window is
+    /// counted by the pairing itself). An entry that lets nobody in counts
+    /// for nothing.
     pub fn has_someone_to_let_in(&self) -> bool {
-        self.read(|t| !t.devices.is_empty() || !t.members.is_empty() || !t.invites.is_empty()).unwrap_or(false)
+        self.read(|t| {
+            t.devices.iter().any(|device| device.lets_in())
+                || t.members.iter().any(|member| member.roles().next().is_some())
+                || t.invites.iter().any(|invite| invite.role.known().is_some())
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -302,12 +324,32 @@ fn read_trust_file(home: &Path) -> Option<Vec<u8>> {
     }
 }
 
-/// What the trust store `t` gives `key`, if anything.
+/// What the trust store `t` gives `key`, if anything: nothing from an
+/// entry holding what a later release wrote that this one can't read.
 pub fn trusted_in(t: &Trust, key: &PublicKey) -> Option<Trusted> {
-    let name = t.name_of(key)?.to_string();
-    let sessions =
-        t.member(key).map(|m| m.sessions.iter().map(|s| (s.session, Role::from(s.role))).collect()).unwrap_or_default();
-    Some(Trusted { name, owner: t.device(key).is_some(), sessions })
+    let owner = t.device(key).is_some_and(|device| device.lets_in());
+    let sessions: BTreeMap<u64, Role> = t
+        .member(key)
+        .map(|m| m.roles().map(|(session, role)| (session, Role::from(role))).collect())
+        .unwrap_or_default();
+    if !owner && sessions.is_empty() {
+        return None;
+    }
+    Some(Trusted { name: t.name_of(key)?.to_string(), owner, sessions })
+}
+
+/// The trust store found damaged (`why`) and moved to `aside` (none: it
+/// couldn't be): said among the `problems`, and for the status.
+fn trust_set_aside(why: &str, aside: Option<&Path>, problems: &mut Vec<String>) -> FileSetAside {
+    let moved = match aside {
+        Some(p) => format!("it was moved to {}", p.display()),
+        None => "it couldn't even be moved aside".into(),
+    };
+    problems.push(format!(
+        "{} couldn't be read ({why}); {moved}, so nobody is trusted until you pair again",
+        trust::TRUST_FILE
+    ));
+    FileSetAside { kind: trust::KIND.into(), copy: aside.map(|p| p.display().to_string()) }
 }
 
 fn unusable_key(why: &str) -> String {
@@ -318,12 +360,13 @@ fn unusable_key(why: &str) -> String {
     )
 }
 
-fn too_new(format: u32) -> String {
-    format!(
-        "{} is in format {format}, newer than this build reads: it is left as it is, and nobody is let in over the \
-         network",
-        trust::TRUST_FILE
-    )
+fn left_alone(why: &LeftAlone) -> String {
+    // The store names its file major its format.
+    let why = match why {
+        LeftAlone::NewerMajor(format) => format!("it is in format {format}, newer than this release reads"),
+        LeftAlone::Lacks(_) => why.to_string(),
+    };
+    format!("{} is left as it is, and nobody is let in over the network: {why}", trust::TRUST_FILE)
 }
 
 /// This machine's host name, or nothing if it has none.
@@ -342,32 +385,6 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+mod invites_over;
 #[cfg(test)]
 mod tests;
-
-/// Invites that expired while no daemon ran, and those whose joins were all
-/// taken, go from `store` and from `home`'s store now, with their verifiers,
-/// before anything else reads it: what
-/// to log of it.
-fn take_over_invites_away(home: &Path, store: &mut Trust, problems: &mut Vec<String>) -> Vec<String> {
-    let expired = store.prune_invites(now());
-    let all_taken = store.prune_joins_all_taken();
-    if expired.is_empty() && all_taken.is_empty() {
-        return Vec::new();
-    }
-    if let Err(e) = trust::save(home, store) {
-        problems.push(format!("{}: invites that are over couldn't be taken away ({e:#})", trust::TRUST_FILE));
-        return Vec::new();
-    }
-    let revoked = |id: &u64| format!("invite {} was revoked after 3 failed joins", trust::show_id(*id));
-    let mut said: Vec<String> = all_taken.iter().map(revoked).collect();
-    if !expired.is_empty() {
-        said.push(format!(
-            "{} invite{} expired while the daemon was stopped and {} taken away",
-            expired.len(),
-            if expired.len() == 1 { "" } else { "s" },
-            if expired.len() == 1 { "was" } else { "were" }
-        ));
-    }
-    said
-}

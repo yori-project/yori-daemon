@@ -25,12 +25,12 @@ fn driving_with_kai_asking() -> ServerMsg {
 }
 
 #[tokio::test]
-async fn from_a_daemon_of_17_a_presence_in_its_shape_still_says_who_drives_and_nobody_asks() {
+async fn from_a_daemon_of_17_a_presence_still_says_who_drives_and_nobody_asks() {
     // A daemon of 17 lets this version in and doesn't say "asks".
     let older = proto::CAPABILITIES.iter().filter(|c| **c != "asks").map(|c| c.to_string()).collect();
     let (core, mut d) = connected_saying(older).await;
     let mut opened = attached(&core, &mut d).await;
-    d.send_as(17, TERMINAL, &driving_with_kai_asking()).await;
+    d.send(TERMINAL, &driving_with_kai_asking()).await;
     let events = events_until(&mut opened, |e| matches!(e, crate::Event::Lead(true))).await;
     assert!(
         events.iter().any(|e| matches!(e, crate::Event::Driver(Some(m)) if m.is_you)),
@@ -44,7 +44,7 @@ async fn from_a_daemon_of_this_version_a_presence_says_who_drives_and_who_asks()
     let all = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
     let (core, mut d) = connected_saying(all).await;
     let mut opened = attached(&core, &mut d).await;
-    d.send_as(proto::PROTOCOL_VERSION, TERMINAL, &driving_with_kai_asking()).await;
+    d.send(TERMINAL, &driving_with_kai_asking()).await;
     let events = events_until(&mut opened, |e| matches!(e, crate::Event::Asking(a) if !a.is_empty())).await;
     assert!(events.iter().any(|e| matches!(e, crate::Event::Driver(Some(m)) if m.is_you)), "{events:?}");
     let Some(crate::Event::Asking(asking)) = events.last() else { unreachable!() };

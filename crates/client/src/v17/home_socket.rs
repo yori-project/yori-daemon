@@ -6,19 +6,17 @@
 //! ([`Core::list_again`]); and the machines a session's chat reads from
 //! it, as it keeps them now ([`Core::machines_dialed_now`]).
 
-use super::{Core, Remote, VERSION};
+use super::greeting::{self, Opened};
+use super::speech::{Read, Speech};
+use super::{Core, Rd, Remote, Wr};
 use crate::Error;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use yori_net::PublicKey;
 use yori_proto::relay::NoRelay;
-use yori_proto::{self as proto, ClientMsg, Greeting, Hello, MachineInfo, ServerMsg};
+use yori_proto::{self as proto, ClientMsg, Greeting, MachineInfo, ServerMsg};
 
 /// The id of the one request each connection here asks (as
 /// [`crate::reach::Told::ask`] makes its requests too).
 const ASKED: u64 = 1;
-
-type Reader = proto::Reader<OwnedReadHalf>;
-type Writer = proto::Writer<OwnedWriteHalf>;
 
 /// Another machine as this home's daemon lists it, for dialing it.
 pub(super) struct Listed {
@@ -73,20 +71,17 @@ impl Core {
 
 /// Tell the daemon at `socket` (as client `name`) what `told` says of the
 /// machine with `key`: it refused this home's key (`MachineReached` with
-/// the refusal), or a reach of the kind it is (`ReachedMachine`, to a
-/// daemon that says `"reach-kind"`; to an older one `MachineReached` with
-/// no refusal, as before). Whether that
-/// daemon keeps when a machine was reached (`"machine-seen"`).
+/// the refusal), a reach of the kind it is (`ReachedMachine`), or of its
+/// relay.
 pub(crate) async fn tell_home_at(
     socket: &std::path::Path,
     name: &str,
     key: [u8; 32],
     told: crate::reach::Told,
-) -> Result<bool, Error> {
+) -> Result<(), Error> {
     let mut home = greeted(socket, name).await?;
-    let keeps = home.can.iter().any(|have| have == "machine-seen");
-    let Some(ask) = told.ask(key, &home.can)? else { return Ok(keeps) };
-    home.answer(&ask).await.map(|_| keeps)
+    let ask = told.ask(key)?;
+    home.answer(&ask).await.map(drop)
 }
 
 /// How the daemon at `socket` (asked as client `name`) lists the machine
@@ -103,29 +98,23 @@ pub(super) async fn listed_at(
     }
 }
 
-/// A connection to this home's daemon, said hello on: its two ends, what
-/// its `Welcome` said it can do, and the version it speaks, which
-/// everything after the hello is read and written in
-/// ([`proto::daemon_version`]): a daemon of an older version than this
-/// client's lists its machines in its own shape.
+/// A connection to this home's daemon, said hello on: its two ends, and
+/// how it is spoken.
 struct Home {
-    rd: Reader,
-    wr: Writer,
-    can: Vec<String>,
-    speaks: u32,
+    rd: proto::Reader<Rd>,
+    wr: proto::Writer<Wr>,
+    speech: Speech,
 }
 
-/// A connection to the daemon at `socket`, said hello on as client `name`.
+/// A connection to the daemon at `socket`, its major settled as every
+/// client's is, said hello on as client `name`.
 async fn greeted(socket: &std::path::Path, name: &str) -> Result<Home, Error> {
     let stream = tokio::net::UnixStream::connect(socket).await.map_err(|e| Error::NoDaemon(format!("{e:#}")))?;
-    let (r, w) = stream.into_split();
+    let Opened { halves: (r, w), major } = greeting::opened_here(stream, socket).await?;
     let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-    proto::send_hello(&mut wr, &Hello { version: VERSION, name: name.to_string() }).await.map_err(lost)?;
-    match proto::recv_greeting(&mut rd).await {
-        Ok(Some(Greeting::Welcome(w))) => {
-            let speaks = proto::daemon_version(VERSION, &w.capabilities);
-            Ok(Home { rd, wr, can: w.capabilities, speaks })
-        }
+    greeting::send_hello(&mut wr, major, name).await.map_err(lost)?;
+    match greeting::recv_greeting(&mut rd, major).await {
+        Ok(Some(Greeting::Welcome(_))) => Ok(Home { rd, wr, speech: greeting::speech_of(major) }),
         Ok(Some(Greeting::Refused(why))) => Err(Error::NoDaemon(why)),
         Ok(None) | Err(_) => Err(Error::Disconnected),
     }
@@ -133,16 +122,21 @@ async fn greeted(socket: &std::path::Path, name: &str) -> Result<Home, Error> {
 
 impl Home {
     /// Send `ask`, request [`ASKED`], and read until it is answered: its
-    /// answer, or its refusal in the daemon's words.
+    /// answer, its refusal in the daemon's words, or why it was left not
+    /// answered.
     async fn answer(&mut self, ask: &ClientMsg) -> Result<ServerMsg, Error> {
-        proto::send_client_on(&mut self.wr, 0, ask, self.speaks).await.map_err(lost)?;
+        proto::send_frame(&mut self.wr, self.speech.frame(0, ask)?).await.map_err(lost)?;
         loop {
             let Some(frame) = proto::recv_frame(&mut self.rd).await.map_err(lost)? else {
                 return Err(Error::Disconnected);
             };
-            match proto::decode_server_on(&frame, self.speaks).map_err(lost)? {
-                (_, ServerMsg::Error { id: Some(ASKED), message }) => return Err(Error::Refused(message)),
-                (_, m) if m.id() == Some(ASKED) => return Ok(m),
+            match self.speech.read(&frame) {
+                Read::Message(_, m) => match *m {
+                    ServerMsg::Error { id: Some(ASKED), message } => return Err(Error::Refused(message)),
+                    m if m.id() == Some(ASKED) => return Ok(m),
+                    _ => {}
+                },
+                Read::NotAnswered { id: ASKED, why, .. } => return Err(Error::NotAnswered(why)),
                 _ => {}
             }
         }
@@ -160,9 +154,10 @@ mod tests {
     use std::time::Duration;
     use yori_proto::{Role, Welcome};
 
-    /// A stand-in home daemon of protocol 37, in a scratch folder: it says
-    /// what such a daemon can (no `"relay"`, no `"chat"`) and answers
-    /// `Machines` with `machines`, written in its own version's shape.
+    /// A stand-in home daemon of protocol 37, in a scratch folder: it
+    /// closes a connection that begins with a preamble, as every daemon
+    /// of 0.1.1 or older does, says what such a daemon can (no `"relay"`,
+    /// no `"chat"`) on the next, and answers `Machines` with `machines`.
     async fn a_home_of_37(machines: Vec<MachineInfo>) -> (PathBuf, tokio::task::JoinHandle<()>) {
         let mut template = *b"/tmp/yori-hs-XXXXXX\0";
         // SAFETY: a writable NUL-terminated template that outlives the call.
@@ -173,6 +168,7 @@ mod tests {
         let older = |c: &&&str| !["relay", "chat"].contains(*c);
         let capabilities: Vec<String> = proto::CAPABILITIES.iter().filter(older).map(|c| c.to_string()).collect();
         let serving = tokio::spawn(async move {
+            drop(listener.accept().await.unwrap());
             let (stream, _) = listener.accept().await.unwrap();
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
@@ -180,10 +176,10 @@ mod tests {
             let welcome = Welcome { client_id: 1, role: Role::Owner, capabilities };
             proto::send_greeting(&mut wr, &Greeting::Welcome(welcome)).await.unwrap();
             let frame = proto::recv_frame(&mut rd).await.unwrap().unwrap();
-            let (_, asked) = proto::decode_client_on(&frame, proto::CONVERSATION_SINCE).unwrap();
+            let (_, asked) = proto::decode_on::<ClientMsg>(&frame).unwrap();
             let id = asked.id().unwrap();
             let answer = ServerMsg::Machines { id, machines };
-            let bytes = proto::encode_server_on(0, &answer, proto::CONVERSATION_SINCE).unwrap();
+            let bytes = proto::encode_on(0, &answer).unwrap();
             proto::send_frame(&mut wr, bytes.into()).await.unwrap();
         });
         (home, serving)

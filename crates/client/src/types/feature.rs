@@ -65,8 +65,7 @@ pub enum Feature {
     /// structure kept only for a shared one.
     Shared,
     /// A session's owner taking a terminal of a shared session into a
-    /// private session of their own ([`crate::Client::move_to_private`],
-    /// [`Event::TakenPrivate`](crate::Event::TakenPrivate)).
+    /// private session of their own ([`crate::Client::move_to_private`]).
     PrivateMove,
     /// When each machine this home dials was last reached, kept by this
     /// home's daemon across restarts ([`Machine::last_seen`](crate::Machine::last_seen)).

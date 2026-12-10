@@ -75,15 +75,19 @@ async fn dialed_through(relay: &TestRelay, port: u16, studio: [u8; 32], key: &De
     let at = RelayAt { host: "127.0.0.1".into(), port, check: Check::Pinned(relay.pin()), udp_patience: WAIT };
     let through = Through { relay: Arc::new(at), key: yori_net::PublicKey::from_bytes(studio).unwrap() };
     let nowhere = std::env::temp_dir().join(format!("yori-tells-nothing-{}", std::process::id()));
-    let dialer = Dialer::new(key.clone(), Timers::default()).telling(OwnAddresses::Listed(nowhere));
-    greeted(dialer.dial_through("studio", &[], &through, ALPN).await.unwrap()).await
+    // Legacy's names, as 0.1.1 offers them. One through the relay can
+    // move whichever name it agreed on: the connection this test is for.
+    let dialer = Dialer::new(key.clone(), Timers::default()).telling(OwnAddresses::Listed(nowhere)).offering_legacy();
+    let conn = dialer.dial_through("studio", &[], &through, ALPN).await.unwrap();
+    assert!(conn.move_ticket().is_some(), "a connection that can move");
+    greeted(conn).await
 }
 
 /// `key` dialing the machine whose key is `studio` at `address`, said
 /// hello on.
 async fn dialed_at(address: &str, studio: [u8; 32], key: &DeviceKey) -> (Connection, Client) {
     let expect = yori_net::tls::Expect::Key(yori_net::PublicKey::from_bytes(studio).unwrap());
-    let dialer = Dialer::new(key.clone(), Timers::default());
+    let dialer = Dialer::new(key.clone(), Timers::default()).offering_legacy();
     greeted(dialer.dial("studio", &[address.to_string()], expect, ALPN).await.unwrap()).await
 }
 

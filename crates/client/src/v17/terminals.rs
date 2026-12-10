@@ -31,14 +31,13 @@ impl Core {
     }
 
     /// Attach `key` at `size` on `link`: the channel it opens. With
-    /// `history`, and a daemon that has it, the newest
-    /// [`proto::MAX_HISTORY_LINES`] lines of its history come first.
+    /// `history`, the newest [`proto::MAX_HISTORY_LINES`] lines of its
+    /// history come first.
     pub async fn attach(&self, link: &Arc<Link>, key: &str, size: Size, history: bool) -> Result<Opening, Error> {
         // A terminal is attached once per connection: one being detached
         // here closes first.
         link.until_closed(key).await;
         let id = self.id();
-        let history = history && link.capabilities.iter().any(|c| c == "history");
         let (reply, answer) = oneshot::channel();
         link.waiting.lock().unwrap().insert(id, Waiter::Attach { key: key.to_string(), history, reply });
         let (terminal, cols, rows) = (key.to_string(), size.cols, size.rows);

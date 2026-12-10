@@ -13,21 +13,19 @@
 //! the entry of a message given up with its chat's state, emptied once
 //! what became of it is kept ([`crate::session_chat::folder::kept_chat::given_up`]).
 
+pub(in crate::session_chat::folder) mod file;
+
 use crate::session_chat::events::{Failure, Happened, MessageNumber, Remover};
+use crate::session_chat::folder::chat_file::{Loaded, Opened};
 use crate::session_chat::folder::chat_folder::{Locked, hex};
 use crate::session_chat::folder::sessions::session_files::SessionFiles;
-use serde::{Deserialize, Serialize};
+use file::CHAT_KEPT;
 use std::collections::HashSet;
 use std::path::Path;
 use yori_chat::ChatMessage;
-use yori_net::file_format::{FileFormat, NotThisFormat};
-
-/// What a file of the kept chat starts with, and its format: 1, this
-/// build's, the only one there has been.
-const FORMAT: FileFormat = FileFormat { magic: b"yorikept", writes: 1, reads: 1..=1, what: "a kept chat's file" };
 
 /// One thing kept.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kept {
     Message {
         /// Where the chat relay put it, and when by its clock.
@@ -73,7 +71,7 @@ pub(crate) enum Kept {
 
 /// A hole in a passed-on history: `sender` skipped `missing` counters
 /// after its message `after` (`yori_chat::Hole`).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeptHole {
     pub(crate) sender: [u8; 32],
     pub(crate) after: u64,
@@ -91,7 +89,7 @@ impl KeptHole {
 }
 
 /// Who took a device out of the chat, as it is kept.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeptRemover {
     Machine,
     Device([u8; 32]),
@@ -110,7 +108,7 @@ impl KeptRemover {
 
 /// A message as it is kept: what is shown of it, and the signed bytes
 /// that prove it to a newcomer (`ChatMessage::to_bytes`).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeptMessage {
     pub(crate) sender: [u8; 32],
     /// By the sender's clock, in milliseconds since 1970.
@@ -177,10 +175,13 @@ pub(crate) fn keep(
     write(locked, &session.kept().join(hex(chat)).join(at.name()), kept)
 }
 
-/// Writes the file `path` of a kept chat, whole or not at all.
+/// Writes the file `path` of a kept chat, whole or not at all: never over
+/// one a later release wrote, which is left alone and refused in words.
 pub(super) fn write(locked: &Locked, path: &Path, kept: &[Kept]) -> Result<(), Failure> {
-    let body = postcard::to_stdvec(kept).map_err(|e| Failure::Folder(e.to_string()))?;
-    locked.write(path, &FORMAT.frame(&body))
+    if let Some(why) = CHAT_KEPT.left_alone(locked, path)? {
+        return Err(newer(path, &why));
+    }
+    CHAT_KEPT.save(locked, path, &kept.to_vec(), None).map(drop)
 }
 
 /// `message`, kept of the chat `chat`, as it is told.
@@ -198,21 +199,21 @@ pub(super) fn number_of(chat: &[u8], message: &KeptMessage) -> MessageNumber {
     MessageNumber { chat: chat.to_vec(), sender: message.sender, counter: message.counter }
 }
 
-/// What one file of the kept chat at `path` holds, from its `bytes`. One
-/// a newer build wrote is refused in words, and left as it is.
-pub(super) fn decoded(path: &Path, bytes: &[u8]) -> Result<Vec<Kept>, Failure> {
-    let unreadable = |why: &dyn std::fmt::Display| Failure::Folder(format!("{} can't be read: {why}", path.display()));
-    let body = match FORMAT.unframe(bytes) {
-        Ok(framed) => framed.body,
-        Err(NotThisFormat::Newer(format)) => {
-            return Err(Failure::Folder(format!(
-                "{} was written by a newer yori (format {format}): update yori to read this chat",
-                path.display()
-            )));
-        }
-        Err(NotThisFormat::Unreadable(why)) => return Err(unreadable(&why)),
-    };
-    postcard::from_bytes(body).map_err(|e| unreadable(&e))
+/// What the file `path` of a kept chat holds, if it is there: what this
+/// release understands of it, in the order kept, a thing kept it doesn't
+/// understand left out. One a later release wrote is refused in words, and
+/// left as it is.
+pub(crate) fn read_kept(locked: &Locked, path: &Path) -> Result<Option<Vec<Kept>>, Failure> {
+    match CHAT_KEPT.open(locked, path)? {
+        Opened::Missing => Ok(None),
+        Opened::Loaded(Loaded { value, .. }) => Ok(Some(value)),
+        Opened::LeftAlone(why) => Err(newer(path, &why)),
+        Opened::Damaged(why) => Err(Failure::Folder(format!("{} can't be read: {why}", path.display()))),
+    }
+}
+
+fn newer(path: &Path, why: &str) -> Failure {
+    Failure::Folder(format!("{} was written by a later release ({why}): update yori to read this chat", path.display()))
 }
 
 /// A message's identity in a kept chat: its sender and its counter.
@@ -255,9 +256,8 @@ impl<'a> KeptNumbers<'a> {
 fn read_numbers(locked: &Locked, folder: &Path) -> Result<HashSet<Number>, Failure> {
     let mut numbers = HashSet::new();
     for name in locked.names(folder)?.into_iter().filter(|name| !is_given_up(name)) {
-        let path = folder.join(name);
-        let Some(bytes) = locked.read(&path)? else { continue };
-        for kept in decoded(&path, &bytes)? {
+        let Some(read) = read_kept(locked, &folder.join(name))? else { continue };
+        for kept in read {
             let found = match kept {
                 Kept::Message { message, .. } | Kept::NotSent { message, .. } => vec![message],
                 Kept::History { messages, .. } => messages,

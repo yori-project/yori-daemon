@@ -2,6 +2,7 @@
 //! in their holders, and the next daemon adopts them, whichever release the
 //! daemon stopped was.
 
+use super::printed_pid::pid_after;
 use crate::Released;
 use crate::prelude::*;
 use anyhow::{Context as _, ensure};
@@ -78,14 +79,6 @@ async fn still_ticking(w: &mut World, studio: &Machine, t: &Terminal, program: &
     let latest = latest_tick(&bob.screen(t).unwrap_or_default(), &printed)?;
     bob.sees(t, &format!("tick-{} {printed}", latest + 2)).await?;
     Ok(())
-}
-
-/// The digits after `marker` on `screen`.
-fn pid_after(screen: &str, marker: &str) -> Result<String> {
-    let after = screen.split(marker).nth(1).unwrap_or_default();
-    let pid: String = after.chars().take_while(char::is_ascii_digit).collect();
-    ensure!(!pid.is_empty(), "no pid after {marker:?} on the screen: {screen:?}");
-    Ok(pid)
 }
 
 /// The highest `n` of the lines `tick-<n> <printed>` on `screen`.

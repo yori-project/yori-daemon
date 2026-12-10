@@ -6,12 +6,11 @@ use super::window::{Purpose, View, Window};
 use super::{Cli, Handle};
 use crate::answers::{Answer, Questions};
 use crate::client::{COLS, ROWS};
-use crate::paths;
 use crate::wait::PROCESS_TIMEOUT;
 use anyhow::{Context as _, Result, bail};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::io::{Read as _, Write as _};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::Instant;
 use tokio::sync::watch;
 
@@ -33,7 +32,10 @@ impl Cli {
             // didn't start and couldn't stop.
             bail!("{}'s daemon isn't running, so {} can't use yori there", self.machine.name(), self.person);
         }
-        let bin = paths::yori_binary().await?;
+        let bin = match &self.yori {
+            Some(yori) => yori.clone(),
+            None => self.machine.command_line_yori().await?,
+        };
         let home = self.machine.home();
         let pair = native_pty_system()
             .openpty(PtySize { cols: COLS, rows: ROWS, pixel_width: 0, pixel_height: 0 })
@@ -220,14 +222,16 @@ impl Cli {
     }
 
     /// Close every window: SIGKILL each process group still running.
+    /// Never panics on a lock a panicking thread left poisoned: it runs from
+    /// destructors.
     pub fn close(&self) {
-        let mut handles = self.handles.lock().unwrap();
+        let mut handles = self.handles.lock().unwrap_or_else(PoisonError::into_inner);
         for h in handles.iter_mut() {
             h.keys = None;
             let (closed, wake) = &*h.closed;
-            *closed.lock().unwrap() = true;
+            *closed.lock().unwrap_or_else(PoisonError::into_inner) = true;
             wake.notify_all();
-            let alive = h.alive.lock().unwrap();
+            let alive = h.alive.lock().unwrap_or_else(PoisonError::into_inner);
             if *alive {
                 kill_group(h.pid);
             }
@@ -244,7 +248,7 @@ impl Cli {
 impl Drop for Cli {
     fn drop(&mut self) {
         self.close();
-        let handles: Vec<Handle> = self.handles.lock().unwrap().drain(..).collect();
+        let handles: Vec<Handle> = self.handles.lock().unwrap_or_else(PoisonError::into_inner).drain(..).collect();
         for h in handles {
             // Killed above, so the reader sees EOF and reaps it at once.
             for thread in h.threads {

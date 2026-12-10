@@ -68,28 +68,13 @@ async fn a_check_that_gets_no_answer_says_what_the_machine_said_when_it_was_last
 }
 
 #[test]
-fn getting_in_is_told_with_its_kind_to_a_daemon_that_reads_it_and_as_before_to_an_older_one() {
+fn getting_in_is_told_with_its_kind_and_a_refusal_in_its_words() {
     // Only a reach that got in forgets
     // a refusal, so this home's daemon is told that is what it is.
-    let rd: crate::Rd = Box::new(tokio::io::empty());
-    let wr: crate::Wr = Box::new(tokio::io::sink());
-    let mut here = Conn {
-        rd: yori_proto::reader(rd),
-        wr: yori_proto::writer(wr),
-        id: 1,
-        next: 0,
-        link: None,
-        telling: None,
-        on: None,
-        capabilities: yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect(),
-        version: yori_proto::PROTOCOL_VERSION,
-    };
     let kind = yori_proto::ReachKind::GotIn;
-    assert_eq!(telling(&here, [7; 32], None)(1), ClientMsg::ReachedMachine { id: 1, key: [7; 32], kind });
+    assert_eq!(telling([7; 32], None)(1), ClientMsg::ReachedMachine { id: 1, key: [7; 32], kind });
     let no = Some("no".to_string());
-    assert_eq!(telling(&here, [7; 32], no.clone())(2), ClientMsg::MachineReached { id: 2, key: [7; 32], refused: no });
-    here.capabilities.retain(|c| c != "reach-kind");
-    assert_eq!(telling(&here, [7; 32], None)(3), ClientMsg::MachineReached { id: 3, key: [7; 32], refused: None });
+    assert_eq!(telling([7; 32], no.clone())(2), ClientMsg::MachineReached { id: 2, key: [7; 32], refused: no });
 }
 
 #[test]
@@ -126,7 +111,8 @@ async fn a_connection_to_another_machine_let_go_of_is_closed_and_its_end_told_be
     // it alive) until studio or the exit closed it, and its end, told
     // as reached, undid the refusal its attach was told meanwhile.
     use std::sync::{Arc, Mutex};
-    use yori_proto::{Greeting, ReachKind, Welcome};
+    use yori_client::fake::in_major_one;
+    use yori_proto::ReachKind;
     const WAIT: Duration = Duration::from_secs(10);
     let mut template = *b"/tmp/yori-mc-XXXXXX\0";
     // SAFETY: a writable NUL-terminated template that outlives the call.
@@ -139,17 +125,13 @@ async fn a_connection_to_another_machine_let_go_of_is_closed_and_its_end_told_be
     let noted = told.clone();
     let serving = tokio::spawn(async move {
         loop {
+            // As a daemon of this build: major 1, settled by the preamble.
             let (stream, _) = socket.accept().await.unwrap();
-            let (r, w) = stream.into_split();
-            let (mut rd, mut wr) = (yori_proto::reader(r), yori_proto::writer(w));
-            yori_proto::recv_hello(&mut rd).await.unwrap().unwrap();
-            let capabilities = yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-            let welcome = Welcome { client_id: 1, role: yori_proto::Role::Owner, capabilities };
-            yori_proto::send_greeting(&mut wr, &Greeting::Welcome(welcome)).await.unwrap();
-            let (_, msg): (u16, ClientMsg) = yori_proto::recv_on(&mut rd).await.unwrap().unwrap();
+            let in_major_one::Greeted { mut rd, mut wr, .. } = in_major_one::greeted(stream).await.expect("greeted");
+            let (_, msg) = in_major_one::recv(&mut rd).await.expect("a message");
             let id = msg.id().expect("a request");
             noted.lock().unwrap().push(msg);
-            yori_proto::send_on(&mut wr, 0, &ServerMsg::Done { id }).await.unwrap();
+            in_major_one::send(&mut wr, 0, &ServerMsg::Done { id }).await.expect("answered");
         }
     });
     // Studio, and a connection to it as `dial` makes one.
@@ -181,7 +163,7 @@ async fn a_connection_to_another_machine_let_go_of_is_closed_and_its_end_told_be
             telling: Some(telling),
             on: Some("studio".into()),
             capabilities: vec![],
-            version: yori_proto::PROTOCOL_VERSION,
+            speech: crate::Speech::Legacy,
         };
         (conn, arrived)
     };

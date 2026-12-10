@@ -1,4 +1,4 @@
-//! Execs (holder protocol revision 5): a command run without
+//! Execs: a command run without
 //! a terminal, its stdout and stderr read through pipes and sent to the
 //! daemon that started it, at most [`MAX_EXEC_OUTPUT`] of each (the rest
 //! is read and dropped, so the command never waits on a full pipe).
@@ -148,7 +148,7 @@ pub(super) fn spawn(
         id,
         pid,
         started: sweep::Session::of_program(pid).started,
-        cgroup: cgroup.as_ref().map(|c| c.dir().to_string_lossy().into_owned()),
+        cgroup: cgroup.as_ref().map(|c| c.dir().to_path_buf()),
     };
     // In the holder's execs before anything can end it (and take it out).
     holder.execs.lock().unwrap().insert(id, exec.clone());

@@ -8,6 +8,7 @@
 //! and a crash too. Every refusal changes nothing, a tab's only pane's
 //! among them.
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,7 +36,7 @@ impl Scratch {
     }
 
     async fn daemon(&mut self, build: &str) -> Arc<Daemon> {
-        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess);
+        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
         let d = Daemon::start(config).await.unwrap();
         self.1.push(d.clone());
         d
@@ -60,8 +61,6 @@ struct Client {
     changes: Vec<Change>,
     /// Everything that came on a terminal's channel, in order.
     on_channels: Vec<(u16, ServerMsg)>,
-    /// The version it said hello in: what it is sent is in that shape.
-    version: u32,
 }
 
 impl Client {
@@ -90,7 +89,6 @@ impl Client {
             sessions: Vec::new(),
             changes: Vec::new(),
             on_channels: Vec::new(),
-            version,
         };
         proto::send_hello(&mut c.wr, &Hello { version, name: name.into() }).await.unwrap();
         match proto::recv_greeting(&mut c.rd).await.unwrap() {
@@ -122,8 +120,7 @@ impl Client {
             .expect("timed out waiting for the daemon")
             .unwrap()
             .expect("the daemon hung up");
-        // As a client of its version reads it (protocol.md, the other side's shape).
-        let (channel, msg) = proto::decode_server_on(&frame, self.version).unwrap();
+        let (channel, msg) = proto::decode_on::<ServerMsg>(&frame).unwrap();
         match (channel, &msg) {
             (0, ServerMsg::Snapshot { sessions, .. }) => self.sessions.clone_from(sessions),
             (0, ServerMsg::Event { change, .. }) => {
@@ -398,7 +395,7 @@ async fn a_move_dropped_part_way_leaves_the_records_and_the_new_sessions_name_as
     let added = alice.ask(|id| ClientMsg::TrustAdd { id, key: *key.as_bytes(), name: "laptop".into() }).await;
     assert!(matches!(added, ServerMsg::Trusted { .. }), "{added:?}");
     let mut laptop = Client::keyed(&d, "laptop", &key).await;
-    let before = state::load_terminals(&home.0).unwrap();
+    let before = state::load_terminals(&home.0).unwrap().value();
 
     // The laptop's move, stopped as it writes the records; then its key
     // is no longer trusted, which drops the move with its connection.
@@ -422,7 +419,7 @@ async fn a_move_dropped_part_way_leaves_the_records_and_the_new_sessions_name_as
     let next = LetGo(d.pause_before_writing_records());
     drop(held);
     timeout(WAIT, next.0.reached.notified()).await.expect("the records are written again");
-    assert_eq!(state::load_terminals(&home.0).unwrap(), before, "the records as they were");
+    assert_eq!(state::load_terminals(&home.0).unwrap().value(), before, "the records as they were");
     drop(next);
     let terminal = "api/2".to_string();
     proto::send_on(&mut alice.wr, 0, &ClientMsg::MovePrivate { id: 99, terminal }).await.unwrap();
@@ -526,32 +523,6 @@ async fn only_an_owner_moves_a_running_terminal_out_of_a_shared_session_and_a_re
     }
 }
 
-/// Protocol 27 is the move's: a client of 25 watching the terminal hears it
-/// leave its session as removed, as everyone who may not see it there does, and
-/// its channel close, with no word of why; it is never sent what it can't read.
-#[tokio::test]
-async fn a_client_of_25_hears_a_terminal_taken_private_as_removed_and_no_word_of_why() {
-    let mut home = Scratch::new();
-    let d = home.daemon("aaaaaaaaaaaa").await;
-    let mut alice = Client::owner(&d, "alice").await;
-    alice.create(&home.0, "api").await;
-    alice.start_in("api").await;
-    let mut kai = Client::member(&d, "kai", "api", Role::Editor, proto::ORCHESTRATE_SINCE).await;
-    kai.subscribe().await;
-    let two = kai.terminal("api", 2);
-    let at = kai.attach("api/2").await;
-    alice.move_private("api/2").await.unwrap();
-    kai.until_on(at, |m| matches!(m, ServerMsg::Closed)).await;
-    let told: Vec<&ServerMsg> = kai.on_channels.iter().filter(|(c, _)| *c == at).map(|(_, m)| m).collect();
-    assert!(!told.iter().any(|m| matches!(m, ServerMsg::Error { .. })), "{told:#?}");
-    assert!(!told.iter().any(|m| m.since() > proto::ORCHESTRATE_SINCE), "{told:#?}");
-    kai.until(|c| c.session("api").is_some_and(|s| s.terminals.iter().all(|t| t.id != two))).await;
-    assert!(kai.changes.iter().any(|c| matches!(c, Change::TerminalRemoved { terminal, .. } if *terminal == two)));
-    assert!(!kai.changes.iter().any(|c| c.since() > proto::ORCHESTRATE_SINCE), "{:#?}", kai.changes);
-    alice.kill_all("api").await;
-    alice.kill_all("api-2").await;
-}
-
 /// The move is written down before it is answered: after a planned
 /// restart, and after a crash (the next daemon finding only the state
 /// files), the terminal is in its private session, with its id and
@@ -576,8 +547,7 @@ async fn a_terminal_taken_private_stays_private_after_a_restart_and_a_crash() {
     let expected = vec![(private, "api-2".to_string(), two, 2)];
     assert_eq!(where_it_is(&alice.fresh().await), expected);
 
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(alice);
     let new = home.daemon("bbbbbbbbbbbb").await;
@@ -585,8 +555,7 @@ async fn a_terminal_taken_private_stays_private_after_a_restart_and_a_crash() {
     assert_eq!(where_it_is(&bob.fresh().await), expected, "after a planned restart");
 
     // A crash: the next daemon has only the records and the sessions file.
-    let successor = version::info("cccccccccccc");
-    let answer = bob.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&new, successor("cccccccccccc"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(bob);
     std::fs::remove_file(state::restart_file(&home.0)).unwrap();

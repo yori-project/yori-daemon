@@ -11,7 +11,15 @@
 //! word them (D27).
 //!
 //! **Where**: `state/history/<session id>.log` (0600, in a 0700
-//! folder), its format first, then each entry length-delimited, postcard.
+//! folder), its format first, then its header and each entry
+//! length-delimited, Protocol Buffers (`proto/yori/files/m1/history.proto`,
+//! no part over 64 KiB): an entry is never encoded again once written, so
+//! one a later release wrote that this build doesn't understand, or whose
+//! content Yori can't hold, is kept as its bytes, placed by its number
+//! and time and never shown, and a file needing a feature this build
+//! lacks is left alone. The header requires every feature its entries do:
+//! an entry needing one it lacks is written with the whole file again,
+//! never appended.
 //! Every session's entries are kept in memory too (within the machine's
 //! bound), so a read never waits for the disk; a writer thread of its own
 //! appends each entry as it is decided (never before) and syncs within a
@@ -53,22 +61,28 @@
 //! when a daemon starts, so a restart (planned, or after a crash) that
 //! people come back from within a minute records nothing either.
 
+mod body;
 mod bounds;
+mod legacy;
 mod load;
 mod on_disk;
 mod read;
 mod record;
+mod stored;
 mod typing;
 mod writer;
 
 use crate::events::Events;
 use crate::log::Log;
+use body::KeptHeader;
+pub(crate) use on_disk::file_kind;
 pub use on_disk::{dir, read_all};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
-use writer::{Op, write_all};
-use yori_proto::{ControlMove, Fingerprint, Happened, HistoryEntry, Person, Role};
+use stored::Stored;
+use writer::{Op, Unwritten, write_all};
+use yori_proto::{ControlMove, FileLeftAlone, FileSetAside, Fingerprint, Happened, Person, Role};
 
 /// The most entries one session's history keeps.
 pub const MAX_ENTRIES: usize = 10_000;
@@ -102,14 +116,10 @@ pub const MAX_TYPING: usize = 500;
 /// from its first, in milliseconds: a minute.
 pub const TYPING_MINUTE: u64 = 60 * 1000;
 
-/// The format of the history files this build writes: 2, a terminal's
-/// start with its conversation and folder.
-pub const FORMAT: u32 = 2;
-
-/// The format before [`FORMAT`], which this build reads too: its entries
-/// are the protocol's as the version before the conversation's encoded
-/// them, and a file in it is written whole again in this build's.
-const BEFORE_CONVERSATION: u32 = 1;
+/// The format of the history files this build writes, the history's file
+/// major: 3, the first of the versioning flow. Formats 1 and 2, legacy's,
+/// are read and written again in it.
+pub const FORMAT: u32 = 3;
 
 /// The clock entries are timed by: milliseconds since 1970.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -158,9 +168,14 @@ struct Pending {
 /// One session's history.
 struct SessionLog {
     name: String,
-    /// Its entries, oldest first, each with what it takes on disk (its
-    /// length prefix included).
-    entries: VecDeque<(HistoryEntry, usize)>,
+    /// The header its file was read with, whose rewrite keeps what this
+    /// build doesn't understand of it (none: a new file, or a legacy one).
+    header: Option<KeptHeader>,
+    /// What its file's header requires as last written or read: an entry
+    /// needing more is written with the whole file again.
+    required: BTreeSet<String>,
+    /// Its entries, oldest first.
+    entries: VecDeque<Stored>,
     /// What `entries` take on disk, the header apart.
     bytes: usize,
     /// The number the next entry takes.
@@ -174,7 +189,9 @@ struct SessionLog {
     whole: bool,
     /// Its typing entries, and the note of those that went, oldest first:
     /// bounded apart from `entries`, kept in a file of their own.
-    typing: VecDeque<(HistoryEntry, usize)>,
+    typing: VecDeque<Stored>,
+    /// The header its typing entries' file was read with.
+    typing_header: Option<KeptHeader>,
     /// What `typing` takes on disk, the header apart.
     typing_bytes: usize,
     /// Each open typing entry's number, by who typed (the terminal it came
@@ -188,6 +205,8 @@ impl SessionLog {
     fn new(name: &str) -> SessionLog {
         SessionLog {
             name: name.to_string(),
+            header: None,
+            required: BTreeSet::new(),
             entries: VecDeque::new(),
             bytes: 0,
             next: 1,
@@ -195,6 +214,7 @@ impl SessionLog {
             present: BTreeMap::new(),
             whole: true,
             typing: VecDeque::new(),
+            typing_header: None,
             typing_bytes: 0,
             open: BTreeMap::new(),
             typing_dirty: false,
@@ -203,17 +223,17 @@ impl SessionLog {
 
     /// When its oldest entry was, for which history loses entries first.
     fn oldest(&self) -> u64 {
-        self.entries.front().map_or(0, |(e, _)| e.at)
+        self.entries.front().map_or(0, Stored::at)
     }
 
     /// When its oldest typing entry was.
     fn oldest_typing(&self) -> u64 {
-        self.typing.iter().find(|(e, _)| !is_note(e)).map_or(0, |(e, _)| e.at)
+        self.typing.iter().find(|e| !is_note(e)).map_or(0, Stored::at)
     }
 
     /// How many typing entries it keeps, the note apart.
     fn typing_kept(&self) -> usize {
-        self.typing.iter().filter(|(e, _)| !is_note(e)).count()
+        self.typing.iter().filter(|e| !is_note(e)).count()
     }
 
     /// What it takes on disk, its typing entries too.
@@ -248,9 +268,15 @@ pub struct History {
     log: Log,
     writer: Mutex<Option<std::sync::mpsc::Sender<Op>>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
-    /// The sessions whose files a newer build wrote: left as they are,
-    /// never written over nor deleted.
-    left: Mutex<BTreeSet<u64>>,
+    /// The sessions whose files a later release wrote, or need features
+    /// this release lacks, and why: left as they are, never written over
+    /// nor deleted.
+    left: Mutex<BTreeMap<u64, FileLeftAlone>>,
+    /// The files found damaged as they were loaded, and where each copy
+    /// went: for the daemon's status to say.
+    set_aside: Mutex<Vec<FileSetAside>>,
+    /// The sessions whose last whole write failed, shared with the writer.
+    unwritten: Unwritten,
 }
 
 impl History {
@@ -258,14 +284,16 @@ impl History {
     /// memory only), each new entry told to `events`, timed by `clock`.
     /// Nothing is read yet ([`History::load`]).
     pub fn new(home: Option<&Path>, events: Arc<Events>, log: Log, clock: Clock) -> Arc<History> {
+        body::read_schemas();
         let dir = home.map(dir);
+        let unwritten = Unwritten::default();
         let (writer, thread) = match &dir {
             Some(d) => {
                 let (tx, rx) = std::sync::mpsc::channel();
-                let (d, log) = (d.clone(), log.clone());
+                let (d, log, unwritten) = (d.clone(), log.clone(), unwritten.clone());
                 let thread = std::thread::Builder::new()
                     .name("yori-history".into())
-                    .spawn(move || write_all(&d, &rx, &log))
+                    .spawn(move || write_all(&d, &rx, &unwritten, &log))
                     .ok();
                 (thread.is_some().then_some(tx), thread)
             }
@@ -288,7 +316,9 @@ impl History {
             log,
             writer: Mutex::new(writer),
             thread: Mutex::new(thread),
-            left: Mutex::new(BTreeSet::new()),
+            left: Mutex::new(BTreeMap::new()),
+            set_aside: Mutex::new(Vec::new()),
+            unwritten,
         })
     }
 }
@@ -315,8 +345,8 @@ fn terminal_of(what: &Happened) -> Option<u64> {
     }
 }
 
-fn is_note(e: &HistoryEntry) -> bool {
-    matches!(e.what, Happened::Dropped { .. } | Happened::TypingDropped { .. })
+fn is_note(e: &Stored) -> bool {
+    e.understood().is_some_and(|e| matches!(e.what, Happened::Dropped { .. } | Happened::TypingDropped { .. }))
 }
 
 /// `text`, cut to at most `max` bytes at a character's edge.

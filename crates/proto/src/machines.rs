@@ -1,6 +1,6 @@
 //! The machines this home dials, as the daemon lists them.
 
-use crate::{Fingerprint, Gives, letter, relay, shape};
+use crate::{Fingerprint, Gives, letter, relay};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -48,24 +48,14 @@ pub struct MachineInfo {
     /// none has since this daemon kept it. Kept in the trust store, so
     /// across restarts and crashes; written at most once every
     /// [`MACHINE_SEEN_EVERY`] seconds, so it may be up to that much older
-    /// than the last time a client said so. [`MACHINE_SEEN_SINCE`](crate::MACHINE_SEEN_SINCE), in
-    /// the other side's shape: `None` from an older daemon.
-    #[serde(
-        default,
-        skip_serializing_if = "shape::before_machine_seen",
-        deserialize_with = "shape::since_machine_seen"
-    )]
+    /// than the last time a client said so.
     pub seen_ago: Option<u64>,
     /// Its home relay, and whether this home dials it through it, or why
     /// it has none, as it told; `None`
-    /// while it has told nothing. [`RELAY_SINCE`](crate::RELAY_SINCE), in the other side's
-    /// shape.
-    #[serde(default, skip_serializing_if = "shape::before_relay", deserialize_with = "shape::since_relay")]
+    /// while it has told nothing.
     pub relay: Option<Result<relay::MachineRelay, relay::NoRelay>>,
     /// Who let this home in there ([`letter`]), as the daemon keeps it:
-    /// what the continuity rule reads. Chat's version ([`CHAT_SINCE`](crate::CHAT_SINCE)), in
-    /// the other side's shape.
-    #[serde(default, skip_serializing_if = "shape::before_chat", deserialize_with = "shape::since_chat")]
+    /// what the continuity rule reads.
     pub let_in: Vec<letter::Letter>,
 }
 

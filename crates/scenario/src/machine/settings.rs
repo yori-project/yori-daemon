@@ -1,6 +1,7 @@
 //! The settings a machine's daemon reads from its home: loopback only, the
 //! run's timers and `PATH`, and what a story sets.
 
+use super::starting::StartedBy;
 use crate::stand_ins::STAND_INS;
 use anyhow::{Context as _, Result};
 use std::net::SocketAddr;
@@ -33,6 +34,8 @@ pub(crate) struct Settings {
     /// The `yori` its daemon runs (`MachineBuilder::running`), if not this
     /// build's.
     pub binary: Option<std::path::PathBuf>,
+    /// Who starts its daemon (`MachineBuilder::started_by_its_service_manager`).
+    pub started_by: StartedBy,
 }
 
 /// The variable a `yori` reads the place it fetches releases from from.

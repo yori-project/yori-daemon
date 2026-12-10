@@ -16,7 +16,7 @@ async fn a_failed_write_leaves_the_link_to_its_reader_for_the_close_reason_wait_
         me: 1,
         sees_all: false,
         capabilities: Vec::new(),
-        version: yori_proto::PROTOCOL_VERSION,
+        speech: Speech::Legacy,
         out,
         waiting: std::sync::Mutex::new(std::collections::HashMap::new()),
         routes: std::sync::Mutex::new(std::collections::HashMap::new()),

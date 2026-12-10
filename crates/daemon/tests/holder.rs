@@ -9,9 +9,10 @@ use tokio::io::{AsyncWriteExt as _, DuplexStream, ReadHalf, WriteHalf};
 use tokio::time::timeout;
 use yori_daemon::holder::Holder;
 use yori_proto::holder::{self as hp, FromHolder, Held, Hello, ToHolder};
-use yori_proto::{recv, send};
+use yori_proto::recv_frame;
 
 use crate::support;
+use support::as_a_daemon::{greet, hear, say};
 use support::{eventually, holds};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -30,40 +31,43 @@ struct Daemonish {
     served: tokio::task::JoinHandle<anyhow::Result<()>>,
     /// The holder's limits, as it last said.
     limits: Option<hp::Limits>,
-    /// How much input it said it wrote (`Wrote`, revision 6), in all.
+    /// How much input it said it wrote (`Wrote`), in all.
     wrote: u64,
-    /// Each terminal's foreground program it told (`Program`, revision 7), in order.
+    /// Each terminal's foreground program it told (`Program`), in order.
     programs: Vec<(u64, Option<yori_proto::Program>)>,
-    /// Each terminal's foreground process's folder it told (`Folder`, revision 8), in order.
+    /// Each terminal's foreground process's folder it told (`Folder`), in order.
     folders: Vec<(u64, Option<String>)>,
-    /// The folder each terminal's program started in (`StartedIn`,
-    /// revision 9), in order.
+    /// The folder each terminal's program started in, as its start or the
+    /// terminal list said, in order.
     started_in: Vec<(u64, Option<String>)>,
 }
 
-async fn connect(holder: &Arc<Holder>) -> Daemonish {
-    connect_at(holder, hp::REVISION).await
-}
+type Reader = hp::Reader<ReadHalf<DuplexStream>>;
+type Writer = hp::Writer<WriteHalf<DuplexStream>>;
 
-/// [`connect`] as a daemon of holder protocol `revision` (3 or later).
-async fn connect_at(holder: &Arc<Holder>, revision: u32) -> Daemonish {
+/// A connection to `holder` over which a daemon said `hello` and read the
+/// holder's; and the holder's serving of it.
+async fn dial_holder(
+    holder: &Arc<Holder>,
+    hello: &Hello,
+) -> (Reader, Writer, Hello, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let (ours, theirs) = tokio::io::duplex(1 << 20);
     let (r, w) = tokio::io::split(theirs);
     let served = tokio::spawn(holder.clone().serve(r, w));
     let (r, w) = tokio::io::split(ours);
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    send(&mut wr, &Hello { revision, ..Hello::new("0.1.0", "aaaaaaaaaaaa") }).await.unwrap();
-    let hello: Hello = recv(&mut rd).await.unwrap().unwrap();
-    assert_eq!((hello.generation, hello.build.as_str()), (hp::GENERATION, "aaaaaaaaaaaa"));
-    let Some(FromHolder::Terminals(terminals)) = recv(&mut rd).await.unwrap() else { panic!("no terminal list") };
-    // Revision 9: then the folder each started in.
-    let mut started_in = Vec::new();
-    if revision >= 9 {
-        let Some(FromHolder::StartedFolders(folders)) = recv(&mut rd).await.unwrap() else { panic!("no folders") };
-        started_in = folders.into_iter().map(|f| (f.id, f.folder)).collect();
-    }
-    // Revision 3: then its limits.
-    let Some(FromHolder::Limits(limits)) = recv(&mut rd).await.unwrap() else { panic!("no limits") };
+    let (rd, wr, theirs) = greet(r, w, hello).await;
+    (rd, wr, theirs, served)
+}
+
+/// A daemon connected to `holder`, which has its terminal list and limits.
+async fn connect(holder: &Arc<Holder>) -> Daemonish {
+    let (mut rd, wr, hello, served) = dial_holder(holder, &Hello::new("0.1.0", "aaaaaaaaaaaa")).await;
+    assert_eq!(hello.build, "aaaaaaaaaaaa");
+    let Some(FromHolder::Terminals { held: terminals, more: false }) = hear(&mut rd).await else {
+        panic!("no terminal list in one piece")
+    };
+    let started_in = terminals.iter().map(|t| (t.id, t.started_in.clone())).collect();
+    let Some(FromHolder::Limits(limits)) = hear(&mut rd).await else { panic!("no limits") };
     Daemonish {
         rd,
         wr,
@@ -80,43 +84,33 @@ async fn connect_at(holder: &Arc<Holder>, revision: u32) -> Daemonish {
 /// Someone else says hello while a daemon is connected: what the holder
 /// answers (its hello, then its first message).
 async fn intrude(holder: &Arc<Holder>) -> (Hello, Option<FromHolder>) {
-    let (ours, theirs) = tokio::io::duplex(1 << 16);
-    let (r, w) = tokio::io::split(theirs);
-    let served = tokio::spawn(holder.clone().serve(r, w));
-    let (r, w) = tokio::io::split(ours);
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    send(&mut wr, &Hello { pid: 1, ..Hello::new("0.1.0", "intruder") }).await.unwrap();
-    let hello: Hello = recv(&mut rd).await.unwrap().unwrap();
-    let first = timeout(WAIT, recv(&mut rd)).await.expect("the holder answers within its busy wait").unwrap();
+    let (mut rd, _wr, hello, served) = dial_holder(holder, &Hello { pid: 1, ..Hello::new("0.1.0", "intruder") }).await;
+    let first = timeout(WAIT, hear(&mut rd)).await.expect("the holder answers within its busy wait");
     assert!(timeout(WAIT, served).await.unwrap().unwrap().is_err(), "the holder refused it");
     (hello, first)
 }
 
 impl Daemonish {
     async fn send(&mut self, msg: ToHolder) {
-        send(&mut self.wr, &msg).await.unwrap();
+        say(&mut self.wr, &msg).await;
     }
 
     /// The next message, `Limits` aside (kept in `limits`).
     async fn next(&mut self) -> FromHolder {
         loop {
-            let msg =
-                timeout(WAIT, recv(&mut self.rd)).await.expect("the holder said nothing").unwrap().expect("it hung up");
+            let msg = timeout(WAIT, hear(&mut self.rd)).await.expect("the holder said nothing").expect("it hung up");
             match msg {
                 FromHolder::Limits(l) => self.limits = Some(l),
-                // Revision 6: input written, counted.
+                // Input written, counted.
                 FromHolder::Wrote { bytes, .. } => self.wrote += bytes,
-                // Revision 7: what runs in a terminal's foreground, kept.
+                // What runs in a terminal's foreground, kept.
                 FromHolder::Program { id, program } => self.programs.push((id, program)),
-                // Revision 8: the folder it is in, kept.
+                // The folder it is in, kept.
                 FromHolder::Folder { id, folder } => self.folders.push((id, folder)),
-                // Revision 3's `Spawned`, with when it started (and its cgroup).
-                // (A program that ends at once may have no start time to read.)
-                FromHolder::Started(s) => return FromHolder::Spawned { id: s.id, pid: s.pid },
-                // Revision 9's, with the folder it started in, kept.
-                FromHolder::StartedIn { started: s, folder } => {
-                    self.started_in.push((s.id, folder));
-                    return FromHolder::Spawned { id: s.id, pid: s.pid };
+                // A start, and the folder it started in, kept.
+                FromHolder::Started { started, folder } => {
+                    self.started_in.push((started.id, folder.clone()));
+                    return FromHolder::Started { started, folder };
                 }
                 other => return other,
             }
@@ -136,8 +130,7 @@ impl Daemonish {
     /// Messages until it has told `n` programs in all (`next` keeps them).
     async fn programs_told(&mut self, n: usize) {
         while self.programs.len() < n {
-            let msg =
-                timeout(WAIT, recv(&mut self.rd)).await.expect("the holder said nothing").unwrap().expect("it hung up");
+            let msg = timeout(WAIT, hear(&mut self.rd)).await.expect("the holder said nothing").expect("it hung up");
             match msg {
                 FromHolder::Program { id, program } => self.programs.push((id, program)),
                 FromHolder::Folder { id, folder } => self.folders.push((id, folder)),
@@ -162,39 +155,35 @@ impl Daemonish {
     }
 }
 
-/// Revision 8: a watching daemon is
-/// told the folder a terminal's foreground process is in, read with its
-/// program, even for a program that never prints; a revision 7 daemon
-/// never is.
+/// A watching daemon is told the folder a terminal's foreground process
+/// is in, read with its program, even for a program that never prints.
 #[tokio::test]
-async fn a_holder_tells_each_terminals_folder_only_to_a_daemon_that_reads_it() {
+async fn a_holder_tells_each_terminals_folder() {
     let dir = std::env::temp_dir().join(format!("yori-holder-folder-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
     let there = dir.display().to_string();
-    for revision in [hp::REVISION, 7] {
-        let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
-        let mut d = connect_at(&holder, revision).await;
-        let mut spawn = spawn_cat(1);
-        if let ToHolder::Spawn { cwd, .. } = &mut spawn {
-            *cwd = Some(there.clone());
-        }
-        d.send(spawn).await;
-        assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
-        d.send(ToHolder::Watch { id: 1, from: 0 }).await;
-        // Read with its program, a moment after it starts.
-        d.programs_told(1).await;
-        if d.programs[0].1.is_none() {
-            d.programs_told(2).await;
-        }
-        d.send(ToHolder::Input { id: 1, bytes: b"echo\r".to_vec() }).await;
-        d.output_until("echo").await;
-        d.send(ToHolder::Kill { id: 1 }).await;
-        while !matches!(d.next().await, FromHolder::Exited { .. }) {}
-        let told: Vec<_> = d.folders.iter().filter(|(_, f)| f.is_some()).cloned().collect();
-        assert_eq!(told, if revision >= 8 { vec![(1, Some(there.clone()))] } else { vec![] }, "revision {revision}");
-        d.send(ToHolder::Forget { id: 1 }).await;
+    let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
+    let mut d = connect(&holder).await;
+    let mut spawn = spawn_cat(1);
+    if let ToHolder::Spawn { cwd, .. } = &mut spawn {
+        *cwd = Some(there.clone());
     }
+    d.send(spawn).await;
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
+    d.send(ToHolder::Watch { id: 1, from: 0 }).await;
+    // Read with its program, a moment after it starts.
+    d.programs_told(1).await;
+    if d.programs[0].1.is_none() {
+        d.programs_told(2).await;
+    }
+    d.send(ToHolder::Input { id: 1, bytes: b"echo\r".to_vec() }).await;
+    d.output_until("echo").await;
+    d.send(ToHolder::Kill { id: 1 }).await;
+    while !matches!(d.next().await, FromHolder::Exited { .. }) {}
+    let told: Vec<_> = d.folders.iter().filter(|(_, f)| f.is_some()).cloned().collect();
+    assert_eq!(told, vec![(1, Some(there.clone()))]);
+    d.send(ToHolder::Forget { id: 1 }).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -212,7 +201,7 @@ fn spawn_cat(id: u64) -> ToHolder {
 }
 
 #[tokio::test]
-async fn a_holder_says_how_it_caps_each_terminal_only_to_a_daemon_that_reads_it() {
+async fn a_holder_says_how_it_caps_each_terminal() {
     // In this process there is no systemd scope: RLIMIT_NPROC, per user.
     yori_proto::timers::use_short();
     let holder = Holder::with_cap("0.1.0", "aaaaaaaaaaaa", 32, || Some(1));
@@ -224,7 +213,7 @@ async fn a_holder_says_how_it_caps_each_terminal_only_to_a_daemon_that_reads_it(
         "{l:?}"
     );
     d.send(spawn_cat(1)).await;
-    assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
     d.send(ToHolder::Watch { id: 1, from: 0 }).await;
     d.send(ToHolder::Input { id: 1, bytes: b"up\r".to_vec() }).await;
     d.output_until("up").await;
@@ -238,93 +227,58 @@ async fn a_holder_says_how_it_caps_each_terminal_only_to_a_daemon_that_reads_it(
         }
     }
     d.send(ToHolder::Forget { id: 1 }).await;
-    drop(d);
+}
 
-    // A revision 2 daemon is never sent `Limits` (revision 3): it couldn't read it.
+/// A watching daemon is told how much input was written to the PTY
+/// (`Wrote`), every byte of it in the end.
+#[tokio::test]
+async fn a_holder_says_how_much_input_it_wrote() {
     let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
-    let (ours, theirs) = tokio::io::duplex(1 << 16);
-    let (r, w) = tokio::io::split(theirs);
-    let _served = tokio::spawn(holder.clone().serve(r, w));
-    let (r, w) = tokio::io::split(ours);
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    send(&mut wr, &Hello { revision: 2, ..Hello::new("0.1.0", "aaaaaaaaaaaa") }).await.unwrap();
-    let _: Hello = recv(&mut rd).await.unwrap().unwrap();
-    assert!(matches!(recv(&mut rd).await.unwrap(), Some(FromHolder::Terminals(_))));
-    send(&mut wr, &spawn_cat(1)).await.unwrap();
-    assert!(matches!(recv(&mut rd).await.unwrap(), Some(FromHolder::Spawned { id: 1, .. })));
-    send(&mut wr, &ToHolder::Kill { id: 1 }).await.unwrap();
-    send(&mut wr, &ToHolder::Watch { id: 1, from: 0 }).await.unwrap();
-    loop {
-        match timeout(WAIT, recv(&mut rd)).await.unwrap().unwrap() {
-            Some(FromHolder::Exited { .. }) => break,
-            Some(FromHolder::Limits(_)) => panic!("a revision 1 daemon was sent Limits"),
-            _ => {}
-        }
+    let mut d = connect(&holder).await;
+    d.send(spawn_cat(1)).await;
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
+    d.send(ToHolder::Watch { id: 1, from: 0 }).await;
+    let mut sent = 0;
+    for line in ["one\r", "two\r", "three-and-last\r"] {
+        d.send(ToHolder::Input { id: 1, bytes: line.as_bytes().to_vec() }).await;
+        sent += line.len() as u64;
     }
-    send(&mut wr, &ToHolder::Forget { id: 1 }).await.unwrap();
+    d.output_until("three-and-last").await;
+    // Written before cat read it, so told by the time its echo comes, or
+    // just after.
+    while d.wrote < sent {
+        d.next().await;
+    }
+    d.send(ToHolder::Kill { id: 1 }).await;
+    while !matches!(d.next().await, FromHolder::Exited { .. }) {}
+    assert_eq!(d.wrote, sent);
+    d.send(ToHolder::Forget { id: 1 }).await;
 }
 
-/// Revision 6: a watching daemon is told how much input was written to the
-/// PTY (`Wrote`), every byte of it in the end, and a revision 5 daemon,
-/// which couldn't read it, never is.
+/// A watching daemon is told what runs in a terminal's foreground once as
+/// its watch starts (nothing yet, here), then by name once it is read (it
+/// doesn't change after), even for a program that never prints.
 #[tokio::test]
-async fn a_holder_says_how_much_input_it_wrote_only_to_a_daemon_that_reads_it() {
-    for revision in [hp::REVISION, 5] {
-        let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
-        let mut d = connect_at(&holder, revision).await;
-        d.send(spawn_cat(1)).await;
-        assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
-        d.send(ToHolder::Watch { id: 1, from: 0 }).await;
-        let mut sent = 0;
-        for line in ["one\r", "two\r", "three-and-last\r"] {
-            d.send(ToHolder::Input { id: 1, bytes: line.as_bytes().to_vec() }).await;
-            sent += line.len() as u64;
-        }
-        d.output_until("three-and-last").await;
-        if revision >= 6 {
-            // Written before cat read it, so told by the time its echo
-            // comes, or just after.
-            while d.wrote < sent {
-                d.next().await;
-            }
-            assert_eq!(d.wrote, sent);
-        }
-        d.send(ToHolder::Kill { id: 1 }).await;
-        while !matches!(d.next().await, FromHolder::Exited { .. }) {}
-        assert_eq!(d.wrote, if revision >= 6 { sent } else { 0 }, "revision {revision}");
-        d.send(ToHolder::Forget { id: 1 }).await;
+async fn a_holder_tells_each_terminals_program() {
+    let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
+    let mut d = connect(&holder).await;
+    d.send(spawn_cat(1)).await;
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
+    d.send(ToHolder::Watch { id: 1, from: 0 }).await;
+    let cat = yori_proto::Program { name: "cat".into(), script: None };
+    d.programs_told(1).await;
+    if d.programs[0].1.is_none() {
+        d.programs_told(2).await;
     }
-}
-
-/// Revision 7: a watching daemon is told what runs in a
-/// terminal's foreground once as its watch starts (nothing yet, here),
-/// then by name once it is read (it doesn't change after), even for a
-/// program that never prints; a revision 6 daemon never is.
-#[tokio::test]
-async fn a_holder_tells_each_terminals_program_only_to_a_daemon_that_reads_it() {
-    for revision in [hp::REVISION, 6] {
-        let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
-        let mut d = connect_at(&holder, revision).await;
-        d.send(spawn_cat(1)).await;
-        assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
-        d.send(ToHolder::Watch { id: 1, from: 0 }).await;
-        let cat = yori_proto::Program { name: "cat".into(), script: None };
-        if revision >= 7 {
-            d.programs_told(1).await;
-            if d.programs[0].1.is_none() {
-                d.programs_told(2).await;
-            }
-            assert_eq!(d.programs.last(), Some(&(1, Some(cat.clone()))), "{:?}", d.programs);
-        }
-        // Output asks for another read; nothing changed, so nothing is told.
-        d.send(ToHolder::Input { id: 1, bytes: b"echo\r".to_vec() }).await;
-        d.output_until("echo").await;
-        d.send(ToHolder::Kill { id: 1 }).await;
-        while !matches!(d.next().await, FromHolder::Exited { .. }) {}
-        let told: Vec<_> = d.programs.iter().filter(|(_, p)| p.is_some()).cloned().collect();
-        assert_eq!(told, if revision >= 7 { vec![(1, Some(cat))] } else { vec![] }, "revision {revision}");
-        d.send(ToHolder::Forget { id: 1 }).await;
-    }
+    assert_eq!(d.programs.last(), Some(&(1, Some(cat.clone()))), "{:?}", d.programs);
+    // Output asks for another read; nothing changed, so nothing is told.
+    d.send(ToHolder::Input { id: 1, bytes: b"echo\r".to_vec() }).await;
+    d.output_until("echo").await;
+    d.send(ToHolder::Kill { id: 1 }).await;
+    while !matches!(d.next().await, FromHolder::Exited { .. }) {}
+    let told: Vec<_> = d.programs.iter().filter(|(_, p)| p.is_some()).cloned().collect();
+    assert_eq!(told, vec![(1, Some(cat))]);
+    d.send(ToHolder::Forget { id: 1 }).await;
 }
 
 #[tokio::test]
@@ -333,7 +287,7 @@ async fn a_holder_relays_replays_and_exits_once_drained() {
     let mut d = connect(&holder).await;
     assert!(d.terminals.is_empty());
     d.send(spawn_cat(1)).await;
-    assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
     d.send(ToHolder::Watch { id: 1, from: 0 }).await;
     d.send(ToHolder::Input { id: 1, bytes: b"hello\r".to_vec() }).await;
     let (at, _) = d.output_until("hello").await;
@@ -404,7 +358,7 @@ async fn a_watching_daemon_never_misses_output_however_much_the_program_writes()
         *argv = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
     }
     d.send(spawn).await;
-    assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
     // A daemon slow to watch (it records the terminal first, and creates
     // queue in the holder): the program writes until the holder holds it
     // back, waiting for the watch from offset 0, rather than drop bytes.
@@ -440,7 +394,7 @@ async fn ending_a_program_that_ignores_hangup_and_terminate_kills_it() {
         *argv = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
     }
     d.send(spawn).await;
-    assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
     d.send(ToHolder::Watch { id: 1, from: 0 }).await;
     d.output_until("stubborn-42").await;
     let asked = std::time::Instant::now();
@@ -468,7 +422,7 @@ async fn a_program_that_ends_on_hangup_ends_at_once() {
     holder.set_kill_grace(grace);
     let mut d = connect(&holder).await;
     d.send(spawn_cat(1)).await;
-    assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
     d.send(ToHolder::Watch { id: 1, from: 0 }).await;
     let asked = std::time::Instant::now();
     d.send(ToHolder::Kill { id: 1 }).await;
@@ -482,24 +436,62 @@ async fn a_program_that_ends_on_hangup_ends_at_once() {
     timeout(WAIT, holder.finished()).await.unwrap();
 }
 
+/// A holder says its release in its hello, as major 1 says a build's,
+/// never the commit its version carries.
 #[tokio::test]
-async fn a_daemon_of_another_generation_is_told_who_the_holder_is_and_nothing_else() {
+async fn a_holder_says_its_release_in_its_hello() {
+    let holder = new_holder("0.1.2+a1b2c3d.local", "aaaaaaaaaaaa");
+    let (_rd, _wr, hello, _served) = dial_holder(&holder, &Hello::new("0.1.2", "aaaaaaaaaaaa")).await;
+    assert_eq!(hello.release, "0.1.2");
+}
+
+/// A daemon of 0.1.1 or older, which says its legacy hello where the
+/// preamble goes, is told nothing: the holder hangs up and is still a
+/// working holder for a daemon of major 1.
+#[tokio::test]
+async fn a_daemon_that_says_a_legacy_hello_is_told_nothing() {
+    use yori_proto::legacy::holder as legacy;
     let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
     let (ours, theirs) = tokio::io::duplex(1 << 16);
     let (r, w) = tokio::io::split(theirs);
     let served = tokio::spawn(holder.clone().serve(r, w));
-    let (r, w) = tokio::io::split(ours);
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    let future = Hello { generation: hp::GENERATION + 1, ..Hello::new("9.0.0", "future") };
-    send(&mut wr, &future).await.unwrap();
-    let hello: Hello = recv(&mut rd).await.unwrap().unwrap();
-    assert_eq!(hello.generation, hp::GENERATION);
-    assert!(recv::<_, FromHolder>(&mut rd).await.unwrap().is_none(), "then it hangs up");
+    let (r, mut w) = tokio::io::split(ours);
+    let hello = legacy::Hello {
+        generation: legacy::GENERATION,
+        revision: legacy::REVISION,
+        version: "0.1.1".into(),
+        build: "legacy".into(),
+        pid: 1,
+        instance: 0,
+    };
+    let body = postcard::to_stdvec(&hello).unwrap();
+    w.write_all(&legacy::frame(&body).unwrap()).await.unwrap();
+    let mut rd = hp::reader(r);
+    // It hangs up, saying nothing: an end or a reset, never a frame.
+    let heard = timeout(WAIT, recv_frame(&mut rd)).await.unwrap();
+    assert!(!matches!(heard, Ok(Some(_))), "{heard:?}");
     assert!(served.await.unwrap().is_err());
-    // It is still a working holder for its own generation.
     let mut d = connect(&holder).await;
     d.send(ToHolder::Retire).await;
     timeout(WAIT, holder.finished()).await.expect("an empty holder told to retire is done");
+}
+
+/// A daemon offering only majors after the holder's is refused, in words,
+/// and told nothing more.
+#[tokio::test]
+async fn a_daemon_offering_only_later_majors_is_refused_in_words() {
+    use yori_proto::major::Majors;
+    use yori_proto::settle::answer::{Answer, Heard, read_answer};
+    let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
+    let (ours, theirs) = tokio::io::duplex(1 << 16);
+    let (r, w) = tokio::io::split(theirs);
+    let served = tokio::spawn(holder.clone().serve(r, w));
+    let (mut r, mut w) = tokio::io::split(ours);
+    let later = yori_proto::settle::preamble::encode_preamble(Majors { lowest: 7, highest: 8 });
+    w.write_all(&later).await.unwrap();
+    let Heard::Answer(Answer::Refused(why)) = read_answer(&mut r).await.unwrap() else { panic!("not refused") };
+    assert!(why.contains("the holder") && why.contains('7'), "{why}");
+    assert!(served.await.unwrap().is_err());
 }
 
 /// Start `script` (by `/bin/sh -c`) as terminal 1 and watch it.
@@ -509,7 +501,7 @@ async fn start_script(d: &mut Daemonish, script: &str) {
         *argv = Some(vec!["/bin/sh".into(), "-c".into(), script.into()]);
     }
     d.send(spawn).await;
-    assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
     d.send(ToHolder::Watch { id: 1, from: 0 }).await;
 }
 
@@ -595,7 +587,7 @@ async fn start_with_token(d: &mut Daemonish, argv: &[&str], env: &[(&str, &str)]
         rows: 24,
     };
     d.send(spawn).await;
-    assert!(matches!(d.next().await, FromHolder::Spawned { id: 1, .. }));
+    assert!(matches!(d.next().await, FromHolder::Started { started: hp::Started { id: 1, .. }, .. }));
     d.send(ToHolder::Watch { id: 1, from: 0 }).await;
     token
 }
@@ -946,7 +938,7 @@ async fn a_process_caught_in_the_middle_of_its_execs_is_still_ended() {
         d.send(spawn).await;
         loop {
             match d.reply().await {
-                FromHolder::Spawned { id: started, .. } if started == id => break,
+                FromHolder::Started { started: hp::Started { id: started, .. }, .. } if started == id => break,
                 FromHolder::Exited { id, .. } => _ = exited.insert(id),
                 other => panic!("{other:?}"),
             }
@@ -1017,10 +1009,8 @@ async fn the_daemon_spared_is_the_one_the_socket_says_never_the_pid_its_hello_cl
 
     let (r, w) = tokio::net::UnixStream::connect(&path).await.unwrap().into_split();
     std::fs::remove_dir_all(&dir).unwrap();
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    send(&mut wr, &Hello { pid: decoy.0.id(), ..Hello::new("0.1.0", "aaaaaaaaaaaa") }).await.unwrap();
-    let _: Hello = recv(&mut rd).await.unwrap().unwrap();
-    assert!(matches!(recv(&mut rd).await.unwrap(), Some(FromHolder::Terminals(_))));
+    let (mut rd, mut wr, _) = greet(r, w, &Hello { pid: decoy.0.id(), ..Hello::new("0.1.0", "aaaaaaaaaaaa") }).await;
+    assert!(matches!(hear(&mut rd).await, Some(FromHolder::Terminals { .. })));
     let spawn = ToHolder::Spawn {
         id: 1,
         name: "demo".into(),
@@ -1031,16 +1021,16 @@ async fn the_daemon_spared_is_the_one_the_socket_says_never_the_pid_its_hello_cl
         cols: 80,
         rows: 24,
     };
-    send(&mut wr, &spawn).await.unwrap();
-    send(&mut wr, &ToHolder::Watch { id: 1, from: 0 }).await.unwrap();
+    say(&mut wr, &spawn).await;
+    say(&mut wr, &ToHolder::Watch { id: 1, from: 0 }).await;
     loop {
-        let msg = timeout(WAIT, recv::<_, FromHolder>(&mut rd)).await.unwrap().unwrap().expect("it hung up");
+        let msg = timeout(WAIT, hear(&mut rd)).await.unwrap().expect("it hung up");
         if let FromHolder::Exited { id: 1, .. } = msg {
             break;
         }
     }
     assert!(decoy.0.wait().unwrap().signal().is_some(), "the pid in the hello wasn't spared");
-    send(&mut wr, &ToHolder::Forget { id: 1 }).await.unwrap();
+    say(&mut wr, &ToHolder::Forget { id: 1 }).await;
     timeout(WAIT, holder.finished()).await.unwrap();
 }
 
@@ -1096,16 +1086,15 @@ impl Drop for Scratch {
 /// A terminal whose program, once it reads a line, writes three times what
 /// the holder keeps and then makes `done`: it gets there only if nothing
 /// holds it back (or a daemon reads it all). One daemon starts it, watches
-/// it and goes; returns the next daemon, connected at `revision`, which
-/// holds it back from then on.
-async fn a_flood_waiting_for_the_next_daemon(holder: &Arc<Holder>, done: &std::path::Path, revision: u32) -> Daemonish {
+/// it and goes; returns the next daemon, which holds it back from then on.
+async fn a_flood_waiting_for_the_next_daemon(holder: &Arc<Holder>, done: &std::path::Path) -> Daemonish {
     let mut d = connect(holder).await;
     let script =
         format!("printf 'waiting-'; read go; head -c 3000000 /dev/zero | tr '\\0' x; : > {}; exec cat", done.display());
     start_script(&mut d, &script).await;
     d.output_until("waiting-").await;
     drop(d);
-    let next = connect_at(holder, revision).await;
+    let next = connect(holder).await;
     assert_eq!(next.terminals.len(), 1, "{:?}", next.terminals);
     next
 }
@@ -1132,7 +1121,7 @@ async fn a_terminal_the_daemon_releases_runs_on_at_once() {
     let scratch = Scratch::new();
     let done = scratch.0.join("done");
     let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
-    let mut d = a_flood_waiting_for_the_next_daemon(&holder, &done, hp::REVISION).await;
+    let mut d = a_flood_waiting_for_the_next_daemon(&holder, &done).await;
     d.send(ToHolder::Input { id: 1, bytes: b"go\r".to_vec() }).await;
     // Held back: it can't write more than the holder keeps.
     assert!(!appears_within(&done, Duration::from_millis(500)).await, "a terminal was not held back");
@@ -1143,28 +1132,26 @@ async fn a_terminal_the_daemon_releases_runs_on_at_once() {
 
 #[tokio::test]
 async fn a_terminal_a_daemon_never_watches_or_releases_runs_on_after_the_cap() {
-    // A daemon that hangs, or one before revision 4 (which can't send
-    // `Release`): the cap (the short timers' `adopt_hold`, long enough that
+    // A daemon that hangs, or one of legacy before revision 4 (which
+    // can't send `Release`): the cap (the short timers' `adopt_hold`, long enough that
     // the half-second check below, after connecting and starting it, is
     // inside it on a loaded machine) still frees the program.
     let scratch = Scratch::new();
     let done = scratch.0.join("done");
     let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
     assert!(yori_daemon::holder::adopt_hold() > Duration::from_secs(2), "{:?}", yori_daemon::holder::adopt_hold());
-    let mut d = a_flood_waiting_for_the_next_daemon(&holder, &done, 3).await;
+    let mut d = a_flood_waiting_for_the_next_daemon(&holder, &done).await;
     d.send(ToHolder::Input { id: 1, bytes: b"go\r".to_vec() }).await;
     assert!(!appears_within(&done, Duration::from_millis(500)).await, "a terminal was not held back");
     assert!(appears_within(&done, WAIT).await, "the hold outlasted its cap");
     end_and_forget(&holder, d).await;
 }
 
-/// Revision 9: a daemon is told
-/// the folder each terminal's program started in, with its start (the one
-/// asked for when it is a folder, else the holder's home) and, connecting
-/// later, with the terminal list; a revision 8 daemon, which couldn't read
-/// either, is told `Started` as before.
+/// A daemon is told the folder each terminal's program started in, with
+/// its start (the one asked for when it is a folder, else the holder's
+/// home) and, connecting later, with the terminal list.
 #[tokio::test]
-async fn a_holder_says_the_folder_a_program_started_in_only_to_a_daemon_that_reads_it() {
+async fn a_holder_says_the_folder_a_program_started_in() {
     let here = std::env::temp_dir().display().to_string();
     let home = std::env::var("HOME").ok();
     let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
@@ -1172,7 +1159,9 @@ async fn a_holder_says_the_folder_a_program_started_in_only_to_a_daemon_that_rea
     for (id, cwd) in [(1, Some(here.clone())), (2, Some("/no/such/folder/here".to_string())), (3, None)] {
         let ToHolder::Spawn { name, command, argv, env, cols, rows, .. } = spawn_cat(id) else { unreachable!() };
         d.send(ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows }).await;
-        assert!(matches!(d.next().await, FromHolder::Spawned { id: started, .. } if started == id));
+        assert!(
+            matches!(d.next().await, FromHolder::Started { started: hp::Started { id: started, .. }, .. } if started == id)
+        );
     }
     let told = vec![(1, Some(here)), (2, home.clone()), (3, home)];
     assert_eq!(d.started_in, told);
@@ -1184,13 +1173,4 @@ async fn a_holder_says_the_folder_a_program_started_in_only_to_a_daemon_that_rea
         d.send(ToHolder::Kill { id }).await;
         d.send(ToHolder::Forget { id }).await;
     }
-    drop(d);
-
-    let holder = new_holder("0.1.0", "aaaaaaaaaaaa");
-    let mut d = connect_at(&holder, 8).await;
-    d.send(spawn_cat(1)).await;
-    let reply = timeout(WAIT, recv::<_, FromHolder>(&mut d.rd)).await.unwrap().unwrap();
-    assert!(matches!(reply, Some(FromHolder::Started(hp::Started { id: 1, .. }))), "{reply:?}");
-    d.send(ToHolder::Kill { id: 1 }).await;
-    d.send(ToHolder::Forget { id: 1 }).await;
 }

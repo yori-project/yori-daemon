@@ -47,7 +47,7 @@ impl Drop for Scratch {
 /// daemon` does, for as long as the second is kept; and what it logs.
 async fn daemon_in(home: &Path) -> (Arc<Daemon>, yori_daemon::network::OnTheNetwork, Logged) {
     let logged = Logged::default();
-    let mut config = Config::new(Some(home.into()), None, version::info("cut-off"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, version::info("cut-off"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let into = logged.clone();
     config.log = Log::to(move |m| into.0.lock().unwrap().push(m.to_string()));
@@ -72,8 +72,7 @@ impl Logged {
     }
 }
 
-/// One connection's client end, said hello on: everything it is sent read
-/// in this version's shape.
+/// One connection's client end, said hello on.
 struct Client<R, W> {
     rd: proto::Reader<R>,
     wr: proto::Writer<W>,
@@ -202,7 +201,7 @@ async fn dial_unwelcomed_with(
         ServerMsg::Key { key, .. } => yori_net::PublicKey::from_bytes(key.key).unwrap(),
         other => panic!("{other:?}"),
     };
-    let dialer = Dialer::new(key.clone(), timers);
+    let dialer = Dialer::new(key.clone(), timers).offering_legacy();
     let expect = yori_net::tls::Expect::Key(server);
     let conn = dialer.dial("studio", &[at.to_string()], expect, yori_net::quic::ALPN).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();

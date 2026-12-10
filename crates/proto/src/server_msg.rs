@@ -7,7 +7,7 @@ use crate::{
     DaemonStatus, DirectPaths, EndedSession, Entry, ExecEnd, FileInfo, Fingerprint, HistoryEntry, InviteEnd,
     InviteInfo, JoinOutcome, KeyInfo, LimitsStatus, MachineInfo, NearbyMachine, NetStatus, Notice, PairCode, PairEnd,
     PairingInfo, Person, Pins, Placed, Presence, Refusal, Repository, ScreenText, SessionInfo, Stream, TrustInfo,
-    TrustedDevice, Untrusted, UpdateReport, relay, shape,
+    TrustedDevice, Untrusted, UpdateReport, relay,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -62,19 +62,11 @@ pub enum ServerMsg {
     // A terminal's channel.
     /// The answer to `Attach`, the first message on the channel it opened:
     /// the terminal's address (`session/number`, or `session/name`), its
-    /// size and its screen as it is now. Live output follows. From version
-    /// 22, the terminal's id too: a
+    /// size and its screen as it is now. Live output follows. The
+    /// terminal's id too: a
     /// client attaches again by it, never by what a listing says is at the
-    /// address. In the other side's shape: `None` from an older daemon.
-    Attached {
-        id: u64,
-        terminal: String,
-        cols: u16,
-        rows: u16,
-        screen: Bytes,
-        #[serde(default, skip_serializing_if = "shape::before_22", deserialize_with = "shape::since_22")]
-        terminal_id: Option<u64>,
-    },
+    /// address.
+    Attached { id: u64, terminal: String, cols: u16, rows: u16, screen: Bytes, terminal_id: Option<u64> },
     /// Program output, in order, without clipboard reads.
     Output(Bytes),
     /// The screen as it is now, from scratch, after this channel fell
@@ -196,16 +188,8 @@ pub enum ServerMsg {
     /// `ConfirmJoin`; nobody is let in unasked.
     ///
     /// `key` is the joiner's whole device key, so the inviter's client adds
-    /// exactly that key to the session's chat once they are let in: from
-    /// [`CHAT_SINCE`](crate::CHAT_SINCE), `None` from an older daemon.
-    JoinAsked {
-        join: u64,
-        name: String,
-        fingerprint: Fingerprint,
-        code: String,
-        #[serde(default, skip_serializing_if = "shape::before_chat", deserialize_with = "shape::since_chat")]
-        key: Option<[u8; 32]>,
-    },
+    /// exactly that key to the session's chat once they are let in.
+    JoinAsked { join: u64, name: String, fingerprint: Fingerprint, code: String, key: Option<[u8; 32]> },
     /// How join `join` ended.
     JoinEnded { join: u64, outcome: JoinOutcome },
     /// The invite lets nobody in any more (used, expired, taken away,
@@ -297,12 +281,11 @@ pub enum ServerMsg {
     SessionsEnded { id: u64, sessions: Vec<EndedSession> },
     /// Session `session`'s history has a new entry, as it was recorded: only to
     /// a subscription of an Owner of the machine (of every session, or of that
-    /// one) that said hello in 22 or later, so an open history is kept current
-    /// without asking again. No event: it takes no `seq`, so an owner of 21 or
-    /// older, never sent it, sees no gap, and it isn't kept for resuming:
-    /// a client reads what it shows again on every `Snapshot` and
-    /// `Resumed`. It comes for a session removed too (its last entries).
-    /// Version 22 (`"session-history"`).
+    /// one), so an open history is kept current without asking again. No
+    /// event: it takes no `seq`, so a member, never sent it, sees no gap, and
+    /// it isn't kept for resuming: a client reads what it shows again on
+    /// every `Snapshot` and `Resumed`. It comes for a session removed too
+    /// (its last entries). Version 22 (`"session-history"`).
     HistoryAdded { session: u64, entry: HistoryEntry },
     // Channel 0. Version 25 ([`ORCHESTRATE_SINCE`]); only
     // ever answers to its requests, so never sent to an older client.
@@ -359,16 +342,14 @@ pub enum ServerMsg {
     Release { latest: Option<String> },
     // Version 34 ([`WORKTREES_SINCE`]), never sent to an
     // older client.
-    /// The answer to `Worktrees`. To a client of
-    /// [`WORKTREE_SIZES_SINCE`](crate::WORKTREE_SIZES_SINCE) or later: only what can be cleaned up,
-    /// each repository that has a linked worktree with its linked
-    /// worktrees and their sizes on disk, never a main checkout; and when
-    /// any [`Worktree::size`](crate::Worktree::size) in it is `None`, the same list once more
-    /// under the same `id`, once, when each of those is measured or
-    /// can't be (it is then still `None`), with nothing asked again. To a client of
-    /// [`WORKTREES_SINCE`](crate::WORKTREES_SINCE): every repository
-    /// the daemon's last search of its home found, by path, each with all
-    /// its worktrees as git lists them now, once. `searched_at`: when that search ended, in
+    /// The answer to `Worktrees`: only what can be cleaned up, each
+    /// repository the daemon's last search of its home found that has a
+    /// linked worktree, with its linked worktrees as git lists them now
+    /// and their sizes on disk, never a main checkout; and when any
+    /// [`Worktree::size`](crate::Worktree::size) in it is `None`, the same
+    /// list once more under the same `id`, once, when each of those is
+    /// measured or can't be (it is then still `None`), with nothing asked
+    /// again. `searched_at`: when that search ended, in
     /// milliseconds since 1970. `cut`: the search stopped at one of its
     /// bounds, so there may be repositories it never reached. `now`: the
     /// daemon's clock as it answered, in milliseconds since 1970: every

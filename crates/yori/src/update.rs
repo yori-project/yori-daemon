@@ -162,7 +162,7 @@ async fn installed(version: Option<&str>, force: bool, asked: Asked) -> Result<S
     drop(scratch);
 
     // The new build restarts the daemon onto itself, in place.
-    let mut restart = tokio::process::Command::new(&exe);
+    let mut restart = tokio::process::Command::from(yori_daemon::platform::command::new(&exe));
     restart.arg("restart");
     if force {
         restart.arg("--force");
@@ -178,7 +178,7 @@ async fn installed(version: Option<&str>, force: bool, asked: Asked) -> Result<S
 /// Exit 3: there is none old enough to ask, which is fine (as `just
 /// install`).
 async fn would_hand_over(new: &Path, force: bool, theirs: &Version<'_>) -> Result<()> {
-    let mut check = tokio::process::Command::new(new);
+    let mut check = tokio::process::Command::from(yori_daemon::platform::command::new(new));
     check.args(["restart", "--check"]);
     if force {
         check.arg("--force");
@@ -199,7 +199,7 @@ fn executable(path: &Path) -> Result<()> {
 
 /// What `yori --version` of `bin` says, without `yori `.
 async fn says(bin: &Path) -> Result<String> {
-    let out = tokio::process::Command::new(bin).arg("--version").output().await;
+    let out = tokio::process::Command::from(yori_daemon::platform::command::new(bin)).arg("--version").output().await;
     let out = out.with_context(|| format!("running the build fetched ({})", bin.display()))?;
     if !out.status.success() {
         bail!("the build fetched doesn't run here: nothing was installed");
@@ -230,7 +230,13 @@ fn installed_app() -> Option<PathBuf> {
 async fn app(sums: &Sums, scratch: &Path, bin_dir: &Path, apps: &Path) -> Result<()> {
     let zip = release::fetch_file(sums, yori_release::APP_MACOS, scratch).await?;
     let out = scratch.join("app");
-    let unzipped = tokio::process::Command::new("ditto").arg("-x").arg("-k").arg(&zip).arg(&out).status().await;
+    let unzipped = tokio::process::Command::from(yori_daemon::platform::command::new("ditto"))
+        .arg("-x")
+        .arg("-k")
+        .arg(&zip)
+        .arg(&out)
+        .status()
+        .await;
     if !unzipped.is_ok_and(|s| s.success()) {
         bail!("unzipping {} failed: nothing was installed", yori_release::APP_MACOS);
     }
@@ -238,7 +244,7 @@ async fn app(sums: &Sums, scratch: &Path, bin_dir: &Path, apps: &Path) -> Result
     if !app.is_file() || !helper.is_file() {
         bail!("{} has no yori-app and yori-app-install: nothing was installed", yori_release::APP_MACOS);
     }
-    let status = tokio::process::Command::new(&helper)
+    let status = tokio::process::Command::from(yori_daemon::platform::command::new(&helper))
         .arg("app")
         .arg(&app)
         .arg(bin_dir)

@@ -51,6 +51,27 @@ fn a_chat_whose_files_cant_be_read_now_waits_never_moved_aside_and_is_had_back_o
 }
 
 #[test]
+fn a_chat_whose_session_may_be_there_waits_for_a_newer_build_and_is_never_taken_for_gone() {
+    let (machine, _disk, mut ana) = chatting();
+    machine.session_may_be_there(SESSION);
+    let newer = WhyWaits::NewerBuild;
+    let look = machine.relays.look(SESSION, &ana.key, 0).unwrap().expect("not taken for ended");
+    assert_eq!(look.status.chat, ChatNow::Waits { why: newer, waited: 0 }, "told as a status");
+    let sent = ana.chat.as_mut().unwrap().send(Text::new("meanwhile").unwrap()).unwrap();
+    let posted = machine.relays.post(SESSION, &ana.key, ChatPost::ToChat(Bytes::from(sent.ciphertext))).unwrap();
+    assert_eq!(posted, Err(ChatRefusal::Waits { why: newer }));
+    let opened = machine.relays.open(SESSION, ana.key, b"another chat's state").unwrap();
+    assert_eq!(opened, Err(ChatRefusal::Waits { why: newer }));
+    // One with no chat kept here: none is opened for it meanwhile.
+    let other = SESSION + 1;
+    machine.session_may_be_there(other);
+    let look = machine.relays.look(other, &ana.key, 0).unwrap().expect("not taken for ended");
+    assert_eq!(look.status.chat, ChatNow::Waits { why: newer, waited: 0 });
+    let opened = machine.relays.open(other, ana.key, b"a new chat's state").unwrap();
+    assert_eq!(opened, Err(ChatRefusal::Waits { why: newer }));
+}
+
+#[test]
 fn a_chat_with_no_hot_file_or_one_naming_a_missing_cold_file_is_damage_moved_aside() {
     for missing in ["hot", "cold-0000000000000001"] {
         let (machine, disk, ana) = chatting();
@@ -82,7 +103,7 @@ fn while_the_roles_cant_be_read_the_chat_waits_and_a_newer_builds_chat_waits_for
     *machine.roles.lock().unwrap() = known;
     let hot = machine.folder(SESSION).join("hot");
     let crate::chat_relay::disk::Read::Bytes(mut newer) = disk.read(&hot, 1 << 20) else { panic!("no hot file") };
-    newer[8..12].copy_from_slice(&2u32.to_be_bytes());
+    newer[8..12].copy_from_slice(&3u32.to_be_bytes());
     disk.put(&hot, &newer);
     let machine = machine.restarted(ROOMY);
     assert_eq!(machine.look(SESSION, &ana.key).status.chat, ChatNow::Waits { why: WhyWaits::NewerBuild, waited: 0 });

@@ -5,7 +5,7 @@
 //! from an older copy, says it can't follow the chat, is asked out, held
 //! back a while, and let in again with nobody acting.
 
-use super::{Chatting, chat_states, device_of, let_in, paired, session_of};
+use super::{Chatting, chat_states, device_of, files_under, let_in, paired, session_of};
 use crate::support::Machine;
 use yori_client::session_chat::{Happened, Standing};
 use yori_client::{Client, Role, SessionId};
@@ -34,7 +34,10 @@ async fn kai_in_the_chat() -> Scene {
     let kai = let_in(&studio, &lap, &session, &kai_home, "kai", Role::Editor).await;
     let mut kais = Chatting::open(&kai, &session);
     kais.until_up_to_date_inside().await;
-    drop(kais);
+    // Each test changes kai's folder by hand next.
+    kais.close().await;
+    let marks = files_under(&kai_home.home.join("chat/clients"));
+    assert!(marks.is_empty(), "a client of kai's home still marked running: {marks:?}");
     Scene { studio, _laptop: laptop, lap, laps, kai_home, kai, session }
 }
 
@@ -86,7 +89,7 @@ async fn a_home_whose_chat_folder_was_put_back_from_an_older_copy_is_let_in_agai
     })
     .await;
     kais.until_up_to_date_inside().await;
-    drop(kais);
+    kais.close().await;
     // Kai's folder put back from before that, and something said in the
     // epoch it never reaches now.
     std::fs::remove_dir_all(&folder).unwrap();

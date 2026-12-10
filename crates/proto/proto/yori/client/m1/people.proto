@@ -1,0 +1,22 @@
+// Who is told of: a member's role, and a person as the daemon names them
+// for a client to word.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// What a member may do in a session.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_VIEWER = 1;
+  ROLE_EDITOR = 2;
+  ROLE_OWNER = 3;
+}
+
+// A person, as the daemon tells them for a client to word.
+message Person {
+  string name = 1;
+  // 8 bytes: none for this machine's own socket.
+  optional bytes fingerprint = 2;
+  // The same person as the connection told.
+  bool you = 3;
+}

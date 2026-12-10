@@ -3,7 +3,7 @@
 //! made for it remembered; then the server joined to this home ([`join`]).
 
 use super::super::Reached;
-use super::super::events::Step;
+use super::super::events::{Events, Step};
 use super::super::remote;
 use super::super::remote::keeping::Keeping;
 use super::super::sending::{From, Sending, random_tag, size};
@@ -88,11 +88,35 @@ async fn restart(run: &Reached<'_>, looked: &Looked) -> Result<()> {
     if !restarted.ok {
         bail!("`yori restart` there failed: {}", shown(restarted.stderr.trim()));
     }
-    let last = restarted.stdout.lines().rfind(|l| !l.trim().is_empty()).unwrap_or_default();
-    let said = format!("{}: {}", looked.called.shown(looked.facts.name.as_deref()), shown(last));
-    println!("{said}");
-    run.events.did(Step::Restart, Some(&said));
+    let called = looked.called.shown(looked.facts.name.as_deref());
+    let said: Vec<String> =
+        summary_on(&restarted.stdout).iter().map(|line| format!("{called}: {}", shown(line))).collect();
+    say_restarted(run.events, &said);
     Ok(())
+}
+
+/// Print `said`, what a restart there said as it is said here, and tell
+/// it in the events as the restart's text: every line, joined by
+/// newlines, so the files the new daemon left as it is or set aside reach
+/// the app's card with its summary.
+fn say_restarted(events: &Events, said: &[String]) {
+    for line in said {
+        println!("{line}");
+    }
+    events.did(Step::Restart, Some(&said.join("\n")));
+}
+
+/// What of a restart's output `stdout` is said here: its summary and each
+/// line after it (the files the new daemon left as it is or set aside),
+/// or, from a `yori` that says no summary, its last line.
+fn summary_on(stdout: &str) -> Vec<&str> {
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    let last = lines.len().saturating_sub(1);
+    let from = lines.iter().rposition(|l| l.starts_with(crate::restart::RESTARTED_ONTO)).unwrap_or(last);
+    match lines.get(from..) {
+        Some(said) if !said.is_empty() => said.to_vec(),
+        _ => vec![""],
+    }
 }
 
 /// Start its daemon, kept running as `keeping` says.
@@ -115,4 +139,40 @@ async fn start(run: &Reached<'_>, keeping: Keeping, done: &Done) -> Result<()> {
     println!("{said}");
     run.events.did(Step::Start, Some(&said));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Events, say_restarted, summary_on};
+
+    #[test]
+    fn a_restart_is_said_from_its_summary_on() {
+        let stdout =
+            "handing 1 terminal over to 0.1.2\nrestarted onto 0.1.2; 1 terminal kept\ntrust file left as it is: why\n";
+        assert_eq!(summary_on(stdout), ["restarted onto 0.1.2; 1 terminal kept", "trust file left as it is: why"]);
+        assert_eq!(
+            summary_on("no daemon running; the next yori command starts 0.1.2\n\n"),
+            ["no daemon running; the next yori command starts 0.1.2"]
+        );
+        assert_eq!(summary_on(""), [""]);
+    }
+
+    #[test]
+    fn a_restart_tells_the_events_every_line_it_said() {
+        let dir = crate::connect::events::tests::scratch();
+        let path = dir.join("events");
+        let events = Events::open(Some(&path)).expect("the events file");
+        let said = [
+            "studio: restarted onto 0.1.2; 1 terminal kept".to_string(),
+            "studio: trust file left as it is: why".into(),
+        ];
+        say_restarted(&events, &said);
+        drop(events);
+        let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            written["text"],
+            "studio: restarted onto 0.1.2; 1 terminal kept\nstudio: trust file left as it is: why"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

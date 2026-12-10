@@ -1,25 +1,43 @@
 //! Files in `YORI_HOME/state/`: what a daemon saves for the next one on a
 //! planned restart, and the running terminals' records. Written atomically (a temp file, fsync, rename, fsync
 //! the directory), private (0600 in a 0700 directory), and starting with
-//! their format version, so a build never misreads a newer build's file.
+//! their file major, so a release never misreads a file it can't read
+//! ([`file`]'s rules).
 
+mod file;
 mod restart;
 mod screens;
 mod sessions;
 mod terminals;
 
 use anyhow::{Context as _, Result, bail};
+pub use file::{FILE_MAJOR, Loaded};
 pub use restart::{
-    Carried, Loaded, Restart, SavedImage, SavedScreen, consumed_restart, load_restart, restart_file, save_restart,
+    Carried, LoadedRestart, Restart, RestartKept, SavedBy, SavedImage, SavedScreen, consumed_restart, load_restart,
+    restart_file, restart_on_disk, save_restart,
 };
-pub use screens::{MAX_SAVED_SCREEN, load_screen, prune_screens, remove_screen, save_screen, screens_dir};
+pub use screens::{
+    MAX_SAVED_SCREEN, ScreenLeft, load_screen, prune_screens, remove_screen, save_screen, screens_dir,
+    write_legacy_screens_again,
+};
 pub use sessions::{
-    ExitedEntry, MAX_SESSIONS_WRITTEN, MAX_STRING, SessionRecord, SessionsFile, TerminalEntry, capped, load_sessions,
-    save_sessions, sessions_file,
+    ExitedEntry, LoadedSessions, MAX_SESSIONS_WRITTEN, MAX_STRING, SessionRecord, SessionsFile, SessionsKept,
+    TerminalEntry, capped, load_sessions, save_sessions, sessions_file, sessions_kind,
 };
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-pub use terminals::{InSession, Seer, TerminalRecord, Terminals, load_terminals, save_terminals, terminals_file};
+pub use terminals::{
+    EndedToken, InSession, LEGACY_MAJOR, LoadedTerminals, Seer, TerminalRecord, Terminals, TerminalsKept,
+    load_terminals, save_terminals, terminals_file,
+};
+
+pub(crate) use restart::restart_kind;
+pub(crate) use terminals::terminals_kind;
+
+/// The state files' kinds as they lie on disk, for a hand-over's check.
+pub(crate) fn file_kinds() -> [yori_proto::keeping::FileKind; 4] {
+    [restart::restart_kind(), terminals::terminals_kind(), sessions::sessions_file_kind(), screens::screen_kind()]
+}
 
 /// Remove the temp files a write left in `dir` when its process stopped
 /// before renaming them (`.<name>.<pid>.tmp`): those of processes that no
@@ -56,8 +74,8 @@ fn temp_pid(name: &str) -> Option<u32> {
     rest.rsplit('.').next()?.parse().ok()
 }
 
-/// A state file's format and the rest of its bytes, or `None` if it
-/// doesn't exist; at most `max` bytes read.
+/// A state file's number (its file major, or legacy's format) and the rest
+/// of its bytes, or `None` if it doesn't exist; at most `max` bytes read.
 fn read_state(path: &Path, max: u64) -> Result<Option<(u32, Vec<u8>)>> {
     match std::fs::metadata(path) {
         Ok(m) if m.len() > max => bail!("{} is {} bytes, more than the {max} a daemon reads", path.display(), m.len()),
@@ -67,7 +85,7 @@ fn read_state(path: &Path, max: u64) -> Result<Option<(u32, Vec<u8>)>> {
     }
     let mut bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     if bytes.len() < 4 {
-        bail!("{} is too short to have a format version", path.display());
+        bail!("{} is too short to have a number", path.display());
     }
     let rest = bytes.split_off(4);
     Ok(Some((u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]), rest)))
@@ -130,5 +148,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     written.with_context(|| format!("writing {}", path.display()))
 }
 
+#[cfg(test)]
+mod golden;
 #[cfg(test)]
 mod tests;

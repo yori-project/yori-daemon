@@ -5,7 +5,10 @@ use crate::link::Link;
 use crate::{Daemon, settings};
 use std::path::Path;
 use std::sync::Arc;
-use yori_proto::{BuildInfo, DaemonStatus, HolderInfo, HolderLimits, LimitsStatus, TerminalLimit};
+use yori_proto::{
+    Build, BuildInfo, DaemonStatus, FileLeftAlone, FileSetAside, HolderInfo, HolderLimits, LeftAlone, LimitsStatus,
+    TerminalLimit,
+};
 
 impl Daemon {
     /// Its home (`YORI_HOME`), if it has one.
@@ -22,6 +25,34 @@ impl Daemon {
     /// Which build this daemon is.
     pub fn build(&self) -> &BuildInfo {
         &self.config.build
+    }
+
+    /// This daemon's build, as major 1 says it.
+    pub(crate) fn build_said(&self) -> Build {
+        let build = self.build();
+        Build { release: crate::version::release_of(&build.version).into(), build: build.build.clone() }
+    }
+
+    /// Note that `file` is left alone, for its status to say: why, for
+    /// the log.
+    pub(crate) fn note_left_alone(&self, file: FileLeftAlone) -> LeftAlone {
+        let why = file.why.clone();
+        self.left_alone.lock().unwrap().insert(file);
+        why
+    }
+
+    /// Note that a file of `kind` was found damaged as this daemon started
+    /// and set aside (its copy at `copy`, if it could be moved), for its
+    /// status to say.
+    pub(crate) fn note_set_aside(&self, kind: &str, copy: Option<&std::path::Path>) {
+        let copy = copy.map(|copy| copy.display().to_string());
+        self.set_aside.lock().unwrap().push(FileSetAside { kind: kind.into(), copy });
+    }
+
+    /// Whether the sessions file was found damaged as this daemon started,
+    /// and set aside.
+    pub(crate) fn sessions_set_aside(&self) -> bool {
+        self.set_aside.lock().unwrap().iter().any(|file| file.kind == crate::state::sessions_kind())
     }
 
     /// How many redraws the screen of the terminal at `address` has been
@@ -71,16 +102,7 @@ impl Daemon {
             .lock()
             .unwrap()
             .iter()
-            .map(|l| HolderInfo {
-                build: l.build().into(),
-                version: l.hello.version.clone(),
-                generation: l.hello.generation,
-                revision: l.revision,
-                pid: Some(l.hello.pid),
-                terminals: u32::try_from(l.terminal_count()).unwrap_or(u32::MAX),
-                current: l.build() == mine && l.is_open(),
-                problem: None,
-            })
+            .map(|l| HolderInfo { current: l.build() == mine && l.is_open(), ..l.holder_info() })
             .collect();
         holders.extend(self.unanswered.lock().unwrap().values().map(|u| HolderInfo {
             terminals: u32::try_from(u.terminals.len()).unwrap_or(u32::MAX),
@@ -88,13 +110,35 @@ impl Daemon {
             ..u.info.clone()
         }));
         DaemonStatus {
-            build: self.config.build.clone(),
+            build: self.build_said(),
             pid: std::process::id(),
             holders,
             terminals: self.sessions.lock().unwrap().running().iter().map(|t| t.status()).collect(),
             lost: self.lost.lock().unwrap().clone(),
             ended: self.ended.lock().unwrap().clone(),
+            left_alone: self.left_alone(),
+            set_aside: self.set_aside(),
         }
+    }
+
+    /// Each kind of file it left alone, and why, its histories' and its
+    /// chats' included.
+    fn left_alone(&self) -> Vec<FileLeftAlone> {
+        let mut left = self.left_alone.lock().unwrap().clone();
+        left.extend(self.history.left_alone());
+        left.extend(self.chat_relays.left_alone());
+        left.into_iter().collect()
+    }
+
+    /// Each file it found damaged and set aside, of every kind it reads,
+    /// and where its copy went: its own state files', its trust store's,
+    /// its histories' and its chats'.
+    fn set_aside(&self) -> Vec<FileSetAside> {
+        let mut aside: Vec<FileSetAside> = self.identity.set_aside().into_iter().collect();
+        aside.extend(self.set_aside.lock().unwrap().iter().cloned());
+        aside.extend(self.history.set_aside());
+        aside.extend(self.chat_relays.set_aside());
+        aside
     }
 
     /// The limits in force (protocol 3, after `Status`): the memory guard,

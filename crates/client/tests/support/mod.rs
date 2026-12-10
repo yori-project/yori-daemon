@@ -21,6 +21,7 @@ use std::time::Duration;
 use yori_client::{Attachment, Client, Event, Options, Session, SessionList, Size, Terminal, TerminalId};
 
 pub mod forwarder;
+pub mod member;
 
 /// How long any one condition may take: long enough for a terminal's
 /// start that starts the machine's holder too, which execs the whole debug
@@ -262,6 +263,16 @@ impl Machine {
     pub async fn connect(&self, name: &str) -> Client {
         let client = within("connecting", Client::connect_with(self.options(name))).await.expect("connected");
         self.note_daemon();
+        client
+    }
+
+    /// A client called `name` as 0.1.1's is, offering legacy alone, and
+    /// so greeted in legacy, starting the daemon if none runs.
+    pub async fn connect_as_0_1_1(&self, name: &str) -> Client {
+        let connecting = Client::connect_with(self.options(name).offering_legacy_alone());
+        let client = within("connecting as 0.1.1", connecting).await.expect("connected");
+        self.note_daemon();
+        assert_eq!(client.major_for_tests(), Some(yori_proto::major::Major::Legacy), "as 0.1.1's client");
         client
     }
 

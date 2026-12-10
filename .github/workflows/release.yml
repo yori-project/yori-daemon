@@ -72,8 +72,40 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          # Every tag, for the previous release's schema baseline.
+          fetch-depth: 0
       - name: rust toolchain
         run: rustup toolchain install --no-self-update
+      # A tag's schemas and capabilities are checked against the previous
+      # release's baseline (every change since it an addition within its
+      # major), and its own committed baseline must be them: written by
+      # `just schema-baseline`, which checks first, and committed with the
+      # version, so writing it again here changes nothing. The baseline's
+      # folder is `released` in schemas.toml.
+      - name: the schema baseline is this release's
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          released=crates/proto/released
+          cargo build --locked --quiet --bin yori-schema
+          schema=target/debug/yori-schema
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
+          if [ -n "$previous" ] && git cat-file -e "$previous:$released" 2>/dev/null; then
+            echo "checking against $previous's baseline"
+            rm -rf "$released" && git restore --source="$previous" --worktree -- "$released"
+            if ! "$schema" check; then
+              echo "::error::a change since $previous isn't an addition within its major"
+              exit 1
+            fi
+            rm -rf "$released" && git restore --source=HEAD --worktree -- "$released"
+          else
+            echo "::notice::no release before this one has a schema baseline: nothing earlier to check against"
+          fi
+          "$schema" baseline
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            echo "::error::the committed schema baseline isn't this tag's schemas and capabilities: run \`just schema-baseline\`, commit it, and tag again"
+            exit 1
+          fi
       # The Ghostty commit, for the caches' keys.
       - name: cache keys
         id: keys

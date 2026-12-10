@@ -71,20 +71,15 @@ fn drain(events: &Events, conn: u64, wake: &Arc<Notify>) -> Vec<(u64, Change)> {
 }
 
 #[test]
-fn whether_a_session_is_shared_is_one_event_and_an_older_owner_is_sent_the_session_whole_in_its_place() {
-    // A subscriber of 26 is told `Shared`, one of 25
-    // the session whole with the same seq, so its seqs have no gap.
+fn whether_a_session_is_shared_is_one_event() {
     let e = Events::new();
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[]));
-    let owner = |id, version| Subscriber { id, grant: Grant::Machine, person: Person::Owner, version };
-    let (now, _) = e.subscribe_as(owner(1, yori_proto::PROTOCOL_VERSION), None, None);
-    let (older, _) = e.subscribe_as(owner(2, yori_proto::SHARED_SINCE - 1), None, None);
+    let owner = Subscriber { id: 1, grant: Grant::Machine, person: Person::Owner };
+    let (now, _) = e.subscribe_as(owner, None, None);
     let (_, at) = e.now();
     e.session(Shape { shared: true, ..shape(10, &[100], &[]) });
     assert_eq!(drain(&e, 1, &now), [(at + 1, Change::Shared { session: 10, shared: true })]);
-    let told = drain(&e, 2, &older);
-    assert!(matches!(told.as_slice(), [(seq, Change::SessionAdded(s))] if *seq == at + 1 && s.id == 10), "{told:?}");
 }
 
 #[test]
@@ -110,12 +105,7 @@ fn a_persons_seen_turn_is_told_only_to_their_subscriptions_and_the_owners_seqs_h
     };
     e.terminal(10, with(&[]));
     e.session(shape(10, &[100], &[]));
-    let member = |id| Subscriber {
-        id,
-        grant: Grant::sessions([(10, Role::Editor)]),
-        person: kai,
-        version: yori_proto::PROTOCOL_VERSION,
-    };
+    let member = |id| Subscriber { id, grant: Grant::sessions([(10, Role::Editor)]), person: kai };
     let (alice, _) = e.subscribe(1, Grant::Machine, None, None);
     let (desk, _) = e.subscribe(2, Grant::Machine, None, None);
     let (kais, _) = e.subscribe_as(member(3), None, None);
@@ -633,15 +623,16 @@ fn the_pins_go_only_to_an_owner_of_the_machine_watching_every_session_and_a_stru
     assert!(matches!(begun, Begun::Snapshot { pins: None, .. }), "a subscription of one session: no pins");
     let (member, begun) = e.subscribe(3, Grant::sessions([(10, Role::Viewer)]), None, None);
     assert!(matches!(begun, Begun::Snapshot { pins: None, .. }), "a member: no pins");
-    let pins = Pins { pinned: vec![Pinned::Pin(Pin { id: 1, path: "/src/api".into() })], read_only: None };
+    let pins =
+        Pins { pinned: vec![Pinned::Pin(Pin { id: 1, path: "/src/api".into() })], read_only: None, kept_unseen: 0 };
     e.pins(pins.clone());
     e.pins(pins.clone());
     assert_eq!(drain(&e, 1, &owner).into_iter().map(|(_, c)| c).collect::<Vec<_>>(), [Change::Pins(pins)]);
     assert!(drain(&e, 2, &one).is_empty());
     assert!(drain(&e, 3, &member).is_empty());
     // A session's structure changing is an event to whoever sees it.
-    let structure =
-        Structure { tabs: vec![Tab { id: 5, parts: vec![Part::Pane { id: 6, terminal: 100 }] }], read_only: None };
+    let tabs = vec![Tab { id: 5, parts: vec![Part::Pane { id: 6, terminal: 100 }] }];
+    let structure = Structure { tabs, read_only: None, kept_unseen: 0 };
     e.session(Shape { structure: structure.clone(), ..shape(10, &[100], &[]) });
     let told = Change::Structure { session: 10, structure };
     for (conn, wake) in [(1, &owner), (2, &one), (3, &member)] {
@@ -680,21 +671,19 @@ fn history_sent(e: &Events, conn: u64, wake: &Arc<Notify>) -> Vec<u64> {
 }
 
 #[test]
-fn a_history_entry_goes_unnumbered_to_owners_of_22_of_its_session_and_to_no_member() {
+fn a_history_entry_goes_unnumbered_to_owners_of_its_session_and_to_no_member() {
     let e = Events::new();
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[]));
     let (owner, _) = e.subscribe(1, Grant::Machine, None, None);
     let (other, _) = e.subscribe(2, Grant::Machine, Some(11), None);
     let (member, _) = e.subscribe(3, Grant::sessions([(10, Role::Editor)]), None, None);
-    let old = Subscriber { id: 4, grant: Grant::Machine, person: Person::Owner, version: 21 };
-    let (older, _) = e.subscribe_as(old, None, None);
     let seq = e.now().1;
     let entry = |number| yori_proto::HistoryEntry { number, at: 0, what: yori_proto::Happened::SessionEnded };
     e.history(10, entry(1));
     e.history(10, entry(2));
     assert_eq!(history_sent(&e, 1, &owner), [1001, 1002]);
-    for (conn, wake) in [(2, &other), (3, &member), (4, &older)] {
+    for (conn, wake) in [(2, &other), (3, &member)] {
         assert!(history_sent(&e, conn, wake).is_empty(), "connection {conn} was sent it");
     }
     assert_eq!(e.now().1, seq, "no seq taken, nothing kept for resuming");
@@ -742,6 +731,7 @@ fn big_structures_waiting_for_a_subscriber_or_kept_for_resuming_are_bounded_by_w
             })
             .collect(),
         read_only: None,
+        kept_unseen: 0,
     };
     for n in 1..=400 {
         e.session(Shape { structure: big(n), ..shape(10, &[100], &[]) });

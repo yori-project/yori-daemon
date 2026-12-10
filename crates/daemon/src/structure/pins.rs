@@ -2,6 +2,7 @@
 //! left with one pin undone, and refusals that name the pin by its path.
 
 use super::Gone;
+use super::body::KeptPins;
 use anyhow::{Result, anyhow, bail};
 use yori_proto::structure::{self, check_group_name, check_pins};
 use yori_proto::{Pin, PinEdit, Pinned, id_address};
@@ -54,8 +55,9 @@ const PINS: &str = "this machine's pins";
 
 /// Apply `edit` (a `PinEdit::Pin`'s path already resolved by the daemon:
 /// absolute, symlinks followed) to a machine's `pinned`: what it leaves, or
-/// why it is refused (and nothing changes).
-pub fn edit_pins(pinned: &[Pinned], gone: &mut Gone, edit: &PinEdit, on: &str) -> Result<Vec<Pinned>> {
+/// why it is refused (and nothing changes). No id or path an item `kept`
+/// unseen holds is taken.
+pub fn edit_pins(pinned: &[Pinned], kept: &KeptPins, gone: &mut Gone, edit: &PinEdit, on: &str) -> Result<Vec<Pinned>> {
     let mut now = pinned.to_vec();
     let mut went = Vec::new();
     let missing = |kind: &str, id: u64| gone.missing(kind, id, PINS);
@@ -72,10 +74,10 @@ pub fn edit_pins(pinned: &[Pinned], gone: &mut Gone, edit: &PinEdit, on: &str) -
     };
     match edit {
         PinEdit::Pin { pin, path, before } => {
-            if *pin == 0 || all_ids(&now).any(|i| i == *pin) {
+            if *pin == 0 || all_ids(&now).any(|i| i == *pin) || kept.holds(*pin) {
                 bail!("the id {} is taken: choose another", id_address(*pin));
             }
-            if now.iter().flat_map(pins_of).any(|p| p.path == *path) {
+            if now.iter().flat_map(pins_of).any(|p| p.path == *path) || kept.pins(path) {
                 bail!("{path} is pinned already");
             }
             let at = match before {
@@ -124,7 +126,7 @@ pub fn edit_pins(pinned: &[Pinned], gone: &mut Gone, edit: &PinEdit, on: &str) -
                 At::Top(i) => match &now[i] {
                     Pinned::Group { id, .. } => (*id, false),
                     Pinned::Pin(_) => {
-                        if *group == 0 || all_ids(&now).any(|i| i == *group) {
+                        if *group == 0 || all_ids(&now).any(|i| i == *group) || kept.holds(*group) {
                             bail!("the id {} is taken: choose another", id_address(*group));
                         }
                         (*group, true)

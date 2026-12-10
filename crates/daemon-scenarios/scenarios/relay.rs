@@ -45,7 +45,7 @@ async fn pair_at_the_y1_address(dialer: &Person, window: &Person, machines: (&Ma
     dialer.is_told_it_paired_with(listening.name()).await
 }
 
-async fn both_say_the_codes_match(dialer: &Person, window: &Person) -> Result<()> {
+pub(super) async fn both_say_the_codes_match(dialer: &Person, window: &Person) -> Result<()> {
     dialer.is_asked_whether_the_codes_match().await?;
     window.is_asked_whether_the_codes_match().await?;
     dialer.was_shown_the_same_code_as(window)?;

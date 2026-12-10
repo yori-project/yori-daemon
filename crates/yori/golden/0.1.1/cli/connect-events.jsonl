@@ -1,0 +1,20 @@
+{"dest":"alice@studio","event":"reaching","host":"10.0.0.2","port":2222}
+{"event":"looked","running":false,"summary":"Linux x86_64, home /home/alice; no yori there yet","system":"Linux x86_64","terminals":0,"yori":null}
+{"event":"looked","running":true,"summary":"Linux x86_64, home /home/alice; yori 0.1.1 running","system":"Linux x86_64","terminals":1,"yori":"0.1.1+a1b2c3d (build aaaaaaaaaaaa)"}
+{"event":"plan","items":["copy yori to alice@studio","start its daemon"],"kind":"install","note":"then trust it"}
+{"event":"question","id":"go-on","text":"Go on?"}
+{"event":"answer","id":"go-on","yes":true}
+{"event":"step","state":"begin","step":"copy","text":"copying yori"}
+{"event":"step","state":"done","step":"copy","text":"done"}
+{"event":"step","state":"begin","step":"start","text":"starting its daemon"}
+{"event":"step","state":"done","step":"start","text":"done"}
+{"event":"step","state":"begin","step":"restart","text":"restarting its daemon"}
+{"event":"step","state":"done","step":"restart","text":"done"}
+{"event":"step","state":"begin","step":"trust","text":"trusting this machine"}
+{"event":"step","state":"done","step":"trust","text":"done"}
+{"event":"step","state":"begin","step":"record","text":"recording it here"}
+{"event":"step","state":"done","step":"record","text":"done"}
+{"event":"step","state":"begin","step":"dial","text":"connecting to it"}
+{"event":"step","state":"done","step":"dial","text":"done"}
+{"event":"done","fingerprint":"6cf2…d7c8","name":"studio","result":"installed","rtt_ms":2.25,"warning":"its UDP port 4710 isn't reachable"}
+{"event":"failed","undone":"nothing was left","why":"starting its daemon failed: no"}

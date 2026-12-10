@@ -2,10 +2,11 @@
 //! events to the listing, a channel's messages to whoever opened it.
 
 use super::link::{Link, Opened, Opening, Route, Waiter};
-use super::listing::{Took, take};
+use super::listing::{Took, skip_change, take};
+use super::speech::Read;
+use super::unread::{Unread, UnreadKind, UnreadLog};
 use super::{Core, Rd, chat, exec, files, history, sharing};
 use crate::{Error, SessionId};
-use bytes::Bytes;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -15,17 +16,35 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 /// requests, events to the listing, a terminal's messages to its channel.
 pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<Core>) {
     let mut gone = link.gone.subscribe();
+    let mut unread = UnreadLog::default();
     loop {
         let frame = tokio::select! {
             frame = proto::recv_frame(&mut rd) => frame,
             _ = gone.wait_for(|g| *g) => break,
         };
         let Ok(Some(frame)) = frame else { break };
-        // A message this build can't read (another version's daemon) is
-        // passed over; the rest go on.
-        // Read in the shape its version sends (`Presence` without
-        // `asking` from a daemon of 17, say).
-        let Ok((channel, msg)) = proto::decode_server_on(&frame, link.version) else { continue };
+        // What this build can't read is logged, and the rest go on.
+        let (channel, msg) = match link.speech.read(&frame) {
+            Read::Message(channel, msg) => (channel, *msg),
+            Read::ChangeUnread { seq, why } => {
+                change_unread(&link, &core, &mut unread, seq, why);
+                continue;
+            }
+            Read::Unread(what) => {
+                unread.log(&what, "passed over");
+                continue;
+            }
+            Read::NotAnswered { id, field, why } => {
+                unread.log(&Unread::message(0, field, &why), "its request not answered");
+                not_answered(&link, id, why);
+                continue;
+            }
+            Read::UnreadOnChannel { channel, id, field, why } => {
+                unread.log(&Unread::message(channel, field, &why), after_unread_on_channel(id));
+                unread_on_channel(&link, channel, id, &why);
+                continue;
+            }
+        };
         if channel == 0 {
             core.told_as_an_owner(&msg);
             on_channel_0(&link, &core, msg);
@@ -37,6 +56,27 @@ pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<C
     core.lost(&link);
 }
 
+/// Event `seq`, whose change couldn't be read (`why`): its listing moves
+/// past it, and is read afresh unless it is already, or is past it.
+fn change_unread(link: &Arc<Link>, core: &Core, unread: &mut UnreadLog, seq: u64, why: String) {
+    let took = skip_change(&mut core.listing.lock().unwrap(), seq);
+    let unread_change = Unread { kind: UnreadKind::Change, why: format!("event {seq}'s change, {why}") };
+    unread.log(&unread_change, after_unread_change(&took));
+    if took == Took::Gap {
+        resubscribe(link, core);
+    }
+}
+
+/// What follows a change that couldn't be read, as the listing `took` it.
+pub(super) fn after_unread_change(took: &Took) -> &'static str {
+    match took {
+        Took::Gap => "the sessions are listed afresh",
+        Took::Same | Took::Changed => {
+            "passed over: the sessions are being listed afresh already, or the listing is past it"
+        }
+    }
+}
+
 fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
     // Another machine's words, made safe as they come in.
     if let ServerMsg::LetInNoMore { why } = &msg {
@@ -45,7 +85,7 @@ fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
     let took = take(&mut core.listing.lock().unwrap(), &msg, link.sees_all);
     tell_news(core, &msg, &took);
     match took {
-        Took::Changed => core.publish(link),
+        Took::Changed => core.publish(),
         Took::Same => {}
         Took::Gap => resubscribe(link, core),
     }
@@ -94,10 +134,40 @@ fn tell_news(core: &Core, msg: &ServerMsg, took: &Took) {
 /// from the last event applied.
 fn resubscribe(link: &Link, core: &Core) {
     let id = core.id();
-    let again = proto::encode_on(0, &ClientMsg::Subscribe { id, session: None, after: None });
-    let sent = again.is_ok_and(|frame| link.out.try_send(Bytes::from(frame)).is_ok());
+    let again = link.speech.frame(0, &ClientMsg::Subscribe { id, session: None, after: None });
+    let sent = again.is_ok_and(|frame| link.out.try_send(frame).is_ok());
     if !sent {
         link.end();
+    }
+}
+
+/// Request `id` got nothing this client could read (`why`): whoever
+/// waits for it is told so, never as the daemon's refusal.
+fn not_answered(link: &Link, id: u64, why: String) {
+    let Some(waiter) = link.waiting.lock().unwrap().remove(&id) else { return };
+    waiter.fail(Error::NotAnswered(why));
+}
+
+/// A message this client couldn't read on `channel`, other than 0. One
+/// answering request `id` leaves it not answered, and the channel it
+/// opened is closed again, since nothing here reads it, so the daemon stops what
+/// runs there. One on a channel already open is an error to whoever
+/// opened it, which ends a chat's watch.
+fn unread_on_channel(link: &Arc<Link>, channel: u16, id: u64, why: &str) {
+    if id == 0 {
+        let message = format!("a message from the daemon couldn't be read: {why}");
+        return route(link, channel, ServerMsg::Error { id: None, message });
+    }
+    link.close_soon(channel);
+    not_answered(link, id, format!("its answer couldn't be read: {why}"));
+}
+
+/// What follows a message on a channel other than 0 that couldn't be
+/// read, answering request `id` (0 for none) ([`unread_on_channel`]).
+fn after_unread_on_channel(id: u64) -> &'static str {
+    match id {
+        0 => "told as an error to whatever reads its channel",
+        _ => "its request not answered, and the channel it opened closed",
     }
 }
 
@@ -107,7 +177,7 @@ fn answer_waiter(link: &Arc<Link>, msg: ServerMsg) {
     let Some(id) = msg.id() else { return };
     let Some(waiter) = link.waiting.lock().unwrap().remove(&id) else { return };
     match waiter {
-        Waiter::Answer(reply) => drop(reply.send(msg)),
+        Waiter::Answer(reply) => drop(reply.send(Ok(msg))),
         Waiter::Worktrees(waiting) => waiting.answered(link, id, msg),
         Waiter::Chat { reply } => chat::not_opened(reply, msg),
         Waiter::Pairing { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a pairing")))),

@@ -19,9 +19,10 @@
 //! each reporter's hold for that commit is undone. Reports of the other
 //! kinds are counted by kind, never naming a signer.
 
+mod file;
+
 use super::holds::Holds;
 use super::{Roles, SessionChat};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use yori_proto::{CannotFollow, ChatDevice, ChatRefusal};
 
@@ -35,7 +36,7 @@ const NOTED_FROM: usize = 2;
 /// The latest commits a chat ordered, oldest first, with the devices that
 /// reported each; where each device in the chat was last let in; what each
 /// last reported; and each device's re-add hold.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Unfollowable {
     commits: VecDeque<Reported>,
     /// Where each device was last let in: none for the device that opened
@@ -47,7 +48,7 @@ pub(super) struct Unfollowable {
     pub holds: Holds,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 struct Reported {
     /// The epoch it was made in: it moved the chat to the next.
     epoch: u64,
@@ -59,7 +60,7 @@ struct Reported {
 }
 
 /// Where a device was let in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct LetIn {
     /// The epoch its welcome put it in.
     pub epoch: u64,
@@ -80,7 +81,8 @@ impl Unfollowable {
     /// The commit at `order`, made in `epoch` and signed by `by`'s chat
     /// key, was ordered.
     pub fn ordered(&mut self, epoch: u64, order: u64, by: ChatDevice) {
-        if self.commits.len() == REMEMBERED {
+        // A list a later release kept longer is cut to this one's length.
+        while self.commits.len() >= REMEMBERED {
             self.commits.pop_front();
         }
         self.commits.push_back(Reported { epoch, order, by, devices: BTreeSet::new() });
@@ -239,5 +241,24 @@ fn kind_words(why: CannotFollow) -> &'static str {
         CannotFollow::Missed => "it missed something",
         CannotFollow::NoState => "it holds nothing of the chat",
         CannotFollow::Welcome => "its welcome couldn't be joined",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REMEMBERED, Reported, Unfollowable};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_list_longer_than_this_release_remembers_is_cut_to_its_length_by_the_next_commit() {
+        let mut longer = Unfollowable::default();
+        let commit = |epoch: u64| Reported { epoch, order: epoch + 1, by: [1; 32], devices: BTreeSet::new() };
+        longer.commits.extend((0..REMEMBERED as u64 + 5).map(commit));
+        let mut unfollowable = Unfollowable::from_wire(longer.to_wire()).unwrap();
+        unfollowable.ordered(999, 1000, [1; 32]);
+        assert_eq!(unfollowable.commits.len(), REMEMBERED);
+        assert!(!unfollowable.knows_commit(5), "the oldest went");
+        assert!(unfollowable.knows_commit(6));
+        assert!(unfollowable.knows_commit(999));
     }
 }

@@ -6,7 +6,7 @@
 //! changes under a watch on its socket; closing the channel ends it too.
 
 use super::requests::Asker;
-use super::{ChatRelays, Look, Woken};
+use super::{ChatRelays, Look, SessionNow, Woken};
 use crate::{Conn, Credit, Daemon, Grant, Lane};
 use anyhow::{Context as _, Result};
 use std::future::Future;
@@ -40,8 +40,8 @@ impl Daemon {
         // Subscribed before the first look, no change after it is missed;
         // and the session asked again after, so one that ended as it was
         // asked for is never watched.
-        let lives = || self.session_lives(asker.session);
-        let Some(mut changes) = self.chat_relays.changes_if(asker.session, lives) else {
+        let not_ended = || self.chat_session_now(asker.session) != SessionNow::Ended;
+        let Some(mut changes) = self.chat_relays.changes_if(asker.session, not_ended) else {
             conn.out.send((0, ServerMsg::ChatRefused { id, refusal: ChatRefusal::NoSession })).await?;
             return Ok(());
         };
@@ -80,13 +80,9 @@ impl Daemon {
         conn.end_chat_watches(crate::flush_wait()).await;
     }
 
-    pub(super) fn session_lives(&self, session: u64) -> bool {
-        self.sessions.lock().unwrap().get(session).is_some()
-    }
-
     /// Why a watch of `asker`'s with `grant` is over now, if it is.
     fn chat_watch_ended(&self, asker: &Asker, grant: &Grant) -> Option<ChatEnd> {
-        if !self.session_lives(asker.session) {
+        if self.chat_session_now(asker.session) == SessionNow::Ended {
             return Some(ChatEnd::SessionEnded);
         }
         if grant.role_in(asker.session).is_none() {

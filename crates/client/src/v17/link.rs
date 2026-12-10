@@ -2,6 +2,7 @@
 //! and what waits on it, the requests waiting for their answers and the
 //! channels open on it, and the task that writes its frames.
 
+use super::speech::Speech;
 use super::{Wr, chat, exec, files, sharing, worktrees};
 use crate::Error;
 use bytes::Bytes;
@@ -17,8 +18,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// What one request is waiting for.
 pub(super) enum Waiter {
-    /// Its answer, whatever it is.
-    Answer(oneshot::Sender<ServerMsg>),
+    /// Its answer, whatever it is, or why none could be read.
+    Answer(oneshot::Sender<Result<ServerMsg, Error>>),
     /// An `Attach` (`history`: `AttachWithHistory`): the channel it opens,
     /// or why not.
     Attach { key: String, history: bool, reply: oneshot::Sender<Result<Opening, Error>> },
@@ -36,6 +37,23 @@ pub(super) enum Waiter {
     Worktrees(worktrees::Waiting),
     /// A `ChatWatch`: the watch's channel, or why not.
     Chat { reply: chat::OpeningReply },
+}
+
+impl Waiter {
+    /// Its request got nothing this client could read: `error`, never the
+    /// daemon's own refusal, to whoever waits.
+    pub(super) fn fail(self, error: Error) {
+        match self {
+            Waiter::Answer(reply) => drop(reply.send(Err(error))),
+            Waiter::Worktrees(waiting) => waiting.failed(error),
+            Waiter::Chat { reply } => drop(reply.send(Err(chat::NotOpened::Failed(error)))),
+            Waiter::Pairing { reply } => drop(reply.send(Err(error))),
+            Waiter::Attach { reply, .. } => drop(reply.send(Err(error))),
+            Waiter::Invite { reply } => drop(reply.send(Err(error))),
+            Waiter::Read { reply } => drop(reply.send(Err(error))),
+            Waiter::Exec { reply } => drop(reply.send(Err(error))),
+        }
+    }
 }
 
 /// A pairing's channel, just opened: its number, and what comes on it.
@@ -82,9 +100,8 @@ pub(crate) struct Link {
     /// the grant gives anywhere (an Owner of one session says Owner too).
     pub(super) sees_all: bool,
     pub(super) capabilities: Vec<String>,
-    /// The version its daemon speaks ([`proto::daemon_version`]): what it
-    /// sends is read in that version's shape.
-    pub(super) version: u32,
+    /// How its frames are said and read.
+    pub(super) speech: Speech,
     pub(super) out: mpsc::Sender<Bytes>,
     pub(super) waiting: Mutex<HashMap<u64, Waiter>>,
     pub(super) routes: Mutex<HashMap<u16, Route>>,
@@ -102,12 +119,18 @@ pub(crate) struct Link {
 }
 
 impl Link {
-    /// Send `msg` on `channel`, in the shape the daemon's version reads.
+    /// Send `msg` on `channel`, as the connection speaks.
     /// `Disconnected` once the connection has ended.
     pub async fn send(&self, channel: u16, msg: &ClientMsg) -> Result<(), Error> {
-        let frame =
-            proto::encode_client_on(channel, msg, self.version).map_err(|e| Error::NotAnswered(format!("{e:#}")))?;
-        self.out.send(Bytes::from(frame)).await.map_err(|_| Error::Disconnected)
+        let frame = self.speech.frame(channel, msg)?;
+        self.out.send(frame).await.map_err(|_| Error::Disconnected)
+    }
+
+    /// Queue `msg` on `channel`, as the connection speaks, without
+    /// waiting: `Busy` if too much is waiting, `Disconnected` once the
+    /// connection has ended.
+    pub fn send_now(&self, channel: u16, msg: &ClientMsg) -> Result<(), Error> {
+        self.out_now(self.speech.frame(channel, msg)?)
     }
 
     /// Queue `frame` for the daemon without waiting: `Busy` if too much is
@@ -124,8 +147,8 @@ impl Link {
     /// after what is already queued. Never dropped while the connection
     /// lasts, so the daemon always ends what the channel runs.
     pub fn close_soon(&self, channel: u16) {
-        let Ok(frame) = proto::encode_on(channel, &ClientMsg::Close) else { return };
-        match self.out.try_send(Bytes::from(frame)) {
+        let Ok(frame) = self.speech.frame(channel, &ClientMsg::Close) else { return };
+        match self.out.try_send(frame) {
             Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
             Err(mpsc::error::TrySendError::Full(frame)) => {
                 // Too much is waiting: queued by a task of its own, which
@@ -175,8 +198,8 @@ impl Link {
             return Err(e);
         }
         match answer.await {
-            Ok(ServerMsg::Error { message, .. }) => Err(Error::Refused(message)),
-            Ok(answer) => Ok(answer),
+            Ok(Ok(ServerMsg::Error { message, .. })) => Err(Error::Refused(message)),
+            Ok(answer) => answer,
             Err(_) => Err(Error::Disconnected),
         }
     }

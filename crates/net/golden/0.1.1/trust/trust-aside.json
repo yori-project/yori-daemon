@@ -1,0 +1,78 @@
+{
+  "devices": [
+    {
+      "entry": {
+        "added": "pair",
+        "key": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+        "since": 1764000000
+      },
+      "kept": {
+        "through_relay": true
+      }
+    }
+  ],
+  "format": 1,
+  "invites": [
+    {
+      "entry": {
+        "id": "8262c1a3ba384f28",
+        "salt": "9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b",
+        "session": "40f0cef5f46ebf9d"
+      },
+      "kept": {
+        "anywhere": true
+      }
+    }
+  ],
+  "machines": [
+    {
+      "entry": {
+        "key": "xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda",
+        "since": 1764000300
+      },
+      "kept": {
+        "let_in": [
+          {
+            "covers": "Every",
+            "device": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+            "machine_itself": false
+          },
+          {
+            "covers": {
+              "Session": 4679467568601153437
+            },
+            "device": "xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda",
+            "machine_itself": true
+          }
+        ],
+        "relay": {
+          "at": "203.0.113.7:8443#sha256:abababababababababababababababababababababababababababababababab",
+          "on": true
+        },
+        "told": [
+          "192.0.2.7:4710"
+        ]
+      }
+    },
+    {
+      "entry": {
+        "key": "c5krvmn2r3px5jxrl7gge7tgthy6oetqfjjy4iadba5dtcfuyiuq",
+        "since": 1764000500
+      },
+      "kept": {
+        "no_relay": "off"
+      }
+    }
+  ],
+  "members": [
+    {
+      "entry": {
+        "key": "fc6su576taivfnbvbqqzbietp2ikqcg6z3c2mbgkmpvggehsb3iq",
+        "since": 1764000200
+      },
+      "kept": {
+        "through_relay": true
+      }
+    }
+  ]
+}

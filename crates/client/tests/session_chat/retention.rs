@@ -11,6 +11,7 @@ use crate::support::WAIT;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 use yori_client::SessionId;
+use yori_client::fake::in_major_one;
 use yori_client::fake::proto;
 use yori_client::session_chat::{Backlog, ChatEvent, forget_machine_chats};
 
@@ -113,21 +114,14 @@ impl PlayedHome {
         let (answers, mut answering) = mpsc::unbounded_channel::<Vec<proto::MachineInfo>>();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let (r, w) = stream.into_split();
-                let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-                proto::recv_hello(&mut rd).await.unwrap().expect("a hello");
-                let welcome = proto::Welcome {
-                    client_id: 1,
-                    role: proto::Role::Owner,
-                    capabilities: yori_client::fake::capabilities(proto::PROTOCOL_VERSION),
-                };
-                proto::send_greeting(&mut wr, &proto::Greeting::Welcome(welcome)).await.unwrap();
-                let Some((_, proto::ClientMsg::Machines { id })) = proto::recv_on(&mut rd).await.unwrap() else {
+                let in_major_one::Greeted { mut rd, mut wr, .. } =
+                    in_major_one::greeted(stream).await.expect("greeted");
+                let Some((_, proto::ClientMsg::Machines { id })) = in_major_one::recv(&mut rd).await else {
                     panic!("not asked the machines it dials")
                 };
                 let _ = asking.send(());
                 let machines = answering.recv().await.expect("an answer");
-                proto::send_on(&mut wr, 0, &proto::ServerMsg::Machines { id, machines }).await.unwrap();
+                in_major_one::send(&mut wr, 0, &proto::ServerMsg::Machines { id, machines }).await.expect("answered");
             }
         });
         PlayedHome { asked, answers, task }

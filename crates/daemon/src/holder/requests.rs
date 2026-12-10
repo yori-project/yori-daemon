@@ -1,8 +1,8 @@
 //! Each message a daemon sends a holder: starts, input, sizes, watches,
 //! nudges, execs and ends.
 
-use super::output::{Tell, Watching, pump};
-use super::{Descendants, Held, Holder, NUDGE_PAUSE, exec, size_ok, spawn, spawned_reply, sweep};
+use super::output::{Watching, pump};
+use super::{Descendants, Held, Holder, NUDGE_PAUSE, exec, size_ok, spawn, sweep};
 use crate::TaskGuard;
 use anyhow::{Context as _, Result};
 use portable_pty::PtySize;
@@ -22,11 +22,7 @@ impl Holder {
         out: &mpsc::Sender<FromHolder>,
         pumps: &mut BTreeMap<u64, TaskGuard>,
         first: &mut BTreeMap<u64, Watching>,
-        revision: u32,
     ) -> Result<()> {
-        // What this daemon reads: `Limits` and `Started` (3), `Wrote` (6),
-        // `Program` (7, told by its pumps), `StartedIn` (9).
-        let limits = revision >= 3;
         match msg {
             ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows } => {
                 let reply = if !size_ok(cols, rows) {
@@ -53,20 +49,19 @@ impl Holder {
                                 id,
                                 pid,
                                 started: sweep::Session::of_program(pid).started,
-                                cgroup: held.cgroup.as_ref().map(|c| c.dir().to_string_lossy().into_owned()),
+                                cgroup: held.cgroup.as_ref().map(|c| c.dir().to_path_buf()),
                             };
                             first.insert(id, Watching::spawned(&held));
                             let folder = held.started_in.clone();
                             self.terminals.lock().unwrap().insert(id, held);
-                            spawned_reply(revision, started, folder)
+                            FromHolder::Started { started, folder }
                         }
                         Err(e) => FromHolder::SpawnFailed { id, reason: format!("{e:#}") },
                     }
                 };
-                let spawned =
-                    matches!(reply, FromHolder::Spawned { .. } | FromHolder::Started(_) | FromHolder::StartedIn { .. });
+                let spawned = matches!(reply, FromHolder::Started { .. });
                 out.send(reply).await?;
-                if spawned && limits {
+                if spawned {
                     out.send(FromHolder::Limits(self.limits())).await?;
                 }
             }
@@ -102,9 +97,8 @@ impl Holder {
                     let first = first.remove(&id);
                     // Counted from this message on: what this connection
                     // sends after its `Watch` is told, every byte of it.
-                    let wrote = (revision >= 6).then(|| t.written.load(Ordering::Acquire));
-                    let tell = Tell { wrote, programs: revision >= 7, folders: revision >= 8 };
-                    pumps.insert(id, TaskGuard::spawn(pump(t, from, out.clone(), first, tell)));
+                    let written = t.written.load(Ordering::Acquire);
+                    pumps.insert(id, TaskGuard::spawn(pump(t, from, out.clone(), first, written)));
                 }
             }
             ToHolder::Forget { id } => {
@@ -148,7 +142,7 @@ impl Holder {
                         exec::spawn(id, conn, program, stdin, descendants, &holder, out)
                     };
                     match tokio::task::spawn_blocking(spawn).await.context("starting the command")? {
-                        Ok((_, started)) => FromHolder::Started(started),
+                        Ok((_, started)) => FromHolder::Started { started, folder: None },
                         Err(e) => FromHolder::SpawnFailed { id, reason: format!("{e:#}") },
                     }
                 };

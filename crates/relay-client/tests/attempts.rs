@@ -18,6 +18,7 @@ use yori_relay_client::by_hand::{Outward, open, open_to};
 use yori_relay_client::{RelayAt, Transport, UDP_PATIENCE, connect};
 use yori_relay_protocol::Pin;
 use yori_relay_protocol::handshake::check::Check;
+use yori_relay_protocol::major::{SPOKEN, quic_names};
 use yori_test_relay::TestRelay;
 use yori_test_relay::certificates::{Certificates, NAME};
 use yori_test_relay::waiting::WAIT;
@@ -154,7 +155,7 @@ async fn slow_to_open_its_stream(after: Duration) -> (SocketAddr, Pin, JoinHandl
         .with_no_client_auth()
         .with_single_cert(vec![made.certificate_der()], made.key_der())
         .unwrap();
-    tls.alpn_protocols = vec![yori_relay_protocol::frame::ALPN.to_vec()];
+    tls.alpn_protocols = quic_names(&SPOKEN);
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
     let server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let endpoint = quinn::Endpoint::server(server, "127.0.0.1:0".parse().unwrap()).unwrap();

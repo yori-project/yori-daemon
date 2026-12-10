@@ -104,14 +104,11 @@ interface.
   it (S-035, its cli kind). What a client tells its
   home's daemon of a machine, reaches and refusals, goes one at a time in
   the order told, so a reach never lands after a refusal and forgets it.
-  Across clients nothing orders them, so to a daemon that says
-  `"reach-kind"` (protocol 29) each reach is told with its kind
+  Across clients nothing orders them, so each reach is told with its kind
   (`ReachedMachine`: `GotIn` as it is reached, `Answering` once a
-  minute, `Ended` as it ends; `reach::Told`), and that daemon lets only
+  minute, `Ended` as it ends; `reach::Told`), and the daemon lets only
   `GotIn` forget a refusal: another client's connection that ends just
-  as one is refused never undoes it.
-  An older daemon is told `MachineReached` with no refusal, as before. So that
-  daemon keeps when the machine was last reached, to within about a
+  as one is refused never undoes it. So the daemon keeps when the machine was last reached, to within about a
   minute however the client ends, with a write at most every 30 s per
   machine, never one per keepalive.
   `client.machines()` (on a client of this machine's daemon) lists them:
@@ -370,10 +367,10 @@ interface.
   whose `next()` comes once that has changed (the latest, if it changed
   several times meanwhile; `None` once the client has shut down). It is
   `None` until the daemon tells one: before its first check has
-  succeeded, with `check_for_updates = false` there, from a daemon older
-  than 33, and for a member who isn't an owner. What was told is kept
-  through a reconnect, until the daemon tells again, and forgotten when
-  the daemon reached then tells none. It may be older than, or the same
+  succeeded, with `check_for_updates = false` there, and for a member
+  who isn't an owner. What was told is kept through a reconnect, until
+  the daemon tells again as it welcomes the next connection (that it
+  knows of none, perhaps). It may be older than, or the same
   as, what the machine runs (`client.version()`): compare the two as
   versions (`yori_proto::release::is_newer`). Nothing is asked or
   polled, and the crate never contacts the releases' host.
@@ -387,8 +384,7 @@ interface.
   `session` is the session's id or name, or the id of a removed one whose
   history is kept, `client.ended_sessions()` listing those
   (`EndedSession { id, name, ended, entries }`). A member is refused as
-  for a session they may not see; a daemon without `"session-history"`
-  is refused at once, saying that machine's `yori` is older.
+  for a session they may not see.
   `client.history_news()` gives `HistoryNewsList`, whose `next()` (or
   `try_next()`) is `HistoryNews::Entry { session, entry }` for each new
   entry of any of that machine's sessions as it is recorded
@@ -463,20 +459,16 @@ interface.
   told to dial it through the relay; a machine that uses no relay refuses on
   in its words, and off changes nothing there; a client that reaches the
   machine through its relay now is refused off (it would be cut off);
-  one from before relays is never asked, and a client of this machine's
-  own daemon has no machine to turn it on for. `client.join(code, at,
+  and a client of this machine's own daemon has no machine to turn it on
+  for. `client.join(code, at,
   …)` takes a `y1:` address for `at`, dialed by the one joining rule
   `yori join` uses too (`yori_client::reach::joining::JoinAt`), and
   `client.record_joined(joined, at)` records a machine a join made
   outside `client.join` reached (`yori join`'s, which also tries the
   machines nearby), as `Joining::confirm` does: in one ask (the relay's
   `MachineAdd`), dialed through its relay when joined at a `y1:`
-  address, at its address with its relay kept off when joined at one, to
-  a daemon that says `"chat"`; an older one keeps no relay for it. Nothing
-  about relays is asked of a daemon that doesn't say `"relay"`
-  (`Feature::Relays`): a `y1:` address is refused before it is dialed,
-  saying this machine's daemon is from before relays, and `set_relay` says
-  the machine is. The listing (`Machine::relay`) carries each machine's
+  address, at its address with its relay kept off when joined at one.
+  The listing (`Machine::relay`) carries each machine's
   `Ok(MachineRelay { shown, on, relay_only })`: its home relay as a
   person reads it (never its pin), whether this home dials it there, and
   whether only its relay reaches it from here (the home's fact); or
@@ -608,8 +600,7 @@ interface.
   `yori_vt::Screen::end_history`, and the `Redraw` applied to that same
   screen, they make its scrollback. Fed bytes are granted back as output's
   are, so a slow link takes them at its own pace. Attaching again after a
-  reconnect never asks for it; a daemon without `"history"` is attached as
-  by `attach`. A redraw
+  reconnect never asks for it. A redraw
   always comes after the size it is at: after catching up, the new
   driver and size, then the redraw. Who drives, who watches, who looks and the size
   are told as the latest when they change several times before the app
@@ -672,7 +663,7 @@ interface.
   `yori_client::fake::client(version, me)` gives a real `Client` of a
   daemon the test plays on an in-memory connection, of any version from
   17 to this build's (it says that version's capabilities, each known by
-  the version it came with, and sends in its shape), and `fake::attach` attaches it; the test reads what the
+  the version it came with), and `fake::attach` attaches it; the test reads what the
   client sends (`next`, `next_on`) and sends what it likes
   (`yori_client::fake::proto`'s messages). `yori attach`'s tests hear one
   such daemon as the app's pane does.
@@ -819,8 +810,9 @@ as everywhere in the crate: `Error::Refused` is a machine's own answer,
 its daemon's `Error` reply or, for a git call, its git's reason; what
 the crate finds wrong before it sends (a daemon too old for the
 request, a path, folder or key it can't put on the wire, a role or a
-name that can't be asked for, a machine that isn't answering) and an
-answer that isn't one to the request are `Error::NotAnswered`, with the
+name that can't be asked for, a machine that isn't answering), an
+answer that isn't one to the request and an answer it can't read are
+`Error::NotAnswered`, with the
 same words; so nothing that follows a refusal, as forcing does, follows
 those): git's own reason when git
 refuses (uncommitted changes, a submodule, a lock), with nothing
@@ -829,17 +821,11 @@ after which a new `worktrees()` says what is left; `force` is git's
 `--force`, once. A main checkout and a bare repository are always
 refused. The removal goes on to its end in the daemon if the client
 goes meanwhile. Only an Owner of the machine may do either, and the
-daemon decides. `Feature::Worktrees` says whether the daemon can
-(`"worktree-sizes"`, protocol 35: a daemon of 34 lists main checkouts
-and no sizes, which nothing here shows, so it counts as one that
-can't): one that can't is never asked,
-and both calls say `that
-machine's yori is too old to list worktrees: update it`
-(`Error::NotAnswered`). A test's daemon
-answers them as any request (`fake::client`: `ClientMsg::Worktrees` with
-`ServerMsg::WorktreeList`, once or twice under one id, `RemoveWorktree`
-with `WorktreeRemoved`), and
-one played at `proto::WORKTREES_SINCE` says no `"worktree-sizes"`.
+daemon decides. `Feature::Worktrees` says the daemon can
+(`"worktree-sizes"`), as every daemon of 0.1.1 and later does. A test's
+daemon answers them as any request (`fake::client`:
+`ClientMsg::Worktrees` with `ServerMsg::WorktreeList`, once or twice
+under one id, `RemoveWorktree` with `WorktreeRemoved`).
 **Chat's plumbing** (`yori_client::chat`): what a
 client's chat is built on, with no cryptography (the chat itself,
 below, does it with `crates/chat`). Everything is
@@ -880,9 +866,8 @@ commit another came before, `NoRole(device)`, `NotInChat(device)`,
 chat that isn't stuck), and the rest as protocol.md lists them), or an
 `Error`. A watch refused as it was asked for ends
 `Event::Ended(End::Refused(refusal))`.
-`Feature::Chat` says whether the daemon can (`"chat"`, protocol 39): one
-that can't is never asked, and each call says `that machine's yori is
-too old for chat: update it` (`Error::NotAnswered`). The contract tests
+Every daemon a client of this release reaches can (0.1.1 and later say
+`"chat"`), so it is asked without a check. The contract tests
 (`tests/chat.rs`) run it against a real daemon with a device that does
 the cryptography itself, and against a daemon a test plays.
 
@@ -916,6 +901,13 @@ away).
   wait for, `WelcomeNotExpected`; a message, a piece of history or a
   change that didn't prove itself, `Item` with the chat crate's words;
   `More { count }` for those past the first 16 a caller left unread),
+  `Replaced` when a step of this client's wrote an item of its own at
+  the key of one a later release of the file major wrote, which this
+  release kept whole without understanding it (`Items { file, items }`:
+  the kind of file of the chat folder and each item, by its list and
+  keys, told once the step is done; `More { count }` for writes past the
+  first 16 a caller left unread; what it says to a person isn't decided,
+  and `yori chat` prints nothing of it yet),
   `Away` while the machine isn't answering, and last `Ended(End)` (the
   session ended, this home lost its role there, the machine refused) or
   `Failed(Failure)` (the home's chat folder, or the cryptography, in
@@ -927,7 +919,8 @@ away).
   holds what it has to say as little as it can: what was kept stays in
   the kept chat and is told from there as the caller reads, a few files
   at a time; only the latest `Status`; the first 16 refusals, then how
-  many more; each `AddGivenUp` once; `UpToDate` and `Away` while they
+  many more; the first 16 writes' replacements, then how many more; each
+  `AddGivenUp` once; `UpToDate` and `Away` while they
   hold; the end last, after everything before it. So a caller that only
   sends is answered whatever it leaves unread. An `Entry` is `placed`
   `Ordered { order, at }` (the machine's order and time, which everyone
@@ -968,7 +961,7 @@ away).
   says a commit added this home and it hasn't taken its welcome: it takes
   it as it comes, or the one that came before the status said so, kept in
   the runner's memory meanwhile and never said taken); `NeedsUpdate` (a
-  newer yori wrote this home's state of the chat: nothing is reported or
+  later release wrote this home's state of the chat: nothing is reported or
   asked, since a newer client of this home may be following it);
   `MachineWaits { why, waited }` (the machine keeps the chat and
   can't have it back now, or relays no chat now, `chat::WhyWaits`:
@@ -1264,7 +1257,7 @@ away).
   `End::NewKey`) every session of the old key is ended as this home
   keeps them, and the client watches again as the new device, with a new
   chat key: what the old one held (each chat's state, its pieces of
-  history, its key packages) is deleted. A chat's state a newer yori
+  history, its key packages) is deleted. A chat's state a later release
   wrote is left as it is (that chat's steps say so, `update yori to open
   it`), and every other chat goes on.
 - **Membership over, one rule**. Every typed
@@ -1885,12 +1878,7 @@ with someone by a key code; the daemons decide everything.
   y1:<key>@relay.example.org`), which `yori join --at` dials through
   the relay, expecting that key; the machine joined is then dialed
   through its relay, with no address. Everything else is as above: the
-  six digits both people compare still decide. A machine whose daemon
-  is from before relays is refused before anything is asked, saying so
-  (as `yori pair --anywhere` is), and so is `yori join --at y1:…` when
-  this machine's own daemon is (it couldn't record a machine reached
-  so), and `yori pair y1:…` (and the client crate's `Client::pair` of a
-  `y1:` address) when this machine's daemon is (it couldn't dial one).
+  six digits both people compare still decide.
 - A member who joined with a code uses `--on <machine>` like anyone
   (`yori new --in pair --on studio`, `yori kill pair/2 --on studio`), and
   their role there decides what the daemon lets them do.
@@ -1916,7 +1904,7 @@ whose history is kept (`#id  name  ended <time>  N entries`, or `--json`);
 `yori history <name or #id> --ended` reads one of them (a name naming
 several is refused, listing their ids). Only an owner of that machine
 reads it, the daemon deciding: anyone else is told `no session called
-"api"`. A daemon too old to keep histories says so.
+"api"`.
 
 ## The command line: chat
 
@@ -2243,8 +2231,8 @@ home keeps for it; its daemon decides everything by the key it proved.
   machine: this machine doesn't trust your key 4f2c…a91e`), and this home
   keeps it; one that said so before and doesn't answer now says that
   (`studio refused this machine when it was last reached: …`); an address
-  answering with another key is refused (`studio at 10.0.0.4:4710 isn't
-  the machine you know as studio: it answered with key 9c0b…3619`); one
+  answering with another key is refused (`studio at 10.0.0.4:4710
+  answered with another key (9c0b…3619)`); one
   that doesn't answer says what was tried and that its UDP port must be
   reachable. Before it exits, `yori` closes each connection to
   another machine, so that machine knows at once.
@@ -2343,10 +2331,13 @@ your user there, and pairing it in the same step.
 - **Again**: with Yori there, the plan says so (`yori 0.1.0 (build
   …) is there, its daemon running with 1 terminal`). A different build is
   copied and checked, its daemon is asked first whether it would hand over
-  to it (an older build or another generation is refused, and nothing
-  changes), then it replaces the old one and `yori restart` runs there,
+  to it (one that can't take over is refused, naming what blocks it, and
+  nothing changes), then it replaces the old one and `yori restart` runs there,
   keeping every terminal (`studio: restarted onto 0.1.0 (build …); 1
-  terminal kept`), and it ends `updated and connected: …`. A daemon its
+  terminal kept`, then a line for each file the new daemon left as it is
+  or set aside, as `yori holders` says them: `studio: trust file left as
+  it is: a later release wrote it (file major 2)`), and it
+  ends `updated and connected: …`. A daemon its
   user unit or launch agent started restarts **in place**: the new build
   replaces it in the same process, so the unit keeps it as its main process
   (and restarts it if it fails), every terminal kept exactly: `studio:
@@ -2421,7 +2412,9 @@ your user there, and pairing it in the same step.
   `uninstall`; its `items` are the numbered lines as printed, without
   their numbers), `question` and `answer` (`go-on`, `linger`), `step`
   (`begin` and `done` around `copy`, `start` or `restart`, `trust`,
-  `record` and `dial`, `text` the line it printed then or null), and last
+  `record` and `dial`, `text` the line it printed then or null; for
+  `restart` every line it printed then, joined by newlines: the summary,
+  then each file the new daemon left as it is or set aside), and last
   exactly one of `done` and `failed`. `failed` ends every run that ends
   with an error, refusals included: `why` is the error as printed, and
   `undone` what a failed fresh install took back (`nothing of Yori was
@@ -2500,9 +2493,9 @@ in place of itself, and `yori --version` says when a newer one is out.
   2. it fetches this system's build and checks its SHA-256 against the
      signed list (a mismatch is refused and removed), and that it runs
      and says that version;
-  3. `yori restart --check` with it: refused for an older build or
-     another generation unless `--force`; the same release is "nothing to
-     do" unless `--force`;
+  3. `yori restart --check` with it: refused, `--force` or not, when it
+     can't take over (protocol.md, the successor check); the same release
+     is "nothing to do" unless `--force`;
   4. on macOS, where `Yori.app` is installed (`YORI_APPS_DIR`, else
      `~/Applications`), the release's app is installed by its own
      installer, as `just install` does;
@@ -2587,7 +2580,10 @@ nothing a terminal runs is touched.
   serving does). It holds on to that process (a pidfd on Linux, a kqueue
   watch with its start time on macOS), so a pid reused meanwhile is never
   signalled, checks once more that it is the daemon serving, sends it one
-  SIGINT, which every release handles as a clean stop, and waits for it
+  SIGINT, which every release handles as a clean stop (one of 0.1.1 and
+  older signalled just as it took its first connections, or as it
+  restarted in place, could be ended by the signal itself instead, its
+  socket left behind), and waits for it
   to exit and for the lock to be free. It writes nothing, makes no home
   and never starts a daemon. Each wait is at most 20 s. The home is said
   as an absolute path, whatever `YORI_HOME` gives.

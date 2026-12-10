@@ -33,6 +33,16 @@ pub struct Through {
     pub key: PublicKey,
 }
 
+impl Through {
+    /// The machine it reaches, as a dial names it before the machine has
+    /// said its own name: by its key, never by where it is, which a dial
+    /// says beside the name (`can't reach the machine with key 4f2c…a91e
+    /// at the relay relay.example.org (…)`).
+    pub fn machine_by_key(&self) -> String {
+        format!("the machine with key {}", self.key.fingerprint().short())
+    }
+}
+
 /// An attempt through a relay that gave no connection.
 enum Unreached {
     /// The relay wasn't reached, and why.
@@ -132,8 +142,7 @@ impl Dialer {
         alpn: &[u8],
     ) -> std::result::Result<Connection, DialError> {
         let relayed: Attempt<'_> = Box::pin(self.try_through(name, through, alpn));
-        let offered = Dialer::offered(alpn);
-        let alpns = offered.as_ref().map_or(std::slice::from_ref(&alpn), |offered| &offered[..]);
+        let alpns = self.offers_movable(&alpn);
         let wanted = Wanted { expect: Expect::Key(through.key), alpns };
         let conn = self.dial_racing(name, addresses, Some(relayed), wanted).await?;
         Ok(self.kept_moving(conn, through))
@@ -144,7 +153,7 @@ impl Dialer {
         match self.connect_through(through, alpn).await {
             Ok(conn) => Tried::Connected(conn),
             Err(Unreached::Machine { answered: Some(other), .. }) if other != through.key => Tried::Other(format!(
-                "{name} through the relay {host} isn't the machine you know as {name}: it answered with key {}",
+                "the relay {host} passed this dial to a machine with key {}, not to {name}",
                 other.fingerprint().short()
             )),
             Err(Unreached::Machine { why, how, .. }) => Tried::Failed { how, why: format!("the relay {host} ({why})") },
@@ -163,7 +172,8 @@ impl Dialer {
         let (stable, place, dial) = (socket.stable(), socket.place(), socket.heard());
         let transport = relayed_transport(self.timers, false, None).map_err(|e| Unreached::failed(format!("{e:#}")))?;
         let endpoint = super::going_direct::endpoint_config();
-        let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpn, transport, endpoint, by };
+        let alpns = self.offers(&alpn);
+        let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpns, transport, endpoint, by };
         let (endpoint, Answered { conn, peer, alpn }) = dial_on(Arc::new(socket), stable, how)
             .await
             .map_err(|(answered, why)| Unreached::Machine { answered, how: How::of(&why), why })?;
@@ -209,12 +219,15 @@ impl Dialed {
     fn connection(self) -> Connection {
         let Dialed { conn, peer, alpn, endpoint, place, dial, redial } = self;
         let remote = Remote::Relayed { reported: None };
-        let token = (alpn == Alpn::Yori).then(|| token_of(&conn)).flatten();
-        let (session, endpoint) = match token {
-            Some(token) => {
+        let started = match alpn {
+            Alpn::Yori(major) => token_of(&conn).map(|token| (token, major)),
+            _ => None,
+        };
+        let (session, endpoint) = match started {
+            Some((token, major)) => {
                 let held = Held::dialed(endpoint, Some(dial));
                 let first = Underlying { conn: conn.clone(), via: Via::Relayed, held };
-                (Some(Session::new(token, peer, first)), None)
+                (Some(Session::new(token, peer, major, first)), None)
             }
             None => (None, Some(endpoint)),
         };

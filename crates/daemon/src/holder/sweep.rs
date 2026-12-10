@@ -32,7 +32,7 @@
 //! object instead.
 
 use anyhow::{Context as _, Result};
-use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use std::io::Read as _;
 use std::time::{Duration, Instant};
 
@@ -79,6 +79,20 @@ pub fn new_token() -> Result<String> {
 /// an untrusted environment, is never searched for).
 pub fn is_token(token: &str) -> bool {
     token.len() == 2 * TOKEN_BYTES && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A terminal's token as the sessions file keeps it: its SHA-256, so a
+/// file other releases and tools read never holds a token a process
+/// could put in its environment to call as the terminal, yet a token
+/// found again (its holder's word) is known for that terminal's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenHash(pub [u8; 32]);
+
+impl TokenHash {
+    /// The hash of `token`.
+    pub fn of(token: &str) -> TokenHash {
+        TokenHash(Sha256::digest(token.as_bytes()).into())
+    }
 }
 
 /// The token in a program's environment, if it has a valid one.
@@ -134,7 +148,7 @@ fn parent() -> u32 {
 /// A terminal program's session: the
 /// program leads a session of its own (the holder starts it so), whose id
 /// is its pid, and everything it starts is in it unless it left.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Session {
     /// The session id: the program's pid.
     pub id: u32,
@@ -156,6 +170,11 @@ impl Session {
     /// leader of a session with its id now is someone else.
     pub fn of_ended_program(pid: u32) -> Session {
         Session { id: pid, started: None }
+    }
+
+    /// Process `pid` is in this session, while it is still the program's.
+    pub fn has(&self, pid: u32) -> bool {
+        self.id > 1 && platform::session_of(pid) == Some(self.id) && self.is_still_the_programs()
     }
 
     /// Still the program's session: nothing else leads a session of that
@@ -354,6 +373,8 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "sweep/platform_macos.rs"]
 mod platform;
+
+pub mod program_token;
 
 #[cfg(test)]
 mod tests;

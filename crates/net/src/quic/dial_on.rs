@@ -15,7 +15,8 @@ use tokio::time::Instant;
 pub(super) struct Handshake<'a> {
     pub key: &'a DeviceKey,
     pub expect: Expect,
-    pub alpn: &'a [u8],
+    /// The protocols it offers, the one it prefers first.
+    pub alpns: &'a [&'a [u8]],
     pub transport: quinn::TransportConfig,
     /// Its endpoint's configuration.
     pub endpoint: quinn::EndpointConfig,
@@ -35,7 +36,7 @@ pub(super) async fn dial_on(
     let runtime = quinn::default_runtime().ok_or_else(|| failed("no async runtime".into()))?;
     let endpoint = quinn::Endpoint::new_with_abstract_socket(how.endpoint, None, socket, runtime)
         .map_err(|e| failed(e.to_string()))?;
-    let (tls, seen) = tls::client(how.key, how.expect, &[how.alpn]).map_err(|e| failed(format!("TLS: {e}")))?;
+    let (tls, seen) = tls::client(how.key, how.expect, how.alpns).map_err(|e| failed(format!("TLS: {e}")))?;
     let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).map_err(|e| failed(e.to_string()))?;
     let mut config = quinn::ClientConfig::new(Arc::new(crypto));
     config.transport_config(Arc::new(how.transport));

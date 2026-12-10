@@ -105,15 +105,83 @@ fn a_trust_store_changed_under_the_daemon_is_said_and_written_over() {
 }
 
 #[test]
-fn a_newer_trust_store_is_left_alone_and_lets_nobody_in() {
-    let home = Home::new("newer");
-    std::fs::write(trust::trust_file(&home.0), "{\"format\": 2}").unwrap();
-    let (id, said) = Identity::load(Some(&home.0));
-    assert!(said.iter().any(|s| s.contains("trust.json is in format 2, newer")), "{said:?}");
-    assert!(id.networking_off().is_some());
-    assert!(id.admit(&key()).unwrap_err().to_string().contains("lets nobody in over the network now"));
-    assert!(id.change(|t| t.add_device(key(), "x", Added::Ssh, 0).map(|_| ())).is_err());
-    assert_eq!(std::fs::read_to_string(trust::trust_file(&home.0)).unwrap(), "{\"format\": 2}");
+fn a_trust_store_this_release_cant_read_is_left_alone_and_lets_nobody_in() {
+    let device = key();
+    let requiring = format!(
+        r#"{{"format": 1, "required": ["expiring-devices"], "devices": [{{"key": "{device}", "name": "laptop", "added": "pair", "since": 0}}]}}"#
+    );
+    for (what, written, why) in [
+        ("newer", "{\"format\": 2}".to_string(), "it is in format 2, newer than this release reads"),
+        ("requiring", requiring, "it needs features this release lacks: expiring-devices"),
+    ] {
+        let home = Home::new(what);
+        std::fs::write(trust::trust_file(&home.0), &written).unwrap();
+        let (id, said) = Identity::load(Some(&home.0));
+        let off = format!("trust.json is left as it is, and nobody is let in over the network: {why}");
+        assert!(said.contains(&off), "{what}: {said:?}");
+        assert_eq!(id.networking_off(), Some(off), "{what}");
+        assert!(id.admit(&device).unwrap_err().to_string().contains("lets nobody in over the network now"), "{what}");
+        assert!(id.change(|t| t.add_device(key(), "x", Added::Ssh, 0).map(|_| ())).is_err(), "{what}");
+        assert_eq!(std::fs::read_to_string(trust::trust_file(&home.0)).unwrap(), written, "{what}: never written");
+    }
+}
+
+/// A key whose only entries hold what a later release wrote that this one
+/// can't read isn't let in; what this release can read of an entry still
+/// gives what it gives; and a change written keeps what it can't read.
+#[test]
+fn a_key_behind_an_entry_this_release_cant_read_isnt_let_in() {
+    let home = Home::new("unread-entries");
+    let (relayed, laptop, commenter, kai) = (key(), key(), key(), key());
+    let written = format!(
+        r#"{{"format": 1, "required": [],
+            "devices": [
+                {{"key": "{relayed}", "name": "relayed", "added": "relay", "since": 0}},
+                {{"key": "{laptop}", "name": "laptop", "added": "pair", "since": 0}}],
+            "members": [
+                {{"key": "{commenter}", "name": "commenter", "since": 0, "sessions": [
+                    {{"session": "0000000000000007", "role": "commenter", "since": 0}}]}},
+                {{"key": "{kai}", "name": "kai", "since": 0, "sessions": [
+                    {{"session": "0000000000000007", "role": "commenter", "since": 0}},
+                    {{"session": "0000000000000008", "role": "viewer", "since": 0}}]}}]}}"#
+    );
+    std::fs::write(trust::trust_file(&home.0), written).unwrap();
+    let (id, _) = Identity::load(Some(&home.0));
+    assert!(id.networking_off().is_none(), "the store is read");
+    for unread in [relayed, commenter] {
+        assert!(id.admit(&unread).unwrap_err().to_string().contains("doesn't trust your key"));
+    }
+    assert!(id.admit(&laptop).unwrap().owner);
+    assert_eq!(id.admit(&kai).unwrap().sessions, [(8, Role::Viewer)].into(), "only the role it can read");
+    id.change(|t| t.add_device(key(), "desk", Added::Ssh, 0).map(|_| ())).unwrap();
+    let now = std::fs::read_to_string(trust::trust_file(&home.0)).unwrap();
+    assert!(now.contains("\"relay\"") && now.contains("\"commenter\""), "kept: {now}");
+}
+
+/// Only entries this release can't read: nobody to let in, so no reason
+/// to listen. A change that replaces one of them is said in the log, once
+/// it is kept.
+#[test]
+fn entries_this_release_cant_read_are_nobody_to_let_in_and_replacing_one_is_said() {
+    let home = Home::new("nobody-to-let-in");
+    let (relayed, commenter) = (key(), key());
+    let written = format!(
+        r#"{{"format": 1, "required": [],
+            "devices": [{{"key": "{relayed}", "name": "relayed", "added": "relay", "since": 0}}],
+            "members": [{{"key": "{commenter}", "name": "commenter", "since": 0, "sessions": [
+                {{"session": "0000000000000007", "role": "commenter", "since": 0}}]}}],
+            "invites": [{{"id": "0000000000000001", "session": "0000000000000007", "role": "commenter",
+                "expires": 4102444800, "uses": 1, "code": "{code}", "salt": "{salt}", "tag": 7, "failures": 0}}]}}"#,
+        code = "da".repeat(32),
+        salt = "9b".repeat(16),
+    );
+    std::fs::write(trust::trust_file(&home.0), written).unwrap();
+    let (id, _) = Identity::load(Some(&home.0));
+    assert!(!id.has_someone_to_let_in());
+    assert!(id.change(|t| t.add_device(relayed, "relayed", Added::Pair, 0).map(|_| ())).is_ok());
+    assert!(id.has_someone_to_let_in(), "paired again here");
+    let said = "trust.json: relayed had been added in a way this release can't read: added again now, and let in";
+    assert_eq!(id.notes(), [said]);
 }
 
 #[test]

@@ -9,7 +9,6 @@ use crate::{Daemon, holder, session, state, test_hooks};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use yori_proto::holder::ToHolder;
 use yori_vt::{MAX_COLS, MAX_ROWS};
 
@@ -52,7 +51,7 @@ impl Daemon {
                 .values()
                 .find(|r| r.session.as_ref().is_some_and(|s| s.id == entry.id))
                 .map(|r| r.socket.clone());
-            let waits = |socket: &Option<String>| {
+            let waits = |socket: &Option<PathBuf>| {
                 socket.as_ref().is_some_and(|s| waiting.contains(&holder::dir(&home).join(s)))
             };
             // One that may be in a holder that isn't answering yet (its
@@ -73,25 +72,12 @@ impl Daemon {
             if !entry.keep || entry.pending {
                 continue;
             }
-            let (place, _) = self.sessions.lock().unwrap().begin_adopted(Some(&kept), "");
-            let address = match &place.name {
-                Some(name) => format!("{}/{name}", place.session_name),
-                None => format!("{}/{}", place.session_name, place.number),
-            };
-            let starter = (entry.started_by, entry.started_name.clone());
-            match self.spawn_terminal(place, starter, None, None, entry.folder.clone(), 80, 24, true).await {
-                Ok(_) => log!(
-                    self.config.log,
-                    "yori: kept terminal {address} came back as a fresh shell in {}",
-                    entry.folder.as_deref().unwrap_or("its home")
-                ),
-                Err(e) => log!(self.config.log, "yori: kept terminal {address} couldn't come back: {e:#}"),
-            }
+            self.come_back(kept, entry).await;
         }
         // At most 32 exited terminals a session, whatever came back; and
         // only the listed ones' screens are kept, unless the sessions file
-        // couldn't be read: a newer build's (left alone, its screens with
-        // it) or a damaged one moved aside name screens this one can't know.
+        // couldn't be read: a later release's (left alone, its screens with
+        // it) or a damaged one set aside name screens this one can't know.
         {
             let mut sessions = self.sessions.lock().unwrap();
             for gone in sessions.trim_all() {
@@ -99,8 +85,9 @@ impl Daemon {
                 self.forget_put_folder(gone.id());
             }
         }
-        test_hooks::before_pruning(&self.config);
-        if !self.sessions_unread.load(Ordering::SeqCst)
+        test_hooks::settings::before_pruning(&self.config);
+        if self.sessions_there().is_some()
+            && !self.sessions_set_aside()
             && let Some(me) = self.me.upgrade()
         {
             // Which are listed is decided under the sessions file's lock, as
@@ -108,7 +95,7 @@ impl Daemon {
             let _ = tokio::task::spawn_blocking(move || {
                 let Some(_writing) = me.writes.begin() else { return };
                 let _one = me.writing_sessions.lock().unwrap();
-                let listed: BTreeSet<u64> = me
+                let mut listed: BTreeSet<u64> = me
                     .sessions
                     .lock()
                     .unwrap()
@@ -117,11 +104,38 @@ impl Daemon {
                     .filter(|t| t.ending().is_some())
                     .map(|t| t.id())
                     .collect();
+                // A later release's entries this one keeps whole may be of
+                // exited terminals: their screens are that release's.
+                listed.extend(me.sessions_kept.lock().unwrap().terminals_kept_whole());
                 state::prune_screens(&home, &listed);
             })
             .await;
         }
         self.save_sessions();
+    }
+
+    /// Kept terminal `entry`, whose program is gone without ending by
+    /// itself, comes back at `kept` as a fresh login shell in its last
+    /// known folder. If it can't, it is listed `lost (kept)`, its entry
+    /// kept in the sessions file as it was, and tried again when the daemon
+    /// next starts.
+    async fn come_back(&self, kept: session::Kept, entry: TerminalEntry) {
+        let (place, _) = self.sessions.lock().unwrap().begin_adopted(Some(&kept), "");
+        let address = place.address();
+        let starter = (entry.started_by, entry.started_name.clone());
+        let folder = entry.folder.clone();
+        let Err(e) = self.spawn_terminal(place, starter, None, None, folder.clone(), 80, 24, true).await else {
+            let folder = folder.as_deref().unwrap_or("its home");
+            log!(self.config.log, "yori: kept terminal {address} came back as a fresh shell in {folder}");
+            return;
+        };
+        log!(
+            self.config.log,
+            "yori: kept terminal {address} couldn't come back ({e:#}): it is listed lost (kept), and tried again \
+             when the daemon next starts"
+        );
+        self.sessions.lock().unwrap().hold(&kept, entry);
+        self.list_lost_kept(&kept, "it couldn't come back as a fresh shell when the daemon started");
     }
 
     /// An exited terminal the sessions file kept, listed again at `kept`
@@ -159,16 +173,16 @@ impl Daemon {
     /// again. It ends at the terminal's size then (its driver's, if one
     /// came meanwhile). Skipped for a terminal one row high. The screen
     /// stays marked approximate: the daemon can't know the redraw made it
-    /// exact. A holder of revision 2 or later does it all itself
-    /// (`Nudge`), so it is finished even if this daemon crashes or hands
-    /// over meanwhile; an older one is sent both resizes.
+    /// exact. The holder does it all itself (`Nudge`), so it is finished
+    /// even if this daemon crashes or hands over meanwhile; one of legacy
+    /// before revision 2 is sent both resizes.
     pub(crate) fn nudge(&self, terminal: &Arc<Terminal>) {
         let (cols, rows) = terminal.size();
         if rows <= 1 {
             return;
         }
         let (link, id) = (terminal.link(), terminal.holder_id());
-        if link.revision >= 2 {
+        if link.speaks.has(2) {
             link.send(ToHolder::Nudge { id });
             return;
         }

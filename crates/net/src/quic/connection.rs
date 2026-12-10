@@ -9,6 +9,7 @@ use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
+use yori_proto::major::Major;
 
 /// A connection between two machines, its peer's key proved by TLS.
 pub struct Connection {
@@ -102,6 +103,12 @@ impl Connection {
 
     pub fn alpn(&self) -> Alpn {
         self.alpn
+    }
+
+    /// The protocol major its name settled: none on `yori-majors`, which
+    /// shares none.
+    pub fn major(&self) -> Option<Major> {
+        self.alpn.major()
     }
 
     /// Where its other end is: the address it came from or went to, or

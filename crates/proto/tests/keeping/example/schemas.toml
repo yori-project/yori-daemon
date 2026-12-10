@@ -1,0 +1,15 @@
+# The keeping helpers' example: one kind of file, a desk, as this release
+# knows it (`yori.files.m1`) and as a later release of its major writes it
+# (`yori.later.m1`, the same numbers with more), whose generated files
+# `yori-schema generate` run here makes (`just protos`); `just check`
+# runs `yori-schema check` here too. Its baseline is empty: every schema
+# here is held to the rules of a new one.
+released = "released"
+
+[[schemas]]
+source = "proto"
+generated = "generated"
+
+[capabilities]
+registry = "capabilities.toml"
+generated = "capability.rs"

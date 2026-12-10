@@ -2,7 +2,7 @@
 //! the daemon's own reader of its sessions file (`yori_daemon::state`).
 
 use anyhow::bail;
-use yori_daemon::state::SessionsFile;
+use yori_daemon::state::{Loaded, SessionsFile};
 use yori_scenario::{Expect, Machine, Terminal, secs};
 
 /// What a machine's daemon has written down of its kept terminals.
@@ -40,7 +40,7 @@ fn state_says(machine: &Machine, what: String, says: impl Fn(&SessionsFile) -> b
         let read = move || async move {
             let read = home.clone();
             match tokio::task::spawn_blocking(move || yori_daemon::state::load_sessions(&read)).await {
-                Ok(Ok(Some(file))) if (says.lock().unwrap())(&file) => Ok(Ok(())),
+                Ok(Ok(Loaded::Read { value, .. })) if (says.lock().unwrap())(&value) => Ok(Ok(())),
                 Ok(_) => Err(()),
                 Err(e) => Ok(Err(anyhow::Error::from(e))),
             }

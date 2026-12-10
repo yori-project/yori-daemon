@@ -22,7 +22,7 @@ use crate::net::Net;
 use anyhow::{Context as _, Result};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use yori_net::nearby::{LanMsg, LanNearby, LanRecord, MAX_DATAGRAM, MAX_NEARBY, REFRESH};
 
@@ -103,8 +103,10 @@ impl Lan {
         a.values().filter(|(_, at)| now.duration_since(*at) < FORGET).map(|(r, _)| r.name.clone()).collect()
     }
 
+    /// Stop its tasks. Never panics on a lock a panicking thread left
+    /// poisoned: it runs from destructors.
     pub(crate) fn close(&self) {
-        for t in self.0.tasks.lock().unwrap().drain(..) {
+        for t in self.0.tasks.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
             t.abort();
         }
     }
@@ -112,7 +114,7 @@ impl Lan {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        for t in self.tasks.get_mut().unwrap().drain(..) {
+        for t in self.tasks.get_mut().unwrap_or_else(PoisonError::into_inner).drain(..) {
             t.abort();
         }
     }

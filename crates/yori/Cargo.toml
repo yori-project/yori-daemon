@@ -38,6 +38,9 @@ yori-install-folders.workspace = true
 yori-version.workspace = true
 
 [dev-dependencies]
+# Golden output: what 0.1.1's `yori` prints and writes that another
+# release reads.
+yori-golden.workspace = true
 # The client crate's fake daemons (`yori_client::fake`), whose control
 # script `yori attach` hears as the app's pane does in the app's own test.
 yori-client = { path = "../client", features = ["test-hooks"] }

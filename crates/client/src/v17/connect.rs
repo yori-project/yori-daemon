@@ -3,10 +3,11 @@
 //! ([`Core::connect_remote`]), saying hello on each connection and
 //! subscribing before it becomes the client's.
 
+use super::greeting::{self, Opened};
 use super::hearing::hear;
 use super::link::{Link, write};
 use super::reader::read;
-use super::{Core, Halves, LOCAL, Rd, Remote, Transport, VERSION, Way, Wr};
+use super::{Core, Rd, Remote, Transport, Way, Wr};
 use crate::daemon::Patience;
 use crate::{Error, Options};
 use std::collections::HashMap;
@@ -15,7 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncRead;
 use tokio::sync::{mpsc, watch};
-use yori_proto::{self as proto, ClientMsg, Greeting, Hello, Resume, ServerMsg, Welcome};
+use yori_proto::major::Major;
+use yori_proto::{self as proto, ClientMsg, Greeting, Resume, ServerMsg, Welcome};
 
 /// The longest another machine has, once dialed, to greet this client, and
 /// to send the first bytes of its answer to the subscription or each next
@@ -26,6 +28,11 @@ use yori_proto::{self as proto, ClientMsg, Greeting, Hello, Resume, ServerMsg, W
 fn answer_wait() -> Duration {
     proto::timers::get().answer_wait
 }
+
+/// Why this machine's own daemon refused this client for being older than
+/// 0.1.1: it can't hand its terminals over, so only stopping it helps.
+const OLDER_DAEMON_HERE: &str = "the running daemon is older than 0.1.1 and can't hand its terminals over to this one: \
+                                 stop it (its terminals end with it), and it starts again as this one";
 
 /// A reader that counts the bytes read through it.
 struct Counted {
@@ -68,11 +75,16 @@ impl Core {
     /// subscribe, and start the task that replaces the connection whenever
     /// it ends, whose handle the caller owns.
     pub async fn connect(options: Options) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
-        let core = Arc::new(Core::new(options, Way::Local));
+        Core::connect_as(Core::new(options, Way::Local)).await
+    }
+
+    /// [`Core::connect`], for `core`, made and not yet connected.
+    pub(super) async fn connect_as(core: Core) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
+        let core = Arc::new(core);
         let mut reach = core.daemon.reach(Patience::LAUNCH);
         loop {
-            let (r, w) = reach.next().await?.into_split();
-            match core.establish(Box::new(r), Box::new(w), LOCAL, None).await {
+            let stream = reach.next().await?;
+            match core.establish_here(stream).await {
                 Ok(()) => break,
                 // The daemon was going away: the next one.
                 Err(Error::Disconnected) => continue,
@@ -83,17 +95,16 @@ impl Core {
         Ok((core, task))
     }
 
-    /// Say hello on `stream`, start its reader and writer, and subscribe
+    /// Say hello on `opened`, start its reader and writer, and subscribe
     /// (resuming where the last connection got to). Only then is it the
     /// connection requests go on.
     pub(super) async fn establish(
         self: &Arc<Self>,
-        r: Rd,
-        w: Wr,
+        opened: Opened,
         transport: Transport,
         quic: Option<yori_net::quic::Connection>,
     ) -> Result<(), Error> {
-        self.establish_as((r, w), transport, quic, false).await.map(|_| ())
+        self.establish_as(opened, transport, quic, false).await.map(|_| ())
     }
 
     /// [`Core::establish`]. With `beside`, the connection was dialed while
@@ -107,23 +118,24 @@ impl Core {
     /// with a snapshot, and this connection becomes the client's.
     async fn establish_as(
         self: &Arc<Self>,
-        halves: Halves,
+        opened: Opened,
         transport: Transport,
         quic: Option<yori_net::quic::Connection>,
         beside: bool,
     ) -> Result<Established, Error> {
-        let (r, w) = halves;
+        let Opened { halves: (r, w), major } = opened;
         // Every byte read is counted, so a long answer still arriving is
         // told apart from one that has stopped (the subscription's, below).
         let bytes_read = Arc::new(AtomicU64::new(0));
         let r: Rd = Box::new(Counted { inner: r, read: bytes_read.clone() });
         let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-        let (welcome, speaking) = self.greeted(&mut rd, &mut wr, quic.as_ref()).await?;
+        let welcome = self.greeted(&mut rd, &mut wr, major, quic.as_ref()).await?;
+        let speech = greeting::speech_of(major);
         let (out, frames) = mpsc::channel(OUT);
         let link = Arc::new(Link {
             me: welcome.client_id,
             sees_all: transport.owns_machine,
-            version: proto::daemon_version(speaking, &welcome.capabilities),
+            speech,
             capabilities: welcome.capabilities,
             out,
             waiting: Mutex::new(HashMap::new()),
@@ -141,6 +153,9 @@ impl Core {
             Ok(ServerMsg::Snapshot { .. } | ServerMsg::Resumed { .. }) => Ok(()),
             Ok(_) => Err(Error::NoDaemon("it didn't answer the subscription with a snapshot".into())),
             Err(Error::Refused(why)) => Err(Error::NoDaemon(format!("it refused the subscription: {why}"))),
+            Err(Error::NotAnswered(why)) => {
+                Err(Error::NoDaemon(format!("its answer to the subscription couldn't be read: {why}")))
+            }
             Err(e) => Err(e),
         };
         if let Err(e) = subscribed {
@@ -159,52 +174,52 @@ impl Core {
         Ok(Established::Installed)
     }
 
-    /// Say hello on `rd` and `wr` (to another machine if `quic`): the
-    /// daemon's welcome, and the version it was said hello in.
+    /// Say hello in `major` on `rd` and `wr` (to another machine if
+    /// `quic`): the daemon's welcome.
     async fn greeted(
         &self,
         rd: &mut proto::Reader<Rd>,
         wr: &mut proto::Writer<Wr>,
+        major: Major,
         quic: Option<&yori_net::quic::Connection>,
-    ) -> Result<(Welcome, u32), Error> {
-        // The version a refusal named is said once, on the dial right after
-        // it: every other dial starts again at this one's, so a daemon
-        // moved onto a newer build is said hello to in it.
-        let speaking = self.speak.swap(VERSION, Ordering::Relaxed);
-        let hello = Hello { version: speaking, name: self.name.clone() };
-        if proto::send_hello(wr, &hello).await.is_err() {
+    ) -> Result<Welcome, Error> {
+        if greeting::send_hello(wr, major, &self.name).await.is_err() {
             return Err(self.why_closed(quic).await);
         }
         // Another machine that took the connection and says nothing is
         // given up on, never waited for; this machine's own
         // daemon answers at once, or its socket would not have.
         let greeted = match quic.is_some() {
-            true => tokio::time::timeout(answer_wait(), proto::recv_greeting(rd))
+            true => tokio::time::timeout(answer_wait(), greeting::recv_greeting(rd, major))
                 .await
                 .map_err(|_| Error::NoDaemon(format!("it said nothing within {} s", answer_wait().as_secs())))?,
-            false => proto::recv_greeting(rd).await,
+            false => greeting::recv_greeting(rd, major).await,
         };
         match greeted {
-            Ok(Some(Greeting::Welcome(welcome))) => Ok((welcome, speaking)),
-            // A daemon that refuses this version for another it speaks (a
-            // build from before daemons let in every version) is said
-            // hello to again in that one, at once (`Disconnected`: dial again).
-            Ok(Some(Greeting::Refused(why))) => {
-                if let Some(theirs) = proto::speaks(&why).filter(|v| *v != speaking) {
-                    self.speak.store(theirs, Ordering::Relaxed);
-                    return Err(Error::Disconnected);
-                }
-                Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why))))
-            }
+            Ok(Some(Greeting::Welcome(welcome))) => Ok(welcome),
+            Ok(Some(Greeting::Refused(why))) => match (proto::older_than_legacy(&why), quic) {
+                (Some(_), None) => Err(Error::NoDaemon(OLDER_DAEMON_HERE.into())),
+                (Some(older), Some(_)) => Err(Error::NoDaemon(older)),
+                (None, _) => Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why)))),
+            },
             Ok(None) | Err(_) => Err(self.why_closed(quic).await),
         }
     }
 
-    /// Subscribe on `link`, resuming where this client's listing is: the
+    /// Subscribe on `link`, resuming where this client's listing is (unless
+    /// it waits for a fresh snapshot): the
     /// daemon's answer, or why there is none. `bytes_read` counts what has
     /// come on the connection.
     async fn subscribe_on(&self, link: &Link, bytes_read: &AtomicU64) -> Result<ServerMsg, Error> {
-        let after = self.listing.lock().unwrap().as_ref().map(|l| Resume { epoch: l.epoch, seq: l.seq });
+        // A listing that missed something asks for a fresh snapshot, on
+        // whichever connection.
+        let after = self
+            .listing
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|l| !l.resyncing)
+            .map(|l| Resume { epoch: l.epoch, seq: l.seq });
         let id = self.id();
         let asking = link.ask(id, ClientMsg::Subscribe { id, session: None, after });
         match link._quic.is_some() {
@@ -237,7 +252,6 @@ impl Core {
     /// Make `link`, subscribed, the client's connection.
     fn install(self: &Arc<Self>, link: Arc<Link>) {
         *self.capabilities.lock().unwrap() = link.capabilities.clone();
-        self.reached_for_releases(&link);
         // The connection it takes the place of, if one is still there
         // (only beside one in doubt): ended once this is the client's, so
         // the client is never without one and nothing dials meanwhile.
@@ -248,7 +262,7 @@ impl Core {
                 quic.close();
             }
         }
-        self.publish(&link);
+        self.publish();
         if link.is_gone() {
             // It ended meanwhile, before it was the connection: the reader
             // found none to take down.
@@ -266,7 +280,7 @@ impl Core {
         machine: &proto::MachineInfo,
     ) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
         let key = yori_net::key::load(&options.home).map_err(|e| Error::NoDaemon(format!("{e:#}")))?;
-        let remote = Remote::of(machine, key, options.dialing.clone(), &options.dials)?;
+        let remote = Remote::of(machine, key, &options)?;
         let core = Arc::new(Core::new(options, Way::Remote(Box::new(remote))));
         let Way::Remote(remote) = &core.way else { unreachable!("made remote just above") };
         // Told before that it no longer trusts this home: nothing has
@@ -308,13 +322,7 @@ impl Core {
         // Dialed: the handshake is done, so another machine may be dialed
         // while this one says hello (bounded too: the answer wait).
         drop(_turn);
-        match self.greet(remote, quic, false).await {
-            // Told the version it speaks: dialed again at once, saying it.
-            Err(Error::Disconnected) if self.speak.load(Ordering::Relaxed) != VERSION => {
-                Box::pin(self.dial(remote)).await
-            }
-            other => other.map(|_| ()),
-        }
+        self.greet(remote, quic, false).await.map(|_| ())
     }
 
     /// Ask the transport for a connection to `remote`, proving its key.
@@ -342,9 +350,13 @@ impl Core {
             Ok(s) => s,
             Err(_) => return Err(self.why_closed(Some(&quic)).await),
         };
+        // Its protocol name settled the major as it was dialed.
+        let Some(major) = quic.major() else {
+            return Err(Error::NoDaemon("it agreed on no protocol major with this client".into()));
+        };
         let (path, told) = (quic.path(), quic.told_addresses());
-        let established =
-            self.establish_as((Box::new(recv), Box::new(send)), remote.transport, Some(quic), beside).await?;
+        let opened = Opened { halves: (Box::new(recv), Box::new(send)), major };
+        let established = self.establish_as(opened, remote.transport, Some(quic), beside).await?;
         if established == Established::Installed {
             if let Some(link) = self.link.borrow().clone() {
                 tokio::spawn(hear(Arc::downgrade(self), link, yori_net::quic::Hearing::new(path)));

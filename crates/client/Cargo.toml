@@ -19,24 +19,33 @@ yori-net.workspace = true
 # its home relay.
 yori-relay-client.workspace = true
 # Chat's cryptography: a client does every MLS step, and
-# keeps what it needs in the home's chat folder as postcard.
+# keeps what it needs in the home's chat folder.
 yori-chat.workspace = true
+# 0.1.1's chat folder files, read by legacy's frozen types.
 postcard.workspace = true
+# The generated Protocol Buffers types of the bodies of the chat folder's
+# files.
+prost.workspace = true
 serde.workspace = true
 zeroize.workspace = true
 bytes.workspace = true
 libc.workspace = true
 regex.workspace = true
 tokio.workspace = true
+# What a connection couldn't read from its daemon, logged.
+tracing.workspace = true
 
 [features]
 # Hooks only tests use (`Client::hold_disconnected`, `MemberId::for_tests`,
-# and `fake`, a daemon a test plays); the contract tests turn it on through
-# the dev-dependency on this crate below, the app's and `yori`'s tests
-# through theirs. Nothing shipped has it.
-test-hooks = []
+# `fake`, a daemon a test plays, and `Options::offering_legacy_alone`, a
+# client as 0.1.1's, whose dials need the network crate's hook too); the
+# contract tests turn it on through the dev-dependency on this crate below,
+# the app's and `yori`'s tests through theirs. Nothing shipped has it.
+test-hooks = ["yori-net/test-hooks"]
 
 [dev-dependencies]
+# Golden bytes: 0.1.1's chat files, which `legacy` is held to.
+yori-golden.workspace = true
 # Paused time, for a timer's unit test (`tokio::test(start_paused = true)`).
 tokio = { workspace = true, features = ["test-util"] }
 serde_json.workspace = true

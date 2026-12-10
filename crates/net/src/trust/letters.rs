@@ -18,6 +18,7 @@ use super::Trust;
 use crate::key::PublicKey;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 use yori_proto::letter::{Covers, Letter};
 
 /// The most letters kept for one machine.
@@ -27,14 +28,20 @@ pub const MOST_LETTERS: usize = 64;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptLetter {
     pub device: PublicKey,
-    pub covers: Covers,
+    /// The sessions it covers: ones a later release wrote that this one
+    /// can't read are kept, and the letter is never shown.
+    pub covers: OrUnknown<Covers>,
     pub machine_itself: bool,
+    #[serde(flatten)]
+    pub other: OtherKeys,
 }
 
 impl KeptLetter {
-    /// As a machine listing says it.
-    pub fn letter(&self) -> Letter {
-        Letter { device: *self.device.as_bytes(), covers: self.covers, machine_itself: self.machine_itself }
+    /// As a machine listing says it: none when this release can't read
+    /// the sessions it covers.
+    pub fn letter(&self) -> Option<Letter> {
+        let covers = *self.covers.known()?;
+        Some(Letter { device: *self.device.as_bytes(), covers, machine_itself: self.machine_itself })
     }
 }
 
@@ -45,7 +52,9 @@ impl Trust {
         let Some(m) = self.machines.iter_mut().find(|m| m.key == *machine) else {
             bail!("this home doesn't dial {}", machine.fingerprint().short())
         };
-        let letter = KeptLetter { device, covers, machine_itself: device == m.key };
+        let machine_itself = device == m.key;
+        let letter =
+            KeptLetter { device, covers: OrUnknown::Known(covers), machine_itself, other: OtherKeys::default() };
         // One learned again is the newest, so it isn't the next to go.
         if m.let_in.last() == Some(&letter) {
             return Ok(false);
@@ -60,7 +69,8 @@ fn merged(mut letters: Vec<KeptLetter>, letter: KeptLetter) -> Vec<KeptLetter> {
     letters.retain(|kept| kept.covers != letter.covers);
     letters.push(letter);
     while letters.len() > MOST_LETTERS {
-        let Some(oldest) = letters.iter().position(|kept| matches!(kept.covers, Covers::Session(_))) else { break };
+        let oldest = letters.iter().position(|kept| matches!(kept.covers.known(), Some(Covers::Session(_))));
+        let Some(oldest) = oldest else { break };
         letters.remove(oldest);
     }
     letters

@@ -29,6 +29,13 @@ pub const MAX_CHAT_HISTORY_PIECE: usize = 96 << 10;
 /// session.
 pub const MAX_KEY_PACKAGES: usize = 8;
 
+/// Why `count` key packages, given at once, are refused, if they are:
+/// more than [`MAX_KEY_PACKAGES`].
+pub fn too_many_key_packages(count: usize) -> Option<ChatRefusal> {
+    let most = u32::try_from(MAX_KEY_PACKAGES).expect("a handful");
+    (count > MAX_KEY_PACKAGES).then_some(ChatRefusal::TooBig { most })
+}
+
 /// The most bytes of one key package.
 pub const MAX_KEY_PACKAGE: usize = 4 << 10;
 
@@ -87,10 +94,11 @@ pub enum WhyWaits {
     /// Its files can't be read now (the disk failed to read them): read
     /// again at each ask, and at each tending.
     Unreadable,
-    /// A newer yori kept it: this machine's yori must be updated.
+    /// A later release kept it, or keeps its session: this machine's yori
+    /// must be updated.
     NewerBuild,
     /// Who has a role in the session can't be read now (the trust store is
-    /// a newer yori's).
+    /// a later release's).
     Roles,
     /// This machine's relay keys can't be loaded (its device key or its
     /// relay key can't be read): it relays no chat until they can.

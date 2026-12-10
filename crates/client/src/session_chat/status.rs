@@ -112,7 +112,7 @@ pub enum Standing {
         /// It is the session's machine's own device.
         the_machine: bool,
     },
-    /// A newer yori wrote this home's state of the chat: nothing is
+    /// A later release wrote this home's state of the chat: nothing is
     /// reported or asked of it here, since a newer client of this home may
     /// be following it. Update yori.
     NeedsUpdate,

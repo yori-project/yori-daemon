@@ -76,12 +76,6 @@ impl Terminal {
         self.link().taken_again_sent(self.holder_id, me);
     }
 
-    /// The notice that input is taken again, in words, for a client
-    /// before version 20.
-    pub fn taken_again_why(&self) -> String {
-        yori_proto::input_taken_again(&self.address())
-    }
-
     /// Member `me`'s channel lost events (it fell further behind than the
     /// broadcast keeps): a keys-go-nowhere notice may have been among them,
     /// so its streak ends and its next key that goes nowhere is told again.

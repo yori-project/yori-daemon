@@ -1,0 +1,142 @@
+// The daemon's status: Owner of the machine only. Its build, its holders,
+// its terminals, the limits they run under, the files it left alone, and
+// those it found damaged and set aside.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/first.proto";
+
+// Ask for the daemon's status: answered `DaemonStatus`.
+message Status {}
+
+// The answer to `Status`.
+message DaemonStatus {
+  Build build = 1;
+  uint32 pid = 2;
+  repeated Holder holders = 3;
+  repeated TerminalStatus terminals = 4;
+  // Terminals lost since this daemon started: their holder stopped.
+  repeated string lost = 5;
+  // Terminals whose program ended while no daemon ran.
+  repeated EndedTerminal ended = 6;
+  Limits limits = 7;
+  // Each file this daemon read and left as it was, never writing it.
+  repeated FileLeftAlone left_alone = 8;
+  // Each file this daemon found damaged as it started, and set aside.
+  repeated FileSetAside set_aside = 9;
+}
+
+// One holder process the daemon knows of.
+message Holder {
+  // The build of the daemon it belongs to, and that daemon's version.
+  string build = 1;
+  string version = 2;
+  optional uint32 pid = 3;
+  uint32 terminals = 4;
+  // It belongs to this daemon's build: new terminals start in it.
+  bool current = 5;
+  // Why the daemon can't speak to it; it is left running.
+  optional string problem = 6;
+}
+
+// One terminal, as the status tells it.
+message TerminalStatus {
+  // Its address, `session/terminal`.
+  string name = 1;
+  // The build of the holder it runs in.
+  string holder = 2;
+  // Why its screen is approximate, if it is.
+  optional string approximate = 3;
+  // Its holder stopped answering but still runs.
+  bool unreachable = 4;
+}
+
+// A terminal whose program ended while no daemon ran.
+message EndedTerminal {
+  string name = 1;
+  optional uint32 code = 2;
+}
+
+// The limits a daemon's terminals run under.
+message Limits {
+  MemoryGuard memory = 1;
+  repeated HolderLimits holders = 2;
+  repeated TerminalLimit terminals = 3;
+}
+
+// The memory guard for everything Yori runs, or why there is none.
+message MemoryGuard {
+  oneof guard {
+    Slice slice = 1;
+    string none = 2;
+  }
+
+  // `slice` may use at most `max` bytes of this machine's `ram`.
+  message Slice {
+    string slice = 1;
+    uint64 max = 2;
+    uint64 ram = 3;
+  }
+}
+
+// One holder's cap for new terminals.
+message HolderLimits {
+  string build = 1;
+  optional uint32 pid = 2;
+  // None: it doesn't say.
+  ProcessCap cap = 3;
+}
+
+// One terminal's process cap, and whether starting a process hit it.
+message TerminalLimit {
+  string name = 1;
+  ProcessCap cap = 2;
+  bool hit = 3;
+}
+
+// How a terminal's processes are capped.
+message ProcessCap {
+  oneof cap {
+    // In the terminal's own cgroup, at most `max` processes.
+    uint32 cgroup = 1;
+    // `RLIMIT_NPROC` on the program, and why there's no cgroup.
+    Rlimit rlimit = 2;
+    // No cap at all, and why.
+    string none = 3;
+  }
+
+  message Rlimit {
+    uint64 max = 1;
+    string why = 2;
+  }
+}
+
+// A file the daemon left as it was, never written: of a newer file major,
+// or needing features this release lacks.
+// A file found damaged as the daemon started (it couldn't be decoded):
+// moved aside, its copy kept, and what it held lost to this daemon. A
+// damaged sessions file's sessions have ended, but those whose terminals
+// still run, which come back through their records.
+message FileSetAside {
+  // Its kind, as the file's schema names it (`sessions`, …).
+  string kind = 1;
+  // Where its copy was moved; none when it couldn't be moved, and it is
+  // left as it is, never written.
+  optional bytes copy = 2;
+}
+
+message FileLeftAlone {
+  // Its kind, as the file's schema names it (`sessions`, `history`, …).
+  string kind = 1;
+  oneof why {
+    // The file major it is in, newer than this release reads.
+    uint32 newer_major = 2;
+    // The required features it names that this release lacks.
+    Features lacks = 3;
+  }
+
+  message Features {
+    repeated string features = 1;
+  }
+}

@@ -7,9 +7,9 @@
 mod asks;
 mod exec;
 mod keys;
+mod major_one;
 mod nearby;
 mod orchestration;
-mod private_move;
 mod reattaching;
 mod sharing;
 mod starting;
@@ -28,9 +28,6 @@ use yori_proto::{self as proto, ClientMsg, ExecEnd, Greeting, ServerMsg, Stream,
 struct Daemon {
     rd: proto::Reader<ReadHalf<DuplexStream>>,
     wr: proto::Writer<WriteHalf<DuplexStream>>,
-    /// The version it speaks, as its client reads it: what `send` sends in
-    /// that version's shape.
-    speaks: u32,
     /// Set while the client's last write found the connection full: its
     /// writer waits on this daemon to read.
     client_stalled: Arc<std::sync::atomic::AtomicBool>,
@@ -77,8 +74,7 @@ impl Daemon {
             .expect("the client sent nothing for 10 s")
             .unwrap()
             .expect("the client hung up");
-        // In this daemon's shape, as the client writes for it.
-        proto::decode_client_on(&frame, self.speaks).unwrap()
+        proto::decode_on::<ClientMsg>(&frame).unwrap()
     }
 
     /// The client's next message within `wait`, if it sends one.
@@ -87,13 +83,7 @@ impl Daemon {
     }
 
     async fn send(&mut self, channel: u16, msg: &ServerMsg) {
-        let frame = proto::encode_server_on(channel, msg, self.speaks).unwrap();
-        proto::send_frame(&mut self.wr, Bytes::from(frame)).await.unwrap();
-    }
-
-    /// Send `msg` as a daemon of `version` does.
-    async fn send_as(&mut self, version: u32, channel: u16, msg: &ServerMsg) {
-        let frame = proto::encode_server_on(channel, msg, version).unwrap();
+        let frame = proto::encode_on(channel, msg).unwrap();
         proto::send_frame(&mut self.wr, Bytes::from(frame)).await.unwrap();
     }
 }
@@ -132,12 +122,7 @@ async fn dial_saying(core: &Arc<Core>, capabilities: Option<Vec<String>>) -> ((R
     let (dr, dw) = tokio::io::split(daemon);
     let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cw = Stalls { inner: cw, stalled: stalled.clone() };
-    let mut d = Daemon {
-        rd: proto::reader(dr),
-        wr: proto::writer(dw),
-        speaks: proto::PROTOCOL_VERSION,
-        client_stalled: stalled,
-    };
+    let mut d = Daemon { rd: proto::reader(dr), wr: proto::writer(dw), client_stalled: stalled };
     let serve = async {
         let hello = proto::recv_hello(&mut d.rd).await.unwrap().unwrap();
         let Some(capabilities) = capabilities else {
@@ -145,7 +130,6 @@ async fn dial_saying(core: &Arc<Core>, capabilities: Option<Vec<String>>) -> ((R
             proto::send_greeting(&mut d.wr, &Greeting::Refused(why)).await.unwrap();
             return hello.version;
         };
-        d.speaks = proto::daemon_version(hello.version, &capabilities);
         let welcome = Welcome { client_id: 1, role: proto::Role::Owner, capabilities };
         proto::send_greeting(&mut d.wr, &Greeting::Welcome(welcome)).await.unwrap();
         let (0, ClientMsg::Subscribe { id, .. }) = d.next().await else { panic!("no subscription") };
@@ -153,7 +137,7 @@ async fn dial_saying(core: &Arc<Core>, capabilities: Option<Vec<String>>) -> ((R
         d.send(0, &snapshot).await;
         hello.version
     };
-    let (established, said) = tokio::join!(core.establish(Box::new(cr), Box::new(cw), LOCAL, None), serve);
+    let (established, said) = tokio::join!(core.establish_for_tests(Box::new(cr), Box::new(cw)), serve);
     ((established, d), said)
 }
 

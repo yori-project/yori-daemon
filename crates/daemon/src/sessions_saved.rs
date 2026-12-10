@@ -1,15 +1,17 @@
 //! The sessions file as the daemon keeps it: a terminal written down before
 //! it starts, every change persisted one write at a time, sealed for a
-//! handover, and loaded on start.
+//! handover, and loaded on start; and which sessions it says are there, so
+//! which have ended.
 
-use crate::grant::Starter;
+use crate::file_body::say_replaced;
+use crate::grant::{RecordedStarter, Starter};
 use crate::log::log;
 use crate::start_terminal::shown;
 use crate::state::TerminalEntry;
 use crate::terminal::Place;
-use crate::{Daemon, state};
+use crate::{Daemon, state, test_hooks};
 use anyhow::{Context as _, Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
@@ -38,7 +40,8 @@ impl Daemon {
             folder: cwd.clone(),
             ended: None,
             pending: true,
-            started_by: Some(started.by),
+            started_by: RecordedStarter::Named(started.by),
+            token_hash: None,
             started_name: Some(started.name.clone()),
             parent: started.parent,
             outlive: started.outlive,
@@ -128,7 +131,7 @@ impl Daemon {
 
     /// Write the sessions as they are, with `patch` applied; the caller
     /// holds the write lock. Refused once this daemon has handed over, or
-    /// when the file is a newer build's (or couldn't be moved aside).
+    /// when the file is a later release's (or couldn't be moved aside).
     fn write_sessions(&self, patch: impl FnOnce(&mut state::SessionsFile)) -> Result<()> {
         let Some(home) = &self.config.home else { return Ok(()) };
         if self.sessions_sealed.load(Ordering::SeqCst) {
@@ -136,17 +139,40 @@ impl Daemon {
         }
         if self.sessions_left_alone.load(Ordering::SeqCst) {
             bail!(
-                "{} is a newer build's or couldn't be read, so it is left as it is: nothing is written to it",
+                "{} is left as it is (a later release wrote it, or it couldn't be read), so sessions can't change now",
                 state::sessions_file(home).display()
             );
         }
         let mut file = state::SessionsFile { sessions: self.sessions.lock().unwrap().records() };
         patch(&mut file);
+        // After the patch: one that drops a session with its own last
+        // terminal never drops a later release's entries kept whole in it.
+        self.hold_later_releases_sessions(&mut file);
         let left_out = file.bound(state::MAX_SESSIONS_WRITTEN)?;
         if left_out > 0 {
             log!(self.config.log, "yori: the sessions file is full: {left_out} terminal(s) aren't kept in it");
         }
-        state::save_sessions(home, &file).context("the sessions couldn't be written down")
+        let replaced = state::save_sessions(home, &file, &mut self.sessions_kept.lock().unwrap())
+            .context("the sessions couldn't be written down")?;
+        say_replaced(&self.config.log, "the sessions file", &replaced);
+        Ok(())
+    }
+
+    /// Every session the file read holds a later release's entry in,
+    /// which this release keeps whole, written into `file` if this daemon
+    /// has no terminal of it: after the others, in the order read, with
+    /// its name, and none of this release's terminals.
+    fn hold_later_releases_sessions(&self, file: &mut state::SessionsFile) {
+        let holding = self.sessions_kept.lock().unwrap().sessions_holding_kept_whole().clone();
+        let read = self.kept_sessions.lock().unwrap();
+        let mut held: Vec<_> = holding
+            .into_iter()
+            .filter(|id| !file.sessions.iter().any(|s| s.id == *id))
+            .filter_map(|id| read.get(&id).map(|(rank, name)| (*rank, id, name.clone())))
+            .collect();
+        held.sort();
+        let records = held.into_iter().map(|(_, id, name)| state::SessionRecord { id, name, terminals: Vec::new() });
+        file.sessions.extend(records);
     }
 
     /// A handing-over daemon writes the sessions for the last time: from
@@ -165,11 +191,14 @@ impl Daemon {
     }
 
     /// Write the sessions (off the async threads), unless this daemon has
-    /// no home or the file is a newer build's. Changes that come while a
+    /// no home or the file is a later release's. Changes that come while a
     /// write is waiting to start need none of their own: it writes the
     /// newest.
     pub(crate) fn save_sessions(&self) {
-        if self.config.home.is_none() || self.sessions_left_alone.load(Ordering::SeqCst) {
+        if self.config.home.is_none()
+            || self.sessions_left_alone.load(Ordering::SeqCst)
+            || !test_hooks::settings::background_writes(&self.config)
+        {
             return;
         }
         if self.sessions_due.swap(true, Ordering::SeqCst) {
@@ -185,7 +214,7 @@ impl Daemon {
     }
 
     /// [`Daemon::save_sessions`], now: the newest sessions, one write at a
-    /// time. Nothing is written once handed over, to a newer build's file,
+    /// time. Nothing is written once handed over, to a later release's file,
     /// or once the daemon has stopped writing.
     pub(crate) fn save_sessions_now(&self) {
         if self.config.home.is_none()
@@ -204,6 +233,40 @@ impl Daemon {
         }
     }
 
+    /// Every session that is there, as far as this daemon can know: those
+    /// it holds, and those the sessions file keeps for a later release's
+    /// terminals, though it holds none of them. `None` while the sessions
+    /// file is a later release's, left alone: which sessions are there
+    /// isn't known then, so none is taken for ended by its absence, and
+    /// nothing of one (its chat, history, tabs, members or invites) is let
+    /// go for it. A damaged file is no such case: the sessions it held,
+    /// which no release can read again, ended as this daemon started, but
+    /// those whose terminals still run, which came back through their
+    /// records.
+    pub(crate) fn sessions_there(&self) -> Option<BTreeSet<u64>> {
+        if self.sessions_of_a_later_release.load(Ordering::SeqCst) {
+            return None;
+        }
+        let mut there: BTreeSet<u64> = self.sessions.lock().unwrap().iter().map(|s| s.id).collect();
+        there.extend(self.sessions_kept.lock().unwrap().sessions_holding_kept_whole());
+        Some(there)
+    }
+
+    /// Session `id` left the list, its last terminal gone. It ended only
+    /// if which sessions are there is known and it isn't among them: then
+    /// its history says so, its tabs go, and its chat, invites and members'
+    /// roles with it ([`Daemon::session_gone`]). One that may still be
+    /// there (a later release's terminals kept whole in it, or any while
+    /// the sessions file is a later release's) lets go of none of them.
+    pub(crate) async fn session_removed(&self, id: u64) {
+        if !self.sessions_there().is_some_and(|there| !there.contains(&id)) {
+            return;
+        }
+        self.history.session_ended(id);
+        self.sessions.lock().unwrap().forget_waiting_tabs(id);
+        self.session_gone(id).await;
+    }
+
     /// On start: the sessions the last daemon kept (`migrated`: those a
     /// format 4 `terminals.state` held, used when there is no
     /// `sessions.state` yet).
@@ -211,38 +274,25 @@ impl Daemon {
         let reading = home.to_path_buf();
         let loaded = tokio::task::spawn_blocking(move || state::load_sessions(&reading)).await;
         let sessions = match loaded.map_err(anyhow::Error::from).and_then(|r| r) {
-            Ok(Some(file)) if file.sessions.is_empty() => migrated,
-            Ok(Some(file)) => file.sessions,
-            Ok(None) => {
+            Ok(state::Loaded::None) => migrated,
+            Ok(state::Loaded::Read { value, kept, .. }) => {
+                self.say_not_understood(&state::sessions_file(home), kept.not_understood());
+                *self.sessions_kept.lock().unwrap() = kept;
+                if value.sessions.is_empty() { migrated } else { value.sessions }
+            }
+            Ok(state::Loaded::LeftAlone(file)) => {
                 self.sessions_left_alone.store(true, Ordering::SeqCst);
-                self.sessions_unread.store(true, Ordering::SeqCst);
+                self.sessions_of_a_later_release.store(true, Ordering::SeqCst);
+                let why = self.note_left_alone(file);
                 log!(
                     self.config.log,
-                    "yori: {} is in a newer state format than this build reads; it is left as it is, and \
-                     terminals come back in sessions named after them",
+                    "yori: {} is left as it is ({why}), and terminals come back in sessions named after them",
                     state::sessions_file(home).display()
                 );
                 Vec::new()
             }
-            // Damaged: moved aside (never lost), and terminals come back in
-            // sessions named after them.
             Err(e) => {
-                self.sessions_unread.store(true, Ordering::SeqCst);
-                match state::set_aside(&state::sessions_file(home)) {
-                    Ok(aside) => log!(
-                        self.config.log,
-                        "yori: the sessions can't be read ({e:#}); moved them to {}",
-                        aside.display()
-                    ),
-                    Err(moving) => {
-                        self.sessions_left_alone.store(true, Ordering::SeqCst);
-                        log!(
-                            self.config.log,
-                            "yori: the sessions can't be read ({e:#}) nor moved aside ({moving:#}); they are left \
-                             as they are, and not written"
-                        );
-                    }
-                }
+                self.set_damaged_sessions_aside(home, &e);
                 Vec::new()
             }
         };
@@ -263,6 +313,37 @@ impl Daemon {
         }
         *self.kept_sessions.lock().unwrap() = kept_sessions;
         *self.kept_terminals.lock().unwrap() = kept_terminals;
+    }
+
+    /// The sessions file, damaged (`e` says how), is moved aside, its copy
+    /// kept for whoever wants to look; or left as it is, and never
+    /// written, if it can't be moved. The sessions it held have ended,
+    /// and this start lets go of what they had: only those whose
+    /// terminals still run come back, in sessions named after them.
+    fn set_damaged_sessions_aside(&self, home: &Path, e: &anyhow::Error) {
+        let file = state::sessions_file(home);
+        let ended = "the sessions it held have ended, but those whose terminals still run";
+        match state::set_aside(&file) {
+            Ok(aside) => {
+                log!(
+                    self.config.log,
+                    "yori: {} is damaged ({e:#}); moved it to {}: {ended}",
+                    file.display(),
+                    aside.display()
+                );
+                self.note_set_aside(state::sessions_kind(), Some(&aside));
+            }
+            Err(moving) => {
+                self.sessions_left_alone.store(true, Ordering::SeqCst);
+                log!(
+                    self.config.log,
+                    "yori: {} is damaged ({e:#}) and can't be moved aside ({moving:#}), so it is left as it is and \
+                     not written: {ended}",
+                    file.display()
+                );
+                self.note_set_aside(state::sessions_kind(), None);
+            }
+        }
     }
 }
 

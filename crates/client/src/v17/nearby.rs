@@ -21,9 +21,6 @@ use yori_proto::{ClientMsg, ServerMsg};
 impl Core {
     /// `WatchNearby` on `link`: the watch's channel.
     async fn watch_nearby(&self, link: &Arc<Link>) -> Result<Opened, Error> {
-        if !link.capabilities.iter().any(|c| c == "nearby-pushed") {
-            return Err(Error::NotAnswered(NOT_TOLD.into()));
-        }
         let id = self.id();
         let (reply, answer) = oneshot::channel();
         link.waiting.lock().unwrap().insert(id, Waiter::Pairing { reply });
@@ -34,10 +31,6 @@ impl Core {
         answer.await.map_err(|_| Error::Disconnected)?
     }
 }
-
-/// What a daemon older than `"nearby-pushed"` is said to do.
-pub(crate) const NOT_TOLD: &str =
-    "this machine's daemon doesn't tell the machines nearby as it finds them (it is an older build): ask it instead";
 
 /// A watch's task: ask the daemon to watch, pass on what it tells, and ask
 /// again from the next connection when one ends, until the watch is

@@ -15,6 +15,7 @@ use yori_daemon::{Admission, Config, Daemon, Grant, Launch, version};
 use yori_net::{DeviceKey, PublicKey};
 use yori_proto::{self as proto, ClientMsg, Greeting, Hello, PROTOCOL_VERSION, Role, ServerMsg, SessionInfo};
 
+use crate::support::hand_over::{Asker, hand_over, successor};
 use crate::support::{eventually, holds};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -47,14 +48,14 @@ impl Drop for Scratch {
 
 /// A daemon with its home in `home`, its holders in this process.
 async fn daemon_in(home: &Path) -> Arc<Daemon> {
-    let config = Config::new(Some(home.into()), None, version::info("identity"), Launch::InProcess);
+    let config = Config::new(Some(home.into()), None, version::info("identity"), Launch::InProcess, Vec::new());
     Daemon::start(config).await.unwrap()
 }
 
 /// As [`daemon_in`], with what it logs.
 async fn logging_daemon_in(home: &Path) -> (Arc<Daemon>, Arc<std::sync::Mutex<Vec<String>>>) {
     let logged: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-    let mut config = Config::new(Some(home.into()), None, version::info("identity"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, version::info("identity"), Launch::InProcess, Vec::new());
     let lines = logged.clone();
     config.log = yori_daemon::Log::to(move |line| lines.lock().unwrap().push(line.to_string()));
     (Daemon::start(config).await.unwrap(), logged)
@@ -600,11 +601,14 @@ async fn a_paired_device_is_owner_of_the_machine_but_for_a_restart_and_adding_tr
     from_laptop.create(&home.folder("api"), None).await;
     from_laptop.send(ClientMsg::Status { id: 0 }).await;
     assert!(matches!(from_laptop.reply().await, ServerMsg::Status { .. }));
-    let check = ClientMsg::Handover { id: 0, successor: version::info("identity"), force: false, check: true };
-    let refused = from_laptop.refused(check.clone()).await;
-    assert!(refused.contains("only on this machine"), "{refused}");
-    alice.send(check).await;
-    assert!(matches!(alice.reply().await, ServerMsg::HandoverOk { .. }), "allowed on the local socket");
+    let mut from_laptop_in_major_one = Asker::admitted(&d, d.admit(&laptop).unwrap()).await;
+    let refused = from_laptop_in_major_one.hand_over(successor("identity"), true).await;
+    assert!(
+        matches!(&refused, ServerMsg::Error { message, .. } if message.contains("only on this machine")),
+        "{refused:?}"
+    );
+    let checked = hand_over(&d, successor("identity"), true).await;
+    assert!(matches!(checked, ServerMsg::HandoverOk { .. }), "allowed on the local socket: {checked:?}");
     let refused =
         from_laptop.refused(ClientMsg::TrustAdd { id: 0, key: *new_key().as_bytes(), name: "x".into() }).await;
     assert!(refused.contains("only on this machine"), "{refused}");
@@ -682,10 +686,7 @@ async fn who_started_a_terminal_is_kept_across_a_restart() {
     let started = Client::remote(&d, "kai", &kai_key).await.start("pair").await.unwrap();
     // A planned restart: the next daemon adopts the holders and reads the
     // sessions file, which says who started it.
-    let mut alice = Client::local(&d).await;
-    alice.send(ClientMsg::Handover { id: 0, successor: version::info("identity"), force: false, check: false }).await;
-    assert!(matches!(alice.reply().await, ServerMsg::HandoverOk { .. }));
-    drop(alice);
+    assert!(matches!(hand_over(&d, successor("identity"), false).await, ServerMsg::HandoverOk { .. }));
     d.handed_over().await;
     let next = daemon_in(&home.0).await;
     let mut kai = Client::remote(&next, "kai", &kai_key).await;
@@ -843,7 +844,7 @@ async fn a_lowered_role_takes_effect_at_once_and_a_driver_stops_driving() {
 /// The role `trust.json` gives `key` in session `id` now, as written.
 fn written_role(home: &Path, key: &PublicKey, id: u64) -> Option<yori_net::trust::TrustRole> {
     let yori_net::trust::TrustLoad::Read(t) = yori_net::trust::load(home) else { return None };
-    t.member(key)?.sessions.iter().find(|s| s.session == id).map(|s| s.role)
+    t.member(key)?.roles().find(|(session, _)| *session == id).map(|(_, role)| role)
 }
 
 #[tokio::test]
@@ -1055,7 +1056,7 @@ async fn a_damaged_key_leaves_networking_off_and_the_local_socket_working() {
 async fn the_log_never_holds_the_private_key() {
     let home = Scratch::new();
     let logged = Arc::new(std::sync::Mutex::new(String::new()));
-    let mut config = Config::new(Some(home.0.clone()), None, version::info("identity"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info("identity"), Launch::InProcess, Vec::new());
     let sink = logged.clone();
     config.log = yori_daemon::Log::to(move |m| {
         let mut l = sink.lock().unwrap();

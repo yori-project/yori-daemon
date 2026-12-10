@@ -60,13 +60,17 @@ impl PairAt {
         }
     }
 
-    /// Dial it on `yori-pair`, where only `expect` may answer.
+    /// Dial it on `yori-pair`, where only `expect` may answer: named "the
+    /// machine", since the dial says its address beside the name.
     pub(super) async fn dial(&self, dialer: &Dialer, expect: Expect) -> Result<Connection, DialError> {
         match self {
-            PairAt::Address(address) => dialer.dial(address, std::slice::from_ref(address), expect, ALPN_PAIR).await,
+            PairAt::Address(address) => {
+                let dialed = dialer.dial("the machine", std::slice::from_ref(address), expect, ALPN_PAIR).await;
+                dialed.map_err(|e| e.at(address))
+            }
             PairAt::Key(by_key) => {
                 let through = Through { relay: Arc::new(RelayAt::of(&by_key.relay)), key: by_key.key };
-                dialer.dial_through(&self.to_string(), &[], &through, ALPN_PAIR).await
+                dialer.dial_through(&through.machine_by_key(), &[], &through, ALPN_PAIR).await
             }
         }
     }

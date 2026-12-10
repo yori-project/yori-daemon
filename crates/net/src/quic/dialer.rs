@@ -1,11 +1,13 @@
 //! Dialing other machines as the holder of one key.
 
+use super::alpn::majors_offered;
 use super::answered::answered;
+use super::majors;
 use super::movable::dialed_straight;
 use super::race::{self, Attempt};
 use super::unreached;
 use super::{
-    Connection, DialError, How, NOT_LISTENING, NotListening, PORT, Timers, Tried, handshake_time, transport, udp,
+    Alpn, Connection, DialError, How, NOT_LISTENING, NotListening, PORT, Timers, Tried, handshake_time, transport, udp,
 };
 use crate::key::{DeviceKey, PublicKey};
 use crate::tls::{self, Expect};
@@ -47,6 +49,11 @@ pub struct Dialer {
     pub(super) places: crate::relay::place::places::RelayPlaces,
     /// The addresses its connections through a relay tell, to go direct.
     pub(super) telling: crate::relay::direct::OwnAddresses,
+    /// Tests: what each dial offers in place of its purpose's names
+    /// ([`Dialer::offering`], [`Dialer::offering_legacy`]), and what one
+    /// whose connection can move offers.
+    pub(super) offering: Option<&'static [&'static [u8]]>,
+    pub(super) offering_movable: Option<&'static [&'static [u8]]>,
 }
 
 /// What a dial wants of the other end: whose key, and which protocols,
@@ -68,7 +75,27 @@ impl Dialer {
         let telling = crate::relay::direct::OwnAddresses::of_this_process();
         let (bind, places, patience): (Binder, _, _) = (Arc::new(bind_for), Default::default(), handshake_time());
         let place_sockets = crate::relay::place::place_sockets();
-        Dialer { key, timers, bind, place_sockets, patience, places, telling }
+        let (offering, offering_movable) = (None, None);
+        Dialer { key, timers, bind, place_sockets, patience, places, telling, offering, offering_movable }
+    }
+
+    /// Tests: every dial offers `names` alone, whatever it is for, as a
+    /// dialer of another release does (`yori-pair` alone: 0.1.1's).
+    #[cfg(feature = "test-hooks")]
+    pub fn offering(mut self, names: &'static [&'static [u8]]) -> Dialer {
+        (self.offering, self.offering_movable) = (Some(names), Some(names));
+        self
+    }
+
+    /// Tests: every dial offers the client protocol's legacy names alone,
+    /// as 0.1.1's dialer does: `yori`, and `yori-movable` first where the
+    /// connection can move.
+    #[cfg(feature = "test-hooks")]
+    pub fn offering_legacy(mut self) -> Dialer {
+        const STRAIGHT: &[&[u8]] = &[super::ALPN];
+        const MOVABLE: &[&[u8]] = &[super::ALPN_MOVABLE, super::ALPN];
+        (self.offering, self.offering_movable) = (Some(STRAIGHT), Some(MOVABLE));
+        self
     }
 
     /// Give each handshake at most `patience` (tests: an address nobody
@@ -99,7 +126,8 @@ impl Dialer {
         expect: Expect,
         alpn: &[u8],
     ) -> std::result::Result<Connection, DialError> {
-        self.dial_racing(name, addresses, None, Wanted { expect, alpns: &[alpn] }).await
+        let alpns = self.offers(&alpn);
+        self.dial_racing(name, addresses, None, Wanted { expect, alpns }).await
     }
 
     /// Dial `name` at `addresses` and by `at_once`, an attempt by another
@@ -128,6 +156,9 @@ impl Dialer {
         let direct =
             targets.into_iter().map(|(said, addr)| Box::pin(self.try_one(name, said, addr, wanted)) as Attempt<'a>);
         let unreached = match race::race(at_once, direct).await {
+            Ok(conn) if conn.alpn() == Alpn::Majors => {
+                return Err(majors::told(conn, name, majors_offered(wanted.alpns)).await);
+            }
             Ok(conn) => return Ok(conn),
             Err(unreached) => unreached,
         };
@@ -144,7 +175,7 @@ impl Dialer {
         }
         let hows: Vec<How> = failures.iter().map(|(_, how)| *how).collect();
         let tried = failures.into_iter().map(|(why, _)| why).collect::<Vec<_>>().join(", ");
-        let why = format!("can't reach {name} at {tried}{}", unreached::hint(name, directly, &hows));
+        let why = format!("can't reach {name} at {tried}{}", unreached::hint(directly, &hows));
         Err(unreached::ended(&hows, why, unreached.relay))
     }
 
@@ -161,10 +192,7 @@ impl Dialer {
                 if matches!(expect, Expect::Key(k) if k != other)
                     || matches!(expect, Expect::Fingerprint(f) if f != other.fingerprint()) =>
             {
-                Tried::Other(format!(
-                    "{name} at {shown} isn't the machine you know as {name}: it answered with key {}",
-                    other.fingerprint().short()
-                ))
+                Tried::Other(format!("{name} at {shown} answered with another key ({})", other.fingerprint().short()))
             }
             Err((_, why)) => Tried::Failed { how: How::of(&why), why: format!("{shown} ({why})") },
         }

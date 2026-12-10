@@ -92,7 +92,7 @@ pub(crate) fn mark_live(locked: &Locked, session: &SessionFiles) -> Result<(), F
 /// refused `NoSession`, or the machine cutting this home off). Its chat
 /// is given up, what was set aside kept as may not have been sent (a chat
 /// never opened stillborn), its waiting mark removed, and the session
-/// marked ended. A chat state a newer yori wrote is left
+/// marked ended. A chat state a later release wrote is left
 /// as it is, saying so in its own steps.
 pub(crate) fn membership_over(
     locked: &Locked,

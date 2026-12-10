@@ -59,7 +59,7 @@ impl Logged {
 /// A daemon in `home` listening on loopback at a port the OS picks, its log kept.
 async fn daemon_in(home: &Path) -> (Arc<Daemon>, yori_daemon::network::OnTheNetwork, Logged) {
     let logged = Logged::default();
-    let mut config = Config::new(Some(home.into()), None, version::info("invites"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, version::info("invites"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let into = logged.clone();
     config.log = Log::to(move |m| into.0.lock().unwrap().push(m.to_string()));
@@ -75,8 +75,6 @@ struct Local {
     next: u64,
     /// What arrived that wasn't waited for, by channel.
     others: Vec<(u16, ServerMsg)>,
-    /// The version it said hello in, whose shape it reads.
-    version: u32,
 }
 
 impl Local {
@@ -84,22 +82,22 @@ impl Local {
         Local::speaking(daemon, grant, PROTOCOL_VERSION).await
     }
 
-    /// A client of `version`, reading what it is sent in that version's shape.
+    /// A client that said hello in `version`.
     async fn speaking(daemon: &Arc<Daemon>, grant: Grant, version: u32) -> Local {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (r, w) = tokio::io::split(theirs);
         drop(tokio::spawn(daemon.clone().serve(r, w, grant)));
         let (r, w) = tokio::io::split(ours);
-        let mut c = Local { rd: proto::reader(r), wr: proto::writer(w), next: 0, others: Vec::new(), version };
+        let mut c = Local { rd: proto::reader(r), wr: proto::writer(w), next: 0, others: Vec::new() };
         proto::send_hello(&mut c.wr, &Hello { version, name: "alice".into() }).await.unwrap();
         assert!(matches!(proto::recv_greeting(&mut c.rd).await.unwrap(), Some(Greeting::Welcome(_))));
         c
     }
 
-    /// The next message, read in its version's shape.
+    /// The next message.
     async fn recv(&mut self) -> (u16, ServerMsg) {
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.unwrap().unwrap().unwrap();
-        proto::decode_server_on(&frame, self.version).unwrap()
+        proto::decode_on::<ServerMsg>(&frame).unwrap()
     }
 
     /// Ask on channel 0: the answer's channel and the answer (an error too).
@@ -359,26 +357,16 @@ async fn a_right_code_with_nobody_waiting_to_confirm_it_is_refused() {
 async fn invite_rm_takes_an_invite_away_and_whoever_waits_is_told() {
     let home = Scratch::new();
     let (daemon, _on, _) = daemon_in(&home.0).await;
-    // A client of 19 waits on one, told in words; this version's on
-    // another, told as a value, with its time left by this machine's clock.
-    let mut old = Local::speaking(&daemon, Grant::Machine, 19).await;
+    // Whoever waits on it is told as a value, with its time left by this
+    // machine's clock.
     let mut alice = Local::new(&daemon, Grant::Machine).await;
     alice.session(&home.0, "pair").await;
-    let (on_old, by_old, _) = old.invite("pair", Role::Viewer, 600).await;
-    assert_eq!(by_old.expires_in, None, "19's shape");
     let (channel, invite, _) = alice.invite("pair", Role::Viewer, 600).await;
     assert!(invite.expires_in.is_some_and(|left| (590..=600).contains(&left)), "{invite:?}");
-    for id in [by_old.id, invite.id] {
-        assert!(matches!(
-            alice.ask(|r| ClientMsg::InviteRemove { id: r, invite: id }).await,
-            (0, ServerMsg::Done { .. })
-        ));
-    }
-    let why = old.next_on(on_old, |m| match m {
-        ServerMsg::InviteEnded { why } => Some(why.clone()),
-        _ => None,
-    });
-    assert!(timeout(WAIT, why).await.unwrap().contains("taken away"));
+    assert!(matches!(
+        alice.ask(|r| ClientMsg::InviteRemove { id: r, invite: invite.id }).await,
+        (0, ServerMsg::Done { .. })
+    ));
     let how = alice.next_on(channel, |m| match m {
         ServerMsg::InviteOver { how } => Some(how.clone()),
         _ => None,
@@ -500,6 +488,18 @@ async fn asked(alice: &mut Local, channel: u16) -> (u64, String, String) {
 
 #[tokio::test]
 async fn a_join_both_people_confirm_records_a_member_and_no_secret_reaches_the_log() {
+    both_confirm_a_join(|dialer| dialer).await;
+}
+
+#[tokio::test]
+async fn a_join_from_a_dialer_of_0_1_1_both_people_confirm_records_a_member_as_well() {
+    both_confirm_a_join(|dialer| dialer.offering(crate::pairing::LEGACY_PAIRING)).await;
+}
+
+/// Kai joins by a key code, dialing with the dialer `dialing` makes, and
+/// both people confirm: a member by his key, the invite used up, and
+/// nothing secret logged.
+async fn both_confirm_a_join(dialing: impl FnOnce(Dialer) -> Dialer) {
     let home = Scratch::new();
     let (daemon, _on, logged) = daemon_in(&home.0).await;
     let mut alice = Local::new(&daemon, Grant::Machine).await;
@@ -507,7 +507,7 @@ async fn a_join_both_people_confirm_records_a_member_and_no_secret_reaches_the_l
     let (channel, _, code) = alice.invite("pair", Role::Editor, 600).await;
     let at = alice.listening().await[0].clone();
     let kai = DeviceKey::generate().unwrap();
-    let dialer = Dialer::new(kai.clone(), Timers::default());
+    let dialer = dialing(Dialer::new(kai.clone(), Timers::default()));
     let typed = KeyCode::parse(&code).unwrap();
     let secrets = verifiers(&home.0);
     let joining = timeout(WAIT, Joining::begin(&dialer, std::slice::from_ref(&at), &typed, "kai")).await.unwrap();
@@ -644,7 +644,7 @@ async fn invites_and_members_of_a_session_gone_by_the_next_start_go_too() {
 /// Say hello on `yori` at `at` as the holder of `key`, expecting `server`:
 /// whether it was welcomed, or why not.
 async fn welcomed(at: &str, server: yori_net::PublicKey, key: &DeviceKey) -> Result<(), String> {
-    let dialer = Dialer::new(key.clone(), Timers::default());
+    let dialer = Dialer::new(key.clone(), Timers::default()).offering_legacy();
     let expect = yori_net::tls::Expect::Key(server);
     let conn =
         dialer.dial("studio", &[at.to_string()], expect, yori_net::quic::ALPN).await.map_err(|e| e.to_string())?;
@@ -706,7 +706,7 @@ async fn an_invite_is_announced_with_its_codes_tag_before_its_code_is_answered()
     let lan = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     lan.set_nonblocking(true).unwrap();
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess, Vec::new());
     config.any_port = true;
     config.lan = yori_net::nearby::Lan::test(lan.local_addr().unwrap()).unwrap();
     let daemon = Daemon::start(config).await.unwrap();
@@ -729,6 +729,38 @@ async fn an_invite_is_announced_with_its_codes_tag_before_its_code_is_answered()
 }
 
 #[tokio::test]
+async fn a_dialer_from_before_0_1_1_is_told_to_update_and_its_address_needn_t_wait() {
+    use tokio::io::AsyncWriteExt;
+    let home = Scratch::new();
+    let (daemon, _on, _) = daemon_in(&home.0).await;
+    let mut alice = Local::new(&daemon, Grant::Machine).await;
+    alice.session(&home.0, "pair").await;
+    let (channel, _, code) = alice.invite("pair", Role::Viewer, 600).await;
+    let at = alice.listening().await[0].clone();
+    let dialer =
+        Dialer::new(DeviceKey::generate().unwrap(), Timers::default()).offering(crate::pairing::LEGACY_PAIRING);
+    let conn = dialer
+        .dial("studio", std::slice::from_ref(&at), yori_net::tls::Expect::Any, yori_net::quic::ALPN_PAIR)
+        .await
+        .unwrap();
+    let (mut send, recv) = conn.open_stream().await.unwrap();
+    // Legacy's `Hello` at pairing version 2, to pair, every text empty and
+    // no addresses: its variant, the version, the purpose's variant and
+    // `both`, and each text and list's length.
+    let hello = [0, 2, 0, 0, 0, 0, 0];
+    send.write_all(&[&(hello.len() as u32).to_be_bytes()[..], &hello].concat()).await.unwrap();
+    let mut wire = yori_net::pair::Wire::new(yori_proto::major::Major::Legacy, recv, send);
+    let yori_net::pair::Msg::Refused(told) = wire.recv().await.unwrap() else { panic!("not refused") };
+    assert!(told.contains("update yori on the device that dialed"), "{told}");
+    let _ = timeout(WAIT, conn.closed()).await;
+    // It said something: the next join from its address is read at once.
+    let typed = KeyCode::parse(&code).unwrap();
+    let joining = timeout(WAIT, Joining::begin(&dialer, std::slice::from_ref(&at), &typed, "kai")).await.unwrap();
+    let _joining = joining.unwrap();
+    asked(&mut alice, channel).await;
+}
+
+#[tokio::test]
 async fn a_salt_asked_for_with_no_proof_counts_as_a_try() {
     let home = Scratch::new();
     let (daemon, _on, _) = daemon_in(&home.0).await;
@@ -744,13 +776,13 @@ async fn a_salt_asked_for_with_no_proof_counts_as_a_try() {
         .await
         .unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
-    let mut wire = yori_net::pair::Wire::new(recv, send);
+    let mut wire = yori_net::pair::Wire::new(conn.major().unwrap(), recv, send);
     let hello = yori_net::pair::Hello {
-        version: yori_net::pair::VERSION,
         purpose: yori_net::pair::Purpose::Join { tag: typed.tag() },
         name: "mallory".into(),
         user: String::new(),
         addresses: Vec::new(),
+        capabilities: Vec::new(),
     };
     wire.send(&yori_net::pair::Msg::Hello(hello)).await.unwrap();
     assert!(matches!(wire.recv().await.unwrap(), yori_net::pair::Msg::Salt(_)));
@@ -864,7 +896,7 @@ async fn a_member_whose_only_session_ends_is_told_the_session_ended_and_refused_
         (_, ServerMsg::Key { key, .. }) => yori_net::PublicKey::from_bytes(key.key).unwrap(),
         other => panic!("{other:?}"),
     };
-    let dialer = Dialer::new(kai.clone(), Timers::default());
+    let dialer = Dialer::new(kai.clone(), Timers::default()).offering_legacy();
     let expect = yori_net::tls::Expect::Key(server);
     let conn = dialer.dial("studio", &[at], expect, yori_net::quic::ALPN).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
@@ -936,7 +968,7 @@ async fn an_invite_that_expired_before_another_was_made_is_still_told_over_to_wh
     // daemon here takes invites away only once it is told to listen, so
     // the second invite is made with the first expired and still there.
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let daemon = Daemon::start(config).await.unwrap();
     let mut alice = Local::new(&daemon, Grant::Machine).await;

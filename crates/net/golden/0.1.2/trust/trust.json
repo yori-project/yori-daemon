@@ -1,0 +1,148 @@
+{
+  "format": 1,
+  "required": [],
+  "devices": [
+    {
+      "key": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+      "name": "laptop",
+      "added": "pair",
+      "since": 1,
+      "last_seen": 2,
+      "expires": 1767000000
+    },
+    {
+      "key": "5g657z2i3ijyicq55kbpenl5fzf4oy7xxvhapen6ltkdscssri2q",
+      "name": "desk",
+      "added": "relay",
+      "since": 1,
+      "last_seen": 2,
+      "expires": 1767000000
+    }
+  ],
+  "members": [
+    {
+      "key": "fc6su576taivfnbvbqqzbietp2ikqcg6z3c2mbgkmpvggehsb3iq",
+      "name": "kai",
+      "since": 4,
+      "sessions": [
+        {
+          "session": "40f0cef5f46ebf9d",
+          "role": "viewer",
+          "invite": "8262c1a3ba384f28",
+          "since": 5,
+          "note": "pair"
+        },
+        {
+          "session": "0000000000000007",
+          "role": "commenter",
+          "invite": "8262c1a3ba384f28",
+          "since": 5
+        }
+      ],
+      "through_relay": true,
+      "color": "teal"
+    }
+  ],
+  "machines": [
+    {
+      "key": "xscikr2a67egtyd7dedxjmu55wfzugchofcalnxfvgv62o735gda",
+      "name": "studio",
+      "addresses": [
+        "studio.example:4710"
+      ],
+      "gives": {
+        "sessions": [
+          {
+            "session": "40f0cef5f46ebf9d",
+            "name": "pair",
+            "role": "editor",
+            "pinned": true
+          },
+          {
+            "session": "0000000000000007",
+            "name": "docs",
+            "role": "commenter"
+          }
+        ]
+      },
+      "since": 7,
+      "refused": {
+        "why": "no",
+        "since": 8,
+        "code": 3
+      },
+      "ssh": {
+        "address": "alice@studio.example",
+        "jump": "gate"
+      },
+      "last_seen": 9,
+      "let_in": [
+        {
+          "device": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+          "covers": "Every",
+          "machine_itself": false,
+          "seen": 2
+        },
+        {
+          "device": "zf5zmbc4nxbynyuujcr5zqj4lhjzqk73zgi7rwuuwsgjqmxami7q",
+          "covers": {
+            "Folder": "docs"
+          },
+          "machine_itself": false
+        }
+      ],
+      "relay": {
+        "at": "relay.example.org",
+        "on": true,
+        "via": "quic"
+      },
+      "told": [
+        "192.0.2.7:4710"
+      ],
+      "color": "amber"
+    },
+    {
+      "key": "c5krvmn2r3px5jxrl7gge7tgthy6oetqfjjy4iadba5dtcfuyiuq",
+      "name": "lab",
+      "addresses": [
+        "lab.example:4710"
+      ],
+      "gives": {
+        "shared": {
+          "until": 9
+        }
+      },
+      "since": 10,
+      "relay": {
+        "at": "yori+quic://relay.example.org",
+        "on": true
+      },
+      "no_relay": "busy"
+    }
+  ],
+  "invites": [
+    {
+      "id": "0000000000000001",
+      "session": "40f0cef5f46ebf9d",
+      "role": "commenter",
+      "expires": 4102444800,
+      "uses": 1,
+      "code": "dadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadada",
+      "salt": "9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b",
+      "tag": 7,
+      "failures": 0,
+      "anywhere": true,
+      "note": "for the docs team"
+    }
+  ],
+  "decoys": "cececececececececececececececececececececececececececececececece",
+  "groups": [
+    {
+      "least": -9223372036854775808,
+      "most": 18446744073709551615,
+      "name": "team",
+      "ratio": 0.1
+    }
+  ],
+  "aside": 1
+}

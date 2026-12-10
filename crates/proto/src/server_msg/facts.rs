@@ -1,8 +1,8 @@
 //! What each daemon message answers, which version added it, and what it costs of credit.
 
 use crate::{
-    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, HISTORY_SINCE, NEARBY_PUSHED_SINCE, ORCHESTRATE_SINCE,
-    PRIVATE_MOVE_SINCE, RELAY_SINCE, RELEASE_SINCE, ServerMsg, TELLS_SINCE, WORKTREES_SINCE, credit_for,
+    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, RELEASE_SINCE, ServerMsg,
+    TELLS_SINCE, WORKTREES_SINCE, credit_for,
 };
 
 impl ServerMsg {
@@ -102,43 +102,22 @@ impl ServerMsg {
         matches!(self, ServerMsg::Release { .. } | ServerMsg::HomeRelay { .. } | ServerMsg::DirectPaths { .. })
     }
 
-    /// The version that added it: a peer that said hello in an older one
-    /// can't read it, and is never sent it (the daemon's writer drops one
-    /// that would be, as a last guard).
+    /// The legacy version that added it, as the tests of legacy's shapes
+    /// check each message by.
     pub fn since(&self) -> u32 {
         match self {
             ServerMsg::Refused { refusal, .. } => refusal.since(),
             ServerMsg::Ran { .. } | ServerMsg::Text { .. } | ServerMsg::Caller { .. } => ORCHESTRATE_SINCE,
             ServerMsg::MovedPrivate { .. } | ServerMsg::TakenPrivate { .. } => PRIVATE_MOVE_SINCE,
-            ServerMsg::WatchingNearby { .. }
-            | ServerMsg::NearbyFound(_)
-            | ServerMsg::NearbyGone { .. }
-            | ServerMsg::NearbyEnded { .. } => NEARBY_PUSHED_SINCE,
             ServerMsg::Release { .. } => RELEASE_SINCE,
             ServerMsg::WorktreeList { .. } | ServerMsg::WorktreeRemoved { .. } => WORKTREES_SINCE,
-            ServerMsg::HomeRelay { .. } => RELAY_SINCE,
-            ServerMsg::ChatWatching { .. }
-            | ServerMsg::ChatItem(_)
-            | ServerMsg::ChatNews(_)
-            | ServerMsg::ChatEnded(_)
-            | ServerMsg::ChatAgain(_)
-            | ServerMsg::ChatPosted { .. }
-            | ServerMsg::ChatKeyPackage { .. }
-            | ServerMsg::ChatRefused { .. }
-            | ServerMsg::LetInNoMore { .. }
-            | ServerMsg::DirectPaths { .. } => CHAT_SINCE,
+            ServerMsg::LetInNoMore { .. } => CHAT_SINCE,
             ServerMsg::ControlMoved(moved) => moved.how.since(),
-            ServerMsg::Notice(_) | ServerMsg::InviteOver { .. } | ServerMsg::AccessChanged => TELLS_SINCE,
+            ServerMsg::Notice(_) => TELLS_SINCE,
             ServerMsg::Event { change, .. } => change.since(),
             ServerMsg::AskEnded { .. } | ServerMsg::AskWithdrawn { .. } => ASKING_SINCE,
             ServerMsg::LastUpdate { .. } => 17,
             ServerMsg::AgentStatus(_) => AGENT_STATUS_SINCE,
-            // An entry of orchestration's is 25's.
-            ServerMsg::HistoryAdded { entry, .. } => entry.what.since(),
-            ServerMsg::SessionHistory { entries, .. } => {
-                entries.iter().map(|e| e.what.since()).max().unwrap_or(HISTORY_SINCE)
-            }
-            ServerMsg::SessionsEnded { .. } => HISTORY_SINCE,
             _ => 0,
         }
     }

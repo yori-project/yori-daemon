@@ -6,7 +6,7 @@
 //! processes: crates/yori/tests/restart.rs.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use tokio::time::timeout;
@@ -17,6 +17,13 @@ use yori_proto::{
 };
 
 use crate::support;
+
+mod bring_back;
+mod holder_majors;
+mod legacy_unrecorded;
+mod state_files;
+mod successor_check;
+use support::hand_over::{Asker, successor_of};
 use support::{eventually, holds};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -39,7 +46,7 @@ impl Drop for Scratch {
     /// landing while the home is removed would be left behind).
     fn drop(&mut self) {
         let daemons: Vec<Arc<Daemon>> = {
-            let mut started = STARTED.lock().unwrap();
+            let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
             started.retain(|(_, d)| d.strong_count() > 0);
             started.iter().filter(|(home, _)| home.starts_with(&self.0)).filter_map(|(_, d)| d.upgrade()).collect()
         };
@@ -85,13 +92,13 @@ fn build(id: &str) -> BuildInfo {
 }
 
 async fn daemon(home: &Path, build: BuildInfo) -> Arc<Daemon> {
-    let config = Config::new(Some(home.into()), None, build, Launch::InProcess);
+    let config = Config::new(Some(home.into()), None, build, Launch::InProcess, Vec::new());
     started(config).await
 }
 
 /// [`daemon`], with what it logs kept, line by line.
 async fn daemon_logging(home: &Path, build: BuildInfo) -> (Arc<Daemon>, Arc<std::sync::Mutex<Vec<String>>>) {
-    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess, Vec::new());
     let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let into = said.clone();
     config.log = yori_daemon::Log::to(move |m| into.lock().unwrap().push(m.to_string()));
@@ -109,6 +116,10 @@ struct Client {
     home: Option<PathBuf>,
     /// The channel of the terminal attached last, while it is open.
     channel: Option<u16>,
+    /// Its daemon and grant, for a hand-over asked as `yori restart` asks
+    /// one: in major 1, on a connection of its own let in alike.
+    daemon: Weak<Daemon>,
+    grant: Grant,
 }
 
 impl Client {
@@ -125,7 +136,7 @@ impl Client {
     async fn connect_as(daemon: &Arc<Daemon>, grant: Grant) -> Client {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (r, w) = tokio::io::split(theirs);
-        tokio::spawn(daemon.clone().serve(r, w, grant));
+        tokio::spawn(daemon.clone().serve(r, w, grant.clone()));
         let (r, w) = tokio::io::split(ours);
         let mut c = Client {
             rd: proto::reader(r),
@@ -134,6 +145,8 @@ impl Client {
             approximate: false,
             home: daemon.home().map(Path::to_path_buf),
             channel: None,
+            daemon: Arc::downgrade(daemon),
+            grant,
         };
         proto::send_hello(&mut c.wr, &ClientHello { version: PROTOCOL_VERSION, name: "test".into() }).await.unwrap();
         assert!(matches!(proto::recv_greeting(&mut c.rd).await.unwrap(), Some(Greeting::Welcome(_))));
@@ -243,9 +256,13 @@ impl Client {
         }
     }
 
+    /// Ask its daemon to hand over to `successor`, legacy's build info of
+    /// this build, as this client is let in: the answer, once the asking
+    /// connection has closed.
     async fn hand_over(&mut self, successor: BuildInfo, force: bool, check: bool) -> ServerMsg {
-        self.send(ClientMsg::Handover { id: 0, successor, force, check }).await;
-        self.reply().await
+        let daemon = self.daemon.upgrade().expect("its daemon runs");
+        let successor = successor_of(&successor);
+        Asker::on(&daemon, self.grant.clone()).await.ask(ClientMsg::Handover { id: 1, successor, force, check }).await
     }
 
     /// End `name` and wait until it's gone from the list.
@@ -298,7 +315,7 @@ async fn a_handover_restores_the_exact_screen_and_what_was_printed_after_it() {
 
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
     assert!(state::restart_file(&home.0).exists(), "the screens were saved");
     // Printed with no daemon listening: the holder keeps it.
@@ -346,7 +363,7 @@ fn flood(marker: &str) -> String {
 
 /// A daemon of `build` on `home` whose every `Watch` waits `delay`.
 async fn late_watching_daemon(home: &Path, build: BuildInfo, delay: Duration) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess, Vec::new());
     config.watch_delay = delay;
     started(config).await
 }
@@ -398,7 +415,7 @@ async fn a_planned_restart_loses_no_output_written_before_the_new_daemon_watches
     alice.until_screen_shows("first").await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
 
     let new = late_watching_daemon(&home.0, build("bbbbbbbbbbbb"), Duration::from_millis(500)).await;
@@ -428,7 +445,7 @@ async fn a_daemon_that_watches_ten_seconds_late_still_gets_every_byte() {
     alice.until_screen_shows("first").await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
 
     let late = yori_daemon::holder::adopt_hold() / 3;
@@ -463,7 +480,7 @@ async fn a_terminal_the_daemon_cant_show_is_released_at_once() {
     );
     start_in_holder(&path, "hidden", &script, "ready-2").await;
 
-    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.no_screens = true;
     let d = started(config).await;
     let mut alice = Client::connect(&d).await;
@@ -475,21 +492,21 @@ async fn a_terminal_the_daemon_cant_show_is_released_at_once() {
     // its holder, which is then done.
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 0 }
+        ServerMsg::HandoverOk { id: 1, terminals: 0 }
     );
     let (mut rd, mut wr, held) = as_a_daemon(&path).await;
     assert_eq!(held.len(), 1, "{held:?}");
     for msg in [ToHolder::Watch { id: 1, from: u64::MAX }, ToHolder::Kill { id: 1 }] {
-        proto::send(&mut wr, &msg).await.unwrap();
+        say(&mut wr, &msg).await;
     }
     loop {
-        let msg = timeout(WAIT, proto::recv::<_, FromHolder>(&mut rd)).await.unwrap().unwrap();
+        let msg = timeout(WAIT, hear(&mut rd)).await.unwrap();
         if let Some(FromHolder::Exited { id: 1, .. }) = msg {
             break;
         }
         assert!(msg.is_some(), "the holder hung up");
     }
-    proto::send(&mut wr, &ToHolder::Forget { id: 1 }).await.unwrap();
+    say(&mut wr, &ToHolder::Forget { id: 1 }).await;
     timeout(WAIT, holder.finished()).await.expect("the holder is done");
 }
 
@@ -522,53 +539,33 @@ async fn output_older_than_the_holder_keeps_makes_the_screen_approximate() {
     let mut bob = Client::connect(&new).await;
     bob.attach("noisy").await;
     bob.until_screen_shows("last-42").await;
-    assert!(bob.approximate, "the saved screen couldn't be brought up to date exactly");
+    // The saved screen couldn't be brought up to date exactly: so says
+    // `ScreenApproximate`, right after `Attached`, whose screen may already
+    // show the end. Read on until it comes (or the wait runs out).
+    while !bob.approximate {
+        bob.next().await;
+    }
     let why = bob.status().await.terminals[0].approximate.clone().unwrap_or_default();
     assert!(why.contains("more was written during the restart than a holder keeps"), "{why}");
     bob.end("noisy").await;
 }
 
 #[tokio::test]
-async fn an_older_build_or_another_generation_is_refused_unless_forced() {
-    let home = Scratch::new();
-    let running = build("aaaaaaaaaaaa");
-    let d = daemon(&home.0, running.clone()).await;
-    let mut alice = Client::connect(&d).await;
-    alice.create("work", &["cat"]).await;
-
-    let older = BuildInfo { version: "0.0.1".into(), ..build("bbbbbbbbbbbb") };
-    let other_generation = BuildInfo { generation: running.generation + 1, ..build("cccccccccccc") };
-    for (successor, why) in [(older.clone(), "older than the running"), (other_generation, "generation")] {
-        match alice.hand_over(successor.clone(), false, false).await {
-            ServerMsg::Error { message: e, .. } => assert!(e.contains(why) && e.contains("--force"), "{e}"),
-            other => panic!("{successor} was let take over: {other:?}"),
-        }
-    }
-    // Forced, it would; a check never hands over.
-    assert_eq!(alice.hand_over(older, true, true).await, ServerMsg::HandoverOk { id: 0, terminals: 1 });
-    assert!(!state::restart_file(&home.0).exists());
-    alice.create("still-starts", &["cat"]).await;
-    assert_eq!(alice.status().await.terminals.len(), 2);
-    alice.end("work").await;
-    alice.end("still-starts").await;
-}
-
-#[tokio::test]
 async fn a_holder_it_cant_speak_to_is_reported_and_left_running() {
-    use yori_proto::holder::{self as hp, Hello};
     let home = Scratch::new();
     std::fs::create_dir_all(home.0.join("holders")).unwrap();
     let path = home.0.join("holders").join("4242.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
-    // A holder from a future generation: it says who it is and records
-    // anything a daemon sends after hello (which must be nothing).
+    // A holder of legacy from a future generation (it writes no major
+    // file): it says who it is and records anything a daemon sends after
+    // hello (which must be nothing).
     let (said_tx, mut said) = tokio::sync::mpsc::unbounded_channel::<String>();
     let future = tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-            let hello = Hello {
+            let hello = legacy::Hello {
                 generation: 99,
                 revision: 1,
                 version: "9.0.0".into(),
@@ -577,8 +574,8 @@ async fn a_holder_it_cant_speak_to_is_reported_and_left_running() {
                 instance: 9,
             };
             proto::send(&mut wr, &hello).await.unwrap();
-            let _: Option<Hello> = proto::recv(&mut rd).await.unwrap();
-            let said = match proto::recv::<_, hp::ToHolder>(&mut rd).await {
+            let _: Option<legacy::Hello> = proto::recv(&mut rd).await.unwrap();
+            let said = match proto::recv::<_, legacy::ToHolder>(&mut rd).await {
                 Ok(None) => "hung up".to_string(),
                 Ok(Some(msg)) => format!("{msg:?}"),
                 Err(e) => format!("{e:#}"),
@@ -605,7 +602,7 @@ async fn saved_screens_whose_holder_is_gone_are_lost_terminals() {
     let home = Scratch::new();
     let saved = state::Restart {
         events: None,
-        saved_by: build("aaaaaaaaaaaa"),
+        saved_by: (&build("aaaaaaaaaaaa")).into(),
         screens: vec![state::SavedScreen {
             holder: "aaaaaaaaaaaa".into(),
             instance: 5,
@@ -623,7 +620,7 @@ async fn saved_screens_whose_holder_is_gone_are_lost_terminals() {
     };
     // As a daemon makes it when it starts.
     state::make_dir(&home.0).unwrap();
-    state::save_restart(&home.0, &saved).unwrap();
+    state::save_restart(&home.0, &saved, &mut Default::default()).unwrap();
     // And a socket whose holder died: nobody listens on it.
     std::fs::create_dir_all(home.0.join("holders")).unwrap();
     let dead = home.0.join("holders").join("4243.sock");
@@ -641,15 +638,18 @@ async fn saved_screens_whose_holder_is_gone_are_lost_terminals() {
 // connections, programs that end while no daemon is there.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use support::as_a_daemon::{greet, hear, say};
+use support::legacy_holder;
 use yori_daemon::holder::Holder;
 use yori_proto::holder::{self as hp, FromHolder, Hello, ToHolder};
+use yori_proto::legacy::holder as legacy;
 
 /// A holder of `build` running in this process on `path`, outside any
 /// daemon, on the short timers as the in-process daemons here.
 fn standalone_holder(path: &Path, build: &str) -> Arc<Holder> {
     yori_proto::timers::use_short();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let listener = tokio::net::UnixListener::bind(path).unwrap();
+    let listener = yori_daemon::holder::listen(path).unwrap();
     let holder = Holder::new("0.1.0", build);
     tokio::spawn(holder.clone().serve_unix(listener));
     holder
@@ -658,14 +658,12 @@ fn standalone_holder(path: &Path, build: &str) -> Arc<Holder> {
 type HolderReader = hp::Reader<tokio::net::unix::OwnedReadHalf>;
 type HolderWriter = hp::Writer<tokio::net::unix::OwnedWriteHalf>;
 
-/// Speak to the holder at `path` as a daemon would: its hello and terminals.
+/// Speak to the holder at `path` as a daemon would: its hello and
+/// terminals (its limits, next, are left to read).
 async fn as_a_daemon(path: &Path) -> (HolderReader, HolderWriter, Vec<hp::Held>) {
     let (r, w) = tokio::net::UnixStream::connect(path).await.unwrap().into_split();
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    // Revision 1, as an older daemon: no `Limits` among the replies.
-    proto::send(&mut wr, &Hello { revision: 1, ..Hello::new("0.1.0", "test") }).await.unwrap();
-    let _: Hello = proto::recv(&mut rd).await.unwrap().unwrap();
-    let Some(FromHolder::Terminals(held)) = proto::recv(&mut rd).await.unwrap() else { panic!("no terminals") };
+    let (mut rd, wr, _) = greet(r, w, &Hello::new("0.1.0", "test")).await;
+    let Some(FromHolder::Terminals { held, more: false }) = hear(&mut rd).await else { panic!("no terminals") };
     (rd, wr, held)
 }
 
@@ -689,12 +687,18 @@ async fn start_sized_in_holder(path: &Path, name: &str, script: &str, marker: &s
         cols: 80,
         rows,
     };
-    proto::send(&mut wr, &spawn).await.unwrap();
-    assert!(matches!(proto::recv(&mut rd).await.unwrap(), Some(FromHolder::Spawned { id: 1, .. })));
-    proto::send(&mut wr, &ToHolder::Watch { id: 1, from: 0 }).await.unwrap();
+    say(&mut wr, &spawn).await;
+    loop {
+        match hear(&mut rd).await {
+            Some(FromHolder::Started { started: hp::Started { id: 1, .. }, .. }) => break,
+            Some(FromHolder::Limits(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    say(&mut wr, &ToHolder::Watch { id: 1, from: 0 }).await;
     let mut seen = Vec::new();
     while !String::from_utf8_lossy(&seen).contains(marker) {
-        if let Some(FromHolder::Output { bytes, .. }) = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap() {
+        if let Some(FromHolder::Output { bytes, .. }) = timeout(WAIT, hear(&mut rd)).await.unwrap() {
             seen.extend(bytes);
         }
     }
@@ -727,7 +731,7 @@ async fn two_holders_of_one_build_each_get_their_own_saved_screens_back() {
     let mut alice = Client::connect(&old).await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 2 }
+        ServerMsg::HandoverOk { id: 1, terminals: 2 }
     );
 
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
@@ -782,9 +786,9 @@ async fn a_program_that_ends_during_a_handover_is_reported_as_ended_not_lost() {
     // Wait (as a daemon would see it) until the program has ended.
     let (mut rd, mut wr, held) = as_a_daemon(&holder_socket(&home.0)).await;
     let quitter = held.iter().find(|h| h.name == "quitter/1").unwrap();
-    proto::send(&mut wr, &ToHolder::Watch { id: quitter.id, from: quitter.end }).await.unwrap();
+    say(&mut wr, &ToHolder::Watch { id: quitter.id, from: quitter.end }).await;
     loop {
-        if let Some(FromHolder::Exited { .. }) = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap() {
+        if let Some(FromHolder::Exited { .. }) = timeout(WAIT, hear(&mut rd)).await.unwrap() {
             break;
         }
     }
@@ -831,10 +835,8 @@ async fn someone_else_saying_hello_to_a_holder_doesnt_take_it_from_its_daemon() 
     alice.attach("work").await;
 
     let (r, w) = tokio::net::UnixStream::connect(holder_socket(&home.0)).await.unwrap().into_split();
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    proto::send(&mut wr, &Hello { pid: 1, ..Hello::new("0.1.0", "intruder") }).await.unwrap();
-    let _: Hello = proto::recv(&mut rd).await.unwrap().unwrap();
-    let answer: Option<FromHolder> = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap();
+    let (mut rd, _wr, _) = greet(r, w, &Hello { pid: 1, ..Hello::new("0.1.0", "intruder") }).await;
+    let answer = timeout(WAIT, hear(&mut rd)).await.unwrap();
     assert_eq!(answer, Some(FromHolder::Busy));
 
     alice.send(ClientMsg::Input(b"still-mine\r".to_vec().into())).await;
@@ -871,6 +873,13 @@ fn forward_to(conns: &Conns, mut inbound: tokio::net::UnixStream, to: PathBuf) {
 
 impl Proxy {
     fn start(listen: &Path, to: PathBuf) -> Proxy {
+        // It speaks for the holder on `to`: where that holder says its
+        // major and nothing beside `listen` does yet (a holder's socket
+        // moved away leaves its major file), it says the same.
+        let (theirs, says) = (yori_daemon::holder::major_file(&to), yori_daemon::holder::major_file(listen));
+        if theirs.exists() && !says.exists() {
+            std::fs::copy(theirs, says).unwrap();
+        }
         let listener = tokio::net::UnixListener::bind(listen).unwrap();
         let forward = Arc::new(AtomicBool::new(true));
         let accepted = Arc::new((AtomicUsize::new(0), tokio::sync::Notify::new()));
@@ -1090,7 +1099,7 @@ impl Proxy {
 /// as the test needs, however loaded the machine (never unreachable for
 /// the wait running out).
 async fn patient_daemon(home: &Path) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.into()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.holder_hello_wait = WAIT;
     started(config).await
 }
@@ -1339,7 +1348,7 @@ async fn a_holder_that_isnt_answering_during_a_restart_keeps_its_terminals_and_t
     alice.until_screen_shows("before-42").await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
 
     // The holder keeps running, but the next daemon gets no answer from
@@ -1391,7 +1400,8 @@ async fn a_holder_that_keeps_hanging_up_is_reached_again_with_a_growing_wait() {
     std::fs::create_dir_all(home.0.join("holders")).unwrap();
     let path = home.0.join("holders").join("in-process-flap.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
-    // A holder with one terminal that hangs up as soon as it has said so.
+    // A holder of legacy (no major file) with one terminal that hangs up
+    // as soon as it has said so.
     let (at_tx, mut at) = tokio::sync::mpsc::unbounded_channel::<tokio::time::Instant>();
     let flapping = tokio::spawn(async move {
         loop {
@@ -1399,22 +1409,12 @@ async fn a_holder_that_keeps_hanging_up_is_reached_again_with_a_growing_wait() {
             let _ = at_tx.send(tokio::time::Instant::now());
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-            let _: Option<Hello> = proto::recv(&mut rd).await.unwrap_or_default();
-            let hello = Hello { pid: 1, instance: 77, ..Hello::new("0.1.0", "aaaaaaaaaaaa") };
-            let held = hp::Held {
-                id: 1,
-                name: "flap".into(),
-                command: "fake".into(),
-                pid: 1,
-                cols: 80,
-                rows: 24,
-                start: 0,
-                end: 0,
-                exited: None,
-            };
+            let _: Option<legacy::Hello> = proto::recv(&mut rd).await.unwrap_or_default();
+            let hello = legacy_holder::hello(legacy::REVISION, "aaaaaaaaaaaa", 77);
+            let held = legacy_holder::held(1, "flap", "fake", 0);
             let _ = proto::send(&mut wr, &hello).await;
-            let _ = proto::send(&mut wr, &FromHolder::Terminals(vec![held])).await;
-            let _ = proto::send(&mut wr, &FromHolder::StartedFolders(vec![])).await;
+            let _ = proto::send(&mut wr, &legacy::FromHolder::Terminals(vec![held])).await;
+            let _ = proto::send(&mut wr, &legacy::FromHolder::StartedFolders(vec![])).await;
         }
     });
 
@@ -1448,7 +1448,7 @@ async fn a_holder_that_keeps_hanging_up_is_reached_again_with_a_growing_wait() {
 
 /// The saved screen of terminal `name` in `home`'s restart.state, decoded.
 fn saved_screen(home: &Path, name: &str) -> yori_vt::Screen {
-    let state::Loaded::Restart(r) = state::load_restart(home).unwrap() else { panic!("nothing saved") };
+    let Some(r) = state::load_restart(home).unwrap().value() else { panic!("nothing saved") };
     let s = r.screens.into_iter().find(|s| s.name == format!("{name}/1")).expect("its screen was saved");
     let state::SavedImage::Snapshot { format, ghostty, bytes } = s.screen else { panic!("saved as a redraw") };
     assert_eq!(Some(format), yori_vt::snapshot_format(&bytes));
@@ -1521,14 +1521,14 @@ async fn a_saved_screen_that_cant_be_restored_is_rebuilt_never_ended() {
     let ours = yori_vt::snapshot_format(&good.snapshot().unwrap()).unwrap();
     let saved = state::Restart {
         events: None,
-        saved_by: build("aaaaaaaaaaaa"),
+        saved_by: (&build("aaaaaaaaaaaa")).into(),
         screens: vec![
             screen("damaged", h1.instance(), snapshot(ours, b"GHOSTSNP\x01\x00 not records")),
             screen("foreign", h2.instance(), snapshot(ours + 1, &good.snapshot().unwrap())),
         ],
     };
     state::make_dir(&home.0).unwrap();
-    state::save_restart(&home.0, &saved).unwrap();
+    state::save_restart(&home.0, &saved, &mut Default::default()).unwrap();
 
     let d = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut alice = Client::connect(&d).await;
@@ -1616,7 +1616,7 @@ async fn without_cgroups_each_program_gets_rlimit_nproc_and_status_says_per_user
     // read back with the shell's builtins (a fork might be refused by it;
     // dash calls it `ulimit -p`).
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.limits.process_cap = 32;
     // A user far below the cap (the real count would be above 32).
     config.limits.user_tasks = || Some(1);
@@ -1656,7 +1656,7 @@ async fn without_cgroups_a_user_already_near_the_cap_gets_none_and_is_told_why()
     // A count given, not thousands of real processes: 4000 is within an
     // eighth of a 4096 cap (or over a lower limit the user already has).
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.limits.user_tasks = || Some(4000);
     let (log, said) = {
         let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -1711,7 +1711,7 @@ type Kept = Vec<(u64, String, Vec<(u64, u32, Option<String>)>)>;
 async fn saved_sessions(home: &Path, n: usize) -> state::SessionsFile {
     // Once the time is up, what it keeps then (the caller's check says how it differs).
     let saved = eventually(WAIT, async || {
-        let saved = state::load_sessions(home).unwrap().unwrap();
+        let saved = state::load_sessions(home).unwrap().value().unwrap();
         if saved.sessions.len() == n { Ok(saved) } else { Err(saved) }
     })
     .await;
@@ -1765,7 +1765,7 @@ async fn sessions_come_back_whole_and_unchanged_after_a_restart_and_after_a_cras
     // A planned restart.
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 4 }
+        ServerMsg::HandoverOk { id: 1, terminals: 4 }
     );
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut bob = Client::connect(&new).await;
@@ -1824,45 +1824,44 @@ async fn sessions_come_back_whole_and_unchanged_after_a_restart_and_after_a_cras
 
 #[tokio::test]
 async fn format_4_state_from_the_first_sessions_builds_comes_back_in_sessions_state() {
-    // As a format 4 daemon left it: each record held its whole session.
+    // As a format 4 daemon left it: each record held its whole session,
+    // and its terminal runs on in a holder of legacy at an older revision.
     let home = Scratch::new();
-    let old = daemon(&home.0, build("aaaaaaaaaaaa")).await;
-    let mut alice = Client::connect(&old).await;
-    alice.create("pair", &["cat"]).await;
-    assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
-    let (records, _) = state::load_terminals(&home.0).unwrap().unwrap();
-    let r = &records.records[0];
-    let session = r.session.clone().unwrap();
+    std::fs::create_dir_all(home.0.join("holders")).unwrap();
+    let listener = tokio::net::UnixListener::bind(home.0.join("holders").join("4343.sock")).unwrap();
+    let (said, _heard) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(legacy_holder::serve(listener, 2, "pair/1".into(), said));
+    let session = 0x0000_0000_0000_0b0b_u64;
     type V4 = (
         Option<String>,
         u64,
         u64,
         String,
         String,
-        Option<yori_daemon::holder::sweep::Session>,
+        // The program's session as legacy wrote it: its id, when it started.
+        Option<(u32, Option<u64>)>,
         Option<String>,
         Option<(u64, String, bool, String, u32, Option<String>)>,
     );
     let v4: (Vec<V4>,) = (vec![(
-        r.socket.clone(),
-        r.instance,
-        r.terminal,
-        r.name.clone(),
-        r.token.clone(),
-        r.program_session,
-        r.cgroup.clone(),
-        Some((session.session, "pair".into(), false, "pair".into(), 1, None)),
+        Some("4343.sock".into()),
+        legacy_holder::INSTANCE,
+        1,
+        "pair/1".into(),
+        yori_daemon::holder::sweep::new_token().unwrap(),
+        None,
+        None,
+        Some((session, "pair".into(), false, "pair".into(), 1, None)),
     )],);
     let mut bytes = 4u32.to_be_bytes().to_vec();
     bytes.extend(postcard::to_stdvec(&v4).unwrap());
     state::make_dir(&home.0).unwrap();
     state::write_atomic(&state::terminals_file(&home.0), &bytes).unwrap();
-    std::fs::remove_file(state::sessions_file(&home.0)).unwrap();
 
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut bob = Client::connect(&new).await;
     let now = kept(&mut bob).await;
-    assert_eq!((now[0].0, now[0].1.as_str(), now[0].2[0].1), (session.session, "pair", 1), "{now:?}");
+    assert_eq!((now[0].0, now[0].1.as_str(), now[0].2[0].1), (session, "pair", 1), "{now:?}");
     let saved = saved_sessions(&home.0, 1).await;
     assert_eq!(saved.sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["pair"], "in its own file now");
     bob.end("pair").await;
@@ -2031,11 +2030,11 @@ async fn a_handover_whose_screens_cant_be_written_carries_on_in_a_new_epoch() {
     let ServerMsg::Snapshot { epoch, seq, .. } = alice.reply().await else { panic!("no snapshot") };
     // Saving the screens fails: what was written can't be trusted to be gone.
     let unwritable = Unwritable::new(&home.0);
-    alice.send(ClientMsg::Handover { id: 2, successor: build("bbbbbbbbbbbb"), force: true, check: false }).await;
-    let (mut refused, mut fresh) = (false, None);
-    while !refused || fresh.is_none() {
+    let handed = alice.hand_over(build("bbbbbbbbbbbb"), true, false).await;
+    assert!(matches!(handed, ServerMsg::Error { .. }), "{handed:?}");
+    let mut fresh = None;
+    while fresh.is_none() {
         match alice.next().await {
-            ServerMsg::Error { id: Some(2), .. } => refused = true,
             ServerMsg::Missed => {}
             ServerMsg::Snapshot { id: None, epoch, seq, .. } => fresh = Some((epoch, seq)),
             ServerMsg::Event { .. }
@@ -2044,7 +2043,7 @@ async fn a_handover_whose_screens_cant_be_written_carries_on_in_a_new_epoch() {
             | ServerMsg::ControlMoved(_)
             | ServerMsg::AccessChanged
             | ServerMsg::HistoryAdded { .. } => {}
-            other => panic!("expected the refusal, Missed and a fresh snapshot, got {other:?}"),
+            other => panic!("expected Missed and a fresh snapshot, got {other:?}"),
         }
     }
     drop(unwritable);
@@ -2094,7 +2093,7 @@ async fn listed(c: &mut Client) -> Vec<(String, u32, yori_proto::TerminalState, 
 
 /// The terminals `sessions.state` names, by session and number, with their keep flag and whether they exited.
 fn on_disk(home: &Path) -> Vec<(String, u32, bool, bool)> {
-    let file = state::load_sessions(home).unwrap().unwrap();
+    let file = state::load_sessions(home).unwrap().value().unwrap();
     file.sessions
         .into_iter()
         .flat_map(|s| s.terminals.into_iter().map(move |t| (s.name.clone(), t.number, t.keep, t.ended.is_some())))
@@ -2112,7 +2111,10 @@ async fn a_program_that_exits_just_after_the_last_handover_write_is_listed_exite
     // The handover writes for the next daemon for the last time, then stops
     // before letting go of the holders: the program exits just then.
     let hold = old.pause_after_sealing();
-    alice.send(ClientMsg::Handover { id: 0, successor: build("bbbbbbbbbbbb"), force: false, check: false }).await;
+    let mut asker = Asker::on(&old, Grant::Machine).await;
+    let asked =
+        ClientMsg::Handover { id: 1, successor: successor_of(&build("bbbbbbbbbbbb")), force: false, check: false };
+    let handing = tokio::spawn(async move { asker.ask(asked).await });
     timeout(WAIT, hold.reached.notified()).await.expect("the handover never sealed");
     write_fifo(later, b"go\n".to_vec()).await;
     // Its holder says so, and the old daemon hears it: it leaves the
@@ -2122,7 +2124,7 @@ async fn a_program_that_exits_just_after_the_last_handover_write_is_listed_exite
         .await
         .unwrap_or_else(|()| panic!("the old daemon never heard it end: {:?}", said.lock().unwrap()));
     hold.let_go();
-    assert!(matches!(alice.reply().await, ServerMsg::HandoverOk { .. }));
+    assert!(matches!(handing.await.unwrap(), ServerMsg::HandoverOk { .. }));
     drop(alice);
     // The next daemon finds it in its holder, ended: listed exited, code 7.
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
@@ -2189,7 +2191,7 @@ async fn a_kept_start_is_answered_only_once_the_file_says_it_started() {
         }
     };
     // Read the moment `Created` came: not pending, kept.
-    let file = state::load_sessions(&home.0).unwrap().unwrap();
+    let file = state::load_sessions(&home.0).unwrap().value().unwrap();
     assert_eq!(answer, ServerMsg::Created { id: 0, terminal: "pair/1".into() });
     second.let_go();
     let entry = file.sessions.iter().flat_map(|s| &s.terminals).find(|e| e.keep && e.command == "cat").cloned();
@@ -2210,9 +2212,10 @@ async fn a_kept_start_whose_start_cant_be_written_down_is_refused_and_leaves_not
     let mut alice = Client::connect(&d).await;
     let folder = home.0.join("pair");
     std::fs::create_dir_all(&folder).unwrap();
-    // Its place is written down, pending; then `state/` turns read-only, so
-    // the write saying it started can't be made.
-    let hold = d.pause_before_applying();
+    // Its place and its record are written down, its program started;
+    // then `state/` turns read-only, so the write saying it started can't
+    // be made.
+    let hold = d.pause_before_listing_start();
     let _go = LetGo(hold.clone());
     let (command, cwd) = (Some(vec!["cat".to_string()]), Some(folder.display().to_string()));
     alice
@@ -2227,7 +2230,7 @@ async fn a_kept_start_whose_start_cant_be_written_down_is_refused_and_leaves_not
             conversation: None,
         })
         .await;
-    timeout(WAIT, hold.reached.notified()).await.expect("its place was never written down");
+    timeout(WAIT, hold.reached.notified()).await.expect("its program never started");
     let dir = home.0.join("state");
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     hold.let_go();
@@ -2241,7 +2244,7 @@ async fn a_kept_start_whose_start_cant_be_written_down_is_refused_and_leaves_not
     // so no daemon brings it back.
     assert!(listed(&mut alice).await.is_empty());
     assert!(alice.status().await.terminals.is_empty(), "the started program is still there");
-    let file = state::load_sessions(&home.0).unwrap().unwrap();
+    let file = state::load_sessions(&home.0).unwrap().value().unwrap();
     assert!(file.sessions.iter().flat_map(|s| &s.terminals).all(|e| e.pending), "{file:?}");
 }
 
@@ -2251,7 +2254,7 @@ async fn a_remove_that_comes_as_the_terminal_exits_leaves_no_screen_behind() {
     let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut alice = Client::connect(&d).await;
     alice.create("pair", &["cat"]).await;
-    let id = state::load_sessions(&home.0).unwrap().unwrap().sessions[0].terminals[0].id;
+    let id = state::load_sessions(&home.0).unwrap().value().unwrap().sessions[0].terminals[0].id;
     // It exits, and is removed before its last screen is written down.
     let mut settled = d.last_screens_settled();
     let hold = d.pause_before_removing_ended();
@@ -2286,12 +2289,12 @@ async fn a_program_that_exits_as_a_daemon_starts_keeps_its_screen() {
     alice.create("pair", &["/bin/sh", "-c", &script]).await;
     alice.attach("pair").await;
     alice.until_screen_shows("last-words").await;
-    let id = state::load_sessions(&home.0).unwrap().unwrap().sessions[0].terminals[0].id;
+    let id = state::load_sessions(&home.0).unwrap().value().unwrap().sessions[0].terminals[0].id;
     // A restart, whose next daemon stops just before it prunes the
     // screens; the program exits then.
     assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
     drop(alice);
-    let mut config = Config::new(Some(home.0.clone()), None, build("bbbbbbbbbbbb"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("bbbbbbbbbbbb"), Launch::InProcess, Vec::new());
     let hold = Arc::new(yori_daemon::test_hooks::holds::HoldEnded::default());
     config.before_pruning = Some(hold.clone());
     let _go = LetGo(hold.clone());
@@ -2346,7 +2349,7 @@ async fn exited_screens_are_kept_when_the_sessions_file_is_a_newer_builds_or_was
         for id in [0x11u64, 0x22] {
             state::save_screen(&home.0, id, b"last screen").unwrap();
         }
-        // A newer build's file, or one of this format that can't be decoded.
+        // A later release's file, or one of this format that can't be decoded.
         let mut bytes = header.to_be_bytes().to_vec();
         bytes.extend([0xff; 16]);
         std::fs::write(state::sessions_file(&home.0), &bytes).unwrap();
@@ -2417,14 +2420,15 @@ async fn a_refused_kept_start_never_comes_back_after_a_crash_nor_does_one_left_p
         folder: Some(folder.display().to_string()),
         ended: None,
         pending: true,
-        started_by: None,
+        started_by: yori_daemon::RecordedStarter::Unnamed,
+        token_hash: None,
         started_name: None,
         parent: None,
         outlive: false,
         conversation: None,
     };
     let session = state::SessionRecord { id: 0x99, name: "tmp".into(), terminals: vec![pending] };
-    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![session] }).unwrap();
+    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![session] }, &mut Default::default()).unwrap();
     let last = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut carol = Client::connect(&last).await;
     assert!(listed(&mut carol).await.is_empty(), "a pending entry came back as a shell");
@@ -2501,6 +2505,10 @@ async fn a_change_that_cant_be_written_down_is_refused_and_changes_nothing() {
     alice.create("pair", &["cat"]).await;
     alice.create("gone", &["cat"]).await;
     alice.end("gone").await;
+    // An exit is listed before the sessions file says so, which is written
+    // in the background after it: the file is read once that write is done.
+    let mut settled = d.last_screens_settled();
+    timeout(WAIT, settled.wait_for(|n| *n >= 1)).await.expect("its exit was never written down").unwrap();
     let before = listed(&mut alice).await;
     let disk = on_disk(&home.0);
     let dir = home.0.join("state");
@@ -2599,7 +2607,7 @@ async fn a_terminal_whose_record_never_landed_before_a_crash_comes_back_with_its
     let late = [before[0].2[1].0, before[1].2[0].0];
     // Answered only once its record is on disk: a crash right after the
     // answer finds which holder has it.
-    let (records, _) = state::load_terminals(&home.0).unwrap().unwrap();
+    let (records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
     let recorded = |id: u64| records.records.iter().any(|r| r.session.as_ref().is_some_and(|s| s.id == id));
     assert!(late.iter().all(|&id| recorded(id)), "{records:?}");
 
@@ -2609,15 +2617,15 @@ async fn a_terminal_whose_record_never_landed_before_a_crash_comes_back_with_its
     // `pair/tests` still pending (written down before its start).
     assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
     std::fs::remove_file(state::restart_file(&home.0)).unwrap();
-    let (mut records, _) = state::load_terminals(&home.0).unwrap().unwrap();
+    let (mut records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
     records.records.retain(|r| !r.session.as_ref().is_some_and(|s| late.contains(&s.id)));
     assert_eq!(records.records.len(), 1, "{records:?}");
-    state::save_terminals(&home.0, &records).unwrap();
-    let mut file = state::load_sessions(&home.0).unwrap().unwrap();
+    state::save_terminals(&home.0, &records, &mut Default::default()).unwrap();
+    let mut file = state::load_sessions(&home.0).unwrap().value().unwrap();
     for e in file.sessions.iter_mut().flat_map(|s| &mut s.terminals).filter(|e| e.id == late[0]) {
         e.pending = true;
     }
-    state::save_sessions(&home.0, &file).unwrap();
+    state::save_sessions(&home.0, &file, &mut Default::default()).unwrap();
 
     // Each comes back as itself: its id, number and name, in its session,
     // kept if it was, and the kept one only once (no fresh shell beside it).
@@ -2644,7 +2652,7 @@ async fn a_terminal_whose_record_never_landed_before_a_crash_comes_back_with_its
 async fn crash_with_no_records(home: &Path, c: &mut Client) {
     assert!(matches!(c.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
     std::fs::remove_file(state::restart_file(home)).unwrap();
-    state::save_terminals(home, &state::Terminals::default()).unwrap();
+    state::save_terminals(home, &state::Terminals::default(), &mut Default::default()).unwrap();
 }
 
 /// A holder that doesn't answer until the test says so, but may yet (as
@@ -2718,6 +2726,55 @@ async fn a_kept_terminal_with_no_record_waits_for_its_silent_holder_and_comes_ba
     assert_eq!(now, [("work".into(), 1, yori_proto::TerminalState::Running, true)]);
     assert_eq!(kept(&mut bob).await, before);
     bob.end("work").await;
+}
+
+/// A helper's parent whose holder isn't answering yet may still run: the
+/// helper isn't taken for orphaned, and runs on while it waits.
+#[tokio::test]
+async fn a_helper_whose_parent_waits_for_its_silent_holder_runs_on() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // SAFETY: geteuid has no memory effects.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: running as root, who may connect anyway");
+        return;
+    }
+    // The parent in the first build's holder, the helper in the next's.
+    let home = Scratch::new();
+    let first = daemon(&home.0, build("aaaaaaaaaaaa")).await;
+    let mut alice = Client::connect(&first).await;
+    alice.create("parent", &["cat"]).await;
+    let parents = holder_socket(&home.0);
+    assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
+    let second = daemon(&home.0, build("bbbbbbbbbbbb")).await;
+    let mut alice = Client::connect(&second).await;
+    alice.create("helper", &["cat"]).await;
+    crash_with_no_records(&home.0, &mut alice).await;
+    make_helper_of(&home.0, "helper", "parent");
+    std::fs::set_permissions(&parents, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let third = daemon(&home.0, build("cccccccccccc")).await;
+    let mut bob = Client::connect(&third).await;
+    bob.attach("helper").await;
+    bob.send(ClientMsg::Input(b"still-here\r".to_vec().into())).await;
+    bob.until_screen_shows("still-here").await;
+    std::fs::set_permissions(&parents, std::fs::Permissions::from_mode(0o600)).unwrap();
+    bob.status_until(all_answering).await;
+    bob.end("helper").await;
+    bob.end("parent").await;
+}
+
+/// Make the terminal of session `helper` in `home`'s sessions file a
+/// helper of the terminal of session `parent`, not to outlive it.
+fn make_helper_of(home: &Path, helper: &str, parent: &str) {
+    let state::Loaded::Read { value: mut file, mut kept } = state::load_sessions(home).unwrap() else {
+        panic!("unread")
+    };
+    let terminal_of = |name: &str| file.sessions.iter().position(|s| s.name == name).expect("no such session");
+    let (helper, parent) = (terminal_of(helper), terminal_of(parent));
+    let parent = file.sessions[parent].terminals[0].id;
+    let entry = &mut file.sessions[helper].terminals[0];
+    (entry.parent, entry.outlive) = (Some(parent), false);
+    state::save_sessions(home, &file, &mut kept).unwrap();
 }
 
 #[tokio::test]
@@ -2919,7 +2976,7 @@ async fn a_start_is_answered_only_once_its_record_is_written() {
     let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut alice = Client::connect(&d).await;
     alice.create("first", &["cat"]).await;
-    let records = |home: &Path| state::load_terminals(home).unwrap().unwrap().0.records.len();
+    let records = |home: &Path| state::load_terminals(home).unwrap().value().unwrap().0.records.len();
     for (name, keep) in [("plain", false), ("kept", true)] {
         // Settled first: only `first` runs, and the write that drops the
         // last one's record (it ended) has landed, so no other write lands
@@ -2970,8 +3027,12 @@ async fn a_start_is_answered_only_once_its_record_is_written() {
     alice.end("first").await;
 }
 
+/// A start whose record can't be written before its program starts is
+/// refused, kept or not, and nothing is started: a program running with
+/// no record would come back after a crash with no one's authority but
+/// the owner's.
 #[tokio::test]
-async fn a_kept_start_whose_record_cant_be_written_is_refused_and_leaves_nothing_running() {
+async fn a_start_whose_record_cant_be_written_first_is_refused_and_starts_nothing() {
     let home = Scratch::new();
     let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut alice = Client::connect(&d).await;
@@ -2988,21 +3049,19 @@ async fn a_kept_start_whose_record_cant_be_written_is_refused_and_leaves_nothing
         let (command, cwd) = (Some(vec!["cat".to_string()]), Some(folder.display().to_string()));
         ClientMsg::Create { id: 0, name: None, command, cwd, cols: 80, rows: 24, keep: Some(keep), conversation: None }
     };
-    alice.send(start(true)).await;
-    let refused = alice.reply().await;
-    assert!(
-        matches!(&refused, ServerMsg::Error { message, .. } if message.contains("it wasn't started")),
-        "{refused:?}"
-    );
-    let now = listed(&mut alice).await;
-    assert!(now.iter().all(|t| t.0 == "first"), "{now:?}");
+    for keep in [true, false] {
+        alice.send(start(keep)).await;
+        let refused = alice.reply().await;
+        assert!(
+            matches!(&refused, ServerMsg::Error { message, .. } if message.contains("its record couldn't be written")),
+            "kept {keep}: {refused:?}"
+        );
+        let now = listed(&mut alice).await;
+        assert!(now.iter().all(|t| t.0 == "first"), "kept {keep}: {now:?}");
+        assert_eq!(alice.status().await.terminals.len(), 1, "kept {keep}: a program was started");
+    }
     assert!(on_disk(&home.0).iter().all(|t| t.0 == "first"), "{:?}", on_disk(&home.0));
-    // One not kept is still started: it was written down before it
-    // started, and is found there by its address after a crash.
-    alice.send(start(false)).await;
-    assert!(matches!(alice.reply().await, ServerMsg::Created { .. }));
     std::fs::remove_dir_all(&records).unwrap();
-    alice.end("work").await;
     alice.end("first").await;
 }
 
@@ -3082,7 +3141,7 @@ async fn what_a_person_has_seen_survives_a_planned_restart() {
         .expect("the turn never ended");
     alice.send(ClientMsg::Seen { turn: 1 }).await;
     eventually(WAIT, async || {
-        let kept = state::load_terminals(&home.0).unwrap().unwrap().0;
+        let kept = state::load_terminals(&home.0).unwrap().value().unwrap().0;
         if kept.records.iter().any(|r| r.seen == [(state::Seer::Owners, 1)] && r.turns == 1) {
             Ok(())
         } else {
@@ -3093,7 +3152,7 @@ async fn what_a_person_has_seen_survives_a_planned_restart() {
     .unwrap_or_else(|records| panic!("never written: {records:?}"));
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut bob = Client::connect(&new).await;
@@ -3116,7 +3175,7 @@ async fn a_conversation_whose_terminal_isnt_listed_yet_is_refused_all_the_same()
     assert_eq!(created, ServerMsg::Created { id: 0, terminal: "work/1".into() });
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
     // No saved screen, and the holder doesn't answer the next daemon.
     std::fs::remove_file(state::restart_file(&home.0)).unwrap();
@@ -3165,16 +3224,17 @@ async fn a_holder_that_hangs_up_before_saying_where_its_terminals_started_is_rea
         folder: None,
         ended: None,
         pending: true,
-        started_by: None,
+        started_by: yori_daemon::RecordedStarter::Unnamed,
+        token_hash: None,
         started_name: None,
         parent: None,
         outlive: false,
         conversation: Some(c.clone()),
     };
     let record = state::SessionRecord { id: 0x0000_0000_0000_0a0a, name: "work".into(), terminals: vec![entry] };
-    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![record] }).unwrap();
-    // Its holder hangs up after its terminal list the first time, and
-    // answers whole after.
+    state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![record] }, &mut Default::default()).unwrap();
+    // Its holder, of legacy (no major file), hangs up after its terminal
+    // list the first time, and answers whole after.
     let path = home.0.join("holders").join("in-process-late.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     let answering = tokio::spawn(async move {
@@ -3183,27 +3243,17 @@ async fn a_holder_that_hangs_up_before_saying_where_its_terminals_started_is_rea
             let (stream, _) = listener.accept().await.unwrap();
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-            let _: Option<Hello> = proto::recv(&mut rd).await.unwrap_or_default();
-            let hello = Hello { pid: 1, instance: 78, ..Hello::new("0.1.0", "aaaaaaaaaaaa") };
-            let held = hp::Held {
-                id: 1,
-                name: "work/1".into(),
-                command: "an-agent".into(),
-                pid: 1,
-                cols: 80,
-                rows: 24,
-                start: 0,
-                end: 0,
-                exited: None,
-            };
+            let _: Option<legacy::Hello> = proto::recv(&mut rd).await.unwrap_or_default();
+            let hello = legacy_holder::hello(legacy::REVISION, "aaaaaaaaaaaa", 78);
+            let held = legacy_holder::held(1, "work/1", "an-agent", 0);
             let _ = proto::send(&mut wr, &hello).await;
-            let _ = proto::send(&mut wr, &FromHolder::Terminals(vec![held])).await;
+            let _ = proto::send(&mut wr, &legacy::FromHolder::Terminals(vec![held])).await;
             if std::mem::take(&mut first) {
                 continue;
             }
-            let folder = hp::StartedFolder { id: 1, folder: Some("/somewhere".into()) };
-            let _ = proto::send(&mut wr, &FromHolder::StartedFolders(vec![folder])).await;
-            while let Ok(Some(_)) = proto::recv::<_, ToHolder>(&mut rd).await {}
+            let folder = legacy::StartedFolder { id: 1, folder: Some("/somewhere".into()) };
+            let _ = proto::send(&mut wr, &legacy::FromHolder::StartedFolders(vec![folder])).await;
+            while let Ok(Some(_)) = proto::recv::<_, legacy::ToHolder>(&mut rd).await {}
         }
     });
 

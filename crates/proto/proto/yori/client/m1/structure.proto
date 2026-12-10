@@ -1,0 +1,244 @@
+// The structure documents (D23): each shared session's tabs and splits, and
+// this machine's pins and groups, as listings tell them and as edits ask to
+// change them; and moving a terminal of a shared session to a private
+// session. Edits name ids, never positions, and the daemon applies them
+// one at a time, each change an event.
+//
+// A part, an axis or a pinned item this build doesn't know refuses the
+// message it is in: what a client may do with a pane or a pin rests on
+// it, and a daemon uses a later release's kind only with a client whose
+// capabilities say it reads it.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/people.proto";
+
+// A session's structure, in its listing: its tabs in order.
+message Structure {
+  repeated Tab tabs = 1;
+  // Why it can't be changed now, if it can't: every edit is then refused.
+  optional string read_only = 2;
+  // How many of its tabs the daemon keeps without showing them (a later
+  // release's, which this daemon can't show): none of them is in `tabs`.
+  uint64 kept_unseen = 3;
+
+  // One tab: its panes and splits, flat, in preorder: a split is followed
+  // by its first part, then its second.
+  message Tab {
+    uint64 id = 1;
+    repeated Part parts = 2;
+  }
+
+  message Part {
+    oneof kind {
+      // A pane, showing a terminal of the session.
+      Pane pane = 1;
+      // A split of the two parts after it.
+      Split split = 2;
+    }
+
+    message Pane {
+      uint64 id = 1;
+      uint64 terminal = 2;
+    }
+
+    message Split {
+      uint64 id = 1;
+      Axis axis = 2;
+      // The first part's share, in ten-thousandths.
+      uint32 ratio = 3;
+    }
+  }
+
+  // Which way a split puts its two parts.
+  enum Axis {
+    AXIS_UNSPECIFIED = 0;
+    // Side by side: the second part right of the first.
+    AXIS_RIGHT = 1;
+    // One above the other: the second part below the first.
+    AXIS_DOWN = 2;
+  }
+}
+
+// This machine's pins and groups, in order: in the snapshot of an Owner of
+// the machine subscribed to every session, and in each change after it.
+message Pins {
+  repeated Pinned pinned = 1;
+  // Why they can't be changed now, if they can't.
+  optional string read_only = 2;
+  // How many pinned items the daemon keeps without showing them (a later
+  // release's): an item at the top, with its group's pins, or a pin in no
+  // item there. None of them is in `pinned`.
+  uint64 kept_unseen = 3;
+
+  // A pin, or a named group of pins (at least two).
+  message Pinned {
+    oneof item {
+      Pin pin = 1;
+      Group group = 2;
+    }
+  }
+
+  // A pinned folder, its path there as resolved.
+  message Pin {
+    uint64 id = 1;
+    bytes path = 2;
+  }
+
+  message Group {
+    uint64 id = 1;
+    string name = 2;
+    repeated Pin pins = 3;
+  }
+}
+
+// Owners and Editors of `session` (a name or `#<id>`): one edit to its
+// structure. Answered `Done`; the change comes as an event.
+message Arrange {
+  string session = 1;
+  oneof edit {
+    // Give a session with no tabs these.
+    Begin begin = 2;
+    AddTab add_tab = 3;
+    // Close a tab, with every pane in it.
+    CloseTab close_tab = 4;
+    MoveTab move_tab = 5;
+    Split split = 6;
+    ClosePane close_pane = 7;
+    SetRatio set_ratio = 8;
+    Show show = 9;
+  }
+
+  message Begin {
+    repeated Structure.Tab tabs = 1;
+  }
+
+  // A new tab of one pane `pane` showing `terminal`, before tab `before`
+  // (none: at the end).
+  message AddTab {
+    uint64 tab = 1;
+    uint64 pane = 2;
+    uint64 terminal = 3;
+    optional uint64 before = 4;
+  }
+
+  message CloseTab {
+    uint64 tab = 1;
+  }
+
+  // Move a tab before tab `before` (none: to the end).
+  message MoveTab {
+    uint64 tab = 1;
+    optional uint64 before = 2;
+  }
+
+  // Split `pane`: its place becomes split `split`, half each, of it and a
+  // new pane `new` showing `terminal`.
+  message Split {
+    uint64 pane = 1;
+    Structure.Axis axis = 2;
+    uint64 split = 3;
+    uint64 new = 4;
+    uint64 terminal = 5;
+  }
+
+  message ClosePane {
+    uint64 pane = 1;
+  }
+
+  // Set a split's ratio, its first part's share in ten-thousandths.
+  message SetRatio {
+    uint64 split = 1;
+    uint32 ratio = 2;
+  }
+
+  // Show `terminal` in `pane` from now on.
+  message Show {
+    uint64 pane = 1;
+    uint64 terminal = 2;
+  }
+}
+
+// Owner of the machine only: one edit to its pins and groups. Answered
+// `Done`; the change comes as an event.
+message EditPins {
+  oneof edit {
+    Pin pin = 1;
+    // Unpin a pin, or a group with its pins.
+    Unpin unpin = 2;
+    Group group = 3;
+    Ungroup ungroup = 4;
+    Rename rename = 5;
+    Move move = 6;
+  }
+
+  // Pin the folder at `path` (absolute, or under the daemon's home) as
+  // `pin`, before item `before` at the top (none: at the end).
+  message Pin {
+    uint64 pin = 1;
+    bytes path = 2;
+    optional uint64 before = 3;
+  }
+
+  message Unpin {
+    uint64 item = 1;
+  }
+
+  // Drag `pin` onto `onto`: onto a lone pin, a new group `group` of the
+  // two; onto a group or a pin in one, it joins that group.
+  message Group {
+    uint64 pin = 1;
+    uint64 onto = 2;
+    uint64 group = 3;
+  }
+
+  // Drag `pin` out of its group, to the top before `before` (none: at the
+  // end).
+  message Ungroup {
+    uint64 pin = 1;
+    optional uint64 before = 2;
+  }
+
+  message Rename {
+    uint64 group = 1;
+    string name = 2;
+  }
+
+  // Move a pin or a group within where it is, before `before` there (none:
+  // at the end).
+  message Move {
+    uint64 item = 1;
+    optional uint64 before = 2;
+  }
+}
+
+// An Owner of its session: move `terminal`, of a shared session, to a new
+// private session of the asker's own, with its helpers. Answered
+// `MovedPrivate`.
+message MovePrivate {
+  string terminal = 1;
+}
+
+// The answer to `MovePrivate`: the new session's id, and the terminal's
+// address there.
+message MovedPrivate {
+  uint64 session = 1;
+  string terminal = 2;
+}
+
+// A change: `session`'s structure is this now, whole.
+message SessionStructure {
+  uint64 session = 1;
+  Structure structure = 2;
+}
+
+// A change: `terminal` left `session`, taken by `by`, an Owner of it, into
+// a private session of their own, in place of its removal. `to` is that
+// session's id, listed first, for a subscriber who may see it.
+message TakenPrivate {
+  uint64 session = 1;
+  uint64 terminal = 2;
+  Person by = 3;
+  optional uint64 to = 4;
+}

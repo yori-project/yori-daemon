@@ -4,16 +4,24 @@
 //! are, and what each end says of them, so that a new connection on
 //! another path can carry on exactly where the old one left off.
 //!
-//! Each frame is its length (4 bytes, big-endian) and then the frame
-//! (postcard, D5). A connection's first stream starts with the protocol's
-//! bytes. The stream of each connection that takes its place starts with
-//! [`Frame::Resume`] from the end that dialed, answered
+//! Each frame is its length (4 bytes, big-endian) and then the frame, in
+//! the protocol major its connection's name settled ([`Framed`]): major
+//! 1's `MoveFrame` ([`m1`]) on `yori-movable/1` and `yori-move/1`, legacy's
+//! frozen frames on `yori-movable` and `yori-move`. A move may settle
+//! another major than the connection it carries on began in: each
+//! connection's frames are in its own, and the protocol's bytes inside
+//! them stay in theirs. A connection's first stream starts with the
+//! protocol's bytes. The stream of each connection that takes its place
+//! starts with [`Frame::Resume`] from the end that dialed, answered
 //! [`Frame::Resumed`], and then [`Frame::Moved`] from the end that dialed
 //! once it carries on there.
 
-use serde::{Deserialize, Serialize};
+mod m1;
+
+use crate::legacy::quic::moving::Frame as Legacy;
 use std::io::{Error, ErrorKind};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use yori_proto::major::Major;
 
 /// The most bytes of the protocol one frame carries.
 pub(crate) const MOST_DATA: usize = 16 << 10;
@@ -23,10 +31,10 @@ const MOST_FRAME: usize = MOST_DATA + 64;
 
 /// Which connection a move is for: exported from the TLS session of the
 /// connection it started on, so only its two ends know it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Token(pub [u8; 16]);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Frame {
     /// Bytes of the protocol, the first of them at `at` in it. Bytes
     /// sent again after a move come again with where they were: the end
@@ -49,61 +57,53 @@ pub(crate) enum Frame {
     Moved { delivered: u64 },
 }
 
-impl Frame {
-    /// Write it to `to`.
-    pub(crate) async fn write(&self, to: &mut (impl AsyncWrite + Unpin + ?Sized)) -> std::io::Result<()> {
-        let body = postcard::to_stdvec(self).map_err(Error::other)?;
+/// One half of a stream of frames, in the major its connection settled.
+pub(crate) struct Framed<S> {
+    pub stream: S,
+    pub major: Major,
+}
+
+impl<S> Framed<S> {
+    pub(crate) fn new(stream: S, major: Major) -> Framed<S> {
+        Framed { stream, major }
+    }
+}
+
+impl<S: AsyncWrite + Unpin> Framed<S> {
+    /// Write `frame`, taken whole so its bytes are encoded without a copy.
+    pub(crate) async fn write(&mut self, frame: Frame) -> std::io::Result<()> {
+        let body = match self.major {
+            Major::Legacy => return Legacy::from(frame).write(&mut self.stream).await,
+            Major::One => m1::encode(frame),
+        };
         let len = u32::try_from(body.len()).map_err(Error::other)?;
         let mut framed = Vec::with_capacity(body.len() + 4);
         framed.extend_from_slice(&len.to_be_bytes());
         framed.extend_from_slice(&body);
-        to.write_all(&framed).await
+        self.stream.write_all(&framed).await
     }
+}
 
-    /// The next frame from `from`. An error of [`ErrorKind::InvalidData`]:
-    /// the stream carried something that isn't a frame. Any other: the
-    /// stream ended or broke.
-    pub(crate) async fn read(from: &mut (impl AsyncRead + Unpin + ?Sized)) -> std::io::Result<Frame> {
+impl<S: AsyncRead + Unpin> Framed<S> {
+    /// The next frame. `None`: a frame of a kind a later release of the
+    /// major added, which this build passes over. An error of
+    /// [`ErrorKind::InvalidData`]: the stream carried something that isn't
+    /// a frame. Any other: the stream ended or broke.
+    pub(crate) async fn read(&mut self) -> std::io::Result<Option<Frame>> {
+        if self.major == Major::Legacy {
+            return Ok(Some(Legacy::read(&mut self.stream).await?.into()));
+        }
         let mut len = [0u8; 4];
-        from.read_exact(&mut len).await?;
+        self.stream.read_exact(&mut len).await?;
         let len = u32::from_be_bytes(len) as usize;
         if len > MOST_FRAME {
             return Err(Error::new(ErrorKind::InvalidData, format!("a frame of {len} bytes is more than one carries")));
         }
         let mut body = vec![0u8; len];
-        from.read_exact(&mut body).await?;
-        postcard::from_bytes(&body).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+        self.stream.read_exact(&mut body).await?;
+        m1::decode(&body)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn frames_read_back_as_written_and_too_big_or_broken_ones_are_refused_as_such() {
-        let frames = [
-            Frame::Data { at: 3, bytes: vec![7; MOST_DATA] },
-            Frame::Ack(1 << 40),
-            Frame::Finish { at: 9 },
-            Frame::Resume { token: Token([3; 16]), number: 2 },
-            Frame::Resumed { delivered: 12 },
-            Frame::Moved { delivered: 14 },
-        ];
-        let mut wire = Vec::new();
-        for frame in &frames {
-            frame.write(&mut wire).await.unwrap();
-        }
-        let mut reading = wire.as_slice();
-        for frame in &frames {
-            assert_eq!(&Frame::read(&mut reading).await.unwrap(), frame);
-        }
-        let ended = Frame::read(&mut reading).await.unwrap_err();
-        assert_eq!(ended.kind(), ErrorKind::UnexpectedEof, "the end of the stream");
-
-        let too_big = (MOST_FRAME as u32 + 1).to_be_bytes();
-        assert_eq!(Frame::read(&mut too_big.as_slice()).await.unwrap_err().kind(), ErrorKind::InvalidData);
-        let not_a_frame = [0, 0, 0, 2, 0xff, 0xff];
-        assert_eq!(Frame::read(&mut not_a_frame.as_slice()).await.unwrap_err().kind(), ErrorKind::InvalidData);
-    }
-}
+mod tests;

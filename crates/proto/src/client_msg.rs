@@ -4,7 +4,7 @@ mod request;
 
 use crate::{
     Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PinEdit,
-    ReachKind, Replace, Resume, Role, SshAddress, Stamp, relay, shape,
+    ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, relay,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -51,13 +51,8 @@ pub enum ClientMsg {
         cols: u16,
         rows: u16,
         keep: Option<bool>,
-        /// [`CONVERSATION_SINCE`](crate::CONVERSATION_SINCE), in the other side's shape: `None` from
-        /// an older client, and never sent to an older daemon.
-        #[serde(
-            default,
-            skip_serializing_if = "shape::before_conversation",
-            deserialize_with = "shape::since_conversation"
-        )]
+        /// The agent's conversation its program runs, if it was started
+        /// with one.
         conversation: Option<Conversation>,
     },
     /// Start another terminal in `session` (its Owners and Editors), named
@@ -74,11 +69,6 @@ pub enum ClientMsg {
         rows: u16,
         keep: Option<bool>,
         /// As `Create`'s.
-        #[serde(
-            default,
-            skip_serializing_if = "shape::before_conversation",
-            deserialize_with = "shape::since_conversation"
-        )]
         conversation: Option<Conversation>,
     },
     /// Become a member of `session`, with the role this connection's grant
@@ -127,13 +117,10 @@ pub enum ClientMsg {
     Status {
         id: u64,
     },
-    /// Owner of the machine only. Ask the daemon to hand its terminals over
-    /// to `successor` (another build) and exit: it saves every screen, lets
-    /// go of its holders, removes its socket, replies `HandoverOk`, and
-    /// exits once this connection closes. With `check`, it only says
-    /// whether it would. Refused for an older build or another protocol
-    /// generation unless `force`.
-    Handover {
+    /// Legacy's `Handover`, with legacy's build info: said only to a
+    /// daemon of 0.1.1, and refused by every daemon of the versioning
+    /// flow, `force` or not, since 0.1.1 can't read its files.
+    LegacyHandover {
         id: u64,
         successor: BuildInfo,
         force: bool,
@@ -342,9 +329,7 @@ pub enum ClientMsg {
         /// The device that let this home in there, as a join's answer named
         /// it ([`letter`](crate::letter)): kept by the daemon with the machine's record, for
         /// the sessions `gives` names (every one, for an Owner). None erases
-        /// no letter kept. Chat's version ([`CHAT_SINCE`](crate::CHAT_SINCE)), in the other
-        /// side's shape.
-        #[serde(default, skip_serializing_if = "shape::before_chat", deserialize_with = "shape::since_chat")]
+        /// no letter kept.
         let_in_by: Option<[u8; 32]>,
     },
     /// Owner of the machine only. Dial `who` (a machine's name, key, or a
@@ -456,18 +441,9 @@ pub enum ClientMsg {
     },
 
     // Channel 0: restarting in place.
-    /// Owner of the machine only, and never over the network: as
-    /// `Handover`, without `check`. The daemon decides how. One its service
-    /// manager started (`yori daemon --service`) copies the binary it was
-    /// started from (never a path a client names) to its build's private
-    /// copy, refuses it unless it is `successor`, hands over as `Handover`
-    /// does but keeps its socket and its lock, replies
-    /// `HandingOverInPlace`, and once this connection closes (or 5 s after
-    /// the answer) replaces itself with that copy in the same process (the
-    /// same pid). Any other daemon hands over exactly as `Handover` does
-    /// and replies `HandoverOk`, and the asker starts the successor. Only
-    /// to a daemon whose `Welcome` lists `"in-place"`.
-    HandoverInPlace {
+    /// Legacy's `HandoverInPlace`: refused as [`ClientMsg::LegacyHandover`]
+    /// is.
+    LegacyHandoverInPlace {
         id: u64,
         successor: BuildInfo,
         force: bool,
@@ -664,8 +640,7 @@ pub enum ClientMsg {
     /// [`MAX_HISTORY_PAGE`](crate::MAX_HISTORY_PAGE)) before entry number
     /// `before`, or the newest of all. Reply `SessionHistory`. Anyone else is
     /// refused as for a session they may not see. Version 22
-    /// (`"session-history"`): a daemon of an older version refuses only this
-    /// request.
+    /// (`"session-history"`).
     SessionHistory {
         id: u64,
         session: String,
@@ -687,8 +662,7 @@ pub enum ClientMsg {
     /// the turns counted, and tells it only to that person's subscriptions
     /// ([`AgentInfo::seen`](crate::AgentInfo::seen)). A client that says it falsely misreports only
     /// its own person. Taken only while this connection watches the
-    /// terminal. Version 24 ([`SEEN_SINCE`](crate::SEEN_SINCE), `"seen"`); never sent to an
-    /// older daemon.
+    /// terminal.
     Seen {
         turn: u64,
     },
@@ -952,5 +926,28 @@ pub enum ClientMsg {
         session: String,
         chat: Bytes,
         through: u64,
+    },
+
+    // Channel 0: the hand-over, in major 1 alone.
+    /// Owner of the machine only, and never over the network. Hand the
+    /// terminals over to `successor` once it is checked (protocol.md, "The
+    /// successor check", which `force` doesn't move), reply `HandoverOk`,
+    /// and exit once this connection closes. With `check`, only say whether
+    /// it would.
+    Handover {
+        id: u64,
+        successor: Successor,
+        force: bool,
+        check: bool,
+    },
+    /// As `Handover`, without `check`, to a daemon whose `Welcome` lists
+    /// `"in-place"`: one its service manager started replies
+    /// `HandingOverInPlace` and, once this connection closes, execs its
+    /// build's copy in the same process; any other hands over as `Handover`
+    /// does.
+    HandoverInPlace {
+        id: u64,
+        successor: Successor,
+        force: bool,
     },
 }

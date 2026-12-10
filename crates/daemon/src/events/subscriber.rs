@@ -17,16 +17,13 @@ pub(super) struct Sub {
     /// Its connection, and the person it is (D26): who is "you" to it.
     pub(super) conn: u64,
     pub(super) person: Person,
-    /// The version its connection said hello in: it is never sent a change
-    /// added since.
-    pub(super) version: u32,
     /// Who has access changed since it was last told: it is
     /// sent `AccessChanged`, which takes no seq. Only for an Owner of the
-    /// machine in 20 or later.
+    /// machine.
     pub(super) access: bool,
     /// Session histories' new entries it hasn't been sent yet, by session: each
     /// goes as `HistoryAdded`, which takes no seq. Only for an Owner of the
-    /// machine in 22 or later.
+    /// machine.
     pub(super) history: VecDeque<(u64, yori_proto::HistoryEntry)>,
     /// Only this session, if it asked for one.
     pub(super) only: Option<u64>,
@@ -102,27 +99,8 @@ impl Sub {
     /// subscriber may see. A session it may see but hasn't been sent (its
     /// grant gave it one since) is sent whole, as it is now, first.
     pub(super) fn offer(&mut self, seq: u64, change: &Change, shown: &BTreeMap<u64, SessionInfo>) {
-        // Whether a session is shared is news only from 26: an older subscriber
-        // is sent the session whole in its place, in its own shape, so its seqs
-        // have no gap to resync on. A terminal taken private (27) leaves its
-        // session for an older one as a removed one does.
-        let (whole, older);
-        let change = match change {
-            Change::Shared { session, .. } if self.version < yori_proto::SHARED_SINCE => match shown.get(session) {
-                Some(listing) => {
-                    whole = Change::SessionAdded(listing.clone());
-                    &whole
-                }
-                None => return,
-            },
-            Change::TakenPrivate { session, terminal, .. } if change.since() > self.version => {
-                older = Change::TerminalRemoved { session: *session, terminal: *terminal };
-                &older
-            }
-            other => other,
-        };
-        // Nothing it can't read, and nothing that is one subscriber's own.
-        if self.missed || change.since() > self.version || matches!(change, Change::Role { .. }) {
+        // Nothing that is one subscriber's own.
+        if self.missed || matches!(change, Change::Role { .. }) {
             return;
         }
         let Some(id) = change.session() else {

@@ -10,9 +10,14 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use yori_proto::holder::{self as hp, ToHolder};
 
+/// A holder's answer to come to a start: begun, or why not.
+pub type Answer = oneshot::Receiver<Result<Begun, String>>;
+
 impl Link {
-    /// Ask the holder to start a program; returns its id and the answer to come.
-    pub fn spawn(&self, mut spawn: ToHolder) -> Result<(u64, oneshot::Receiver<Result<Begun, String>>)> {
+    /// An id for a program to start here ([`Link::spawn_as`]), never
+    /// given again, so what the program will be is written down under it
+    /// before the holder is asked.
+    pub fn reserve(&self) -> Result<u64> {
         let mut inner = self.inner.lock().unwrap();
         if inner.closed {
             bail!("the holder is closing");
@@ -24,16 +29,50 @@ impl Link {
             bail!("the holder has no terminal ids left");
         };
         inner.next_id = id.checked_add(1);
+        Ok(id)
+    }
+
+    /// No id up to `id` is given from now on ([`Link::reserve`]).
+    pub fn ids_after(&self, id: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        let after = id.checked_add(1);
+        inner.next_id = match (inner.next_id, after) {
+            (Some(next), Some(after)) => Some(next.max(after)),
+            _ => None,
+        };
+    }
+
+    /// Ask the holder to start a program as `id`, which [`Link::reserve`]
+    /// gave; returns the answer to come.
+    pub fn spawn_as(&self, id: u64, mut spawn: ToHolder) -> Result<Answer> {
         if let ToHolder::Spawn { id: slot, .. } = &mut spawn {
             *slot = id;
         }
-        let (tx, rx) = oneshot::channel();
-        inner.pending.insert(id, tx);
+        let mut inner = self.inner.lock().unwrap();
+        let answer = Self::awaited(&mut inner, id)?;
         let _ = self.out.send(spawn);
-        Ok((id, rx))
+        Ok(answer)
     }
 
-    /// Ask the holder (revision 5) to run an exec (`exec`, a
+    /// As [`Link::spawn_as`], the request lost on its way: the answer
+    /// awaited for `id` comes only as the connection ends. For tests of a
+    /// connection that breaks before the holder reads a start.
+    #[cfg(feature = "test-hooks")]
+    pub fn spawn_lost(&self, id: u64) -> Result<Answer> {
+        Self::awaited(&mut self.inner.lock().unwrap(), id)
+    }
+
+    /// The answer to come for program `id`, while the holder isn't closing.
+    fn awaited(inner: &mut Inner, id: u64) -> Result<Answer> {
+        if inner.closed {
+            bail!("the holder is closing");
+        }
+        let (tx, rx) = oneshot::channel();
+        inner.pending.insert(id, tx);
+        Ok(rx)
+    }
+
+    /// Ask the holder (of legacy, revision 5 or later) to run an exec (`exec`, a
     /// [`ToHolder::Exec`]), then send it `stdin` and close it: returns its
     /// id, its start to come, and what it says from then on.
     #[allow(clippy::type_complexity)] // the three things a caller waits on
@@ -42,7 +81,7 @@ impl Link {
         mut exec: ToHolder,
         stdin: Option<bytes::Bytes>,
     ) -> Result<(u64, oneshot::Receiver<Result<Begun, String>>, mpsc::UnboundedReceiver<ExecEvent>)> {
-        if self.revision < 5 {
+        if !self.speaks.has(5) {
             bail!("its holder is of an older build, which can't run commands: `yori restart` moves it onto this one");
         }
         let mut inner = self.inner.lock().unwrap();
@@ -132,10 +171,10 @@ impl Link {
     }
 
     /// This daemon won't watch the holder's terminal `id` (it can't show
-    /// it): a holder of revision 4 or later stops holding it back at once
-    /// (`Release`). An older one holds it until its own cap (5 s) runs out.
+    /// it): the holder stops holding it back at once (`Release`). One of
+    /// legacy before revision 4 holds it until its own cap (5 s) runs out.
     pub fn wont_watch(&self, id: u64) {
-        if self.revision >= 4 {
+        if self.speaks.has(4) {
             let _ = self.out.send(ToHolder::Release { id });
         }
     }

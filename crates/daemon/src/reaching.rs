@@ -5,7 +5,7 @@
 use crate::Daemon;
 use crate::adopt::{restore, running_first};
 use crate::adopt_on_start::Unanswered;
-use crate::link::{Handshake, Link};
+use crate::link::{Handshake, Introduced, Link, Unspoken};
 use crate::log::log;
 use crate::task_guard::TaskGuard;
 use crate::terminal::Terminal;
@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::AsyncRead;
-use yori_proto::holder::{Held, Hello};
+use yori_proto::holder::Held;
 use yori_proto::{self as proto, HolderInfo};
 
 /// The first wait before trying a holder again; each try that fails
@@ -59,7 +59,7 @@ impl Daemon {
             }
             let Some(d) = daemon.upgrade() else { return };
             if !d.handing_over.load(Ordering::SeqCst) {
-                let (hello, why, never) = match tokio::net::UnixStream::connect(&path).await {
+                let (introduced, why, never) = match tokio::net::UnixStream::connect(&path).await {
                     Err(e)
                         if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) =>
                     {
@@ -67,8 +67,7 @@ impl Daemon {
                     }
                     Err(e) => (None, format!("it can't be reached: {e}"), false),
                     Ok(stream) => {
-                        let (r, w) = stream.into_split();
-                        match Link::connect(r, w, &d.hello(), Some(path.clone()), d.config.holder_hello_wait).await {
+                        match d.connect_holder(&path, stream).await {
                             Handshake::Spoken(link, held, rd) => {
                                 link.set_backoff(next_retry(wait));
                                 link.delay_watches(d.config.watch_delay);
@@ -82,11 +81,11 @@ impl Daemon {
                                 wait = next_retry(wait);
                                 continue;
                             }
-                            Handshake::Unspoken { hello, why, never } => (hello, why, never),
+                            Handshake::Unspoken(Unspoken { introduced, why, never }) => (introduced, why, never),
                         }
                     }
                 };
-                if d.still_not_answering(&path, hello, why, never, !failed) {
+                if d.still_not_answering(&path, introduced, why, never, !failed) {
                     d.never_answers().await;
                 }
                 failed = true;
@@ -101,17 +100,24 @@ impl Daemon {
     /// this daemon can speak to (`never`), the terminals no record names,
     /// held for whichever holder may have them, aren't held for it: true
     /// when that has just become so ([`Daemon::never_answers`]).
-    fn still_not_answering(&self, path: &Path, hello: Option<Hello>, why: String, never: bool, first: bool) -> bool {
+    fn still_not_answering(
+        &self,
+        path: &Path,
+        introduced: Option<Introduced>,
+        why: String,
+        never: bool,
+        first: bool,
+    ) -> bool {
         let mut unanswered = self.unanswered.lock().unwrap();
         let Some(u) = unanswered.get_mut(path) else { return false };
         let now_never = never && !u.never;
         u.never = never;
-        if let Some(h) = hello {
-            u.info.build = h.build.clone();
-            u.info.version = h.version.clone();
+        if let Some(h) = introduced {
+            u.info.build = h.hello.build;
+            u.info.version = h.hello.release;
             u.info.generation = h.generation;
             u.info.revision = h.revision;
-            u.info.pid = Some(h.pid);
+            u.info.pid = Some(h.hello.pid);
         }
         u.info.problem = Some(why.clone());
         if first {
@@ -182,11 +188,11 @@ impl Daemon {
             );
         }
         // Another holder on its socket: the one it replaced is gone.
-        let (name, instance) = (path.file_name().map(|n| n.to_string_lossy().into_owned()), link.hello.instance);
+        let (name, instance) = (path.file_name().map(PathBuf::from), link.hello.instance);
         self.sweep_records(|r| r.socket == name && r.instance != instance);
         // Before they carry on, so their screens aren't kept once they do.
         self.write_unreachable_screens(&terminals).await;
-        self.readopt(link, held, rd, terminals);
+        self.readopt(link, held, rd, terminals).await;
         self.release_held(Some(path), "no holder had it");
         self.prune_builds();
         true
@@ -197,13 +203,13 @@ impl Daemon {
     async fn holder_died(&self, path: &Path, why: &str) {
         let _one = self.adopting.lock().await;
         let Some(u) = self.unanswered.lock().unwrap().remove(path) else { return };
-        let _ = std::fs::remove_file(path);
+        crate::holder::remove_dead(path);
         for s in &u.terminals {
             log!(self.config.log, "yori: terminal {} was lost: its holder is gone ({why})", s.address());
             self.lose(s);
         }
         self.release_held(Some(path), "its holder is gone");
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map(PathBuf::from);
         self.sweep_records(|r| r.socket == name);
         self.write_unreachable_screens(&[]).await;
         self.prune_builds();
@@ -262,16 +268,7 @@ impl Daemon {
         wait: Duration,
         problem: String,
     ) {
-        let info = HolderInfo {
-            build: link.build().into(),
-            version: link.hello.version.clone(),
-            generation: link.hello.generation,
-            revision: link.revision,
-            pid: Some(link.hello.pid),
-            terminals: 0,
-            current: false,
-            problem: Some(problem),
-        };
+        let info = HolderInfo { terminals: 0, problem: Some(problem), ..link.holder_info() };
         let mut unanswered = self.unanswered.lock().unwrap();
         let u = unanswered.entry(path.clone()).or_insert(Unanswered {
             info,
@@ -286,7 +283,7 @@ impl Daemon {
 
     /// A new connection to a holder whose old one broke: its terminals
     /// carry on through it, from the output each had applied.
-    fn readopt<R: AsyncRead + Unpin + Send + 'static>(
+    async fn readopt<R: AsyncRead + Unpin + Send + 'static>(
         &self,
         link: Arc<Link>,
         held: Vec<Held>,
@@ -294,10 +291,12 @@ impl Daemon {
         terminals: Vec<Arc<Terminal>>,
     ) {
         let mut by_id: BTreeMap<u64, Arc<Terminal>> = terminals.into_iter().map(|s| (s.holder_id(), s)).collect();
+        let tokens = self.programs_tokens(&link, &held).await;
         for h in running_first(held) {
+            let program_token = tokens.get(&h.id).map(String::as_str);
             let Some(s) = by_id.remove(&h.id) else {
                 let restored = restore(&h, None);
-                self.adopt_one(&link, h, restored);
+                self.adopt_one(&link, h, restored, program_token);
                 continue;
             };
             if let Some(code) = h.exited {
@@ -307,6 +306,7 @@ impl Daemon {
                 self.exited_terminal(&s);
                 continue;
             }
+            self.reached_starter(&link, &h, &s, program_token);
             s.answers_from(h.end);
             // The keys held for it meanwhile go first (Terminal::carry_on).
             if s.carry_on(&link).is_err() {

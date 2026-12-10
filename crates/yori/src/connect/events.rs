@@ -216,11 +216,14 @@ fn failure(e: &anyhow::Error) -> (String, Option<String>) {
 }
 
 #[cfg(test)]
-mod tests {
+mod golden;
+
+#[cfg(test)]
+pub(super) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;
 
-    fn scratch() -> std::path::PathBuf {
+    pub(in crate::connect) fn scratch() -> std::path::PathBuf {
         let mut template = *b"/tmp/yori-ev-XXXXXX\0";
         // SAFETY: a writable NUL-terminated template that outlives the call.
         let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };

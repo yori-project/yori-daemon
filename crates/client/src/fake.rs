@@ -1,8 +1,8 @@
 //! Tests only (the `test-hooks` feature): a daemon a test plays, on an
 //! in-memory connection, for a [`Client`] that is otherwise the real one.
 //! The test reads what the client sends, message by message, and sends
-//! what it likes back, in the shape a daemon of the version it plays sends
-//! it, so a client's view of a scripted daemon (of this version, or an
+//! what it likes back, as a daemon of the version it plays says it, so a
+//! client's view of a scripted daemon (of this version, or an
 //! older one) can be checked without a daemon: the app's panes and `yori
 //! attach` both hear the same stream.
 //!
@@ -18,6 +18,7 @@ pub use yori_proto as proto;
 use yori_proto::{ClientMsg, Greeting, ServerMsg, Welcome};
 
 pub mod control_script;
+pub mod in_major_one;
 
 /// The channel the daemon a test plays attaches a terminal on.
 pub const CHANNEL: u16 = 5;
@@ -47,7 +48,7 @@ impl FakeDaemon {
             .expect("the client sent nothing for 10 s")
             .expect("reading the client")
             .expect("the client hung up");
-        proto::decode_client_on(&frame, self.speaks).expect("a message the daemon can read")
+        proto::decode_on::<ClientMsg>(&frame).expect("a message the daemon can read")
     }
 
     /// The client's next message and its channel, if one comes within
@@ -70,9 +71,9 @@ impl FakeDaemon {
         }
     }
 
-    /// Send `msg` on `channel`, in the shape of the version it speaks.
+    /// Send `msg` on `channel`.
     pub async fn send(&mut self, channel: u16, msg: &ServerMsg) {
-        let frame = proto::encode_server_on(channel, msg, self.speaks).expect("a message this version can send");
+        let frame = proto::encode_on(channel, msg).expect("a message this version can send");
         proto::send_frame(&mut self.wr, Bytes::from(frame)).await.expect("the client hung up");
     }
 }

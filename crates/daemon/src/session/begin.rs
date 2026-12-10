@@ -4,6 +4,7 @@
 
 use super::{FALLBACK_NAME, Kept, MAX_NAME, Session, Sessions};
 use crate::state::TerminalEntry;
+use crate::structure::body::{KeptTabs, SessionTabs};
 use crate::structure::{self, Gone};
 use crate::terminal::{Place, Terminal, Who};
 use anyhow::{Result, bail};
@@ -44,6 +45,7 @@ impl Sessions {
             held: Vec::new(),
             written: Vec::new(),
             tabs: Vec::new(),
+            kept_tabs: KeptTabs::default(),
             gone: Gone::default(),
         };
         self.by_id.insert(id, session);
@@ -74,6 +76,7 @@ impl Sessions {
             held: Vec::new(),
             written: Vec::new(),
             tabs: Vec::new(),
+            kept_tabs: KeptTabs::default(),
             gone: Gone::default(),
         };
         self.by_id.insert(id, session);
@@ -127,7 +130,7 @@ impl Sessions {
         }
         let name = new.name.clone();
         let (events, read_only) = (self.events.clone(), self.read_only.clone());
-        let (from_shared, to_shared) = (self.shared.contains(&from), self.shared.contains(&to));
+        let (from_shared, to_shared) = (self.is_shared(from), self.is_shared(to));
         let ids: Vec<u64> = moving.iter().map(|t| t.id()).collect();
         let told = by.told(crate::terminal::Person::Owner);
         let mut members = BTreeMap::new();
@@ -234,6 +237,7 @@ impl Sessions {
             return;
         }
         let name = self.unique(&k.session_name);
+        let SessionTabs { shown: tabs, kept: kept_tabs } = self.waiting_tabs.remove(&k.session).unwrap_or_default();
         self.next_created = self.next_created.max(k.rank.saturating_add(1));
         let session = Session {
             id: k.session,
@@ -245,7 +249,8 @@ impl Sessions {
             members: BTreeMap::new(),
             held: Vec::new(),
             written: Vec::new(),
-            tabs: self.waiting_tabs.remove(&k.session).unwrap_or_default(),
+            tabs,
+            kept_tabs,
             gone: Gone::default(),
         };
         self.by_id.insert(k.session, session);

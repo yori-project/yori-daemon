@@ -3,7 +3,8 @@
 //! stream where the old one left off.
 //!
 //! The end that dialed moves it ([`move_to`]): it dials the new path
-//! (`yori-move`, expecting the other end's key) and says on it which
+//! (`yori-move/1`, then legacy's `yori-move`, expecting the other end's
+//! key; each connection's frames in the major its name settled) and says on it which
 //! connection it carries on, and which move this is ([`Frame::Resume`]).
 //! The other end's daemon lets that connection in as it would any other,
 //! by its key; only then is it heard ([`Connection::moves_in`]): its
@@ -18,10 +19,12 @@
 //! nothing has changed: a move turned away, unanswered or on a path that
 //! dies is given up, and the connection goes on where it was.
 
+use super::super::alpn::OFFERED_MOVE;
 use super::super::dial_on::{Handshake, dial_on};
 use super::super::through::{relayed_transport, straight_transport};
-use super::super::{ALPN_MOVE, Connection, Slot, Through, Timers, Via, handshake_time};
-use super::frame::{Frame, Token};
+use super::super::{Alpn, Connection, Slot, Through, Timers, Via, handshake_time};
+use super::frame::{Frame, Framed, Token};
+use super::pump::{Reader, Writer};
 use super::session::{Held, Session, Underlying};
 use super::sessions::Sessions;
 use crate::key::DeviceKey;
@@ -33,6 +36,7 @@ use quinn::AsyncUdpSocket;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::time::Instant;
+use yori_proto::major::Major;
 
 /// The label a connection's token is exported under.
 const TOKEN_LABEL: &[u8] = b"EXPORTER-yori-move";
@@ -80,10 +84,11 @@ pub(crate) struct Redial {
 }
 
 impl Redial {
-    /// A new connection by `way`, its handshake done. One back through the
-    /// relay waits for the place's connection there while it is made
-    /// afresh, for a handshake's time at most.
-    async fn connect(&self, way: Way) -> Result<Underlying, String> {
+    /// A new connection by `way`, its handshake done, and the major its
+    /// frames are in. One back through the relay waits for the place's
+    /// connection there while it is made afresh, for a handshake's time at
+    /// most.
+    async fn connect(&self, way: Way) -> Result<(Underlying, Major), String> {
         let peer = self.through.key;
         let (socket, to, via, endpoint, dial): (Arc<dyn AsyncUdpSocket>, SocketAddr, Via, _, _) = match way {
             Way::Straight(proof) => {
@@ -106,9 +111,15 @@ impl Redial {
         };
         let transport = transport.map_err(|e| format!("{e:#}"))?;
         let by = Instant::now() + handshake_time();
-        let how = Handshake { key: &self.key, expect: Expect::Key(peer), alpn: ALPN_MOVE, transport, endpoint, by };
+        let how = Handshake { key: &self.key, expect: Expect::Key(peer), alpns: OFFERED_MOVE, transport, endpoint, by };
         let (endpoint, answered) = dial_on(socket, to, how).await.map_err(|(_, why)| why)?;
-        Ok(Underlying { conn: answered.conn, via, held: Held::dialed(endpoint, dial) })
+        // A machine that shares no major of moving with this one: a later
+        // release's, past every major this build speaks.
+        let Alpn::Move(major) = answered.alpn else {
+            answered.conn.close(quinn::VarInt::from_u32(0), b"");
+            return Err("it shares no protocol major of moving with this machine".into());
+        };
+        Ok((Underlying { conn: answered.conn, via, held: Held::dialed(endpoint, dial) }, major))
     }
 }
 
@@ -127,9 +138,9 @@ pub(crate) struct Unmoved {
 /// switch is made to its end in a task of its own ([`switch`]).
 pub(crate) async fn move_to(session: &Arc<Session>, redial: &Redial, way: Way) -> Result<(), Unmoved> {
     session.pump().ok_or_else(Unmoved::default)?;
-    let next = redial.connect(way).await.map_err(|_| Unmoved::default())?;
+    let (next, major) = redial.connect(way).await.map_err(|_| Unmoved::default())?;
     let number = session.next_move();
-    let answered = match resumed(&next.conn, session.token, number).await {
+    let answered = match resumed(&next.conn, major, session.token, number).await {
         Ok(answered) => answered,
         Err(_) => {
             let closed_with = match next.conn.close_reason() {
@@ -156,27 +167,29 @@ async fn switch(session: Arc<Session>, next: Underlying, number: u64, answered: 
     #[cfg(feature = "test-hooks")]
     session.switching_held().await;
     // Lost with a path that dies now: the next move resends from there.
-    let _ = Frame::Moved { delivered: ours }.write(&mut send).await;
-    pump.go_on(Box::new(send), Box::new(recv), theirs);
+    let _ = send.write(Frame::Moved { delivered: ours }).await;
+    pump.go_on(boxed_writer(send), boxed_reader(recv), theirs);
     Ok(())
 }
 
 /// The other end's answer to a move: the stream the session carries on
 /// on, and how many bytes of this end's it has delivered.
 struct Answered {
-    send: quinn::SendStream,
-    recv: quinn::RecvStream,
+    send: Framed<quinn::SendStream>,
+    recv: Framed<quinn::RecvStream>,
     delivered: u64,
 }
 
-/// Say on `next` which session it may carry on, as move `number`: its
-/// stream, and how many bytes the other end has delivered.
-async fn resumed(next: &quinn::Connection, token: Token, number: u64) -> Result<Answered, String> {
+/// Say on `next`, whose frames are in `major`, which session it may carry
+/// on, as move `number`: its stream, and how many bytes the other end has
+/// delivered.
+async fn resumed(next: &quinn::Connection, major: Major, token: Token, number: u64) -> Result<Answered, String> {
     let saying = async {
-        let (mut send, mut recv) = next.open_bi().await.map_err(|e| e.to_string())?;
-        Frame::Resume { token, number }.write(&mut send).await.map_err(|e| e.to_string())?;
-        match Frame::read(&mut recv).await {
-            Ok(Frame::Resumed { delivered }) => Ok(Answered { send, recv, delivered }),
+        let (send, recv) = next.open_bi().await.map_err(|e| e.to_string())?;
+        let (mut send, mut recv) = (Framed::new(send, major), Framed::new(recv, major));
+        send.write(Frame::Resume { token, number }).await.map_err(|e| e.to_string())?;
+        match recv.read().await {
+            Ok(Some(Frame::Resumed { delivered })) => Ok(Answered { send, recv, delivered }),
             Ok(other) => Err(format!("it answered {other:?}")),
             Err(e) => Err(e.to_string()),
         }
@@ -214,15 +227,17 @@ impl Connection {
         let Resuming { session, number, mut send, mut recv } = self.resuming().await?;
         let pump = session.pump().ok_or_else(|| NotMovedIn::not_now("its stream isn't open yet"))?;
         let delivered = Frame::Resumed { delivered: pump.delivered() };
-        delivered.write(&mut send).await.map_err(|e| NotMovedIn::NotNow(e.to_string()))?;
+        send.write(delivered).await.map_err(|e| NotMovedIn::NotNow(e.to_string()))?;
         let moved = tokio::select! {
-            moved = Frame::read(&mut recv) => moved,
+            moved = recv.read() => moved,
             _ = session.ended() => return Err(NotMovedIn::no_such_session("the connection it carries on is over")),
         };
-        let Ok(Frame::Moved { delivered }) = moved else { return Err(NotMovedIn::not_now("it didn't carry on here")) };
+        let Ok(Some(Frame::Moved { delivered })) = moved else {
+            return Err(NotMovedIn::not_now("it didn't carry on here"));
+        };
         let _switching = session.switching().await;
         session.switch(self.underlying(), number).ok_or_else(|| NotMovedIn::not_now("a later move carries it on"))?;
-        pump.go_on(Box::new(send), Box::new(recv), delivered);
+        pump.go_on(boxed_writer(send), boxed_reader(recv), delivered);
         Ok(())
     }
 
@@ -236,9 +251,11 @@ impl Connection {
             .ok_or_else(|| NotMovedIn::not_now("it came from nowhere a connection that may move here was found at"))?;
         let accepted = tokio::time::timeout(handshake_time(), self.inner.accept_bi()).await;
         let opened = accepted.map_err(|_| NotMovedIn::not_now("it opened no stream"))?;
-        let (send, mut recv) = opened.map_err(|e| NotMovedIn::NotNow(e.to_string()))?;
-        let said = tokio::time::timeout(handshake_time(), Frame::read(&mut recv)).await;
-        let Ok(Ok(Frame::Resume { token, number })) = said else {
+        let (send, recv) = opened.map_err(|e| NotMovedIn::NotNow(e.to_string()))?;
+        let Some(major) = self.alpn.major() else { return Err(NotMovedIn::not_now("it agreed on no major")) };
+        let (send, mut recv) = (Framed::new(send, major), Framed::new(recv, major));
+        let said = tokio::time::timeout(handshake_time(), recv.read()).await;
+        let Ok(Ok(Some(Frame::Resume { token, number }))) = said else {
             return Err(NotMovedIn::not_now("it said no connection"));
         };
         let live = |session: &Arc<Session>| {
@@ -301,6 +318,23 @@ impl NotMovedIn {
 struct Resuming {
     session: Arc<Session>,
     number: u64,
-    send: quinn::SendStream,
-    recv: quinn::RecvStream,
+    send: Framed<quinn::SendStream>,
+    recv: Framed<quinn::RecvStream>,
+}
+
+/// A move's stream's halves, as a session's pump takes them.
+fn boxed_writer(send: Framed<quinn::SendStream>) -> Writer {
+    Framed::new(Box::new(send.stream), send.major)
+}
+
+fn boxed_reader(recv: Framed<quinn::RecvStream>) -> Reader {
+    Framed::new(Box::new(recv.stream), recv.major)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn release_agrees_with_legacy_on_the_token_label() {
+        assert_eq!(super::TOKEN_LABEL, crate::legacy::quic::moving::TOKEN_LABEL, "0.1.1 exports a token otherwise");
+    }
 }

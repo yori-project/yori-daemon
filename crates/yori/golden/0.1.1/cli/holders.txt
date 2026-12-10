@@ -1,0 +1,13 @@
+daemon s1 (build s2) (pid 4294967289)
+holder s8 (build s7)	pid 4294967284	4294967283 terminals; s14
+holder s16 (build s15)	pid 4294967276	4294967275 terminals; s22
+
+daemon s1 (build s2) (pid 4294967289)
+holder s8 (build s7)	pid 4294967284	current, 4294967283 terminals
+holder s16 (build s15)	pid 4294967276	current, 4294967275 terminals
+
+daemon s1 (build s2) (pid 4294967289)
+current holder: none yet (build s2 starts with the next terminal)
+holder s8 (build s7)	pid 4294967284	draining, 4294967283 terminals
+holder s16 (build s15)	pid 4294967276	draining, 4294967275 terminals
+

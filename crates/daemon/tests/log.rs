@@ -4,12 +4,14 @@
 
 use std::path::PathBuf;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use yori_daemon::holder::Holder;
 use yori_daemon::{Config, Daemon, Launch, Log, version};
 use yori_proto as proto;
-use yori_proto::holder::{self as hp, Hello};
+use yori_proto::holder as hp;
+use yori_proto::legacy::holder as legacy;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -46,22 +48,22 @@ async fn next(rx: &mut mpsc::UnboundedReceiver<String>) -> String {
 async fn a_daemon_logs_to_the_log_in_its_config() {
     let scratch = Scratch::new();
     let (log, mut logged) = captured();
-    let mut config = Config::new(None, None, version::info("in-process"), Launch::InProcess);
+    let mut config = Config::new(None, None, version::info("in-process"), Launch::InProcess, Vec::new());
     config.log = log;
     let daemon = Daemon::start(config).await.unwrap();
     let socket = scratch.0.join("daemon.sock");
     let listener = Daemon::bind_unix(&socket).unwrap();
     let serving = tokio::spawn(daemon.serve_unix(listener));
 
-    // A client of a protocol this build doesn't speak: let in, and the daemon
-    // logs it.
+    // A legacy client of a version this build doesn't speak: refused, and
+    // the daemon logs it.
     let (r, w) = tokio::net::UnixStream::connect(&socket).await.unwrap().into_split();
     let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
     proto::send_hello(&mut wr, &proto::Hello { version: 999, name: "from-the-future".into() }).await.unwrap();
     let reply = timeout(WAIT, proto::recv_greeting(&mut rd)).await.unwrap().unwrap();
-    assert!(matches!(reply, Some(proto::Greeting::Welcome(_))), "{reply:?}");
+    assert!(matches!(reply, Some(proto::Greeting::Refused(_))), "{reply:?}");
     let line = next(&mut logged).await;
-    assert!(line.starts_with("yori: a client of protocol 999 connected"), "{line}");
+    assert!(line.starts_with("yori: connection ended: this machine runs Yori"), "{line}");
     serving.abort();
 }
 
@@ -74,14 +76,22 @@ async fn a_holder_logs_to_the_log_it_was_given() {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let serving = tokio::spawn(holder.serve_unix(listener));
 
-    // A daemon of another generation: told who the holder is, then hung up on.
-    let (r, w) = tokio::net::UnixStream::connect(&socket).await.unwrap().into_split();
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    let theirs = Hello { generation: hp::GENERATION + 1, ..Hello::new("0.1.0", "aaaaaaaaaaaa") };
-    proto::send(&mut wr, &theirs).await.unwrap();
-    let mine: Option<Hello> = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap();
-    assert!(mine.is_some());
+    // A daemon of 0.1.1, which says its legacy hello: hung up on, and logged.
+    let (r, mut w) = tokio::net::UnixStream::connect(&socket).await.unwrap().into_split();
+    let theirs = legacy::Hello {
+        generation: legacy::GENERATION,
+        revision: legacy::REVISION,
+        version: "0.1.1".into(),
+        build: "aaaaaaaaaaaa".into(),
+        pid: 1,
+        instance: 0,
+    };
+    w.write_all(&legacy::frame(&postcard::to_stdvec(&theirs).unwrap()).unwrap()).await.unwrap();
+    let mut rd = hp::reader(r);
+    // Hung up on, unread bytes and all: an end or a reset, never a frame.
+    let heard = timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap();
+    assert!(!matches!(heard, Ok(Some(_))), "{heard:?}");
     let line = next(&mut logged).await;
-    assert!(line.starts_with("yori holder: daemon connection ended: a generation"), "{line}");
+    assert!(line.starts_with("yori holder: daemon connection ended: a daemon said a legacy hello"), "{line}");
     serving.abort();
 }

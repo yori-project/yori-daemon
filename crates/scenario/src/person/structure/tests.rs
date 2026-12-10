@@ -43,6 +43,7 @@ fn a_layout_is_written_as_the_story_reads_it() {
                 Tab { id: 7, parts: vec![pane(8, 104)] },
             ],
             read_only: None,
+            kept_unseen: 0,
         },
         role: None,
         shared: false,

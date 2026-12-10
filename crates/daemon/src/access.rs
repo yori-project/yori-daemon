@@ -25,7 +25,6 @@ use crate::state::SessionsFile;
 use crate::terminal::Terminal;
 use crate::{Conn, Daemon, TrustedConn, log};
 use anyhow::{Context as _, Result, bail};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use yori_net::PublicKey;
 use yori_net::trust::{Added, Trust, TrustRole};
@@ -150,15 +149,15 @@ impl Daemon {
     pub(crate) fn trust_info(&self, conn: &Conn) -> Result<TrustInfo> {
         self.machine_owner_only(conn)?;
         let (devices, members) = self.store(|t| (t.devices.clone(), t.members.clone()))?;
-        let devices = devices.iter().map(device_info).collect();
+        let devices = devices.iter().filter_map(device_info).collect();
         let members = members
             .into_iter()
             .map(|m| TrustedMember {
+                sessions: self.member_sessions(m.roles().map(|(session, role)| (session, Role::from(role)))),
                 name: m.name,
                 fingerprint: m.key.fingerprint(),
                 key: *m.key.as_bytes(),
                 since: m.since,
-                sessions: self.member_sessions(m.sessions.iter().map(|s| (s.session, Role::from(s.role)))),
             })
             .collect();
         Ok(TrustInfo { devices, members })
@@ -177,7 +176,7 @@ impl Daemon {
         let device =
             self.write_trust(move |t| Ok(t.add_device(key, &name, Added::Ssh, identity::now())?.clone())).await?;
         log!(self.config.log, "yori: {} ({}) is trusted as a device", device.name, key.fingerprint().short());
-        Ok(device_info(&device))
+        device_info(&device).context("the device just trusted lets nobody in")
     }
 
     /// `TrustName`: call a device or member something else here.
@@ -245,21 +244,16 @@ impl Daemon {
 
     /// Decide again which sessions are **shared** (D27): those
     /// a person other than this machine's owners has a role in. That is a
-    /// member's key the trust store gives one (a key that is also one of
-    /// this machine's devices is its owners', and doesn't count), or a key
-    /// a transport in this process gave a grant of sessions (the scenario
-    /// harness's people, tests). An invite not used yet gives nobody a role,
-    /// so it shares nothing. Told to the sessions, which drop a structure
-    /// that went solo. Nothing changes while the trust store can't be read.
+    /// member's key the trust store gives one, whether this release can
+    /// read it or not (a key that is also one of this machine's devices is
+    /// its owners', and doesn't count), or a key a transport in this
+    /// process gave a grant of sessions (the scenario harness's people,
+    /// tests). An invite not used yet gives nobody a role, so it shares
+    /// nothing. Told to the sessions, which drop a structure that went
+    /// solo. While the trust store can't be read, which sessions are
+    /// shared isn't known, and nothing is told.
     pub(crate) fn reshare(&self) {
-        let trusted = self.identity.read(|t| {
-            t.members
-                .iter()
-                .filter(|m| !t.devices.iter().any(|d| d.key == m.key))
-                .flat_map(|m| m.sessions.iter().map(|r| r.session))
-                .collect::<BTreeSet<u64>>()
-        });
-        let Some(mut shared) = trusted else { return };
+        let Some(mut shared) = self.identity.read(Trust::sessions_with_members) else { return };
         for grant in self.keyed.lock().unwrap().values() {
             shared.extend(grant.roles().unwrap_or_default().into_keys());
         }
@@ -332,15 +326,17 @@ impl Daemon {
     }
 }
 
-fn device_info(d: &yori_net::trust::Device) -> TrustedDevice {
-    TrustedDevice {
+/// Device `d` as `Trust` lists it: none for one that lets nobody in (how
+/// it was added is a later release's that this one can't read).
+fn device_info(d: &yori_net::trust::Device) -> Option<TrustedDevice> {
+    Some(TrustedDevice {
         name: d.name.clone(),
         fingerprint: d.key.fingerprint(),
         key: *d.key.as_bytes(),
-        added: d.added.into(),
+        added: (*d.added.known()?).into(),
         since: d.since,
         last_seen: d.last_seen,
-    }
+    })
 }
 
 /// Who has access to this machine, as `Trust` and `Invites` answer it, for

@@ -6,9 +6,9 @@
 //! the session history say anything of chat.
 
 use super::harness::{Link, Person, Room, Took, daemon};
+use crate::support::hand_over::{hand_over, successor};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use yori_daemon::version;
 use yori_proto::{ChatEnd, ChatRefusal, ClientMsg, HistoryEntry, Role, ServerMsg};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -69,8 +69,7 @@ async fn what_is_held_is_passed_by_the_next_daemon_after_a_restart() {
     ben.unwatch().await;
     room.alice.say("before the restart").await;
     assert_eq!(room.alice.take().await, Took::Own);
-    let successor = version::info("bbbbbbbbbbbb");
-    let (_, handed) = room.alice.link.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&room.d, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     // Once it handed over it relays nothing: the files are the next daemon's.
     let late = room.alice.chat.as_mut().unwrap().send(yori_chat::Text::new("too late").unwrap()).unwrap();
@@ -103,8 +102,7 @@ async fn a_chat_lives_on_after_a_crash_while_its_sessions_holder_is_slow_to_answ
     let ben = room.joined("ben", Role::Editor).await;
     let chat = ben.chat_id();
     // A crash: nothing saved for the next daemon but the state files.
-    let successor = version::info("bbbbbbbbbbbb");
-    let (_, handed) = room.alice.link.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&room.d, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     std::fs::remove_file(yori_daemon::state::restart_file(&room.home.0)).unwrap();
     // Its holder keeps running, but hangs up on the next daemon: the
@@ -280,7 +278,9 @@ async fn nothing_the_machine_keeps_holds_a_message_in_the_clear_or_a_chat_key_an
     for file in files_under(&room.home.0) {
         let bytes = std::fs::read(&file).unwrap();
         assert!(!holds(&bytes, SECRET_WORDS.as_bytes()), "{file:?} holds a message in the clear");
-        assert!(!holds(&bytes, b"7421"), "{file:?} holds part of a message in the clear");
+        // Its letters no hex can hold: a terminal's token, kept in hex,
+        // holds any run of digits by chance.
+        assert!(!holds(&bytes, b"ZEBRA"), "{file:?} holds part of a message in the clear");
         for secret in secrets {
             assert!(!holds(&bytes, secret), "{file:?} holds a chat key");
         }

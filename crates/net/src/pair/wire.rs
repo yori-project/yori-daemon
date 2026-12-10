@@ -1,17 +1,19 @@
 //! The frames of a `yori-pair` stream, each message in a length-prefixed
-//! frame.
+//! frame, in the protocol major its connection's name settled.
 
 use super::{MAX_MESSAGE, Msg, Unpaired, message_time};
 use anyhow::{Result, bail};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::mpsc;
+use yori_proto::major::Major;
 
 /// The frames of one `yori-pair` stream: messages sent, and messages read
 /// by a task of its own, so waiting for one can be given up at any point
 /// without losing part of the next.
 pub struct Wire {
     send: Box<dyn AsyncWrite + Unpin + Send>,
+    major: Major,
     read: mpsc::Receiver<std::result::Result<Msg, String>>,
     reading: tokio::task::AbortHandle,
 }
@@ -23,19 +25,24 @@ impl Drop for Wire {
 }
 
 impl Wire {
-    /// Messages over `recv` and `send` (a QUIC stream's halves, or a test's
-    /// pipe). Reading starts at once; at most a few messages wait to be
-    /// taken, so a peer that floods is held up by the stream's own window.
-    pub fn new(recv: impl AsyncRead + Unpin + Send + 'static, send: impl AsyncWrite + Unpin + Send + 'static) -> Wire {
+    /// Messages in `major` over `recv` and `send` (a QUIC stream's halves,
+    /// or a test's pipe). Reading starts at once; at most a few messages
+    /// wait to be taken, so a peer that floods is held up by the stream's
+    /// own window.
+    pub fn new(
+        major: Major,
+        recv: impl AsyncRead + Unpin + Send + 'static,
+        send: impl AsyncWrite + Unpin + Send + 'static,
+    ) -> Wire {
         let (tx, read) = mpsc::channel(4);
-        let reading = tokio::spawn(read_frames(recv, tx)).abort_handle();
-        Wire { send: Box::new(send), read, reading }
+        let reading = tokio::spawn(read_frames(major, recv, tx)).abort_handle();
+        Wire { send: Box::new(send), major, read, reading }
     }
 
     /// Send `msg`, within [`message_time`] (a peer that doesn't read is
     /// given up on).
     pub async fn send(&mut self, msg: &Msg) -> Result<()> {
-        let bytes = msg.encode()?;
+        let bytes = msg.encode(self.major)?;
         let mut frame = Vec::with_capacity(4 + bytes.len());
         frame.extend_from_slice(&u32::try_from(bytes.len()).expect("bounded").to_be_bytes());
         frame.extend_from_slice(&bytes);
@@ -62,12 +69,17 @@ impl Wire {
         let _ = tokio::time::timeout(Duration::from_secs(2), self.send.shutdown()).await;
     }
 
-    /// The next message, within `within`. Cancel-safe: dropping the wait
-    /// loses nothing.
+    /// The next message, within `within`. One that came but couldn't be
+    /// read is refused here, in its words, whatever step it came at, and
+    /// is an [`Unreadable`]. Cancel-safe until a message comes: dropping
+    /// the wait loses nothing.
     pub async fn recv_within(&mut self, within: Duration) -> Result<Msg> {
         match tokio::time::timeout(within, self.read.recv()).await {
             Ok(Some(Ok(msg))) => Ok(msg),
-            Ok(Some(Err(why))) => bail!("{why}"),
+            Ok(Some(Err(why))) => {
+                self.refuse(&why).await;
+                Err(Unreadable(why).into())
+            }
             Ok(None) => bail!("the other end hung up"),
             Err(_) => bail!("the other end said nothing for {} s", within.as_secs()),
         }
@@ -93,9 +105,27 @@ impl Wire {
     }
 }
 
-/// Read frames into `tx` until the stream ends, a frame can't be read, or
-/// nobody takes them.
-async fn read_frames(mut recv: impl AsyncRead + Unpin, tx: mpsc::Sender<std::result::Result<Msg, String>>) {
+/// A message the other end sent that this end couldn't read, and why, in
+/// words both sides are told ([`Wire::recv_within`]).
+#[derive(Debug)]
+pub struct Unreadable(String);
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+/// Read frames in `major` into `tx` until the stream ends, a frame can't
+/// be read, or nobody takes them. Why one can't is said in words the
+/// other end may be told.
+async fn read_frames(
+    major: Major,
+    mut recv: impl AsyncRead + Unpin,
+    tx: mpsc::Sender<std::result::Result<Msg, String>>,
+) {
     loop {
         let mut len = [0u8; 4];
         if recv.read_exact(&mut len).await.is_err() {
@@ -110,7 +140,7 @@ async fn read_frames(mut recv: impl AsyncRead + Unpin, tx: mpsc::Sender<std::res
         if recv.read_exact(&mut bytes).await.is_err() {
             return;
         }
-        let msg = Msg::decode(&bytes).map_err(|e| e.to_string());
+        let msg = Msg::decode(major, &bytes).map_err(|e| format!("{e:#}"));
         let stop = msg.is_err();
         if tx.send(msg).await.is_err() || stop {
             return;

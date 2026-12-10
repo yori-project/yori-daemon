@@ -205,10 +205,10 @@ impl Accepting {
     /// nothing here needs trust, and it tells a stranger no more than a refusal
     /// would.
     pub(super) fn place(&self, counts: &Arc<Mutex<Counts>>, peer: PublicKey, alpn: Alpn) -> Result<Slot, Turned> {
-        if alpn == Alpn::Move && !self.sessions.may_move(&peer) {
+        if matches!(alpn, Alpn::Move(_)) && !self.sessions.may_move(&peer) {
             return Err(Turned::NoSuchSession("it carries on no connection of this key's".into()));
         }
-        Slot::take(counts, peer, alpn).map_err(Turned::Busy)
+        Slot::take(counts, peer, self.came.remote().source(), alpn).map_err(Turned::Busy)
     }
 
     /// The connection `conn` from the key `peer`, for `alpn`, uncounted.
@@ -221,8 +221,9 @@ impl Accepting {
         // or it moves nothing.
         let moves_here = self.came.moves();
         let placed = match alpn {
-            Alpn::Move => moves_here.then_some(Placed::Move(self.sessions)),
-            Alpn::Yori | Alpn::Pair => upkeep.map(|upkeep| Placed::Kept { _upkeep: upkeep }),
+            Alpn::Move(_) => moves_here.then_some(Placed::Move(self.sessions)),
+            Alpn::Yori(_) | Alpn::Pair(_) => upkeep.map(|upkeep| Placed::Kept { _upkeep: upkeep }),
+            Alpn::Majors => None,
         };
         let relayed = self.came.relayed().map(|remote| Relayed { remote, _closing: closing });
         let told = Arc::new(Told { relayed, session, ..Told::default() });
@@ -249,11 +250,9 @@ impl Accepting {
             Came::Straight { .. } if agreed_to_move(conn) => Via::Direct,
             Came::Straight { .. } => return None,
         };
-        if alpn != Alpn::Yori {
-            return None;
-        }
+        let Alpn::Yori(major) = alpn else { return None };
         let first = Underlying { conn: conn.clone(), via, held: Held::accepted(None, None) };
-        let session = Session::new(token_of(conn)?, peer, first);
+        let session = Session::new(token_of(conn)?, peer, major, first);
         self.sessions.keep(&session);
         Some(session)
     }

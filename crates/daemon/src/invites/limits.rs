@@ -53,7 +53,8 @@ pub(crate) struct Reading<'d> {
 }
 
 impl Reading<'_> {
-    /// It said `Hello`: its address needn't wait.
+    /// It said something, `Hello` or a first message it is told can't be
+    /// read: its address needn't wait.
     pub(super) fn heard(&mut self) {
         self.heard = true;
     }

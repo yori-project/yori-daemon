@@ -41,6 +41,11 @@ tokio = { workspace = true, features = ["test-util"] }
 # loopback with a certificate made for the test, as machines meet it
 # (`yori_test_relay`).
 yori-test-relay = { path = "../test-relay" }
+# Golden bytes: legacy's frames as release 0.1.0 encodes them, which a
+# connection in legacy is held to (`src/tests/legacy_bytes.rs`).
+yori-golden.workspace = true
+# A home of the test's own, for a device key read from a fixed file.
+tempfile.workspace = true
 # This crate's own `by-hand` feature, for its integration tests.
 yori-relay-client = { path = ".", features = ["by-hand"] }
 # TLS over TCP served by hand: a proxy, and a server that isn't the relay

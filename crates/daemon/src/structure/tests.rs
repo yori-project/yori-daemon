@@ -4,6 +4,7 @@
 
 use super::*;
 use anyhow::Result;
+use body::{FilePins, KeptPins, KeptTabs, SessionTabs, StructureFile};
 use std::path::PathBuf;
 use yori_proto::structure::{
     MAX_DEPTH, MAX_GROUPS, MAX_PANES, MAX_PINS, MAX_TABS, RATIO_EVEN, RATIO_WHOLE, check_structure,
@@ -13,9 +14,23 @@ use yori_proto::{Arrange, Axis, Part, Pin, PinEdit, Pinned, Tab};
 /// A session `api` whose listed terminals are 1 to 99 (`api/1`…).
 fn api(on: &str) -> impl Fn(&[Tab], &mut Gone, &Arrange) -> Result<Vec<Tab>> + '_ {
     move |tabs, gone, edit| {
-        let terminal = |id: u64| (1..100).contains(&id).then(|| format!("api/{id}"));
-        arrange(tabs, gone, edit, &Editing { session: "api", terminal: &terminal, on })
+        let terminal = api_terminal;
+        arrange(tabs, gone, edit, &Editing { session: "api", terminal: &terminal, on, kept: &KeptTabs::default() })
     }
+}
+
+/// The address of `api`'s listed terminal `id`, if it is one of 1 to 99.
+fn api_terminal(id: u64) -> Option<String> {
+    (1..100).contains(&id).then(|| format!("api/{id}"))
+}
+
+/// A scratch home with its `state/`, whose structure file holds `body` at
+/// this release's file major.
+fn home_with(body: &[u8]) -> crate::worktrees::scratch::Scratch {
+    let home = crate::worktrees::scratch::Scratch::new();
+    crate::state::make_dir(home.path()).unwrap();
+    std::fs::write(file(home.path()), [FORMAT.to_be_bytes().as_slice(), body].concat()).unwrap();
+    home
 }
 
 fn pane(id: u64, terminal: u64) -> Part {
@@ -312,7 +327,7 @@ fn pinned(edits: &[PinEdit]) -> Result<Vec<Pinned>> {
     let mut gone = Gone::default();
     let mut now = Vec::new();
     for e in edits {
-        now = edit_pins(&now, &mut gone, e, "laptop")?;
+        now = edit_pins(&now, &KeptPins::default(), &mut gone, e, "laptop")?;
     }
     Ok(now)
 }
@@ -393,8 +408,9 @@ fn a_pin_edit_that_doesnt_fit_is_refused_saying_why() {
     );
     // What was unpinned is said so.
     let mut gone = Gone::default();
-    let now = edit_pins(&pinned(&base).unwrap(), &mut gone, &PinEdit::Unpin { item: 2 }, "desktop").unwrap();
-    let late = edit_pins(&now, &mut gone, &PinEdit::Group { pin: 2, onto: 1, group: 9 }, "laptop").unwrap_err();
+    let none = KeptPins::default();
+    let now = edit_pins(&pinned(&base).unwrap(), &none, &mut gone, &PinEdit::Unpin { item: 2 }, "desktop").unwrap();
+    let late = edit_pins(&now, &none, &mut gone, &PinEdit::Group { pin: 2, onto: 1, group: 9 }, "laptop").unwrap_err();
     assert_eq!(late.to_string(), "that pin was unpinned on desktop");
 }
 
@@ -403,7 +419,8 @@ fn pins_stop_at_their_bounds() {
     let many: Vec<PinEdit> = (1..=MAX_PINS as u64).map(|i| pin(i, &format!("/p/{i}"))).collect();
     let full = pinned(&many).unwrap();
     let mut gone = Gone::default();
-    let over = edit_pins(&full, &mut gone, &pin(9999, "/p/more"), "laptop").unwrap_err().to_string();
+    let over =
+        edit_pins(&full, &KeptPins::default(), &mut gone, &pin(9999, "/p/more"), "laptop").unwrap_err().to_string();
     assert!(over.contains("at most 256 pins"), "{over}");
     // 64 groups of two, then one more.
     let mut edits: Vec<PinEdit> = (1..=130u64).map(|i| pin(i, &format!("/g/{i}"))).collect();
@@ -411,7 +428,8 @@ fn pins_stop_at_their_bounds() {
         edits.push(PinEdit::Group { pin: 2 * g + 2, onto: 2 * g + 1, group: 1000 + g });
     }
     let groups = pinned(&edits).unwrap();
-    let over = edit_pins(&groups, &mut gone, &PinEdit::Group { pin: 130, onto: 129, group: 2000 }, "laptop");
+    let group = PinEdit::Group { pin: 130, onto: 129, group: 2000 };
+    let over = edit_pins(&groups, &KeptPins::default(), &mut gone, &group, "laptop");
     assert!(over.unwrap_err().to_string().contains("at most 64 groups"));
 }
 
@@ -430,12 +448,16 @@ fn the_file_keeps_every_sessions_tabs_and_the_pins_privately_and_leaves_a_newer_
     use std::os::unix::fs::PermissionsExt as _;
     let home = scratch();
     assert!(matches!(load(&home).unwrap(), Loaded::None));
-    let kept = File { sessions: vec![(7, one_tab())], pins: vec![Pinned::Pin(Pin { id: 1, path: "/src/api".into() })] };
-    save(&home, &kept).unwrap();
+    let kept = StructureFile {
+        sessions: vec![(7, SessionTabs { shown: one_tab(), kept: KeptTabs::default() })],
+        pins: FilePins { shown: vec![Pinned::Pin(Pin { id: 1, path: "/src/api".into() })], kept: KeptPins::default() },
+        dropped: Default::default(),
+    };
+    save(&home, &kept, None).unwrap();
     let Loaded::Read(back) = load(&home).unwrap() else { panic!("not read back") };
-    assert_eq!(back, kept);
+    assert_eq!(back.file, kept);
     assert_eq!(std::fs::metadata(file(&home)).unwrap().permissions().mode() & 0o777, 0o600);
-    // A newer build's: left alone.
+    // A later release's: left alone.
     let mut newer = (FORMAT + 1).to_be_bytes().to_vec();
     newer.extend([1, 2, 3]);
     std::fs::write(file(&home), &newer).unwrap();
@@ -454,15 +476,5 @@ fn the_file_keeps_every_sessions_tabs_and_the_pins_privately_and_leaves_a_newer_
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-#[test]
-fn a_kept_file_out_of_bounds_is_left_out_saying_which() {
-    let bad = Tab { id: 1, parts: vec![pane(1, 2)] };
-    let kept = File {
-        sessions: vec![(7, one_tab()), (8, vec![bad])],
-        pins: vec![Pinned::Group { id: 1, name: "x".into(), pins: vec![Pin { id: 2, path: "/a".into() }] }],
-    };
-    let (checked, problems) = kept.checked();
-    assert_eq!(checked.sessions, vec![(7, one_tab())]);
-    assert!(checked.pins.is_empty());
-    assert_eq!(problems.len(), 2, "{problems:?}");
-}
+mod golden;
+mod kept;

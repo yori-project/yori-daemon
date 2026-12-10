@@ -95,7 +95,8 @@ pub enum InviteEnd {
     /// The connection to the daemon ended: nobody here waits on it now
     /// (it is still live there until it expires).
     Disconnected,
-    /// In the words of a daemon before protocol 20.
+    /// In the daemon's words, where it gave no value: waiting on it
+    /// again was refused.
     Said(String),
 }
 

@@ -3,7 +3,7 @@
 //! terminals found in it by id or address.
 
 use super::listing::Began;
-use super::{Core, Link, attachment, role, structure};
+use super::{Core, attachment, role, structure};
 use crate::{Fingerprint, Member, MemberId, Program, Session, SessionId, Size, Terminal, TerminalId, TerminalState};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,15 +11,11 @@ use yori_proto::{self as proto, MemberInfo, SessionInfo};
 
 impl Core {
     /// The listing, as the app's types, to every session list and pin list
-    /// (if it changed), as connection `link` is told it.
-    pub(super) fn publish(&self, link: &Link) {
+    /// (if it changed), as the connection was told it.
+    pub(super) fn publish(&self) {
         let (sessions, pins) = match self.listing.lock().unwrap().as_ref() {
             Some(listing) => {
-                let tells = link.version >= proto::TELLS_SINCE;
-                let keeps_seen = link.version >= proto::SEEN_SINCE;
-                let says_shared = link.version >= proto::SHARED_SINCE;
-                let says = Says { tells, keeps_seen, shared: says_shared };
-                let sessions = sessions(&listing.sessions, &listing.began, link.me, link.sees_all, says);
+                let sessions = sessions(&listing.sessions, &listing.began);
                 (sessions, listing.pins.as_ref().map(structure::pins))
             }
             None => return,
@@ -41,36 +37,15 @@ impl Core {
     }
 }
 
-/// What a daemon's listing says, by the version its connection speaks.
-#[derive(Clone, Copy)]
-pub(super) struct Says {
-    /// What only it knows: `you`, a session's role.
-    pub(super) tells: bool,
-    /// Each person's seen turn.
-    pub(super) keeps_seen: bool,
-    /// Whether each session is shared.
-    pub(super) shared: bool,
-}
-
-/// The daemon's listing as the app's types, as connection `me` (an Owner
-/// of the machine if `owner`) is told it: "you" as its daemon says from
-/// protocol 20 (`tells`), else
-/// every window of this machine's owners when it is one
-/// ([`proto::same_person`]).
-pub(super) fn sessions(
-    list: &[SessionInfo],
-    began: &HashMap<u64, Began>,
-    me: u64,
-    owner: bool,
-    says: Says,
-) -> Vec<Session> {
-    let Says { tells, keeps_seen, .. } = says;
+/// The daemon's listing as the app's types, as this connection is told
+/// it: who is "you" as its daemon decides it.
+pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec<Session> {
     let member = |m: &MemberInfo| Member {
         id: MemberId(m.id),
         name: m.name.clone(),
         fingerprint: m.fingerprint.map(|f| Fingerprint(f.0)),
         role: role(m.role),
-        is_you: if tells { m.you } else { proto::same_person(me, owner, m.id, m.role == proto::Role::Owner) },
+        is_you: m.you,
     };
     list.iter()
         .map(|s| {
@@ -92,7 +67,7 @@ pub(super) fn sessions(
                     keep: t.keep,
                     program: t.program.as_ref().map(|p| Program { name: p.name.clone(), script: p.script.clone() }),
                     started_by: t.started_by.clone().map(attachment::person),
-                    agent: t.agent.as_ref().map(|a| agent(a, began.get(&t.id), keeps_seen)),
+                    agent: t.agent.as_ref().map(|a| agent(a, began.get(&t.id))),
                     parent: t.parent.map(|p| TerminalId::new(proto::id_address(p))),
                     conversation: t.conversation.clone(),
                 })
@@ -103,7 +78,7 @@ pub(super) fn sessions(
                 terminals,
                 structure: structure::structure(&s.structure),
                 role: s.role.map(role),
-                shared: says.shared.then_some(s.shared),
+                shared: Some(s.shared),
             }
         })
         .collect()
@@ -122,7 +97,7 @@ fn terminal_state(state: proto::TerminalState) -> TerminalState {
 
 /// A listed terminal's agent as the app's types: how long its state had
 /// held when this client heard it as `began` says, if it was heard.
-fn agent(a: &proto::AgentInfo, began: Option<&Began>, keeps_seen: bool) -> crate::Agent {
+fn agent(a: &proto::AgentInfo, began: Option<&Began>) -> crate::Agent {
     crate::Agent {
         state: a.state,
         needs: a.needs,
@@ -133,10 +108,7 @@ fn agent(a: &proto::AgentInfo, began: Option<&Began>, keeps_seen: bool) -> crate
         turn: a.turn,
         held_when_heard: began.map_or(std::time::Duration::from_secs(a.since), |b| b.held),
         heard: began.map_or_else(std::time::Instant::now, |b| b.heard),
-        // A machine that keeps no seen (`Feature::Seen`)
-        // says nothing of what was seen: every turn of it
-        // counts as seen, so none shows Finished forever.
-        seen: if keeps_seen { a.seen } else { a.turn },
+        seen: a.seen,
         asked_at: a.asked_at,
         moved_since_asked: a.moved_since_asked,
     }

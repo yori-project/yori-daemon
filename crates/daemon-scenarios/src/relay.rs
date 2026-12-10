@@ -1,6 +1,6 @@
 //! A run's relay: the relay program, `yori-relay`, as machines
-//! meet it (the one `YORI_RELAY_BIN` names, started by
-//! `yori-test-relay`), on loopback, at a port the OS picks, with a
+//! meet it (the run's, or a release's a run asks for beside it, started
+//! by `yori-test-relay`), on loopback, at a port the OS picks, with a
 //! certificate made for the run and known to the run's machines by its pin.
 //! Every machine made after it has it as its home relay (`network.relay` in
 //! its `config.toml`); one made before has none. Its process group is
@@ -20,6 +20,8 @@
 use anyhow::{Context as _, Result, bail};
 use futures_util::future::BoxFuture;
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -27,8 +29,11 @@ use yori_net::relay::RelayAddress;
 use yori_relay_client::{Failed, RelayAt};
 use yori_relay_protocol::frame::ListenRefused;
 use yori_relay_protocol::pin::Pin;
-use yori_scenario::{CHECK_TIMEOUT, Extension, Link, Machine, Steps, Tracker, World, poll};
+use yori_release::Which;
+use yori_scenario::runner::Release;
+use yori_scenario::{CHECK_TIMEOUT, Extension, Link, Machine, Skipped, Steps, Tracker, World, poll};
 use yori_test_relay::counts::Counts;
+use yori_test_relay::release::ReleaseNumber;
 use yori_test_relay::{Options, TestRelay, Timer};
 
 /// Who is recorded as acting, in the story.
@@ -63,46 +68,81 @@ struct Inner {
     steps: Arc<Steps>,
 }
 
-/// A world's own relay.
+/// A world's own relays.
 pub trait WithRelay {
     /// A relay for this run, with no limits: every machine made from now
-    /// on has it as its home relay.
+    /// on has it as its home relay. It is the run's relay program (the
+    /// build `YORI_RELAY_BIN` names, else the release `YORI_RELAY_RELEASE`
+    /// names, else the latest release's).
     fn relay(&mut self) -> impl Future<Output = Result<Relay>> + Send;
+
+    /// As [`WithRelay::relay`], but release `version` of the relay,
+    /// fetched and checked as the run's is, whatever the run's relay is:
+    /// for a run that needs that release beside the latest.
+    fn relay_of_release(&mut self, version: &str) -> impl Future<Output = Result<Relay>> + Send;
 }
 
 impl WithRelay for World {
     async fn relay(&mut self) -> Result<Relay> {
-        let (steps, tracker) = (self.steps(), self.tracker()?);
-        let starting = async {
-            let options = Options {
-                limits: Some(String::new()),
-                timers: vec![(Timer::CountEvery, COUNT_EVERY), (Timer::RereadEvery, REREAD_EVERY)],
-                ..Options::default()
-            };
-            let relay = TestRelay::try_with(options).await?;
-            if let Some(pid) = relay.pid() {
-                tracker.guard(pid)?;
-            }
-            let (at, pin) = (relay.udp_addr(), relay.pin());
-            Ok(Relay(Arc::new(Inner { relay: Mutex::new(relay), at, pin, tracker, steps: steps.clone() })))
-        };
-        let relay = steps.record(WHO, "starts on loopback, with no limits".to_string(), starting).await?;
-        self.machines_know_the_relay_as(relay.written());
-        self.extension::<RunRelay>().0 = Some(relay.clone());
-        Ok(relay)
+        started(self, None, "starts on loopback, with no limits".to_string()).await
+    }
+
+    async fn relay_of_release(&mut self, version: &str) -> Result<Relay> {
+        let program = relay_release(version).await?;
+        let what = format!("starts on loopback, release {version} of it, with no limits");
+        started(self, Some(program), what).await
     }
 }
 
-/// The run's relay, kept in the world so it ends with it: stopped when it
-/// finishes, once its machines have, and killed when it is dropped
+/// A relay for `w`'s run, running `program` (the run's when `None`), told
+/// in the story as `what`: every machine made from now on has it as its
+/// home relay.
+async fn started(w: &mut World, program: Option<PathBuf>, what: String) -> Result<Relay> {
+    let (steps, tracker) = (w.steps(), w.tracker()?);
+    let starting = async {
+        let options = Options {
+            limits: Some(String::new()),
+            timers: vec![(Timer::CountEvery, COUNT_EVERY), (Timer::RereadEvery, REREAD_EVERY)],
+            program,
+            ..Options::default()
+        };
+        let relay = TestRelay::try_with(options).await?;
+        if let Some(pid) = relay.pid() {
+            tracker.guard(pid)?;
+        }
+        let (at, pin) = (relay.udp_addr(), relay.pin());
+        Ok(Relay(Arc::new(Inner { relay: Mutex::new(relay), at, pin, tracker, steps: steps.clone() })))
+    };
+    let relay = steps.record(WHO, what, starting).await?;
+    w.machines_know_the_relay_as(relay.written());
+    w.extension::<RunRelays>().0.push(relay.clone());
+    Ok(relay)
+}
+
+/// This system's `yori-relay` of release `version`, fetched and checked
+/// with the release key built in, from the cache when it still checks.
+/// Where no release of the relay runs, the run is skipped, saying so.
+async fn relay_release(version: &str) -> Result<PathBuf> {
+    let release = Release::relay();
+    let file = (release.file)().map_err(|why| Skipped::new(&format!("no release of the relay runs here: {why}")))?;
+    let which = Which::Version(version.into());
+    let wanted = file.clone();
+    let fetched = tokio::task::spawn_blocking(move || release.fetched(&which, vec![wanted])).await??;
+    let program = fetched.file(&file).context("the fetcher kept no file asked for")?.to_path_buf();
+    tokio::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).await?;
+    Ok(program)
+}
+
+/// The run's relays, kept in the world so they end with it: stopped when
+/// it finishes, once its machines have, and killed when it is dropped
 /// unfinished.
 #[derive(Default)]
-struct RunRelay(Option<Relay>);
+struct RunRelays(Vec<Relay>);
 
-impl Extension for RunRelay {
+impl Extension for RunRelays {
     fn finish(&mut self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async {
-            if let Some(relay) = self.0.take() {
+            for relay in self.0.drain(..) {
                 relay.0.ended().await;
             }
             Ok(())
@@ -110,9 +150,8 @@ impl Extension for RunRelay {
     }
 
     fn kill_now(&mut self) {
-        if let Some(relay) = self.0.take()
-            && let Ok(mut running) = relay.0.relay.try_lock()
-        {
+        for relay in self.0.drain(..) {
+            let Ok(mut running) = relay.0.relay.try_lock() else { continue };
             if let Some(pid) = running.pid() {
                 relay.0.tracker.release(pid);
             }
@@ -156,6 +195,11 @@ impl Drop for Inner {
 }
 
 impl Relay {
+    /// Which release of the relay program it is, as its `--version` says.
+    pub async fn release(&self) -> Result<ReleaseNumber> {
+        self.0.relay.lock().await.release()
+    }
+
     /// Its process id while it runs: for the watchdog's test, which kills
     /// a harness and looks for what it left.
     pub async fn pid(&self) -> Option<u32> {

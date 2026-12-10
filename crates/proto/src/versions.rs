@@ -39,7 +39,7 @@
 /// "Not now" (`AskOutcome::TurnedDown`'s `by`), and fields appended to types
 /// every version reads (`Present::you` and `ask_order`, `MemberInfo::you`,
 /// `SessionInfo::role`, `InviteInfo::expires_in`), each sent in the other
-/// side's shape ([`shape`](crate::shape)); version 21 adds an agent's status on its
+/// side's shape; version 21 adds an agent's status on its
 /// terminal's channel (`AgentStatus`, appended after every other message),
 /// never sent to an older client; version 22 adds each session's history
 /// (`SessionHistory` and `SessionsEnded`, their answers and `HistoryAdded`,
@@ -104,9 +104,9 @@
 /// ([`WORKTREE_SIZES_SINCE`], `"worktree-sizes"`), built on 34, lists only
 /// what can be cleaned up, with its size on disk: a `WorktreeList` to a
 /// peer of 35 holds linked worktrees only, each with its
-/// [`Worktree::size`](crate::Worktree::size) (appended, in the other side's shape), and comes a
-/// second time for one ask once the sizes it lacked are measured; a peer
-/// of 34 is answered as before; version 37
+/// [`Worktree::size`](crate::Worktree::size) (appended), and comes a
+/// second time for one ask once the sizes it lacked are measured; version
+/// 37
 /// ([`CONVERSATION_SINCE`], `"conversation"`; 36 is no version:
 /// [`NO_VERSIONS`]) has an agent's conversation said on `Create` and
 /// `Start`, kept with its terminal while its program runs
@@ -124,34 +124,24 @@
 /// is reset to 1 before the first release (roadmap M9).
 pub const PROTOCOL_VERSION: u32 = CHAT_SINCE;
 
-/// The oldest version `yori restart` still asks to hand over in its own
-/// words: to a daemon that speaks any version from this one up to (not
-/// including) [`PROTOCOL_VERSION`], it says hello in the version that
-/// daemon speaks, and sends this build's `Status`, `Handover` and
-/// `HandoverInPlace`. That holds only
-/// while every bump keeps the restart messages as they are (their variant
-/// numbers and bodies, pinned byte for byte by this crate's tests: the
-/// rule in protocol.md, Rules for changing the protocol). Older daemons go
-/// through the version 2 bridge.
-pub const OLDEST_RESTARTABLE: u32 = 8;
-
-/// Whether `yori restart` asks a daemon that speaks `version` to hand over
-/// in this build's own restart messages, said hello to in `version`.
-pub fn restartable(version: u32) -> bool {
-    (OLDEST_RESTARTABLE..PROTOCOL_VERSION).contains(&version)
-}
-
 /// The protocol version an older daemon that refused a hello says it
-/// speaks (`protocol 17 is not supported (this daemon speaks 16)`): a
-/// client says hello again in it. A
-/// daemon of this build refuses no version.
+/// speaks (`protocol 17 is not supported (this daemon speaks 16)`).
 pub fn speaks(refusal: &str) -> Option<u32> {
     let (_, rest) = refusal.split_once("is not supported (this daemon speaks ")?;
     rest.split(')').next()?.trim().parse().ok()
 }
 
-/// The version that appended [`Present::looking`](crate::Present::looking) to `Present`.
-pub const LOOKING_SINCE: u32 = 16;
+/// What a client says when a daemon refused its hello for an older
+/// version it speaks (`refusal`, as [`speaks`] reads it): one older than
+/// 0.1.1, which this release doesn't speak to, so that side is to update.
+/// `None` for any other refusal.
+pub fn older_than_legacy(refusal: &str) -> Option<String> {
+    let theirs = speaks(refusal).filter(|v| *v < PROTOCOL_VERSION)?;
+    Some(format!(
+        "it runs a Yori older than 0.1.1 (protocol {theirs}), and this Yori speaks to 0.1.1 and later: update \
+         Yori there"
+    ))
+}
 
 /// The version that appended [`Present::asking`](crate::Present::asking) to `Present`.
 pub const ASKING_SINCE: u32 = 18;

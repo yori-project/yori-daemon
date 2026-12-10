@@ -1,25 +1,31 @@
-//! Handing over to the next daemon: every screen saved and the state
-//! sealed, in place by exec where its service restarts it, and carrying on
-//! when that exec fails.
+//! Handing over to the next daemon: checked first, so nothing is lost to
+//! a successor that can't speak or read it, then every screen saved and
+//! the state sealed, in place by exec where its service restarts it, and
+//! carrying on when that exec fails.
+
+mod check;
+mod checking;
+mod files_found;
+pub(crate) mod successor;
 
 use crate::config::Launch;
 use crate::link::Link;
 use crate::log::log;
 use crate::reaching::FIRST_RETRY;
-use crate::{Daemon, holder, state, version};
+use crate::{Daemon, holder, state};
 use anyhow::{Context as _, Result, bail};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use yori_proto::{self as proto, BuildInfo};
+use yori_proto::{self as proto, Build, Successor};
 
 /// A handover in place in progress: the successor's copy to exec, its
 /// build, and which round it is.
 pub(crate) struct InPlace {
     copy: PathBuf,
-    pub(crate) successor: BuildInfo,
+    pub(crate) successor: Build,
     pub(crate) round: u64,
 }
 
@@ -38,54 +44,78 @@ impl Daemon {
         let _ = rx.wait_for(|done| *done).await;
     }
 
-    /// Save every screen for the next daemon, let go of the holders and the
-    /// socket. With `check`, only say whether it would. `in_place`: the
-    /// next daemon is this process after an exec, so the socket is kept
-    /// (connections wait in its backlog) and the holders let go are kept
-    /// too, to reach again if the exec fails; its caller has claimed the
-    /// handover already ([`Daemon::hand_over_in_place`]). Returns how many
-    /// terminals are handed over.
-    pub(crate) async fn hand_over(
-        &self,
-        successor: &BuildInfo,
-        force: bool,
-        check: bool,
-        in_place: bool,
-    ) -> Result<u32> {
+    /// `Handover`: claim the hand-over (a second meanwhile is refused),
+    /// check `successor` ([`Daemon::check_successor`]: refused, naming what
+    /// blocks it, unless it speaks every running holder's major and reads
+    /// every file this build reads that is left), then save every screen
+    /// for the next daemon and let go of the holders and the socket. With
+    /// `check`, only say whether it would, claiming nothing. Returns how
+    /// many terminals are (or would be) handed over.
+    pub(crate) async fn hand_over(&self, successor: &Successor, check: bool) -> Result<u32> {
         let Some(home) = self.config.home.clone() else { bail!("this daemon has no home to save its screens in") };
-        if !force && let Some(why) = version::refusal(&self.config.build, successor) {
-            bail!("{why}; use --force to restart onto it anyway");
-        }
-        // Those in holders: exited ones are kept in the sessions file.
-        let terminals = u32::try_from(self.sessions.lock().unwrap().running().len()).unwrap_or(u32::MAX);
         if check {
-            return Ok(terminals);
+            let _one = self.adopting.lock().await;
+            return Ok(screens_in(&self.checked(successor, &home).await?));
         }
-        if !in_place && self.handing_over.swap(true, Ordering::SeqCst) {
+        self.claim_hand_over()?;
+        // No holder that answered again is adopted while this checks and
+        // saves.
+        let _one = self.adopting.lock().await;
+        let restart = self.checked(successor, &home).await.inspect_err(|_| self.give_up_hand_over())?;
+        self.hand_over_checked(home, restart, successor, false).await
+    }
+
+    /// Claim the hand-over: refused while another is under way. From here
+    /// no terminal starts, so none can start while the successor is checked.
+    fn claim_hand_over(&self) -> Result<()> {
+        if self.handing_over.swap(true, Ordering::SeqCst) {
             bail!("the daemon is already handing over");
         }
-        // No holder that answered again is half adopted while this saves.
-        let _one = self.adopting.lock().await;
-        // Each screen with the output position it reflects; the holders
-        // keep everything after it for the next daemon to replay.
-        let all = self.sessions.lock().unwrap().running();
-        let saved_by = self.config.build.clone();
+        Ok(())
+    }
+
+    /// The hand-over claimed is refused or failed, having changed nothing:
+    /// terminals start again.
+    fn give_up_hand_over(&self) {
+        self.handing_over.store(false, Ordering::SeqCst);
+    }
+
+    /// Hand over to `successor`, claimed and checked, `restart` being the
+    /// restart file with every screen: seal, write it, let go. `in_place`:
+    /// the next daemon is this process after an exec, so the socket is
+    /// kept (connections wait in its backlog) and the holders let go are
+    /// kept too, to reach again if the exec fails. Its caller holds the
+    /// adopting lock.
+    async fn hand_over_checked(
+        &self,
+        home: PathBuf,
+        mut restart: state::Restart,
+        successor: &Successor,
+        in_place: bool,
+    ) -> Result<u32> {
+        let terminals = screens_in(&restart);
         // The next daemon carries the events on from here:
         // sealed, so this one numbers and sends no event past it (they
         // would be numbered again by the next), unless the handover fails.
         let (epoch, seq) = self.events.seal();
-        let events = Some(state::Carried { epoch, seq });
+        restart.events = Some(state::Carried { epoch, seq });
         let Some(me) = self.me.upgrade() else {
             self.events.unseal();
             self.history.unseal();
             self.handing_over.store(false, Ordering::SeqCst);
             bail!("the daemon is stopping");
         };
-        // Snapshots (whole scrollbacks) and fsync take a while: off the async threads.
+        // Whole scrollbacks written and synced take a while: off the async threads.
         let written = tokio::task::spawn_blocking(move || {
             let _writing = me.writes.begin().context("the daemon has stopped writing its state")?;
-            let screens = all.iter().map(|t| t.saved()).collect();
-            state::save_restart(&home, &state::Restart { saved_by, screens, events })
+            // A new file: it describes the terminals running now, so
+            // nothing of a file read at start is carried, and a file left
+            // alone then is written over. Until it is written, the file
+            // read stays as it was, and so does what is kept of it.
+            state::save_restart(&home, &restart, &mut state::RestartKept::default())?;
+            *me.restart_kept.lock().unwrap() = state::RestartKept::default();
+            me.restart_left_alone.store(false, Ordering::SeqCst);
+            Ok(())
         })
         .await;
         if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {
@@ -100,14 +130,7 @@ impl Daemon {
         }
         // And the terminals' records, as they are now, for the next daemon:
         // the last write of each file here.
-        if let Some(me) = self.me.upgrade() {
-            let _ = tokio::task::spawn_blocking(move || {
-                me.seal_records();
-                me.seal_sessions();
-                me.seal_structure();
-            })
-            .await;
-        }
+        self.seal_state_files().await;
         // Nor records anything more in a session's history, once what
         // happens to its terminals is the next daemon's (an exit from here
         // on is listed by it): what it has is on disk, whole, before the
@@ -144,6 +167,24 @@ impl Daemon {
         Ok(terminals)
     }
 
+    /// Write the terminals' records, the sessions file and the structure
+    /// for the last time, for the next daemon. A start in flight settles
+    /// first, so it isn't cut in half (no new one begins now); one that
+    /// doesn't settle in time is covered by its record, written before its
+    /// program started.
+    async fn seal_state_files(&self) {
+        if !self.starts_settled().await {
+            log!(self.config.log, "yori: handing over with a terminal still starting: the next daemon adopts it");
+        }
+        let Some(me) = self.me.upgrade() else { return };
+        let _ = tokio::task::spawn_blocking(move || {
+            me.seal_records();
+            me.seal_sessions();
+            me.seal_structure();
+        })
+        .await;
+    }
+
     /// `HandoverInPlace` to a daemon its service manager started: make
     /// `successor`'s private copy from the binary this daemon was installed
     /// as and started from (`Launch::Process`'s `exe`, never a path a
@@ -153,17 +194,16 @@ impl Daemon {
     /// connection closes, or [`in_place_wait`] after the answer if it
     /// doesn't, `yori daemon` execs that copy in this process
     /// ([`Daemon::in_place`]). The handover is claimed first, so of two
-    /// requests at once one is refused and changes nothing.
-    pub(crate) async fn hand_over_in_place(&self, successor: &BuildInfo, force: bool) -> Result<(u32, u64)> {
+    /// requests at once one is refused and changes nothing, and the
+    /// successor checked before anything is copied.
+    pub(crate) async fn hand_over_in_place(&self, successor: &Successor) -> Result<(u32, u64)> {
         let (Launch::Process { exe }, Some(home)) = (&self.config.launch, self.config.home.clone()) else {
             bail!("only a daemon process with a home restarts in place");
         };
-        if !force && let Some(why) = version::refusal(&self.config.build, successor) {
-            bail!("{why}; use --force to restart onto it anyway");
-        }
-        if self.handing_over.swap(true, Ordering::SeqCst) {
-            bail!("the daemon is already handing over");
-        }
+        self.claim_hand_over()?;
+        // No holder that answered again is adopted until this is done with.
+        let _one = self.adopting.lock().await;
+        let restart = self.checked(successor, &home).await.inspect_err(|_| self.give_up_hand_over())?;
         // Spared by pruning from now on, until this is done with.
         let copy = holder::builds::binary(&home, &successor.build);
         let round = {
@@ -171,13 +211,15 @@ impl Daemon {
             // The round goes in with the copy, under one lock: an asker of
             // an earlier round never matches this one, even meanwhile.
             let round = self.in_place_round.fetch_add(1, Ordering::SeqCst) + 1;
-            *self.in_place.lock().unwrap() = Some(InPlace { copy: copy.clone(), successor: successor.clone(), round });
+            let build = Build { release: successor.release.clone(), build: successor.build.clone() };
+            *self.in_place.lock().unwrap() = Some(InPlace { copy: copy.clone(), successor: build, round });
             round
         };
         // Hashing and copying a whole binary: off the async threads.
         let binary = exe.clone();
         let from = binary.clone();
-        let prepared = tokio::task::spawn_blocking(move || holder::builds::prepare(&home, &from)).await;
+        let copying = home.clone();
+        let prepared = tokio::task::spawn_blocking(move || holder::builds::prepare(&copying, &from)).await;
         let checked = match prepared.map_err(anyhow::Error::from).and_then(|r| r) {
             Ok(b) if b.build == successor.build => Ok(()),
             Ok(b) => Err(anyhow::anyhow!(
@@ -190,9 +232,9 @@ impl Daemon {
             Err(e) => Err(e.context(format!("copying {} for a restart in place: nothing changed", binary.display()))),
         };
         let handed = match checked {
-            Ok(()) => self.hand_over(successor, force, false, true).await,
+            Ok(()) => self.hand_over_checked(home, restart, successor, true).await,
             Err(e) => {
-                self.handing_over.store(false, Ordering::SeqCst);
+                self.give_up_hand_over();
                 Err(e)
             }
         };
@@ -221,7 +263,7 @@ impl Daemon {
 
     /// Once [`Daemon::handed_over`] resolves: the copy of the successor to
     /// exec in this process, and its build, if the handover was in place.
-    pub fn in_place(&self) -> Option<(PathBuf, BuildInfo)> {
+    pub fn in_place(&self) -> Option<(PathBuf, Build)> {
         if !*self.handed_over.borrow() {
             return None;
         }
@@ -275,4 +317,9 @@ impl Daemon {
         self.accepting.send_replace(true);
         log!(self.config.log, "yori: carrying on as {}, with every terminal", self.config.build);
     }
+}
+
+/// How many terminals `restart` saves the screens of: those handed over.
+fn screens_in(restart: &state::Restart) -> u32 {
+    u32::try_from(restart.screens.len()).unwrap_or(u32::MAX)
 }

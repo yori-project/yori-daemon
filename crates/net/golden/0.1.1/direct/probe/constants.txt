@@ -1,0 +1,5 @@
+SIZE = 61
+MARK = b"\x00ydp"
+KEY_LABEL = b"EXPORTER-yori-direct-path-key"
+ID_LABEL = b"EXPORTER-yori-direct-path-id"
+ID_SAID = b"yori direct probe id 2\x00"

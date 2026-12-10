@@ -5,6 +5,7 @@ use super::{Decoded, MAX_TRUST_FILE, TRUST_FILE, Trust, aside};
 use crate::fs;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
+use yori_proto::LeftAlone;
 
 /// `trust.json` in `home`.
 pub fn trust_file(home: &Path) -> PathBuf {
@@ -16,8 +17,9 @@ pub fn trust_file(home: &Path) -> PathBuf {
 pub enum TrustLoad {
     /// The store (empty if there was no file).
     Read(Trust),
-    /// A newer build's, in this format: left as it is.
-    TooNew(u32),
+    /// Not for this release: a newer format, or features it lacks. Left
+    /// as it is, and why.
+    LeftAlone(LeftAlone),
     /// It couldn't be read, and why: moved aside to `aside` (`None` if even
     /// that failed, and it is left where it is).
     Damaged { why: String, aside: Option<PathBuf> },
@@ -31,7 +33,7 @@ pub fn load(home: &Path) -> TrustLoad {
         fs::Read::Missing => return TrustLoad::Read(Trust::default()),
         fs::Read::Bytes(bytes) => match decode_restored(home, &bytes) {
             Ok(Decoded::Trust(t)) => return TrustLoad::Read(t),
-            Ok(Decoded::TooNew(format)) => return TrustLoad::TooNew(format),
+            Ok(Decoded::LeftAlone(why)) => return TrustLoad::LeftAlone(why),
             Err(e) => format!("{e:#}"),
         },
         fs::Read::Unreadable(why) => why,
@@ -68,7 +70,7 @@ fn decode_restored(home: &Path, bytes: &[u8]) -> Result<Decoded> {
     };
     match Trust::decode(&restored.bytes) {
         Ok(Decoded::Trust(t)) => noted(Ok(Decoded::Trust(t)), restored.said()),
-        other @ Ok(Decoded::TooNew(_)) => other,
+        other @ Ok(Decoded::LeftAlone(_)) => other,
         Err(e) => noted(Trust::decode(bytes), format!("what was kept aside couldn't be put back: {e:#}")),
     }
 }
@@ -80,6 +82,6 @@ fn noted(decoded: Result<Decoded>, note: String) -> Result<Decoded> {
             t.notes.push(note);
             Decoded::Trust(t)
         }
-        too_new => too_new,
+        left_alone => left_alone,
     })
 }

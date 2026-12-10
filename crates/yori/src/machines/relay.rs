@@ -1,12 +1,11 @@
 //! Relays at the command line: whether this home dials
 //! a machine through its home relay, as `yori machines` lists it; `yori
 //! machines relay <machine> on|off`, which changes it at both ends
-//! through the client crate, as the app does; and the check every relay
-//! ask of the command line's own makes first.
+//! through the client crate, as the app does.
 
 use super::Target;
 use crate::Conn;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use yori_proto::relay::{MachineRelay, NoRelay};
 
 /// What a home keeps of a machine's relay: its relay, or why it has none, or
@@ -51,46 +50,9 @@ pub(super) async fn set(mut here: Conn, who: &str, on: bool, dials: &yori_client
     Ok(())
 }
 
-/// Refused, saying so, unless `conn`'s daemon keeps machines' relays
-/// (protocol 38): nothing about relays is asked of one that doesn't.
-pub(crate) fn knows_relays(conn: &Conn) -> Result<()> {
-    if conn.capabilities.iter().any(|have| have == "relay") {
-        return Ok(());
-    }
-    let there = conn.on.clone().unwrap_or_else(|| "this machine".into());
-    bail!("{there}'s yori is from before relays: update it (`yori update`) or restart its daemon on this build")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A connection to a daemon that welcomes saying it can do
-    /// `capabilities`, on an in-memory connection.
-    async fn daemon_saying(capabilities: &[&str]) -> Conn {
-        use yori_proto::{Greeting, Role, Welcome};
-        let (ours, theirs) = tokio::io::duplex(1 << 16);
-        let capabilities: Vec<String> = capabilities.iter().map(|c| c.to_string()).collect();
-        tokio::spawn(async move {
-            let (r, w) = tokio::io::split(theirs);
-            let (mut rd, mut wr) = (yori_proto::reader(r), yori_proto::writer(w));
-            yori_proto::recv_hello(&mut rd).await.unwrap().unwrap();
-            let welcome = Greeting::Welcome(Welcome { client_id: 1, role: Role::Owner, capabilities });
-            yori_proto::send_greeting(&mut wr, &welcome).await.unwrap();
-        });
-        let (r, w) = tokio::io::split(ours);
-        crate::hello_over(Box::new(r), Box::new(w)).await.unwrap()
-    }
-
-    #[tokio::test]
-    async fn nothing_about_relays_is_asked_of_a_daemon_from_before_them() {
-        knows_relays(&daemon_saying(&["roles", "relay"]).await).unwrap();
-        let mut older = daemon_saying(&["roles"]).await;
-        let refused = knows_relays(&older).unwrap_err().to_string();
-        assert!(refused.starts_with("this machine's yori is from before relays: update it"), "{refused}");
-        older.on = Some("studio".into());
-        assert!(knows_relays(&older).unwrap_err().to_string().starts_with("studio's yori is from before relays"));
-    }
 
     #[test]
     fn the_list_says_whether_a_machine_is_dialed_through_its_relay() {

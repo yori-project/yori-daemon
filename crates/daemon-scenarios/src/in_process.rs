@@ -16,7 +16,7 @@ use crate::shared_build::shared_copy;
 use anyhow::{Context as _, Result};
 use futures_util::future::BoxFuture;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use tokio::io::DuplexStream;
 use tokio::task::JoinHandle;
 use yori_daemon::platform::limits::Systemd;
@@ -108,7 +108,16 @@ impl InProcessDaemon {
         let AddedStart { name, home, lan } = added;
         let log = tagged_log(&name, &home.join("daemon.log"))?;
         let (mut config, holders) = match cap {
-            None => (Config::new(None, None, version::info("in-process"), Launch::InProcess), None),
+            None => (
+                Config::new(
+                    None,
+                    None,
+                    version::info("in-process"),
+                    Launch::InProcess,
+                    yori_client::session_chat::file_kinds(),
+                ),
+                None,
+            ),
             Some(cap) => {
                 let (config, holders) = capped_config(&name, &home, cap).await?;
                 (config, Some(holders))
@@ -206,13 +215,15 @@ impl DaemonRuntime for InProcessDaemon {
         Box::pin(self.stopped(before))
     }
 
+    // Never panics on a lock a panicking thread left poisoned: it runs
+    // from destructors.
     fn kill_now(&self) {
         // Its UDP port closes first: nothing more arrives from other machines.
-        drop(self.network.lock().unwrap().take());
-        if let Some(task) = self.listening.lock().unwrap().take() {
+        drop(self.network.lock().unwrap_or_else(PoisonError::into_inner).take());
+        if let Some(task) = self.listening.lock().unwrap_or_else(PoisonError::into_inner).take() {
             task.abort();
         }
-        for task in self.serving.lock().unwrap().drain(..) {
+        for task in self.serving.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
             task.abort();
         }
         if let Some(real) = &self.holders {
@@ -346,7 +357,13 @@ async fn capped_config(name: &str, home: &Path, cap: u32) -> Result<(Config, Rea
             return Err(e.context("copying yori for the holders"));
         }
     };
-    let mut config = Config::new(Some(home.to_path_buf()), None, build, Launch::Process { exe: bin });
+    let mut config = Config::new(
+        Some(home.to_path_buf()),
+        None,
+        build,
+        Launch::Process { exe: bin },
+        yori_client::session_chat::file_kinds(),
+    );
     // In this process, whose runtime folder is the real one: puts in the home.
     config.places.put = tmp_dir(home)?;
     config.limits.process_cap = cap;

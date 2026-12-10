@@ -126,6 +126,28 @@ fn a_chat_comes_back_from_its_files_as_it_was_kept_and_what_a_dead_write_left_go
 }
 
 #[test]
+fn a_chat_left_alone_keeps_every_file_what_a_dead_write_left_too() {
+    let machine = Machine::new(ROOMY);
+    let mut ana = Device::opening(&machine, SESSION);
+    let said = ana.say(&machine, SESSION, "one");
+    let folder = machine.folder(SESSION);
+    std::fs::copy(folder.join(format!("{said:016x}.item")), folder.join(format!("{:016x}.item", said + 1))).unwrap();
+    std::fs::write(folder.join(".hot.2147483646.tmp"), b"half a state").unwrap();
+    let files = machine.files(SESSION);
+
+    // Without its relay keys the chat can't be had back.
+    let machine = machine.restarted_without_its_device_key();
+    assert_eq!(machine.files(SESSION), files, "left alone for its relay keys");
+    // An item a later release wrote leaves it alone too.
+    let item = folder.join(format!("{said:016x}.item"));
+    let mut newer = std::fs::read(&item).unwrap();
+    newer[8..12].copy_from_slice(&3u32.to_be_bytes());
+    std::fs::write(&item, newer).unwrap();
+    let machine = machine.restarted(ROOMY);
+    assert_eq!(machine.files(SESSION), files, "left alone for a later release's item");
+}
+
+#[test]
 fn an_item_that_cant_be_read_back_is_lost_to_whoever_was_owed_it() {
     let machine = Machine::new(ROOMY);
     let (mut ana, ben) = two(&machine);
@@ -179,7 +201,7 @@ fn a_cold_file_past_what_is_read_back_is_never_written_and_the_chat_goes_on_as_i
         // The cold file's size once each of `devices` gave its key packages.
         let mut size_with = |devices: std::ops::Range<usize>| {
             devices.for_each(|n| chat.give_key_packages(with_a_role(n), packages.clone()).unwrap());
-            store::encode_cold(&chat.cold_file()).unwrap().len()
+            store::encode_cold(&chat.cold_file(), chat.carried().cold.as_ref()).unwrap().bytes.len()
         };
         let one = size_with(0..1);
         let two = size_with(1..2);
@@ -298,7 +320,7 @@ fn a_chat_that_cant_be_read_is_moved_aside_and_a_newer_formats_is_left_alone() {
     let (bad, newer_file) = (machine.folder(1).join("hot"), machine.folder(2).join("hot"));
     std::fs::write(&bad, b"not a chat's state").unwrap();
     let mut newer = std::fs::read(&newer_file).unwrap();
-    newer[8..12].copy_from_slice(&2u32.to_be_bytes());
+    newer[8..12].copy_from_slice(&3u32.to_be_bytes());
     std::fs::write(&newer_file, &newer).unwrap();
     // A format no build wrote: not this one's to guess at.
     let unknown_file = machine.folder(3).join("hot");
@@ -313,7 +335,7 @@ fn a_chat_that_cant_be_read_is_moved_aside_and_a_newer_formats_is_left_alone() {
     assert!(!unknown_file.exists(), "moved aside");
     let aside = std::fs::read_dir(machine.folder(1).parent().unwrap()).unwrap();
     assert!(aside.flatten().any(|entry| entry.file_name().to_string_lossy().contains(".corrupt-")));
-    // A chat can be opened anew where one was moved aside; never over a newer build's.
+    // A chat can be opened anew where one was moved aside; never over a later release's.
     Device::opening(&machine, 1);
     let again = ben.chat.as_ref().unwrap().public_state().unwrap();
     let refused = machine.relays.open(2, ben.key, &again).unwrap();

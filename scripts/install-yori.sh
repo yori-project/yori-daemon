@@ -20,9 +20,9 @@
 #   still refused). It writes nothing and asks no daemon. A yori from before the check is
 #   refused, as is one that is missing or doesn't run.
 # check: places, then the running daemon is asked whether it would hand
-#   over to <yori> (`yori restart --check`). Saved state only moves
-#   forward: an older build, or one of another holder protocol
-#   generation, is refused, unless --force. When either fails it says why
+#   over to <yori> (`yori restart --check`): one that can't take over
+#   (it doesn't speak a running holder's protocol major, or doesn't read
+#   a file the running daemon reads) is refused, --force or not. When either fails it says why
 #   and fails: nothing may be installed then.
 # install: places again (each step is safe called alone), then <yori> is
 #   written beside <dir>/yori and renamed over it, so a running `yori`

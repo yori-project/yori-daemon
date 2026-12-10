@@ -1,0 +1,44 @@
+// The options Yori's schemas mark fields and enum values with: what
+// `yori-schema check` holds file schemas to, and what the keeping helpers
+// read from the descriptors. yori-schema gives it to every schema it
+// compiles, as `import "yori/options.proto";`, so a repository keeps no
+// copy of its own.
+syntax = "proto3";
+
+package yori;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.FieldOptions {
+  // The key of a keyed list's items: a rewrite matches each item it read
+  // to the one it writes by this field. Every list of messages in a file
+  // schema has exactly one, in its items.
+  bool key = 50001;
+  // The required feature a `oneof` case needs: whoever writes the case
+  // puts the feature in the file's `required`, so a release without it
+  // leaves the file alone.
+  string requires = 50002;
+  // A `bytes` field a release holds as text (a path, say), in a file
+  // schema: a value that isn't UTF-8 makes the keyed list's item, map's
+  // value or record holding it one that release can't understand, kept
+  // whole as it was read and never acted on.
+  bool text = 50006;
+}
+
+extend google.protobuf.MessageOptions {
+  // Marks a file's top message, the body the file holds, with the name of
+  // its kind of file (`sessions`, `history`): the name the hand-over check
+  // and what a daemon says about a file use. Its field 1 is `repeated
+  // string required`, the features a reader must know to read the file.
+  string file = 50004;
+  // Marks a message written on its own inside a file of the kind it names
+  // (a history file's entries, each appended after its header): nothing
+  // holds it, so it is no top message, yet it belongs to that file.
+  string record = 50005;
+}
+
+extend google.protobuf.EnumValueOptions {
+  // `requires`, for an enum value: the two can't share a name in one
+  // package.
+  string value_requires = 50003;
+}

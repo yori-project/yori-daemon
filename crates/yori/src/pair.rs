@@ -38,17 +38,6 @@ pub struct Pair {
     pub anywhere: bool,
 }
 
-impl Pair {
-    /// Whether it goes by relays: a window for a machine anywhere, or a
-    /// dial of a `y1:` address. Nothing about relays is asked of a daemon
-    /// from before them.
-    fn goes_by_relays(&self) -> bool {
-        let dials_a_y1_address =
-            self.address.as_deref().is_some_and(|at| yori_net::relay::KeyAddress::read(at).is_some());
-        self.anywhere || dials_a_y1_address
-    }
-}
-
 /// Lines typed on stdin, each with when it was read, in a task of their
 /// own so that waiting for one can be given up when the other side answers
 /// first. Shared with `yori connect`'s questions.
@@ -138,9 +127,6 @@ pub async fn run(on: Option<&str>, dials: &yori_client::Dials, ask: Pair) -> Res
         let address = picked.addresses.first().cloned().unwrap_or_default();
         dial(conn, &mut lines, address, None, ask.both, ask.name, Some(picked)).await?
     } else {
-        if ask.goes_by_relays() {
-            crate::machines::relay::knows_relays(&conn)?;
-        }
         let Some(address) = ask.address else { return accept(conn, &mut lines, ask.anywhere, &target).await };
         let key = ask.key.as_deref().map(PublicKey::parse).transpose()?.map(|k| *k.as_bytes());
         dial(conn, &mut lines, address, key, ask.both, ask.name, None).await?

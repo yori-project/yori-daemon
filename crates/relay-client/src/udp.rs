@@ -1,19 +1,23 @@
-//! QUIC over UDP to a relay: a handshake to each of
-//! its addresses at once ([`race::first`]), within the relay's UDP
-//! patience; then, on the one that finished, the stream the relay opens
-//! with its challenge. What each attempt came to is kept, so an answer one
-//! got (a refusal, a certificate) is said even while another is still
-//! silent.
+//! QUIC over UDP to a relay: a handshake to each of its addresses at once
+//! ([`race::first`]), within the relay's UDP patience, which runs from the
+//! first handshake sent (a lookup of its name slow to answer that ends in
+//! no address is said as that, never as silence); then, on the one that
+//! finished, the stream the relay opens with its challenge, in the protocol
+//! major the handshake settled by its application protocol name. What each
+//! attempt came to is kept, so an answer one got (a refusal, a
+//! certificate) is said even while another is still silent.
 //!
 //! Nothing a QUIC handshake that failed says is the relay's for certain:
 //! a refusal comes in a packet anyone on the path can send, and a
 //! certificate past its dates is shown before anything proves its key is
-//! there. So only this machine's own setup failing, or a name with no
-//! address, ends the attempt; for anything else TCP is tried too, where
-//! the relay's word comes inside TLS that checked.
+//! there. So only this machine's own setup failing, a name with no
+//! address, or the relay saying which protocol majors it speaks once the
+//! handshake has checked its certificate, ends the attempt; for anything
+//! else TCP is tried too, where the relay's word comes inside TLS that
+//! checked.
 
 use super::cut::Cut;
-use super::open::{Opened, Outward, Relays, Transport, addresses, race, until};
+use super::open::{Found, Opened, Outward, Relays, Transport, race, until};
 use quinn::{ConnectionError, TransportErrorCode};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -46,33 +50,36 @@ pub(super) enum Udp {
 }
 
 /// QUIC to each of the relay's addresses this machine has a route to, at
-/// once, from `outward`, checked with `tls`, within `patience` and never
-/// past `relays.by`: the first to connect is the one used. With no time
-/// left for it, nothing is sent: a handshake given up at once may still
-/// reach the relay and take a place there, which the attempt over TCP
-/// after it would then find taken.
+/// once, from `outward`, checked with `tls`, within `patience` of the
+/// first handshake sent and never past `relays.by`: the first to connect
+/// is the one used; the addresses are those kept and those `lookup`, the
+/// connection's one lookup of the relay's name, finds. With no time left
+/// for it, before it starts or once the lookup answers, nothing is sent:
+/// a handshake given up at once may still reach the relay and take a
+/// place there, which the attempt over TCP after it would then find taken.
 pub(super) async fn over_udp(
     relays: Relays<'_>,
     tls: &rustls::ClientConfig,
     outward: Outward<'_>,
     patience: Duration,
+    lookup: impl Future<Output = Found>,
 ) -> Result<Opened, UdpFailed> {
     let Relays { cached, port, host, by } = relays;
-    let up = until(patience, by);
-    if up <= tokio::time::Instant::now() {
+    if until(patience, by) <= tokio::time::Instant::now() {
         return Err(chosen(Vec::new()));
     }
     let reaches = Reaches::of(outward);
     let attempt = |ip: IpAddr| handshake(SocketAddr::new(ip, port), tls.clone(), host, outward);
-    let raced = race::first(cached, addresses(relays), |ip| reaches.reaches(ip), attempt, up);
+    let patience = race::Patience { most: patience, by };
+    let raced = race::first(cached, lookup, |ip| reaches.reaches(ip), attempt, patience);
     let lost = match raced.await {
         Ok(connection) => return stream(connection).await,
         Err(lost) => lost,
     };
     match lost.unresolved {
         // Nothing was tried, and nothing can be: the name has no address.
-        Some(e) if lost.failed.is_empty() && cached.addresses().is_empty() => {
-            Err(UdpFailed::Ends(Why::Unresolved(Words::new(format!("{e:#}")))))
+        Some(why) if lost.failed.is_empty() && cached.addresses().is_empty() => {
+            Err(UdpFailed::Ends(Why::Unresolved(why)))
         }
         _ => Err(chosen(lost.failed)),
     }
@@ -176,10 +183,7 @@ const REFUSED: &str = "it refused the connection, in a packet anything on the pa
 async fn stream(connection: quinn::Connection) -> Result<Opened, UdpFailed> {
     let (link, exported) = match tokio::time::timeout(STREAM_PATIENCE, quic::accept(&connection)).await {
         Ok(Ok(accepted)) => accepted,
-        Ok(Err(Accepting::Connection(e))) => return Err(classified(e)),
-        Ok(Err(Accepting::Export)) => {
-            return Err(UdpFailed::Ends(Why::Failed(Words::new("the TLS session exported nothing"))));
-        }
+        Ok(Err(not)) => return Err(not_accepted(not)),
         Err(_) => {
             let why = "its QUIC handshake finished, and it opened no stream in time";
             return Err(UdpFailed::Unreached(Udp::Answered(Words::new(why))));
@@ -187,6 +191,21 @@ async fn stream(connection: quinn::Connection) -> Result<Opened, UdpFailed> {
     };
     let cut = Some(Cut::Quic(connection));
     Ok(Opened { link, exported, transport: Transport::Udp, cut, from: None })
+}
+
+/// What a QUIC connection whose handshake finished and that gave no link
+/// came to. The relay saying which protocol majors it speaks, none of them
+/// this machine's, is its own word, inside TLS that checked: TCP would be
+/// told the same. Anything else that answered may be cleared up over TCP.
+fn not_accepted(not: Accepting) -> UdpFailed {
+    let answered = |why: String| UdpFailed::Unreached(Udp::Answered(Words::new(why)));
+    match not {
+        Accepting::Connection(e) => classified(e),
+        Accepting::Export => UdpFailed::Ends(Why::Failed(Words::new("the TLS session exported nothing"))),
+        Accepting::NoMajorInCommon(majors) => UdpFailed::Ends(Why::NoMajorInCommon(majors)),
+        Accepting::NotMajors(not) => answered(format!("it shares no protocol major with this machine, and {not}")),
+        Accepting::Unsettled => answered("its QUIC handshake agreed on no protocol this machine offered".to_string()),
+    }
 }
 
 #[cfg(test)]
