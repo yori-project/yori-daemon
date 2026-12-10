@@ -1,7 +1,8 @@
 //! `yori holders`: which holders keep the terminals running, and the
 //! limits each terminal runs under.
 
-use super::{Running, ended};
+use super::Running;
+use super::restarted::ended;
 use crate::home;
 use crate::ls::count;
 use anyhow::Result;
@@ -9,7 +10,7 @@ use yori_proto::{DaemonStatus, LimitsStatus, MemoryGuard, ProcessCap};
 
 pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dials) -> Result<()> {
     let mut running = match target {
-        crate::machines::Target::On(_) => Running::Current(target.connect(dials).await?),
+        crate::machines::Target::On(_) => Running::Legacy(target.connect(dials).await?),
         crate::machines::Target::Here => {
             let Some(stream) = home::existing_daemon().await else {
                 println!("no daemon running");
@@ -23,7 +24,7 @@ pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dial
         println!("{line}");
     }
     print_terminal_notes(&s);
-    for line in limits(l.as_ref()) {
+    for line in limits(&l) {
         println!("{line}");
     }
     Ok(())
@@ -71,10 +72,7 @@ fn print_terminal_notes(s: &DaemonStatus) {
 }
 
 /// The limits lines of `yori holders`: never a silent "none".
-fn limits(l: Option<&LimitsStatus>) -> Vec<String> {
-    let Some(l) = l else {
-        return vec!["limits: unknown (the running daemon is an older build and doesn't report them)".into()];
-    };
+fn limits(l: &LimitsStatus) -> Vec<String> {
     let mut lines = vec![memory(&l.memory)];
     for h in &l.holders {
         let pid = h.pid.map_or_else(|| "?".to_string(), |p| p.to_string());

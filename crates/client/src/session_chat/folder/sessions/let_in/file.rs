@@ -17,6 +17,12 @@ pub(super) static CHAT_LET_IN: ChatFile<LetInFile, wire::ChatLetIn> = ChatFile::
     to_wire,
 );
 
+/// The kind as it lies on disk: at the chat folder's top.
+pub(in crate::session_chat::folder) fn file_kind() -> yori_proto::keeping::FileKind {
+    const AT: &[yori_proto::keeping::Step] = &[yori_proto::keeping::Step::Named(super::FILE)];
+    CHAT_LET_IN.file_kind(AT)
+}
+
 fn from_wire(file: wire::ChatLetIn) -> Result<LetInFile, String> {
     let machine = |on: wire::chat_let_in::Machine| -> Result<MachineLetIn, String> {
         let devices = on.devices.into_iter().map(device).collect::<Result<_, _>>()?;

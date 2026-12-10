@@ -8,6 +8,7 @@
 //! and a crash too. Every refusal changes nothing, a tab's only pane's
 //! among them.
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,7 +36,7 @@ impl Scratch {
     }
 
     async fn daemon(&mut self, build: &str) -> Arc<Daemon> {
-        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess);
+        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
         let d = Daemon::start(config).await.unwrap();
         self.1.push(d.clone());
         d
@@ -550,8 +551,7 @@ async fn a_terminal_taken_private_stays_private_after_a_restart_and_a_crash() {
     let expected = vec![(private, "api-2".to_string(), two, 2)];
     assert_eq!(where_it_is(&alice.fresh().await), expected);
 
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(alice);
     let new = home.daemon("bbbbbbbbbbbb").await;
@@ -559,8 +559,7 @@ async fn a_terminal_taken_private_stays_private_after_a_restart_and_a_crash() {
     assert_eq!(where_it_is(&bob.fresh().await), expected, "after a planned restart");
 
     // A crash: the next daemon has only the records and the sessions file.
-    let successor = version::info("cccccccccccc");
-    let answer = bob.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&new, successor("cccccccccccc"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(bob);
     std::fs::remove_file(state::restart_file(&home.0)).unwrap();

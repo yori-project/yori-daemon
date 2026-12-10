@@ -1,10 +1,11 @@
 //! What the daemon's integration tests share: waiting for a condition
 //! that something else brings about (a file written, a process gone, a
 //! line logged), when nothing tells the test once it holds; speaking to a
-//! holder as a daemon would ([`as_a_daemon`]); and a holder of legacy
-//! ([`legacy_holder`]).
+//! holder as a daemon would ([`as_a_daemon`]); asking a daemon to hand
+//! over ([`hand_over`]); and a holder of legacy ([`legacy_holder`]).
 
 pub mod as_a_daemon;
+pub mod hand_over;
 pub mod legacy_holder;
 
 use std::time::Duration;

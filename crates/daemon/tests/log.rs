@@ -48,7 +48,7 @@ async fn next(rx: &mut mpsc::UnboundedReceiver<String>) -> String {
 async fn a_daemon_logs_to_the_log_in_its_config() {
     let scratch = Scratch::new();
     let (log, mut logged) = captured();
-    let mut config = Config::new(None, None, version::info("in-process"), Launch::InProcess);
+    let mut config = Config::new(None, None, version::info("in-process"), Launch::InProcess, Vec::new());
     config.log = log;
     let daemon = Daemon::start(config).await.unwrap();
     let socket = scratch.0.join("daemon.sock");

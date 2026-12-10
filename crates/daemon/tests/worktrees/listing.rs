@@ -3,6 +3,7 @@
 
 use super::harness::{COMMITTED, Conn, Scratch, WAIT, counts_of, daemon, facts, isolated, refused};
 use crate::support::eventually;
+use crate::support::hand_over::{hand_over, successor};
 use yori_daemon::Grant;
 use yori_proto::{AgainstDefault, ClientMsg, ComparedWith, Head, Role, ServerMsg, WorktreeFacts, WorktreeState};
 
@@ -329,10 +330,8 @@ fn a_daemon_handing_over_refuses_both_requests() {
         scratch.repository("api");
         scratch.worktree("api", "api-fix", "fix");
         let d = daemon(&scratch).await;
-        let mut owner = Conn::connect(&d, Grant::Machine).await;
         let mut late = Conn::connect(&d, Grant::Machine).await;
-        let successor = yori_daemon::version::info("bbbbbbbbbbbb");
-        let handed = owner.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+        let handed = hand_over(&d, successor("bbbbbbbbbbbb"), false).await;
         assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
         let restarting = "the daemon is restarting; try again in a moment";
         assert_eq!(refused(&late.ask(|id| ClientMsg::Worktrees { id }).await), restarting);

@@ -232,8 +232,13 @@ async fn started_daemon(
     let build = tokio::task::spawn_blocking(move || yori_daemon::holder::builds::prepare(&copying, &from))
         .await
         .context("working out which build this is")??;
-    let mut config =
-        Config::new(Some(home), Some(path.to_path_buf()), build, Launch::Process { exe: exe.to_path_buf() });
+    let mut config = Config::new(
+        Some(home),
+        Some(path.to_path_buf()),
+        build,
+        Launch::Process { exe: exe.to_path_buf() },
+        yori_client::session_chat::file_kinds(),
+    );
     config.limits = yori_daemon::Limits::from_env();
     // `Update` runs this binary's `yori update`.
     config.updater = Some(exe.to_path_buf());

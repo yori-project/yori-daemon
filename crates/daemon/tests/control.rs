@@ -1255,7 +1255,7 @@ async fn homed() -> (Scratch, Arc<Daemon>) {
     let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
     assert!(!made.is_null(), "mkdtemp: {}", std::io::Error::last_os_error());
     let home = Scratch(std::path::PathBuf::from(std::str::from_utf8(&template[..template.len() - 1]).unwrap()));
-    let config = Config::new(Some(home.0.clone()), None, version::info("control"), Launch::InProcess);
+    let config = Config::new(Some(home.0.clone()), None, version::info("control"), Launch::InProcess, Vec::new());
     let daemon = Daemon::start(config).await.unwrap();
     (home, daemon)
 }
@@ -1418,7 +1418,7 @@ async fn with_the_driver_gone_an_editors_first_key_takes_it_and_is_sent_and_a_vi
 /// A daemon whose asks end unanswered after `wait`, its holders in this
 /// process, with no home.
 async fn asks_wait(wait: Duration) -> Arc<Daemon> {
-    let mut config = Config::new(None, None, version::info("control"), Launch::InProcess);
+    let mut config = Config::new(None, None, version::info("control"), Launch::InProcess, Vec::new());
     config.ask_wait = wait;
     Daemon::start(config).await.unwrap()
 }

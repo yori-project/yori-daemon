@@ -17,6 +17,15 @@ pub(super) static CHAT_CANNOT_FOLLOW: ChatFile<CannotFollowMark, wire::ChatCanno
     to_wire,
 );
 
+/// The kind as it lies on disk: one in each session's folder.
+pub(in crate::session_chat::folder) fn file_kind() -> yori_proto::keeping::FileKind {
+    const AT: &[yori_proto::keeping::Step] = &[
+        yori_proto::keeping::Step::Steps(crate::session_chat::folder::sessions::session_files::SESSION_FOLDERS),
+        yori_proto::keeping::Step::Named(super::CANNOT_FOLLOW),
+    ];
+    CHAT_CANNOT_FOLLOW.file_kind(AT)
+}
+
 /// A reason this release doesn't know needs a feature the file would
 /// require, so one here is damage.
 fn from_wire(mark: wire::ChatCannotFollow) -> Result<CannotFollowMark, String> {

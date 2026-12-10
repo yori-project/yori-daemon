@@ -4,12 +4,14 @@
 
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
+use std::ops::RangeInclusive;
 
 use anyhow::{Context, bail};
 use prost::{Message, Name};
 use prost_reflect::bytes::Bytes;
 use prost_reflect::{DynamicMessage, Kind, MessageDescriptor};
 
+use super::file_kind::{FileKind, Lies};
 use super::not_read::{NeedsFeatures, NotRead};
 use super::not_understood::{NotUnderstood, not_understood};
 use super::not_written::NotWritten;
@@ -67,6 +69,14 @@ impl<T: Message + Name + Default> FileBody<T> {
     /// says about a file of it that it left alone.
     pub fn kind(&self) -> &str {
         &self.kind
+    }
+
+    /// The kind as it lies on disk (`lies`), this release reading the file
+    /// majors `reads`, the versioning flow's from `first_major`, and
+    /// knowing the features it reads bodies with.
+    pub fn file_kind(&self, reads: RangeInclusive<u32>, first_major: u32, lies: Lies) -> FileKind {
+        let knows = self.knows.iter().map(|feature| feature.to_string()).collect();
+        FileKind { kind: self.kind.clone(), reads, first_major, knows, lies }
     }
 
     /// The body as `T`, without the items this release can't understand,
@@ -170,7 +180,7 @@ fn write_body(
 
 /// The features a body requires: its field 1 alone, read before anything
 /// else of it.
-fn required(body: &[u8]) -> Result<Vec<String>, NotRead> {
+pub(super) fn required(body: &[u8]) -> Result<Vec<String>, NotRead> {
     let fields = raw_fields(body).map_err(NotRead::Malformed)?;
     let required = fields.iter().filter(|raw| raw.number == REQUIRED_FIELD);
     let features = required.map(|raw| {

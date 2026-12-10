@@ -177,7 +177,8 @@ fn home() -> Scratch {
 
 /// An in-process daemon started in `home`.
 pub(super) async fn started(home: &Path) -> std::sync::Arc<Daemon> {
-    let mut config = Config::new(Some(home.to_path_buf()), None, version::info("structure"), Launch::InProcess);
+    let mut config =
+        Config::new(Some(home.to_path_buf()), None, version::info("structure"), Launch::InProcess, Vec::new());
     config.any_port = true;
     Daemon::start(config).await.unwrap()
 }

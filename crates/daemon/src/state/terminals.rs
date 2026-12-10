@@ -9,14 +9,16 @@ mod v2;
 mod v3;
 mod v4;
 
-use super::file::{Found, LAST_LEGACY_FORMAT, Loaded, not_understood, read_file, write_file};
+use super::file::{
+    FIRST_LEGACY_FORMAT, Found, LAST_LEGACY_FORMAT, Loaded, not_understood, read_file, state_kind, write_file,
+};
 use super::sessions::SessionRecord;
 use crate::file_body::file_body;
 use crate::wire::yori::files::m1 as wire;
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use yori_proto::keeping::{FileBody, Kept, NotUnderstood};
+use yori_proto::keeping::{FileBody, FileKind, Kept, NotUnderstood};
 
 /// The running terminals' records: what a daemon needs to know about a
 /// terminal even after a restart, once its holder may be gone.
@@ -153,7 +155,7 @@ pub fn load_terminals(home: &Path) -> Result<LoadedTerminals> {
 fn legacy(format: u32, rest: &[u8]) -> Result<(Terminals, Vec<SessionRecord>)> {
     let alone = |t: v15_terminals::Terminals| (t, Vec::new());
     let (read, sessions) = match format {
-        ..=2 => postcard::from_bytes::<v2::Terminals>(rest).map(|t| alone(t.into())),
+        FIRST_LEGACY_FORMAT..=2 => postcard::from_bytes::<v2::Terminals>(rest).map(|t| alone(t.into())),
         3 => postcard::from_bytes::<v3::Terminals>(rest).map(|t| alone(t.into())),
         4 => postcard::from_bytes::<v4::Terminals>(rest).map(v4::migrate),
         // Formats 5 to 11 are the same file, without what was seen.
@@ -164,6 +166,12 @@ fn legacy(format: u32, rest: &[u8]) -> Result<(Terminals, Vec<SessionRecord>)> {
         _ => unreachable!("a number past legacy's is read as the file major"),
     }?;
     Ok((read.into(), sessions))
+}
+
+/// The terminals' records as they lie on disk: every one of legacy's
+/// formats, as its reader takes them.
+pub(crate) fn terminals_kind() -> FileKind {
+    state_kind(terminals_body(), FIRST_LEGACY_FORMAT, |home| Ok(vec![terminals_file(home)]))
 }
 
 /// The terminals' records' body, as its schema describes it.

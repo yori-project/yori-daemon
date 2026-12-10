@@ -290,7 +290,7 @@ async fn homed() -> (Scratch, Arc<Daemon>) {
     let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
     assert!(!made.is_null(), "mkdtemp: {}", std::io::Error::last_os_error());
     let home = Scratch(PathBuf::from(std::str::from_utf8(&template[..template.len() - 1]).unwrap()));
-    let config = Config::new(Some(home.0.clone()), None, version::info("agents"), Launch::InProcess);
+    let config = Config::new(Some(home.0.clone()), None, version::info("agents"), Launch::InProcess, Vec::new());
     let daemon = Daemon::start(config).await.unwrap();
     (home, daemon)
 }

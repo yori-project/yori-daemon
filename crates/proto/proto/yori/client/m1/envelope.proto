@@ -7,7 +7,9 @@
 // Each area's messages are cases of the two `oneof`s, in a block of
 // numbers of the area's own, so areas added side by side never take one
 // number: the first frames 3 to 9, sessions and terminals 10 to 59, and
-// each next area the next 50. An area's messages are in its own files.
+// each next area the next 50. Taken: machines 60 to 109, chat 110 to 159,
+// structure 160 to 209, the hand-over 210 to 259, history 260 to 309 and
+// orchestration 310 to 359. An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -16,6 +18,7 @@ import "yori/client/m1/answers.proto";
 import "yori/client/m1/channel.proto";
 import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
+import "yori/client/m1/handover.proto";
 import "yori/client/m1/sessions.proto";
 import "yori/client/m1/status.proto";
 import "yori/client/m1/terminals.proto";
@@ -56,6 +59,10 @@ message ToDaemon {
     AskControl ask_control = 31;
     HandBack hand_back = 32;
     Seen seen = 33;
+
+    // The hand-over: requests on channel 0.
+    Handover handover = 210;
+    HandoverInPlace handover_in_place = 211;
   }
 }
 
@@ -106,5 +113,9 @@ message FromDaemon {
     AgentStatus agent_status = 34;
     // Channel 0, the last message before the daemon hangs up.
     LetInNoMore let_in_no_more = 35;
+
+    // The hand-over: channel 0.
+    HandoverOk handover_ok = 210;
+    HandingOverInPlace handing_over_in_place = 211;
   }
 }

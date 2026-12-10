@@ -35,7 +35,7 @@ impl Drop for Scratch {
 }
 
 pub async fn daemon(home: &Scratch, build: &str) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
     config.any_port = true;
     Daemon::start(config).await.unwrap()
 }

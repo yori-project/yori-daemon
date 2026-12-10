@@ -82,7 +82,7 @@ fn getting_in_is_told_with_its_kind_to_a_daemon_that_reads_it_and_as_before_to_a
         telling: None,
         on: None,
         capabilities: yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect(),
-        version: yori_proto::PROTOCOL_VERSION,
+        speech: crate::Speech::Legacy { version: yori_proto::PROTOCOL_VERSION },
     };
     let kind = yori_proto::ReachKind::GotIn;
     assert_eq!(telling(&here, [7; 32], None)(1), ClientMsg::ReachedMachine { id: 1, key: [7; 32], kind });
@@ -181,7 +181,7 @@ async fn a_connection_to_another_machine_let_go_of_is_closed_and_its_end_told_be
             telling: Some(telling),
             on: Some("studio".into()),
             capabilities: vec![],
-            version: yori_proto::PROTOCOL_VERSION,
+            speech: crate::Speech::Legacy { version: yori_proto::PROTOCOL_VERSION },
         };
         (conn, arrived)
     };

@@ -1,0 +1,64 @@
+// The hand-over: an Owner of the machine, on its own socket, asking the
+// running daemon to hand its terminals over to another build, and the
+// answers. The running daemon decides by what the successor says it
+// speaks and reads, never by release order: an earlier release of the
+// major may take over.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Hand over to `successor` and exit once this connection closes:
+// answered `HandoverOk`. With `check`, only say whether it would.
+message Handover {
+  Successor successor = 1;
+  // Accepted, and overrides no refusal: each guards terminals or files
+  // the successor would lose.
+  bool force = 2;
+  bool check = 3;
+}
+
+// As `Handover`, without `check`: a daemon its service manager started
+// replaces itself with the successor in its own process, answered
+// `HandingOverInPlace`; any other hands over as `Handover` does, answered
+// `HandoverOk`.
+message HandoverInPlace {
+  Successor successor = 1;
+  bool force = 2;
+}
+
+// The build that would take over, and everything it speaks and reads, as
+// its own `yori restart` says it.
+message Successor {
+  // Its release, `0.1.2`.
+  string release = 1;
+  // The hash of its binary.
+  string build = 2;
+  // The client protocol majors it speaks, legacy's 0 among them.
+  repeated uint32 protocol_majors = 3;
+  // The holder protocol majors its daemon speaks, legacy's 0 among them.
+  repeated uint32 holder_majors = 4;
+  // Each kind of file it reads.
+  repeated FileReading files = 5;
+
+  // What it reads of one kind of file: the file majors, legacy's
+  // numbers among them, and the features it knows.
+  message FileReading {
+    // The kind, as its schema names it (`sessions`, `history`, `trust`).
+    string kind = 1;
+    repeated uint32 majors = 2;
+    repeated string features = 3;
+  }
+}
+
+// The answer to `Handover`: this many terminals are (or would be) handed
+// over.
+message HandoverOk {
+  uint32 terminals = 1;
+}
+
+// The answer to `HandoverInPlace` from a daemon its service manager
+// started: this many terminals are handed over, and once this connection
+// closes the successor answers on the same socket, with the same pid.
+message HandingOverInPlace {
+  uint32 terminals = 1;
+}

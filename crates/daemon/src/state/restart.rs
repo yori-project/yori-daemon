@@ -10,13 +10,13 @@ pub(super) mod v15;
 mod v5;
 mod v9;
 
-use super::file::{Found, LAST_LEGACY_FORMAT, Loaded, not_understood, read_file, write_file};
+use super::file::{FILE_MAJOR, Found, LAST_LEGACY_FORMAT, Loaded, not_understood, read_file, state_kind, write_file};
 use crate::file_body::file_body;
 use crate::wire::yori::files::m1 as wire;
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use yori_proto::keeping::{FileBody, Kept, NotUnderstood};
+use yori_proto::keeping::{FileBody, FileKind, Kept, NotUnderstood, OnDisk};
 
 /// The screens a daemon saved for the next one.
 pub fn restart_file(home: &Path) -> PathBuf {
@@ -124,6 +124,15 @@ pub fn save_restart(home: &Path, restart: &Restart, kept: &mut RestartKept) -> R
     write_file(&restart_file(home), MAX_RESTART_FILE, restart_body(), &mut kept.0, &body::to_wire(restart))
 }
 
+/// What `restart` says of itself once a hand-over saves it new, as the
+/// hand-over's check reads a restart file: the file major, and the
+/// features what is written requires.
+pub fn restart_on_disk(restart: &Restart) -> Result<OnDisk> {
+    let body = restart_body().write_new(&body::to_wire(restart)).context("writing the restart file")?;
+    let file = [&FILE_MAJOR.to_be_bytes()[..], &body].concat();
+    restart_kind().on_disk(&mut file.as_slice())?.context("the restart file as written doesn't read as one")
+}
+
 /// Read `restart.state`, if there is one. A file this build can't decode
 /// is an error; one of a newer file major, or needing a feature this
 /// release lacks, is left alone.
@@ -143,10 +152,14 @@ pub fn load_restart(home: &Path) -> Result<LoadedRestart> {
     found.map_or(Ok(Loaded::None), read).with_context(|| format!("decoding {}", path.display()))
 }
 
+/// The first state format the restart file was written in.
+const OLDEST_FORMAT: u32 = 1;
+
 /// A file in legacy's `format`, read and turned into Yori's own.
 fn legacy(format: u32, rest: &[u8]) -> Result<Restart> {
     let read = match format {
-        1 => postcard::from_bytes::<v1::Restart>(rest).map(v15::Restart::from),
+        ..OLDEST_FORMAT => bail!("it is in state format {format}, which no build wrote it in"),
+        OLDEST_FORMAT => postcard::from_bytes::<v1::Restart>(rest).map(v15::Restart::from),
         2..=5 => postcard::from_bytes::<v5::Restart>(rest).map(v15::Restart::from),
         6..=9 => postcard::from_bytes::<v9::Restart>(rest).map(v15::Restart::from),
         10 => postcard::from_bytes::<v10::Restart>(rest).map(v15::Restart::from),
@@ -155,6 +168,12 @@ fn legacy(format: u32, rest: &[u8]) -> Result<Restart> {
         _ => bail!("no build wrote it in state format {format}"),
     };
     Ok(read?.into())
+}
+
+/// The restart file as it lies on disk: legacy's formats from the first
+/// it was written in.
+pub(crate) fn restart_kind() -> FileKind {
+    state_kind(restart_body(), OLDEST_FORMAT, |home| Ok(vec![restart_file(home)]))
 }
 
 /// The restart file's body, as its schema describes it.

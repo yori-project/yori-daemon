@@ -8,7 +8,7 @@
 //! it fetches from the run's release host, so the host serves release
 //! 0.1.1 as fetched and checked here.
 
-use super::legacy_together::GOING_BACK_REFUSED;
+use super::legacy_together::going_back_refused;
 use super::legacy_update::LEGACY_RELEASE;
 use crate::Released;
 use crate::prelude::*;
@@ -92,7 +92,7 @@ async fn is_refused_putting_0_1_1_back(bob: &Person, laptop: &Machine, studio: &
     bob.connects_over_ssh(studio).await?;
     bob.is_shown_the_plan_to_update(studio).await?;
     bob.confirms_the_plan().await?;
-    bob.is_told(GOING_BACK_REFUSED).await?;
+    bob.is_told(&going_back_refused()).await?;
     studio.runs_the_build_from(laptop).await?;
     bob.attaches_on_the_server(studio, t).await?;
     bob.sees(t, "on-this-build-42").await

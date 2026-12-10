@@ -10,7 +10,7 @@
 //! device took out of the chat (an owner's removal) isn't: its record for that
 //! session goes.
 
-mod file;
+pub(in crate::session_chat::folder) mod file;
 
 use crate::SessionId;
 use crate::session_chat::events::Failure;

@@ -11,7 +11,7 @@ mod v6;
 mod v7;
 mod v8;
 
-use super::file::{Found, LAST_LEGACY_FORMAT, Loaded, not_understood, read_file, write_file};
+use super::file::{Found, LAST_LEGACY_FORMAT, Loaded, not_understood, read_file, state_kind, write_file};
 use crate::file_body::file_body;
 use crate::wire::yori::files::m1 as wire;
 use anyhow::{Context as _, Result, bail};
@@ -19,7 +19,7 @@ use prost::{Message as _, Name};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use yori_proto::keeping::{FileBody, ItemKey, Kept, NotUnderstood};
+use yori_proto::keeping::{FileBody, FileKind, ItemKey, Kept, NotUnderstood};
 
 /// The Yori sessions: what a restart, a crash or a reboot
 /// needs to bring each one back as it was. Members aren't kept: they are
@@ -274,7 +274,7 @@ pub fn load_sessions(home: &Path) -> Result<LoadedSessions> {
 /// format 5.
 fn legacy(format: u32, rest: &[u8]) -> Result<SessionsFile> {
     let read = match format {
-        ..=4 => bail!("it is in state format {format}, which no build wrote it in"),
+        ..OLDEST_FORMAT => bail!("it is in state format {format}, which no build wrote it in"),
         5 | 6 => postcard::from_bytes::<v6::SessionsFile>(rest).map(v15_sessions::SessionsFile::from),
         7 => postcard::from_bytes::<v7::SessionsFile>(rest).map(v15_sessions::SessionsFile::from),
         8 => postcard::from_bytes::<v8::SessionsFile>(rest).map(v15_sessions::SessionsFile::from),
@@ -285,6 +285,14 @@ fn legacy(format: u32, rest: &[u8]) -> Result<SessionsFile> {
         _ => unreachable!("a number past legacy's is read as the file major"),
     };
     Ok(read?.into())
+}
+
+/// The first state format the sessions file was written in.
+const OLDEST_FORMAT: u32 = 5;
+
+/// The sessions file as it lies on disk.
+pub(crate) fn sessions_kind() -> FileKind {
+    state_kind(sessions_body(), OLDEST_FORMAT, |home| Ok(vec![sessions_file(home)]))
 }
 
 /// The sessions file's body, as its schema describes it.

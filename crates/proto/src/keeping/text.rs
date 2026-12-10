@@ -50,9 +50,14 @@ struct Required {
 /// alone. Its required features are read first, so a file a later
 /// release changed the meaning of is never read as `T`.
 pub fn read_json<T: DeserializeOwned>(text: &str, knows: &[&str]) -> Result<T, NotRead> {
-    let Required { required } = serde_json::from_str(text).map_err(malformed)?;
-    NeedsFeatures::check(&required, knows).map_err(NotRead::NeedsFeatures)?;
+    NeedsFeatures::check(&required_in_json(text)?, knows).map_err(NotRead::NeedsFeatures)?;
     serde_json::from_str(text).map_err(malformed)
+}
+
+/// The features the text file `text` requires.
+pub(super) fn required_in_json(text: &str) -> Result<Vec<String>, NotRead> {
+    let Required { required } = serde_json::from_str(text).map_err(malformed)?;
+    Ok(required)
 }
 
 fn malformed(error: serde_json::Error) -> NotRead {

@@ -3,13 +3,15 @@
 //! legacy's format, its redraw alone after the header, is written in the
 //! file major once, when a daemon starts.
 
-use super::file::{FILE_MAJOR, Found, LAST_LEGACY_FORMAT, read_file, read_number, write_file};
+use super::file::{
+    FILE_MAJOR, FIRST_LEGACY_FORMAT, Found, LAST_LEGACY_FORMAT, read_file, read_number, state_kind, write_file,
+};
 use crate::file_body::file_body;
 use crate::wire::yori::files::m1 as wire;
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use yori_proto::keeping::FileBody;
+use yori_proto::keeping::{FileBody, FileKind};
 use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// The exited terminals' last screens: one file each, written once when the
@@ -110,6 +112,23 @@ fn write_again(path: &Path) -> Result<Option<FileLeftAlone>> {
             _ => Ok(None),
         },
     }
+}
+
+/// The last screens as they lie on disk: every one of legacy's formats,
+/// whose screen is its redraw alone.
+pub(crate) fn screen_kind() -> FileKind {
+    state_kind(screen_body(), FIRST_LEGACY_FORMAT, screen_files)
+}
+
+/// Every last screen in `home`: none when there is no folder of them.
+fn screen_files(home: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(screens_dir(home)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let paths = entries.map(|e| e.map(|e| e.path())).collect::<std::io::Result<Vec<PathBuf>>>()?;
+    Ok(paths.into_iter().filter(|p| p.extension().is_some_and(|x| x == "screen")).collect())
 }
 
 /// A last screen's body, as its schema describes it.

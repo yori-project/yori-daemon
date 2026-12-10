@@ -13,7 +13,7 @@
 //! the entry of a message given up with its chat's state, emptied once
 //! what became of it is kept ([`crate::session_chat::folder::kept_chat::given_up`]).
 
-mod file;
+pub(in crate::session_chat::folder) mod file;
 
 use crate::session_chat::events::{Failure, Happened, MessageNumber, Remover};
 use crate::session_chat::folder::chat_file::{Loaded, Opened};

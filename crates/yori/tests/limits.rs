@@ -112,7 +112,13 @@ impl Machine {
         .unwrap()
         .unwrap();
         let socket = self.home.join("daemon.sock");
-        let mut config = Config::new(Some(self.home.clone()), Some(socket.clone()), build, Launch::Process { exe });
+        let mut config = Config::new(
+            Some(self.home.clone()),
+            Some(socket.clone()),
+            build,
+            Launch::Process { exe },
+            yori_client::session_chat::file_kinds(),
+        );
         // This process has the real runtime folder: puts stay in the home.
         config.places.put = self.home.clone();
         config.limits.process_cap = cap;

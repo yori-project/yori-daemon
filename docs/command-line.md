@@ -2351,8 +2351,8 @@ your user there, and pairing it in the same step.
 - **Again**: with Yori there, the plan says so (`yori 0.1.0 (build
   …) is there, its daemon running with 1 terminal`). A different build is
   copied and checked, its daemon is asked first whether it would hand over
-  to it (an older build or another generation is refused, and nothing
-  changes), then it replaces the old one and `yori restart` runs there,
+  to it (one that can't take over is refused, naming what blocks it, and
+  nothing changes), then it replaces the old one and `yori restart` runs there,
   keeping every terminal (`studio: restarted onto 0.1.0 (build …); 1
   terminal kept`), and it ends `updated and connected: …`. A daemon its
   user unit or launch agent started restarts **in place**: the new build
@@ -2508,9 +2508,9 @@ in place of itself, and `yori --version` says when a newer one is out.
   2. it fetches this system's build and checks its SHA-256 against the
      signed list (a mismatch is refused and removed), and that it runs
      and says that version;
-  3. `yori restart --check` with it: refused for an older build or
-     another generation unless `--force`; the same release is "nothing to
-     do" unless `--force`;
+  3. `yori restart --check` with it: refused, `--force` or not, when it
+     can't take over (protocol.md, the successor check); the same release
+     is "nothing to do" unless `--force`;
   4. on macOS, where `Yori.app` is installed (`YORI_APPS_DIR`, else
      `~/Applications`), the release's app is installed by its own
      installer, as `just install` does;

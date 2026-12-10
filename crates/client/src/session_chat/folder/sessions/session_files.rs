@@ -9,14 +9,15 @@
 //! `gone` (when the session was
 //! first known to have ended, [`crate::session_chat::folder::kept_chat::retention`]).
 
-mod cannot_follow;
+pub(in crate::session_chat::folder) mod cannot_follow;
 
 use crate::chat::CannotFollow;
 use crate::session_chat::events::Failure;
 use crate::session_chat::folder::chat_file::{Loaded, Opened};
-use crate::session_chat::folder::chat_folder::{ChatFolder, Locked, hex, unhex};
+use crate::session_chat::folder::chat_folder::{ChatFolder, Locked, hex, is_hex, unhex};
 use cannot_follow::CHAT_CANNOT_FOLLOW;
 use std::path::{Path, PathBuf};
+use yori_proto::keeping::Step;
 
 /// That this home can't follow a chat: which, the epoch it tells the
 /// machine, why, and the order of the item it gave the chat up at (what
@@ -31,6 +32,13 @@ pub(crate) struct CannotFollowMark {
 
 /// The folder of every machine's sessions.
 pub(crate) const MACHINES: &str = "machines";
+
+/// The way from the chat folder to each session's folder.
+pub(crate) const SESSION_FOLDERS: &[Step] = &[Step::Named(MACHINES), Step::Each(is_hex), Step::Each(is_hex)];
+
+/// A session's kept chats, and what it can't follow, in its folder.
+pub(crate) const KEPT: &str = "kept";
+const CANNOT_FOLLOW: &str = "cannot-follow";
 
 /// A session's files in the chat folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +62,7 @@ impl SessionFiles {
     }
 
     pub(crate) fn kept(&self) -> PathBuf {
-        self.folder.join("kept")
+        self.folder.join(KEPT)
     }
 
     pub(crate) fn gone(&self) -> PathBuf {
@@ -70,7 +78,7 @@ impl SessionFiles {
     }
 
     fn cannot_follow(&self) -> PathBuf {
-        self.folder.join("cannot-follow")
+        self.folder.join(CANNOT_FOLLOW)
     }
 
     /// The id of the chat this home holds state for in the session.

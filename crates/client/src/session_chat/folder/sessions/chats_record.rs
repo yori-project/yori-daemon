@@ -18,7 +18,7 @@
 //! and this one doesn't understand is kept whole, and its number is never
 //! given again.
 
-mod file;
+pub(in crate::session_chat::folder) mod file;
 
 use crate::session_chat::events::Failure;
 use crate::session_chat::folder::chat::chat_state::chat_folder;

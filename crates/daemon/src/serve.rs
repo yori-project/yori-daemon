@@ -6,7 +6,7 @@ use crate::grant::{Admission, Grant, MadeFrom, Peer, Starter};
 use crate::log::log;
 use crate::opening::{self, Opened, Settling};
 use crate::served::{CutOff, Served};
-use crate::speech::Speech;
+use crate::speech::{LEGACY_RELEASE, Speech};
 use crate::terminal::Terminal;
 use crate::{Daemon, flush_wait, hello_wait, holder, identity, session};
 use anyhow::{Context as _, Result, bail};
@@ -340,9 +340,6 @@ impl Daemon {
         }
     }
 }
-
-/// The release whose protocol is legacy: the oldest a daemon speaks to.
-const LEGACY_RELEASE: &str = "0.1.1";
 
 /// The most keys [`Daemon`] keeps the grants of when a transport in this
 /// process chose them (the harness): far more than any run has people.

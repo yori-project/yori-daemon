@@ -6,6 +6,14 @@ use prost_reflect::{
     DescriptorPool, DynamicMessage, EnumValueDescriptor, ExtensionDescriptor, FieldDescriptor, Kind, MessageDescriptor,
 };
 
+/// Every kind of file `descriptors`' schemas declare, by its top message's
+/// `(yori.file)`, once for each message that says one: what a build's
+/// kinds of file are held to, so none is left out of what it says it reads.
+pub fn declared_file_kinds(descriptors: &[u8]) -> anyhow::Result<Vec<String>> {
+    let schema = Schema::decode(descriptors)?;
+    Ok(schema.pool.all_messages().filter_map(|message| schema.file_kind(&message)).collect())
+}
+
 /// A crate's file schemas, from the descriptors generated beside its code.
 #[derive(Debug, Clone)]
 pub(super) struct Schema {

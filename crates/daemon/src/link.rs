@@ -227,6 +227,11 @@ impl Link {
         self.inner.lock().unwrap().terminals.get(&id).cloned()
     }
 
+    /// Its terminals this daemon shows.
+    pub fn terminals(&self) -> Vec<Arc<Terminal>> {
+        self.inner.lock().unwrap().terminals.values().cloned().collect()
+    }
+
     /// Its terminals this daemon shows, and those being started.
     pub fn terminal_count(&self) -> usize {
         let inner = self.inner.lock().unwrap();

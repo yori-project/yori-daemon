@@ -23,7 +23,7 @@ use anyhow::{Context as _, Result, bail};
 use prost::{Message, Name};
 use std::sync::LazyLock;
 use yori_net::file_format::{FileFormat, NotThisFormat};
-use yori_proto::keeping::{FileBody, Kept, NotRead, NotUnderstood, Rewritten};
+use yori_proto::keeping::{Body, FileBody, FileKind, Kept, Lies, NotRead, NotUnderstood, Rewritten, Step};
 use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// The file major of a chat's files this release writes: the next after
@@ -58,6 +58,32 @@ pub(super) const MAX_COLD: u64 = 16 << 20;
 
 /// The most read of one item: the longest thing passed, and its framing.
 pub(super) const MAX_ITEM: u64 = (yori_proto::chat::MAX_CHAT_CHANGE as u64) + 1024;
+
+/// A live chat's files as they lie on disk, each kind by its name in the
+/// chat's folder: never one of a chat renamed out of its place, which no
+/// daemon reads again. An item of legacy's has no magic: it is read as
+/// its cold file is.
+pub(crate) fn file_kinds() -> [FileKind; 3] {
+    const LIVE_CHAT: Step = Step::Each(|name| super::session_named(name).is_some());
+    const HOT_FILES: &[Step] = &[LIVE_CHAT, Step::Named(super::HOT_FILE)];
+    const COLD_FILES: &[Step] = &[LIVE_CHAT, Step::Each(is_cold_file)];
+    const ITEM_FILES: &[Step] = &[LIVE_CHAT, Step::Each(|name| super::item_order(name).is_some())];
+    [
+        HOT_BODY.file_kind(HOT.reads, FILE_MAJOR, magic(&HOT, HOT_FILES)),
+        COLD_BODY.file_kind(COLD.reads, FILE_MAJOR, magic(&COLD, COLD_FILES)),
+        ITEM_BODY.file_kind(ITEM.reads, FILE_MAJOR, magic(&ITEM, ITEM_FILES)),
+    ]
+}
+
+/// Whether `name`, in a chat's folder, is a generation of its cold file.
+fn is_cold_file(name: &str) -> bool {
+    name.strip_prefix(super::COLD_PREFIX).is_some_and(|generation| u64::from_str_radix(generation, 16).is_ok())
+}
+
+/// A chat's file of `format`, at `path` in the chats' folder.
+fn magic(format: &FileFormat, path: &'static [Step]) -> Lies {
+    Lies::Magic { folder: super::dir, path, magic: format.magic, body: Body::Whole }
+}
 
 static HOT_BODY: LazyLock<FileBody<wire::ChatRelayHot>> = LazyLock::new(file_body);
 static COLD_BODY: LazyLock<FileBody<wire::ChatRelayCold>> = LazyLock::new(file_body);

@@ -4,6 +4,7 @@
 //! connection is served, every permission, its grant and its registration
 //! for trust changes are one for both.
 
+use crate::version;
 use anyhow::Result;
 use bytes::Bytes;
 use yori_proto::m1::{self, Request};
@@ -27,6 +28,9 @@ pub(crate) enum Heard {
     /// One this build can't read: told so on its channel, the connection
     /// carrying on.
     Unreadable(u16, Box<ServerMsg>),
+    /// One refused as it is heard, told so on its channel, the connection
+    /// carrying on.
+    Refused(u16, Box<ServerMsg>),
 }
 
 /// A message to a client, as its major says it.
@@ -74,11 +78,33 @@ impl Speech {
     }
 }
 
+/// The release whose protocol is legacy: the oldest a daemon speaks to.
+pub(crate) const LEGACY_RELEASE: &str = "0.1.1";
+
+/// The first release whose files [`LEGACY_RELEASE`] can't read.
+const FIRST_AFTER_LEGACY: &str = "0.1.2";
+
+/// Why a hand-over heard in legacy is refused, `force` or not: only a
+/// release before [`FIRST_AFTER_LEGACY`] speaks it, and that one can't read
+/// the files of this machine, which runs this build's release.
+fn going_back_refused() -> String {
+    let running = version::release_of(version::current());
+    format!(
+        "this machine runs {running}, whose files {LEGACY_RELEASE} can't read; install {FIRST_AFTER_LEGACY} or later"
+    )
+}
+
 /// A legacy frame: one this build can't read is answered with an error on
-/// its channel, and the rest go on.
+/// its channel, and so is every hand-over, refused; the rest go on.
 fn heard_in_legacy(frame: &[u8]) -> Heard {
     match proto::decode_on(frame) {
-        Ok((channel, msg)) => Heard::Message(channel, msg),
+        Ok((channel, msg)) => match hand_over_id(&msg) {
+            Some(id) => {
+                let refused = ServerMsg::Error { id: Some(id), message: going_back_refused() };
+                Heard::Refused(channel, Box::new(refused))
+            }
+            None => Heard::Message(channel, msg),
+        },
         Err(e) => {
             let channel = postcard::take_from_bytes::<u16>(frame).map_or(0, |(c, _)| c);
             let message = format!(
@@ -87,5 +113,16 @@ fn heard_in_legacy(frame: &[u8]) -> Heard {
             );
             Heard::Unreadable(channel, Box::new(ServerMsg::Error { id: None, message }))
         }
+    }
+}
+
+/// The id of `msg` if it asks for a hand-over, in any shape.
+fn hand_over_id(msg: &ClientMsg) -> Option<u64> {
+    match msg {
+        ClientMsg::LegacyHandover { id, .. }
+        | ClientMsg::LegacyHandoverInPlace { id, .. }
+        | ClientMsg::Handover { id, .. }
+        | ClientMsg::HandoverInPlace { id, .. } => Some(*id),
+        _ => None,
     }
 }

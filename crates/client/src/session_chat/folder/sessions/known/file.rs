@@ -16,6 +16,15 @@ pub(super) static CHAT_KNOWN: ChatFile<Known, wire::ChatKnown> = ChatFile::new(
     to_wire,
 );
 
+/// The kind as it lies on disk: one in each session's folder.
+pub(in crate::session_chat::folder) fn file_kind() -> yori_proto::keeping::FileKind {
+    const AT: &[yori_proto::keeping::Step] = &[
+        yori_proto::keeping::Step::Steps(crate::session_chat::folder::sessions::session_files::SESSION_FOLDERS),
+        yori_proto::keeping::Step::Named(super::KNOWN_FILE),
+    ];
+    CHAT_KNOWN.file_kind(AT)
+}
+
 fn from_wire(known: wire::ChatKnown) -> Result<Known, String> {
     let accepted = |accepted: wire::chat_known::Accepted| -> Result<Accepted, String> {
         Ok(Accepted { chat: accepted.chat, devices: devices(accepted.devices, "accepted.devices")? })

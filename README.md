@@ -84,8 +84,10 @@ release's. What runs when, and how tests share the machine, is
 [scenarios](docs/engineering/scenarios.md).
 
 `just install` replaces the `yori` in `~/.local/bin` atomically and
-restarts your daemon onto it, every terminal kept; an older build, or one
-of another protocol generation, is refused unless `just install --force`.
+restarts your daemon onto it, every terminal kept. The running daemon
+refuses a build that can't take over (one that doesn't speak a running
+holder's protocol or read a file it reads), naming what blocks it, and
+`--force` doesn't move it: nothing is installed then.
 An install into another folder, with another `YORI_HOME`, or with `HOME`
 set to somewhere other than your home, is a trial install: it must set
 both `YORI_HOME` and the install folder to absolute folders that aren't

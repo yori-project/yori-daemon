@@ -25,9 +25,13 @@
 //! Both say why a file isn't read in a [`NotRead`]: a feature it requires
 //! that this release lacks ([`NeedsFeatures`]: leave the file alone, say
 //! so, never write it), or a body that doesn't decode. A file's header
-//! and its file major are each kind's own, read before its body.
+//! and its file major are each kind's own, read before its body, and each
+//! kind says them once as a [`FileKind`]: where its files lie and what
+//! this release reads of it, which a hand-over checks every file on disk
+//! by.
 
 mod body;
+mod file_kind;
 mod keys;
 mod not_read;
 mod not_understood;
@@ -42,9 +46,11 @@ mod wire;
 mod write;
 
 pub use body::{FileBody, Kept, Rewritten};
+pub use file_kind::{Body, FileKind, Lies, OnDisk, Step};
 pub use keys::ItemKey;
 pub use not_read::{NeedsFeatures, NotRead};
 pub use not_understood::NotUnderstood;
 pub use not_written::NotWritten;
 pub use record::{FileRecord, Record, WrittenRecord};
+pub use schema::declared_file_kinds;
 pub use text::{OrUnknown, OtherKeys, read_json};

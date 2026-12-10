@@ -14,7 +14,7 @@ use anyhow::{Context as _, Result, bail};
 pub use file::{FILE_MAJOR, Loaded};
 pub use restart::{
     Carried, LoadedRestart, Restart, RestartKept, SavedBy, SavedImage, SavedScreen, consumed_restart, load_restart,
-    restart_file, save_restart,
+    restart_file, restart_on_disk, save_restart,
 };
 pub use screens::{
     MAX_SAVED_SCREEN, ScreenLeft, load_screen, prune_screens, remove_screen, save_screen, screens_dir,
@@ -30,6 +30,13 @@ pub use terminals::{
     InSession, LEGACY_MAJOR, LoadedTerminals, Seer, TerminalRecord, Terminals, TerminalsKept, load_terminals,
     save_terminals, terminals_file,
 };
+
+pub(crate) use restart::restart_kind;
+
+/// The state files' kinds as they lie on disk, for a hand-over's check.
+pub(crate) fn file_kinds() -> [yori_proto::keeping::FileKind; 4] {
+    [restart::restart_kind(), terminals::terminals_kind(), sessions::sessions_kind(), screens::screen_kind()]
+}
 
 /// Remove the temp files a write left in `dir` when its process stopped
 /// before renaming them (`.<name>.<pid>.tmp`): those of processes that no

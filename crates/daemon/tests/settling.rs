@@ -54,7 +54,7 @@ const LOOPBACK: &str = "[network]\nlisten = [\"127.0.0.1\"]\nlan = false\n";
 /// A daemon in `home`, serving its socket there: the daemon and the
 /// socket's path.
 async fn daemon_in(home: &Scratch) -> (Arc<Daemon>, PathBuf, tokio::task::JoinHandle<anyhow::Result<()>>) {
-    let mut config = Config::new(Some(home.0.clone()), None, version::info("settling"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info("settling"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let daemon = Daemon::start(config).await.unwrap();
     let socket = home.0.join("test.sock");

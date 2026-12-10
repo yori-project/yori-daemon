@@ -45,6 +45,7 @@ use anyhow::{Result, anyhow, bail};
 use body::KeptTabs;
 pub use dropped::Dropped;
 pub use pins::edit_pins;
+pub(crate) use state_file::file_kind;
 pub use state_file::{Loaded, file, load, save};
 use std::collections::VecDeque;
 pub use tabs::{arrange, prune};

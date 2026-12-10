@@ -38,16 +38,21 @@ pub(crate) struct Locked {
     replaced: Mutex<Vec<Replaced>>,
 }
 
+/// `home`'s chat folder.
+pub(crate) fn folder(home: &Path) -> PathBuf {
+    home.join(FOLDER)
+}
+
 impl ChatFolder {
     /// `home`'s chat folder, made private if it isn't there.
     /// Whether `home` has a chat folder: no client of it ever chatted when
     /// it hasn't.
     pub(crate) fn exists(home: &Path) -> bool {
-        home.join(FOLDER).is_dir()
+        folder(home).is_dir()
     }
 
     pub(crate) fn open(home: &Path) -> Result<ChatFolder, Failure> {
-        let root = home.join(FOLDER);
+        let root = folder(home);
         make_private(&root)?;
         let private = std::fs::Permissions::from_mode(PRIVATE_FOLDER);
         std::fs::set_permissions(&root, private).map_err(|e| failed("making private", &root, e))?;
@@ -239,6 +244,11 @@ impl Locked {
 
 /// `bytes` as a file name: lower-case hex, so no key, chat id or session
 /// id ever names a path outside its folder.
+/// Whether `name` is one [`hex`] wrote, of some bytes.
+pub(crate) fn is_hex(name: &str) -> bool {
+    unhex(name).is_some_and(|bytes| !bytes.is_empty())
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

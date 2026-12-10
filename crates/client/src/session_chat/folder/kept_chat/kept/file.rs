@@ -19,6 +19,17 @@ pub(super) static CHAT_KEPT: ChatFile<Vec<Kept>, wire::ChatKept> = ChatFile::new
     |kept| to_wire(kept),
 );
 
+/// The kind as it lies on disk: each in a kept chat's folder of a session, but for one set aside.
+pub(in crate::session_chat::folder) fn file_kind() -> yori_proto::keeping::FileKind {
+    const AT: &[yori_proto::keeping::Step] = &[
+        yori_proto::keeping::Step::Steps(crate::session_chat::folder::sessions::session_files::SESSION_FOLDERS),
+        yori_proto::keeping::Step::Named(crate::session_chat::folder::sessions::session_files::KEPT),
+        yori_proto::keeping::Step::Each(crate::session_chat::folder::chat_folder::is_hex),
+        yori_proto::keeping::Step::Each(|name| !name.contains(yori_net::fs::SET_ASIDE)),
+    ];
+    CHAT_KEPT.file_kind(AT)
+}
+
 fn from_wire(file: wire::ChatKept) -> Result<Vec<Kept>, String> {
     let item = |item: wire::chat_kept::Item| kept(required(item.kept.and_then(|kept| kept.kept), "items.kept")?);
     file.items.into_iter().map(item).collect()

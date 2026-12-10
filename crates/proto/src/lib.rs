@@ -43,14 +43,11 @@
 //!
 //! [`holder`] is the separate, smaller protocol between the daemon and its
 //! holders (the processes that keep programs running across daemon
-//! restarts). [`bridge`] is the little of version 2 that `yori restart`
-//! still speaks, to ask a daemon of an older build to hand over.
-//! [`structure`] is the structure documents: each
+//! restarts). [`structure`] is the structure documents: each
 //! session's tabs and splits, and each machine's pins and groups.
 //! [`keeping`] is how each kind of file Yori keeps is read and rewritten
 //! keeping what a release doesn't understand of it.
 
-pub mod bridge;
 /// Every capability's name, by the constant code names it with: generated
 /// by yori-schema from `capabilities.toml` (`just protos`), and formatted
 /// as it writes it.
@@ -96,6 +93,7 @@ mod program;
 mod refusal;
 mod server_msg;
 mod session_history;
+mod successor;
 mod trust;
 mod update;
 mod versions;
@@ -154,13 +152,14 @@ pub use refusal::Refusal;
 pub use server_msg::ServerMsg;
 pub use session_history::{EndedSession, Happened, HistoryEntry, MAX_HISTORY_PAGE};
 pub use structure::{Arrange, Axis, Part, Pin, PinEdit, Pinned, Pins, Structure, Tab};
+pub use successor::{FileReading, MAX_SUCCESSOR_LIST, MAX_SUCCESSOR_TEXT, Successor};
 pub use trust::{Added, Fingerprint, KeyInfo, MemberSession, TrustInfo, TrustedDevice, TrustedMember, Untrusted};
 pub use update::{UpdateEnd, UpdateReport};
 pub use versions::{
     AGENT_LIST_SINCE, AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, CONVERSATION_SINCE, HISTORY_SINCE, LOOKING_SINCE,
-    MACHINE_SEEN_SINCE, NEARBY_PUSHED_SINCE, NO_VERSIONS, OLDEST_RESTARTABLE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE,
-    PROTOCOL_VERSION, REACH_KIND_SINCE, RELAY_SINCE, RELEASE_SINCE, RESTARTING_SINCE, SEEN_SINCE, SHARED_SINCE,
-    TELLS_SINCE, WORKTREE_SIZES_SINCE, WORKTREES_SINCE, daemon_version, older_than_legacy, restartable, speaks,
+    MACHINE_SEEN_SINCE, NEARBY_PUSHED_SINCE, NO_VERSIONS, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, PROTOCOL_VERSION,
+    REACH_KIND_SINCE, RELAY_SINCE, RELEASE_SINCE, RESTARTING_SINCE, SEEN_SINCE, SHARED_SINCE, TELLS_SINCE,
+    WORKTREE_SIZES_SINCE, WORKTREES_SINCE, daemon_version, older_than_legacy, speaks,
 };
 pub use worktrees::{
     AgainstDefault, BranchOutcome, ComparedWith, Head, Repository, Worktree, WorktreeFacts, WorktreeState,

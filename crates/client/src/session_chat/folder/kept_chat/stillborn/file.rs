@@ -17,6 +17,18 @@ pub(super) static CHAT_STILLBORN: ChatFile<StillbornMessage, wire::ChatStillborn
     to_wire,
 );
 
+/// The kind as it lies on disk: each in a session's stillborn folder, but for one set aside.
+pub(in crate::session_chat::folder) fn file_kind() -> yori_proto::keeping::FileKind {
+    const AT: &[yori_proto::keeping::Step] = &[
+        yori_proto::keeping::Step::Steps(crate::session_chat::folder::sessions::session_files::SESSION_FOLDERS),
+        yori_proto::keeping::Step::Named(super::STILLBORN),
+        yori_proto::keeping::Step::Each(|name| {
+            super::sequence_of(name).is_some() && !name.contains(yori_net::fs::SET_ASIDE)
+        }),
+    ];
+    CHAT_STILLBORN.file_kind(AT)
+}
+
 fn from_wire(kept: wire::ChatStillborn) -> Result<StillbornMessage, String> {
     let message = required(kept.message, "message")?;
     let message = KeptMessage {

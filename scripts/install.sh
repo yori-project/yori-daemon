@@ -15,8 +15,9 @@
 # install there even outside the defaults (a relative or empty folder is
 # still refused). Then the running
 # daemon is asked whether it would hand over to the new build (`yori
-# restart --check`), and an older build, or one of another holder
-# protocol generation, is refused unless --force; then yori is written
+# restart --check`): one that can't take over (it doesn't speak a running
+# holder's protocol major, or doesn't read a file the running daemon
+# reads) is refused, --force or not; then yori is written
 # beside the old binary and renamed over it, and `yori restart` hands the
 # daemon's terminals over to it.
 #

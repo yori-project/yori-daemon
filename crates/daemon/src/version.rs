@@ -1,10 +1,10 @@
-//! Which build a daemon is, and which builds it hands its terminals to.
+//! Which build a daemon is.
 //!
 //! A *daemon version* (one holder per daemon version) is a
 //! build: the release version plus a hash of the binary, so two local
-//! `just install` builds of the same version are told apart. Whether one
-//! build may take over from another depends on the holder protocol
-//! generation and revision, the state format and the release version.
+//! `just install` builds of the same version are told apart. Legacy's
+//! numbers (holder protocol generation and revision, state format) are
+//! said only where 0.1.1 reads them; no hand-over is decided by them.
 
 use anyhow::{Context as _, Result};
 use std::path::Path;
@@ -120,53 +120,6 @@ pub fn info(build: &str) -> BuildInfo {
     }
 }
 
-/// Why `running` won't hand its terminals over to `successor`, if it won't.
-///
-/// Saved state only moves forward: the successor must be the same protocol
-/// generation (or it can't speak to the running holders), must speak at
-/// least the same holder revision, read at least the same state format,
-/// and be the same release version or newer. Another build of the same
-/// version (a local rebuild) is always fine.
-pub fn refusal(running: &BuildInfo, successor: &BuildInfo) -> Option<String> {
-    if successor.generation != running.generation {
-        return Some(format!(
-            "{successor} is holder protocol generation {}, and this daemon's holders are generation {}: \
-             its terminals can't move to it",
-            successor.generation, running.generation
-        ));
-    }
-    if successor.holder_revision < running.holder_revision {
-        return Some(format!(
-            "{successor} speaks an older holder protocol (revision {} < {})",
-            successor.holder_revision, running.holder_revision
-        ));
-    }
-    if successor.state_format < running.state_format {
-        return Some(format!(
-            "{successor} reads an older state format ({} < {})",
-            successor.state_format, running.state_format
-        ));
-    }
-    if semver(&successor.version) < semver(&running.version) {
-        return Some(format!("{successor} is older than the running {running}"));
-    }
-    None
-}
-
-/// What a daemon says as it refuses to hand over or restart onto
-/// `successor`: why ([`refusal`]), and that `--force` restarts anyway.
-pub fn refused(running: &BuildInfo, successor: &BuildInfo) -> Option<String> {
-    refusal(running, successor).map(|why| format!("{why}; use --force to restart onto it anyway"))
-}
-
-/// `1.2.3` as numbers; anything after `-` or `+` is ignored, and a part
-/// that isn't a number counts as 0.
-fn semver(v: &str) -> (u64, u64, u64) {
-    let core = v.split(['-', '+']).next().unwrap_or("");
-    let mut parts = core.split('.').map(|p| p.parse().unwrap_or(0));
-    (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0))
-}
-
 /// The build id of what `f` reads from where it is now ([`yori_build_id`]).
 fn hash(f: &mut std::fs::File) -> std::io::Result<String> {
     yori_build_id::hash(f)
@@ -175,39 +128,6 @@ fn hash(f: &mut std::fs::File) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn build(version: &str, id: &str) -> BuildInfo {
-        BuildInfo { version: version.into(), ..info(id) }
-    }
-
-    #[test]
-    fn a_rebuild_or_a_newer_version_is_accepted() {
-        let running = build("0.1.0", "aaaaaaaaaaaa");
-        assert_eq!(refusal(&running, &build("0.1.0", "bbbbbbbbbbbb")), None);
-        assert_eq!(refusal(&running, &build("0.1.0", "aaaaaaaaaaaa")), None);
-        assert_eq!(refusal(&running, &build("0.2.0", "cccccccccccc")), None);
-        assert_eq!(refusal(&running, &build("0.10.0", "cccccccccccc")), None);
-    }
-
-    #[test]
-    fn an_older_build_is_refused() {
-        let running = build("0.2.0", "aaaaaaaaaaaa");
-        let why = refusal(&running, &build("0.1.9", "bbbbbbbbbbbb")).unwrap();
-        assert!(why.contains("older than the running 0.2.0"), "{why}");
-        let older_state = BuildInfo { state_format: STATE_FORMAT - 1, ..build("0.2.0", "b") };
-        assert!(refusal(&running, &older_state).unwrap().contains("older state format"));
-        let older_holders = BuildInfo { holder_revision: holder::REVISION - 1, ..build("0.2.0", "b") };
-        assert!(refusal(&running, &older_holders).unwrap().contains("older holder protocol"));
-    }
-
-    #[test]
-    fn another_generation_is_refused_either_way() {
-        let running = build("0.1.0", "aaaaaaaaaaaa");
-        let next = BuildInfo { generation: holder::GENERATION + 1, ..build("1.0.0", "b") };
-        let why = refusal(&running, &next).unwrap();
-        assert!(why.contains("generation 2") && why.contains("can't move"), "{why}");
-        assert!(refusal(&next, &running).is_some());
-    }
 
     #[test]
     fn a_build_id_follows_the_bytes() {

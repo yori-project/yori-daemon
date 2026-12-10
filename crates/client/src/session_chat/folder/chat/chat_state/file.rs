@@ -18,6 +18,16 @@ pub(super) static CHAT_STATE: ChatFile<ChatState, wire::ChatState> = ChatFile::n
     to_wire,
 );
 
+/// The kind as it lies on disk: one in each chat's folder.
+pub(in crate::session_chat::folder) fn file_kind() -> yori_proto::keeping::FileKind {
+    const AT: &[yori_proto::keeping::Step] = &[
+        yori_proto::keeping::Step::Named(super::CHATS),
+        yori_proto::keeping::Step::Each(crate::session_chat::folder::chat_folder::is_hex),
+        yori_proto::keeping::Step::Named(super::STATE_FILE),
+    ];
+    CHAT_STATE.file_kind(AT)
+}
+
 fn from_wire(state: wire::ChatState) -> Result<ChatState, String> {
     let joined = state.joined.map(|joined| -> Result<JoinedBy, String> {
         Ok(JoinedBy {

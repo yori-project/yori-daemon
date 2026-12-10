@@ -4,6 +4,7 @@
 //! byte for byte, with what the later release would have written.
 
 mod bodies;
+mod file_kinds;
 mod lists;
 mod maps;
 mod records;

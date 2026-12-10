@@ -10,7 +10,7 @@
 //! order the chats were given up, each chat's in the order of their
 //! message numbers (their counters), never of the files' names.
 
-mod file;
+pub(in crate::session_chat::folder) mod file;
 
 use crate::session_chat::events::{Entry, Failure, Happened, MessageNumber, Placed};
 use crate::session_chat::folder::chat::chat_state::{ChatStates, Unordered, chat_folder};

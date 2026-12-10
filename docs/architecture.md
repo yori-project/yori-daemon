@@ -42,7 +42,7 @@ invite links, machine directory, relay
 
 | Component | Crate / binary | Owns |
 |---|---|---|
-| Protocol | `crates/proto` (`yori-proto`) | Message types, framing (the handshake, then a channel and a message in every frame), versioning, settling a connection's protocol major (`major`, `settle`: the local socket's preamble and its answer, the `yori-majors` frame, a client's settling with a daemon of 0.1.1 read by its first bytes or none), major 1's envelopes and first frames (`m1`), the version 2 bridge `yori restart` speaks to an M2 daemon, and the keeping helpers every kind of file Yori keeps is read and rewritten through, so a release keeps what it doesn't understand of a file a later one wrote (`keeping`; engineering/schemas.md). Its `legacy` module: 0.1.1's protocol types, frozen (engineering/daemon-testing.md, "Golden bytes"). No I/O policy. |
+| Protocol | `crates/proto` (`yori-proto`) | Message types, framing (the handshake, then a channel and a message in every frame), versioning, settling a connection's protocol major (`major`, `settle`: the local socket's preamble and its answer, the `yori-majors` frame, a client's settling with a daemon of 0.1.1 read by its first bytes or none), major 1's envelopes and first frames (`m1`), and the keeping helpers every kind of file Yori keeps is read and rewritten through, so a release keeps what it doesn't understand of a file a later one wrote (`keeping`; engineering/schemas.md). Its `legacy` module: 0.1.1's protocol types, frozen (engineering/daemon-testing.md, "Golden bytes"). No I/O policy. |
 | Daemon | `crates/daemon` (`yori-daemon`), run by `yori daemon` | Sessions, terminals, screens, members, roles, control, persistence, transports, and the holders (run by `yori holder`; Built) that keep programs running across daemon restarts. It logs through `yori_daemon::Log` (`Config::log`): stderr by default, which `yori daemon` sends to `daemon.log`; the scenario harness gives an in-process daemon a log in its machine's home. |
 | CLI | `crates/yori` (`yori`) | Command line for people and agents; minimal terminal client (`yori attach`), built on the client crate as the app is (D27): only its window (raw mode, the `^]` keys, the person's look, the crop, the title's words) is its own. |
 | Client | `crates/client` (`yori-client`), **Built** on protocol version 26 | The app's only way to a daemon, and `yori attach`'s: sessions, terminals, attach, input, resize, control and events, who is at an attached terminal and what of control is news (`Presence`, `ControlNews`: one model both clients keep, and the words that say the news, `ControlNews::words`, each client naming people and the terminal its own way), in its own types, never `yori-proto`'s or `yori-net`'s, so a protocol change stays inside it (everything of the protocol is in its `v17` module). Pairing, nearby machines and each machine's live state; invites and joining with a key code; each session's structure and the machine's pins; each terminal's foreground program; leaving a session for good; a terminal's history before attaching; the machines this home dials kept current, read again whenever the daemon says they changed, and another machine's connection closed as its client goes; each machine's SSH address and setting it (`Machine::ssh`, `Client::set_ssh`); renaming a machine by its fingerprint (`Client::name_machine`); each session's history, its new entries as they are recorded, and their words, which the app's history tab and `yori history` both print (`Client::session_history`, `ended_sessions`, `history_news`, `history::words`; protocol 22), and a terminal attached again by the id its daemon named. Find over the lines a client holds, plain or a regular expression, so every client finds alike (`find`; the app's terminal panes and viewer). This machine's daemon through its socket, or another machine's over QUIC (`Client::connect_to`), dialed with the home's key, with the same API and the same reconnecting. One connection per daemon: channel 0 for requests and the subscription's events, a channel per attached terminal with its own credit, granted back as the app feeds its screens. Passes terminal bytes through unparsed. Reconnects after a daemon restart itself, resuming its subscription. Finds `yori` and starts the daemon when none runs, through `yori ls` until the CLI's start logic moves into it after M3; never stops, signals or restarts a daemon or a holder. Runs on its own tokio runtime thread and hands the app events through channels. Chat end to end (`Client::chat`, `yori_client::session_chat`): every MLS step through `crates/chat`, for the app and `yori chat` alike, the home's chat folder (`chat/`, below) worked one step at a time under its lock, the devices this home's invites let in added and passed the chat it keeps, and the system clock passed in as the chat's clock. Its contract tests (`crates/client/tests/contract.rs`) run against a real daemon; protocol 3's implementation is gone. command-line.md, "The client crate". Its `legacy` module: 0.1.1's chat file types, frozen (engineering/daemon-testing.md, "Golden bytes"). |
@@ -363,8 +363,8 @@ yori daemon (build B)                    its own session (setsid)
   program is never ended for it. Only then does it say it's listening.
 - **Handing over** (`yori restart`, which `just install` runs): the new
   build asks the running daemon (`Handover`, owner only, so only over the
-  local socket); the running daemon decides by the forward-only rule
-  (protocol.md), saves every screen with its output position atomically,
+  local socket, in major 1, naming what the new build speaks and reads);
+  the running daemon decides by the successor check (protocol.md), saves every screen with its output position atomically,
   lets go of its holders, stops listening on the network (closing every
   connection from another machine and waiting, at most 500 ms, for the
   closes to go out, so no other machine is left to its idle timeout
@@ -375,10 +375,9 @@ yori daemon (build B)                    its own session (setsid)
   which waits for that lock, adopts everything, and prints what happened ("restarted
   onto 0.1.0 (build …); 7 terminals kept; 1 old holder draining").
   Attached `yori attach` clients see the connection end, wait for the new
-  daemon and attach again by themselves. A daemon of an M2 build, which
-  speaks protocol versions 1 to 3, is asked in version 2 (`Status` and
-  `Handover` only: the version 2 bridge, protocol.md), and the new daemon
-  adopts its state and holders.
+  daemon and attach again by themselves. A daemon older than 0.1.1 isn't
+  asked: it is left running, and `yori restart` says to stop it
+  (protocol.md, A daemon older than 0.1.1).
 - **Restarting in place**: a
   daemon its service manager started (`yori daemon --service`: the user
   unit and the launch agent `yori connect` writes say so; nothing else
@@ -399,7 +398,7 @@ yori daemon (build B)                    its own session (setsid)
      first`); from then on pruning spares it. Every copy's temp file has a
      name of its own (`.yori.<pid>.<n>.tmp`), so two copies at once never
      write the same file;
-  2. hands over as above (the forward-only rule, every screen saved with
+  2. hands over as above (the successor checked, every screen saved with
      its position in `restart.state`, its events and sessions sealed, its
      holders let go, the network stopped and every other machine told),
      but keeps its socket file and
@@ -413,7 +412,9 @@ yori daemon (build B)                    its own session (setsid)
      descriptor close-on-exec but two, the lock's and the listening
      socket's, and runs it as `yori daemon --service --in-place
      lock=<fd>,socket=<fd>,core=<limit> --installed <exe>` with its
-     environment unchanged (`platform::reexec`). On Linux it executes that
+     environment unchanged (`platform::reexec`); the next image needs the
+     lock, the socket and the core limit, and passes over any key it
+     doesn't know, so a later release can restart in place onto it. On Linux it executes that
      open file itself (`execveat` with `AT_EMPTY_PATH`), so the bytes run
      are the bytes hashed; where `execveat` is missing or refused (`ENOSYS`,
      `EPERM`), and on macOS, it executes the path right after hashing it

@@ -1389,6 +1389,140 @@ impl ::prost::Name for Unsupported {
         "/yori.client.m1.Unsupported".into()
     }
 }
+/// Hand over to `successor` and exit once this connection closes:
+/// answered `HandoverOk`. With `check`, only say whether it would.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Handover {
+    #[prost(message, optional, tag = "1")]
+    pub successor: ::core::option::Option<Successor>,
+    /// Accepted, and overrides no refusal: each guards terminals or files
+    /// the successor would lose.
+    #[prost(bool, tag = "2")]
+    pub force: bool,
+    #[prost(bool, tag = "3")]
+    pub check: bool,
+}
+impl ::prost::Name for Handover {
+    const NAME: &'static str = "Handover";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Handover".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Handover".into()
+    }
+}
+/// As `Handover`, without `check`: a daemon its service manager started
+/// replaces itself with the successor in its own process, answered
+/// `HandingOverInPlace`; any other hands over as `Handover` does, answered
+/// `HandoverOk`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct HandoverInPlace {
+    #[prost(message, optional, tag = "1")]
+    pub successor: ::core::option::Option<Successor>,
+    #[prost(bool, tag = "2")]
+    pub force: bool,
+}
+impl ::prost::Name for HandoverInPlace {
+    const NAME: &'static str = "HandoverInPlace";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.HandoverInPlace".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.HandoverInPlace".into()
+    }
+}
+/// The build that would take over, and everything it speaks and reads, as
+/// its own `yori restart` says it.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Successor {
+    /// Its release, `0.1.2`.
+    #[prost(string, tag = "1")]
+    pub release: ::prost::alloc::string::String,
+    /// The hash of its binary.
+    #[prost(string, tag = "2")]
+    pub build: ::prost::alloc::string::String,
+    /// The client protocol majors it speaks, legacy's 0 among them.
+    #[prost(uint32, repeated, tag = "3")]
+    pub protocol_majors: ::prost::alloc::vec::Vec<u32>,
+    /// The holder protocol majors its daemon speaks, legacy's 0 among them.
+    #[prost(uint32, repeated, tag = "4")]
+    pub holder_majors: ::prost::alloc::vec::Vec<u32>,
+    /// Each kind of file it reads.
+    #[prost(message, repeated, tag = "5")]
+    pub files: ::prost::alloc::vec::Vec<successor::FileReading>,
+}
+/// Nested message and enum types in `Successor`.
+pub mod successor {
+    /// What it reads of one kind of file: the file majors, legacy's
+    /// numbers among them, and the features it knows.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct FileReading {
+        /// The kind, as its schema names it (`sessions`, `history`, `trust`).
+        #[prost(string, tag = "1")]
+        pub kind: ::prost::alloc::string::String,
+        #[prost(uint32, repeated, tag = "2")]
+        pub majors: ::prost::alloc::vec::Vec<u32>,
+        #[prost(string, repeated, tag = "3")]
+        pub features: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    }
+    impl ::prost::Name for FileReading {
+        const NAME: &'static str = "FileReading";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Successor.FileReading".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Successor.FileReading".into()
+        }
+    }
+}
+impl ::prost::Name for Successor {
+    const NAME: &'static str = "Successor";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Successor".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Successor".into()
+    }
+}
+/// The answer to `Handover`: this many terminals are (or would be) handed
+/// over.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HandoverOk {
+    #[prost(uint32, tag = "1")]
+    pub terminals: u32,
+}
+impl ::prost::Name for HandoverOk {
+    const NAME: &'static str = "HandoverOk";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.HandoverOk".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.HandoverOk".into()
+    }
+}
+/// The answer to `HandoverInPlace` from a daemon its service manager
+/// started: this many terminals are handed over, and once this connection
+/// closes the successor answers on the same socket, with the same pid.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HandingOverInPlace {
+    #[prost(uint32, tag = "1")]
+    pub terminals: u32,
+}
+impl ::prost::Name for HandingOverInPlace {
+    const NAME: &'static str = "HandingOverInPlace";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.HandingOverInPlace".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.HandingOverInPlace".into()
+    }
+}
 /// Be told about the sessions this connection may see (only `session`, a
 /// name or `#<id>`, if given): answered `Snapshot`, then an `Event` for each
 /// change after it; with `after`, `Resumed` and the events after it while
@@ -2138,7 +2272,7 @@ impl ::prost::Name for FileLeftAlone {
     }
 }
 /// A frame a client sends its daemon.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToDaemon {
     /// 0 for requests and their answers, else a terminal's channel.
     #[prost(uint32, tag = "1")]
@@ -2148,13 +2282,13 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 210, 211"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
 /// Nested message and enum types in `ToDaemon`.
 pub mod to_daemon {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Message {
         /// The first frame of every connection, and only that.
         #[prost(message, tag = "3")]
@@ -2209,6 +2343,11 @@ pub mod to_daemon {
         HandBack(super::HandBack),
         #[prost(message, tag = "33")]
         Seen(super::Seen),
+        /// The hand-over: requests on channel 0.
+        #[prost(message, tag = "210")]
+        Handover(super::Handover),
+        #[prost(message, tag = "211")]
+        HandoverInPlace(super::HandoverInPlace),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -2231,7 +2370,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 210, 211"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -2309,6 +2448,11 @@ pub mod from_daemon {
         /// Channel 0, the last message before the daemon hangs up.
         #[prost(message, tag = "35")]
         LetInNoMore(super::LetInNoMore),
+        /// The hand-over: channel 0.
+        #[prost(message, tag = "210")]
+        HandoverOk(super::HandoverOk),
+        #[prost(message, tag = "211")]
+        HandingOverInPlace(super::HandingOverInPlace),
     }
 }
 impl ::prost::Name for FromDaemon {

@@ -1,6 +1,12 @@
 //! A connection to a daemon, this machine's or another's, and saying
 //! hello on it.
 
+mod settled;
+mod speech;
+
+pub use settled::{Settled, settle_here};
+pub use speech::Speech;
+
 use crate::home;
 use anyhow::{Context as _, Result, bail};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -31,9 +37,10 @@ pub struct Conn {
     pub on: Option<String>,
     /// What its daemon's `Welcome` said it can do.
     pub capabilities: Vec<String>,
-    /// The version its daemon speaks ([`proto::daemon_version`]): what it
-    /// sends is read in that version's shape.
-    pub version: u32,
+    /// How it is spoken: in legacy, the version its daemon speaks
+    /// ([`proto::daemon_version`]), what it sends read in that version's
+    /// shape.
+    pub speech: Speech,
 }
 
 /// A connection to another machine let go of closes its link there and
@@ -65,6 +72,21 @@ impl Conn {
         }
     }
 
+    /// A connection on `r` and `w` spoken as `speech`, not yet greeted.
+    fn new(r: Rd, w: Wr, speech: Speech) -> Conn {
+        Conn {
+            rd: proto::reader(r),
+            wr: proto::writer(w),
+            id: 0,
+            next: 0,
+            link: None,
+            telling: None,
+            on: None,
+            capabilities: vec![],
+            speech,
+        }
+    }
+
     /// An id no request on this connection has had yet.
     pub fn next_id(&mut self) -> u64 {
         self.next += 1;
@@ -74,7 +96,7 @@ impl Conn {
     /// Send `msg` on `channel`: 0 for a request, a terminal's own for
     /// what is for that terminal. No answer is waited for.
     pub async fn send(&mut self, channel: u16, msg: ClientMsg) -> Result<()> {
-        proto::send_client_on(&mut self.wr, channel, &msg, self.version).await
+        proto::send_frame(&mut self.wr, self.speech.frame(channel, &msg)?).await
     }
 
     /// The next message, passing over one this build can't read (another
@@ -82,7 +104,7 @@ impl Conn {
     pub async fn recv(&mut self) -> Result<(u16, ServerMsg)> {
         loop {
             let frame = proto::recv_frame(&mut self.rd).await?.context("the daemon closed the connection")?;
-            if let Ok(got) = proto::decode_server_on(&frame, self.version) {
+            if let Some(got) = self.speech.read(&frame) {
                 return Ok(got);
             }
         }
@@ -115,12 +137,13 @@ pub(crate) async fn connect() -> Result<Conn> {
     hello(home::daemon_stream().await?).await.map_err(older_daemon)
 }
 
-/// A daemon that refused this build's hello is an older build: say what
-/// to do about it.
+/// A daemon that refused this build's hello is older than 0.1.1, too old
+/// to hand its terminals over to this build: say what to do about it.
 fn older_daemon(e: anyhow::Error) -> anyhow::Error {
     match speaks(&e) {
         Some(v) if v < PROTOCOL_VERSION => e.context(
-            "the running daemon is an older build; `yori restart` moves it onto this one, keeping every terminal",
+            "the running daemon is older than 0.1.1 and can't hand its terminals over to this build: stop it (its \
+             terminals end with it), and the next yori command starts this one",
         ),
         _ => e,
     }
@@ -134,31 +157,10 @@ pub async fn hello(stream: tokio::net::UnixStream) -> Result<Conn> {
     hello_over(Box::new(r), Box::new(w)).await
 }
 
-/// Say hello with `version`, an older one than this build's: only for
-/// `yori restart` asking a daemon of the last build to hand over, in what
-/// both versions encode alike ([`proto::restartable`]).
-pub async fn hello_with(stream: tokio::net::UnixStream, version: u32) -> Result<Conn> {
-    let (r, w) = stream.into_split();
-    hello_as(Box::new(r), Box::new(w), version).await
-}
-
 /// As [`hello`], over any transport (another machine's stream).
 pub async fn hello_over(r: Rd, w: Wr) -> Result<Conn> {
-    hello_as(r, w, PROTOCOL_VERSION).await
-}
-
-async fn hello_as(r: Rd, w: Wr, version: u32) -> Result<Conn> {
-    let mut conn = Conn {
-        rd: proto::reader(r),
-        wr: proto::writer(w),
-        id: 0,
-        next: 0,
-        link: None,
-        telling: None,
-        on: None,
-        capabilities: vec![],
-        version,
-    };
+    let version = PROTOCOL_VERSION;
+    let mut conn = Conn::new(r, w, Speech::Legacy { version });
     proto::send_hello(&mut conn.wr, &Hello { version, name: user_name() }).await?;
     // A daemon that never answers (one stuck handing over, say) is never
     // waited for for ever: a daemon still starting answers well within this.
@@ -168,7 +170,7 @@ async fn hello_as(r: Rd, w: Wr, version: u32) -> Result<Conn> {
     match greeting? {
         Some(Greeting::Welcome(w)) => {
             conn.id = w.client_id;
-            conn.version = proto::daemon_version(version, &w.capabilities);
+            conn.speech = Speech::Legacy { version: proto::daemon_version(version, &w.capabilities) };
             conn.capabilities = w.capabilities;
         }
         Some(Greeting::Refused(e)) => bail!(e),

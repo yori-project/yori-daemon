@@ -5,161 +5,135 @@
 //! build may take over), then starts this build's daemon,
 //! which adopts the holders and restores the saved screens.
 //!
-//! A daemon of an older build (M2's, which speaks versions 1 to 3) is asked
-//! through the version 2 bridge ([`yori_proto::bridge`]): `Status` and
-//! `Handover` only, enough to move it onto this build, which reads its
-//! state and adopts its holders. One of a later build, from
-//! version 8 (`proto::OLDEST_RESTARTABLE`) up to this one's, is said hello
-//! to in the version it speaks: its `Status`, `Handover` and
-//! `HandoverInPlace`, and their answers, encode as this version's do. So is a
-//! daemon that carries on after failing to restart in place, as the older build
-//! it was.
+//! The major is settled first, by the preamble. A daemon of this flow is
+//! asked in major 1, saying everything this build speaks and reads (its
+//! `Successor`), which that daemon checks; it refuses a hand-over said in
+//! legacy. A daemon of 0.1.1 is asked in legacy: its `Status`, `Handover`
+//! and `HandoverInPlace`, and their answers, encode as 0.1.1's do, the
+//! successor in legacy's build info. A daemon older than 0.1.1 isn't
+//! asked: it is left running, and told so with [`TOO_OLD_TO_HAND_OVER`].
 
 mod holders;
+mod restarted;
 
 use crate::ls::count;
-use crate::{Conn, home};
-use anyhow::{Context as _, Result, bail};
+use crate::{Conn, Settled, home};
+use anyhow::{Result, bail};
 pub use holders::holders;
+use restarted::{after_handover, in_place};
 use std::time::Duration;
 use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use yori_proto::bridge::{self, Answer, Request};
-use yori_proto::{self as proto, Build, BuildInfo, ClientMsg, DaemonStatus, LimitsStatus, ServerMsg};
+use yori_proto::{Build, BuildInfo, ClientMsg, DaemonStatus, LimitsStatus, PROTOCOL_VERSION, ServerMsg, Successor};
 
 /// How long the new daemon may take to start listening.
 const START_WAIT: Duration = Duration::from_secs(20);
 
-/// The exit code when the running daemon is too old to hand over at all
-/// (it predates holders, protocol 1). Not a refusal of this build:
+/// The exit code when the running daemon is older than 0.1.1, too old to
+/// hand over to this build at all. Not a refusal of this build:
 /// `scripts/install.sh` installs anyway.
 pub const TOO_OLD_TO_HAND_OVER: i32 = 3;
 
+/// The capability of a daemon that restarts in place when its service
+/// manager started it.
+const IN_PLACE: &str = "in-place";
+
 /// The running daemon, spoken to in its own protocol.
 enum Running {
-    /// This build's protocol, version 11, or an earlier build's from
-    /// [`proto::OLDEST_RESTARTABLE`] on (8 to 10), whose restart requests
-    /// and answers are encoded alike.
-    Current(Conn),
-    /// An older build's, through the version 2 bridge.
-    Older(Older),
-}
-
-/// A connection to an older build's daemon, in protocol version 2.
-struct Older {
-    rd: proto::Reader<OwnedReadHalf>,
-    wr: proto::Writer<OwnedWriteHalf>,
-}
-
-impl Older {
-    /// Say hello with version 2, which every daemon since holders serves.
-    async fn hello(stream: UnixStream) -> Result<Older> {
-        let (r, w) = stream.into_split();
-        let mut older = Older { rd: proto::reader(r), wr: proto::writer(w) };
-        let hello = proto::Hello { version: bridge::VERSION, name: crate::user_name() };
-        proto::send_hello(&mut older.wr, &hello).await?;
-        let greeting = tokio::time::timeout(crate::HELLO_WAIT, older.next())
-            .await
-            .map_err(|_| anyhow::anyhow!("the daemon didn't answer within {} s", crate::HELLO_WAIT.as_secs()))?;
-        match greeting? {
-            Answer::Welcome { .. } => Ok(older),
-            other => bail!("unexpected greeting {other:?}"),
-        }
-    }
-
-    /// The next answer it sends; its errors as an `Err`.
-    async fn next(&mut self) -> Result<Answer> {
-        let frame = proto::recv_frame(&mut self.rd).await?.context("the daemon closed the connection")?;
-        match bridge::decode(&frame)? {
-            Answer::Error(e) => bail!(e),
-            answer => Ok(answer),
-        }
-    }
-
-    async fn ask(&mut self, request: Request) -> Result<Answer> {
-        proto::send_frame(&mut self.wr, bridge::encode(&request)?.into()).await?;
-        loop {
-            match self.next().await? {
-                Answer::Other(_) => {}
-                answer => return Ok(answer),
-            }
-        }
-    }
-}
-
-/// The daemon again, on a new connection.
-async fn again() -> Result<UnixStream> {
-    home::existing_daemon().await.context("the daemon went away")
-}
-
-/// Say hello on `stream` in this build's version; to a daemon that refuses
-/// it speaking a version `yori restart` asks in its own words
-/// ([`proto::restartable`]: from [`proto::OLDEST_RESTARTABLE`] up to this
-/// build's), again on a new connection (`reconnect`), in that version. Any
-/// other refusal is the `Err` [`crate::speaks`] reads.
-async fn hello_restartable(stream: UnixStream, reconnect: impl AsyncFnOnce() -> Result<UnixStream>) -> Result<Conn> {
-    let e = match crate::hello(stream).await {
-        Ok(conn) => return Ok(conn),
-        Err(e) => e,
-    };
-    match crate::speaks(&e) {
-        Some(v) if proto::restartable(v) => crate::hello_with(reconnect().await?, v).await,
-        _ => Err(e),
-    }
+    /// A daemon of this flow, in major 1.
+    One(Conn),
+    /// A daemon of 0.1.1, in legacy.
+    Legacy(Conn),
 }
 
 impl Running {
-    /// The running daemon: this build's protocol, else an older build's
-    /// through the bridge. A daemon from before holders (protocol 1) can't
-    /// do either: then this exits with [`TOO_OLD_TO_HAND_OVER`] and says why.
+    /// The running daemon: in major 1 when it answers the preamble, else in
+    /// legacy ([`Running::legacy`]).
     async fn connect(stream: UnixStream, me: &str) -> Result<Running> {
-        let e = match hello_restartable(stream, again).await {
-            Ok(conn) => return Ok(Running::Current(conn)),
+        match crate::settle_here(stream).await? {
+            Settled::One(conn) => Ok(Running::One(*conn)),
+            Settled::Legacy(stream) => Running::legacy(stream, me).await,
+        }
+    }
+
+    /// A daemon that didn't answer the preamble: 0.1.1's, said hello to in
+    /// legacy. One older than 0.1.1 refuses that hello, saying the older
+    /// version it speaks: then this exits with [`TOO_OLD_TO_HAND_OVER`]
+    /// and says what to do.
+    async fn legacy(stream: UnixStream, me: &str) -> Result<Running> {
+        let e = match crate::hello(stream).await {
+            Ok(conn) => return Ok(Running::Legacy(conn)),
             Err(e) => e,
         };
         match crate::speaks(&e) {
-            Some(v) if (bridge::VERSION..proto::OLDEST_RESTARTABLE).contains(&v) => {
-                let again = home::existing_daemon().await.context("the daemon went away")?;
-                Ok(Running::Older(Older::hello(again).await?))
-            }
-            Some(_) => {
+            Some(v) if v < PROTOCOL_VERSION => {
                 eprintln!("{}", too_old_to_hand_over(&e, me));
                 std::process::exit(TOO_OLD_TO_HAND_OVER);
             }
-            None => Err(e),
+            _ => Err(e),
         }
     }
 
-    /// `Status`, and the limits with it (an older build's daemon doesn't
-    /// say them over the bridge).
-    async fn status(&mut self) -> Result<(DaemonStatus, Option<LimitsStatus>)> {
-        match self {
-            Running::Current(conn) => match conn.request(|id| ClientMsg::Status { id }).await? {
-                ServerMsg::Status { status, limits, .. } => Ok((status, Some(limits))),
-                other => bail!("unexpected reply {other:?}"),
-            },
-            Running::Older(older) => match older.ask(Request::Status).await? {
-                Answer::Status(s) => Ok((s, None)),
-                other => bail!("unexpected reply {other:?}"),
-            },
+    /// `Status`, and the limits with it.
+    async fn status(&mut self) -> Result<(DaemonStatus, LimitsStatus)> {
+        let (Running::One(conn) | Running::Legacy(conn)) = self;
+        match conn.request(|id| ClientMsg::Status { id }).await? {
+            ServerMsg::Status { status, limits, .. } => Ok((status, limits)),
+            other => bail!("unexpected reply {other:?}"),
         }
     }
 
-    /// Ask it to hand over to `successor`: how many terminals it hands over.
-    async fn hand_over(&mut self, successor: BuildInfo, force: bool, check: bool) -> Result<u32> {
+    /// Ask it to hand over to this build, `me`: how many terminals it
+    /// hands over. `force` is said, as ever, though a daemon of this flow
+    /// yields nothing to it.
+    async fn hand_over(&mut self, me: &BuildInfo, force: bool, check: bool) -> Result<u32> {
         match self {
-            Running::Current(conn) => {
-                match conn.request(|id| ClientMsg::Handover { id, successor, force, check }).await? {
-                    ServerMsg::HandoverOk { terminals, .. } => Ok(terminals),
-                    other => bail!("unexpected reply {other:?}"),
-                }
+            Running::One(conn) => {
+                let successor = successor(me);
+                handed(conn.request(|id| ClientMsg::Handover { id, successor, force, check }).await?)
             }
-            Running::Older(older) => match older.ask(Request::Handover { successor, force, check }).await? {
-                Answer::HandoverOk { terminals } => Ok(terminals),
-                other => bail!("unexpected reply {other:?}"),
-            },
+            Running::Legacy(conn) => {
+                let successor = me.clone();
+                handed(conn.request(|id| ClientMsg::LegacyHandover { id, successor, force, check }).await?)
+            }
         }
     }
+
+    /// Ask it to restart in place onto `me`, when it says it can: its
+    /// answer. None when it can't, so it is asked to hand over instead.
+    async fn hand_over_in_place(&mut self, me: &BuildInfo, force: bool) -> Result<Option<ServerMsg>> {
+        Ok(Some(match self {
+            Running::One(conn) if restarts_in_place(conn) => {
+                let successor = successor(me);
+                conn.request(|id| ClientMsg::HandoverInPlace { id, successor, force }).await?
+            }
+            Running::Legacy(conn) if restarts_in_place(conn) => {
+                let successor = me.clone();
+                conn.request(|id| ClientMsg::LegacyHandoverInPlace { id, successor, force }).await?
+            }
+            _ => return Ok(None),
+        }))
+    }
+}
+
+/// Whether the daemon on `conn` says it restarts in place.
+fn restarts_in_place(conn: &Conn) -> bool {
+    conn.capabilities.iter().any(|c| c == IN_PLACE)
+}
+
+/// How many terminals a hand-over answered `reply` hands over.
+fn handed(reply: ServerMsg) -> Result<u32> {
+    match reply {
+        ServerMsg::HandoverOk { terminals, .. } => Ok(terminals),
+        other => bail!("unexpected reply {other:?}"),
+    }
+}
+
+/// This build, `me`, as a hand-over's successor in major 1: everything it
+/// speaks and reads, the chat folder's files, which only clients open,
+/// among them.
+fn successor(me: &BuildInfo) -> Successor {
+    let release = yori_daemon::version::release_of(&me.version);
+    yori_daemon::this_build_as_successor(release, &me.build, &yori_client::session_chat::file_kinds())
 }
 
 pub async fn run(force: bool, check: bool) -> Result<()> {
@@ -174,12 +148,7 @@ pub async fn run(force: bool, check: bool) -> Result<()> {
     let (status, _) = running.status().await?;
     // A daemon that can restart in place decides whether it does (its
     // service manager started it), or hands over as before.
-    if !check
-        && let Running::Current(conn) = &mut running
-        && conn.capabilities.iter().any(|c| c == "in-place")
-    {
-        let successor = me.clone();
-        let reply = conn.request(|id| ClientMsg::HandoverInPlace { id, successor, force }).await?;
+    if !check && let Some(reply) = running.hand_over_in_place(&me, force).await? {
         return in_place_answered(reply, running, &me, &status).await;
     }
     hand_over(running, &me, &status, force, check).await
@@ -208,7 +177,7 @@ async fn hand_over(
     force: bool,
     check: bool,
 ) -> Result<()> {
-    let terminals = running.hand_over(me.clone(), force, check).await?;
+    let terminals = running.hand_over(me, force, check).await?;
     if check {
         println!("{}", can_hand_over(&status.build, terminals, me));
         return Ok(());
@@ -222,125 +191,14 @@ fn can_hand_over(running: &Build, terminals: u32, me: &BuildInfo) -> String {
     format!("the running daemon ({running}) can hand {} over to {me}", count(terminals as usize, "terminal"))
 }
 
-/// What `yori restart` says, exiting with [`TOO_OLD_TO_HAND_OVER`], when
-/// the running daemon is from before holders (`e`, its refusal of this
-/// build's hello) and can't hand over to `me`.
+/// What `yori restart` and `yori holders` say, exiting with
+/// [`TOO_OLD_TO_HAND_OVER`], when the running daemon is older than 0.1.1
+/// (`e`, its refusal of this build's hello) and can't hand over to `me`.
 fn too_old_to_hand_over(e: &anyhow::Error, me: &str) -> String {
     format!(
-        "yori: the running daemon is from before holders ({e:#}): it can't hand its terminals over or list \
-         holders. It keeps running until it stops, and the next yori command after that starts {me}"
+        "yori: the running daemon is older than 0.1.1 ({e:#}): it can't hand its terminals over to this build or \
+         list its holders. Stop it (its terminals end with it), and the next yori command starts {me}"
     )
-}
-
-/// The running daemon has handed `terminals` over and exits once
-/// `running` closes: start this build's daemon, and say what happened.
-async fn after_handover(me: &BuildInfo, terminals: u32, running: Running) -> Result<()> {
-    // From here until the new daemon is up, no daemon is watching: what this
-    // prints (inside a Yori terminal) is kept by the holder and replayed.
-    println!("handing {} over to {me}", count(terminals as usize, "terminal"));
-    // The old daemon exits once this connection closes; the new one waits
-    // for it to let go of the home's lock.
-    drop(running);
-    let started = home::start_daemon(true)?;
-    let mut conn = crate::hello(home::wait_for_started(started, START_WAIT).await?).await?;
-    let now = match conn.request(|id| ClientMsg::Status { id }).await? {
-        ServerMsg::Status { status, .. } => status,
-        other => bail!("unexpected reply {other:?}"),
-    };
-    if now.build.build != me.build {
-        bail!("a daemon is running, but it is {} rather than {me}", now.build);
-    }
-    println!("{}", summary(me, &now, false));
-    Ok(())
-}
-
-/// The running daemon (`before`) replaces itself with this build in its
-/// own process: wait for it on the same
-/// socket (where this waits in the backlog meanwhile), and say what
-/// happened. If its exec failed, it carries on as the build it was.
-async fn in_place(me: &BuildInfo, before: &DaemonStatus) -> Result<()> {
-    let now = restarted_status(me).await?;
-    if now.build.build == me.build && now.pid == before.pid {
-        println!("{}", summary(me, &now, true));
-        return Ok(());
-    }
-    if now.build.build == before.build.build && now.pid == before.pid {
-        bail!(
-            "the daemon couldn't restart in place onto {me} (its log says why), so it carries on as {}, with every terminal",
-            now.build
-        );
-    }
-    bail!(
-        "a daemon is running, but it is {} (pid {}) rather than {me} in place (pid {})",
-        now.build,
-        now.pid,
-        before.pid
-    )
-}
-
-/// The status of the daemon restarting in place onto `me`, once it
-/// answers, waiting as long as a hello may take.
-async fn restarted_status(me: &BuildInfo) -> Result<DaemonStatus> {
-    let asked = async {
-        // If its exec failed it carries on as the build it was, which may
-        // speak an older version: asked in that one.
-        let mut conn = hello_restartable(home::wait_for_daemon(START_WAIT).await?, again).await?;
-        match conn.request(|id| ClientMsg::Status { id }).await? {
-            ServerMsg::Status { status, .. } => Ok(status),
-            other => bail!("unexpected reply {other:?}"),
-        }
-    };
-    // As long as a hello may take: the new image hashes its binary and
-    // adopts every holder before it answers.
-    let now = match tokio::time::timeout(crate::HELLO_WAIT, asked).await {
-        Ok(Ok(now)) => now,
-        Ok(Err(e)) => {
-            return Err(e.context(format!("the daemon restarting in place onto {me} didn't answer; its log says why")));
-        }
-        Err(_) => bail!(
-            "the daemon restarting in place onto {me} didn't answer within {} s; its log says why",
-            crate::HELLO_WAIT.as_secs()
-        ),
-    };
-    Ok(now)
-}
-
-/// `restarted onto 0.1.0+a1b2c3d (build …); 7 terminals kept; 1 old
-/// holder draining`; `in_place`: `restarted onto 0.1.0+a1b2c3d (build …)
-/// in place (pid 812); …`. `me`, this build, which `s` says runs now:
-/// its version names the commit too.
-fn summary(me: &BuildInfo, s: &DaemonStatus, in_place: bool) -> String {
-    let how = if in_place { format!(" in place (pid {})", s.pid) } else { String::new() };
-    let mut line = format!("restarted onto {me}{how}; {} kept", count(s.terminals.len(), "terminal"));
-    let draining = s.holders.iter().filter(|h| !h.current && h.problem.is_none()).count();
-    if draining > 0 {
-        line.push_str(&format!("; {} draining", count(draining, "old holder")));
-    }
-    let unanswered = s.holders.iter().filter(|h| h.problem.is_some()).count();
-    if unanswered > 0 {
-        let unreachable = s.terminals.iter().filter(|t| t.unreachable).count();
-        line.push_str(&format!(
-            "; {} not answering ({} unreachable for now; see `yori holders`)",
-            count(unanswered, "holder"),
-            count(unreachable, "terminal")
-        ));
-    }
-    if !s.lost.is_empty() {
-        line.push_str(&format!("; lost: {}", s.lost.join(", ")));
-    }
-    if !s.ended.is_empty() {
-        let ended: Vec<String> = s.ended.iter().map(ended).collect();
-        line.push_str(&format!("; ended meanwhile: {}", ended.join(", ")));
-    }
-    line
-}
-
-/// `quitter (exit code 7)`.
-fn ended(t: &yori_proto::EndedTerminal) -> String {
-    match t.code {
-        Some(c) => format!("{} (exit code {c})", t.name),
-        None => format!("{} (no exit code)", t.name),
-    }
 }
 
 #[cfg(test)]

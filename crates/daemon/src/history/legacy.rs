@@ -15,6 +15,9 @@ use yori_proto::legacy::{self, history_format_1};
 /// its conversation and folder.
 pub(super) const OLDEST: u32 = 1;
 
+/// History format 2, legacy's last.
+pub(super) const NEWEST: u32 = 2;
+
 /// What a history file in legacy `format` holds after its first bytes:
 /// its session's name (its length a big-endian `u16` first), then its
 /// entries, each turned into Yori's own and encoded as this build writes

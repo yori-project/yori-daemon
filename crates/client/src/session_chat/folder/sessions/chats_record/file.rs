@@ -19,6 +19,15 @@ pub(super) static CHAT_CHATS: ChatFile<ChatsRecord, wire::ChatChats> = ChatFile:
     to_wire,
 );
 
+/// The kind as it lies on disk: one in each session's folder.
+pub(in crate::session_chat::folder) fn file_kind() -> yori_proto::keeping::FileKind {
+    const AT: &[yori_proto::keeping::Step] = &[
+        yori_proto::keeping::Step::Steps(crate::session_chat::folder::sessions::session_files::SESSION_FOLDERS),
+        yori_proto::keeping::Step::Named(super::CHATS_FILE),
+    ];
+    CHAT_CHATS.file_kind(AT)
+}
+
 /// `record` with the numbers of the times this home came into each chat
 /// that `kept` holds whole, which this release doesn't understand: why it
 /// isn't a record when an entry is left with none at all.

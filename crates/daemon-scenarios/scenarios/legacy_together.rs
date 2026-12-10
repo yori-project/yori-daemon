@@ -9,9 +9,12 @@
 use super::legacy_update::LEGACY_RELEASE;
 
 /// What this build's daemon says refusing a successor of 0.1.1: the
-/// release that can't read its files, and the one to install instead.
-pub(super) const GOING_BACK_REFUSED: &str =
-    "this machine runs 0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later";
+/// release it runs, whose files 0.1.1 can't read, and the one to install
+/// instead.
+pub(super) fn going_back_refused() -> String {
+    let running = yori_daemon::version::release_of(yori_daemon::version::current());
+    format!("this machine runs {running}, whose files 0.1.1 can't read; install 0.1.2 or later")
+}
 use crate::Released;
 use crate::prelude::*;
 use anyhow::ensure;
@@ -135,6 +138,7 @@ async fn joins_a_session_of(w: &mut World, host: &Person, at: &Machine, joiner: 
 
 /// What a refusal of going back said is the refusal's own words.
 fn says_going_back_is_refused(said: &str) -> Result<()> {
-    ensure!(said.contains(GOING_BACK_REFUSED), "the refusal doesn't say {GOING_BACK_REFUSED:?}: {said}");
+    let refused = going_back_refused();
+    ensure!(said.contains(&refused), "the refusal doesn't say {refused:?}: {said}");
     Ok(())
 }

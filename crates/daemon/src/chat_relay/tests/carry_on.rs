@@ -64,7 +64,8 @@ async fn a_daemon_carrying_on_without_its_device_key_says_so() {
 /// An in-process daemon in `home`, and what it says in its log.
 pub(super) async fn started(home: &Scratch) -> (Arc<Daemon>, Arc<Mutex<Vec<String>>>) {
     let logged: Arc<Mutex<Vec<String>>> = Arc::default();
-    let mut config = Config::new(Some(home.path().to_path_buf()), None, version::info("carry-on"), Launch::InProcess);
+    let mut config =
+        Config::new(Some(home.path().to_path_buf()), None, version::info("carry-on"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let lines = logged.clone();
     config.log = Log::to(move |line| lines.lock().unwrap().push(line.to_string()));

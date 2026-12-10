@@ -69,6 +69,7 @@ use bounds::Bounds;
 pub(crate) use bounds::SMALL_CHAT_BOUNDS_NOTE;
 pub use bounds::{CHAT_BOUNDS_VAR, ChatBounds};
 use session_chat::Roles;
+pub(crate) use store::file_kinds;
 
 use crate::log::{Log, log};
 use anyhow::{Result, anyhow};

@@ -3,7 +3,7 @@
 
 use super::dial::{dialer, telling};
 use super::{machines, relay, shown_ssh};
-use crate::Conn;
+use crate::{Conn, Speech};
 use anyhow::Result;
 use std::time::Duration;
 use yori_client::Dials;
@@ -92,7 +92,7 @@ async fn roles_now(link: &Connection) -> Result<Option<Roles>> {
         Err(e) if crate::speaks(&e).is_some() => Ok(None),
         Err(e) => Err(e),
         // The roles it gives this home now, where it says them.
-        Ok(mut conn) if conn.version >= yori_proto::TELLS_SINCE => {
+        Ok(mut conn) if matches!(conn.speech, Speech::Legacy { version } if version >= yori_proto::TELLS_SINCE) => {
             let listed = conn.request(|id| ClientMsg::Subscribe { id, session: None, after: None }).await;
             Ok(match listed {
                 Ok(ServerMsg::Snapshot { sessions, .. }) => {

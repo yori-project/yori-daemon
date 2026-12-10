@@ -34,7 +34,7 @@ pub mod sweep;
 
 use capping::{Capping, IN_PROCESS, Program};
 pub use capping::{Limiting, Tasks};
-pub use major_file::{listen, major_file, read_major, remove_dead, remove_strays};
+pub use major_file::{THIS_MAJOR, listen, major_file, read_major, remove_dead, remove_strays};
 pub use output::adopt_hold;
 pub use ring::{RING_BYTES, Ring};
 use serve::Spare;

@@ -1,5 +1,6 @@
 //! `Update`, `Handover` and `HandoverInPlace`: an owner putting a new
-//! daemon in this one's place.
+//! daemon in this one's place. `force` is accepted, as 0.1.1's updater
+//! says it, but yields nothing: each refusal guards terminals or files.
 
 use crate::Daemon;
 use crate::conn::Conn;
@@ -7,7 +8,7 @@ use crate::connection::ASKED_HANDOVER;
 use crate::update;
 use anyhow::{Result, bail};
 use std::sync::atomic::Ordering;
-use yori_proto::{BuildInfo, ServerMsg};
+use yori_proto::{ServerMsg, Successor};
 
 impl Daemon {
     /// `Update`: an owner may update the
@@ -26,15 +27,9 @@ impl Daemon {
 
     /// `Handover`: to a binary started on this machine,
     /// answered with how many terminals it hands over.
-    pub(super) async fn restart_by_handover(
-        &self,
-        conn: &Conn,
-        successor: &BuildInfo,
-        force: bool,
-        check: bool,
-    ) -> Result<u32> {
+    pub(super) async fn restart_by_handover(&self, conn: &Conn, successor: &Successor, check: bool) -> Result<u32> {
         only_an_owner_here(conn)?;
-        let terminals = self.hand_over(successor, force, check, false).await?;
+        let terminals = self.hand_over(successor, check).await?;
         if !check {
             conn.handed_over.store(ASKED_HANDOVER, Ordering::SeqCst);
         }
@@ -43,20 +38,14 @@ impl Daemon {
 
     /// `HandoverInPlace`: only a daemon its service manager started restarts
     /// in place; any other hands over and exits, as it always has.
-    pub(super) async fn restart_in_place(
-        &self,
-        conn: &Conn,
-        id: u64,
-        successor: &BuildInfo,
-        force: bool,
-    ) -> Result<ServerMsg> {
+    pub(super) async fn restart_in_place(&self, conn: &Conn, id: u64, successor: &Successor) -> Result<ServerMsg> {
         only_an_owner_here(conn)?;
         if !self.config.service {
-            let terminals = self.hand_over(successor, force, false, false).await?;
+            let terminals = self.hand_over(successor, false).await?;
             conn.handed_over.store(ASKED_HANDOVER, Ordering::SeqCst);
             Ok(ServerMsg::HandoverOk { id, terminals })
         } else {
-            let (terminals, round) = self.hand_over_in_place(successor, force).await?;
+            let (terminals, round) = self.hand_over_in_place(successor).await?;
             conn.handed_over.store(round, Ordering::SeqCst);
             Ok(ServerMsg::HandingOverInPlace { id, terminals })
         }

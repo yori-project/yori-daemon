@@ -19,7 +19,7 @@
 //! a later release wrote that this one doesn't understand is written back
 //! with every flush.
 
-mod file;
+pub(in crate::session_chat::folder) mod file;
 
 use crate::session_chat::events::Failure;
 use crate::session_chat::folder::chat_file::{Loaded, Opened};

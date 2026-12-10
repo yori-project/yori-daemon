@@ -20,7 +20,7 @@ use crate::file_body::{file_body, file_record};
 use crate::wire::yori::files::m1 as wire;
 use prost::Message as _;
 use yori_proto::HistoryEntry;
-use yori_proto::keeping::{FileBody, FileRecord, Kept, NotRead, Record, WrittenRecord};
+use yori_proto::keeping::{Body, FileBody, FileKind, FileRecord, Kept, Lies, NotRead, Record, Step, WrittenRecord};
 
 /// The schemas of a history file's header and entries, read once. This
 /// build knows no feature of a history file.
@@ -34,6 +34,18 @@ static SCHEMAS: LazyLock<Schemas> = LazyLock::new(|| Schemas { header: file_body
 /// A history file's kind, as its schema names it.
 pub(super) fn kind() -> String {
     SCHEMAS.header.kind().into()
+}
+
+/// A history file as it lies on disk, at `path` in the histories' folder:
+/// its magic and number, then its header, length-prefixed, the records
+/// after it.
+pub(super) fn file_kind(
+    reads: std::ops::RangeInclusive<u32>,
+    first_major: u32,
+    (path, magic): (&'static [Step], &'static [u8; 8]),
+) -> FileKind {
+    let lies = Lies::Magic { folder: super::on_disk::dir, path, magic, body: Body::Prefixed };
+    SCHEMAS.header.file_kind(reads, first_major, lies)
 }
 
 /// Read the schemas now, as the history is made, rather than as a session

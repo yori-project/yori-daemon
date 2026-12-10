@@ -11,6 +11,13 @@ use yori_proto::keeping::{FileBody, FileRecord, NotUnderstood};
 /// The schemas of the daemon's files, generated beside their code.
 const DESCRIPTORS: &[u8] = include_bytes!("wire/descriptors.binpb");
 
+/// Every kind of file the daemon's schemas declare, by its top message's
+/// `(yori.file)`: what a hand-over's successor must say it reads of, the
+/// daemon's kinds being said from the same schemas.
+pub fn declared_file_kinds() -> Vec<String> {
+    yori_proto::keeping::declared_file_kinds(DESCRIPTORS).expect("the daemon's own schemas read")
+}
+
 /// The body of a kind of file, for a release that knows no feature of it.
 pub(crate) fn file_body<W: Message + Name + Default>() -> FileBody<W> {
     FileBody::new(DESCRIPTORS, &[]).unwrap_or_else(|e| panic!("the schema of {}: {e:#}", W::full_name()))
