@@ -1,24 +1,18 @@
-//! Session histories on protocol version 22: what
-//! [`crate::Client::session_history`] and [`crate::Client::ended_sessions`]
-//! ask the daemon, and its entries in the client crate's types.
+//! Session histories: what [`crate::Client::session_history`] and
+//! [`crate::Client::ended_sessions`] ask the daemon, and its entries in the
+//! client crate's types.
 
 use super::Core;
 use super::attachment::{control_move, person};
 use super::role;
 use crate::history::{EndedSession, Happened, HistoryEntry, HistoryPage};
 use crate::sharing::InviteId;
-use crate::{Error, Feature, SessionId, TerminalId};
+use crate::{Error, SessionId, TerminalId};
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
 
-/// What a daemon too old to keep histories is told it can't do.
-const TOO_OLD: &str = "that machine's yori is older: it keeps no session history (update it)";
-
 impl Core {
-    /// `SessionHistory`, only to a daemon that offers it.
+    /// `SessionHistory`.
     pub async fn session_history(&self, session: &str, before: Option<u64>, limit: u32) -> Result<HistoryPage, Error> {
-        if !self.can(Feature::SessionHistory) {
-            return Err(Error::NotAnswered(TOO_OLD.into()));
-        }
         let session = session.to_string();
         let answer = self.ask(move |id| ClientMsg::SessionHistory { id, session, before, limit }).await?;
         let ServerMsg::SessionHistory { entries, more, .. } = answer else {
@@ -27,11 +21,8 @@ impl Core {
         Ok(HistoryPage { entries: entries.into_iter().map(entry).collect(), more })
     }
 
-    /// `SessionsEnded`, only to a daemon that offers it.
+    /// `SessionsEnded`.
     pub async fn ended_sessions(&self) -> Result<Vec<EndedSession>, Error> {
-        if !self.can(Feature::SessionHistory) {
-            return Err(Error::NotAnswered(TOO_OLD.into()));
-        }
         let ServerMsg::SessionsEnded { sessions, .. } = self.ask(|id| ClientMsg::SessionsEnded { id }).await? else {
             return Err(Error::NotAnswered("the daemon answered the ended sessions with something else".into()));
         };

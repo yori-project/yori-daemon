@@ -28,34 +28,7 @@ pub const MAX_CONVERSATION_PROGRAM: usize = 32;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        CAPABILITIES, CONVERSATION_SINCE, Happened, HistoryEntry, PROTOCOL_VERSION, ServerMsg, WORKTREE_SIZES_SINCE,
-        daemon_version, decode_server_on, encode_server_on,
-    };
-
-    fn an_agents() -> Conversation {
-        Conversation { program: "a".into(), id: "c".into() }
-    }
-
-    #[test]
-    fn a_terminal_started_has_its_conversation_and_folder_only_for_a_peer_of_this_version() {
-        let started = |conversation, folder| Happened::TerminalStarted {
-            terminal: 5,
-            address: "a/1".into(),
-            by: None,
-            command: "x".into(),
-            conversation,
-            folder,
-        };
-        let msg = |what| ServerMsg::HistoryAdded { session: 7, entry: HistoryEntry { number: 1, at: 2, what } };
-        let full = msg(started(Some(an_agents()), Some("/w".into())));
-        let older = encode_server_on(0, &full, CONVERSATION_SINCE - 1).unwrap();
-        assert_eq!(decode_server_on(&older, CONVERSATION_SINCE - 1).unwrap(), (0, msg(started(None, None))));
-        let new = encode_server_on(0, &full, CONVERSATION_SINCE).unwrap();
-        assert_eq!(new, [&older[..], &[1, 1, b'a', 1, b'c', 1, 2, b'/', b'w']].concat());
-        assert_eq!(decode_server_on(&new, CONVERSATION_SINCE).unwrap(), (0, full));
-    }
+    use crate::{CAPABILITIES, CONVERSATION_SINCE, PROTOCOL_VERSION, WORKTREE_SIZES_SINCE, daemon_version};
 
     #[test]
     fn a_daemon_of_the_conversation_speaks_its_version_and_one_without_it_the_version_built_on() {

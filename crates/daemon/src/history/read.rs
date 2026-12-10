@@ -1,5 +1,5 @@
 //! Reading a history: the name it knows its session by, a page of its
-//! entries (only those a peer may read), and the sessions removed whose
+//! entries (or only those a caller picks), and the sessions removed whose
 //! history is kept.
 
 use super::History;
@@ -21,10 +21,10 @@ impl History {
         self.page_readable(id, before, limit, |_| true)
     }
 
-    /// As [`History::page`], of only the entries `readable` takes (a peer's
-    /// version): walking back past the others, and past those this build
-    /// doesn't understand, so a page is as long as asked while older
-    /// entries it can read are left.
+    /// As [`History::page`], of only the entries `readable` takes:
+    /// walking back past the others, and past those this build doesn't
+    /// understand, so a page is as long as asked while older entries it
+    /// takes are left.
     pub fn page_readable(
         &self,
         id: u64,

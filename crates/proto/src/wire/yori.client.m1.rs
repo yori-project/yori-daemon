@@ -2869,6 +2869,566 @@ impl ::prost::Name for InviteOver {
         "/yori.client.m1.InviteOver".into()
     }
 }
+/// Owner of the machine only. The history of `session` (a name or `#id`,
+/// or the `#id` of a session removed whose history is kept): the newest
+/// `limit` entries (held at 500) before entry number `before`, or the
+/// newest of all. Answered `HistoryPage`; anyone else is refused as for a
+/// session they may not see.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SessionHistory {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(uint64, optional, tag = "2")]
+    pub before: ::core::option::Option<u64>,
+    #[prost(uint32, tag = "3")]
+    pub limit: u32,
+}
+impl ::prost::Name for SessionHistory {
+    const NAME: &'static str = "SessionHistory";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SessionHistory".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SessionHistory".into()
+    }
+}
+/// A page of a session's history: its entries, oldest first, and whether
+/// older ones are kept (`more`: ask again with `before` the first's
+/// number).
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct HistoryPage {
+    #[prost(message, repeated, tag = "1")]
+    pub entries: ::prost::alloc::vec::Vec<HistoryEntry>,
+    #[prost(bool, tag = "2")]
+    pub more: bool,
+}
+impl ::prost::Name for HistoryPage {
+    const NAME: &'static str = "HistoryPage";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.HistoryPage".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.HistoryPage".into()
+    }
+}
+/// Owner of the machine only. The sessions removed whose history is still
+/// kept: answered `EndedSessionList`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SessionsEnded {}
+impl ::prost::Name for SessionsEnded {
+    const NAME: &'static str = "SessionsEnded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SessionsEnded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SessionsEnded".into()
+    }
+}
+/// The sessions removed whose history is kept, the one that ended last
+/// first.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct EndedSessionList {
+    #[prost(message, repeated, tag = "1")]
+    pub sessions: ::prost::alloc::vec::Vec<EndedSession>,
+}
+impl ::prost::Name for EndedSessionList {
+    const NAME: &'static str = "EndedSessionList";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.EndedSessionList".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.EndedSessionList".into()
+    }
+}
+/// A session removed whose history its machine still keeps.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EndedSession {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    /// When it ended, in milliseconds since 1970: its history is deleted 30
+    /// days after.
+    #[prost(uint64, tag = "3")]
+    pub ended: u64,
+    /// How many entries its history has.
+    #[prost(uint64, tag = "4")]
+    pub entries: u64,
+}
+impl ::prost::Name for EndedSession {
+    const NAME: &'static str = "EndedSession";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.EndedSession".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.EndedSession".into()
+    }
+}
+/// Session `session`'s history has a new entry, as it was recorded: on
+/// channel 0, no id and no event, only to a subscription of an Owner of
+/// the machine (of every session, or of that one).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HistoryAdded {
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    #[prost(message, optional, tag = "2")]
+    pub entry: ::core::option::Option<HistoryEntry>,
+}
+impl ::prost::Name for HistoryAdded {
+    const NAME: &'static str = "HistoryAdded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.HistoryAdded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.HistoryAdded".into()
+    }
+}
+/// One entry of a session's history: what happened, and when, as the
+/// session's machine decided it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HistoryEntry {
+    /// 1 for the session's first, one more for each after it, never reused.
+    #[prost(uint64, tag = "1")]
+    pub number: u64,
+    /// Milliseconds since 1970 (UTC), by the machine's clock.
+    #[prost(uint64, tag = "2")]
+    pub at: u64,
+    #[prost(message, optional, tag = "3")]
+    pub what: ::core::option::Option<Happened>,
+}
+impl ::prost::Name for HistoryEntry {
+    const NAME: &'static str = "HistoryEntry";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.HistoryEntry".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.HistoryEntry".into()
+    }
+}
+/// What a history entry records. Each person is named as the machine called
+/// them then, `you` for the machine's owners.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Happened {
+    #[prost(
+        oneof = "happened::What",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18"
+    )]
+    pub what: ::core::option::Option<happened::What>,
+}
+/// Nested message and enum types in `Happened`.
+pub mod happened {
+    /// `who` came into the session, with `invite` when they came with its key
+    /// code.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Joined {
+        #[prost(message, optional, tag = "1")]
+        pub who: ::core::option::Option<super::Person>,
+        #[prost(enumeration = "super::Role", tag = "2")]
+        pub role: i32,
+        #[prost(uint64, optional, tag = "3")]
+        pub invite: ::core::option::Option<u64>,
+    }
+    impl ::prost::Name for Joined {
+        const NAME: &'static str = "Joined";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.Joined".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.Joined".into()
+        }
+    }
+    /// `who` left the session.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Left {
+        #[prost(message, optional, tag = "1")]
+        pub who: ::core::option::Option<super::Person>,
+    }
+    impl ::prost::Name for Left {
+        const NAME: &'static str = "Left";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.Left".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.Left".into()
+        }
+    }
+    /// `who`'s role changed from `was` to `now` (none: no role there), by
+    /// `by` where an Owner did it.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct RoleChanged {
+        #[prost(message, optional, tag = "1")]
+        pub who: ::core::option::Option<super::Person>,
+        #[prost(enumeration = "super::Role", optional, tag = "2")]
+        pub was: ::core::option::Option<i32>,
+        #[prost(enumeration = "super::Role", optional, tag = "3")]
+        pub now: ::core::option::Option<i32>,
+        #[prost(message, optional, tag = "4")]
+        pub by: ::core::option::Option<super::Person>,
+    }
+    impl ::prost::Name for RoleChanged {
+        const NAME: &'static str = "RoleChanged";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.RoleChanged".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.RoleChanged".into()
+        }
+    }
+    /// `by` made invite `invite` to the session, for `role`, working for
+    /// `seconds`.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct InviteMade {
+        #[prost(uint64, tag = "1")]
+        pub invite: u64,
+        #[prost(message, optional, tag = "2")]
+        pub by: ::core::option::Option<super::Person>,
+        #[prost(enumeration = "super::Role", tag = "3")]
+        pub role: i32,
+        #[prost(uint32, tag = "4")]
+        pub seconds: u32,
+    }
+    impl ::prost::Name for InviteMade {
+        const NAME: &'static str = "InviteMade";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.InviteMade".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.InviteMade".into()
+        }
+    }
+    /// `by` was let in with invite `invite`, as `role`, and didn't come into
+    /// the session within a minute.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct InviteUsed {
+        #[prost(uint64, tag = "1")]
+        pub invite: u64,
+        #[prost(message, optional, tag = "2")]
+        pub by: ::core::option::Option<super::Person>,
+        #[prost(enumeration = "super::Role", tag = "3")]
+        pub role: i32,
+    }
+    impl ::prost::Name for InviteUsed {
+        const NAME: &'static str = "InviteUsed";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.InviteUsed".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.InviteUsed".into()
+        }
+    }
+    /// Invite `invite` lets nobody in any more, unused; `by` took it away,
+    /// where someone did.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct InviteEnded {
+        #[prost(uint64, tag = "1")]
+        pub invite: u64,
+        #[prost(message, optional, tag = "2")]
+        pub how: ::core::option::Option<super::InviteOver>,
+        #[prost(message, optional, tag = "3")]
+        pub by: ::core::option::Option<super::Person>,
+    }
+    impl ::prost::Name for InviteEnded {
+        const NAME: &'static str = "InviteEnded";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.InviteEnded".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.InviteEnded".into()
+        }
+    }
+    /// Control of `terminal` (its address then) moved, as its watchers were
+    /// told.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Control {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "3")]
+        pub moved: ::core::option::Option<super::ControlMoved>,
+    }
+    impl ::prost::Name for Control {
+        const NAME: &'static str = "Control";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.Control".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.Control".into()
+        }
+    }
+    /// `terminal` started, by `by` (none: the daemon, bringing a kept one
+    /// back), running `command`; with the agent's conversation it runs and,
+    /// only then, the folder its holder started the program in.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct TerminalStarted {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "3")]
+        pub by: ::core::option::Option<super::Person>,
+        #[prost(string, tag = "4")]
+        pub command: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "5")]
+        pub conversation: ::core::option::Option<super::Conversation>,
+        #[prost(string, optional, tag = "6")]
+        pub folder: ::core::option::Option<::prost::alloc::string::String>,
+    }
+    impl ::prost::Name for TerminalStarted {
+        const NAME: &'static str = "TerminalStarted";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.TerminalStarted".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.TerminalStarted".into()
+        }
+    }
+    /// A terminal's program ended, with its exit code (none: by a signal).
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct TerminalEnded {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(uint32, optional, tag = "3")]
+        pub code: ::core::option::Option<u32>,
+    }
+    impl ::prost::Name for TerminalEnded {
+        const NAME: &'static str = "TerminalEnded";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.TerminalEnded".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.TerminalEnded".into()
+        }
+    }
+    /// A terminal, by its id and its address then.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct TerminalAt {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for TerminalAt {
+        const NAME: &'static str = "TerminalAt";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.TerminalAt".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.TerminalAt".into()
+        }
+    }
+    /// A terminal was removed from the session, by `by` (none: the daemon,
+    /// the oldest of too many exited ones).
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct TerminalRemoved {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "3")]
+        pub by: ::core::option::Option<super::Person>,
+    }
+    impl ::prost::Name for TerminalRemoved {
+        const NAME: &'static str = "TerminalRemoved";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.TerminalRemoved".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.TerminalRemoved".into()
+        }
+    }
+    /// A terminal is kept, or no longer, by `by`.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct TerminalKept {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(bool, tag = "3")]
+        pub keep: bool,
+        #[prost(message, optional, tag = "4")]
+        pub by: ::core::option::Option<super::Person>,
+    }
+    impl ::prost::Name for TerminalKept {
+        const NAME: &'static str = "TerminalKept";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.TerminalKept".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.TerminalKept".into()
+        }
+    }
+    /// `entries` entries were dropped.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Dropped {
+        #[prost(uint64, tag = "1")]
+        pub entries: u64,
+    }
+    impl ::prost::Name for Dropped {
+        const NAME: &'static str = "Dropped";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.Dropped".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.Dropped".into()
+        }
+    }
+    /// Terminal `parent` (its address then) started helper `terminal` for
+    /// `by`, its starter.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct HelperStarted {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(uint64, tag = "3")]
+        pub parent: u64,
+        #[prost(string, tag = "4")]
+        pub parent_address: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "5")]
+        pub by: ::core::option::Option<super::Person>,
+    }
+    impl ::prost::Name for HelperStarted {
+        const NAME: &'static str = "HelperStarted";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.HelperStarted".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.HelperStarted".into()
+        }
+    }
+    /// `by` typed into `terminal` as an agent does, from terminal `from` when
+    /// the call came from one: `times` sends and keys in a minute, the first
+    /// at the entry's time, the last at `last`.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct TypedInto {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "3")]
+        pub by: ::core::option::Option<super::Person>,
+        #[prost(uint64, optional, tag = "4")]
+        pub from: ::core::option::Option<u64>,
+        #[prost(string, optional, tag = "5")]
+        pub from_address: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(uint64, tag = "6")]
+        pub times: u64,
+        #[prost(uint64, tag = "7")]
+        pub last: u64,
+    }
+    impl ::prost::Name for TypedInto {
+        const NAME: &'static str = "TypedInto";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.TypedInto".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.TypedInto".into()
+        }
+    }
+    /// `by`, an Owner of the session, took `terminal` into a private session
+    /// of their own, where it is `to` now.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct TakenPrivate {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(string, tag = "3")]
+        pub to: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "4")]
+        pub by: ::core::option::Option<super::Person>,
+    }
+    impl ::prost::Name for TakenPrivate {
+        const NAME: &'static str = "TakenPrivate";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.TakenPrivate".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.TakenPrivate".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum What {
+        #[prost(message, tag = "1")]
+        Joined(Joined),
+        #[prost(message, tag = "2")]
+        Left(Left),
+        #[prost(message, tag = "3")]
+        Role(RoleChanged),
+        #[prost(message, tag = "4")]
+        InviteMade(InviteMade),
+        #[prost(message, tag = "5")]
+        InviteUsed(InviteUsed),
+        #[prost(message, tag = "6")]
+        InviteEnded(InviteEnded),
+        #[prost(message, tag = "7")]
+        Control(Control),
+        #[prost(message, tag = "8")]
+        TerminalStarted(TerminalStarted),
+        #[prost(message, tag = "9")]
+        TerminalEnded(TerminalEnded),
+        /// Its holder stopped without saying how it ended.
+        #[prost(message, tag = "10")]
+        TerminalLost(TerminalAt),
+        #[prost(message, tag = "11")]
+        TerminalRemoved(TerminalRemoved),
+        #[prost(message, tag = "12")]
+        TerminalKept(TerminalKept),
+        /// Entries before this one were dropped to keep within the history's
+        /// bounds: always the first entry left.
+        #[prost(message, tag = "13")]
+        Dropped(Dropped),
+        /// The session ended: its last terminal went.
+        #[prost(message, tag = "14")]
+        SessionEnded(super::Nothing),
+        #[prost(message, tag = "15")]
+        HelperStarted(HelperStarted),
+        #[prost(message, tag = "16")]
+        TypedInto(TypedInto),
+        /// Typing entries before this one were dropped.
+        #[prost(message, tag = "17")]
+        TypingDropped(Dropped),
+        /// No longer recorded: read back from a history written before.
+        #[prost(message, tag = "18")]
+        TakenPrivate(TakenPrivate),
+    }
+}
+impl ::prost::Name for Happened {
+    const NAME: &'static str = "Happened";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Happened".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Happened".into()
+    }
+}
 /// This machine's name, fingerprint and key: answered `KeyInfo`. With `new`
 /// (Owner of the machine only), a new key replaces it first: every machine
 /// that trusted the old one must pair again.
@@ -5859,7 +6419,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -6004,6 +6564,11 @@ pub mod to_daemon {
         Handover(super::Handover),
         #[prost(message, tag = "211")]
         HandoverInPlace(super::HandoverInPlace),
+        /// Each session's history: requests on channel 0.
+        #[prost(message, tag = "260")]
+        SessionHistory(super::SessionHistory),
+        #[prost(message, tag = "261")]
+        SessionsEnded(super::SessionsEnded),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -6026,7 +6591,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -6187,6 +6752,14 @@ pub mod from_daemon {
         HandoverOk(super::HandoverOk),
         #[prost(message, tag = "211")]
         HandingOverInPlace(super::HandingOverInPlace),
+        /// Each session's history: channel 0.
+        #[prost(message, tag = "260")]
+        SessionHistory(super::HistoryPage),
+        #[prost(message, tag = "261")]
+        SessionsEnded(super::EndedSessionList),
+        /// Channel 0, no id: a new entry, to an Owner of the machine.
+        #[prost(message, tag = "262")]
+        HistoryAdded(super::HistoryAdded),
     }
 }
 impl ::prost::Name for FromDaemon {

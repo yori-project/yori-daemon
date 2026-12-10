@@ -199,13 +199,11 @@ pub struct Events {
     log: Mutex<Log>,
 }
 
-/// Who subscribes: a connection, its grant, the person it is (D26) and
-/// the version it said hello in.
+/// Who subscribes: a connection, its grant and the person it is (D26).
 pub struct Subscriber {
     pub id: u64,
     pub grant: Grant,
     pub person: Person,
-    pub version: u32,
 }
 
 /// How a subscription began.

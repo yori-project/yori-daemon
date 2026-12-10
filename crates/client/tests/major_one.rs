@@ -1,12 +1,14 @@
 //! The client in major 1, against a real daemon: sessions and terminals,
-//! a session's layout, the pins and the private move said in major 1
-//! reach the same daemon, and the same terminals, as a legacy client's.
+//! a session's layout, the pins, the private move and histories said in
+//! major 1 reach the same daemon, and the same terminals, as a legacy
+//! client's.
 //! Clients offer legacy until major 1 carries every message they send, so
 //! these connect through the crate's seam for tests.
 
 use crate::support;
 
 mod access;
+mod history;
 
 use support::{Machine, Pane, find, until_listed, within};
 use yori_client::{Client, Error, Event, Size, StartTerminal, Started, TerminalId, TerminalState};

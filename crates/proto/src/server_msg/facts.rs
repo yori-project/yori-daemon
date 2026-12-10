@@ -1,8 +1,8 @@
 //! What each daemon message answers, which version added it, and what it costs of credit.
 
 use crate::{
-    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, HISTORY_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, RELEASE_SINCE,
-    ServerMsg, TELLS_SINCE, WORKTREES_SINCE, credit_for,
+    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, RELEASE_SINCE, ServerMsg,
+    TELLS_SINCE, WORKTREES_SINCE, credit_for,
 };
 
 impl ServerMsg {
@@ -118,12 +118,6 @@ impl ServerMsg {
             ServerMsg::AskEnded { .. } | ServerMsg::AskWithdrawn { .. } => ASKING_SINCE,
             ServerMsg::LastUpdate { .. } => 17,
             ServerMsg::AgentStatus(_) => AGENT_STATUS_SINCE,
-            // An entry of orchestration's is 25's.
-            ServerMsg::HistoryAdded { entry, .. } => entry.what.since(),
-            ServerMsg::SessionHistory { entries, .. } => {
-                entries.iter().map(|e| e.what.since()).max().unwrap_or(HISTORY_SINCE)
-            }
-            ServerMsg::SessionsEnded { .. } => HISTORY_SINCE,
             _ => 0,
         }
     }

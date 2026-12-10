@@ -1,0 +1,235 @@
+// Each session's history, an Owner of the machine's alone: reading its
+// entries in pages and the sessions removed whose history is kept, and
+// each new entry as it is recorded. Its entries are values the session's
+// machine decided, never content.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/answers.proto";
+import "yori/client/m1/control.proto";
+import "yori/client/m1/invites.proto";
+import "yori/client/m1/people.proto";
+import "yori/client/m1/terminals.proto";
+
+// Owner of the machine only. The history of `session` (a name or `#id`,
+// or the `#id` of a session removed whose history is kept): the newest
+// `limit` entries (held at 500) before entry number `before`, or the
+// newest of all. Answered `HistoryPage`; anyone else is refused as for a
+// session they may not see.
+message SessionHistory {
+  string session = 1;
+  optional uint64 before = 2;
+  uint32 limit = 3;
+}
+
+// A page of a session's history: its entries, oldest first, and whether
+// older ones are kept (`more`: ask again with `before` the first's
+// number).
+message HistoryPage {
+  repeated HistoryEntry entries = 1;
+  bool more = 2;
+}
+
+// Owner of the machine only. The sessions removed whose history is still
+// kept: answered `EndedSessionList`.
+message SessionsEnded {}
+
+// The sessions removed whose history is kept, the one that ended last
+// first.
+message EndedSessionList {
+  repeated EndedSession sessions = 1;
+}
+
+// A session removed whose history its machine still keeps.
+message EndedSession {
+  uint64 id = 1;
+  string name = 2;
+  // When it ended, in milliseconds since 1970: its history is deleted 30
+  // days after.
+  uint64 ended = 3;
+  // How many entries its history has.
+  uint64 entries = 4;
+}
+
+// Session `session`'s history has a new entry, as it was recorded: on
+// channel 0, no id and no event, only to a subscription of an Owner of
+// the machine (of every session, or of that one).
+message HistoryAdded {
+  uint64 session = 1;
+  HistoryEntry entry = 2;
+}
+
+// One entry of a session's history: what happened, and when, as the
+// session's machine decided it.
+message HistoryEntry {
+  // 1 for the session's first, one more for each after it, never reused.
+  uint64 number = 1;
+  // Milliseconds since 1970 (UTC), by the machine's clock.
+  uint64 at = 2;
+  Happened what = 3;
+}
+
+// What a history entry records. Each person is named as the machine called
+// them then, `you` for the machine's owners.
+message Happened {
+  oneof what {
+    Joined joined = 1;
+    Left left = 2;
+    RoleChanged role = 3;
+    InviteMade invite_made = 4;
+    InviteUsed invite_used = 5;
+    InviteEnded invite_ended = 6;
+    Control control = 7;
+    TerminalStarted terminal_started = 8;
+    TerminalEnded terminal_ended = 9;
+    // Its holder stopped without saying how it ended.
+    TerminalAt terminal_lost = 10;
+    TerminalRemoved terminal_removed = 11;
+    TerminalKept terminal_kept = 12;
+    // Entries before this one were dropped to keep within the history's
+    // bounds: always the first entry left.
+    Dropped dropped = 13;
+    // The session ended: its last terminal went.
+    Nothing session_ended = 14;
+    HelperStarted helper_started = 15;
+    TypedInto typed_into = 16;
+    // Typing entries before this one were dropped.
+    Dropped typing_dropped = 17;
+    // No longer recorded: read back from a history written before.
+    TakenPrivate taken_private = 18;
+  }
+
+  // `who` came into the session, with `invite` when they came with its key
+  // code.
+  message Joined {
+    Person who = 1;
+    Role role = 2;
+    optional uint64 invite = 3;
+  }
+
+  // `who` left the session.
+  message Left {
+    Person who = 1;
+  }
+
+  // `who`'s role changed from `was` to `now` (none: no role there), by
+  // `by` where an Owner did it.
+  message RoleChanged {
+    Person who = 1;
+    optional Role was = 2;
+    optional Role now = 3;
+    Person by = 4;
+  }
+
+  // `by` made invite `invite` to the session, for `role`, working for
+  // `seconds`.
+  message InviteMade {
+    uint64 invite = 1;
+    Person by = 2;
+    Role role = 3;
+    uint32 seconds = 4;
+  }
+
+  // `by` was let in with invite `invite`, as `role`, and didn't come into
+  // the session within a minute.
+  message InviteUsed {
+    uint64 invite = 1;
+    Person by = 2;
+    Role role = 3;
+  }
+
+  // Invite `invite` lets nobody in any more, unused; `by` took it away,
+  // where someone did.
+  message InviteEnded {
+    uint64 invite = 1;
+    InviteOver how = 2;
+    Person by = 3;
+  }
+
+  // Control of `terminal` (its address then) moved, as its watchers were
+  // told.
+  message Control {
+    uint64 terminal = 1;
+    string address = 2;
+    ControlMoved moved = 3;
+  }
+
+  // `terminal` started, by `by` (none: the daemon, bringing a kept one
+  // back), running `command`; with the agent's conversation it runs and,
+  // only then, the folder its holder started the program in.
+  message TerminalStarted {
+    uint64 terminal = 1;
+    string address = 2;
+    Person by = 3;
+    string command = 4;
+    Conversation conversation = 5;
+    optional string folder = 6;
+  }
+
+  // A terminal's program ended, with its exit code (none: by a signal).
+  message TerminalEnded {
+    uint64 terminal = 1;
+    string address = 2;
+    optional uint32 code = 3;
+  }
+
+  // A terminal, by its id and its address then.
+  message TerminalAt {
+    uint64 terminal = 1;
+    string address = 2;
+  }
+
+  // A terminal was removed from the session, by `by` (none: the daemon,
+  // the oldest of too many exited ones).
+  message TerminalRemoved {
+    uint64 terminal = 1;
+    string address = 2;
+    Person by = 3;
+  }
+
+  // A terminal is kept, or no longer, by `by`.
+  message TerminalKept {
+    uint64 terminal = 1;
+    string address = 2;
+    bool keep = 3;
+    Person by = 4;
+  }
+
+  // `entries` entries were dropped.
+  message Dropped {
+    uint64 entries = 1;
+  }
+
+  // Terminal `parent` (its address then) started helper `terminal` for
+  // `by`, its starter.
+  message HelperStarted {
+    uint64 terminal = 1;
+    string address = 2;
+    uint64 parent = 3;
+    string parent_address = 4;
+    Person by = 5;
+  }
+
+  // `by` typed into `terminal` as an agent does, from terminal `from` when
+  // the call came from one: `times` sends and keys in a minute, the first
+  // at the entry's time, the last at `last`.
+  message TypedInto {
+    uint64 terminal = 1;
+    string address = 2;
+    Person by = 3;
+    optional uint64 from = 4;
+    optional string from_address = 5;
+    uint64 times = 6;
+    uint64 last = 7;
+  }
+
+  // `by`, an Owner of the session, took `terminal` into a private session
+  // of their own, where it is `to` now.
+  message TakenPrivate {
+    uint64 terminal = 1;
+    string address = 2;
+    string to = 3;
+    Person by = 4;
+  }
+}

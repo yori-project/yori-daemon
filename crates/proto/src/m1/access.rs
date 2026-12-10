@@ -14,6 +14,8 @@ mod pairing;
 mod relays;
 mod trust;
 
+pub(super) use invites::{invite_end_of, wire_invite_end};
+
 use super::areas::{Area, Taken, first_taker};
 use crate::wire::yori::client::m1::from_daemon::Message as FromDaemon;
 use crate::wire::yori::client::m1::to_daemon::Message as ToDaemon;

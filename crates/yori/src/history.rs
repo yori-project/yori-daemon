@@ -9,7 +9,7 @@
 use crate::machines::Target;
 use anyhow::{Result, bail};
 use yori_client::history::words;
-use yori_client::{ControlHow, Feature, Happened, HistoryEntry, InviteEnd, Person, Role, SessionId};
+use yori_client::{ControlHow, Happened, HistoryEntry, InviteEnd, Person, Role, SessionId};
 
 /// The most entries asked for at once (the daemon's bound).
 const PAGE: u32 = 500;
@@ -23,10 +23,6 @@ pub async fn run(
     dials: &yori_client::Dials,
 ) -> Result<()> {
     let client = crate::attach::client_of(&target, dials).await?;
-    if !client.can(Feature::SessionHistory) {
-        let on = target.name().map_or("this machine".to_string(), |n| n.to_string());
-        bail!("{on}'s yori is older: it keeps no session history (update it)");
-    }
     match (session, ended) {
         (None, true) => list_ended(&client, json).await,
         (None, false) => {

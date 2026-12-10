@@ -43,25 +43,21 @@ impl Events {
     }
 
     /// Session `session`'s history has a new entry: every subscription of an
-    /// Owner of the machine in 22 or later, to every session or to that one, is
-    /// sent it as `HistoryAdded`, so an open history needs no asking again;
-    /// never a member's. No event: it takes no seq, so an owner of 21 or older,
-    /// never sent it, sees no gap; a client reads again on every snapshot
-    /// and resume. Not while sealed (a handover), when nothing is recorded
-    /// anyway. One that falls [`KEPT_EVENTS`] entries behind is sent
-    /// `Missed` and a fresh snapshot, and reads again. An entry told again
-    /// (a typing entry whose count grew) replaces it if not yet sent.
+    /// Owner of the machine, to every session or to that one, is sent it as
+    /// `HistoryAdded`, so an open history needs no asking again; never a
+    /// member's. No event: it takes no seq, so a member, never sent it, sees
+    /// no gap; a client reads again on every snapshot and resume. Not while
+    /// sealed (a handover), when nothing is recorded anyway. One that falls
+    /// [`KEPT_EVENTS`] entries behind is sent `Missed` and a fresh snapshot,
+    /// and reads again. An entry told again (a typing entry whose count
+    /// grew) replaces it if not yet sent.
     pub fn history(&self, session: u64, entry: yori_proto::HistoryEntry) {
         let mut log = self.log();
         if log.sealed {
             return;
         }
         for sub in log.subs.values_mut() {
-            if !sub.grant.owns_machine()
-                || sub.version < yori_proto::HISTORY_SINCE
-                || sub.missed
-                || sub.only.is_some_and(|o| o != session)
-            {
+            if !sub.grant.owns_machine() || sub.missed || sub.only.is_some_and(|o| o != session) {
                 continue;
             }
             // One not sent yet that comes again (a typing entry's count

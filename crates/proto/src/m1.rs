@@ -26,6 +26,7 @@ mod checked;
 mod control;
 mod first;
 mod handover;
+mod history;
 mod listing;
 mod people;
 mod request;

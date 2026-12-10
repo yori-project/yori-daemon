@@ -107,5 +107,6 @@ fn capabilities_past_their_bounds_are_refused() {
 mod access;
 mod chat;
 mod checks;
+mod history;
 mod messages;
 mod structure;

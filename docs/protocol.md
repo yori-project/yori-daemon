@@ -418,6 +418,25 @@ them: `ChatRefused { too_big }`, naming the most. Why a chat
 request was refused is a value, `ChatRefused { why }`, a case for each
 reason with the device, epoch or bound it names, never words.
 
+Then **histories** (`history` in the same folder), in their own block of
+the envelope's fields (260 to 309): a session's history as "Session
+history" says below, `SessionHistory { session, before?, limit }`
+answered by a `HistoryPage { entries, more }`,
+`SessionsEnded {}` answered `EndedSessionList { sessions }`, and each new
+entry told to an Owner's subscription as `HistoryAdded { session, entry
+}` on channel 0. An entry is `HistoryEntry { number, at, what }`, `at`
+in milliseconds, and `what` a `Happened`, a case for each thing that
+happened with the people, roles, invites' endings, control's moves and
+conversations it names in the same messages the other areas use. An
+entry this build can't read (a case it doesn't know, a person whose
+fingerprint isn't 8 bytes, a role it doesn't know) refuses the message it
+came in: the whole page, which is its request's error, or the one
+`HistoryAdded`, logged and passed over. A `limit` past the most (500)
+is not refused: the daemon holds it at the most, as in legacy. A
+terminal's history from before attaching is `Attach`'s `history` lines
+and `History { bytes, last }` on its channel, carried with the sessions
+and terminals.
+
 The client crate speaks
 this in major 1 as well, but offers legacy until major 1 carries every
 area; its tests reach major 1 through a seam for tests only
@@ -453,8 +472,7 @@ connection ends.
 ## Version 37 (built)
 
 Version 37 is 35 with an agent's conversation kept by the daemon. No message
-is added and no variant number moves; a field is appended to four types,
-each in the other side's shape (`shape::since_conversation`):
+is added and no variant number moves; a field is appended to four types:
 
 - **`Create::conversation` and `Start::conversation`**, an optional
   `Conversation { program, id }`: the agent's catalog id and the id the
@@ -475,7 +493,9 @@ each in the other side's shape (`shape::since_conversation`):
 - **`Happened::TerminalStarted`'s `conversation` and `folder`**: set
   only for a terminal started with a conversation, `folder` the one its
   holder started the program in, as the holder says it (holder revision
-  9, `StartedIn`; Session history, below).
+  9, `StartedIn`; Session history, below). A peer older than 37 was sent
+  the entry without them; this build speaks to 0.1.1 and later alone,
+  all of which read them, so it always says them.
 
 A daemon without `"conversation"` is read as 35, the version it is
 built on (`daemon_version`; 36 is no version, `NO_VERSIONS`: it was
@@ -483,8 +503,7 @@ kept for relays and the chat, which merged after 37 was released, and is
 spoken by no daemon; the proto test
 `a_daemon_of_the_conversation_speaks_its_version_and_one_without_it_the_version_built_on`),
 and the bytes for both versions are pinned
-(`a_create_is_sent_to_an_older_daemon_as_it_always_was_and_read_from_an_older_client_without_one`,
-`a_terminal_started_has_its_conversation_and_folder_only_for_a_peer_of_this_version`;
+(`a_create_is_sent_to_an_older_daemon_as_it_always_was_and_read_from_an_older_client_without_one`;
 the client crate's
 `a_conversation_goes_only_to_a_daemon_that_keeps_one_and_an_older_one_is_sent_starts_in_its_shape`;
 the daemon's
@@ -799,7 +818,9 @@ moves (`Ended`): `ControlHow::TakenPrivate`. No field is appended to a
 type an older version reads, so nothing new goes in the other side's
 shape, and no variant number moves; `RESTART_GOLDEN` is unchanged. None
 of it is ever sent to an older peer (`ServerMsg::since`, `Change::since`,
-`Happened::since`, `ControlHow::since`): a subscriber of 26 or older is
+`ControlHow::since`; the history entry was never sent to a peer older than
+27, and this build, speaking to 0.1.1 and later alone, has no such check
+for entries): a subscriber of 26 or older is
 told the terminal's leaving as `TerminalRemoved`, and its `ControlMoved`
 for control ending with the move is left out (its `Presence` says nobody
 drives) (proto test
@@ -941,10 +962,11 @@ or older is sent exactly what 21's daemon sends: no `HistoryAdded` and
 no gap in its numbered events (a new entry takes no `seq`),
 `Attached` without the id, and the two answers only ever to the
 requests a client of 22 makes (the proto tests
-`version_22_appends_the_session_history_and_its_messages_are_never_for_an_older_peer`
+`version_22_appends_the_session_history_after_every_other_message`
 and `attached_carries_the_terminals_id_from_22_in_the_other_sides_shape`,
-both ways). A client of 22 against an older daemon reads no history
-(the client crate says that machine's yori is older) and attaches again
+both ways). A client of 22 against an older daemon read no history
+(this build's client crate, which speaks to 0.1.1 and later alone,
+asks every daemon it reaches) and attaches again
 as before (by its id when attached by it, else by the id the list gives
 a running terminal at the address).
 

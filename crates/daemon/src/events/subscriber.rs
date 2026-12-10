@@ -17,16 +17,13 @@ pub(super) struct Sub {
     /// Its connection, and the person it is (D26): who is "you" to it.
     pub(super) conn: u64,
     pub(super) person: Person,
-    /// The version its connection said hello in: it is never sent a change
-    /// added since.
-    pub(super) version: u32,
     /// Who has access changed since it was last told: it is
     /// sent `AccessChanged`, which takes no seq. Only for an Owner of the
-    /// machine in 20 or later.
+    /// machine.
     pub(super) access: bool,
     /// Session histories' new entries it hasn't been sent yet, by session: each
     /// goes as `HistoryAdded`, which takes no seq. Only for an Owner of the
-    /// machine in 22 or later.
+    /// machine.
     pub(super) history: VecDeque<(u64, yori_proto::HistoryEntry)>,
     /// Only this session, if it asked for one.
     pub(super) only: Option<u64>,

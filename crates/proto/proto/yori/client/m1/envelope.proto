@@ -21,6 +21,7 @@ import "yori/client/m1/chat.proto";
 import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
 import "yori/client/m1/handover.proto";
+import "yori/client/m1/history.proto";
 import "yori/client/m1/invites.proto";
 import "yori/client/m1/machines.proto";
 import "yori/client/m1/nearby.proto";
@@ -118,6 +119,10 @@ message ToDaemon {
     // The hand-over: requests on channel 0.
     Handover handover = 210;
     HandoverInPlace handover_in_place = 211;
+
+    // Each session's history: requests on channel 0.
+    SessionHistory session_history = 260;
+    SessionsEnded sessions_ended = 261;
   }
 }
 
@@ -218,5 +223,11 @@ message FromDaemon {
     // The hand-over: channel 0.
     HandoverOk handover_ok = 210;
     HandingOverInPlace handing_over_in_place = 211;
+
+    // Each session's history: channel 0.
+    HistoryPage session_history = 260;
+    EndedSessionList sessions_ended = 261;
+    // Channel 0, no id: a new entry, to an Owner of the machine.
+    HistoryAdded history_added = 262;
   }
 }

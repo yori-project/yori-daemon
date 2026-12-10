@@ -101,7 +101,7 @@ pub(crate) async fn catch_up(
 /// connection closes.
 pub(crate) async fn send_events(
     events: Arc<Events>,
-    (conn, version): (u64, u32),
+    conn: u64,
     wake: Arc<tokio::sync::Notify>,
     out: mpsc::Sender<(u16, ServerMsg)>,
 ) {
@@ -117,11 +117,9 @@ pub(crate) async fn send_events(
             }
             Next::Events(list) => list.into_iter().map(|(seq, change)| ServerMsg::Event { seq, change }).collect(),
             Next::Access => vec![ServerMsg::AccessChanged],
-            Next::History(added) => added
-                .into_iter()
-                .filter(|(_, entry)| entry.what.since() <= version)
-                .map(|(session, entry)| ServerMsg::HistoryAdded { session, entry })
-                .collect(),
+            Next::History(added) => {
+                added.into_iter().map(|(session, entry)| ServerMsg::HistoryAdded { session, entry }).collect()
+            }
         };
         for msg in msgs {
             if out.send((0, msg)).await.is_err() {

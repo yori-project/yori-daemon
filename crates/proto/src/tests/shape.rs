@@ -1,44 +1,5 @@
 use super::*;
 
-fn as_version(msg: &ServerMsg, version: u32) -> ServerMsg {
-    match msg.clone() {
-        ServerMsg::SessionHistory { id, entries, more } => ServerMsg::SessionHistory {
-            id,
-            entries: entries.into_iter().map(|e| HistoryEntry { what: happened(e.what, version), ..e }).collect(),
-            more,
-        },
-        ServerMsg::HistoryAdded { session, entry } => {
-            ServerMsg::HistoryAdded { session, entry: HistoryEntry { what: happened(entry.what, version), ..entry } }
-        }
-        other => other,
-    }
-}
-
-/// `what` as a peer of `version` reads it: a terminal's start without
-/// its conversation and folder before [`CONVERSATION_SINCE`].
-fn happened(what: Happened, version: u32) -> Happened {
-    match what {
-        Happened::TerminalStarted { terminal, address, by, command, conversation, folder } => {
-            let new = version >= CONVERSATION_SINCE;
-            let (conversation, folder) = (conversation.filter(|_| new), folder.filter(|_| new));
-            Happened::TerminalStarted { terminal, address, by, command, conversation, folder }
-        }
-        other => other,
-    }
-}
-
-/// It holds a terminal's start, whose fields since
-/// [`CONVERSATION_SINCE`] are left out for an older peer even when
-/// `None`.
-fn records_a_start(msg: &ServerMsg) -> bool {
-    let start = |e: &HistoryEntry| matches!(e.what, Happened::TerminalStarted { .. });
-    match msg {
-        ServerMsg::SessionHistory { entries, .. } => entries.iter().any(start),
-        ServerMsg::HistoryAdded { entry, .. } => start(entry),
-        _ => false,
-    }
-}
-
 #[test]
 fn every_other_daemon_message_is_the_same_to_every_version() {
     for (channel, msg) in every_server_msg() {
@@ -64,15 +25,10 @@ fn every_other_daemon_message_is_the_same_to_every_version() {
                 continue;
             }
             let shaped = encode_server_on(channel, &msg, version).unwrap();
-            // Types with fields from later versions are shaped even when
-            // those fields are at their defaults.
-            let later_fields = records_a_start(&msg) && version < CONVERSATION_SINCE;
-            if as_version(&msg, version) == msg && !later_fields {
-                assert_eq!(shaped, frame, "version {version}: {msg:?}");
-            }
+            assert_eq!(shaped, frame, "version {version}: {msg:?}");
             let (got_channel, got) = decode_server_on(&shaped, version).unwrap();
             assert_eq!(got_channel, channel);
-            assert_eq!(got, as_version(&msg, version), "version {version}");
+            assert_eq!(got, msg, "version {version}");
         }
     }
     assert!(decode_server_on(&[0x81, 0x02, 0], 17).is_err(), "a channel past the last is refused");
@@ -111,7 +67,7 @@ fn version_20s_messages_are_never_for_an_older_peer_and_its_changes_come_last() 
 }
 
 #[test]
-fn version_22_appends_the_session_history_and_its_messages_are_never_for_an_older_peer() {
+fn version_22_appends_the_session_history_after_every_other_message() {
     let variant = |frame: Vec<u8>| postcard::take_from_bytes::<u32>(&frame[1..]).unwrap().0;
     // After every message version 21 has: `HandBack` (60) of the
     // client's, `AgentStatus` (60) of the daemon's.
@@ -133,7 +89,6 @@ fn version_22_appends_the_session_history_and_its_messages_are_never_for_an_olde
     ];
     for (msg, n) in answers.iter().zip(61..) {
         assert_eq!(variant(encode_on(0, msg).unwrap()), n, "{msg:?}");
-        assert_eq!(msg.since(), HISTORY_SINCE);
     }
     // A new entry is no event: unnumbered, no id, and the changes end
     // with `Role` (9), as in 21.
@@ -191,8 +146,7 @@ fn orchestrations_messages_come_after_every_other_and_only_for_a_peer_of_their_v
     assert_eq!(encode_server_on(0, &driven, ORCHESTRATE_SINCE).unwrap(), bytes);
     assert_eq!(decode_server_on(&bytes, ORCHESTRATE_SINCE).unwrap(), (0, driven));
     assert_eq!(encode_on(0, &refused(Refusal::TooManyHelpers { most: 32 })).unwrap(), [0, 57, 1, 8, 32]);
-    // Its history entries come after `SessionEnded` (13), only for a
-    // peer of 25: an entry of 22's still for 22's.
+    // Its history entries come after `SessionEnded` (13).
     let kai = a_person("kai", false);
     let typed = Happened::TypedInto {
         terminal: 2,
@@ -211,14 +165,9 @@ fn orchestrations_messages_come_after_every_other_and_only_for_a_peer_of_their_v
         by: kai,
     };
     for (what, n) in [(helper, 14u8), (typed, 15), (Happened::TypingDropped { entries: 3 }, 16)] {
-        assert_eq!(what.since(), ORCHESTRATE_SINCE);
         let added = ServerMsg::HistoryAdded { session: 7, entry: HistoryEntry { number: 1, at: 2, what } };
-        assert_eq!(added.since(), ORCHESTRATE_SINCE);
         assert_eq!(encode_on(0, &added).unwrap()[5], n, "{added:?}");
     }
-    let ended =
-        ServerMsg::HistoryAdded { session: 7, entry: HistoryEntry { number: 1, at: 2, what: Happened::SessionEnded } };
-    assert_eq!(ended.since(), HISTORY_SINCE);
 }
 
 #[test]
@@ -440,15 +389,12 @@ fn the_private_moves_messages_come_after_every_other_and_only_for_a_peer_of_thei
     Change::TakenPrivate { session: sessions[0].id, terminal: gone, by: a_person("kai", false), to: Some(8) }
         .apply(&mut sessions);
     assert_eq!(sessions[0].terminals.len(), had - 1, "it leaves its session's listing, as a removal does");
-    // Its history entry after `TypingDropped` (16), only for a peer of 27.
+    // Its history entry after `TypingDropped` (16).
     let what =
         Happened::TakenPrivate { terminal: 5, address: "a/3".into(), to: "a-2/3".into(), by: a_person("kai", true) };
-    assert_eq!(what.since(), PRIVATE_MOVE_SINCE);
     let added = ServerMsg::HistoryAdded { session: 7, entry: HistoryEntry { number: 1, at: 2, what } };
-    assert_eq!(added.since(), PRIVATE_MOVE_SINCE);
     assert_eq!(encode_on(0, &added).unwrap()[5], 17, "{added:?}");
-    // Control ending with it after `Ended` (8), only for a peer of 27,
-    // in news and in the history alike.
+    // Control ending with it after `Ended` (8), only for a peer of 27.
     let moved = ControlMove {
         from: Some(a_person("kai", false)),
         to: None,
@@ -460,9 +406,6 @@ fn the_private_moves_messages_come_after_every_other_and_only_for_a_peer_of_thei
     assert_eq!(encode_on(2, &news).unwrap()[18], 9, "{news:?}");
     let ended = ControlMove { how: ControlHow::Ended, ..moved.clone() };
     assert_eq!(ServerMsg::ControlMoved(ended.clone()).since(), TELLS_SINCE);
-    let recorded = Happened::Control { terminal: 5, address: "a/3".into(), moved };
-    assert_eq!(recorded.since(), PRIVATE_MOVE_SINCE);
-    assert_eq!(Happened::Control { terminal: 5, address: "a/3".into(), moved: ended }.since(), HISTORY_SINCE);
     assert!(CAPABILITIES.contains(&"private-move"));
 }
 
