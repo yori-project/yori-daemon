@@ -32,6 +32,8 @@ bytes.workspace = true
 libc.workspace = true
 regex.workspace = true
 tokio.workspace = true
+# What a connection couldn't read from its daemon, logged.
+tracing.workspace = true
 
 [features]
 # Hooks only tests use (`Client::hold_disconnected`, `MemberId::for_tests`,

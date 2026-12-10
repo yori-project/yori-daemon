@@ -6,8 +6,9 @@
 //
 // Each area's messages are cases of the two `oneof`s, in a block of
 // numbers of the area's own, so areas added side by side never take one
-// number: the first frames 3 to 9, sessions and terminals 10 to 59, and
-// each next area the next 50. An area's messages are in its own files.
+// number: the first frames 3 to 9, sessions and terminals 10 to 59,
+// machines, trust and invites 60 to 109, and each next area the next 50.
+// An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -16,9 +17,16 @@ import "yori/client/m1/answers.proto";
 import "yori/client/m1/channel.proto";
 import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
+import "yori/client/m1/invites.proto";
+import "yori/client/m1/machines.proto";
+import "yori/client/m1/nearby.proto";
+import "yori/client/m1/net.proto";
+import "yori/client/m1/pairing.proto";
+import "yori/client/m1/relays.proto";
 import "yori/client/m1/sessions.proto";
 import "yori/client/m1/status.proto";
 import "yori/client/m1/terminals.proto";
+import "yori/client/m1/trust.proto";
 
 // A frame a client sends its daemon.
 message ToDaemon {
@@ -56,6 +64,35 @@ message ToDaemon {
     AskControl ask_control = 31;
     HandBack hand_back = 32;
     Seen seen = 33;
+
+    // Machines, trust and invites: requests on channel 0.
+    Key key = 60;
+    Net net = 61;
+    Trust trust = 62;
+    Untrust untrust = 63;
+    TrustName trust_name = 64;
+    TrustAdd trust_add = 65;
+    MemberRole member_role = 66;
+    Machines machines = 67;
+    MachineAdd machine_add = 68;
+    MachineRemove machine_remove = 69;
+    MachineName machine_name = 70;
+    MachineReached machine_reached = 71;
+    ReachedMachine reached_machine = 72;
+    MachineSsh machine_ssh = 73;
+    RelayAsk relay = 74;
+    Invite invite = 75;
+    InviteWait invite_wait = 76;
+    Invites invites = 77;
+    InviteRemove invite_remove = 78;
+    PairOpen pair_open = 79;
+    PairDial pair_dial = 80;
+    Nearby nearby = 81;
+    WatchNearby watch_nearby = 82;
+    // An invite's channel.
+    ConfirmJoin confirm_join = 83;
+    // A pairing's channel.
+    PairConfirm pair_confirm = 84;
   }
 }
 
@@ -106,5 +143,37 @@ message FromDaemon {
     AgentStatus agent_status = 34;
     // Channel 0, the last message before the daemon hangs up.
     LetInNoMore let_in_no_more = 35;
+
+    // Machines, trust and invites: channel 0.
+    KeyInfo key = 60;
+    NetStatus net = 61;
+    TrustInfo trust = 62;
+    Untrusted untrusted = 63;
+    TrustedDevice trusted = 64;
+    MachineList machines = 65;
+    MachineInfo machine_added = 66;
+    InviteList invites = 67;
+    NearbyList nearby = 68;
+    // Channel 0, no id: news to an Owner of the machine.
+    AccessChanged access_changed = 69;
+    HomeRelay home_relay = 70;
+    DirectPathsNow direct_paths = 71;
+    // An invite's channel.
+    Inviting inviting = 72;
+    JoinAsked join_asked = 73;
+    JoinEnded join_ended = 74;
+    InviteOver invite_over = 75;
+    // A pairing's channel; `PairNotice` on an invite's too.
+    Pairing pairing = 76;
+    PairCode pair_code = 77;
+    PairConfirmed pair_confirmed = 78;
+    PairEnded pair_ended = 79;
+    PairClosed pair_closed = 80;
+    PairNotice pair_notice = 81;
+    // A nearby watch's channel.
+    WatchingNearby watching_nearby = 82;
+    NearbyMachine nearby_found = 83;
+    NearbyGone nearby_gone = 84;
+    NearbyEnded nearby_ended = 85;
   }
 }

@@ -68,28 +68,13 @@ async fn a_check_that_gets_no_answer_says_what_the_machine_said_when_it_was_last
 }
 
 #[test]
-fn getting_in_is_told_with_its_kind_to_a_daemon_that_reads_it_and_as_before_to_an_older_one() {
+fn getting_in_is_told_with_its_kind_and_a_refusal_in_its_words() {
     // Only a reach that got in forgets
     // a refusal, so this home's daemon is told that is what it is.
-    let rd: crate::Rd = Box::new(tokio::io::empty());
-    let wr: crate::Wr = Box::new(tokio::io::sink());
-    let mut here = Conn {
-        rd: yori_proto::reader(rd),
-        wr: yori_proto::writer(wr),
-        id: 1,
-        next: 0,
-        link: None,
-        telling: None,
-        on: None,
-        capabilities: yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect(),
-        version: yori_proto::PROTOCOL_VERSION,
-    };
     let kind = yori_proto::ReachKind::GotIn;
-    assert_eq!(telling(&here, [7; 32], None)(1), ClientMsg::ReachedMachine { id: 1, key: [7; 32], kind });
+    assert_eq!(telling([7; 32], None)(1), ClientMsg::ReachedMachine { id: 1, key: [7; 32], kind });
     let no = Some("no".to_string());
-    assert_eq!(telling(&here, [7; 32], no.clone())(2), ClientMsg::MachineReached { id: 2, key: [7; 32], refused: no });
-    here.capabilities.retain(|c| c != "reach-kind");
-    assert_eq!(telling(&here, [7; 32], None)(3), ClientMsg::MachineReached { id: 3, key: [7; 32], refused: None });
+    assert_eq!(telling([7; 32], no.clone())(2), ClientMsg::MachineReached { id: 2, key: [7; 32], refused: no });
 }
 
 #[test]

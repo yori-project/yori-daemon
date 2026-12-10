@@ -21,6 +21,9 @@ use yori_proto::{
     self as proto, ClientMsg, FileLeftAlone, Greeting, Hello, LeftAlone, PROTOCOL_VERSION, Role, ServerMsg,
 };
 
+mod access;
+mod access_members;
+mod pairing;
 mod roles;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -206,7 +209,14 @@ async fn a_value_out_of_range_refuses_that_message_alone() {
     let mut frame = vec![0x08, 1, 0x10, 5, 0x7a, attach.len() as u8];
     frame.extend(attach);
     proto::send_frame(&mut kai.wr, Bytes::from(frame)).await.unwrap();
-    let Told::Refused(refusal) = kai.next_told().await else { panic!("not refused") };
+    // Past the news an owner is told as it connects.
+    let told = loop {
+        match kai.next_told().await {
+            Told::Message { .. } => continue,
+            other => break other,
+        }
+    };
+    let Told::Refused(refusal) = told else { panic!("not refused: {told:?}") };
     assert_eq!(refusal.id, 5);
     assert!(refusal.why.contains("cols") && refusal.why.contains("70000"), "{}", refusal.why);
     // The connection carries on.

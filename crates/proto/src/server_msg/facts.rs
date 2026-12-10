@@ -1,8 +1,8 @@
 //! What each daemon message answers, which version added it, and what it costs of credit.
 
 use crate::{
-    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, HISTORY_SINCE, NEARBY_PUSHED_SINCE, ORCHESTRATE_SINCE,
-    PRIVATE_MOVE_SINCE, RELAY_SINCE, RELEASE_SINCE, ServerMsg, TELLS_SINCE, WORKTREES_SINCE, credit_for,
+    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, HISTORY_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, RELEASE_SINCE,
+    ServerMsg, TELLS_SINCE, WORKTREES_SINCE, credit_for,
 };
 
 impl ServerMsg {
@@ -109,13 +109,8 @@ impl ServerMsg {
             ServerMsg::Refused { refusal, .. } => refusal.since(),
             ServerMsg::Ran { .. } | ServerMsg::Text { .. } | ServerMsg::Caller { .. } => ORCHESTRATE_SINCE,
             ServerMsg::MovedPrivate { .. } | ServerMsg::TakenPrivate { .. } => PRIVATE_MOVE_SINCE,
-            ServerMsg::WatchingNearby { .. }
-            | ServerMsg::NearbyFound(_)
-            | ServerMsg::NearbyGone { .. }
-            | ServerMsg::NearbyEnded { .. } => NEARBY_PUSHED_SINCE,
             ServerMsg::Release { .. } => RELEASE_SINCE,
             ServerMsg::WorktreeList { .. } | ServerMsg::WorktreeRemoved { .. } => WORKTREES_SINCE,
-            ServerMsg::HomeRelay { .. } => RELAY_SINCE,
             ServerMsg::ChatWatching { .. }
             | ServerMsg::ChatItem(_)
             | ServerMsg::ChatNews(_)
@@ -124,10 +119,9 @@ impl ServerMsg {
             | ServerMsg::ChatPosted { .. }
             | ServerMsg::ChatKeyPackage { .. }
             | ServerMsg::ChatRefused { .. }
-            | ServerMsg::LetInNoMore { .. }
-            | ServerMsg::DirectPaths { .. } => CHAT_SINCE,
+            | ServerMsg::LetInNoMore { .. } => CHAT_SINCE,
             ServerMsg::ControlMoved(moved) => moved.how.since(),
-            ServerMsg::Notice(_) | ServerMsg::InviteOver { .. } | ServerMsg::AccessChanged => TELLS_SINCE,
+            ServerMsg::Notice(_) => TELLS_SINCE,
             ServerMsg::Event { change, .. } => change.since(),
             ServerMsg::AskEnded { .. } | ServerMsg::AskWithdrawn { .. } => ASKING_SINCE,
             ServerMsg::LastUpdate { .. } => 17,

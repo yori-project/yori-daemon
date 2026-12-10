@@ -3,8 +3,7 @@
 //! ([`Pairing`]).
 
 use crate::{
-    Client, Code, Error, Feature, Fingerprint, Nearby, NearbyEvent, PairPeer, PairWith, PairingEvent, Runtime,
-    session_chat, v17,
+    Client, Code, Error, Fingerprint, Nearby, NearbyEvent, PairPeer, PairWith, PairingEvent, Runtime, session_chat, v17,
 };
 use bytes::Bytes;
 use std::sync::Arc;
@@ -23,14 +22,8 @@ impl Client {
     /// Watch the machines announcing themselves on the LAN: this machine's
     /// daemon looks for as long as the watch is kept, and each machine is told
     /// as it finds it and as it goes ([`NearbyWatch::next`]), with nothing
-    /// asked again. Only of a daemon that tells them
-    /// ([`Feature::NearbyPushed`]): an older one is refused here, and asked
-    /// with [`Client::nearby`] instead. Dropping the watch ends it, and the
-    /// daemon's looking.
+    /// asked again. Dropping the watch ends it, and the daemon's looking.
     pub fn watch_nearby(&self) -> Result<NearbyWatch, Error> {
-        if !self.core.can(Feature::NearbyPushed) {
-            return Err(Error::NotAnswered(v17::nearby::NOT_TOLD.into()));
-        }
         let (told, events) = mpsc::channel(64);
         // Not aborted when the watch is dropped: it then sees its events
         // end and closes the watch's channel first.
@@ -51,10 +44,8 @@ impl Client {
     /// networks (`yori pair --anywhere`): the daemon
     /// waits at its home relay while the window lasts, and the
     /// [`Pairing::anywhere`] address is what the other machine pairs with.
-    /// Refused by a machine that uses no relay, and never asked of a
-    /// daemon from before relays.
+    /// Refused by a machine that uses no relay.
     pub async fn open_pairing_anywhere(&self) -> Result<Pairing, Error> {
-        self.core.home_keeps_relays()?;
         self.open_window(|id| ClientMsg::Relay(yori_proto::relay::RelayAsk::PairOpen { id })).await
     }
 
@@ -80,12 +71,8 @@ impl Client {
     /// address, which goes through its relay), which must
     /// have a window open: its daemon dials it, and
     /// once both people have confirmed the same code, dials it from then on
-    /// as one of its owners. A `y1:` address is refused before anything is
-    /// asked when this home's daemon is from before relays.
+    /// as one of its owners.
     pub async fn pair(&self, address: &str, with: PairWith) -> Result<Pairing, Error> {
-        if yori_net::relay::KeyAddress::read(address).is_some() {
-            self.core.home_keeps_relays()?;
-        }
         let key = match &with.key {
             Some(k) => {
                 Some(*yori_net::PublicKey::parse(k).map_err(|e| Error::NotAnswered(format!("{e:#}")))?.as_bytes())

@@ -11,7 +11,7 @@
 //! (starting from [`Area::BARE`] for the hooks it has no use for), and one
 //! line in [`AREAS`].
 
-use super::{answers, channel, control, sessions, status, terminals};
+use super::{access, answers, channel, control, sessions, status, terminals};
 use crate::wire::yori::client::m1 as wire;
 use crate::{Change, ClientMsg, Pins, ServerMsg, SessionInfo};
 use anyhow::{Result, bail};
@@ -29,6 +29,7 @@ const AREAS: &[Area] = &[
     channel::AREA,
     control::AREA,
     status::AREA,
+    access::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each
@@ -99,7 +100,7 @@ pub(super) enum Taken<Own, Case> {
 /// The client message `case`, with the envelope's `id`, as the area that
 /// takes it reads it.
 pub(super) fn asked(id: u64, case: ToDaemon) -> Result<ClientMsg> {
-    first_taker(case, |area, case| (area.asked)(id, case))
+    by_areas(case, |area, case| (area.asked)(id, case))
 }
 
 /// `msg` as its case, if an area of major 1 carries it.
@@ -110,7 +111,7 @@ pub(super) fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
 /// The daemon message `case`, with the envelope's `id`, as the area that
 /// takes it reads it.
 pub(super) fn told(id: u64, case: FromDaemon) -> Result<ServerMsg> {
-    first_taker(case, |area, case| (area.told)(id, case))
+    by_areas(case, |area, case| (area.told)(id, case))
 }
 
 /// `msg` as its case, if an area of major 1 carries it.
@@ -120,7 +121,7 @@ pub(super) fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
 
 /// An event's change `case`, as the area that takes it reads it.
 pub(super) fn change(case: ChangeCase) -> Result<Change> {
-    first_taker(case, |area, case| (area.change)(case))
+    by_areas(case, |area, case| (area.change)(case))
 }
 
 /// `change` as its case, if an area of major 1 carries it.
@@ -157,13 +158,26 @@ pub(super) fn carried() -> (Vec<&'static str>, Vec<&'static str>) {
 }
 
 /// `case` as the first area that takes it reads it.
-fn first_taker<Own, Case>(case: Case, take: impl Fn(&Area, Case) -> Taken<Own, Case>) -> Result<Own> {
+fn by_areas<Own, Case>(case: Case, take: impl Fn(&Area, Case) -> Taken<Own, Case>) -> Result<Own> {
+    match first_taker(case, AREAS, take) {
+        Taken::Mine(read) => read,
+        Taken::Not(_) => bail!("no area of this build reads that message"),
+    }
+}
+
+/// `case` as the first of `takers` that takes it reads it, or given back
+/// when none does: the areas, or the parts of one.
+pub(super) fn first_taker<Taker, Own, Case>(
+    case: Case,
+    takers: impl IntoIterator<Item = Taker>,
+    take: impl Fn(Taker, Case) -> Taken<Own, Case>,
+) -> Taken<Own, Case> {
     let mut case = case;
-    for area in AREAS {
-        match take(area, case) {
-            Taken::Mine(read) => return read,
+    for taker in takers {
+        match take(taker, case) {
             Taken::Not(other) => case = other,
+            mine => return mine,
         }
     }
-    bail!("no area of this build reads that message")
+    Taken::Not(case)
 }

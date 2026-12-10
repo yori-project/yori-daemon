@@ -15,6 +15,7 @@
 //! message no area carries yet isn't said in major 1 ([`encode_client`],
 //! [`encode_server`]).
 
+mod access;
 mod answers;
 mod areas;
 mod channel;
@@ -27,6 +28,7 @@ mod request;
 mod sessions;
 mod status;
 mod terminals;
+mod times;
 mod told;
 
 pub use first::{Greeting, Hello, Welcome, decode_greeting, decode_hello, encode_greeting, encode_hello};

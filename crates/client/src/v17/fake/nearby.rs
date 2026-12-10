@@ -2,17 +2,15 @@
 
 use super::*;
 
-/// A daemon that tells the machines
-/// nearby is asked to watch once, and each one it tells is passed on as it
-/// comes, with nothing asked again; dropping the watch closes its
-/// channel. A daemon before it is never asked to watch.
+/// The daemon is asked to watch the machines nearby once, and each one it
+/// tells is passed on as it comes, with nothing asked again; dropping the
+/// watch closes its channel.
 #[tokio::test]
-async fn the_machines_nearby_are_told_as_the_daemon_finds_them_and_a_daemon_before_that_is_never_asked() {
-    use crate::{Feature, Fingerprint, Nearby, NearbyEvent};
+async fn the_machines_nearby_are_told_as_the_daemon_finds_them() {
+    use crate::{Fingerprint, Nearby, NearbyEvent};
     let wait = Duration::from_secs(10);
     let all: Vec<String> = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-    let (core, mut d) = connected_saying(all.clone()).await;
-    assert!(core.can(Feature::NearbyPushed));
+    let (core, mut d) = connected_saying(all).await;
     let (told, mut events) = tokio::sync::mpsc::channel(8);
     let watching = tokio::spawn(crate::v17::nearby::run(core.clone(), told));
     let (0, ClientMsg::WatchNearby { id }) = d.next().await else { panic!("no watch asked for") };
@@ -41,17 +39,6 @@ async fn the_machines_nearby_are_told_as_the_daemon_finds_them_and_a_daemon_befo
     drop(events);
     assert!(matches!(d.next().await, (WATCH, ClientMsg::Close)));
     tokio::time::timeout(wait, watching).await.unwrap().unwrap();
-
-    // A daemon of the version before: refused here, in words, and never asked.
-    let older: Vec<String> = all.into_iter().filter(|c| c != "nearby-pushed").collect();
-    let (core, mut d) = connected_saying(older).await;
-    assert_eq!(d.speaks, proto::NEARBY_PUSHED_SINCE - 1);
-    assert!(!core.can(Feature::NearbyPushed));
-    let (told, mut events) = tokio::sync::mpsc::channel(8);
-    tokio::time::timeout(wait, crate::v17::nearby::run(core.clone(), told)).await.unwrap();
-    assert_eq!(events.recv().await, Some(NearbyEvent::Ended(crate::v17::nearby::NOT_TOLD.into())));
-    assert_eq!(events.recv().await, None);
-    assert!(d.next_within(Duration::from_millis(100)).await.is_none());
 }
 
 /// The connection to the daemon ends while it watches: said (`Away`: it

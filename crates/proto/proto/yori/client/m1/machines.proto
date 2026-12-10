@@ -1,0 +1,183 @@
+// The machines this home dials: listing them, adding, naming and
+// forgetting one, what a client of this home was told reaching one, the
+// SSH address its folders open over, and its home relay as it told.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/trust.proto";
+
+// Owner of the machine only: answered `MachineList`.
+message Machines {}
+
+// The machines this home dials.
+message MachineList {
+  repeated MachineInfo machines = 1;
+}
+
+// A machine this home dials.
+message MachineInfo {
+  // Its name here: a label, unique among the machines.
+  string name = 1;
+  bytes fingerprint = 2;
+  bytes key = 3;
+  // Where it is dialed, in order.
+  repeated string addresses = 4;
+  Gives gives = 5;
+  // When it was added, in milliseconds since 1970.
+  uint64 since_ms = 6;
+  // It refused this home's key, as a client of this home was told.
+  MachineRefused refused = 7;
+  // How this home reaches it over SSH to open its folders in an editor.
+  SshAddress ssh = 8;
+  // How many seconds ago a client of this home last reached it, by this
+  // daemon's clock as it answered.
+  optional uint64 seen_ago = 9;
+  // Its home relay as it told, or why it has none; none while it has told
+  // nothing.
+  Relay relay = 10;
+  // Who let this home in there.
+  repeated Letter let_in = 11;
+
+  // A machine's home relay as this home keeps it, or why it has none.
+  message Relay {
+    oneof relay {
+      MachineRelay at = 1;
+      NoRelay none = 2;
+    }
+  }
+}
+
+// What a machine gives the home that dials it.
+message Gives {
+  oneof gives {
+    // Owner of that machine.
+    Owner owner = 1;
+    // A role in each of these sessions there.
+    Sessions sessions = 2;
+  }
+
+  message Owner {}
+
+  message Sessions {
+    repeated MemberSession sessions = 1;
+  }
+}
+
+// What a machine said when it refused this home's key.
+message MachineRefused {
+  // Its words, as peer text.
+  string why = 1;
+  // When it first refused, in milliseconds since 1970.
+  uint64 since_ms = 2;
+}
+
+// Where ssh goes, as a person typed it, and the port, only when one was
+// given.
+message SshAddress {
+  string address = 1;
+  optional uint32 port = 2;
+}
+
+// A machine's home relay as the home that dials it keeps it.
+message MachineRelay {
+  string relay = 1;
+  // This home dials the machine through it, as well as at its addresses.
+  bool on = 2;
+  // This home has no address of the machine's own: only its relay
+  // reaches it.
+  bool relay_only = 3;
+}
+
+// Why a machine has no home relay, as its daemon tells it.
+enum NoRelay {
+  NO_RELAY_UNSPECIFIED = 0;
+  // Its owner turned relays off.
+  NO_RELAY_OFF = 1;
+  // None is set, and Yori's hosted relay has no name yet.
+  NO_RELAY_UNNAMED = 2;
+}
+
+// The device whose word let this home in on a machine, and the sessions
+// it covers.
+message Letter {
+  // The device's 32-byte key.
+  bytes device = 1;
+  Covers covers = 2;
+  // It is that machine's own device key.
+  bool machine_itself = 3;
+
+  message Covers {
+    oneof covers {
+      // Every session: a pairing let this home in as an owner.
+      Every every = 1;
+      // One session, by id: a join let this home in there.
+      uint64 session = 2;
+    }
+
+    message Every {}
+  }
+}
+
+// On this machine's own socket only: dial `key` as a machine called
+// (about) `name`, at `addresses`, giving this home `gives` there.
+// Answered with the machine as it is listed now.
+message MachineAdd {
+  bytes key = 1;
+  string name = 2;
+  repeated string addresses = 3;
+  Gives gives = 4;
+  // The device that let this home in there, as a join's answer named it:
+  // 32 bytes.
+  optional bytes let_in_by = 5;
+}
+
+// Owner of the machine only. Dial `who` no more: answered `Done`.
+message MachineRemove {
+  string who = 1;
+}
+
+// Owner of the machine only. Call machine `who` `name` here: answered
+// `Done`.
+message MachineName {
+  string who = 1;
+  string name = 2;
+}
+
+// On this machine's own socket only. What a client of this home was told
+// dialing the machine whose key is `key`: refused, and why; or let in.
+// Answered `Done`.
+message MachineReached {
+  bytes key = 1;
+  optional string refused = 2;
+}
+
+// On this machine's own socket only. What kind of reach of the machine
+// whose key is `key` a client of this home tells. Answered `Done`.
+message ReachedMachine {
+  bytes key = 1;
+  ReachKind kind = 2;
+}
+
+// What a client of this home tells of a machine it holds a connection to.
+enum ReachKind {
+  REACH_KIND_UNSPECIFIED = 0;
+  // It got in now.
+  REACH_KIND_GOT_IN = 1;
+  // A connection that got in earlier still answers.
+  REACH_KIND_ANSWERING = 2;
+  // A connection that got in earlier answered until it ended.
+  REACH_KIND_ENDED = 3;
+}
+
+// On this machine's own socket only. Give machine `who` the SSH address
+// this home opens its folders over, or with none take it away. Answered
+// `Done`.
+message MachineSsh {
+  string who = 1;
+  SshAddress ssh = 2;
+}
+
+// The event that the machines this home dials changed: an Owner's client
+// that shows them asks `Machines` again.
+message MachinesChanged {}

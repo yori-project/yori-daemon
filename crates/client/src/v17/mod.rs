@@ -58,6 +58,7 @@ mod terminals;
 #[cfg(any(test, feature = "test-hooks"))]
 mod test_hooks;
 mod this_machine;
+mod unread;
 pub(crate) mod worktrees;
 
 use crate::daemon::Daemon;
@@ -210,11 +211,6 @@ pub(crate) struct Core {
     /// [`telling`]'s `tell_in_order` (started with the first): so a reach told before
     /// a refusal never lands after it and undoes it.
     telling: Mutex<Option<mpsc::UnboundedSender<Tell>>>,
-    /// This home's daemon keeps when another machine was last reached
-    /// (`"machine-seen"`), as its last answer to [`Core::tell_home`] said:
-    /// until one says it doesn't, a client says so as a connection ends
-    /// and once a minute while it answers, as well as when it reaches it.
-    home_keeps_seen: std::sync::atomic::AtomicBool,
     /// The connection that ended last and when, until it is asked why:
     /// another machine that stopped trusting this home closes it saying
     /// so, and one whose daemon restarts says that.
@@ -272,7 +268,6 @@ impl Core {
             quiet: Arc::new(AtomicU64::new(0)),
             seen: Mutex::new(None),
             telling: Mutex::new(None),
-            home_keeps_seen: std::sync::atomic::AtomicBool::new(true),
             ended: Mutex::new(None),
             doubts: Doubts::default(),
             got_in: AtomicU64::new(0),

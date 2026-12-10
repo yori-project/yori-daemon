@@ -47,10 +47,6 @@ macro_rules! since {
 }
 
 since! {
-    before_20, since_20, 20;
-    before_machine_seen, since_machine_seen, crate::MACHINE_SEEN_SINCE;
     before_worktree_sizes, since_worktree_sizes, crate::WORKTREE_SIZES_SINCE;
     before_conversation, since_conversation, crate::CONVERSATION_SINCE;
-    before_relay, since_relay, crate::RELAY_SINCE;
-    before_chat, since_chat, crate::CHAT_SINCE;
 }

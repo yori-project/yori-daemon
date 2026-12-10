@@ -48,7 +48,12 @@ fn cat(id: u64, cwd: Option<&str>) -> ClientMsg {
 
 /// The error each major answers a member with `role` in `session` for
 /// `msg`: legacy's first, then major 1's.
-async fn refused_in_each(daemon: &Arc<Daemon>, session: u64, role: Role, msg: fn(u64) -> ClientMsg) -> [String; 2] {
+pub(super) async fn refused_in_each(
+    daemon: &Arc<Daemon>,
+    session: u64,
+    role: Role,
+    msg: fn(u64) -> ClientMsg,
+) -> [String; 2] {
     let mut legacy = Legacy::granted(daemon, Grant::sessions([(session, role)])).await;
     let mut one = One::let_in(daemon, LetIn::Granted(Grant::sessions([(session, role)])), 1 << 20).await;
     [legacy.ask(msg).await, one.ask(msg).await].map(|answer| match answer {

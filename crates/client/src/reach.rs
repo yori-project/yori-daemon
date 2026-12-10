@@ -32,53 +32,36 @@ pub const REACHED_EVERY: Duration = Duration::from_secs(60);
 pub enum Told {
     /// It refused this home's key, saying this (`MachineReached`).
     Refused(String),
-    /// It was reached so (`ReachedMachine`, or to an older daemon
-    /// `MachineReached` with no refusal).
+    /// It was reached so (`ReachedMachine`).
     Reached(yori_proto::ReachKind),
     /// Its home relay is this now, as it told this client, or it has none,
-    /// and why (the relay's `MachineRelay`). Nothing is told to a daemon from
-    /// before relays, which keeps none.
+    /// and why (the relay's `MachineRelay`).
     HomeRelay(Result<String, yori_proto::relay::NoRelay>),
     /// This home dials it through its home relay from now on, or only at
     /// its addresses (the relay's `MachineRelay`).
     DialThroughRelay(bool),
     /// These are the addresses it told this client last, inside a
-    /// connection through its relay (the relay's `MachineRelay`). Nothing is
-    /// told to a daemon from before relays.
+    /// connection through its relay (the relay's `MachineRelay`).
     Addresses(Vec<String>),
 }
 
 impl Told {
-    /// What tells a daemon that can do `capabilities` this of the machine
-    /// with `key`, as request 1; `None` when that daemon keeps no such
-    /// thing, and refused when it can't do what its owner asked for.
-    pub(crate) fn ask(self, key: [u8; 32], capabilities: &[String]) -> Result<Option<ClientMsg>, crate::Error> {
-        let can = |capability: &str| capabilities.iter().any(|have| have == capability);
+    /// What tells a daemon this of the machine with `key`, as request 1.
+    pub(crate) fn ask(self, key: [u8; 32]) -> Result<ClientMsg, crate::Error> {
         match self {
-            Told::Refused(why) => Ok(Some(ClientMsg::MachineReached { id: 1, key, refused: Some(why) })),
-            Told::Reached(kind) if can("reach-kind") => Ok(Some(ClientMsg::ReachedMachine { id: 1, key, kind })),
-            Told::Reached(_) => Ok(Some(ClientMsg::MachineReached { id: 1, key, refused: None })),
-            Told::HomeRelay(relay) => about_its_relay(key, MachineRelayChange::Home(relay), can("relay")),
-            Told::DialThroughRelay(on) => about_its_relay(key, MachineRelayChange::Dial(on), can("relay")),
-            Told::Addresses(told) => about_its_relay(key, MachineRelayChange::Told(told), can("relay")),
+            Told::Refused(why) => Ok(ClientMsg::MachineReached { id: 1, key, refused: Some(why) }),
+            Told::Reached(kind) => Ok(ClientMsg::ReachedMachine { id: 1, key, kind }),
+            Told::HomeRelay(relay) => about_its_relay(key, MachineRelayChange::Home(relay)),
+            Told::DialThroughRelay(on) => about_its_relay(key, MachineRelayChange::Dial(on)),
+            Told::Addresses(told) => about_its_relay(key, MachineRelayChange::Told(told)),
         }
     }
 }
 
-/// What tells a daemon `change` to the relay of the machine with `key`,
-/// when it keeps machines' relays (`keeps`). One from before relays is
-/// told nothing of a machine's home relay, and can't do what its owner
-/// chose.
-fn about_its_relay(key: [u8; 32], change: MachineRelayChange, keeps: bool) -> Result<Option<ClientMsg>, crate::Error> {
-    match (keeps, &change) {
-        (false, MachineRelayChange::Home(_) | MachineRelayChange::Told(_)) => return Ok(None),
-        (false, MachineRelayChange::Dial(_)) => {
-            return Err(crate::Error::NotAnswered("this home's daemon is from before relays: update it first".into()));
-        }
-        (true, _) => {}
-    }
+/// What tells a daemon `change` to the relay of the machine with `key`.
+fn about_its_relay(key: [u8; 32], change: MachineRelayChange) -> Result<ClientMsg, crate::Error> {
     let who = yori_net::PublicKey::from_bytes(key).map_err(|e| crate::Error::NotAnswered(format!("{e:#}")))?;
-    Ok(Some(ClientMsg::Relay(RelayAsk::MachineRelay { id: 1, who: who.to_string(), change })))
+    Ok(ClientMsg::Relay(RelayAsk::MachineRelay { id: 1, who: who.to_string(), change }))
 }
 
 /// What to tell as a connection to another machine ends.
@@ -198,14 +181,11 @@ pub(crate) const TELL_WAIT: Duration = Duration::from_secs(2);
 /// and as it ends what it ended in: the rule the app's clients follow, for
 /// a command line connection of its own (`yori attach --on` goes through
 /// [`crate::Client`], which does this itself). Told one at a time, in
-/// order; once the daemon says it doesn't keep when a machine was reached,
-/// only the end is told (a refusal it keeps). The caller has told it of
-/// the reach itself.
+/// order. The caller has told it of the reach itself.
 pub async fn keep_home_told(home: PathBuf, name: String, key: [u8; 32], path: Path, every: Duration) {
     let socket = home.join("daemon.sock");
     let mut hearing = Hearing::new(path.clone());
     let mut reaches = Reaches::new(every);
-    let mut keeps = true;
     loop {
         let ended = tokio::select! {
             _ = tokio::time::sleep(yori_net::quic::hearing_every().min(every)) => None,
@@ -215,7 +195,7 @@ pub async fn keep_home_told(home: PathBuf, name: String, key: [u8; 32], path: Pa
         let silent = hearing.silent_for();
         if let Some(ended) = ended {
             let told = match Reaches::at_end(silent, Some(&ended)) {
-                AtEnd::Reached if keeps => Told::Reached(yori_proto::ReachKind::Ended),
+                AtEnd::Reached => Told::Reached(yori_proto::ReachKind::Ended),
                 AtEnd::Refused(why) => Told::Refused(why),
                 _ => return,
             };
@@ -223,20 +203,10 @@ pub async fn keep_home_told(home: PathBuf, name: String, key: [u8; 32], path: Pa
                 tokio::time::timeout(TELL_WAIT, crate::v17::home_socket::tell_home_at(&socket, &name, key, told)).await;
             return;
         }
-        if keeps && reaches.answering(silent) {
-            let told = tokio::time::timeout(
-                TELL_WAIT,
-                crate::v17::home_socket::tell_home_at(
-                    &socket,
-                    &name,
-                    key,
-                    Told::Reached(yori_proto::ReachKind::Answering),
-                ),
-            )
-            .await;
-            if let Ok(Ok(said)) = told {
-                keeps = said;
-            }
+        if reaches.answering(silent) {
+            let answering = Told::Reached(yori_proto::ReachKind::Answering);
+            let telling = crate::v17::home_socket::tell_home_at(&socket, &name, key, answering);
+            let _ = tokio::time::timeout(TELL_WAIT, telling).await;
         }
     }
 }
@@ -246,9 +216,9 @@ mod tests {
     use super::*;
     use yori_proto::{ClientMsg, Greeting, ReachKind, ServerMsg, Welcome};
 
-    /// What a stand-in home daemon saying `capabilities`, in a scratch
-    /// folder, is told when `told` is told to it.
-    async fn home_told(capabilities: Vec<String>, told: Told) -> ClientMsg {
+    /// What a stand-in home daemon, in a scratch folder, is told when
+    /// `told` is told to it.
+    async fn home_told(told: Told) -> ClientMsg {
         let mut template = *b"/tmp/yori-rk-XXXXXX\0";
         // SAFETY: a writable NUL-terminated template that outlives the call.
         let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
@@ -261,6 +231,7 @@ mod tests {
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (yori_proto::reader(r), yori_proto::writer(w));
             yori_proto::recv_hello(&mut rd).await.unwrap().unwrap();
+            let capabilities = yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
             let welcome = Welcome { client_id: 1, role: yori_proto::Role::Owner, capabilities };
             yori_proto::send_greeting(&mut wr, &Greeting::Welcome(welcome)).await.unwrap();
             let (_, msg): (u16, ClientMsg) = yori_proto::recv_on(&mut rd).await.unwrap().unwrap();
@@ -276,23 +247,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_reach_is_told_with_its_kind_to_a_daemon_that_reads_it_and_as_before_to_an_older_one() {
-        // A daemon of 29 is told what kind
-        // of reach it is, and only one that got in forgets a refusal; one
-        // of 28 is told `MachineReached` with no refusal for every kind, as
-        // before. A refusal is `MachineReached` to both.
-        let now: Vec<String> = yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-        let older: Vec<String> = now.iter().filter(|c| *c != "reach-kind").cloned().collect();
+    async fn a_reach_is_told_with_its_kind_and_a_refusal_in_its_words() {
+        // Only a reach that got in forgets a refusal: the daemon reads which
+        // it is.
         for kind in [ReachKind::GotIn, ReachKind::Answering, ReachKind::Ended] {
-            let to_now = home_told(now.clone(), Told::Reached(kind)).await;
-            assert_eq!(to_now, ClientMsg::ReachedMachine { id: 1, key: [7; 32], kind });
-            let to_older = home_told(older.clone(), Told::Reached(kind)).await;
-            assert_eq!(to_older, ClientMsg::MachineReached { id: 1, key: [7; 32], refused: None });
+            let told = home_told(Told::Reached(kind)).await;
+            assert_eq!(told, ClientMsg::ReachedMachine { id: 1, key: [7; 32], kind });
         }
-        for capabilities in [now, older] {
-            let refused = home_told(capabilities, Told::Refused("no".into())).await;
-            assert_eq!(refused, ClientMsg::MachineReached { id: 1, key: [7; 32], refused: Some("no".into()) });
-        }
+        let refused = home_told(Told::Refused("no".into())).await;
+        assert_eq!(refused, ClientMsg::MachineReached { id: 1, key: [7; 32], refused: Some("no".into()) });
     }
 
     #[test]

@@ -97,9 +97,6 @@ pub fn parse_expires(text: &str) -> Result<u32> {
 pub async fn invite(target: Target, wanted: Asked, dials: &yori_client::Dials) -> Result<()> {
     let (session, expires) = (wanted.session.clone(), wanted.expires);
     let mut conn = target.connect(dials).await?;
-    if wanted.anywhere {
-        crate::machines::relay::knows_relays(&conn)?;
-    }
     let (here, which) = where_they_reach(&target, &mut conn).await;
     let (mut channel, reply) = conn.ask(|id| wanted.as_request(id)).await?;
     let ServerMsg::Inviting { invite, code: Some(code), .. } = reply else {

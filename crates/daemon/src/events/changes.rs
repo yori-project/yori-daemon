@@ -80,16 +80,15 @@ impl Events {
     }
 
     /// Who has access to this machine changed: every subscription of an Owner
-    /// of the machine in version 20 or later is sent `AccessChanged`, whose
-    /// client asks `Trust` and `Invites` again. Never in the numbered log: it
-    /// takes no seq, so a subscriber not sent it (a member, a client of 19)
-    /// sees no gap, and a client asks again on every snapshot and resume, so
+    /// of the machine is sent `AccessChanged`, whose client asks `Trust` and
+    /// `Invites` again. Never in the numbered log: it takes no seq, so a
+    /// subscriber not sent it (a member) sees no gap, and a client asks again on every snapshot and resume, so
     /// one missed while it wasn't connected leaves nothing stale. Several
     /// changes before it is sent are told once.
     pub fn access(&self) {
         let mut log = self.log();
         for sub in log.subs.values_mut() {
-            if sub.grant.owns_machine() && sub.version >= yori_proto::TELLS_SINCE {
+            if sub.grant.owns_machine() {
                 sub.access = true;
                 sub.wake.notify_one();
             }

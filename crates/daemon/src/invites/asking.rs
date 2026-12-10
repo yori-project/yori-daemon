@@ -151,14 +151,14 @@ impl Daemon {
         let by = yori_proto::Person { name: member.clone(), fingerprint: Some(peer.fingerprint()), you: false };
         self.record_in(used.session, Happened::InviteUsed { invite: used.id, by, role: used.role.into() });
         let let_in_by = *waiter.key.as_bytes();
-        let joined = Msg::Joined { session: used.session, session_name: label.clone(), role: used.role, let_in_by };
+        let joined = Msg::Joined { session: used.session, session_name: label, role: used.role, let_in_by };
         // Told after it is recorded: one that hung up meanwhile is still a
         // member, as the inviter is told.
         let _ = wire.send(&joined).await;
         tell(waiter, ServerMsg::JoinEnded { join, outcome: JoinOutcome::LetIn }).await;
         if self.identity.read(|t| t.invite(used.id).is_none()).unwrap_or(true) {
             let how = InviteEnd::Used { by: member.clone() };
-            self.invite_ended(used.id, how, &format!("it was used: {member} joined {label}")).await;
+            self.invite_ended(used.id, how).await;
         }
         Ok(())
     }

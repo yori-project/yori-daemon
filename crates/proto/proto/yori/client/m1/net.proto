@@ -1,0 +1,57 @@
+// How this machine is reached over the network: whether and where it
+// listens, what it couldn't use, its connections, and whether it goes
+// direct to the machines it reaches through a relay.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/trust.proto";
+
+// Owner of the machine only: answered `NetStatus`.
+message Net {}
+
+// Whether and where this machine listens, and its connections.
+message NetStatus {
+  // The addresses it listens on; none if it doesn't listen.
+  repeated string listening = 1;
+  // Why it doesn't listen, if it doesn't.
+  optional string not_listening = 2;
+  // What it couldn't use, each saying what it did instead.
+  repeated string problems = 3;
+  // Each connection that reached it over the network.
+  repeated NetConnection connections = 4;
+  DirectPaths direct_paths = 5;
+}
+
+// One network connection.
+message NetConnection {
+  // Its member id.
+  uint64 member = 1;
+  // Where it came from.
+  string address = 2;
+  // Its round trip now, in microseconds.
+  uint64 rtt_us = 3;
+  // The name its key has here.
+  string name = 4;
+  bytes fingerprint = 5;
+  // What its key gives it: Owner of this machine, or roles in these
+  // sessions.
+  bool owner = 6;
+  repeated MemberSession sessions = 7;
+}
+
+// Whether a machine goes direct to the machines it reaches through a
+// relay, as its daemon knows.
+enum DirectPaths {
+  DIRECT_PATHS_UNSPECIFIED = 0;
+  DIRECT_PATHS_ON = 1;
+  // Off, because this machine's networks can't be read: it goes through
+  // its relays alone.
+  DIRECT_PATHS_OFF_NETWORKS_UNREADABLE = 2;
+}
+
+// To an Owner of the machine on its own socket, after `Welcome` and as it
+// changes: whether this machine goes direct, as `NetStatus` says.
+message DirectPathsNow {
+  DirectPaths direct_paths = 1;
+}

@@ -319,7 +319,21 @@ Moved so far: **sessions and terminals** (`answers`, `sessions`,
 snapshots and events, creating, starting, joining, leaving, attaching
 (with the history's lines as a field of `Attach`), input, resizing,
 credit, closing, ending, removing, keeping, looking, seen, control and
-asks, and status. The daemon serves both majors from one loop: the major
+asks, and status; and **machines, trust and invites** (`trust`, `net`,
+`machines`, `relays`, `invites` and `pairing`): this machine's key, its
+network's status and whether it goes direct, who may connect to it
+(devices and members, adding, naming, removing them and members' roles)
+and the news that it changed (`AccessChanged`), the machines this home
+dials (listing, adding, naming, removing, their SSH addresses, how they
+were last reached) and the event that they changed, what is asked of
+relays and this machine's home relay, invites (making, waiting on,
+listing and taking one away, and on an invite's channel each join asked,
+its answer and end, and how the invite ended, `InviteOver`: its words,
+`InviteEnded`, are legacy's alone), and pairing and the machines nearby.
+A time in them is milliseconds since 1970, read as whole seconds by
+Yori's own types, and one past what milliseconds hold is said as the
+latest they do; a key is its 32 bytes and a fingerprint its 8, and one of
+another length refuses the message. The daemon serves both majors from one loop: the major
 only decides how a frame is read and written, and every permission
 check, role and grant is the same in both, as is a trust change or a
 hang-up reaching a connection. A request with a value Yori's types can't
@@ -328,11 +342,18 @@ message alone: `RequestRefused { why }` on its id, naming the field
 (`rows 70000 is past 65535`), and the connection carries on. A message to
 a client that it can't read (a role or a fingerprint that isn't one, a
 case of a later release) answers the request it answers, if any, as that
-request's error, naming what couldn't be read, so no request waits for
-ever; any other is passed over. A message to a client that major 1
+request's error, naming what couldn't be read (a case it doesn't know by
+its field number), so no request waits for ever; any other is passed
+over. A later release sends a new case only to a client that lists its
+capability, so either is a bug, and the client crate logs it through the
+`tracing` facade, naming what it couldn't read: a warning the first time
+on a connection for each kind (a frame it couldn't read, a message, by
+its field number, or an event's change) and a trace for each after, so a
+stream of them neither floods the log nor goes unseen; with no subscriber
+installed nothing is printed. A message to a client that major 1
 doesn't carry yet is logged, by its kind, and not sent. An event whose
 change a client can't read (one major 1 doesn't carry yet, `Structure`,
-`Pins`, `Machines` or `TakenPrivate`, sent with its change unset; a later
+`Pins` or `TakenPrivate`, sent with its change unset; a later
 release's) is missed: whatever its role, the client moves its listing past
 the event's seq and subscribes again at once, taking a fresh snapshot.
 The daemon's last message to a key it lets in no more is `LetInNoMore {
@@ -444,13 +465,11 @@ passes them on as text.
   - `MachineAdd { id, key, name, addresses, gives, relay, let_in_by?,
     joined_at? }`: as `MachineAdd` (this machine's own socket only), for
     a machine whose home relay is `relay`, as the join that reached it was
-    told. `joined_at` (39, in place, appended in the other side's shape)
-    says where: `Relay` (its `y1:` address; what a peer of 38 is read as
-    sending): `addresses` may be empty, and it is dialed through that relay
+    told. `joined_at` says where: `Relay` (its `y1:` address; what it is
+    read as when left out): `addresses` may be empty, and it is dialed through that relay
     from then on; or `Addresses` (one of `addresses`, which may then not be
     empty): dialed there, its relay kept off for its owner to turn on, all
-    in this one ask. Its `let_in_by` (39, appended in the other side's
-    shape) is `MachineAdd`'s: the letter a join's answer named, kept the
+    in this one ask. Its `let_in_by` is `MachineAdd`'s: the letter a join's answer named, kept the
     same way. Reply `MachineAdded`.
   - `MachineRelay { id, who, change }`: an Owner, on this machine's own
     socket only. `change` is `Home(relay)`, the machine's home relay as
@@ -506,8 +525,7 @@ passes them on as text.
   refused. The same rule the home refuses off by
   (`trust::Machine::reached_only_through_relay`), told as a value so no
   client works it out from the addresses it lists.
-- **Fields, in the other side's shape** (`shape::since_relay`), each
-  left out for and not read from a peer of 37: `MachineInfo::relay`
+- **Fields**: `MachineInfo::relay`
   (`Some { relay, on }`: the machine's home relay and whether this home
   dials it through it; `None` while it has told of none),
   `PairingInfo::anywhere` and `InviteInfo::anywhere` (the `y1:` address
@@ -516,8 +534,6 @@ passes them on as text.
 - **`PairDial`'s `address`** may be a `y1:` address: the daemon dials
   the key it names through the relay it names, and any other key is
   refused in the handshake (a `key` given with it must be the same).
-  No shape changes: a daemon of 37 refuses it as no address, so a
-  client asks it only of a daemon that says `"relay"`.
 
 Behind the capability `"relay"` (`daemon_version` reads a daemon
 without it as 37, its one constant, `RELAY_SINCE`). Relays were built
@@ -714,9 +730,8 @@ client sends it only to a daemon that says it (the client crate's test
 Version 28 is 27 with when each machine this home dials was last reached: a
 peer of 28 has the private move (27) and sharing (26) too.
 `MachineInfo::seen_ago` is appended in the other side's shape (left out for,
-and not read from, a peer before 28: the proto test
-`when_a_machine_was_last_reached_goes_only_to_a_peer_of_the_version_that_added_it_as_these_bytes`, literal bytes both ways, and a daemon test of a client of 27 reading the
-list in its own shape), behind the capability `"machine-seen"`
+and not read from, a peer before 28; no longer shaped, as a peer of 0.1.1
+speaks 39), behind the capability `"machine-seen"`
 (`daemon_version` reads a daemon without it as 27, its one constant,
 `MACHINE_SEEN_SINCE`). No message is added and no variant number moves;
 `RESTART_GOLDEN` is unchanged.
@@ -1067,15 +1082,15 @@ and who may connect, below):
 | Client → daemon, channel 0 | Effect |
 |---|---|
 | `Key { id, new }` | This machine's name, fingerprint and key: reply `Key { id, key: KeyInfo { name, fingerprint, key } }` (`key`: the public key's 32 bytes). Refused if its key can't be read, saying why. With `new` (Owner of the machine, on this machine only: never over the network) a new key replaces it first, written to `device.key`. |
-| `Net { id }` | Owner of the machine only. Reply `Net { id, net: NetStatus { listening, not_listening?, problems, connections, direct_paths } }`: the addresses it listens on (each `ip:port`; none when it doesn't), why it doesn't (or why not everywhere: `UDP port 4710 on 0.0.0.0 is in use`), what it couldn't use of its settings, key or trust store, each connection the trust store let in (`NetConnection { member, address, rtt_us, name, fingerprint, owner, sessions }`: where it came from, empty for one through a relay, which has no address of its machine; its round trip in microseconds), and whether it goes direct to the machines it reaches through a relay (`DirectPaths`: `On`, or `OffNetworksUnreadable` while the last look its daemon's process took couldn't read this machine's networks, when it goes through its relays alone and notices a move only when a relay stops answering; version 38, in the other side's shape: an older peer is sent none and reads `On`). |
+| `Net { id }` | Owner of the machine only. Reply `Net { id, net: NetStatus { listening, not_listening?, problems, connections, direct_paths } }`: the addresses it listens on (each `ip:port`; none when it doesn't), why it doesn't (or why not everywhere: `UDP port 4710 on 0.0.0.0 is in use`), what it couldn't use of its settings, key or trust store, each connection the trust store let in (`NetConnection { member, address, rtt_us, name, fingerprint, owner, sessions }`: where it came from, empty for one through a relay, which has no address of its machine; its round trip in microseconds), and whether it goes direct to the machines it reaches through a relay (`DirectPaths`: `On`, or `OffNetworksUnreadable` while the last look its daemon's process took couldn't read this machine's networks, when it goes through its relays alone and notices a move only when a relay stops answering; version 38). |
 | `Trust { id }` | Owner of the machine only. Reply `Trust { id, trust: TrustInfo { devices, members } }`: `TrustedDevice { name, fingerprint, key, added, since, last_seen? }` (`added`: `Pair` or `Ssh`) and `TrustedMember { name, fingerprint, key, since, sessions: [MemberSession { session, name?, role }] }`. |
 | `Untrust { id, who, session?, check }` | Owner of the machine only. Stop trusting `who` (a name, or a unique prefix of at least 8 hex digits of a fingerprint), entirely or only in `session` (a name or `#id`). Written down first, then applied to every connection with that key, and only then answered `Untrusted { id, untrusted: Untrusted { name, fingerprint, key, entirely, sessions, disconnected, watching, driving } }`: who (its key too, so a removal after a `check` can name exactly that key) and what ended. With `check`, nothing changes: it says what would. |
 | `TrustName { id, who, name }` | Owner of the machine only. Call `who` `name` here; a name another key has is refused. `Done`. |
 | `MemberRole { id, who, session, role }` | Version 19, `"roles"`. Owner of the machine only, over the network too, as `Untrust`. `who` (a member: a name, or a unique prefix of at least 8 hex digits of a fingerprint) has `role` in `session` (a name or `#id`) from now on, where they have a role already: Viewer or Editor (`Owner` is refused: `a member is a viewer or an editor`; a device is refused: `laptop is an owner of this machine (one of its devices): it has no role to change`; one with no role there: `kai has no role in api`). Written to `trust.json` first (when they were let in, and by which invite, kept), then taken by every connection with that key, as a changed grant is: a driver lowered to Viewer stops driving there and then, and every watcher is sent the new `Presence` (and, version 20, `ControlMoved { Lowered { by, owner: true } }`, naming this Owner only if its device is in the session, else "an owner"); their subscriptions are told `Change::Role`, and the machine's owners `AccessChanged` (version 20); while it is being applied, none of that key's connections starts driving (`can't start driving now`). Answered `Done` only once all of that is done; the same role again changes nothing and is answered `Done`. |
 | `MovePrivate { id, terminal }` | Version 27, `"private-move"` (The private move, below). An Owner of `terminal`'s session (an address or `#id`) takes it out of that **shared** session into a new session of this machine of their own, named after the old one with the first free number (`api-2`), the terminal keeping its id, number, name, holder and screen. In one step: control of it ends, every other member's channel on it is closed with no word of why, their subscriptions hear a `TerminalRemoved`, and its pane leaves the shared session's structure; nobody else is told who moved it, and no history records it. An agent's helpers go with it, each the same way. Refused in the daemon's words for anyone else, a solo session, a terminal that has ended, a session's only terminal (or an agent and helpers that are all of them), a terminal that is its tab's only pane, an agent whose going with its helpers would close a tab, a helper on its own, and while handing over; a refusal changes nothing. Reply `MovedPrivate { id, session, terminal }`: the new session's id and the terminal's address there. |
 | `TrustAdd { id, key, name }` | Owner of the machine, on this machine only (never a network connection). Trust `key` (32 bytes, an Ed25519 key that isn't weak) as a device called `name`, made unique (`studio-2`); one trusted already is left as it is. Reply `Trusted { id, device: TrustedDevice }`, once the daemon listens for it (at most 2 s). |
-| `Machines { id }` | Owner of the machine only. The machines this home dials (asked again whenever a `Machines` event says they changed: Events and snapshots): reply `Machines { id, machines: [MachineInfo { name, fingerprint, key, addresses, gives, since, refused, ssh, seen_ago, let_in }] }` (`let_in`, chat's version, in the other side's shape: the letters this daemon keeps for that machine, `Letter { device, covers: Every | Session(id), machine_itself }`, who let this home in there, by session; `yori_proto::letter::letter_for` reads a session's own before the one for every session); `gives` is `Owner` (this home's key is one of that machine's devices) or `Sessions([MemberSession])`; `refused` is `MachineRefused { why, since }` once a client of this home was told that machine refused its key (`MachineReached`), until it lets one in again or is recorded again (`MachineAdd`, a pairing): its words, as peer text, and when it first said so; `ssh` is its SSH address, `SshAddress { address, port }` (the port only when one was given), or none (version 15; `MachineSsh`); `seen_ago` is how many seconds ago a client of this home last reached it (said hello there: `MachineReached` with no refusal), by this daemon's clock as it answers, so a client counts on from when it was told and never compares clocks (as `InviteInfo::expires_in`), or none if no client has since it was kept (version 28, `"machine-seen"`, in the other side's shape: none from an older daemon). It is kept in `trust.json`, written before the answer, so it outlives a restart and a crash, at most once every 30 s per machine (`MACHINE_SEEN_EVERY`), so it may be up to that much older than the last time a client said so. `MachineAdded` carries it too. |
-| `MachineAdd { id, key, name, addresses, gives, let_in_by? }` | Owner of the machine, on this machine only, as `TrustAdd`: dial `key` as a machine called (about) `name`, made unique among the machines, at `addresses` (host names or IP addresses, with a port if it isn't 4710; at most 16 kept), giving this home `gives` there: `Owner` (it trusts this home's key as a device: `yori machines add`) or `Sessions([MemberSession])` (it let this home in with a key code: `yori join`). `gives` is a label of what that machine said; that machine decides. A machine known already keeps its name, gets these addresses first, and gives what it gave and this (Owner stays Owner; roles in sessions add up, the newer replacing the older in one session); this machine's own key is refused. A machine recorded again forgets that it refused this home (`refused`): it may trust it now. `let_in_by` (chat's version, in the other side's shape): the device a join's answer named as letting this home in, kept as a letter for each session `gives` names (every one, for `Owner`); none erases no letter kept; whether it is that machine's own device the daemon decides from the key. Reply `MachineAdded { id, machine: MachineInfo }`. |
+| `Machines { id }` | Owner of the machine only. The machines this home dials (asked again whenever a `Machines` event says they changed: Events and snapshots): reply `Machines { id, machines: [MachineInfo { name, fingerprint, key, addresses, gives, since, refused, ssh, seen_ago, let_in }] }` (`let_in`, chat's version: the letters this daemon keeps for that machine, `Letter { device, covers: Every | Session(id), machine_itself }`, who let this home in there, by session; `yori_proto::letter::letter_for` reads a session's own before the one for every session); `gives` is `Owner` (this home's key is one of that machine's devices) or `Sessions([MemberSession])`; `refused` is `MachineRefused { why, since }` once a client of this home was told that machine refused its key (`MachineReached`), until it lets one in again or is recorded again (`MachineAdd`, a pairing): its words, as peer text, and when it first said so; `ssh` is its SSH address, `SshAddress { address, port }` (the port only when one was given), or none (version 15; `MachineSsh`); `seen_ago` is how many seconds ago a client of this home last reached it (said hello there: `MachineReached` with no refusal), by this daemon's clock as it answers, so a client counts on from when it was told and never compares clocks (as `InviteInfo::expires_in`), or none if no client has since it was kept (version 28, `"machine-seen"`). It is kept in `trust.json`, written before the answer, so it outlives a restart and a crash, at most once every 30 s per machine (`MACHINE_SEEN_EVERY`), so it may be up to that much older than the last time a client said so. `MachineAdded` carries it too. |
+| `MachineAdd { id, key, name, addresses, gives, let_in_by? }` | Owner of the machine, on this machine only, as `TrustAdd`: dial `key` as a machine called (about) `name`, made unique among the machines, at `addresses` (host names or IP addresses, with a port if it isn't 4710; at most 16 kept), giving this home `gives` there: `Owner` (it trusts this home's key as a device: `yori machines add`) or `Sessions([MemberSession])` (it let this home in with a key code: `yori join`). `gives` is a label of what that machine said; that machine decides. A machine known already keeps its name, gets these addresses first, and gives what it gave and this (Owner stays Owner; roles in sessions add up, the newer replacing the older in one session); this machine's own key is refused. A machine recorded again forgets that it refused this home (`refused`): it may trust it now. `let_in_by` (chat's version): the device a join's answer named as letting this home in, kept as a letter for each session `gives` names (every one, for `Owner`); none erases no letter kept; whether it is that machine's own device the daemon decides from the key. Reply `MachineAdded { id, machine: MachineInfo }`. |
 | `MachineRemove { id, who }` | Owner of the machine only. Dial `who` (a name, the key, or a unique prefix of at least 8 hex digits of its fingerprint) no more. `Done`. |
 | `MachineName { id, who, name }` | Owner of the machine only. Call machine `who` `name` here (a label: it is dialed by key); a name another machine has is refused. `Done`. |
 | `MachineReached { id, key, refused }` | Owner of the machine, on this machine only, as `MachineAdd` (version 13). What a client of this home was told when it dialed the machine whose key is `key`: `refused: Some(why)`, that machine refused this home's key saying `why` (as its close said: Transports); `None`, it let this home in. Kept in that machine's entry (`MachineInfo::refused`; `trust.json`), written only when that changes what is kept, so every client of this home says the machine no longer trusts this one and none dials it again until something changes. Only what a machine said is kept: silence is never taken for a refusal. From version 28 (`"machine-seen"`) `None` is also kept as when the machine was last reached, by this daemon's clock as it is told (`MachineInfo::seen_ago`), unless the time kept is less than 30 s from it, so it is written at most that often per machine however many clients say it, and a refusal never is (it said no). A client says it as it reaches a machine (said hello there: the client crate once it has subscribed, the CLI as a command's dial gets in and for each machine `yori machines` finds online), about once a minute while it answers, and as a connection that answered to its end ends; the meaning is the same as before, so one is sent to a daemon of any version. A time alone changing sends no `Machines` event (as a device's last connection sends no `AccessChanged`): a client that reaches a machine knows it has, and the time is said only of one not reached now, read with the list. A machine this home doesn't dial is refused. From version 29 (`"reach-kind"`) a client tells a daemon that says it every reach by its kind instead (`ReachedMachine`, next), and a refusal still by this; `None` from an older client keeps its meaning above (it forgets a refusal). `Done`. |
@@ -1119,7 +1134,7 @@ The structure documents (Structure, below):
 | `Pairing { id, pairing }` | The first message: this machine's name and fingerprint, and the window's seconds (none when dialing). |
 | `PairCode(PairCode { attempt, peer: PairPeer { name, user, fingerprint, key, address }, both, code })` | The code to compare, for the attempt `attempt` (a random id, which the answer names) (`code`: six digits, whose `Debug` prints `[secret]`), and the other machine as it says it is (its key as TLS proved it; where it dialed in from, or was dialed, empty for one that came through a relay). `both`: each machine will be an owner of the other. |
 | `PairConfirmed` | The other side's person said yes. |
-| `PairEnded(PairEnd)` | One attempt ended: `Paired { name, fingerprint, let_in_by }` (the other machine, as it is called here now, and the device that let this machine in there as the other side named it, kept already; none from a side that named none, a dialer without `both`; `let_in_by` chat's version, in the other side's shape), or `Refused(why)` (`the codes didn't match: nothing was paired`, `the codes weren't confirmed in time: nothing was paired`, `another pairing is in progress on that machine: …`), nothing recorded: what the other side refused with is written for this side to show as it is, "this machine" being this one and "that machine" the one that refused (#240). |
+| `PairEnded(PairEnd)` | One attempt ended: `Paired { name, fingerprint, let_in_by }` (the other machine, as it is called here now, and the device that let this machine in there as the other side named it, kept already; none from a side that named none, a dialer without `both`; `let_in_by` chat's version), or `Refused(why)` (`the codes didn't match: nothing was paired`, `the codes weren't confirmed in time: nothing was paired`, `another pairing is in progress on that machine: …`), nothing recorded: what the other side refused with is written for this side to show as it is, "this machine" being this one and "that machine" the one that refused (#240). |
 | `PairNotice { why }` | A window's other news, which ends no attempt it shows: one turned away (`an attempt from 10.0.0.9 was turned away: another pairing is in progress here`), one that ended before its code was shown (`… ended before a code was shown: it didn't reach a code within 10 s`), or, while an invite is live, those turned away before saying what they were for (as on an invite's channel). |
 | `PairClosed { why }` | Nothing more comes but `Closed`: a window closed (`paired with laptop: the pairing window is closed`, `nobody paired within 5 minutes: …`, `3 pairing attempts failed: …`), or a dial is done. |
 
@@ -1130,7 +1145,7 @@ Invites (Joining with a key code, below):
 | `Invite { id, session, role, expires }` | Owner of the machine only (over the network too, so an Owner of another machine invites to its sessions through the client it keeps of it, and confirms the joins there: the app's Share dialog and `yori invite --on`, proven by the client crate's contract test `an_owner_at_another_machine_invites_changes_a_role_and_removes_over_the_network`). An invite to `session` (a name or `#id`, listed now) as `Viewer` or `Editor` (`Owner` is refused), for `expires` seconds (1 to 3600; `yori invite` asks 600), one join. Written to `trust.json` (with its key code's salted verifier, never the code) before it is answered, on a channel of its own: `Inviting { id, invite: InviteInfo, code: Some(code) }`, the only time the code is sent. That channel then **waits** for joins with it (`JoinAsked`, `ConfirmJoin`) until it is closed: without a channel waiting, a join is refused. At most 256 live invites. |
 | `InviteWait { id, invite }` | Owner of the machine only. Wait for joins with live invite `invite` on a channel of its own (the connection that invited went away, as in a daemon restart): `Inviting { id, invite, code: None }`. Refused if another connection already waits on it. |
 | `Invites { id }` | Owner of the machine only. Reply `Invites { id, invites: [InviteInfo { id, session, session_name?, role, expires, uses, failures, waiting, expires_in? }] }`: the live invites (`failures`: its joins taken, one under way among them; `expires` in seconds since 1970; `expires_in`, version 20, the seconds left by the machine's own clock as it answered, so a client counts down without trusting its own), never their codes. `Inviting`'s `InviteInfo` has them too. |
-| `InviteRemove { id, invite }` | Owner of the machine only. Take a live invite away: its code lets nobody in from now on, a join with it in progress is refused, and whoever waits on it is sent `InviteOver { Revoked }` (`InviteEnded` before version 20). `Done`. |
+| `InviteRemove { id, invite }` | Owner of the machine only. Take a live invite away: its code lets nobody in from now on, a join with it in progress is refused, and whoever waits on it is sent `InviteOver { Revoked }`. `Done`. |
 
 | Client → daemon, an invite's channel | Effect |
 |---|---|
@@ -1140,12 +1155,12 @@ Invites (Joining with a key code, below):
 | Daemon → client, an invite's channel | Meaning |
 |---|---|
 | `Inviting { id, invite, code? }` | The first message, answering `Invite` or `InviteWait`. |
-| `JoinAsked { join, name, fingerprint, code, key? }` | Someone proved the key code and ran the exchange: the name they offer (a label), the fingerprint of the key they proved, and the six digits (`482913`) their screen shows if no machine is in the middle. Nobody comes in without a `ConfirmJoin` yes from here (and the joiner's own). From version 39 (`CHAT_SINCE`), `key`: the whole device key they proved, which the inviter's client adds to the session's chat once they are let in, exactly that key; none to an older client, and none from an older daemon. |
+| `JoinAsked { join, name, fingerprint, code, key? }` | Someone proved the key code and ran the exchange: the name they offer (a label), the fingerprint of the key they proved, and the six digits (`482913`) their screen shows if no machine is in the middle. Nobody comes in without a `ConfirmJoin` yes from here (and the joiner's own). From version 39 (`CHAT_SINCE`), `key`: the whole device key they proved, which the inviter's client adds to the session's chat once they are let in, exactly that key. |
 | `JoinEnded { join, outcome }` | `LetIn` (they are a member of the session now) or `Refused(why)` (nothing recorded). |
 | `PairNotice { why }` | News that ends nothing: `yori-pair` connections turned away before they said what they were for, at most once each 10 s (`attempts from 4 addresses were turned away in the last 10 s before saying what they were for (too many at once, or not saying it in time): joins and pairing may have to try again`), so a port kept busy shows. |
 | `InviteOver { how }` | Version 20. The invite lets nobody in any more, and how, as a value the client words (`InviteEnd`): `Used { by }` (`by` joined, as this machine calls them now), `Expired`, `Revoked` (an Owner took it away), `Failed` (3 joins with it failed) or `SessionEnded`. The channel then waits to be closed. An expired invite is taken away in one place, which tells its waiter so, whether its time ran out alone or as another invite was made: making one never takes another away unsaid. |
-| `AccessChanged` | Version 20, `"access-news"`. Channel 0, no `seq`: who has access to this machine changed (Events and snapshots, below). Only to a subscription of an Owner of the machine of 20 or later; a client asks `Trust` and `Invites` again, and on every `Snapshot` and `Resumed`. |
-| `InviteEnded { why }` | To a client before version 20, in place of `InviteOver`: the same in the daemon's words, `it was used: kai joined pair`, `it expired`, `it was taken away (yori invite rm)`, `3 joins with it failed, so it was revoked`, `its session ended`. |
+| `AccessChanged` | Version 20, `"access-news"`. Channel 0, no `seq`: who has access to this machine changed (Events and snapshots, below). Only to a subscription of an Owner of the machine; a client asks `Trust` and `Invites` again, and on every `Snapshot` and `Resumed`. |
+| `InviteEnded { why }` | Never sent now: it was told to a client before version 20 in place of `InviteOver`, in the daemon's words, and a client of 0.1.1 speaks 39. Kept in legacy's messages so the variants after it keep their numbers, and not in major 1. |
 
 | Client → daemon, a transfer's channel | Effect |
 |---|---|
@@ -4625,9 +4640,8 @@ sends the code:
 5. The accepter records the dialer's key as a member with the invite's role
    in its session (named as the dialer offered, made unique), uses the
    invite up, and sends `Joined`; the waiting connection is sent
-   `JoinEnded { LetIn }` and then `InviteOver { Used { by } }`
-   (`InviteEnded` before version 20), and every Owner's subscription of
-   20 or later `AccessChanged`. A no, or no answer in
+   `JoinEnded { LetIn }` and then `InviteOver { Used { by } }`, and every
+   Owner's subscription `AccessChanged`. A no, or no answer in
    time, records nothing, and the join stays taken: once the third wasn't
    let in, the invite goes. The joiner's home then records the machine (`MachineAdd` with
    `gives: Sessions`; joined at a `y1:` address, the relay's
@@ -4691,25 +4705,22 @@ Settled on 2026-11-04, and built after M3.
   anywhere else, JSON, files or a peer of this version, every field is
   written and read). So far: `Present::looking` (16), `Present::asking`
   (18), from 20 `Present::you` and `ask_order`, `MemberInfo::you`,
-  `SessionInfo::role` and `InviteInfo::expires_in`, from 22
+  `SessionInfo::role`, from 22
   `Attached::terminal_id`, from 23 (`AGENT_LIST_SINCE`)
   `TerminalInfo::started_by` and `agent`, from 24 (`SEEN_SINCE`)
   `AgentInfo::seen`, from 25 (`ORCHESTRATE_SINCE`)
   `TerminalInfo::parent`, `AgentInfo::asked_at` and `moved_since_asked`,
-  from 26 (`SHARED_SINCE`) `SessionInfo::shared`, and from 28
-  (`MACHINE_SEEN_SINCE`) `MachineInfo::seen_ago`, from 35
+  from 26 (`SHARED_SINCE`) `SessionInfo::shared`, from 35
   (`WORKTREE_SIZES_SINCE`) `Worktree::size`, from 37
   (`CONVERSATION_SINCE`) `TerminalInfo::conversation`,
   `Happened::TerminalStarted`'s `conversation` and `folder`, and the first
   fields appended to client messages, `Create`'s and `Start`'s
   `conversation` (each client's read in its hello's version,
   `decode_client_on`, and written for each daemon in its version,
-  `encode_client_on`), from 38 (`RELAY_SINCE`) `MachineInfo::relay`,
-  `PairingInfo::anywhere` and `InviteInfo::anywhere`, and from 39
-  (`CHAT_SINCE`), each after 38's in the same type, `MachineInfo::let_in`,
-  `PairEnd::Paired`'s `let_in_by`, `JoinAsked`'s `key` and the client's
-  `MachineAdd::let_in_by` and relay `MachineAdd::let_in_by`;
-  what isn't
+  `encode_client_on`). The fields of who may connect, the machines this
+  home dials, relays, invites and pairing that versions 20 to 39 appended
+  are no longer shaped: a peer of 0.1.1 speaks 39, so every one of them is
+  always written and read; what isn't
   sent is read as its default (false, none). A client knows its daemon's version
   as the one it said hello in, or, when a daemon lets a newer hello in,
   as the one its capabilities show (`proto::daemon_version`: 38 without

@@ -73,20 +73,17 @@ impl Core {
 
 /// Tell the daemon at `socket` (as client `name`) what `told` says of the
 /// machine with `key`: it refused this home's key (`MachineReached` with
-/// the refusal), or a reach of the kind it is (`ReachedMachine`, to a
-/// daemon that says `"reach-kind"`; to an older one `MachineReached` with
-/// no refusal, as before). Whether that
-/// daemon keeps when a machine was reached (`"machine-seen"`).
+/// the refusal), a reach of the kind it is (`ReachedMachine`), or of its
+/// relay.
 pub(crate) async fn tell_home_at(
     socket: &std::path::Path,
     name: &str,
     key: [u8; 32],
     told: crate::reach::Told,
-) -> Result<bool, Error> {
+) -> Result<(), Error> {
     let mut home = greeted(socket, name).await?;
-    let keeps = home.can.iter().any(|have| have == "machine-seen");
-    let Some(ask) = told.ask(key, &home.can)? else { return Ok(keeps) };
-    home.answer(&ask).await.map(|_| keeps)
+    let ask = told.ask(key)?;
+    home.answer(&ask).await.map(drop)
 }
 
 /// How the daemon at `socket` (asked as client `name`) lists the machine
@@ -103,15 +100,12 @@ pub(super) async fn listed_at(
     }
 }
 
-/// A connection to this home's daemon, said hello on: its two ends, what
-/// its `Welcome` said it can do, and the version it speaks, which
-/// everything after the hello is read and written in
-/// ([`proto::daemon_version`]): a daemon of an older version than this
-/// client's lists its machines in its own shape.
+/// A connection to this home's daemon, said hello on: its two ends, and
+/// the version it speaks, which everything after the hello is read and
+/// written in ([`proto::daemon_version`]).
 struct Home {
     rd: Reader,
     wr: Writer,
-    can: Vec<String>,
     speaks: u32,
 }
 
@@ -124,7 +118,7 @@ async fn greeted(socket: &std::path::Path, name: &str) -> Result<Home, Error> {
     match proto::recv_greeting(&mut rd).await {
         Ok(Some(Greeting::Welcome(w))) => {
             let speaks = proto::daemon_version(VERSION, &w.capabilities);
-            Ok(Home { rd, wr, can: w.capabilities, speaks })
+            Ok(Home { rd, wr, speaks })
         }
         Ok(Some(Greeting::Refused(why))) => Err(Error::NoDaemon(why)),
         Ok(None) | Err(_) => Err(Error::Disconnected),

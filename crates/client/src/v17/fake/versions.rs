@@ -193,37 +193,29 @@ async fn seen_is_read_from_every_daemon_and_said_only_to_one_that_keeps_it() {
     }
 }
 
-/// A daemon that keeps when each machine
-/// was last reached lists how long ago, by its clock; this crate makes it
-/// a time by this one's, counted from when it was told. A daemon before it
-/// lists none, and its list still reads.
+/// A daemon keeps when each machine was last reached and lists how long
+/// ago, by its clock; this crate makes it a time by this one's, counted
+/// from when it was told.
 #[tokio::test]
-async fn when_a_machine_was_last_reached_is_read_from_a_daemon_that_keeps_it_and_none_from_one_before() {
+async fn when_a_machine_was_last_reached_is_read_from_its_daemon_by_this_clock() {
     let machine = |seen_ago| proto::MachineInfo { seen_ago, ..crate::reach::dial::tests::listed(None) };
     let mine: Vec<String> = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-    let older: Vec<String> = mine.iter().filter(|c| *c != "machine-seen").cloned().collect();
-    for (capabilities, keeps) in [(mine, true), (older, false)] {
-        let (core, mut d) = connected_saying(capabilities).await;
-        assert_eq!(core.can(crate::Feature::MachineSeen), keeps);
-        let asking = tokio::spawn({
-            let core = core.clone();
-            async move { core.machines().await }
-        });
-        let (0, ClientMsg::Machines { id }) = d.next().await else { panic!("not asked for the machines") };
-        let told = std::time::SystemTime::now();
-        // Two days ago, and never: a daemon before it sends neither.
-        d.send(0, &ServerMsg::Machines { id, machines: vec![machine(Some(172_800)), machine(None)] }).await;
-        let listed = asking.await.unwrap().unwrap();
-        let ago = |m: &crate::Machine| m.last_seen.map(|at| told.duration_since(at).unwrap_or_default().as_secs());
-        if keeps {
-            assert!(ago(&listed[0]).is_some_and(|a| (172_799..=172_801).contains(&a)), "{:?}", listed[0]);
-            assert_eq!(
-                crate::seen_words(std::time::SystemTime::now().duration_since(listed[0].last_seen.unwrap()).unwrap()),
-                "seen 2 days ago"
-            );
-        } else {
-            assert_eq!(listed[0].last_seen, None, "{:?}", listed[0]);
-        }
-        assert_eq!(listed[1].last_seen, None, "never reached");
-    }
+    let (core, mut d) = connected_saying(mine).await;
+    assert!(core.can(crate::Feature::MachineSeen));
+    let asking = tokio::spawn({
+        let core = core.clone();
+        async move { core.machines().await }
+    });
+    let (0, ClientMsg::Machines { id }) = d.next().await else { panic!("not asked for the machines") };
+    let told = std::time::SystemTime::now();
+    // Two days ago, and never.
+    d.send(0, &ServerMsg::Machines { id, machines: vec![machine(Some(172_800)), machine(None)] }).await;
+    let listed = asking.await.unwrap().unwrap();
+    let ago = |m: &crate::Machine| m.last_seen.map(|at| told.duration_since(at).unwrap_or_default().as_secs());
+    assert!(ago(&listed[0]).is_some_and(|a| (172_799..=172_801).contains(&a)), "{:?}", listed[0]);
+    assert_eq!(
+        crate::seen_words(std::time::SystemTime::now().duration_since(listed[0].last_seen.unwrap()).unwrap()),
+        "seen 2 days ago"
+    );
+    assert_eq!(listed[1].last_seen, None, "never reached");
 }

@@ -117,7 +117,7 @@ fn as_major_1_says(msg: ServerMsg) -> ServerMsg {
         ServerMsg::Attached { id, terminal, cols, rows, screen, terminal_id } => {
             ServerMsg::Attached { id, terminal, cols, rows, screen, terminal_id: Some(terminal_id.unwrap_or(0)) }
         }
-        other => other,
+        other => super::access::as_major_1_says(other),
     }
 }
 

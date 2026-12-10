@@ -3,6 +3,7 @@
 //! the connection is greeted; everything else in the client works with
 //! Yori's own messages, whichever it is.
 
+use super::unread::{Unread, UnreadKind};
 use crate::Error;
 use bytes::Bytes;
 use yori_proto::m1::{self, Told};
@@ -45,9 +46,9 @@ impl Speech {
         match self {
             Speech::Legacy { version } => match proto::decode_server_on(frame, version) {
                 Ok((channel, msg)) => Read::Message(channel, Box::new(msg)),
-                Err(_) => Read::Nothing,
+                Err(e) => unread(e),
             },
-            Speech::One => m1::decode_told(frame).map_or(Read::Nothing, read_told),
+            Speech::One => m1::decode_told(frame).map_or_else(unread, read_told),
         }
     }
 }
@@ -56,11 +57,17 @@ impl Speech {
 pub(super) enum Read {
     /// A message, on its channel.
     Message(u16, Box<ServerMsg>),
-    /// Event `seq`, whose change this client can't read: its listing
-    /// missed it, and takes a fresh snapshot.
-    ChangeUnread { seq: u64 },
-    /// Nothing it can read: passed over.
-    Nothing,
+    /// Event `seq`, whose change this client can't read (`why`, for its
+    /// log): its listing missed it, and takes a fresh snapshot.
+    ChangeUnread { seq: u64, why: String },
+    /// Something it can't read that answers no request: passed over, and
+    /// logged.
+    Unread(Unread),
+}
+
+/// A frame that doesn't decode, for `e`.
+fn unread(e: impl std::fmt::Display) -> Read {
+    Read::Unread(Unread { kind: UnreadKind::Frame, why: format!("{e:#}") })
 }
 
 /// What `told`, read in major 1, is to this client.
@@ -73,7 +80,17 @@ pub(super) fn read_told(told: Told) -> Read {
         }
         Told::Refused(refusal) => error(refusal.id, refusal.why),
         Told::Unreadable { id, why, .. } if id != 0 => error(id, format!("its answer couldn't be read: {why}")),
-        Told::ChangeUnread { seq, .. } => Read::ChangeUnread { seq },
-        Told::Unreadable { .. } | Told::Unknown => Read::Nothing,
+        Told::Unknown { id, field, .. } if id != 0 => {
+            error(id, format!("its answer is of a kind this build doesn't know (field {field})"))
+        }
+        Told::ChangeUnread { seq, why } => Read::ChangeUnread { seq, why },
+        Told::Unreadable { channel, field, why, .. } => {
+            let why = format!("on channel {channel}: {why}");
+            Read::Unread(Unread { kind: UnreadKind::Message { field }, why })
+        }
+        Told::Unknown { channel, field, .. } => {
+            let why = format!("on channel {channel}, of a kind this build doesn't know (field {field})");
+            Read::Unread(Unread { kind: UnreadKind::Message { field }, why })
+        }
     }
 }

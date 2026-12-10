@@ -46,29 +46,15 @@ async fn an_invite_this_clock_calls_expired_is_waited_on_again_and_the_machine_d
     d.send(11, &asked).await;
     let got = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.unwrap();
     assert!(matches!(&got, Some(InviteEvent::JoinRequest { name, .. }) if name == "kai"), "{got:?}");
-    // The machine says it is gone: only then has it ended, in its words.
-    d.send(11, &ServerMsg::InviteEnded { why: "it expired".into() }).await;
+    // The machine says it is gone: only then has it ended.
+    d.send(11, &ServerMsg::InviteOver { how: proto::InviteEnd::Expired }).await;
     let got = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.unwrap();
-    assert_eq!(got, Some(InviteEvent::Ended(crate::InviteEnd::Said("it expired".into()))));
+    assert_eq!(got, Some(InviteEvent::Ended(crate::InviteEnd::Expired)));
     task.await.unwrap();
 }
 
 #[tokio::test]
-async fn a_role_change_is_refused_with_nothing_sent_to_a_daemon_without_roles_and_asked_of_one_with_it() {
-    // A daemon of version 18 lists "asks", not "roles".
-    let (core, mut d) = connected_saying(vec!["asks".into()]).await;
-    let refused = core.set_role("kai", "api", crate::Role::Viewer).await;
-    assert!(matches!(&refused, Err(Error::NotAnswered(why)) if why.contains("older")), "{refused:?}");
-    // The next thing it hears is the next request: nothing was sent for it.
-    let listing = tokio::spawn({
-        let core = core.clone();
-        async move { core.invites().await }
-    });
-    let (_, msg) = d.next().await;
-    let ClientMsg::Invites { id } = msg else { panic!("sent {msg:?} before it") };
-    d.send(0, &ServerMsg::Invites { id, invites: Vec::new() }).await;
-    listing.await.unwrap().unwrap();
-    // One that can is asked, and its answer is the answer.
+async fn a_role_change_is_asked_of_the_daemon_and_its_answer_is_the_answer() {
     let (core, mut d) = connected_saying(vec!["asks".into(), "roles".into()]).await;
     let asking = tokio::spawn({
         let core = core.clone();

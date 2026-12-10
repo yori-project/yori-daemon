@@ -12,8 +12,8 @@ use crate::invite::{a_role, shown_code};
 use crate::machines::Target;
 use anyhow::{Context as _, Result, bail};
 use std::time::Duration;
+use yori_client::Client;
 use yori_client::reach::joining::JoinAt;
-use yori_client::{Client, Feature};
 use yori_net::code::KeyCode;
 use yori_net::join::{Joined, Joining};
 use yori_net::quic::{Dialer, Timers};
@@ -46,7 +46,6 @@ pub async fn join(
     let mut here = crate::connect().await?;
     let home = crate::attach::client_of(&Target::Here, dials).await?;
     let candidates = candidates(&mut here, at.as_deref(), code.tag()).await?;
-    home_records_relays(&home, &candidates)?;
     let name = offered_name(&mut here, name).await?;
     let dialer = crate::machines::dialer(Timers::default(), dials)?;
     let (joining, reached) = reach(&dialer, &candidates, &code, &name).await?;
@@ -67,19 +66,6 @@ async fn candidates(here: &mut Conn, at: Option<&str>, tag: u16) -> Result<Vec<C
         Some(at) => Ok(vec![Candidate { shown: at.to_string(), at: JoinAt::typed(at)? }]),
         None => nearby_with(here, tag).await,
     }
-}
-
-/// Refused before anything is dialed when a candidate is reached through
-/// a relay and this home's daemon couldn't record a machine reached so
-/// (one from before relays).
-fn home_records_relays(home: &Client, candidates: &[Candidate]) -> Result<()> {
-    if candidates.iter().any(|c| matches!(c.at, JoinAt::Relay(_))) && !home.can(Feature::Relays) {
-        bail!(
-            "this machine's daemon runs a Yori from before relays, so it can't record a machine joined at a `y1:` \
-             address: restart it on this build (`yori restart`)"
-        );
-    }
-    Ok(())
 }
 
 /// The name the joiner is shown by there: `name`, or this machine's.

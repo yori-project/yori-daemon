@@ -104,14 +104,11 @@ interface.
   it (S-035, its cli kind). What a client tells its
   home's daemon of a machine, reaches and refusals, goes one at a time in
   the order told, so a reach never lands after a refusal and forgets it.
-  Across clients nothing orders them, so to a daemon that says
-  `"reach-kind"` (protocol 29) each reach is told with its kind
+  Across clients nothing orders them, so each reach is told with its kind
   (`ReachedMachine`: `GotIn` as it is reached, `Answering` once a
-  minute, `Ended` as it ends; `reach::Told`), and that daemon lets only
+  minute, `Ended` as it ends; `reach::Told`), and the daemon lets only
   `GotIn` forget a refusal: another client's connection that ends just
-  as one is refused never undoes it.
-  An older daemon is told `MachineReached` with no refusal, as before. So that
-  daemon keeps when the machine was last reached, to within about a
+  as one is refused never undoes it. So the daemon keeps when the machine was last reached, to within about a
   minute however the client ends, with a write at most every 30 s per
   machine, never one per keepalive.
   `client.machines()` (on a client of this machine's daemon) lists them:
@@ -463,20 +460,16 @@ interface.
   told to dial it through the relay; a machine that uses no relay refuses on
   in its words, and off changes nothing there; a client that reaches the
   machine through its relay now is refused off (it would be cut off);
-  one from before relays is never asked, and a client of this machine's
-  own daemon has no machine to turn it on for. `client.join(code, at,
+  and a client of this machine's own daemon has no machine to turn it on
+  for. `client.join(code, at,
   …)` takes a `y1:` address for `at`, dialed by the one joining rule
   `yori join` uses too (`yori_client::reach::joining::JoinAt`), and
   `client.record_joined(joined, at)` records a machine a join made
   outside `client.join` reached (`yori join`'s, which also tries the
   machines nearby), as `Joining::confirm` does: in one ask (the relay's
   `MachineAdd`), dialed through its relay when joined at a `y1:`
-  address, at its address with its relay kept off when joined at one, to
-  a daemon that says `"chat"`; an older one keeps no relay for it. Nothing
-  about relays is asked of a daemon that doesn't say `"relay"`
-  (`Feature::Relays`): a `y1:` address is refused before it is dialed,
-  saying this machine's daemon is from before relays, and `set_relay` says
-  the machine is. The listing (`Machine::relay`) carries each machine's
+  address, at its address with its relay kept off when joined at one.
+  The listing (`Machine::relay`) carries each machine's
   `Ok(MachineRelay { shown, on, relay_only })`: its home relay as a
   person reads it (never its pin), whether this home dials it there, and
   whether only its relay reaches it from here (the home's fact); or
@@ -1893,12 +1886,7 @@ with someone by a key code; the daemons decide everything.
   y1:<key>@relay.example.org`), which `yori join --at` dials through
   the relay, expecting that key; the machine joined is then dialed
   through its relay, with no address. Everything else is as above: the
-  six digits both people compare still decide. A machine whose daemon
-  is from before relays is refused before anything is asked, saying so
-  (as `yori pair --anywhere` is), and so is `yori join --at y1:…` when
-  this machine's own daemon is (it couldn't record a machine reached
-  so), and `yori pair y1:…` (and the client crate's `Client::pair` of a
-  `y1:` address) when this machine's daemon is (it couldn't dial one).
+  six digits both people compare still decide.
 - A member who joined with a code uses `--on <machine>` like anyone
   (`yori new --in pair --on studio`, `yori kill pair/2 --on studio`), and
   their role there decides what the daemon lets them do.

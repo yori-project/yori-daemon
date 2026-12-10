@@ -73,21 +73,3 @@ fn each_side_is_told_what_pairing_lets_in_before_it_is_asked() {
     let both = ask_about(&code(true), false, "kai");
     assert!(both.contains("This machine will be an owner of studio too"), "{both}");
 }
-
-#[test]
-fn a_window_for_anywhere_and_a_dial_of_a_y1_address_go_by_relays_and_nothing_else_does() {
-    let ask = |address: Option<&str>, anywhere: bool| Pair {
-        address: address.map(str::to_string),
-        key: None,
-        both: false,
-        name: None,
-        nearby: false,
-        anywhere,
-    };
-    let key = yori_net::DeviceKey::generate().unwrap().public();
-    assert!(ask(None, true).goes_by_relays());
-    assert!(ask(Some(&format!("y1:{key}@relay.example.org")), false).goes_by_relays());
-    assert!(ask(Some("y1:not-a-key@relay.example.org"), false).goes_by_relays(), "a y1: address that can't be read");
-    assert!(!ask(Some("10.0.0.4:4710"), false).goes_by_relays());
-    assert!(!ask(None, false).goes_by_relays());
-}

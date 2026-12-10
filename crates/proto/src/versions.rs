@@ -160,9 +160,6 @@ pub fn older_than_legacy(refusal: &str) -> Option<String> {
     ))
 }
 
-/// The version that appended [`Present::looking`](crate::Present::looking) to `Present`.
-pub const LOOKING_SINCE: u32 = 16;
-
 /// The version that appended [`Present::asking`](crate::Present::asking) to `Present`.
 pub const ASKING_SINCE: u32 = 18;
 

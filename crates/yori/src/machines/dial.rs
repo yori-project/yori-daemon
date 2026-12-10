@@ -96,28 +96,26 @@ async fn welcomed(mut conn: Conn, m: &MachineInfo, link: Connection, dialer: Dia
 const TELL_WAIT: Duration = Duration::from_secs(2);
 
 /// Tell this home's daemon what dialing `m` ended in: it refused this home's
-/// key saying `refused`, or (`None`) it let this home in, which a daemon of
-/// protocol 28 keeps as when it was last reached. Kept with
+/// key saying `refused`, or (`None`) it let this home in, which it keeps as
+/// when it was last reached. Kept with
 /// the machine, so every client of this home says so and none dials it in
 /// vain; best effort, as the command goes on either way.
 async fn told(m: &MachineInfo, refused: Option<&str>) {
     let tell = async {
         let mut here = crate::connect().await?;
-        let tell = telling(&here, m.key, refused.map(str::to_string));
+        let tell = telling(m.key, refused.map(str::to_string));
         here.request(tell).await
     };
     let _ = tokio::time::timeout(TELL_WAIT, tell).await;
 }
 
-/// What tells `here`, this home's daemon, what dialing the machine with
-/// `key` ended in just now: its refusal (`MachineReached`), or that this
-/// home got in (`ReachedMachine` with [`yori_proto::ReachKind::GotIn`] to a
-/// daemon that says `"reach-kind"`, which forgets a refusal only for that
-/// kind; `MachineReached` with no refusal to an older one, as before).
-pub(super) fn telling(here: &Conn, key: [u8; 32], refused: Option<String>) -> impl FnOnce(u64) -> ClientMsg + use<> {
-    let kinds = here.capabilities.iter().any(|c| c == "reach-kind");
+/// What tells this home's daemon what dialing the machine with `key`
+/// ended in just now: its refusal (`MachineReached`), or that this home got
+/// in (`ReachedMachine` with [`yori_proto::ReachKind::GotIn`]: the daemon
+/// forgets a refusal only for that kind).
+pub(super) fn telling(key: [u8; 32], refused: Option<String>) -> impl FnOnce(u64) -> ClientMsg + use<> {
     move |id| match refused {
-        None if kinds => ClientMsg::ReachedMachine { id, key, kind: yori_proto::ReachKind::GotIn },
+        None => ClientMsg::ReachedMachine { id, key, kind: yori_proto::ReachKind::GotIn },
         refused => ClientMsg::MachineReached { id, key, refused },
     }
 }

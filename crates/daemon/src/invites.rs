@@ -135,9 +135,6 @@ struct Waiter {
     conn: u64,
     channel: u16,
     out: mpsc::Sender<(u16, yori_proto::ServerMsg)>,
-    /// The version its connection said hello in: told how the invite ended
-    /// as a value from 20, in words before.
-    version: u32,
     /// Its connection's device key (this machine's own on its own socket
     /// or from inside a terminal here): whose yes lets a joiner in, named
     /// to the joiner (the letter).
@@ -306,8 +303,8 @@ impl Daemon {
             if waiting.contains_key(&invite) {
                 bail!("another connection already confirms who joins with invite {}", show_id(invite));
             }
-            let (out, version) = (conn.out.clone(), conn.version);
-            waiting.insert(invite, Waiter { token, conn: conn.id, channel, out, version, key });
+            let out = conn.out.clone();
+            waiting.insert(invite, Waiter { token, conn: conn.id, channel, out, key });
         }
         // Made first: if this is dropped while it waits, nobody waits.
         let guard = WaitGuard { daemon: self.me.clone(), invite, token };
@@ -342,7 +339,7 @@ impl Daemon {
         log!(self.config.log, "yori: invite {} was taken away", show_id(gone.id));
         let revoked = Happened::InviteEnded { invite: gone.id, how: InviteEnd::Revoked, by: Some(conn.told()) };
         self.record_in(gone.session, revoked);
-        self.invite_ended(invite, InviteEnd::Revoked, "it was taken away (`yori invite rm`)").await;
+        self.invite_ended(invite, InviteEnd::Revoked).await;
         Ok(())
     }
 
@@ -360,20 +357,16 @@ impl Daemon {
     }
 
     /// Invite `invite` lets nobody in any more, `how`: its waiting
-    /// connection is told (and stops waiting), as a value from version 20, else
-    /// in `words`; and so is any join asked meanwhile.
-    async fn invite_ended(&self, invite: u64, how: InviteEnd, words: &str) {
+    /// connection is told (and stops waiting), as a value; and so is any join
+    /// asked meanwhile.
+    async fn invite_ended(&self, invite: u64, how: InviteEnd) {
         // A joiner meanwhile is told how it ended, not that nobody waits.
         self.join_ends_with(invite, &how);
         let waiter = self.invites.waiting.lock().unwrap().remove(&invite);
         self.invites.asked.lock().unwrap().retain(|_, a| a.invite != invite);
         self.waiting_changed();
         if let Some(w) = waiter {
-            let msg = match w.version >= yori_proto::TELLS_SINCE {
-                true => ServerMsg::InviteOver { how },
-                false => ServerMsg::InviteEnded { why: words.to_string() },
-            };
-            tell(&w, msg).await;
+            tell(&w, ServerMsg::InviteOver { how }).await;
         }
     }
 

@@ -190,11 +190,11 @@ impl Daemon {
     /// Tell `conn` this machine's home relay, before anything it asks is
     /// answered: an Owner of the machine on another machine, whose home
     /// keeps where this one is reached, or on this one, whose app shows
-    /// it; and only a client that reads it. A setting
+    /// it. A setting
     /// that can't be read is told as nothing, never as no relay: that home
     /// would forget where this machine is reached.
     async fn tell_home_relay(&self, conn: &Conn) {
-        if !conn.grant.owns_machine() || conn.version < proto::RELAY_SINCE {
+        if !conn.grant.owns_machine() {
             return;
         }
         let setting = &self.identity.settings().network.relay;

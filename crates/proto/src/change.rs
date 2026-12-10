@@ -102,7 +102,6 @@ impl Change {
         match self {
             Change::Role { .. } => TELLS_SINCE,
             Change::Shared { .. } => SHARED_SINCE,
-            Change::Machines => 14,
             Change::TakenPrivate { .. } => PRIVATE_MOVE_SINCE,
             _ => 0,
         }
