@@ -18,6 +18,7 @@ pub use yori_proto as proto;
 use yori_proto::{ClientMsg, Greeting, ServerMsg, Welcome};
 
 pub mod control_script;
+pub mod in_major_one;
 
 /// The channel the daemon a test plays attaches a terminal on.
 pub const CHANNEL: u16 = 5;

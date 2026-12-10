@@ -214,10 +214,11 @@ pub async fn keep_home_told(home: PathBuf, name: String, key: [u8; 32], path: Pa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yori_proto::{ClientMsg, Greeting, ReachKind, ServerMsg, Welcome};
+    use crate::fake::in_major_one::{self, Greeted};
+    use yori_proto::{ClientMsg, ReachKind, ServerMsg};
 
-    /// What a stand-in home daemon, in a scratch folder, is told when
-    /// `told` is told to it.
+    /// What a stand-in home daemon of this flow, in a scratch folder, is
+    /// told in major 1 when `told` is told to it.
     async fn home_told(told: Told) -> ClientMsg {
         let mut template = *b"/tmp/yori-rk-XXXXXX\0";
         // SAFETY: a writable NUL-terminated template that outlives the call.
@@ -228,15 +229,9 @@ mod tests {
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let serving = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            let (r, w) = stream.into_split();
-            let (mut rd, mut wr) = (yori_proto::reader(r), yori_proto::writer(w));
-            yori_proto::recv_hello(&mut rd).await.unwrap().unwrap();
-            let capabilities = yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-            let welcome = Welcome { client_id: 1, role: yori_proto::Role::Owner, capabilities };
-            yori_proto::send_greeting(&mut wr, &Greeting::Welcome(welcome)).await.unwrap();
-            let (_, msg): (u16, ClientMsg) = yori_proto::recv_on(&mut rd).await.unwrap().unwrap();
-            let id = msg.id().unwrap();
-            yori_proto::send_on(&mut wr, 0, &ServerMsg::Done { id }).await.unwrap();
+            let Greeted { mut rd, mut wr, .. } = in_major_one::greeted(stream).await.expect("greeted");
+            let (_, msg) = in_major_one::recv(&mut rd).await.expect("a message");
+            in_major_one::send(&mut wr, 0, &ServerMsg::Done { id: msg.id().unwrap() }).await.expect("answered");
             msg
         });
         let kept = crate::v17::home_socket::tell_home_at(&socket, "kai", [7; 32], told).await;

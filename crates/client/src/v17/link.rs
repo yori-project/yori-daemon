@@ -126,6 +126,13 @@ impl Link {
         self.out.send(frame).await.map_err(|_| Error::Disconnected)
     }
 
+    /// Queue `msg` on `channel`, as the connection speaks, without
+    /// waiting: `Busy` if too much is waiting, `Disconnected` once the
+    /// connection has ended.
+    pub fn send_now(&self, channel: u16, msg: &ClientMsg) -> Result<(), Error> {
+        self.out_now(self.speech.frame(channel, msg)?)
+    }
+
     /// Queue `frame` for the daemon without waiting: `Busy` if too much is
     /// waiting, `Disconnected` once the connection has ended.
     pub fn out_now(&self, frame: Bytes) -> Result<(), Error> {

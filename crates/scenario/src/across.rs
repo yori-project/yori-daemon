@@ -9,8 +9,9 @@
 //! ([`crate::Machine::learns_its_endpoint`]), so the link passes what
 //! reaches it there. [`dial`] then opens the client protocol's stream to
 //! that address with laptop's device key, expecting studio's, and the
-//! harness's protocol client speaks over it exactly as over the local
-//! socket. Nothing else about a person changes.
+//! harness's protocol client speaks over it as over the local socket, in
+//! the major the connection's protocol name agreed. Nothing else about a
+//! person changes.
 //!
 //! The dial goes out on a loopback socket of its own (`crates/net`'s
 //! dialer binds loopback for a loopback address) and uses exactly the
@@ -18,8 +19,9 @@
 //! the two machines.
 
 use crate::Machine;
+use crate::client::Opened;
 use crate::run::Pending;
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -37,9 +39,9 @@ pub const TRANSPORT: bool = true;
 /// What a scenario that needs the transport waited for.
 const WAITING_FOR: &str = "the QUIC transport machines dial each other over";
 
-/// The client protocol's stream to another machine's daemon: what it
-/// reads, and what it writes. The protocol's own framing goes over it.
-pub(crate) type Stream = (Box<dyn AsyncRead + Unpin + Send>, Box<dyn AsyncWrite + Unpin + Send>);
+/// The client protocol's stream to another machine's daemon, in the major
+/// its connection agreed: what it reads, and what it writes.
+pub(crate) type Stream = Opened<Box<dyn AsyncRead + Unpin + Send>, Box<dyn AsyncWrite + Unpin + Send>>;
 
 /// `Ok` once the transport exists; until then, the run is pending.
 pub(crate) fn transport_exists() -> Result<()> {
@@ -50,7 +52,7 @@ pub(crate) fn transport_exists() -> Result<()> {
 /// loopback address of the run's network, never `to`'s own endpoint),
 /// with `from`'s device key ([`Machine::device_key`]), refusing any peer
 /// whose key isn't `to`'s. The stream is the connection's one
-/// bidirectional stream, on the `yori` ALPN. The
+/// bidirectional stream, on the client protocol's names, newest first. The
 /// connection lives as long as the stream's reader does; a refusal's
 /// reason, sent with the connection's close, is what reading says.
 pub(crate) async fn dial(from: &Machine, to: &Machine, at: SocketAddr) -> Result<Stream> {
@@ -78,10 +80,13 @@ pub(crate) async fn dial_from(from: &Machine, to: &Machine, at: SocketAddr) -> R
     });
     let dialer = Dialer::new(from.device_key()?, timers).binding(binder);
     let conn = dialer.dial(to.name(), &[at.to_string()], expect, ALPN).await?;
+    let major = conn.major().with_context(|| format!("{} agreed on no protocol major", to.name()))?;
     let (send, recv) = conn.open_stream().await?;
     let Some(local) = *bound.lock().unwrap() else { bail!("the dial to {} bound no socket", to.name()) };
     let conn = Arc::new(conn);
-    Ok(((Box::new(Held { inner: recv, conn: conn.clone() }), Box::new(Held { inner: send, conn })), local))
+    let halves: (Box<dyn AsyncRead + Unpin + Send>, Box<dyn AsyncWrite + Unpin + Send>) =
+        (Box::new(Held { inner: recv, conn: conn.clone() }), Box::new(Held { inner: send, conn }));
+    Ok((Opened::agreed(halves, major), local))
 }
 
 /// One side of the stream, holding its connection open, and saying why

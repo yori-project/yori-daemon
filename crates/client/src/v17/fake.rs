@@ -137,7 +137,7 @@ async fn dial_saying(core: &Arc<Core>, capabilities: Option<Vec<String>>) -> ((R
         d.send(0, &snapshot).await;
         hello.version
     };
-    let (established, said) = tokio::join!(core.establish(Box::new(cr), Box::new(cw), LOCAL, None), serve);
+    let (established, said) = tokio::join!(core.establish_for_tests(Box::new(cr), Box::new(cw)), serve);
     ((established, d), said)
 }
 

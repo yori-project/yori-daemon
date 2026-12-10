@@ -50,8 +50,10 @@ pub struct Dialer {
     /// The addresses its connections through a relay tell, to go direct.
     pub(super) telling: crate::relay::direct::OwnAddresses,
     /// Tests: what each dial offers in place of its purpose's names
-    /// ([`Dialer::offering`]).
+    /// ([`Dialer::offering`], [`Dialer::offering_legacy`]), and what one
+    /// whose connection can move offers.
     pub(super) offering: Option<&'static [&'static [u8]]>,
+    pub(super) offering_movable: Option<&'static [&'static [u8]]>,
 }
 
 /// What a dial wants of the other end: whose key, and which protocols,
@@ -73,14 +75,26 @@ impl Dialer {
         let telling = crate::relay::direct::OwnAddresses::of_this_process();
         let (bind, places, patience): (Binder, _, _) = (Arc::new(bind_for), Default::default(), handshake_time());
         let place_sockets = crate::relay::place::place_sockets();
-        Dialer { key, timers, bind, place_sockets, patience, places, telling, offering: None }
+        let (offering, offering_movable) = (None, None);
+        Dialer { key, timers, bind, place_sockets, patience, places, telling, offering, offering_movable }
     }
 
     /// Tests: every dial offers `names` alone, whatever it is for, as a
     /// dialer of another release does (`yori-pair` alone: 0.1.1's).
     #[cfg(feature = "test-hooks")]
     pub fn offering(mut self, names: &'static [&'static [u8]]) -> Dialer {
-        self.offering = Some(names);
+        (self.offering, self.offering_movable) = (Some(names), Some(names));
+        self
+    }
+
+    /// Tests: every dial offers the client protocol's legacy names alone,
+    /// as 0.1.1's dialer does: `yori`, and `yori-movable` first where the
+    /// connection can move.
+    #[cfg(feature = "test-hooks")]
+    pub fn offering_legacy(mut self) -> Dialer {
+        const STRAIGHT: &[&[u8]] = &[super::ALPN];
+        const MOVABLE: &[&[u8]] = &[super::ALPN_MOVABLE, super::ALPN];
+        (self.offering, self.offering_movable) = (Some(STRAIGHT), Some(MOVABLE));
         self
     }
 

@@ -65,7 +65,7 @@ async fn a_re_add_by_the_machines_own_device_into_the_chat_a_home_was_in_is_offe
     kais.until_up_to_date_inside().await;
     // Kai's state goes: asked out, and the machine's own client re-adds it
     // (its invite let kai in): offered apart, though kai saw it there.
-    drop(kais);
+    kais.close().await;
     lose_state(&kai_home);
     let mut kais = Chatting::open_accepting_nothing(&kai, &session);
     offered_by_the_machine(&mut kais, &studio, &kai_home).await;

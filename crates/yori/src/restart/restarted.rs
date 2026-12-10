@@ -2,7 +2,8 @@
 //! (or the running one's process restarted in place onto it), checked to
 //! be this build, and what happened said.
 
-use super::START_WAIT;
+use super::holders::files_lines;
+use super::{RESTARTED_ONTO, START_WAIT};
 use crate::home;
 use crate::ls::count;
 use anyhow::{Result, bail};
@@ -26,7 +27,7 @@ pub(super) async fn after_handover(me: &BuildInfo, terminals: u32, running: supe
     if now.build.build != me.build {
         bail!("a daemon is running, but it is {} rather than {me}", now.build);
     }
-    println!("{}", summary(me, &now, false));
+    say_restarted(me, &now, false);
     Ok(())
 }
 
@@ -37,7 +38,7 @@ pub(super) async fn after_handover(me: &BuildInfo, terminals: u32, running: supe
 pub(super) async fn in_place(me: &BuildInfo, before: &DaemonStatus) -> Result<()> {
     let now = restarted_status(me).await?;
     if now.build.build == me.build && now.pid == before.pid {
-        println!("{}", summary(me, &now, true));
+        say_restarted(me, &now, true);
         return Ok(());
     }
     if now.build.build == before.build.build && now.pid == before.pid {
@@ -58,8 +59,8 @@ pub(super) async fn in_place(me: &BuildInfo, before: &DaemonStatus) -> Result<()
 /// answers, waiting as long as a hello may take.
 async fn restarted_status(me: &BuildInfo) -> Result<DaemonStatus> {
     let asked = async {
-        // If its exec failed it carries on as the build it was, which
-        // speaks legacy, as this build's hello does.
+        // If its exec failed it carries on as the build it was, whose
+        // major this build's hello settles as with any daemon.
         let mut conn = crate::hello(home::wait_for_daemon(START_WAIT).await?).await?;
         match conn.request(|id| ClientMsg::Status { id }).await? {
             ServerMsg::Status { status, .. } => Ok(status),
@@ -81,13 +82,23 @@ async fn restarted_status(me: &BuildInfo) -> Result<DaemonStatus> {
     Ok(now)
 }
 
+/// Say that this build, `me`, runs now, as `s` says (`in_place`:
+/// [`summary`]), then each file it left as it is or set aside, as `yori
+/// holders` says them.
+fn say_restarted(me: &BuildInfo, s: &DaemonStatus, in_place: bool) {
+    println!("{}", summary(me, s, in_place));
+    for line in files_lines(s) {
+        println!("{line}");
+    }
+}
+
 /// `restarted onto 0.1.0+a1b2c3d (build …); 7 terminals kept; 1 old
 /// holder draining`; `in_place`: `restarted onto 0.1.0+a1b2c3d (build …)
 /// in place (pid 812); …`. `me`, this build, which `s` says runs now:
 /// its version names the commit too.
 pub(super) fn summary(me: &BuildInfo, s: &DaemonStatus, in_place: bool) -> String {
     let how = if in_place { format!(" in place (pid {})", s.pid) } else { String::new() };
-    let mut line = format!("restarted onto {me}{how}; {} kept", count(s.terminals.len(), "terminal"));
+    let mut line = format!("{RESTARTED_ONTO} {me}{how}; {} kept", count(s.terminals.len(), "terminal"));
     let draining = s.holders.iter().filter(|h| !h.current && h.problem.is_none()).count();
     if draining > 0 {
         line.push_str(&format!("; {} draining", count(draining, "old holder")));

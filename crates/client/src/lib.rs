@@ -46,12 +46,13 @@
 mod access;
 pub mod agents;
 mod attachment;
+mod capabilities_read;
 pub mod chat;
 mod control_news;
 mod daemon;
 mod dials;
 mod error;
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 pub mod fake;
 mod file_body;
 pub mod files;
@@ -62,6 +63,7 @@ mod key_address;
 #[expect(dead_code, reason = "frozen ahead of the client's readers of format 1, which are built next and use it")]
 pub(crate) mod legacy;
 mod machines;
+mod options;
 pub mod orchestrate;
 mod pairing;
 pub mod picked;
@@ -82,6 +84,7 @@ pub mod worktrees;
 
 pub use access::{AccessChanges, Invitation, Joining};
 pub use attachment::Attachment;
+pub use capabilities_read::CAPABILITIES_READ;
 pub use control_news::{ControlNews, not_now_words};
 pub use dials::Dials;
 pub use error::Error;
@@ -90,6 +93,7 @@ pub use git::GitRead;
 pub use history::{EndedSession, Happened, HistoryEntry, HistoryNews, HistoryPage};
 pub use key_address::read_key_address;
 pub use machines::{MachineList, MachineStates};
+pub use options::Options;
 pub use pairing::{NearbyWatch, Pairing};
 pub use presence::{Presence, called};
 pub use sessions::{HistoryNewsList, PinList, SessionList};
@@ -117,57 +121,8 @@ pub use yori_proto::{AgentNeeds, AgentState, AgentStatus, Build, Conversation, U
 pub use yori_proto::letter::{Covers, Letter};
 pub use yori_proto::{MAX_AGENT_MSG, MAX_AGENT_TITLE, agent_text};
 
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-/// How to reach a daemon: [`Client::connect_with`].
-#[derive(Debug, Clone)]
-pub struct Options {
-    /// The daemon's home (`YORI_HOME`, by default `~/.yori`).
-    pub home: PathBuf,
-    /// The name this client is known by in sessions (default: `USER`).
-    pub name: Option<String>,
-    /// The `yori` that starts the daemon when none runs (default: looked
-    /// for in `YORI_BIN`, `~/.local/bin/yori`, then the login shell's
-    /// `PATH`).
-    pub yori: Option<PathBuf>,
-    /// The whole environment that `yori` is started with, `YORI_HOME`
-    /// apart (default: this process's). Tests give a clean one, so a
-    /// scratch daemon never finds the user manager or the real slice.
-    pub env: Option<Vec<(OsString, OsString)>>,
-    /// Bounds how many machines are dialed at once: every dial of another
-    /// machine, the first and each one after its connection ended, waits for
-    /// one of its permits, so the app's clients of many machines never dial
-    /// more than it allows (default: unbounded).
-    pub dialing: Option<Arc<tokio::sync::Semaphore>>,
-    /// Whether, once the connection to this machine's daemon has ended
-    /// and none comes back, the client starts one again (default: yes,
-    /// once nobody has held the home for 2 s: it was stopped for good). `yori
-    /// attach` says no: it may be an older build than the one a restart moves
-    /// onto, so it only waits for that one. Starting one when none runs at all,
-    /// as it connects, is the same either way.
-    pub start_again: bool,
-    /// What its dials of other machines say, and hear, of the process
-    /// (default: nothing said, nothing heard).
-    pub dials: Dials,
-}
-
-impl Options {
-    /// The daemon of `home`, everything else by default.
-    pub fn new(home: impl Into<PathBuf>) -> Options {
-        let dials = Dials::default();
-        Options { home: home.into(), name: None, yori: None, env: None, dialing: None, start_again: true, dials }
-    }
-
-    /// The `yori` this client would start the daemon with, where it is
-    /// found ([`Options::yori`], `YORI_BIN`, `~/.local/bin/yori`, the login
-    /// shell's `PATH`): what the app runs `yori connect` with, so a terminal
-    /// whose `PATH` lacks it still finds it.
-    pub async fn find_yori(&self) -> Option<PathBuf> {
-        daemon::Daemon::new(self.home.clone(), self.yori.clone(), self.env.clone()).find_yori().await
-    }
-}
 
 /// `text` from another machine (a name it calls itself, an address it
 /// announced) made safe to show: unsafe characters as spaces, cut at a

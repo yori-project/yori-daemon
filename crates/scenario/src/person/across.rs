@@ -287,10 +287,8 @@ impl Person {
             let client = loop {
                 let tried = async {
                     let (stream, from) = across::dial_from(&self.0.at, machine, address).await?;
-                    // The same client as before, connecting again.
                     let (granted, steps) = ((Role::Owner, None), self.0.steps.clone());
-                    let c =
-                        Client::connect_as(stream, &self.0.name, granted, steps, CHECK_TIMEOUT, old.instance).await?;
+                    let c = Client::connect(stream, &self.0.name, granted, steps, CHECK_TIMEOUT).await?;
                     c.sends_from(from);
                     anyhow::Ok(c)
                 };

@@ -15,11 +15,13 @@
 mod connecting;
 mod messages;
 mod replies;
+mod speech;
 mod subscription;
 mod term_view;
 mod view;
 
 pub(crate) use replies::{Reply, Transfer, TransferEnd};
+pub(crate) use speech::Opened;
 pub(crate) use subscription::{Begun, Subscription};
 pub(crate) use term_view::{Stretch, TermView};
 pub(crate) use view::View;
@@ -34,6 +36,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use yori_proto::major::Major;
 use yori_proto::{self as proto, ClientMsg, Presence, Role, SessionInfo};
 
 /// Every person's window is this size. Fixed, so screens don't depend on
@@ -56,11 +59,11 @@ pub(crate) struct Client {
     pub grants: Option<Grants>,
     /// What the daemon said it can do, in its `Welcome`.
     pub capabilities: Vec<String>,
-    /// The client it is (`ClientMsg::Instance`), said right after the
-    /// greeting: a person's connection made again after one ended is the
-    /// same client, so driving comes back to it.
-    pub instance: u128,
-    out: mpsc::UnboundedSender<(u16, ClientMsg)>,
+    /// The major its connection settled on: major 1 with a daemon of
+    /// this build, legacy with one of 0.1.1.
+    pub major: Major,
+    /// Frames for the daemon, said in [`Client::major`].
+    out: mpsc::UnboundedSender<Bytes>,
     /// The id the next request gets.
     next_id: AtomicU64,
     /// How many `TakeControl`s it has sent: a scenario can say driving came
@@ -87,7 +90,8 @@ impl Client {
         if let ClientMsg::AttachWithHistory { id, .. } = msg {
             self.view.lock().unwrap().with_history.insert(id);
         }
-        self.out.send((channel, msg)).ok().context("the connection to the daemon is closed")
+        let frame = speech::frame(self.major, channel, &msg)?;
+        self.out.send(frame).ok().context("the connection to the daemon is closed")
     }
 
     /// It goes out from `from` across the run's network.

@@ -174,7 +174,9 @@ async fn remote(
     key: &DeviceKey,
     alpn: &[u8],
 ) -> (yori_net::quic::Connection, Result<(proto::Reader<QRecv>, proto::Writer<QSend>), String>) {
+    // Spoken in legacy by hand, as 0.1.1 dials.
     let dialer = Dialer::new(key.clone(), Timers::default());
+    let dialer = if alpn == ALPN { dialer.offering_legacy() } else { dialer.offering(crate::pairing::LEGACY_PAIRING) };
     let conn = dialer.dial("studio", &[at.to_string()], Expect::Key(server), alpn).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
     let (mut rd, mut wr) = (proto::reader(recv), proto::writer(send));

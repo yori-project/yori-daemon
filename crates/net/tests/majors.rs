@@ -113,7 +113,10 @@ async fn a_dialer_that_shares_no_major_is_told_which_machine_to_update() {
     let dialer = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
     let dialed = timeout(WAIT, dialer.dial("studio", &[at], Expect::Key(studio.public()), ALPN)).await.unwrap();
     let Err(DialError::NoMajorShared(why)) = dialed else { panic!("no major shared: {dialed:?}") };
-    assert_eq!(why, "studio speaks protocol majors 2 to 3, and this machine protocol major 0: update this machine");
+    assert_eq!(
+        why,
+        "studio speaks protocol majors 2 to 3, and this machine protocol majors 0 to 1: update this machine"
+    );
     answering.abort();
 }
 
@@ -148,17 +151,22 @@ async fn a_pairing_dial_offers_yori_majors_last_and_is_told_which_machine_to_upd
     answering.abort();
 }
 
+/// A dial on the client protocol offers major 1 first and settles it with
+/// a listener of this build; a dialer of 0.1.1, offering legacy's name
+/// alone, settles legacy with it.
 #[tokio::test]
-async fn a_dial_on_the_client_protocol_settles_legacy_until_major_1_is_offered() {
+async fn a_dial_on_the_client_protocol_settles_major_1_and_one_of_0_1_1_legacy() {
     let key = DeviceKey::generate().unwrap();
     let mut listener = listener(&key);
-    let dialer = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
+    let this_build = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
+    let of_0_1_1 = Dialer::new(DeviceKey::generate().unwrap(), Timers::default()).offering(&[ALPN]);
     let addresses = vec![listener.local_addr().to_string()];
-    for (alpn, major) in [(ALPN, Major::Legacy), (ALPN_1, Major::One)] {
-        let to = Dialed { name: "studio", addresses: &addresses, expect: Expect::Key(key.public()), alpn };
-        let (dialed, arrived) = dialed_and_accepted(&dialer, &mut listener, to).await;
+    for (dialer, major) in [(&this_build, Major::One), (&of_0_1_1, Major::Legacy)] {
+        let to = Dialed { name: "studio", addresses: &addresses, expect: Expect::Key(key.public()), alpn: ALPN };
+        let (dialed, arrived) = dialed_and_accepted(dialer, &mut listener, to).await;
         assert_eq!((dialed.alpn(), arrived.alpn()), (Alpn::Yori(major), Alpn::Yori(major)));
     }
+    let dialer = this_build;
     let to = Dialed { name: "studio", addresses: &addresses, expect: Expect::Key(key.public()), alpn: ALPN_PAIR };
     let (dialed, _) = dialed_and_accepted(&dialer, &mut listener, to).await;
     assert_eq!(dialed.alpn(), Alpn::Pair(Major::One), "pairing offers major 1 already");

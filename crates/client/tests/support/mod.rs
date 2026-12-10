@@ -266,6 +266,16 @@ impl Machine {
         client
     }
 
+    /// A client called `name` as 0.1.1's is, offering legacy alone, and
+    /// so greeted in legacy, starting the daemon if none runs.
+    pub async fn connect_as_0_1_1(&self, name: &str) -> Client {
+        let connecting = Client::connect_with(self.options(name).offering_legacy_alone());
+        let client = within("connecting as 0.1.1", connecting).await.expect("connected");
+        self.note_daemon();
+        assert_eq!(client.major_for_tests(), Some(yori_proto::major::Major::Legacy), "as 0.1.1's client");
+        client
+    }
+
     /// How many times a client ran `yori` (to start a daemon).
     pub fn starts(&self) -> usize {
         std::fs::read_to_string(&self.started).map(|s| s.lines().count()).unwrap_or(0)

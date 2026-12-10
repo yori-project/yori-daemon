@@ -23,6 +23,7 @@ use super::relay::both_say_the_codes_match;
 use crate::prelude::*;
 use crate::{Relay, Released};
 use anyhow::ensure;
+use yori_proto::major::Major;
 use yori_scenario::yori_binary;
 use yori_test_relay::release::MAJOR_ONE_SINCE;
 
@@ -96,13 +97,17 @@ async fn machines_of_0_1_1_and_this_build_join_each_others_sessions(w: &mut Worl
 }
 
 /// S-140: release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs.
-// On one machine: this build's `yori` with 0.1.1's daemon and 0.1.1's
-// with this build's, then 0.1.1's `yori restart` refused, `--force` too.
+// This build's client crate settles legacy with 0.1.1's daemon, which
+// answers no preamble, and major 1 with this build's. Then, on one
+// machine: this build's `yori` with 0.1.1's daemon and 0.1.1's with this
+// build's, then 0.1.1's `yori restart` refused, `--force` too.
 #[scenario(id = "S-140", tags = ["released", "cli", "restart"])]
 async fn each_releases_command_line_uses_the_others_daemon(w: &mut World) -> Result<()> {
     let released = Released::fetched(LEGACY_RELEASE).await?;
     let studio = w.machine("studio").running(released.yori()).await?;
     let laptop = w.machine("laptop").await?;
+    the_client_crate_settles(w, &studio, Major::Legacy).await?;
+    the_client_crate_settles(w, &laptop, Major::One).await?;
     let kai = w.person("kai").cli_running(&yori_binary().await?).owner_on(&studio).await?;
     drives_a_new_terminal(&kai, &studio, "kais").await?;
     let dee = w.person("dee").cli_running(released.yori()).owner_on(&laptop).await?;
@@ -112,6 +117,25 @@ async fn each_releases_command_line_uses_the_others_daemon(w: &mut World) -> Res
     // Its terminal runs on under this build's daemon.
     dee.types(&t, "echo still-$((6*7))\r").await?;
     dee.sees(&t, "still-42").await
+}
+
+/// This build's client crate, connecting to `machine`'s running daemon
+/// through its socket, settles on `major`.
+async fn the_client_crate_settles(w: &World, machine: &Machine, major: Major) -> Result<()> {
+    let what =
+        format!("this build's client crate connects to its daemon and settles on protocol major {}", major.number());
+    let connecting = async {
+        let mut options = yori_client::Options::new(machine.home());
+        // Its daemon runs: no command is run to start one.
+        options.yori = Some("/nonexistent/yori".into());
+        options.env = Some(Vec::new());
+        let client = yori_client::Client::connect_with(options).await?;
+        let settled = client.major_for_tests();
+        client.close().await;
+        ensure!(settled == Some(major), "it settled on {settled:?}");
+        Ok(())
+    };
+    w.steps().record(machine.name(), what, connecting).await
 }
 
 /// `released`'s `yori restart` at `machine`, which runs this build, is

@@ -11,7 +11,7 @@ use yori_proto::{DaemonStatus, FileLeftAlone, FileSetAside, LimitsStatus, Memory
 
 pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dials) -> Result<()> {
     let mut running = match target {
-        crate::machines::Target::On(_) => Running::Legacy(target.connect(dials).await?),
+        crate::machines::Target::On(_) => Running::of(target.connect(dials).await?),
         crate::machines::Target::Here => {
             let Some(stream) = home::existing_daemon().await else {
                 println!("no daemon running");
@@ -51,8 +51,9 @@ pub(super) fn holders_lines(s: &DaemonStatus) -> Vec<String> {
 
 /// A line for each file the daemon left as it is, and why, and for each
 /// it found damaged and set aside, and where its copy went: what each held
-/// is lost to the daemon until someone acts on it.
-fn files_lines(s: &DaemonStatus) -> Vec<String> {
+/// is lost to the daemon until someone acts on it. `yori holders` and
+/// `yori restart` both say them.
+pub(super) fn files_lines(s: &DaemonStatus) -> Vec<String> {
     let left = s.left_alone.iter().map(|FileLeftAlone { kind, why }| format!("{kind} file left as it is: {why}"));
     let set_aside = s.set_aside.iter().map(|FileSetAside { kind, copy }| match copy {
         Some(copy) => format!("{kind} file was damaged: set aside, its copy is at {copy}"),

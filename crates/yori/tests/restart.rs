@@ -720,6 +720,27 @@ async fn restarting_onto_a_new_build_keeps_the_program_and_its_exact_screen() {
     bob.end("fresh").await;
 }
 
+/// `yori restart` says each file the daemon it restarted onto left as it
+/// is, and why, in the words `yori holders` says it: here a trust store
+/// of a later file major, which no build of this release reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_says_each_file_the_new_daemon_left_as_it_is_as_yori_holders_does() {
+    let m = Machine::new();
+    let (old, new) = (m.build(1), m.build(2));
+    std::fs::write(m.home.join("trust.json"), r#"{"format": 99}"#).unwrap();
+    m.start_daemon(&old);
+
+    let out = m.cmd(&new).arg("restart").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    let line = "trust file left as it is: it is in file major 99, newer than this release reads";
+    let lines: Vec<&str> = said.trim().lines().collect();
+    assert_eq!(lines.last(), Some(&line), "said after the summary: {said}");
+    let holders = m.cmd(&new).arg("holders").output().unwrap();
+    let holders = String::from_utf8_lossy(&holders.stdout);
+    assert!(holders.lines().any(|l| l == line), "the same words as yori holders: {holders}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_holder_stopped_across_a_restart_keeps_its_terminal_unreachable_then_restores_it_exactly() {
     let m = Machine::new();

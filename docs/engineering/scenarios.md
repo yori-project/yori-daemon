@@ -945,9 +945,12 @@ Run five times:
   build's `yori join` and sees what she types; Bob, at the laptop,
   invites, and Dee, at studio, joins with 0.1.1's.
 - Each release's command line with the other's daemon, on one machine:
-  Kai runs this build's `yori` at studio (0.1.1's daemon), Dee 0.1.1's at
-  the laptop (this build's daemon), each given it with `cli_running`;
-  each starts a terminal, types into it, detaches and attaches again.
+  first this build's client crate connects to each daemon and settles
+  legacy with studio's (0.1.1) and major 1 with the laptop's (this
+  build); then Kai runs this build's `yori` at studio (0.1.1's daemon),
+  Dee 0.1.1's at the laptop (this build's daemon), each given it with
+  `cli_running`; each starts a terminal, types into it, detaches and
+  attaches again.
   Then 0.1.1's `yori restart` at the laptop, and `yori restart --force`,
   are refused in those words (`refuses_restarting_onto`), and Dee's
   terminal runs on.

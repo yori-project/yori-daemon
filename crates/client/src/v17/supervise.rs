@@ -3,7 +3,7 @@
 //! doing is said meanwhile.
 
 use super::telling::TELL_WAIT;
-use super::{Core, LOCAL, Remote, Way};
+use super::{Core, Remote, Way};
 use crate::Error;
 use crate::daemon::Patience;
 use std::ops::ControlFlow;
@@ -155,10 +155,7 @@ impl Core {
         let mut reach = self.daemon.reach(patience);
         loop {
             let reached = match reach.next().await {
-                Ok(stream) => {
-                    let (r, w) = stream.into_split();
-                    self.establish(Box::new(r), Box::new(w), LOCAL, None).await
-                }
+                Ok(stream) => self.establish_here(stream).await,
                 Err(e) => Err(e),
             };
             match reached {

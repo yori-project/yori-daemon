@@ -644,7 +644,7 @@ async fn invites_and_members_of_a_session_gone_by_the_next_start_go_too() {
 /// Say hello on `yori` at `at` as the holder of `key`, expecting `server`:
 /// whether it was welcomed, or why not.
 async fn welcomed(at: &str, server: yori_net::PublicKey, key: &DeviceKey) -> Result<(), String> {
-    let dialer = Dialer::new(key.clone(), Timers::default());
+    let dialer = Dialer::new(key.clone(), Timers::default()).offering_legacy();
     let expect = yori_net::tls::Expect::Key(server);
     let conn =
         dialer.dial("studio", &[at.to_string()], expect, yori_net::quic::ALPN).await.map_err(|e| e.to_string())?;
@@ -896,7 +896,7 @@ async fn a_member_whose_only_session_ends_is_told_the_session_ended_and_refused_
         (_, ServerMsg::Key { key, .. }) => yori_net::PublicKey::from_bytes(key.key).unwrap(),
         other => panic!("{other:?}"),
     };
-    let dialer = Dialer::new(kai.clone(), Timers::default());
+    let dialer = Dialer::new(kai.clone(), Timers::default()).offering_legacy();
     let expect = yori_net::tls::Expect::Key(server);
     let conn = dialer.dial("studio", &[at], expect, yori_net::quic::ALPN).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();

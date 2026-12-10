@@ -24,7 +24,7 @@ async fn a_daemon() -> (Conn, tokio::task::JoinHandle<Vec<ClientMsg>>) {
         sent
     });
     let (r, w) = tokio::io::split(ours);
-    let conn = crate::hello_over(Box::new(r), Box::new(w)).await.unwrap();
+    let conn = crate::hello_over(Box::new(r), Box::new(w), yori_proto::major::Major::Legacy).await.unwrap();
     (conn, daemon)
 }
 

@@ -16,6 +16,7 @@ repository.workspace = true
 # to tell in place of a machine's own (`AtRelay::tells`, `Dialer::telling`,
 # `OwnAddresses`), sockets given whole, a test network's whose addresses
 # come and go (`Listener::on_socket`, `Dialer::placing`, `PlaceSockets`),
+# a dialer offering other names (`Dialer::offering`, `offering_legacy`),
 # and a look into connections that move and a move tried
 # by hand (`Connection::move_ticket`, `tries_to_carry_on`, `carries_on_saying`,
 # `carried_by`, `underlying_open`, `underlying_held`, `takes_datagrams`).

@@ -10,7 +10,7 @@ use yori_client::{Event, Happened, HistoryNews, Started, TerminalState};
 #[tokio::test]
 async fn a_sessions_history_in_major_one_is_the_one_a_legacy_client_reads_and_hears() {
     let m = Machine::new();
-    let legacy = m.connect("alice").await;
+    let legacy = m.connect_as_0_1_1("alice").await;
     let one = in_major_one(&m, "alice").await;
     let mut news = one.history_news();
     let started = start(&one, &["/bin/cat"]).await;

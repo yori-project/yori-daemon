@@ -206,6 +206,19 @@ impl SessionChat {
         self.events.recv().await
     }
 
+    /// Tests only: stop this client's work on the chat, as dropping it
+    /// does, and return once its runner has stopped: a step it was in
+    /// the middle of is done, its client's mark is gone, and nothing of it
+    /// writes to the home's chat folder any more. A handle to its requests
+    /// kept elsewhere keeps it running.
+    #[cfg(feature = "test-hooks")]
+    pub async fn close_for_tests(self) {
+        let SessionChat { requests, mut events, _open } = self;
+        drop((requests, _open));
+        // The runner holds the other end until its mark is gone.
+        while events.recv().await.is_some() {}
+    }
+
     /// A handle to ask what this chat's methods ask, while
     /// [`SessionChat::next`] is being read: it answers `Err(Error::Closed)`
     /// once the chat is dropped.

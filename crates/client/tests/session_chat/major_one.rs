@@ -1,32 +1,33 @@
-//! A session's chat said in major 1 by the client crate: the machine's
-//! own home, its client speaking major 1, opens the chat, adds a Viewer
-//! whose client speaks legacy, is passed what they say and posts what it
-//! says (sending asks first which terminal the client runs in). Clients
-//! offer legacy until they are moved to major 1 for good, so the home's
-//! chat goes through the crate's seam for tests, and its invite through a
-//! legacy client of the same home.
+//! A session's chat between majors: the machine's own home, its client
+//! in major 1 as every client of this build is, opens the chat, adds a
+//! Viewer whose client offers legacy alone, as 0.1.1's does, is passed
+//! what they say and posts what it says (sending asks first which terminal
+//! the client runs in).
 
-use super::{Chatting, device_of, member, session_of};
-use crate::support::{Machine, within};
+use super::{Chatting, device_of, let_in_as, session_of};
+use crate::support::Machine;
 use yori_client::session_chat::{Happened, Standing};
-use yori_client::{Client, Role};
+use yori_client::{Options, Role};
+use yori_proto::major::Major;
 
 #[tokio::test]
-async fn a_home_speaking_major_1_opens_the_chat_adds_a_member_in_legacy_and_each_reads_what_the_other_says() {
+async fn a_home_in_major_1_opens_the_chat_adds_a_member_in_legacy_and_each_reads_what_the_other_says() {
     let studio = Machine::new();
     let bob = studio.connect("bob").await;
+    assert_eq!(bob.major_for_tests(), Some(Major::One), "the home's client settled major 1");
     let session = session_of(&bob).await.session;
-    let connecting = Client::connect_in_major_one_for_tests(studio.options("bob"));
-    let bob_in_one = within("connecting in major 1", connecting).await.expect("connected in major 1");
 
-    let mut bobs = Chatting::open(&bob_in_one, &session);
+    let mut bobs = Chatting::open(&bob, &session);
     bobs.until_standing(Standing::Inside).await;
 
-    let (kai_home, kai) = member(&studio, &bob, &session, "kai", Role::Viewer).await;
+    let kai_home = Machine::new();
+    let legacy = Options::offering_legacy_alone;
+    let kai = let_in_as(&studio, &bob, &session, &kai_home, ("kai", Role::Viewer), legacy).await;
+    assert_eq!(kai.major_for_tests(), Some(Major::Legacy), "the member's client offered legacy alone");
     let mut kais = Chatting::open(&kai, &session);
     kais.until_standing(Standing::Inside).await;
     let joined = Happened::Joined { device: device_of(&kai_home.home), added_by: device_of(&studio.home) };
-    assert!(kais.entries().iter().any(|entry| entry.what == joined), "added by the home speaking major 1");
+    assert!(kais.entries().iter().any(|entry| entry.what == joined), "added by the home in major 1");
 
     kais.say("said in legacy").await;
     bobs.until_said("said in legacy").await;
