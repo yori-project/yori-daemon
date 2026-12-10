@@ -37,8 +37,7 @@ impl Daemon {
         if let Some(mut before) = before {
             before.stop().await;
         }
-        let who =
-            events::Subscriber { id: conn.id, grant: conn.grant.clone(), person: conn.person(), version: conn.version };
+        let who = events::Subscriber { id: conn.id, grant: conn.grant.clone(), person: conn.person() };
         let (wake, begun) = self.events.subscribe_as(who, only, after);
         let answer = match begun {
             Begun::Resumed { seq } => vec![ServerMsg::Resumed { id, seq }],
@@ -51,7 +50,7 @@ impl Daemon {
             conn.out.send((0, msg)).await?;
         }
         // Only now, so its events come after the answer.
-        let sending = send_events(self.events.clone(), (conn.id, conn.version), wake, conn.out.clone());
+        let sending = send_events(self.events.clone(), conn.id, wake, conn.out.clone());
         *conn.subscription.lock().unwrap() = Some(TaskGuard::spawn(sending));
         Ok(())
     }
@@ -361,9 +360,6 @@ impl Daemon {
             },
         };
         let limit = usize::try_from(limit.min(proto::MAX_HISTORY_PAGE)).unwrap_or(0);
-        // Never an entry its version can't read,
-        // and a page as long as asked of those it can.
-        let readable = |e: &proto::HistoryEntry| e.what.since() <= conn.version;
-        Ok(self.history.page_readable(id, before, limit, readable).unwrap_or_default())
+        Ok(self.history.page(id, before, limit).unwrap_or_default())
     }
 }

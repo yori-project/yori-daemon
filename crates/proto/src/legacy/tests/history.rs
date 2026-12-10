@@ -1,15 +1,10 @@
 //! History entries as a history file keeps them: format 2's, in the
 //! protocol's shape at version 39, and format 1's older shape, which
-//! 0.1.1 reads as version 36's.
+//! this build reads through legacy's format 1.
 
 use super::{golden, release_agrees};
 use crate::legacy::{self, PROTOCOL_VERSION, history_format_1};
-use crate::shape::with_peer;
 use yori_golden::{debug, legacy_holds, samples_of_variant, variant_names};
-
-/// The client protocol version whose shape history format 1's entries
-/// are in: the last before a terminal's start said its conversation.
-const FORMAT_1_SHAPE: u32 = 36;
 
 #[test]
 fn legacy_holds_every_entry() {
@@ -41,19 +36,18 @@ fn release_agrees_on_every_entry() {
     }
 }
 
-/// 0.1.1 reads a format 1 entry into its own entry, whose terminal start
-/// has a conversation and folder (none, read from format 1) that legacy's
-/// format 1 entry lacks: shown without them.
+/// A format 1 entry is read through legacy's format 1 (this build's own
+/// entry has no shape of version 36 left), and becomes this build's own
+/// entry with every value it held, its terminal start with no
+/// conversation or folder, which format 1 lacks. Read-only: the bytes
+/// are legacy's (`legacy_holds_every_format_1_entry`).
 #[test]
-fn release_agrees_on_every_format_1_entry() {
-    let golden = golden();
+fn every_format_1_entry_reads_as_this_builds_own_without_a_conversation() {
     let shown = |entry: &crate::HistoryEntry| debug(entry).replace(", conversation: None, folder: None", "");
-    for (number, name) in variant_names::<history_format_1::Happened>().iter().enumerate() {
-        with_peer(FORMAT_1_SHAPE, || {
-            let legacy = entries(samples_of_variant(number), format_1_entry);
-            let release = entries(samples_of_variant(number), release_entry);
-            yori_golden::release_agrees(&golden, &format_1_file(name), (&legacy, &release), shown);
-        });
+    for number in 0..variant_names::<history_format_1::Happened>().len() {
+        let legacy = entries(samples_of_variant(number), format_1_entry);
+        let own: Vec<String> = legacy.iter().map(|e| shown(&crate::HistoryEntry::from(e.clone()))).collect();
+        assert_eq!(own, legacy.iter().map(debug).collect::<Vec<_>>(), "variant {number}");
     }
 }
 

@@ -156,7 +156,7 @@ fn wire_outcome(outcome: &AskOutcome) -> wire::AskOutcome {
     wire::AskOutcome { outcome: Some(outcome) }
 }
 
-fn control_move_of(m: wire::ControlMoved) -> Result<ControlMove> {
+pub(super) fn control_move_of(m: wire::ControlMoved) -> Result<ControlMove> {
     let how = required("how control moved", m.how.and_then(|h| h.how))?;
     Ok(ControlMove { from: maybe_person_of(m.from)?, to: maybe_person_of(m.to)?, how: how_of(how)? })
 }
@@ -177,7 +177,7 @@ fn how_of(how: How) -> Result<ControlHow> {
     })
 }
 
-fn wire_control_move(m: &ControlMove) -> wire::ControlMoved {
+pub(super) fn wire_control_move(m: &ControlMove) -> wire::ControlMoved {
     let nothing = wire::Nothing {};
     let by = |p| wire::control_how::By { by: Some(wire_person(p)) };
     let how = match &m.how {

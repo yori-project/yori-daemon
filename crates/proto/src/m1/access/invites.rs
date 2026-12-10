@@ -56,7 +56,7 @@ pub(super) fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
             .map(|invite| ServerMsg::Inviting { id, invite, code: i.code }),
         FromDaemon::JoinAsked(j) => join_asked_of(j),
         FromDaemon::JoinEnded(j) => outcome_of(j.outcome).map(|outcome| ServerMsg::JoinEnded { join: j.join, outcome }),
-        FromDaemon::InviteOver(o) => how_of(o.how).map(|how| ServerMsg::InviteOver { how }),
+        FromDaemon::InviteOver(o) => invite_end_of(o.how).map(|how| ServerMsg::InviteOver { how }),
         other => return Taken::Not(other),
     };
     Taken::Mine(read)
@@ -80,7 +80,7 @@ pub(super) fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
         ServerMsg::JoinEnded { join, outcome } => {
             FromDaemon::JoinEnded(wire::JoinEnded { join: *join, outcome: Some(wire_outcome(outcome)) })
         }
-        ServerMsg::InviteOver { how } => FromDaemon::InviteOver(wire::InviteOver { how: Some(wire_how(how)) }),
+        ServerMsg::InviteOver { how } => FromDaemon::InviteOver(wire::InviteOver { how: Some(wire_invite_end(how)) }),
         _ => return None,
     })
 }
@@ -139,7 +139,7 @@ fn wire_outcome(outcome: &JoinOutcome) -> Outcome {
     }
 }
 
-fn how_of(how: Option<How>) -> Result<InviteEnd> {
+pub(in crate::m1) fn invite_end_of(how: Option<How>) -> Result<InviteEnd> {
     Ok(match required("how the invite ended", how)? {
         How::UsedBy(by) => InviteEnd::Used { by },
         How::Expired(_) => InviteEnd::Expired,
@@ -149,7 +149,7 @@ fn how_of(how: Option<How>) -> Result<InviteEnd> {
     })
 }
 
-fn wire_how(how: &InviteEnd) -> How {
+pub(in crate::m1) fn wire_invite_end(how: &InviteEnd) -> How {
     use wire::invite_over::{Expired, Failed, Revoked, SessionEnded};
     match how {
         InviteEnd::Used { by } => How::UsedBy(by.clone()),

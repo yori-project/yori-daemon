@@ -23,9 +23,8 @@ impl Client {
     /// either), come as [`Event::History`] between the size and the first
     /// `Redraw`, at the link's own pace. For a pane showing a terminal it
     /// hasn't shown before; attaching again after a reconnect never asks
-    /// for it, since the screen keeps its own. A daemon without it is
-    /// attached as by [`Client::attach`]. The daemon sends it only where
-    /// it would send the screen: what this connection may watch.
+    /// for it, since the screen keeps its own. The daemon sends it only
+    /// where it would send the screen: what this connection may watch.
     pub async fn attach_with_history(&self, terminal: &TerminalId, size: Size) -> Result<Attachment, Error> {
         self.attach_as(terminal, size, true).await
     }

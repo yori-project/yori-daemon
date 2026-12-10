@@ -4,8 +4,9 @@
 //! a key removed from the trust store loses its grant at once and is told
 //! why, as in legacy; a client that closes its side gets every answer;
 //! and members are refused as in legacy (`roles`); a session's layout,
-//! the pins and the private move (`structure`). Every home a scratch
-//! one.
+//! the pins and the private move (`structure`); a terminal's history
+//! before attaching (`history`) and each session's history
+//! (`session_history`). Every home a scratch one.
 
 use bytes::Bytes;
 use std::sync::Arc;
@@ -25,8 +26,10 @@ use yori_proto::{
 
 mod access;
 mod access_members;
+mod history;
 mod pairing;
 mod roles;
+mod session_history;
 mod structure;
 
 const WAIT: Duration = Duration::from_secs(30);

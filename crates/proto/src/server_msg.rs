@@ -281,12 +281,11 @@ pub enum ServerMsg {
     SessionsEnded { id: u64, sessions: Vec<EndedSession> },
     /// Session `session`'s history has a new entry, as it was recorded: only to
     /// a subscription of an Owner of the machine (of every session, or of that
-    /// one) that said hello in 22 or later, so an open history is kept current
-    /// without asking again. No event: it takes no `seq`, so an owner of 21 or
-    /// older, never sent it, sees no gap, and it isn't kept for resuming:
-    /// a client reads what it shows again on every `Snapshot` and
-    /// `Resumed`. It comes for a session removed too (its last entries).
-    /// Version 22 (`"session-history"`).
+    /// one), so an open history is kept current without asking again. No
+    /// event: it takes no `seq`, so a member, never sent it, sees no gap, and
+    /// it isn't kept for resuming: a client reads what it shows again on
+    /// every `Snapshot` and `Resumed`. It comes for a session removed too
+    /// (its last entries). Version 22 (`"session-history"`).
     HistoryAdded { session: u64, entry: HistoryEntry },
     // Channel 0. Version 25 ([`ORCHESTRATE_SINCE`]); only
     // ever answers to its requests, so never sent to an older client.

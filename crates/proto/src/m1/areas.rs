@@ -33,6 +33,7 @@ const AREAS: &[Area] = &[
     super::structure::AREA,
     access::AREA,
     handover::AREA,
+    super::history::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each

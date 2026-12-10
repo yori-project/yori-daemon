@@ -640,8 +640,7 @@ pub enum ClientMsg {
     /// [`MAX_HISTORY_PAGE`](crate::MAX_HISTORY_PAGE)) before entry number
     /// `before`, or the newest of all. Reply `SessionHistory`. Anyone else is
     /// refused as for a session they may not see. Version 22
-    /// (`"session-history"`): a daemon of an older version refuses only this
-    /// request.
+    /// (`"session-history"`).
     SessionHistory {
         id: u64,
         session: String,

@@ -17,7 +17,7 @@ impl Client {
     /// older ones are kept. `session` is its id, or its name; a session
     /// removed whose history is kept, by its id
     /// ([`Client::ended_sessions`]). Anyone else is refused as for a session
-    /// they may not see. Needs [`Feature::SessionHistory`](crate::Feature::SessionHistory).
+    /// they may not see.
     pub async fn session_history(
         &self,
         session: &SessionId,
@@ -30,15 +30,14 @@ impl Client {
 
     /// The sessions of this client's machine that were removed and whose
     /// history it keeps (30 days), the one that ended last first. An Owner
-    /// of the machine only. Needs [`Feature::SessionHistory`](crate::Feature::SessionHistory).
+    /// of the machine only.
     pub async fn ended_sessions(&self) -> Result<Vec<EndedSession>, Error> {
         let core = self.core.clone();
         self.runtime.run(async move { core.ended_sessions().await }).await?
     }
 
     /// Each new entry of this machine's session histories, as its daemon
-    /// records it, on a client of an Owner of the machine
-    /// whose daemon offers [`Feature::SessionHistory`](crate::Feature::SessionHistory); and
+    /// records it, on a client of an Owner of the machine; and
     /// [`HistoryNews::ReadAgain`] after a reconnect that came back with a
     /// fresh snapshot, when some may have been missed. Nothing is polled.
     pub fn history_news(&self) -> HistoryNewsList {

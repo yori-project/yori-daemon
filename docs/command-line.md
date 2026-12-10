@@ -384,8 +384,7 @@ interface.
   `session` is the session's id or name, or the id of a removed one whose
   history is kept, `client.ended_sessions()` listing those
   (`EndedSession { id, name, ended, entries }`). A member is refused as
-  for a session they may not see; a daemon without `"session-history"`
-  is refused at once, saying that machine's `yori` is older.
+  for a session they may not see.
   `client.history_news()` gives `HistoryNewsList`, whose `next()` (or
   `try_next()`) is `HistoryNews::Entry { session, entry }` for each new
   entry of any of that machine's sessions as it is recorded
@@ -601,8 +600,7 @@ interface.
   `yori_vt::Screen::end_history`, and the `Redraw` applied to that same
   screen, they make its scrollback. Fed bytes are granted back as output's
   are, so a slow link takes them at its own pace. Attaching again after a
-  reconnect never asks for it; a daemon without `"history"` is attached as
-  by `attach`. A redraw
+  reconnect never asks for it. A redraw
   always comes after the size it is at: after catching up, the new
   driver and size, then the redraw. Who drives, who watches, who looks and the size
   are told as the latest when they change several times before the app
@@ -1911,7 +1909,7 @@ whose history is kept (`#id  name  ended <time>  N entries`, or `--json`);
 `yori history <name or #id> --ended` reads one of them (a name naming
 several is refused, listing their ids). Only an owner of that machine
 reads it, the daemon deciding: anyone else is told `no session called
-"api"`. A daemon too old to keep histories says so.
+"api"`.
 
 ## The command line: chat
 
