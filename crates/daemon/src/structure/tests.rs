@@ -457,7 +457,7 @@ fn the_file_keeps_every_sessions_tabs_and_the_pins_privately_and_leaves_a_newer_
     let Loaded::Read(back) = load(&home).unwrap() else { panic!("not read back") };
     assert_eq!(back.file, kept);
     assert_eq!(std::fs::metadata(file(&home)).unwrap().permissions().mode() & 0o777, 0o600);
-    // A newer build's: left alone.
+    // A later release's: left alone.
     let mut newer = (FORMAT + 1).to_be_bytes().to_vec();
     newer.extend([1, 2, 3]);
     std::fs::write(file(&home), &newer).unwrap();

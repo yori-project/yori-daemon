@@ -247,7 +247,7 @@ fn a_tab_whose_parts_arent_one_layout_is_kept_unseen_saying_why() {
         (vec![pane(1, 1, &[]), split(2, RIGHT, 5000, 3, 4), split(3, RIGHT, 5000, 2, 4)], "is in two splits"),
         (vec![pane(1, 1, &[]), split(2, RIGHT, 5000, 3, 3)], "is in two splits"),
         (vec![split(1, 0, 5000, 2, 3), pane(2, 1, &[]), pane(3, 2, &[])], "split #0000000000000001 has no axis"),
-        (vec![split(1, RIGHT, 70_000, 2, 3), pane(2, 1, &[]), pane(3, 2, &[])], "ratio 70000 is past any ratio"),
+        (vec![split(1, RIGHT, 70_000, 2, 3), pane(2, 1, &[]), pane(3, 2, &[])], "ratio 70000 is out of range"),
         (vec![split(1, RIGHT, 0, 2, 3), pane(2, 1, &[]), pane(3, 2, &[])], "ratio is between 1 and 9999"),
         (vec![[number(1, 1), super::later::message(2, &[])].concat()], "neither a pane nor a split"),
     ];

@@ -3,9 +3,9 @@
 //! the daemon knows a token it made even once it knows the terminal no
 //! more (its record lost while its holder isn't answering, or it ended
 //! long ago). A call carrying such a token is refused, never taken for one
-//! from outside every terminal, which acts as an Owner. A token keeps the
-//! form the sweep and the holders look for, 32 hex digits: 8 random bytes,
-//! then the first 8 bytes of their HMAC-SHA256.
+//! from outside every terminal, which acts as the machine's owner. A token
+//! keeps the form the sweep and the holders look for, 32 hex digits: 8
+//! random bytes, then the first 8 bytes of their HMAC-SHA256.
 //!
 //! The key is made once for a home and kept beside `device.key`, as
 //! private as it is (0600, never read through a symlink, never logged or

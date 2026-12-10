@@ -2,10 +2,10 @@
 //! token a daemon makes is signed with its home's key, so one of its own
 //! that names no terminal it knows (one that ended long ago, or whose
 //! record is lost while its holder isn't answering) is refused, never
-//! taken for a process outside every terminal, which acts as an Owner.
-//! An ended terminal's token keeps naming its starter across restarts and
-//! hand-overs; a token of another home, or a made-up one, is outside, as
-//! before.
+//! taken for a process outside every terminal, which acts as the machine's
+//! owner. An ended terminal's token keeps naming its starter across
+//! restarts and hand-overs; a token of another home, or a made-up one, is
+//! outside, as before.
 //!
 //! The process carrying a token is this test binary run as a client with
 //! that token in its environment: as a process a terminal left behind
@@ -129,7 +129,10 @@ async fn a_token_whose_terminal_waits_for_its_holder_is_refused_until_it_answers
 /// nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_token_key_replaced_meanwhile_is_said_as_the_next_daemon_starts() {
-    const SAID: &str = "signed with another key than terminal-tokens.key holds now";
+    const SAID: &str = "yori: the terminals' tokens were signed with another key than terminal-tokens.key holds now \
+                        (it was replaced, removed or couldn't be read): a call carrying a token the old key signed, \
+                        of a terminal this daemon doesn't know, is taken as from outside every terminal: it acts as \
+                        this machine's owner";
     let scratch = Scratch::new("tk");
     let first = daemon(&scratch, None).await;
     let mut alice = Client::connect(&first, "alice", Grant::Machine).await;

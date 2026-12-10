@@ -36,7 +36,7 @@
 //!
 //! Who has a role is read under the relay's lock as each change is
 //! decided ([`RolesOf`]). While it can't be read (the trust store is left
-//! alone: a newer build's, or one needing a feature this build lacks)
+//! alone: a later release's, or one needing a feature this release lacks)
 //! nothing is changed and nobody is asked out.
 
 mod bounds;
@@ -85,7 +85,9 @@ use tokio::sync::watch as told;
 use yori_chat::{Clock, Time};
 use yori_net::DeviceKey;
 use yori_proto::chat_id::Next;
-use yori_proto::{CannotFollow, ChatDevice, ChatItem, ChatPost, ChatRefusal, ChatStatus, FileLeftAlone, WhyWaits};
+use yori_proto::{
+    CannotFollow, ChatDevice, ChatItem, ChatPost, ChatRefusal, ChatStatus, FileLeftAlone, FileSetAside, WhyWaits,
+};
 
 /// The machine's own clock.
 pub(crate) struct WallClock;
@@ -182,6 +184,8 @@ struct Inner {
     /// The sessions whose kept chat couldn't be had back when it was read,
     /// and why it waits: read again at each ask and tending.
     left_alone: BTreeMap<u64, WhyWaits>,
+    /// Each chat found damaged and set aside, and where its copy went.
+    set_aside: Vec<FileSetAside>,
     store: Option<Store>,
     clock: Arc<dyn Clock>,
     bounds: Bounds,
@@ -229,6 +233,7 @@ impl ChatRelays {
             chats: BTreeMap::new(),
             too_new: BTreeMap::new(),
             left_alone: BTreeMap::new(),
+            set_aside: Vec::new(),
             store: home.map(|home| Store::new(home, setup.disk.clone())),
             clock: setup.clock,
             bounds: setup.bounds,
@@ -268,6 +273,11 @@ impl ChatRelays {
     /// why: left alone, for the daemon's status to say.
     pub fn left_alone(&self) -> Vec<FileLeftAlone> {
         self.inner.lock().unwrap().too_new.values().cloned().collect()
+    }
+
+    /// Each chat found damaged and set aside, and where its copy went.
+    pub fn set_aside(&self) -> Vec<FileSetAside> {
+        self.inner.lock().unwrap().set_aside.clone()
     }
 
     /// Told of every change to `session`'s chat.

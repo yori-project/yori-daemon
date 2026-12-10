@@ -55,7 +55,7 @@ async fn answer_preamble<W: AsyncWrite + Unpin>(w: &mut W, offered: Majors) -> R
     let answer = answer_to(offered);
     w.write_all(&encode_answer(&answer)).await.context("answering the preamble")?;
     match answer {
-        Answer::Chosen(number) => Major::numbered(number).context("a major this build doesn't speak was chosen"),
+        Answer::Chosen(number) => Major::numbered(number).context("a major this release doesn't speak was chosen"),
         Answer::Refused(why) => bail!("refused a preamble: {why}"),
     }
 }

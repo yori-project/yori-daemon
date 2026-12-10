@@ -73,16 +73,18 @@ fn told(told: Told) -> Option<Heard> {
     let not_answered = |id, why| Some(Heard::NotAnswered { id, why });
     match told {
         Told::Message { channel, msg } => Some(Heard::Message(channel, Box::new(msg))),
-        Told::Unsupported(unknown) => {
-            not_answered(unknown.id, format!("the daemon doesn't know this request (field {})", unknown.field))
-        }
+        Told::Unsupported(unknown) => not_answered(
+            unknown.id,
+            format!("the daemon doesn't know this request (field {}): it runs an older release", unknown.field),
+        ),
         Told::Refused(refusal) => {
             Some(Heard::Message(0, Box::new(ServerMsg::Error { id: Some(refusal.id), message: refusal.why })))
         }
         Told::Unreadable { id, why, .. } if id != 0 => not_answered(id, format!("its answer couldn't be read: {why}")),
-        Told::Unknown { id, field, .. } if id != 0 => {
-            not_answered(id, format!("its answer couldn't be read: of a kind this build doesn't know (field {field})"))
-        }
+        Told::Unknown { id, field, .. } if id != 0 => not_answered(
+            id,
+            format!("its answer couldn't be read: of a kind this release doesn't know (field {field})"),
+        ),
         Told::Unreadable { .. } | Told::ChangeUnread { .. } | Told::Unknown { .. } => None,
     }
 }
@@ -100,12 +102,12 @@ mod tests {
         let unknown = m1::encode_unsupported(&m1::Unsupported { channel: 0, id: 1, field: 900 });
         let e = asked_and_answered(unknown).await;
         let not_answered = e.downcast_ref::<NotAnswered>().expect("not answered");
-        assert_eq!(not_answered.0, "the daemon doesn't know this request (field 900)");
+        assert_eq!(not_answered.0, "the daemon doesn't know this request (field 900): it runs an older release");
         // `FromDaemon`'s field 900, empty, answering request 1: a kind no release has.
         let later = vec![0x10, 1, 0xa2, 0x38, 0];
         let e = asked_and_answered(later).await;
         let not_answered = e.downcast_ref::<NotAnswered>().expect("not answered");
-        assert_eq!(not_answered.0, "its answer couldn't be read: of a kind this build doesn't know (field 900)");
+        assert_eq!(not_answered.0, "its answer couldn't be read: of a kind this release doesn't know (field 900)");
         let e = asked_and_answered(m1::encode_refusal(&m1::Refusal { id: 1, why: "refused by itself".into() })).await;
         assert!(e.downcast_ref::<NotAnswered>().is_none(), "{e:#}");
         assert_eq!(format!("{e:#}"), "refused by itself");

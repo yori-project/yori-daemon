@@ -411,7 +411,9 @@ async fn a_legacy_client_of_any_version_but_0_1_1s_is_refused_saying_to_update_t
         let (mut rd, mut wr) = legacy_connection(&daemon);
         proto::send_hello(&mut wr, &Hello { version, name: "other".into() }).await.unwrap();
         let greeting = proto::recv_greeting(&mut rd).await.unwrap().unwrap();
-        let why = format!("this machine runs Yori {release}, which speaks to 0.1.1 and later: update the other side");
+        let why = format!(
+            "this machine runs Yori {release}, which speaks to 0.1.1 and later: update the Yori connecting to it"
+        );
         assert_eq!(greeting, Greeting::Refused(why), "version {version}");
     }
 }

@@ -733,7 +733,7 @@ async fn restart_says_each_file_the_new_daemon_left_as_it_is_as_yori_holders_doe
     let out = m.cmd(&new).arg("restart").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
-    let line = "trust file left as it is: it is in file major 99, newer than this release reads";
+    let line = "trust file left as it is: a later release wrote it (file major 99)";
     let lines: Vec<&str> = said.trim().lines().collect();
     assert_eq!(lines.last(), Some(&line), "said after the summary: {said}");
     let holders = m.cmd(&new).arg("holders").output().unwrap();
@@ -1590,7 +1590,7 @@ async fn install_refuses_a_build_that_cant_take_over_even_forced_and_installs_no
         let out = install.output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(!out.status.success(), "{said}");
-        let why = format!("{} is in file major 1 of notes", note.display());
+        let why = format!("{} (notes file) is in file major 1", note.display());
         assert!(said.contains(&why) && said.contains("nothing was replaced"), "{force:?}: {said}");
         assert!(!dir.join("yori").exists(), "nothing was installed: {said}");
         serving.abort();
@@ -1642,7 +1642,7 @@ async fn a_successor_that_doesnt_read_a_chat_folder_file_is_refused_naming_it() 
     successor.files.retain(|reading| reading.kind != "chat-state");
     let why = asking.refused(ClientMsg::Handover { id: 1, successor, force: true, check: true }).await;
     let major = chat_state.reads.end();
-    assert!(why.contains(&format!("{} is in file major {major} of chat-state", state.display())), "{why}");
+    assert!(why.contains(&format!("{} (chat-state file) is in file major {major}", state.display())), "{why}");
     assert!(!why.contains("corrupt") && !why.contains("pieces"), "{why}");
     let successor = yori_daemon::this_build_as_successor(release, "nextbuild000", &clients);
     let asked = ClientMsg::Handover { id: 1, successor, force: false, check: true };
@@ -2710,7 +2710,7 @@ async fn a_restart_in_place_onto_a_successor_that_cant_take_over_is_refused_copy
     let mut successor = successor_at(&installed);
     successor.holder_majors.retain(|&major| major != 1);
     let why = asking.refused(ClientMsg::HandoverInPlace { id: 1, successor, force: true }).await;
-    assert!(why.contains("run in a holder of protocol major 1, which it doesn't speak"), "{why}");
+    assert!(why.contains("a holder of protocol major 1, which it doesn't speak, runs"), "{why}");
     assert!(!m.copy_of(&build_id(&installed)).exists(), "nothing was copied");
     drop(asking);
     // Nothing was handed over: the daemon still serves, and starts terminals.
@@ -2877,7 +2877,10 @@ async fn a_successor_whose_home_was_made_again_while_it_waited_refuses_and_the_n
     let fresh = m.children.lock().unwrap()[2].id();
     drop(asking); // the daemon handing over exits, letting go of the old home's lock
     let ended = lines_until(&said, "<closed>");
-    let replaced = format!("the home {} was replaced while this daemon waited for its lock", m.home.display());
+    let replaced = format!(
+        "the home {} was removed, or removed and made again, while this daemon waited for it",
+        m.home.display()
+    );
     assert!(ended.iter().any(|l| l.contains(&replaced)), "{ended:?}");
     assert!(!m.children.lock().unwrap()[1].wait().unwrap().success());
     let status = m.connect().await.status().await;

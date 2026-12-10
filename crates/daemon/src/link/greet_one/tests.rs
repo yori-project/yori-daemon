@@ -76,7 +76,7 @@ async fn a_holder_that_hangs_up_within_its_list_is_reached_again() {
     let mut pieces = pieces((1..=300).map(long).collect());
     pieces.truncate(1);
     let Handshake::Unspoken(unspoken) = reach(frames(pieces)).await else { panic!("adopted with part of its list") };
-    assert!(unspoken.why.contains("hung up within its list of terminals"), "{}", unspoken.why);
+    assert_eq!(unspoken.why, "it hung up partway through its list of terminals");
     assert!(!unspoken.never, "it may yet answer");
     assert_eq!(unspoken.introduced.map(|i| i.hello.build), Some("bbbbbbbbbbbb".into()));
 }

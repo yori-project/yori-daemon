@@ -72,7 +72,7 @@ fn direct_paths_of(number: i32) -> Result<DirectPaths> {
         Ok(wire::DirectPaths::On) => Ok(DirectPaths::On),
         Ok(wire::DirectPaths::OffNetworksUnreadable) => Ok(DirectPaths::OffNetworksUnreadable),
         Ok(wire::DirectPaths::Unspecified) => bail!("whether direct paths are on is missing"),
-        Err(_) => bail!("direct paths {number}, which this build doesn't know"),
+        Err(_) => bail!("direct paths {number}, which this release doesn't know"),
     }
 }
 

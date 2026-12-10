@@ -44,7 +44,10 @@ impl Trust {
             m.addresses.retain(|a| seen.insert(a.clone()));
             m.addresses.truncate(crate::address::MAX_ADDRESSES);
             if replaces_unread(&m.gives, &gives) {
-                let note = format!("{} gave this home what this release can't read: it gives what it says now", m.name);
+                let note = format!(
+                    "{} had given this home access this release can't read: replaced by what it gives now",
+                    m.name
+                );
                 self.notes.push(note);
             }
             m.gives = OrUnknown::Known(merged(&m.gives, gives));

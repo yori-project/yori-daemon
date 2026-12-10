@@ -124,7 +124,7 @@ fn added_of(number: i32) -> Result<Added> {
         Ok(WireAdded::Pair) => Ok(Added::Pair),
         Ok(WireAdded::Ssh) => Ok(Added::Ssh),
         Ok(WireAdded::Unspecified) => bail!("how the device was added is missing"),
-        Err(_) => bail!("a device added in way {number}, which this build doesn't know"),
+        Err(_) => bail!("a device added in way {number}, which this release doesn't know"),
     }
 }
 

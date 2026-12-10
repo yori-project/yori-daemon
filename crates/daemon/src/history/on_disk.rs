@@ -15,7 +15,7 @@ use yori_proto::{HistoryEntry, LeftAlone};
 
 /// What a history file starts with (`yorihist`, then its format): this
 /// build writes [`FORMAT`] and reads every format a released build wrote;
-/// a newer build's is left as it is.
+/// a later release's is left as it is.
 pub(super) const FILE_FORMAT: FileFormat =
     FileFormat { magic: b"yorihist", writes: FORMAT, reads: legacy::OLDEST..=FORMAT, what: "a session history" };
 
@@ -118,7 +118,7 @@ pub(super) enum Unread {
 /// Why a history file is left as it is.
 #[derive(Debug)]
 pub(super) enum Left {
-    /// A newer build wrote it, in this format.
+    /// A later release wrote it, in this format.
     Newer(u32),
     /// It requires features this build lacks.
     NeedsFeatures(NeedsFeatures),
@@ -137,8 +137,8 @@ impl Left {
 impl std::fmt::Display for Left {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Left::Newer(format) => write!(f, "is a newer yori's (format {format})"),
-            Left::NeedsFeatures(needs) => write!(f, "needs features this yori lacks ({})", needs.lacking.join(", ")),
+            Left::Newer(format) => write!(f, "is a later release's (file major {format})"),
+            Left::NeedsFeatures(needs) => write!(f, "needs features this release lacks ({})", needs.lacking.join(", ")),
         }
     }
 }

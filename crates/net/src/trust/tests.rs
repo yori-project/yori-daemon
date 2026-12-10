@@ -598,7 +598,7 @@ fn a_store_is_saved_privately_read_back_and_a_damaged_one_moved_aside() {
     assert_eq!((mode(&trust_file(&home.0)), mode(&aside::aside_file(&home.0))), (0o600, 0o600));
     assert_eq!(home.names(), [aside::ASIDE_FILE, TRUST_FILE], "what a released build drops, beside it");
     assert!(matches!(load(&home.0), TrustLoad::Read(read) if read == t));
-    // A newer build's is left as it is.
+    // A later release's is left as it is.
     let newer = br#"{"format": 9}"#;
     std::fs::write(trust_file(&home.0), newer).unwrap();
     assert!(matches!(load(&home.0), TrustLoad::LeftAlone(LeftAlone::NewerMajor(9))));

@@ -299,7 +299,7 @@ async fn a_dial_through_a_relay_alone_says_what_is_true_of_a_relay_not_of_a_rout
     let unreached = impatient.dial_through("studio", &[], &through(relay.at(), &studio), ALPN).await.unwrap_err();
     let why = unreached.to_string();
     assert!(why.starts_with(&format!("can't reach studio at the relay {}", relay.at().host())), "{why}");
-    assert!(why.ends_with("studio is at its relay only while it runs and lets this device in through it"), "{why}");
+    assert!(why.ends_with("; it is at its relay only while it runs and lets this device in through it"), "{why}");
     assert!(!why.contains("router") && !why.contains("UDP port"), "{why}");
 
     // With an address of its own tried too, the router in front of it is

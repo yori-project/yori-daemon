@@ -243,7 +243,7 @@ pub(crate) fn read(locked: &Locked) -> Result<(LetInFile, Option<Kept<wire::Chat
         Opened::Missing => Ok((LetInFile::default(), None)),
         Opened::Loaded(Loaded { value, kept }) => Ok((value, Some(kept))),
         Opened::LeftAlone(why) => Err(Failure::Folder(format!(
-            "the devices let in were written by a newer yori ({why}): update yori to let devices in"
+            "the devices let in were written by a later release ({why}): update yori to let devices in"
         ))),
         Opened::Damaged(why) => Err(Failure::Folder(format!("the devices let in can't be read: {why}"))),
     }

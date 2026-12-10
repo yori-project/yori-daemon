@@ -76,12 +76,16 @@ enum Reach<'a> {
 }
 
 impl Reach<'_> {
-    /// Dial it on `yori-pair`: at its addresses named `shown` until it
-    /// says its name; through a relay named by its key, since the dial
-    /// names the relay beside the name, and `shown` would name it twice.
-    async fn dial(self, dialer: &Dialer, shown: &str) -> std::result::Result<Connection, crate::quic::DialError> {
+    /// Dial it on `yori-pair`: at its addresses named "the machine" until
+    /// it says its name, and through a relay named by its key, since the
+    /// dial names the addresses or relay beside the name, and `shown`
+    /// would name them twice.
+    async fn dial(self, dialer: &Dialer) -> std::result::Result<Connection, crate::quic::DialError> {
         match self {
-            Reach::At { addresses, expect } => dialer.dial(shown, addresses, expect, ALPN_PAIR).await,
+            Reach::At { addresses, expect } => {
+                let dialed = dialer.dial("the machine", addresses, expect, ALPN_PAIR).await;
+                dialed.map_err(|e| e.at(&addresses.join(", ")))
+            }
             Reach::Through(through) => dialer.dial_through(&through.machine_by_key(), &[], through, ALPN_PAIR).await,
         }
     }
@@ -142,7 +146,7 @@ impl Joining {
 
     async fn reach(dialer: &Dialer, reach: Reach<'_>, code: &KeyCode, name: &str) -> Result<Joining> {
         let shown = reach.shown();
-        let conn = reach.dial(dialer, &shown).await?;
+        let conn = reach.dial(dialer).await?;
         let (send, recv) = match conn.open_stream().await {
             Ok(s) => s,
             Err(e) => bail!("{}", refusal(&conn).await.unwrap_or_else(|| format!("{e:#}"))),

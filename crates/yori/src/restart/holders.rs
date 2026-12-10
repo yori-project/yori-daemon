@@ -7,7 +7,7 @@ use super::restarted::ended;
 use crate::home;
 use crate::ls::count;
 use anyhow::Result;
-use yori_proto::{DaemonStatus, FileLeftAlone, FileSetAside, LimitsStatus, MemoryGuard, ProcessCap};
+use yori_proto::{DaemonStatus, FileLeftAlone, FileSetAside, LeftAlone, LimitsStatus, MemoryGuard, ProcessCap};
 
 pub async fn holders(target: &crate::machines::Target, dials: &yori_client::Dials) -> Result<()> {
     let mut running = match target {
@@ -51,15 +51,26 @@ pub(super) fn holders_lines(s: &DaemonStatus) -> Vec<String> {
 
 /// A line for each file the daemon left as it is, and why, and for each
 /// it found damaged and set aside, and where its copy went: what each held
-/// is lost to the daemon until someone acts on it. `yori holders` and
-/// `yori restart` both say them.
+/// is lost to the daemon until someone acts on it. `yori holders` and `yori
+/// restart` both say them.
 pub(super) fn files_lines(s: &DaemonStatus) -> Vec<String> {
-    let left = s.left_alone.iter().map(|FileLeftAlone { kind, why }| format!("{kind} file left as it is: {why}"));
+    let left =
+        s.left_alone.iter().map(|FileLeftAlone { kind, why }| format!("{kind} file left as it is: {}", left_why(why)));
     let set_aside = s.set_aside.iter().map(|FileSetAside { kind, copy }| match copy {
-        Some(copy) => format!("{kind} file was damaged: set aside, its copy is at {copy}"),
+        Some(copy) => format!("{kind} file was damaged and set aside: its copy is at {copy}"),
         None => format!("{kind} file was damaged and couldn't be set aside: left as it is"),
     });
     left.chain(set_aside).collect()
+}
+
+/// Why the daemon left a file as it is, in this client's words: this
+/// `yori` may be another release than the daemon, so the daemon is named,
+/// never "this release".
+fn left_why(why: &LeftAlone) -> String {
+    match why {
+        LeftAlone::NewerMajor(major) => format!("a later release wrote it (file major {major})"),
+        LeftAlone::Lacks(features) => format!("it needs features the running daemon lacks: {}", features.join(", ")),
+    }
 }
 
 /// What `yori holders` says of terminals: those whose screen is
@@ -137,7 +148,6 @@ fn cap(cap: &ProcessCap) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yori_proto::LeftAlone;
 
     #[test]
     fn each_file_left_as_it_is_or_set_aside_is_said_with_why_or_where_its_copy_went() {
@@ -164,9 +174,9 @@ mod tests {
         assert_eq!(
             files_lines(&status),
             [
-                "sessions file left as it is: it is in file major 2, newer than this release reads",
-                "trust file left as it is: it needs features this release lacks: expiring-devices",
-                "structure file was damaged: set aside, its copy is at /h/state/structure.state.damaged",
+                "sessions file left as it is: a later release wrote it (file major 2)",
+                "trust file left as it is: it needs features the running daemon lacks: expiring-devices",
+                "structure file was damaged and set aside: its copy is at /h/state/structure.state.damaged",
                 "sessions file was damaged and couldn't be set aside: left as it is",
             ]
         );

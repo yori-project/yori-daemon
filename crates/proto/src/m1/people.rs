@@ -15,7 +15,7 @@ pub(super) fn role_of(number: i32) -> Result<Role> {
         Ok(wire::Role::Editor) => Ok(Role::Editor),
         Ok(wire::Role::Owner) => Ok(Role::Owner),
         Ok(wire::Role::Unspecified) => bail!("a role is missing"),
-        Err(_) => bail!("role {number} isn't one this build knows"),
+        Err(_) => bail!("role {number} isn't one this release knows"),
     }
 }
 

@@ -26,7 +26,7 @@ fn no_edit_takes_an_id_or_a_terminal_a_tab_kept_unseen_holds() {
     let terminal = api_terminal;
     let by = Editing { session: "api", terminal: &terminal, on: "laptop", kept: &kept };
     let edit = |tabs: &[Tab], edit: Arrange| arrange(tabs, &mut Gone::default(), &edit, &by).map_err(|e| e.to_string());
-    let in_kept = "api/5 is in a pane of a newer build's tab, kept as it is";
+    let in_kept = "api/5 is in a pane of a later release's tab, kept as it is";
     let taken = |id: u64| format!("the id {} is taken: choose another", yori_proto::id_address(id));
     // The first tabs of a session whose only tabs are kept.
     assert_eq!(edit(&[], Arrange::Begin { tabs: vec![one_tab(100, 101, 5)] }).unwrap_err(), in_kept);

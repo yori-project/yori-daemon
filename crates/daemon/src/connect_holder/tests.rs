@@ -66,7 +66,8 @@ async fn records_that_disagree_on_a_major_are_said_and_the_highest_is_taken() {
     daemon.records.lock().unwrap().insert((9, 1), record("4242.sock", 9, 1));
     assert_eq!(daemon.holder_major(&socket).await.unwrap(), 1);
     let said = said.lock().unwrap().join("\n");
-    assert!(said.contains("4242.sock say majors {0, 1}; taking 1"), "{said}");
+    let line = format!("yori: the records of the holder on {} say protocol majors 0 and 1; taking 1", socket.display());
+    assert!(said.contains(&line), "{said}");
 }
 
 #[tokio::test]

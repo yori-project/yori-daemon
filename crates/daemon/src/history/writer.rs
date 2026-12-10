@@ -94,7 +94,7 @@ impl History {
     }
 
     /// Hand `op` to the writer: whether there is one to take it. Nothing is
-    /// written of a session whose files a newer build wrote.
+    /// written of a session whose files a later release wrote.
     pub(super) fn send(&self, op: Op) -> bool {
         let session = match &op {
             Op::Append { id, .. } | Op::Whole { id, .. } | Op::Typing { id, .. } | Op::Delete { id } => Some(*id),

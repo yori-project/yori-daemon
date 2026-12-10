@@ -90,13 +90,13 @@ fn a_stamp_or_a_file_missing_a_time_or_past_a_seconds_nanoseconds_refuses_that_m
     let write = ToDaemon::WriteFile(wire::WriteFile { path: "/a".into(), size: 1, unchanged: Some(stamp) });
     let frame = wire::ToDaemon { channel: 0, id: 6, message: Some(write) }.encode_to_vec();
     let Request::Refused(Refusal { id: 6, why }) = decode_request(&frame).unwrap() else { panic!("not refused") };
-    assert_eq!(why, "when the file was modified is missing");
+    assert_eq!(why, "the file's modification time is missing");
     assert_eq!(unreadable(FromDaemon::Edited(wire::Edited { file: None })), "the file is missing");
     let past = Some(wire::Modified { secs: 1, nanos: 1_000_000_000 });
     let file = wire::FileInfo { modified: past, changed: Some(wire::Modified::default()), ..Default::default() };
     assert_eq!(
         unreadable(FromDaemon::Edited(wire::Edited { file: Some(file) })),
-        "when the file was modified has 1000000000 nanoseconds, past 999999999"
+        "the file's modification time has 1000000000 nanoseconds, past 999999999"
     );
 }
 
@@ -115,7 +115,7 @@ fn a_folders_entry_of_a_kind_this_build_doesnt_know_is_anything_else() {
 #[test]
 fn an_execs_output_from_a_stream_this_build_doesnt_know_is_unreadable() {
     let output = wire::ExecOutput { stream: 7, bytes: b"x".to_vec() };
-    assert_eq!(unreadable(FromDaemon::ExecOutput(output)), "output 7 isn't one this build knows");
+    assert_eq!(unreadable(FromDaemon::ExecOutput(output)), "output 7 isn't one this release knows");
 }
 
 #[test]

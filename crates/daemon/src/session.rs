@@ -233,7 +233,7 @@ pub struct Sessions {
     /// What took the pins and groups it no longer has.
     pins_gone: Gone,
     /// Why no structure can be changed, if it can't: the structure file is
-    /// a newer build's, left alone.
+    /// a later release's, left alone.
     read_only: Option<String>,
     /// The tabs the structure file kept for sessions not here: while the
     /// daemon starts, each session takes its own as it comes back; after,

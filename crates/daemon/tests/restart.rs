@@ -2349,7 +2349,7 @@ async fn exited_screens_are_kept_when_the_sessions_file_is_a_newer_builds_or_was
         for id in [0x11u64, 0x22] {
             state::save_screen(&home.0, id, b"last screen").unwrap();
         }
-        // A newer build's file, or one of this format that can't be decoded.
+        // A later release's file, or one of this format that can't be decoded.
         let mut bytes = header.to_be_bytes().to_vec();
         bytes.extend([0xff; 16]);
         std::fs::write(state::sessions_file(&home.0), &bytes).unwrap();

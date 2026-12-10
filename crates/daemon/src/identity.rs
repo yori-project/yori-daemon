@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use yori_net::trust::{self, Trust, TrustLoad};
 use yori_net::{DeviceKey, KeyFile, PublicKey, key};
-use yori_proto::{FileLeftAlone, KeyInfo, LeftAlone, Role};
+use yori_proto::{FileLeftAlone, FileSetAside, KeyInfo, LeftAlone, Role};
 
 /// The identity files a write may leave a temp of.
 const FILES: &[&str] = &[key::KEY_FILE, trust::TRUST_FILE, trust::aside::ASIDE_FILE];
@@ -42,6 +42,8 @@ pub struct Identity {
     /// What it couldn't use when it started, each saying what it did
     /// instead: settings ignored, a key made anew, a trust store moved aside.
     problems: Mutex<Vec<String>>,
+    /// The trust store, when it was found damaged and set aside.
+    set_aside: Option<FileSetAside>,
 }
 
 /// The trust store, as the daemon holds it.
@@ -73,7 +75,7 @@ impl Identity {
             None => (Settings::default(), Vec::new()),
         };
         let name = settings.name.clone().unwrap_or_else(|| yori_net::name::machine_name(&host_name()));
-        let mut on_disk = None;
+        let (mut on_disk, mut set_aside) = (None, None);
         // Said in the log when the daemon starts, but no problem.
         let mut said_early: Vec<String> = Vec::new();
         let (key, trust) = match home {
@@ -119,14 +121,7 @@ impl Identity {
                     }
                     TrustLoad::LeftAlone(why) => Store::LeftAlone(why),
                     TrustLoad::Damaged { why, aside } => {
-                        let moved = match aside {
-                            Some(p) => format!("it was moved to {}", p.display()),
-                            None => "it couldn't even be moved aside".into(),
-                        };
-                        problems.push(format!(
-                            "{} couldn't be read ({why}); {moved}, so nobody is trusted until you pair again",
-                            trust::TRUST_FILE
-                        ));
+                        set_aside = Some(trust_set_aside(&why, aside.as_deref(), &mut problems));
                         Store::Read(reserving(Trust::default()))
                     }
                 };
@@ -154,6 +149,7 @@ impl Identity {
             on_disk: Mutex::new(on_disk),
             notes: Mutex::new(Vec::new()),
             problems: Mutex::new(problems),
+            set_aside,
         };
         (identity, said)
     }
@@ -219,6 +215,12 @@ impl Identity {
             Store::LeftAlone(why) => Some(FileLeftAlone { kind: trust::KIND.into(), why: why.clone() }),
             Store::Read(_) => None,
         }
+    }
+
+    /// The trust store, if it was found damaged as it started and set
+    /// aside: for the daemon's status to say.
+    pub fn set_aside(&self) -> Option<FileSetAside> {
+        self.set_aside.clone()
     }
 
     /// What it couldn't use when it started (and still can't).
@@ -334,6 +336,20 @@ pub fn trusted_in(t: &Trust, key: &PublicKey) -> Option<Trusted> {
         return None;
     }
     Some(Trusted { name: t.name_of(key)?.to_string(), owner, sessions })
+}
+
+/// The trust store found damaged (`why`) and moved to `aside` (none: it
+/// couldn't be): said among the `problems`, and for the status.
+fn trust_set_aside(why: &str, aside: Option<&Path>, problems: &mut Vec<String>) -> FileSetAside {
+    let moved = match aside {
+        Some(p) => format!("it was moved to {}", p.display()),
+        None => "it couldn't even be moved aside".into(),
+    };
+    problems.push(format!(
+        "{} couldn't be read ({why}); {moved}, so nobody is trusted until you pair again",
+        trust::TRUST_FILE
+    ));
+    FileSetAside { kind: trust::KIND.into(), copy: aside.map(|p| p.display().to_string()) }
 }
 
 fn unusable_key(why: &str) -> String {

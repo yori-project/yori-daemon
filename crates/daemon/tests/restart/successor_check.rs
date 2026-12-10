@@ -19,7 +19,7 @@ use yori_proto::{FileReading, Successor};
 /// whose files 0.1.1 can't read.
 fn going_back_refused() -> String {
     let running = version::release_of(version::current());
-    format!("this machine runs {running}, whose files 0.1.1 can't read; install 0.1.2 or later")
+    format!("this machine runs Yori {running}, whose files 0.1.1 can't read: install 0.1.2 or later")
 }
 
 /// A kind of file the clients of a test daemon keep, in `notes/` of its
@@ -115,7 +115,7 @@ async fn a_successor_that_doesnt_speak_a_running_holders_major_is_refused_naming
     alice.create("work", &["cat"]).await;
     let work = only_terminal(&mut alice).await;
     let speaks_no_major_one = lacking(|s| s.holder_majors.retain(|&major| major != 1));
-    let why = format!("{work} run in a holder of protocol major 1, which it doesn't speak: end them first");
+    let why = format!("a holder of protocol major 1, which it doesn't speak, runs {work}: end them first");
     refused_even_forced(&d, &home.0, &speaks_no_major_one, &why).await;
     // It carries on as it was.
     alice.create("still-starts", &["cat"]).await;
@@ -131,7 +131,7 @@ async fn a_successor_that_doesnt_speak_legacy_is_refused_naming_the_terminals_of
     let mut alice = Client::connect(&d).await;
     let old = only_terminal(&mut alice).await;
     let speaks_no_legacy = lacking(|s| s.holder_majors.retain(|&major| major != 0));
-    let why = format!("{old} run in a holder of protocol major 0, which it doesn't speak: end them first");
+    let why = format!("a holder of protocol major 0, which it doesn't speak, runs {old}: end them first");
     refused_even_forced(&d, &home.0, &speaks_no_legacy, &why).await;
     assert_eq!(hand_over(&d, successor("bbbbbbbbbbbb"), true).await, ServerMsg::HandoverOk { id: 1, terminals: 1 });
 }
@@ -146,7 +146,7 @@ async fn a_successor_that_doesnt_read_a_files_major_is_refused_naming_the_file()
     assert!(sessions.exists());
     let reads_no_sessions = lacking(|s| s.files.retain(|f| f.kind != "sessions"));
     let why =
-        format!("{} is in file major {} of sessions, which it doesn't read", sessions.display(), state::FILE_MAJOR);
+        format!("{} (sessions file) is in file major {}, which it doesn't read", sessions.display(), state::FILE_MAJOR);
     refused_even_forced(&d, &home.0, &reads_no_sessions, &why).await;
     alice.end("work").await;
 }
@@ -183,7 +183,7 @@ async fn a_successor_lacking_a_feature_a_file_requires_is_refused_naming_the_fil
     let home = Scratch::new();
     let (d, mut alice) = keeping_notes(&home.0).await;
     let inked = note(&home.0, "inked", 1, &["inks"]);
-    let why = format!("{} needs features of notes it lacks: inks", inked.display());
+    let why = format!("{} (notes file) needs features it lacks: inks", inked.display());
     refused_even_forced(&d, &home.0, &reading_notes(vec![1], &[]), &why).await;
     // One that knows it takes over.
     let knows_inks = reading_notes(vec![1], &["inks"]);
@@ -199,7 +199,7 @@ async fn a_successor_that_doesnt_read_a_file_clients_keep_is_refused_naming_it()
     let home = Scratch::new();
     let (d, mut alice) = keeping_notes(&home.0).await;
     let plain = note(&home.0, "plain", 1, &[]);
-    let why = format!("{} is in file major 1 of notes, which it doesn't read", plain.display());
+    let why = format!("{} (notes file) is in file major 1, which it doesn't read", plain.display());
     refused_even_forced(&d, &home.0, &successor("bbbbbbbbbbbb"), &why).await;
     refused_even_forced(&d, &home.0, &reading_notes(vec![2], &[]), &why).await;
     // Cut short, it doesn't read as a note: no one's to check. Nor is a
@@ -218,7 +218,7 @@ async fn a_successor_that_doesnt_read_the_trust_store_is_refused_naming_it() {
     std::fs::write(&trust, r#"{"format": 1, "devices": []}"#).unwrap();
     let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let reads_no_trust = lacking(|s| s.files.retain(|f| f.kind != "trust"));
-    let why = format!("{} is in file major 1 of trust, which it doesn't read", trust.display());
+    let why = format!("{} (trust file) is in file major 1, which it doesn't read", trust.display());
     refused_even_forced(&d, &home.0, &reads_no_trust, &why).await;
 }
 
@@ -235,7 +235,8 @@ async fn a_successor_that_doesnt_read_the_restart_file_as_written_is_refused_nam
         restart.majors.retain(|&major| major != state::FILE_MAJOR);
     });
     let restart = state::restart_file(&home.0);
-    let why = format!("{} is in file major {} of restart, which it doesn't read", restart.display(), state::FILE_MAJOR);
+    let why =
+        format!("{} (restart file) is in file major {}, which it doesn't read", restart.display(), state::FILE_MAJOR);
     refused_even_forced(&d, &home.0, &reads_no_restart, &why).await;
     alice.end("work").await;
 }
@@ -252,7 +253,7 @@ async fn a_holder_not_answering_whose_major_cant_be_told_is_named_by_its_socket(
     proxy.until_accepted(2).await;
     let socket = home.0.join("holders").join("in-process-proxy.sock");
     std::fs::write(major_file(&socket), "seven\n").unwrap();
-    let why = format!("work/1 run in the holder on {}, whose protocol major can't be told", socket.display());
+    let why = format!("the holder on {}, whose protocol major can't be told", socket.display());
     refused_even_forced(&d, &home.0, &successor("bbbbbbbbbbbb"), &why).await;
     proxy.task.abort();
 }

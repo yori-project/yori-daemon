@@ -88,7 +88,7 @@ pub const MAX_CAPABILITY: usize = 32;
 /// The major pairing is said in on `conn`, as its name settled it: none
 /// on a connection that settled `yori-majors`, which carries no pairing.
 pub fn major_of(conn: &crate::quic::Connection) -> Result<Major> {
-    conn.major().ok_or_else(|| anyhow!("the connection settled no protocol major, so it carries no pairing"))
+    conn.major().ok_or_else(|| anyhow!("the connection agreed on no protocol major, so it can't carry a pairing"))
 }
 
 /// What this build can do in pairing beyond what major 1 began with, as

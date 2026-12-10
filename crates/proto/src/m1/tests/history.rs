@@ -45,10 +45,10 @@ fn page_unread(entries: Vec<wire::HistoryEntry>) -> String {
 fn a_page_with_an_entry_this_build_cant_read_is_its_requests_answer_unread_naming_why() {
     let readable = entry(1, left(kai()));
     let unreadable = [
-        (entry(2, None), "what happened, missing or of a kind this build doesn't know"),
+        (entry(2, None), "what happened, missing or of a kind this release doesn't know"),
         (
             wire::HistoryEntry { what: None, ..entry(2, None) },
-            "what happened, missing or of a kind this build doesn't know",
+            "what happened, missing or of a kind this release doesn't know",
         ),
         (entry(2, Some(What::Left(Left { who: None }))), "who it was is missing"),
         (entry(2, left(wire::Person { fingerprint: Some(vec![7; 7]), ..kai() })), "a fingerprint of 7 bytes, not 8"),
@@ -72,7 +72,7 @@ fn a_later_releases_entry_is_read_as_one_this_build_cant_read() {
     let Told::Unreadable { channel: 0, id: 0, field: ADDED, why } = decode_told(&frame).unwrap() else {
         panic!("read")
     };
-    assert_eq!(why, "what happened, missing or of a kind this build doesn't know");
+    assert_eq!(why, "what happened, missing or of a kind this release doesn't know");
     let empty = told(0, FromDaemon::HistoryAdded(wire::HistoryAdded { session: 7, entry: None }));
     let Told::Unreadable { why, .. } = decode_told(&empty).unwrap() else { panic!("read") };
     assert_eq!(why, "the new entry is missing");

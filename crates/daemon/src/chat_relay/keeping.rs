@@ -14,7 +14,7 @@ use super::Inner;
 use super::session_chat::{ReadBack, SessionChat};
 use super::store::Kept;
 use crate::log::{Log, log};
-use yori_proto::{FileLeftAlone, WhyWaits};
+use yori_proto::{FileLeftAlone, FileSetAside, WhyWaits};
 
 impl Inner {
     /// Read every chat kept: one that can't be had back is moved aside
@@ -49,9 +49,7 @@ impl Inner {
             Ok(Read::Newer(name, file)) => {
                 log!(
                     log,
-                    "yori: the chat of session #{session:016x} is a later release's ({name}, a {} file: {}): left \
-                     alone",
-                    file.kind,
+                    "yori: the chat of session #{session:016x} is a later release's, left as it is: {name}: {}",
                     file.why
                 );
                 self.too_new.insert(session, file);
@@ -138,7 +136,10 @@ impl Inner {
 
     fn set_aside(&mut self, session: u64, why: &str, log: &Log) {
         let Some(store) = &self.store else { return };
-        let aside = store.set_aside(session).map_or_else(|e| format!("{e:#}"), |to| to.display().to_string());
+        let aside = store.set_aside(session);
+        let copy = aside.as_ref().ok().map(|to| to.display().to_string());
+        self.set_aside.push(FileSetAside { kind: super::store::hot_kind().into(), copy });
+        let aside = aside.map_or_else(|e| format!("{e:#}"), |to| to.display().to_string());
         log!(log, "yori: the chat of session #{session:016x} couldn't be read ({why}): moved aside ({aside})");
     }
 
@@ -175,10 +176,8 @@ fn unremoved_said(session: u64, unremoved: &[String], log: &Log) {
 /// understand, when there are any: kept whole and written back.
 fn not_understood_said(session: u64, count: usize, log: &Log) {
     if count > 0 {
-        log!(
-            log,
-            "yori: the chat of session #{session:016x} holds {count} items a later release wrote that this one doesn't understand: kept as they are, never acted on"
-        );
+        let items = crate::file_body::not_understood_items(count);
+        log!(log, "yori: the chat of session #{session:016x} holds {items}: kept as they are, never acted on");
     }
 }
 

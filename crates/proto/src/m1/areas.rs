@@ -181,7 +181,7 @@ pub(super) fn carried() -> (Vec<&'static str>, Vec<&'static str>) {
 fn by_areas<Own, Case>(case: Case, take: impl Fn(&Area, Case) -> Taken<Own, Case>) -> Result<Own> {
     match first_taker(case, AREAS, take) {
         Taken::Mine(read) => read,
-        Taken::Not(_) => bail!("no area of this build reads that message"),
+        Taken::Not(_) => bail!("no area of this release reads that message"),
     }
 }
 

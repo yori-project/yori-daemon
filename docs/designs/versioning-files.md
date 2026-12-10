@@ -34,7 +34,10 @@ Part of [versioning.md](versioning.md) (promises 2, 8 and 10).
   `"required": [...]`, its features, with the same rule: a reader lacking
   one leaves the file alone and says so, and the hand-over check covers it.
   For `trust.json` that means nobody is let in until a release that reads
-  it runs: it fails closed.
+  it runs: it fails closed. A text file has no schema to carry its kind's
+  name, so its kind is named where its reader is: `trust` for
+  `trust.json`, as the daemon's status and a successor's `FileReading`
+  call it.
 - **Kept as they are:** layouts fixed by a signature or a standard,
   opaque bytes of a library, small unversioned files whose layout never
   changes, caches rebuilt when unreadable, and files people write.
@@ -78,7 +81,7 @@ bare number.
 | `…/cannot-follow` (chat-cannot-follow) | FF `yoricant` 1 | FF **2** |
 | `…/kept/<c>/<step>` (chat-kept) | FF `yorikept` 1, written once per name; holds signed messages | FF **2**, written once |
 | `…/stillborn/<n>` (chat-stillborn) | FF `yoristbn` 1; holds a signed message | FF **2** |
-| `Y/trust.json` | JSON, `format` 1 | 1; unknown keys and enum values kept (below) |
+| `Y/trust.json` (trust) | JSON, `format` 1 | 1; unknown keys and enum values kept (below) |
 | `Y/trust-aside.json` | JSON, `format` 1 | 1, written as today; it goes with legacy |
 | `A/layout.json` (the app) | JSON, `version` 3, reads 1–3 | 3; unknown keys and enum values kept |
 | `Y/update.json` | JSON, no number; written by `yori update`, read by the daemon | no number (unreadable reads as "no record", which is harmless); unknown keys and enum values kept |

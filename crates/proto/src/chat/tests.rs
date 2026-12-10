@@ -199,7 +199,7 @@ fn the_chat_answers_come_after_every_other_as_these_bytes() {
         // Joining (3), in epoch 7.
         [&[4, 79][..], &chat, &[3, 7], &roles].concat(),
         // The chat waits (2), naming no relay: its files can't be read
-        // (0), a newer yori kept it (1), the relay keys can't be loaded
+        // (0), a later release kept it (1), the relay keys can't be loaded
         // (3); then for how many milliseconds.
         vec![4, 79, 2, 0, 0],
         vec![4, 79, 2, 1, 3],

@@ -2,16 +2,16 @@
 
 use super::*;
 
-/// A daemon older than 0.1.1 refuses this version, naming its own: the
-/// dial ends there, in words naming the side to update, and never says
-/// hello in another version.
+/// This machine's own daemon, older than 0.1.1, refuses this version: the
+/// connection ends there, saying to stop that daemon (it can't hand its
+/// terminals over), and never says hello in another version.
 #[tokio::test]
-async fn a_daemon_older_than_0_1_1_is_refused_naming_the_side_to_update() {
+async fn a_daemon_here_older_than_0_1_1_is_refused_saying_to_stop_it() {
     let core = new_core();
     let ((refused, _), said) = dial_saying(&core, None).await;
     assert_eq!(said, crate::v17::VERSION);
     let Err(Error::NoDaemon(why)) = refused else { panic!("{refused:?}") };
-    assert!(why.contains("older than 0.1.1 (protocol 15)") && why.contains("update Yori there"), "{why}");
+    assert!(why.starts_with("the running daemon is older than 0.1.1") && why.contains("stop it"), "{why}");
 }
 
 /// A terminal's agent status and who started it come from its daemon's

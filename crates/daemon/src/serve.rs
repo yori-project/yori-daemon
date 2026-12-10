@@ -113,13 +113,11 @@ impl Daemon {
             Ok(None) if token.as_deref().is_some_and(|t| self.token_key.made(t)) => {
                 Caller::Refused { why: UNKNOWN_TERMINAL.into() }
             }
-            Ok(None) if self.in_unknown_program(pid).await => Caller::Refused {
-                why: "nothing says who started the terminal it runs in, so a call from inside it is refused".into(),
-            },
+            Ok(None) if self.in_unknown_program(pid).await => Caller::unknown_starter(None),
             Ok(None) => Caller::Outside,
-            Err(StillStarting { address }) => {
-                Caller::Refused { why: format!("{address} is still starting; try again in a moment") }
-            }
+            Err(StillStarting { address }) => Caller::Refused {
+                why: format!("{address}, the terminal this runs in, is still starting; try again in a moment"),
+            },
         }
     }
 
@@ -128,7 +126,8 @@ impl Daemon {
     /// known, or the starter has no access now.
     fn caller_as(&self, owner: TokenOwner) -> Caller {
         let terminal = owner.terminal.and_then(|id| self.terminal_by_id(id));
-        let shown = terminal.as_ref().map_or_else(|| "a terminal that has gone".to_string(), |t| t.address());
+        let address = terminal.as_ref().map(|t| t.address());
+        let shown = address.clone().unwrap_or_else(|| "a terminal that has gone".to_string());
         let terminal = terminal.map(|t| t.id());
         let in_it = |grant, peer, name, by_trust| Caller::In {
             terminal,
@@ -140,9 +139,7 @@ impl Daemon {
             RecordedStarter::Unnamed | RecordedStarter::Named(Starter::ThisMachine) => {
                 in_it(Grant::Machine, Peer::ThisMachine, None, false)
             }
-            RecordedStarter::Unknown => Caller::Refused {
-                why: format!("nothing says who started {shown}, so a call from inside it is refused"),
-            },
+            RecordedStarter::Unknown => Caller::unknown_starter(address.as_deref()),
             RecordedStarter::Named(Starter::Key(bytes)) => {
                 let Ok(key) = PublicKey::from_bytes(bytes) else {
                     return Caller::no_longer_allowed(&shown);
@@ -344,7 +341,7 @@ impl Daemon {
         (hello.version != PROTOCOL_VERSION).then(|| {
             let release = self.build_said().release;
             format!(
-                "this machine runs Yori {release}, which speaks to {LEGACY_RELEASE} and later: update the other side"
+                "this machine runs Yori {release}, which speaks to {LEGACY_RELEASE} and later: update the Yori connecting to it"
             )
         })
     }
@@ -377,8 +374,9 @@ enum Caller {
     /// In `terminal` (`None`: one removed since its program ended), acting
     /// as its starter as `admission` says.
     In { terminal: Option<u64>, admission: Admission },
-    /// Refused at its greeting, saying `why`: its terminal's starter has
-    /// no access here any more, or its terminal is still starting.
+    /// Refused at its greeting, saying `why`: its terminal's starter has no
+    /// access here now or isn't known, its token names a terminal this
+    /// daemon no longer knows, or its terminal is still starting.
     Refused { why: String },
 }
 
@@ -387,5 +385,16 @@ impl Caller {
     /// more.
     fn no_longer_allowed(terminal: &str) -> Caller {
         Caller::Refused { why: format!("{terminal} was started by someone who has no access to this machine now") }
+    }
+
+    /// Refused: nothing says who started the terminal the call comes from
+    /// (named by its `address`, when it is still listed).
+    fn unknown_starter(address: Option<&str>) -> Caller {
+        let terminal =
+            address.map_or("the terminal this runs in".into(), |a| format!("{a}, the terminal this runs in"));
+        let why = format!(
+            "nothing says who started {terminal}, so a call from inside it is refused; run it from another terminal"
+        );
+        Caller::Refused { why }
     }
 }

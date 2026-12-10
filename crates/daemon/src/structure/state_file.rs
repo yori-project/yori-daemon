@@ -125,11 +125,8 @@ impl Daemon {
     fn kept_structure(&self, home: &Path, read: Read) {
         let not_understood = read.kept.not_understood();
         if not_understood > 0 {
-            log!(
-                self.config.log,
-                "yori: {}: keeps {not_understood} items of a later release as they are, unseen",
-                file(home).display()
-            );
+            let items = crate::file_body::not_understood_items(not_understood);
+            log!(self.config.log, "yori: {} holds {items}: kept unseen", file(home).display());
         }
         for why in &read.unseen {
             log!(self.config.log, "yori: {}: {why}", file(home).display());
@@ -149,8 +146,8 @@ impl Daemon {
             Ok(written) => say_replaced(&self.config.log, "the structure", &written.replaced),
             Err(e) => log!(
                 self.config.log,
-                "yori: {}: read at 0.1.1's number, and couldn't be written at {FORMAT} ({e:#}); it is read again at \
-                 the next start",
+                "yori: {}: read in 0.1.1's format, and couldn't be written in this release's ({e:#}); it is read and \
+                 converted again at the next start",
                 file(home).display()
             ),
         }
@@ -161,8 +158,10 @@ impl Daemon {
     fn leave_structure_alone(&self, home: &Path, why: LeftAlone) {
         self.structure_left_alone.store(true, Ordering::SeqCst);
         let why = match self.note_left_alone(FileLeftAlone { kind: body::kind(), why }) {
-            LeftAlone::NewerMajor(format) => format!("is a newer build's (format {format}; this build reads {FORMAT})"),
-            LeftAlone::Lacks(lacking) => format!("needs features this build lacks ({})", lacking.join(", ")),
+            LeftAlone::NewerMajor(format) => {
+                format!("is a later release's (file major {format}; this release reads {FORMAT})")
+            }
+            LeftAlone::Lacks(lacking) => format!("needs features this release lacks ({})", lacking.join(", ")),
         };
         // Told to members too: no path of this machine's in it.
         let why = format!("this machine's structure file {why}, so it is left as it is");
@@ -178,12 +177,16 @@ impl Daemon {
     /// can't be moved, it is left alone.
     fn set_structure_aside(&self, home: &Path, e: anyhow::Error) {
         match crate::state::set_aside(&file(home)) {
-            Ok(aside) => log!(
-                self.config.log,
-                "yori: the structure can't be read ({e:#}); moved it to {}, and sessions start with no tabs",
-                aside.display()
-            ),
+            Ok(aside) => {
+                self.note_set_aside(&body::kind(), Some(&aside));
+                log!(
+                    self.config.log,
+                    "yori: the structure can't be read ({e:#}); moved it to {}, and sessions start with no tabs",
+                    aside.display()
+                )
+            }
             Err(moving) => {
+                self.note_set_aside(&body::kind(), None);
                 self.structure_left_alone.store(true, Ordering::SeqCst);
                 let why = "this machine's structure file can't be read, nor moved aside".to_string();
                 log!(

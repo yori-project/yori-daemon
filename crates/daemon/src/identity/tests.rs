@@ -180,7 +180,7 @@ fn entries_this_release_cant_read_are_nobody_to_let_in_and_replacing_one_is_said
     assert!(!id.has_someone_to_let_in());
     assert!(id.change(|t| t.add_device(relayed, "relayed", Added::Pair, 0).map(|_| ())).is_ok());
     assert!(id.has_someone_to_let_in(), "paired again here");
-    let said = "trust.json: relayed was added in a way this release can't read: added again, it is let in";
+    let said = "trust.json: relayed had been added in a way this release can't read: added again now, and let in";
     assert_eq!(id.notes(), [said]);
 }
 

@@ -60,7 +60,7 @@ fn words(name: &str, theirs: Majors, ours: Option<Majors>) -> String {
     };
     match ours.meet(theirs) {
         Meeting::Update(Side::This) => format!("{name} speaks {theirs}, and this machine {ours}: update this machine"),
-        Meeting::Update(Side::Other) => format!("{name} speaks {theirs}, and this machine {ours}: update {name}"),
+        Meeting::Update(Side::Other) => format!("{name} speaks {theirs}, and this machine {ours}: update it"),
         Meeting::Shared(major) => {
             format!("{name} speaks {theirs}, and this machine {ours}, yet it agreed on no name for major {major}")
         }
@@ -81,7 +81,7 @@ mod tests {
         );
         assert_eq!(
             words("studio", legacy, Some(one)),
-            "studio speaks protocol major 0, and this machine protocol major 1: update studio"
+            "studio speaks protocol major 0, and this machine protocol major 1: update it"
         );
     }
 }

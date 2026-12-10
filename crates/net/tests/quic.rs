@@ -69,7 +69,7 @@ async fn an_address_answering_with_another_key_is_refused_saying_so() {
     let dialer = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
     let e = dialer.dial("studio", &at(&l), Expect::Key(someone_else), ALPN).await.unwrap_err();
     let DialError::WrongKey(why) = e else { panic!("expected another key: {e}") };
-    assert!(why.starts_with(&format!("studio at {} isn't the machine you know as studio", l.local_addr())), "{why}");
+    assert!(why.starts_with(&format!("studio at {} answered with another key (", l.local_addr())), "{why}");
 }
 
 #[tokio::test]

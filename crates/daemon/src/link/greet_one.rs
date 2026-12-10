@@ -72,7 +72,7 @@ async fn gather<R: AsyncRead + Unpin>(
         let Some(frame) = recv_frame(rd).await? else {
             // As legacy's hang-up between its terminals and where they
             // started: reached again, never adopted with part of its list.
-            return Ok(First::Refused { why: "it hung up within its list of terminals".into(), never: false });
+            return Ok(First::Refused { why: "it hung up partway through its list of terminals".into(), never: false });
         };
         gathered += frame.len();
         if gathered > hp::MAX_LIST {
@@ -87,7 +87,7 @@ async fn gather<R: AsyncRead + Unpin>(
                     return Ok(First::Said(FromHolder::Terminals { held, more }));
                 }
             }
-            other => bail!("it said {other:?} within its list of terminals"),
+            _ => bail!("it sent another message partway through its list of terminals"),
         }
     }
 }

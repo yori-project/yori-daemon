@@ -25,7 +25,7 @@ fn keys_refused(key: Option<Key>) -> String {
 fn a_key_this_build_cant_press_refuses_its_keys_alone() {
     assert_eq!(keys_refused(Some(Key::Char(0xd800))), "0xd800 isn't a character");
     assert_eq!(keys_refused(Some(Key::Function(300))), "function key 300 is past 255");
-    assert_eq!(keys_refused(Some(Key::Named(40))), "key 40 isn't one this build knows", "a later release's");
+    assert_eq!(keys_refused(Some(Key::Named(40))), "key 40 isn't one this release knows", "a later release's");
     assert_eq!(keys_refused(Some(Key::Named(Named::Unspecified.into()))), "a key is missing");
     assert_eq!(keys_refused(None), "a key is missing");
 }

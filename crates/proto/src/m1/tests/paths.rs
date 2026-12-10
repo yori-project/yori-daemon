@@ -128,7 +128,7 @@ fn an_answer_whose_path_isnt_utf8_cant_be_read_naming_it() {
             FromDaemon::WorktreeList(wire::WorktreeList { repositories: vec![in_repository], ..Default::default() }),
             "the worktree's path",
         ),
-        (FromDaemon::Status(status_with_copy(not_utf8())), "where the file's copy was moved"),
+        (FromDaemon::Status(status_with_copy(not_utf8())), "the path of the file's copy"),
         (
             FromDaemon::Listing(wire::FolderListing { folder: "/f".into(), entries: vec![entry], cut: false }),
             "a folder entry's name",

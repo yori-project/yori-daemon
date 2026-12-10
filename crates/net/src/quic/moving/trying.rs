@@ -111,7 +111,7 @@ impl Connection {
     /// A stream of frames opened on this connection, in the major its name
     /// settled.
     async fn move_stream(&self) -> Result<(Framed<quinn::SendStream>, Framed<quinn::RecvStream>), String> {
-        let major = self.alpn.major().ok_or("it settled no major")?;
+        let major = self.alpn.major().ok_or("it agreed on no major")?;
         let (send, recv) = self.inner.open_bi().await.map_err(|e| e.to_string())?;
         Ok((Framed::new(send, major), Framed::new(recv, major)))
     }

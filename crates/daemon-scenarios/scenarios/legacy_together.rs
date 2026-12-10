@@ -17,7 +17,7 @@ const DEPLOYED_RELAY: &str = "0.1.0";
 /// instead.
 pub(super) fn going_back_refused() -> String {
     let running = yori_daemon::version::release_of(yori_daemon::version::current());
-    format!("this machine runs {running}, whose files 0.1.1 can't read; install 0.1.2 or later")
+    format!("this machine runs Yori {running}, whose files 0.1.1 can't read: install 0.1.2 or later")
 }
 use super::relay::both_say_the_codes_match;
 use crate::prelude::*;

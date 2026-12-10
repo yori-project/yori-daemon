@@ -147,9 +147,9 @@ fn a_value_this_release_cant_read_replaced_is_said_in_the_notes() {
     joined.give(key(KAI), "kai", 8, TrustRole::Editor, Some(1), 9).unwrap();
     read.notes.append(&mut joined.notes);
     let said = [
-        "desk was added in a way this release can't read: added again, it is let in",
+        "desk had been added in a way this release can't read: added again now, and let in",
         "kai's role in session #0000000000000008 was one this release can't read: it is viewer now",
-        "lab gave this home what this release can't read: it gives what it says now",
+        "lab had given this home access this release can't read: replaced by what it gives now",
         "kai's role in session #0000000000000008 was one this release can't read: it is editor now",
     ];
     assert_eq!(read.notes, said);

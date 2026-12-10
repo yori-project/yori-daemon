@@ -67,7 +67,7 @@ fn load(locked: &Locked, files: &SessionFiles) -> Result<(Known, Option<Kept<wir
         Opened::Missing => Ok((Known::default(), None)),
         Opened::Loaded(Loaded { value, kept }) => Ok((value, Some(kept))),
         Opened::LeftAlone(why) => Err(Failure::Folder(format!(
-            "this session's known devices were written by a newer yori ({why}): update yori to open them"
+            "this session's known devices were written by a later release ({why}): update yori to open them"
         ))),
         Opened::Damaged(why) => {
             locked.set_aside(&path, &why)?;

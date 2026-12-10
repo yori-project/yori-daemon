@@ -113,8 +113,9 @@ impl Trust {
             if !device.lets_in() {
                 let name = device.name.clone();
                 *device = new_device(key, name.clone(), added, now);
-                self.notes
-                    .push(format!("{name} was added in a way this release can't read: added again, it is let in"));
+                self.notes.push(format!(
+                    "{name} had been added in a way this release can't read: added again now, and let in"
+                ));
             }
             return Ok(&self.devices[i]);
         }

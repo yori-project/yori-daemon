@@ -125,7 +125,7 @@ pub(super) fn no_relay_of(number: i32) -> Result<NoRelay> {
         Ok(wire::NoRelay::Off) => Ok(NoRelay::Off),
         Ok(wire::NoRelay::Unnamed) => Ok(NoRelay::Unnamed),
         Ok(wire::NoRelay::Unspecified) => bail!("why there is no relay is missing"),
-        Err(_) => bail!("no relay for reason {number}, which this build doesn't know"),
+        Err(_) => bail!("no relay for reason {number}, which this release doesn't know"),
     }
 }
 
@@ -154,7 +154,7 @@ fn reached_of(id: u64, r: wire::ReachedMachine) -> Result<ClientMsg> {
         Ok(Wire::Answering) => ReachKind::Answering,
         Ok(Wire::Ended) => ReachKind::Ended,
         Ok(Wire::Unspecified) => bail!("the reach's kind is missing"),
-        Err(_) => bail!("a reach of kind {}, which this build doesn't know", r.kind),
+        Err(_) => bail!("a reach of kind {}, which this release doesn't know", r.kind),
     };
     Ok(ClientMsg::ReachedMachine { id, key: key_of("the machine's key", r.key)?, kind })
 }

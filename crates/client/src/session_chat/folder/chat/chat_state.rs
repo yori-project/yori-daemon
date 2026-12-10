@@ -250,7 +250,7 @@ impl ChatStates {
             }
             Opened::LeftAlone(why) => {
                 return Err(Failure::Folder(format!(
-                    "the state of chat {} was written by a newer yori ({why}): update yori to open it",
+                    "the state of chat {} was written by a later release ({why}): update yori to open it",
                     hex(id)
                 )));
             }

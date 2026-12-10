@@ -1,7 +1,7 @@
 //! A session's chat as a device's watch sees it: open,
 //! none (with the `next` the id to open begins with), or waiting on this machine, told as a
 //! status (`ChatNow::Waits`), never refused in words: a chat kept that
-//! can't be had back now (its files can't be read, a newer build kept
+//! can't be had back now (its files can't be read, a later release kept
 //! it), its session may be there though this daemon doesn't hold it,
 //! who has a role can't be read, or this machine's relay keys can't
 //! be loaded (it relays no chat). A chat left alone is read again

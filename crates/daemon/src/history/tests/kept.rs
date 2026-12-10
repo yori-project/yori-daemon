@@ -124,7 +124,7 @@ async fn a_history_needing_a_feature_this_build_lacks_is_left_alone_and_said() {
     written(&h).await;
     assert_eq!(std::fs::read(&path).unwrap(), needing, "never written over");
     let said = said.lock().unwrap().join("\n");
-    let left = "session 0000000000000007's history file needs features this yori lacks (inbox): left as it is";
+    let left = "session #0000000000000007's history file needs features this release lacks (inbox): left as it is";
     assert!(said.contains(left), "{said}");
 }
 
@@ -143,7 +143,7 @@ async fn an_entry_saying_what_yori_cannot_hold_is_kept_unseen_and_said_never_its
     assert_eq!(std::fs::read(&path).unwrap(), bytes, "neither moved aside nor written over");
     assert_eq!(whats(&h, 7).len(), 1, "only the entry it can hold is shown");
     let said = said.lock().unwrap().join("\n");
-    let unseen = "entry 2 of session 0000000000000007's history says what this build can't hold (a fingerprint of 7 \
+    let unseen = "entry 2 of session #0000000000000007's history says what this release can't hold (a fingerprint of 7 \
                   bytes): kept as it is, and never shown";
     assert!(said.contains(unseen), "{said}");
     h.people(7, "api", vec![(kai(), Role::Editor), (alice(), Role::Owner)]);

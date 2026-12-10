@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedReadHalf;
 use yori_proto::holder::SPOKEN;
-use yori_proto::major::Major;
+use yori_proto::major::{Major, Majors};
 
 impl Daemon {
     /// Say hello to the holder listening on `path`, over `stream`, in the
@@ -25,7 +25,8 @@ impl Daemon {
             Err(e) => return Handshake::Unspoken(Unspoken::never(format!("its protocol major can't be told: {e:#}"))),
         };
         if !spoken(major) {
-            let why = format!("it speaks protocol major {major}, and this daemon speaks legacy's and {SPOKEN}");
+            let ours = Majors { lowest: Major::Legacy.number(), highest: SPOKEN.highest };
+            let why = format!("it speaks protocol major {major}; this daemon speaks {ours}");
             return Handshake::Unspoken(Unspoken::never(why));
         }
         let (r, w) = stream.into_split();
@@ -72,7 +73,12 @@ impl Daemon {
         let taken = majors.last().copied()?;
         if majors.len() > 1 {
             let path = path.display();
-            log!(self.config.log, "yori: the records of the holder on {path} say majors {majors:?}; taking {taken}");
+            let earlier: Vec<String> = majors.range(..taken).map(u32::to_string).collect();
+            let said = format!("{} and {taken}", earlier.join(", "));
+            log!(
+                self.config.log,
+                "yori: the records of the holder on {path} say protocol majors {said}; taking {taken}"
+            );
         }
         Some(taken)
     }

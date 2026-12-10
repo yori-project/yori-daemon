@@ -30,7 +30,7 @@ pub(super) async fn opened_here(stream: UnixStream, socket: &Path) -> Result<Ope
     let settled = settle_on_socket(stream, socket, SPOKEN_AFTER_LEGACY).await.map_err(|e| {
         match e.downcast_ref::<std::io::Error>() {
             Some(_) => Error::Disconnected,
-            None => Error::NoDaemon(format!("its answer to the preamble couldn't be read: {e:#}")),
+            None => Error::NoDaemon(format!("its answer on which protocol major to speak couldn't be read: {e:#}")),
         }
     })?;
     let (rd, wr, major) = match settled {

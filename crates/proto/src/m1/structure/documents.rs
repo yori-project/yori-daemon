@@ -62,7 +62,7 @@ pub(super) fn axis_of(number: i32) -> Result<Axis> {
         Ok(wire::structure::Axis::Right) => Ok(Axis::Right),
         Ok(wire::structure::Axis::Down) => Ok(Axis::Down),
         Ok(wire::structure::Axis::Unspecified) => bail!("a split's axis is missing"),
-        Err(_) => bail!("axis {number} isn't one this build knows"),
+        Err(_) => bail!("axis {number} isn't one this release knows"),
     }
 }
 

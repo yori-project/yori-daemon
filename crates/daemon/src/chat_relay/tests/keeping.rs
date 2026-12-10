@@ -335,7 +335,7 @@ fn a_chat_that_cant_be_read_is_moved_aside_and_a_newer_formats_is_left_alone() {
     assert!(!unknown_file.exists(), "moved aside");
     let aside = std::fs::read_dir(machine.folder(1).parent().unwrap()).unwrap();
     assert!(aside.flatten().any(|entry| entry.file_name().to_string_lossy().contains(".corrupt-")));
-    // A chat can be opened anew where one was moved aside; never over a newer build's.
+    // A chat can be opened anew where one was moved aside; never over a later release's.
     Device::opening(&machine, 1);
     let again = ben.chat.as_ref().unwrap().public_state().unwrap();
     let refused = machine.relays.open(2, ben.key, &again).unwrap();

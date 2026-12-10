@@ -114,7 +114,7 @@ fn pins() -> Pins {
             Pinned::Pin(pin(21, "/src/api")),
             Pinned::Group { id: 22, name: "Client work".into(), pins: vec![pin(23, "/a"), pin(24, "/b")] },
         ],
-        read_only: Some("structure.state is a newer build's".into()),
+        read_only: Some("structure.state is a later release's".into()),
         kept_unseen: 0,
     }
 }

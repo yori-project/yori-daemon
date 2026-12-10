@@ -80,14 +80,14 @@ pub(super) fn read_told(told: Told) -> Read {
         Told::Unsupported(unknown) => Read::NotAnswered {
             id: unknown.id,
             field: unknown.field,
-            why: format!("the daemon doesn't know this request (field {})", unknown.field),
+            why: format!("the daemon doesn't know this request (field {}): it runs an older release", unknown.field),
         },
         Told::Refused(refusal) => {
             Read::Message(0, Box::new(ServerMsg::Error { id: Some(refusal.id), message: refusal.why }))
         }
         Told::Unreadable { channel, id, field, why } => not_read(channel, id, field, why),
         Told::Unknown { channel, id, field } => {
-            not_read(channel, id, field, format!("of a kind this build doesn't know (field {field})"))
+            not_read(channel, id, field, format!("of a kind this release doesn't know (field {field})"))
         }
         Told::ChangeUnread { seq, why } => Read::ChangeUnread { seq, why },
     }

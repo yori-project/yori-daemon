@@ -63,7 +63,7 @@ fn not_in_a_pane(tabs: &[Tab], by: &Editing<'_>, terminal: u64, address: &str) -
         bail!("{address} is in a pane already");
     }
     if by.kept.shows(terminal) {
-        bail!("{address} is in a pane of a newer build's tab, kept as it is");
+        bail!("{address} is in a pane of a later release's tab, kept as it is");
     }
     Ok(())
 }

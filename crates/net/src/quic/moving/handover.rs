@@ -252,7 +252,7 @@ impl Connection {
         let accepted = tokio::time::timeout(handshake_time(), self.inner.accept_bi()).await;
         let opened = accepted.map_err(|_| NotMovedIn::not_now("it opened no stream"))?;
         let (send, recv) = opened.map_err(|e| NotMovedIn::NotNow(e.to_string()))?;
-        let Some(major) = self.alpn.major() else { return Err(NotMovedIn::not_now("it settled no major")) };
+        let Some(major) = self.alpn.major() else { return Err(NotMovedIn::not_now("it agreed on no major")) };
         let (send, mut recv) = (Framed::new(send, major), Framed::new(recv, major));
         let said = tokio::time::timeout(handshake_time(), recv.read()).await;
         let Ok(Ok(Some(Frame::Resume { token, number }))) = said else {

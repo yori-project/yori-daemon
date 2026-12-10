@@ -213,7 +213,7 @@ pub(crate) fn read_kept(locked: &Locked, path: &Path) -> Result<Option<Vec<Kept>
 }
 
 fn newer(path: &Path, why: &str) -> Failure {
-    Failure::Folder(format!("{} was written by a newer yori ({why}): update yori to read this chat", path.display()))
+    Failure::Folder(format!("{} was written by a later release ({why}): update yori to read this chat", path.display()))
 }
 
 /// A message's identity in a kept chat: its sender and its counter.

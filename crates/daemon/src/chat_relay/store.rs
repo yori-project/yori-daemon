@@ -28,7 +28,7 @@ use super::store::switch::Switched;
 use anyhow::{Context as _, Result};
 pub(crate) use formats::file_kinds;
 use formats::{Decode, Decoded, MAX_COLD, MAX_HOT, MAX_ITEM, Major, NotDecoded};
-pub(super) use formats::{Encoded, encode_cold, encode_hot};
+pub(super) use formats::{Encoded, encode_cold, encode_hot, hot_kind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use yori_proto::FileLeftAlone;

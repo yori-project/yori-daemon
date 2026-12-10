@@ -149,7 +149,9 @@ impl SessionFiles {
 }
 
 fn cannot_follow_newer(why: &str) -> Failure {
-    Failure::Folder(format!("what this home can't follow was written by a newer yori ({why}): update yori to open it"))
+    Failure::Folder(format!(
+        "what this home can't follow was written by a later release ({why}): update yori to open it"
+    ))
 }
 
 /// The folder of the sessions of one machine.

@@ -203,8 +203,8 @@ fn not_accepted(not: Accepting) -> UdpFailed {
         Accepting::Connection(e) => classified(e),
         Accepting::Export => UdpFailed::Ends(Why::Failed(Words::new("the TLS session exported nothing"))),
         Accepting::NoMajorInCommon(majors) => UdpFailed::Ends(Why::NoMajorInCommon(majors)),
-        Accepting::NotMajors(not) => answered(format!("it speaks no protocol major this machine does, and {not}")),
-        Accepting::Unsettled => answered("its QUIC handshake settled no protocol this machine offered".to_string()),
+        Accepting::NotMajors(not) => answered(format!("it shares no protocol major with this machine, and {not}")),
+        Accepting::Unsettled => answered("its QUIC handshake agreed on no protocol this machine offered".to_string()),
     }
 }
 

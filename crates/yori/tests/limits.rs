@@ -617,7 +617,7 @@ async fn yori_holders_says_each_file_the_daemon_left_as_it_is_and_why() {
     std::fs::write(m.home.join("trust.json"), r#"{"format": 99}"#).unwrap();
     m.start(yori_daemon::platform::limits::PROCESS_CAP).await;
     let said = m.holders();
-    let line = "trust file left as it is: it is in file major 99, newer than this release reads";
+    let line = "trust file left as it is: a later release wrote it (file major 99)";
     assert!(said.lines().any(|l| l == line), "{said}");
 }
 
