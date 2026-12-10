@@ -10,8 +10,8 @@
 use super::{read_state, write_atomic};
 use anyhow::{Context as _, Result, bail};
 use prost::{Message, Name};
-use std::path::Path;
-use yori_proto::keeping::{FileBody, Kept, NotRead, NotUnderstood, Rewritten};
+use std::path::{Path, PathBuf};
+use yori_proto::keeping::{FileBody, FileKind, Kept, Lies, NotRead, NotUnderstood, Rewritten};
 use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// The file major of every state file this release writes: the next number
@@ -23,6 +23,20 @@ pub const FILE_MAJOR: u32 = 16;
 /// The last state format legacy (0.1.1) wrote: every number up to it is
 /// legacy's.
 pub(super) const LAST_LEGACY_FORMAT: u32 = 15;
+
+/// The first number a state file's header says that is legacy's: every
+/// number up to [`LAST_LEGACY_FORMAT`] is read as one of legacy's formats.
+pub(super) const FIRST_LEGACY_FORMAT: u32 = 0;
+
+/// A kind of state file as it lies on disk (`at` lists its files): read
+/// from legacy's format `oldest` through the file major.
+pub(super) fn state_kind<W: Message + Name + Default>(
+    body: &FileBody<W>,
+    oldest: u32,
+    at: fn(&Path) -> std::io::Result<Vec<PathBuf>>,
+) -> FileKind {
+    body.file_kind(oldest..=FILE_MAJOR, LAST_LEGACY_FORMAT + 1, Lies::Bare { at })
+}
 
 /// What a daemon found in one of its state files.
 #[derive(Debug)]
@@ -69,7 +83,7 @@ pub(super) fn read_file<W: Message + Name + Default>(
     body: &FileBody<W>,
 ) -> Result<Option<Found<W>>> {
     let Some((number, rest)) = read_state(path, max)? else { return Ok(None) };
-    if number <= LAST_LEGACY_FORMAT {
+    if (FIRST_LEGACY_FORMAT..=LAST_LEGACY_FORMAT).contains(&number) {
         return Ok(Some(Found::Legacy(number, rest)));
     }
     let left_alone = |why| Ok(Some(Found::LeftAlone(FileLeftAlone { kind: body.kind().into(), why })));

@@ -9,6 +9,7 @@
 //! prints each answer. The daemon finds the terminal from that process's
 //! environment, never from anything it says.
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -773,7 +774,7 @@ async fn an_agents_helpers_go_with_it_to_a_private_session_and_a_helper_alone_is
 async fn homed_daemon(scratch: &Scratch, build: &str) -> Arc<Daemon> {
     let home = scratch.sub("home");
     let socket = scratch.socket();
-    let config = Config::new(Some(home), Some(socket.clone()), version::info(build), Launch::InProcess);
+    let config = Config::new(Some(home), Some(socket.clone()), version::info(build), Launch::InProcess, Vec::new());
     let d = Daemon::start(config).await.unwrap();
     let listener = Daemon::bind_unix(&socket).unwrap();
     tokio::spawn(d.clone().serve_unix(listener));
@@ -797,8 +798,7 @@ async fn a_helper_a_planned_restart_overtakes_is_recorded_as_its_parents_helper(
     let held = old.pause_before_recording_start();
     alice.send(ClientMsg::Input(b"\r".to_vec().into())).await;
     held.reached.notified().await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let handed = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     let new = homed_daemon(&scratch, "bbbbbbbbbbbb").await;
     held.let_go();

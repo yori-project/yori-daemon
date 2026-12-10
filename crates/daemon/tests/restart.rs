@@ -20,6 +20,8 @@ use crate::support;
 
 mod holder_majors;
 mod state_files;
+mod successor_check;
+use support::hand_over::{Asker, successor_of};
 use support::{eventually, holds};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -88,13 +90,13 @@ fn build(id: &str) -> BuildInfo {
 }
 
 async fn daemon(home: &Path, build: BuildInfo) -> Arc<Daemon> {
-    let config = Config::new(Some(home.into()), None, build, Launch::InProcess);
+    let config = Config::new(Some(home.into()), None, build, Launch::InProcess, Vec::new());
     started(config).await
 }
 
 /// [`daemon`], with what it logs kept, line by line.
 async fn daemon_logging(home: &Path, build: BuildInfo) -> (Arc<Daemon>, Arc<std::sync::Mutex<Vec<String>>>) {
-    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess, Vec::new());
     let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let into = said.clone();
     config.log = yori_daemon::Log::to(move |m| into.lock().unwrap().push(m.to_string()));
@@ -112,6 +114,10 @@ struct Client {
     home: Option<PathBuf>,
     /// The channel of the terminal attached last, while it is open.
     channel: Option<u16>,
+    /// Its daemon and grant, for a hand-over asked as `yori restart` asks
+    /// one: in major 1, on a connection of its own let in alike.
+    daemon: Weak<Daemon>,
+    grant: Grant,
 }
 
 impl Client {
@@ -128,7 +134,7 @@ impl Client {
     async fn connect_as(daemon: &Arc<Daemon>, grant: Grant) -> Client {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (r, w) = tokio::io::split(theirs);
-        tokio::spawn(daemon.clone().serve(r, w, grant));
+        tokio::spawn(daemon.clone().serve(r, w, grant.clone()));
         let (r, w) = tokio::io::split(ours);
         let mut c = Client {
             rd: proto::reader(r),
@@ -137,6 +143,8 @@ impl Client {
             approximate: false,
             home: daemon.home().map(Path::to_path_buf),
             channel: None,
+            daemon: Arc::downgrade(daemon),
+            grant,
         };
         proto::send_hello(&mut c.wr, &ClientHello { version: PROTOCOL_VERSION, name: "test".into() }).await.unwrap();
         assert!(matches!(proto::recv_greeting(&mut c.rd).await.unwrap(), Some(Greeting::Welcome(_))));
@@ -246,9 +254,13 @@ impl Client {
         }
     }
 
+    /// Ask its daemon to hand over to `successor`, legacy's build info of
+    /// this build, as this client is let in: the answer, once the asking
+    /// connection has closed.
     async fn hand_over(&mut self, successor: BuildInfo, force: bool, check: bool) -> ServerMsg {
-        self.send(ClientMsg::Handover { id: 0, successor, force, check }).await;
-        self.reply().await
+        let daemon = self.daemon.upgrade().expect("its daemon runs");
+        let successor = successor_of(&successor);
+        Asker::on(&daemon, self.grant.clone()).await.ask(ClientMsg::Handover { id: 1, successor, force, check }).await
     }
 
     /// End `name` and wait until it's gone from the list.
@@ -301,7 +313,7 @@ async fn a_handover_restores_the_exact_screen_and_what_was_printed_after_it() {
 
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
     assert!(state::restart_file(&home.0).exists(), "the screens were saved");
     // Printed with no daemon listening: the holder keeps it.
@@ -349,7 +361,7 @@ fn flood(marker: &str) -> String {
 
 /// A daemon of `build` on `home` whose every `Watch` waits `delay`.
 async fn late_watching_daemon(home: &Path, build: BuildInfo, delay: Duration) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, build, Launch::InProcess, Vec::new());
     config.watch_delay = delay;
     started(config).await
 }
@@ -401,7 +413,7 @@ async fn a_planned_restart_loses_no_output_written_before_the_new_daemon_watches
     alice.until_screen_shows("first").await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
 
     let new = late_watching_daemon(&home.0, build("bbbbbbbbbbbb"), Duration::from_millis(500)).await;
@@ -431,7 +443,7 @@ async fn a_daemon_that_watches_ten_seconds_late_still_gets_every_byte() {
     alice.until_screen_shows("first").await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
 
     let late = yori_daemon::holder::adopt_hold() / 3;
@@ -466,7 +478,7 @@ async fn a_terminal_the_daemon_cant_show_is_released_at_once() {
     );
     start_in_holder(&path, "hidden", &script, "ready-2").await;
 
-    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.no_screens = true;
     let d = started(config).await;
     let mut alice = Client::connect(&d).await;
@@ -478,7 +490,7 @@ async fn a_terminal_the_daemon_cant_show_is_released_at_once() {
     // its holder, which is then done.
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 0 }
+        ServerMsg::HandoverOk { id: 1, terminals: 0 }
     );
     let (mut rd, mut wr, held) = as_a_daemon(&path).await;
     assert_eq!(held.len(), 1, "{held:?}");
@@ -534,31 +546,6 @@ async fn output_older_than_the_holder_keeps_makes_the_screen_approximate() {
     let why = bob.status().await.terminals[0].approximate.clone().unwrap_or_default();
     assert!(why.contains("more was written during the restart than a holder keeps"), "{why}");
     bob.end("noisy").await;
-}
-
-#[tokio::test]
-async fn an_older_build_or_another_generation_is_refused_unless_forced() {
-    let home = Scratch::new();
-    let running = build("aaaaaaaaaaaa");
-    let d = daemon(&home.0, running.clone()).await;
-    let mut alice = Client::connect(&d).await;
-    alice.create("work", &["cat"]).await;
-
-    let older = BuildInfo { version: "0.0.1".into(), ..build("bbbbbbbbbbbb") };
-    let other_generation = BuildInfo { generation: running.generation + 1, ..build("cccccccccccc") };
-    for (successor, why) in [(older.clone(), "older than the running"), (other_generation, "generation")] {
-        match alice.hand_over(successor.clone(), false, false).await {
-            ServerMsg::Error { message: e, .. } => assert!(e.contains(why) && e.contains("--force"), "{e}"),
-            other => panic!("{successor} was let take over: {other:?}"),
-        }
-    }
-    // Forced, it would; a check never hands over.
-    assert_eq!(alice.hand_over(older, true, true).await, ServerMsg::HandoverOk { id: 0, terminals: 1 });
-    assert!(!state::restart_file(&home.0).exists());
-    alice.create("still-starts", &["cat"]).await;
-    assert_eq!(alice.status().await.terminals.len(), 2);
-    alice.end("work").await;
-    alice.end("still-starts").await;
 }
 
 #[tokio::test]
@@ -742,7 +729,7 @@ async fn two_holders_of_one_build_each_get_their_own_saved_screens_back() {
     let mut alice = Client::connect(&old).await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 2 }
+        ServerMsg::HandoverOk { id: 1, terminals: 2 }
     );
 
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
@@ -1110,7 +1097,7 @@ impl Proxy {
 /// as the test needs, however loaded the machine (never unreachable for
 /// the wait running out).
 async fn patient_daemon(home: &Path) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.into()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.holder_hello_wait = WAIT;
     started(config).await
 }
@@ -1359,7 +1346,7 @@ async fn a_holder_that_isnt_answering_during_a_restart_keeps_its_terminals_and_t
     alice.until_screen_shows("before-42").await;
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
 
     // The holder keeps running, but the next daemon gets no answer from
@@ -1627,7 +1614,7 @@ async fn without_cgroups_each_program_gets_rlimit_nproc_and_status_says_per_user
     // read back with the shell's builtins (a fork might be refused by it;
     // dash calls it `ulimit -p`).
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.limits.process_cap = 32;
     // A user far below the cap (the real count would be above 32).
     config.limits.user_tasks = || Some(1);
@@ -1667,7 +1654,7 @@ async fn without_cgroups_a_user_already_near_the_cap_gets_none_and_is_told_why()
     // A count given, not thousands of real processes: 4000 is within an
     // eighth of a 4096 cap (or over a lower limit the user already has).
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("aaaaaaaaaaaa"), Launch::InProcess, Vec::new());
     config.limits.user_tasks = || Some(4000);
     let (log, said) = {
         let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -1776,7 +1763,7 @@ async fn sessions_come_back_whole_and_unchanged_after_a_restart_and_after_a_cras
     // A planned restart.
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 4 }
+        ServerMsg::HandoverOk { id: 1, terminals: 4 }
     );
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut bob = Client::connect(&new).await;
@@ -2041,11 +2028,11 @@ async fn a_handover_whose_screens_cant_be_written_carries_on_in_a_new_epoch() {
     let ServerMsg::Snapshot { epoch, seq, .. } = alice.reply().await else { panic!("no snapshot") };
     // Saving the screens fails: what was written can't be trusted to be gone.
     let unwritable = Unwritable::new(&home.0);
-    alice.send(ClientMsg::Handover { id: 2, successor: build("bbbbbbbbbbbb"), force: true, check: false }).await;
-    let (mut refused, mut fresh) = (false, None);
-    while !refused || fresh.is_none() {
+    let handed = alice.hand_over(build("bbbbbbbbbbbb"), true, false).await;
+    assert!(matches!(handed, ServerMsg::Error { .. }), "{handed:?}");
+    let mut fresh = None;
+    while fresh.is_none() {
         match alice.next().await {
-            ServerMsg::Error { id: Some(2), .. } => refused = true,
             ServerMsg::Missed => {}
             ServerMsg::Snapshot { id: None, epoch, seq, .. } => fresh = Some((epoch, seq)),
             ServerMsg::Event { .. }
@@ -2054,7 +2041,7 @@ async fn a_handover_whose_screens_cant_be_written_carries_on_in_a_new_epoch() {
             | ServerMsg::ControlMoved(_)
             | ServerMsg::AccessChanged
             | ServerMsg::HistoryAdded { .. } => {}
-            other => panic!("expected the refusal, Missed and a fresh snapshot, got {other:?}"),
+            other => panic!("expected Missed and a fresh snapshot, got {other:?}"),
         }
     }
     drop(unwritable);
@@ -2122,7 +2109,10 @@ async fn a_program_that_exits_just_after_the_last_handover_write_is_listed_exite
     // The handover writes for the next daemon for the last time, then stops
     // before letting go of the holders: the program exits just then.
     let hold = old.pause_after_sealing();
-    alice.send(ClientMsg::Handover { id: 0, successor: build("bbbbbbbbbbbb"), force: false, check: false }).await;
+    let mut asker = Asker::on(&old, Grant::Machine).await;
+    let asked =
+        ClientMsg::Handover { id: 1, successor: successor_of(&build("bbbbbbbbbbbb")), force: false, check: false };
+    let handing = tokio::spawn(async move { asker.ask(asked).await });
     timeout(WAIT, hold.reached.notified()).await.expect("the handover never sealed");
     write_fifo(later, b"go\n".to_vec()).await;
     // Its holder says so, and the old daemon hears it: it leaves the
@@ -2132,7 +2122,7 @@ async fn a_program_that_exits_just_after_the_last_handover_write_is_listed_exite
         .await
         .unwrap_or_else(|()| panic!("the old daemon never heard it end: {:?}", said.lock().unwrap()));
     hold.let_go();
-    assert!(matches!(alice.reply().await, ServerMsg::HandoverOk { .. }));
+    assert!(matches!(handing.await.unwrap(), ServerMsg::HandoverOk { .. }));
     drop(alice);
     // The next daemon finds it in its holder, ended: listed exited, code 7.
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
@@ -2301,7 +2291,7 @@ async fn a_program_that_exits_as_a_daemon_starts_keeps_its_screen() {
     // screens; the program exits then.
     assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
     drop(alice);
-    let mut config = Config::new(Some(home.0.clone()), None, build("bbbbbbbbbbbb"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, build("bbbbbbbbbbbb"), Launch::InProcess, Vec::new());
     let hold = Arc::new(yori_daemon::test_hooks::holds::HoldEnded::default());
     config.before_pruning = Some(hold.clone());
     let _go = LetGo(hold.clone());
@@ -3156,7 +3146,7 @@ async fn what_a_person_has_seen_survives_a_planned_restart() {
     .unwrap_or_else(|records| panic!("never written: {records:?}"));
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut bob = Client::connect(&new).await;
@@ -3179,7 +3169,7 @@ async fn a_conversation_whose_terminal_isnt_listed_yet_is_refused_all_the_same()
     assert_eq!(created, ServerMsg::Created { id: 0, terminal: "work/1".into() });
     assert_eq!(
         alice.hand_over(build("bbbbbbbbbbbb"), false, false).await,
-        ServerMsg::HandoverOk { id: 0, terminals: 1 }
+        ServerMsg::HandoverOk { id: 1, terminals: 1 }
     );
     // No saved screen, and the holder doesn't answer the next daemon.
     std::fs::remove_file(state::restart_file(&home.0)).unwrap();

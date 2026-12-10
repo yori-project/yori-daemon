@@ -1,23 +1,37 @@
 //! `trust.json`'s bytes: decoded and checked when read, encoded when
 //! written.
 
-use super::{Decoded, FORMAT, MAX_INVITES, MAX_MACHINES, MAX_TRUST_FILE, MAX_TRUSTED, Ssh, Trust, aside};
+use super::{Decoded, FORMAT, KIND, MAX_INVITES, MAX_MACHINES, MAX_TRUST_FILE, MAX_TRUSTED, Ssh, Trust, aside};
 use crate::key::PublicKey;
 use crate::name::{unique_name, usable_name};
 use anyhow::{Context as _, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
 use yori_proto::LeftAlone;
-use yori_proto::keeping::{NotRead, read_json};
+use yori_proto::keeping::{FileKind, Lies, NotRead, read_json};
 
 /// The features of `trust.json` this release knows: a file requiring any
 /// other is left alone. None yet: a change that a release of format 1
 /// must not ignore comes with one.
 const KNOWS: &[&str] = &[];
 
+/// `trust.json` as it lies on disk, its format under `format`.
+pub fn file_kind() -> FileKind {
+    FileKind {
+        kind: KIND.into(),
+        reads: FORMAT..=FORMAT,
+        first_major: FORMAT,
+        knows: KNOWS.iter().map(|feature| feature.to_string()).collect(),
+        lies: Lies::Text { at: super::trust_file, key: FORMAT_KEY },
+    }
+}
+
+/// The key of `trust.json`'s format.
+const FORMAT_KEY: &str = "format";
+
 /// The file's own keys, beside the store's: taken out before the store is
 /// read, so they aren't kept as keys it doesn't know.
-const FILE_KEYS: [&str; 3] = ["format", "required", "aside"];
+const FILE_KEYS: [&str; 3] = [FORMAT_KEY, "required", "aside"];
 
 /// How `trust.json` is written: its format and the features it requires
 /// first, then the store with what it keeps of a later release's.
@@ -189,7 +203,7 @@ impl Trust {
 /// The format `store` is in, if it is newer than this release reads;
 /// refused if it is in none this release reads.
 fn newer_format(store: &Value) -> Result<Option<u32>> {
-    let format = store.get("format").and_then(|f| f.as_u64()).context("it has no format")?;
+    let format = store.get(FORMAT_KEY).and_then(|f| f.as_u64()).context("it has no format")?;
     let no_build = || anyhow::anyhow!("it is in format {format}, which no build wrote");
     let format = u32::try_from(format).map_err(|_| no_build())?;
     if format > FORMAT {

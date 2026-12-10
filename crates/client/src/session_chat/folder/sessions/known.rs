@@ -13,7 +13,7 @@
 //! is refused in words, and what one wrote that this release doesn't
 //! understand is written back with each change.
 
-mod file;
+pub(in crate::session_chat::folder) mod file;
 
 use crate::session_chat::events::Failure;
 use crate::session_chat::folder::chat_file::{Loaded, Opened};

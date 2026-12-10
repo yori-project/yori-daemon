@@ -128,7 +128,7 @@ fn read_opened(path: &Path, max: u64, follow: libc::c_int) -> Read {
 }
 
 /// What follows a file's name in the name of one moved aside.
-const SET_ASIDE: &str = ".corrupt-";
+pub const SET_ASIDE: &str = ".corrupt-";
 
 /// Move a file that can't be read out of the way, beside it as
 /// `<name>.corrupt-<seconds since 1970>`, so nothing written later replaces

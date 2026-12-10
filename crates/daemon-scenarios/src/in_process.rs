@@ -108,7 +108,16 @@ impl InProcessDaemon {
         let AddedStart { name, home, lan } = added;
         let log = tagged_log(&name, &home.join("daemon.log"))?;
         let (mut config, holders) = match cap {
-            None => (Config::new(None, None, version::info("in-process"), Launch::InProcess), None),
+            None => (
+                Config::new(
+                    None,
+                    None,
+                    version::info("in-process"),
+                    Launch::InProcess,
+                    yori_client::session_chat::file_kinds(),
+                ),
+                None,
+            ),
             Some(cap) => {
                 let (config, holders) = capped_config(&name, &home, cap).await?;
                 (config, Some(holders))
@@ -346,7 +355,13 @@ async fn capped_config(name: &str, home: &Path, cap: u32) -> Result<(Config, Rea
             return Err(e.context("copying yori for the holders"));
         }
     };
-    let mut config = Config::new(Some(home.to_path_buf()), None, build, Launch::Process { exe: bin });
+    let mut config = Config::new(
+        Some(home.to_path_buf()),
+        None,
+        build,
+        Launch::Process { exe: bin },
+        yori_client::session_chat::file_kinds(),
+    );
     // In this process, whose runtime folder is the real one: puts in the home.
     config.places.put = tmp_dir(home)?;
     config.limits.process_cap = cap;

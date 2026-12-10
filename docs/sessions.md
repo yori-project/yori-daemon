@@ -466,9 +466,17 @@ it types or is resized while looked at.
   of their own meanwhile). The old daemon's lock goes last, as it exits;
   the new daemon waits for it. A program that ends during the restart is
   reported as ended, with its exit code (`yori restart`, `yori holders`).
-  Saved state only moves
-  forward: an older build, or another holder protocol generation, is
-  refused unless forced (`yori restart --force`, `just install --force`).
+  A build takes over only if it speaks the protocol major of every holder
+  running terminals (or still starting) and reads every file the running
+  daemon reads, needing no feature it lacks; otherwise `yori restart` is
+  refused, naming those terminals ("end them first") or those files, and
+  `--force` changes nothing. A file the running daemon leaves alone (a
+  later release's) stays as it is and blocks nothing. Which release is
+  newer decides nothing. A `yori restart` of 0.1.1 is refused by a daemon
+  of 0.1.2 or later, naming the release it runs ("this machine runs
+  0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later"). A daemon
+  older than 0.1.1 is left running: `yori restart` exits with 3 and says
+  to stop it.
   A snapshot that can't be decoded (damaged, another snapshot format,
   another Ghostty build) falls back to the rebuild from what the holder
   kept, marked approximate; the program is never ended for it. So does a

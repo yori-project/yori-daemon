@@ -38,6 +38,11 @@ mod shown;
 mod status;
 mod work;
 
+/// The chat folder's kinds of file as they lie on disk.
+pub fn file_kinds() -> Vec<yori_proto::keeping::FileKind> {
+    folder::file_kinds()
+}
+
 pub use events::{
     ChatEvent, ChatFileKind, Entry, Failure, Happened, MessageNumber, Placed, Refused, Remover, Replaced,
 };

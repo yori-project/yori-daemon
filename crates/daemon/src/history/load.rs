@@ -4,7 +4,7 @@
 
 use super::body;
 use super::bounds::set_aside_expire;
-use super::on_disk::{Left, Read, TYPING_SUFFIX, Unread, read_file, typing_whole, whole_file};
+use super::on_disk::{Left, Read, Unread, read_file, session_of, typing_of, typing_whole, whole_file};
 use super::stored::{Stored, required_by};
 use super::writer::write_typing;
 use super::{Held, History, Key, Pending, RECONNECT, SessionLog};
@@ -34,11 +34,11 @@ impl History {
         if let Ok(entries) = read {
             for e in entries.filter_map(|e| e.ok()) {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if let Some(id) = name.strip_suffix(TYPING_SUFFIX).and_then(|h| u64::from_str_radix(h, 16).ok()) {
+                if let Some(id) = typing_of(&name) {
                     typing.insert(id, e.path());
                     continue;
                 }
-                let Some(id) = name.strip_suffix(".log").and_then(|h| u64::from_str_radix(h, 16).ok()) else {
+                let Some(id) = session_of(&name) else {
                     continue;
                 };
                 found.push((id, e.path()));

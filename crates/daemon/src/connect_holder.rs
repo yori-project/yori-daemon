@@ -13,6 +13,7 @@ use std::path::Path;
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedReadHalf;
 use yori_proto::holder::SPOKEN;
+use yori_proto::major::Major;
 
 impl Daemon {
     /// Say hello to the holder listening on `path`, over `stream`, in the
@@ -35,7 +36,7 @@ impl Daemon {
     /// says, which whoever listens there now wrote; else as the records of
     /// its terminals keep it; else [`LEGACY_MAJOR`] (a holder of 0.1.1 or
     /// older writes no such file).
-    async fn holder_major(&self, path: &Path) -> Result<u32> {
+    pub(crate) async fn holder_major(&self, path: &Path) -> Result<u32> {
         if let Some(major) = holder::read_major(path).await? {
             return Ok(major.into());
         }
@@ -60,9 +61,16 @@ impl Daemon {
     }
 }
 
+/// The holder protocol majors this build's daemon speaks: legacy's, whose
+/// holders it reaches at legacy's revision, and those after it. A
+/// hand-over's successor says its own from here.
+pub(crate) fn spoken_majors() -> impl Iterator<Item = u8> {
+    std::iter::once(Major::Legacy.number()).chain(SPOKEN.lowest..=SPOKEN.highest)
+}
+
 /// Does this build's daemon speak the holder protocol major `major`?
 fn spoken(major: u32) -> bool {
-    major == LEGACY_MAJOR || u8::try_from(major).is_ok_and(|m| SPOKEN.contains(m))
+    u8::try_from(major).is_ok_and(|major| spoken_majors().any(|spoken| spoken == major))
 }
 
 #[cfg(test)]

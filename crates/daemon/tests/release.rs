@@ -95,7 +95,7 @@ impl Drop for Yori {
 /// A daemon in `yori`'s home whose own `yori` is the stand-in, and what
 /// it logs.
 async fn daemon(yori: &Yori, updater: Option<&Path>) -> (Arc<Daemon>, Arc<Mutex<Vec<String>>>) {
-    let mut config = Config::new(Some(yori.home()), None, version::info("test"), Launch::InProcess);
+    let mut config = Config::new(Some(yori.home()), None, version::info("test"), Launch::InProcess, Vec::new());
     config.updater = updater.map(Path::to_path_buf);
     let logged = Arc::new(Mutex::new(Vec::new()));
     let into = logged.clone();

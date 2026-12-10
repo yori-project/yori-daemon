@@ -33,17 +33,8 @@ fn golden() -> GoldenFolder {
 }
 
 /// Every variant of legacy's enum `L` against 0.1.1's own `R`, both read,
-/// written and sampled in the shape of a peer of version `shape`.
-fn release_agrees_on_every_variant<L, R>(group: &str, shape: u32)
-where
-    L: Serialize + DeserializeOwned + Debug,
-    R: Serialize + DeserializeOwned + Debug,
-{
-    with_peer(shape, || yori_golden::release_agrees_on_every_variant::<L, R>(&golden(), group, debug));
-}
-
-/// [`release_agrees_on_every_variant`] but for the variants named in
-/// `gone`, whose types are 0.1.1's no longer.
+/// written and sampled in the shape of a peer of version `shape`, but for
+/// the variants named in `gone`, whose types are 0.1.1's no longer.
 fn release_agrees_on_every_variant_but<L, R>(group: &str, shape: u32, gone: &[&str])
 where
     L: Serialize + DeserializeOwned + Debug,

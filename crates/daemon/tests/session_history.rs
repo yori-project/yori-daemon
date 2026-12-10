@@ -10,6 +10,7 @@
 //! store's unit tests (`crates/daemon/src/history.rs`) and the CLI's
 //! (`crates/yori/tests/restart.rs`).
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,7 +49,7 @@ impl Drop for Scratch {
 }
 
 async fn daemon(home: &Scratch, build: &str) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
     config.any_port = true;
     Daemon::start(config).await.unwrap()
 }
@@ -468,8 +469,7 @@ async fn a_history_is_kept_across_a_planned_restart_and_after_its_session_ends()
     api(&home, &mut alice).await;
     alice.attach("api/1").await;
     let before = alice.until_recorded("api", |w| matches!(w, Happened::Control { .. })).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let handed = alice.request(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     drop(alice);
 
@@ -524,8 +524,7 @@ async fn a_program_that_ends_during_a_handover_is_recorded_ended_by_the_next_dae
     let script = format!("read x < {}; exit 3", fifo.display());
     assert!(matches!(alice.request(start("api", &["/bin/sh", "-c", &script])).await, ServerMsg::Created { .. }));
     alice.until_recorded("api", |w| matches!(w, Happened::TerminalStarted { address, .. } if address == "api/2")).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let handed = alice.request(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     // It ends now, the old daemon having handed it over.
     tokio::task::spawn_blocking(move || std::fs::write(fifo, b"go\n")).await.unwrap().unwrap();

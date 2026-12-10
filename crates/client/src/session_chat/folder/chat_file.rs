@@ -13,12 +13,12 @@
 
 use crate::file_body::file_body;
 use crate::session_chat::events::{ChatFileKind, Failure};
-use crate::session_chat::folder::chat_folder::{Locked, MAX_FILE};
+use crate::session_chat::folder::chat_folder::{self, Locked, MAX_FILE};
 use prost::{Message, Name};
 use std::path::Path;
 use std::sync::LazyLock;
 use yori_net::file_format::{FileFormat, NotThisFormat};
-use yori_proto::keeping::{FileBody, Kept, NotRead, NotUnderstood, Rewritten};
+use yori_proto::keeping::{Body, FileBody, FileKind, Kept, Lies, NotRead, NotUnderstood, Rewritten, Step};
 
 /// The file major of the chat folder's files this release writes: the
 /// next after legacy's format 1, so a 0.1.1 build leaves them alone and
@@ -68,6 +68,13 @@ impl<T, W: Message + Name + Default> ChatFile<T, W> {
     ) -> ChatFile<T, W> {
         let format = FileFormat { magic, writes: FILE_MAJOR, reads: crate::legacy::FORMAT..=FILE_MAJOR, what };
         ChatFile { kind, format, body: LazyLock::new(file_body), legacy, own, wire }
+    }
+
+    /// The kind as it lies on disk: at `path` in the chat folder, each
+    /// file starting with its magic.
+    pub(crate) fn file_kind(&self, path: &'static [Step]) -> FileKind {
+        let lies = Lies::Magic { folder: chat_folder::folder, path, magic: self.format.magic, body: Body::Whole };
+        self.body.file_kind(self.format.reads.clone(), FILE_MAJOR, lies)
     }
 
     /// What the files are, in words.

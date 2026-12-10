@@ -176,7 +176,7 @@ impl Daemon {
                     let _ = answers.send(frame).await;
                     continue;
                 }
-                Ok(Some(Heard::Unreadable(channel, note))) => {
+                Ok(Some(Heard::Unreadable(channel, note) | Heard::Refused(channel, note))) => {
                     let _ = conn.out.send((channel, *note)).await;
                     continue;
                 }

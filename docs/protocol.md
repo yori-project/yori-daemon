@@ -1,9 +1,9 @@
 # Protocol
 
 Status: version 39 is **Built** (`crates/proto`), and it is the only version
-the daemon serves: versions 1 to 5 are gone, but for the version 2 bridge
-`yori restart` keeps, and the hello it says to a daemon of the last
-builds, in version 8 to 16 (below). Its events and snapshots are **Built**, and so are
+the daemon serves: every earlier one is gone, and `yori restart` says
+hello only in this one, to a daemon of 0.1.1 (A daemon older than 0.1.1,
+below). Its events and snapshots are **Built**, and so are
 `Remove` and `Keep` and exec, files and put (Exec, files and put,
 below). Version 5
 added this machine's key and who may connect (`Key`, `Net`, `Trust`,
@@ -308,7 +308,8 @@ envelope with no message at all), and the connection carries on. A
 request on a channel past 256 is refused alone: `RequestRefused { why }`
 on channel 0 with its id, and the connection carries on. `Refused` is
 only ever a connection's refusal, at its hello: after the greeting a
-client takes one as an error. A second hello, or a
+client takes one as an error. A request's id is never 0, which says
+"no id": a client numbers its requests from 1. A second hello, or a
 frame that isn't an envelope, ends the connection. Each area's
 messages join the `oneof`s as they move into major 1; until then every
 request of an area not moved yet is answered `Unsupported`.
@@ -338,7 +339,23 @@ its answer and end, and how the invite ended, `InviteOver`: its words,
 A time in them is milliseconds since 1970, read as whole seconds by
 Yori's own types, and one past what milliseconds hold is said as the
 latest they do; a key is its 32 bytes and a fingerprint its 8, and one of
-another length refuses the message. The daemon serves both majors from one loop: the major
+another length refuses the message. Moved too: **the hand-over** (`handover`): `Handover {
+successor, force, check }` and `HandoverInPlace { successor, force }`,
+answered `HandoverOk { terminals }` and `HandingOverInPlace { terminals
+}`, in their own block of the envelope's fields (210 to 259). `successor`
+is `Successor { release, build, protocol_majors, holder_majors, files:
+[FileReading { kind, majors, features }] }`: the client protocol majors
+and holder protocol majors that build speaks, and for each kind of file
+it knows the file majors it reads and the features it knows. A build
+fills its own from the kinds of file its readers declare, each beside
+its own code, with the readers' own oldest numbers and features: the
+daemon's, its clients' (the chat folder's, which the client crate
+declares) and the trust store's. A test holds that list to every kind
+the daemon's and the client's schemas mark as a file (`(yori.file)`),
+and the trust store, each once. A major past 255, a kind said twice or
+a list or text past its bound refuses the request alone
+(`RequestRefused`). The daemon checks it (the successor
+check, below). The daemon serves both majors from one loop: the major
 only decides how a frame is read and written, and every permission
 check, role and grant is the same in both, as is a trust change or a
 hang-up reaching a connection. A request with a value Yori's types can't
@@ -1003,9 +1020,8 @@ appended to `MachineInfo` and `MachineSsh` appended after every other
 message; 16 is 15 with `Looking` appended after
 every other message and `looking` appended to `Present`, and nothing else
 moved: the restart messages are as version 8 encoded them (`RESTART_GOLDEN`
-unchanged), so `yori restart` still moves a daemon of version 8 to 16
-(`OLDEST_RESTARTABLE` stays 8), and so do 17 to 38; everything
-below is version 39.
+unchanged), and so did 17 to 39, 0.1.1's; everything below is version
+39.
 
 ### Channels
 
@@ -1076,8 +1092,8 @@ an id (`#` and 16 hex digits).
 | `SessionHistory { id, session, before?, limit }` | Version 22, `"session-history"`. Owner of the machine only, over the network too, as `Trust`: anyone else is refused exactly as for a session they may not see (`no session called "api"`). The history of `session` (a name or `#id` of a live session, or the `#id` of one removed whose history is kept, `SessionsEnded`): reply `SessionHistory { id, entries, more }`, the newest `limit` entries (at most 500, `MAX_HISTORY_PAGE`) with a number below `before` (or the newest of all), oldest first; `more` says older ones are kept (ask again with `before` the first one's number). Session history, below. |
 | `SessionsEnded { id }` | Version 22. Owner of the machine only. The sessions removed whose history is kept (30 days after each ended): reply `SessionsEnded { id, sessions: [EndedSession { id, name, ended, entries }] }`, the one that ended last first, `ended` in milliseconds since 1970. |
 | `LastUpdate { id }` | Owner of the machine only (version 17). Reply `LastUpdate { id, update? }`: how this machine's last `Update` went, as the daemon answering read `update.json` (usually the new build's, after the restart): `UpdateReport { asked?, started, ended? }`, `ended` `None` while it runs, else `Updated { version }` (the version it runs now, `0.2.0+a1b2c3d`) or `Failed { why }` (nothing was installed; the old build runs on). One whose updater is gone without saying failed. `None`: never updated so, or the record says it ended in a way only a later release can read. `Status` doesn't carry it, as `Status` never changes (Rules, below). |
-| `Handover { id, successor, force, check }` | Owner of the machine only, and never over the network (it hands over to a binary started on this machine). `successor` is a `BuildInfo` (version, build id, holder protocol generation and revision, state format). The daemon decides: it refuses an older build or another generation unless `force` (the forward-only rule, below). With `check` it only answers. Otherwise it saves every screen (`state/restart.state`), lets go of its holders, removes its socket, replies `HandoverOk { id, terminals }`, and exits once this connection closes. New terminals are refused from then on. |
-| `HandoverInPlace { id, successor, force }` | Owner of the machine only, never over the network; only to a daemon whose `Welcome` lists `"in-place"`. `Handover` without `check`. The daemon decides how. One its service manager started (`yori daemon --service`) claims the handover (another request meanwhile is refused), copies **the binary it was started from** (never a path a client names: `successor` only says which build that file must be) to that build's private copy (refused, changing nothing, unless it is `successor`), hands over as `Handover` does but keeps its socket and its lock and stops accepting (connections wait in the backlog), replies `HandingOverInPlace { id, terminals }`, and once this connection closes, or 5 s after the answer if it doesn't, execs that copy in its own process: the next build answers on the same socket with the same pid. If the exec fails it carries on as the build it was, unsealed (architecture.md, Restarting in place). Any other daemon hands over exactly as `Handover` does and replies `HandoverOk`; the asker then starts the successor. |
+| `Handover { id, successor, force, check }` | Major 1 only: in legacy, where `successor` is a `BuildInfo` and only 0.1.1 says one, every hand-over (this and `HandoverInPlace`, with `force` too) is refused, changing nothing, naming the release the daemon runs: `this machine runs 0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later`. Owner of the machine only, and never over the network (it hands over to a binary started on this machine). `successor` is a `Successor` (what that build speaks and reads: Major 1, below). The daemon decides: it refuses a successor that can't take over (the successor check, below). With `check` it only answers. Otherwise it saves every screen (`state/restart.state`), lets go of its holders, removes its socket, replies `HandoverOk { id, terminals }`, and exits once this connection closes. New terminals are refused from then on. |
+| `HandoverInPlace { id, successor, force }` | Major 1 only, as `Handover`. Owner of the machine only, never over the network; only to a daemon whose `Welcome` lists `"in-place"`. `Handover` without `check`, the successor checked first. The daemon decides how. One its service manager started (`yori daemon --service`) claims the handover (another request meanwhile is refused), copies **the binary it was started from** (never a path a client names: `successor` only says which build that file must be) to that build's private copy (refused, changing nothing, unless it is `successor`), hands over as `Handover` does but keeps its socket and its lock and stops accepting (connections wait in the backlog), replies `HandingOverInPlace { id, terminals }`, and once this connection closes, or 5 s after the answer if it doesn't, execs that copy in its own process: the next build answers on the same socket with the same pid. If the exec fails it carries on as the build it was, unsealed (architecture.md, Restarting in place). Any other daemon hands over exactly as `Handover` does and replies `HandoverOk`; the asker then starts the successor. |
 
 | Client → daemon, a terminal's channel | Effect |
 |---|---|
@@ -1246,12 +1262,36 @@ channel, as does anyone who attaches to it, right after `Attached`; their
 `Input` and a `Kill` of it are refused. A `Presence` follows when it is
 reachable again.
 
-**Forward-only rule**. A daemon hands over to `successor`
-only if it has the same holder protocol generation, at least the same
-holder revision and state format, and the same release version or newer.
-Another build of the same version (a local rebuild) is always accepted.
-`force` skips the rule; a successor of another generation then starts
-without adopting the old holders, which keep running and are reported.
+**The successor check**. A daemon hands over to `successor` only if it
+speaks the protocol major of every holder running terminals and reads
+every file the running daemon reads: each file of a kind this build knows
+(its clients' chat folder among them), at the places that kind's files
+are, in a file major this build reads and needing no feature it lacks,
+must be in a file major the successor reads of its kind and require no
+feature the successor lacks. `restart.state` counts as the hand-over
+writes it, new, in this build's file major, whatever was there. The
+hand-over is claimed before the check (a second meanwhile is refused, and
+no terminal starts), and no holder is adopted while it runs; a terminal
+still starting counts as one running in a holder of this build's. A
+holder that isn't answering counts by the major its major file says; one
+whose major can't be told keeps a successor out, named by its socket, if
+it runs terminals. Otherwise it refuses, changing nothing, naming
+everything that blocks it, in one error: `0.1.3 (build …) can't take
+over: api/1, api/2 run in a holder of protocol major 2, which it doesn't
+speak: end them first; ~/.yori/state/sessions.state is in file major 16
+of sessions, which it doesn't read; ~/.yori/chat/chats/0a1b/state needs
+features of chat-state it lacks: inks`. A holder running no terminals
+blocks nothing. A file the running daemon leaves alone (in a later
+major, or needing a feature it lacks) blocks nothing and stays as it is
+for the release that wrote it, and so does a file that doesn't read as
+its kind (cut short, damaged). Release order decides nothing: an earlier
+release that reads everything takes over. `force` is accepted, as older
+updaters say it, but yields to no refusal: each guards terminals or
+files. `check` runs the same check and changes nothing. A `Successor` is
+bounded where it is read: at most 256 (`MAX_SUCCESSOR_LIST`) protocol
+majors, holder majors, kinds of file, and file majors and features of
+each kind, its release, build, kinds and features at most 64 bytes
+(`MAX_SUCCESSOR_TEXT`) each; past a bound, the request is refused.
 
 **Limits**, in `Status` (sessions.md, Limits). `memory`: `Slice { slice,
 max, ram }` (everything in `slice` may use at most `max` bytes of this
@@ -3070,39 +3110,18 @@ private move, below).
   and panes, or its paths): past either, as past the count (`Missed` and a
   fresh snapshot; a resume from before what is kept is `Missed`).
 
-### The version 2 bridge
+### A daemon older than 0.1.1
 
-A daemon of an M2 build serves versions 1 to 3 and refuses version 4, so
-to move the owner's running M2 daemons onto this build
 `yori restart` (and `yori restart --check`, which `just install` runs
-first, and `yori holders`) keeps a small **version 2 client**
-(`yori_proto::bridge`). Told `protocol 4 is not supported (this daemon
-speaks 2)` or `3`, it says hello again with version 2 and sends only what
-version 2 encoded as:
-
-| Version 2 frame | Bytes |
-|---|---|
-| `ClientMsg::Status` | variant 11 |
-| `ClientMsg::Handover { successor, force, check }` | variant 12, then the `BuildInfo` and the two booleans |
-| `ServerMsg::Welcome { client_id, role }` | variant 0 |
-| `ServerMsg::Error(text)` | variant 10 |
-| `ServerMsg::Status(DaemonStatus)` | variant 11 (no limits: `yori holders` says they are unknown) |
-| `ServerMsg::HandoverOk { terminals }` | variant 12 |
-
-The new daemon then reads M2's `restart.state` and `terminals.state` and
-adopts its holders, each M2 terminal becoming a session of its own. A daemon
-from before holders (it speaks only version 1) can't hand over: `yori
-restart` and `yori holders` exit with code 3 and say why, and
-`scripts/install.sh` installs anyway. Every other command (`ls`, `new`,
-`attach`, `kill`) only says that the running daemon is an older build and
-that `yori restart` moves it onto this one. An M2 build's `yori attach`
-still attached when its daemon hands over reconnects to the new daemon,
-which refuses its hello (version 3, then 1): it ends saying so (`[lost the
-daemon: protocol 1 is not supported (this daemon speaks 4); run `yori
-restart` with the new build]`), and its terminal keeps running (`yori
-attach` of the new build shows it). `just m2-bridge` proves it with a real
-M2 build (testing.md): its daemon with two terminals, restarted onto this
-build, keeps both, the same programs with their screens.
+first) and `yori holders` move only a daemon of 0.1.1 or later. A daemon
+older than 0.1.1 refuses this build's hello, naming the older version it
+speaks, and is asked nothing more: these commands exit with code 3
+(`TOO_OLD_TO_HAND_OVER`) and say to stop it, after which the next yori
+command starts this build, and `scripts/install.sh` installs anyway.
+Every other command (`ls`, `new`, `attach`, `kill`) says the same, without
+the exit code: `the running daemon is older than 0.1.1 and can't hand its
+terminals over to this build: stop it (its terminals end with it), and
+the next yori command starts this one`.
 
 ## Holder protocol (built in M2)
 
@@ -4801,25 +4820,19 @@ Settled on 2026-11-04, and built after M3.
   whose hello names it; anything else is a new major, which a holder's
   `.major` file and its terminals' records say. Legacy's generation 1 is
   frozen at revision 9; any other generation is never spoken to.
-- **Restarting an older build's daemon**.
-  `yori restart` asks a daemon that speaks any version from
-  `OLDEST_RESTARTABLE` (8) up to this build's in this build's own restart
-  messages, said hello to in the version that daemon speaks (the one its
-  refusal names): so does `yori restart`'s wait after a restart in place
-  that failed, when the daemon carries on as the older build it was. Any
-  older one goes through the version 2 bridge, as before. That holds only
-  while every bump keeps these exactly as they are, which is the rule for
-  bumping: **the greeting (`Welcome`, a refusal), `Status`, `Handover`,
-  `HandoverInPlace`, their answers (`Status` with its `DaemonStatus` and
-  `LimitsStatus`, `HandoverOk`, `HandingOverInPlace`), `Done` and `Error`,
-  and every type inside them (`BuildInfo`, `HolderInfo`, `ProcessCap`, …),
-  never change: not a variant's number, not a field.** A bump appends
-  messages at the end of their enums and fields only to other types.
-  `crates/proto`'s tests pin those frames byte for byte as version 8
-  encoded them (`RESTART_GOLDEN`) and their variant numbers, so a change to
-  any of them fails there. A version that must change one starts a new
-  range: it raises `OLDEST_RESTARTABLE` to itself, and teaches the bridge
-  (or a new one) the older restart messages, in the same pull request.
+- **Restarting a daemon of 0.1.1**. `yori restart` asks a daemon that
+  doesn't answer the preamble in this version's own restart messages,
+  as 0.1.1 reads them; so does `yori restart`'s wait after a restart in
+  place that failed, when the daemon carries on as the build it was. One
+  older than 0.1.1 refuses the hello and is left running (A daemon older
+  than 0.1.1, above). So **the greeting (`Welcome`, a refusal), `Status`,
+  `LegacyHandover`, `LegacyHandoverInPlace`, their answers (`Status` with
+  its `DaemonStatus` and `LimitsStatus`, `HandoverOk`,
+  `HandingOverInPlace`), `Done` and `Error`, and every type inside them
+  (`BuildInfo`, `HolderInfo`, `ProcessCap`, …), never change in legacy:
+  not a variant's number, not a field.** `crates/proto`'s tests pin those
+  frames byte for byte as 0.1.1 encodes them (`RESTART_GOLDEN`) and their
+  variant numbers, so a change to any of them fails there.
 - New behaviour that older peers can ignore goes behind a capability string.
   One exception so far keeps version 8:
   `HandoverInPlace` and `HandingOverInPlace`, and only on these
@@ -4831,7 +4844,7 @@ Settled on 2026-11-04, and built after M3.
   number moves), and the answer goes only to that request, so no version 8
   peer that lacks them ever reads either. Bumping the version would have
   left `yori restart` unable to ask a version 8 daemon to hand over at
-  all (the bridge speaks only version 2). Like every number here, it goes
+  all. Like every number here, it goes
   when the protocol is reset to version 1 before the first release.
 - Every capability is in the capability registry,
   `crates/proto/capabilities.toml`, once, with the protocol it belongs to

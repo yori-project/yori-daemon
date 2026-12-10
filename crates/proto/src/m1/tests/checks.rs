@@ -88,3 +88,49 @@ fn an_answer_that_cant_be_read_keeps_the_id_it_answers() {
     let why = unreadable(&frame, 9);
     assert!(why.contains("why the sessions file was left alone is missing"), "{why}");
 }
+
+/// A successor saying a major past a byte, none, what it reads of a kind
+/// twice, or a list or a text past its bound is refused, naming what was
+/// wrong: a daemon checking it would otherwise take one of its lists for
+/// another, or hold more than any build says.
+#[test]
+fn a_successor_with_a_major_past_a_byte_a_kind_said_twice_or_too_much_or_none_is_refused() {
+    let reading = |kind: &str| wire::successor::FileReading { kind: kind.into(), majors: vec![16], features: vec![] };
+    let successor = |holder_majors: Vec<u32>, files| wire::Successor {
+        release: "0.1.2".into(),
+        build: "0123456789ab".into(),
+        protocol_majors: vec![0, 1],
+        holder_majors,
+        files,
+    };
+    let cases = [
+        (Some(successor(vec![0, 256], vec![reading("sessions")])), "a holder major 256 is past 255"),
+        (Some(successor(vec![0, 1], vec![reading("sessions"), reading("sessions")])), "of sessions twice"),
+        (None, "the successor is missing"),
+        (
+            Some(wire::Successor { release: "0.1.2".repeat(13), ..successor(vec![0], vec![]) }),
+            "its release is 65 bytes",
+        ),
+        (Some(successor(vec![0; 257], vec![])), "its holder majors are 257, past 256"),
+        (Some(successor(vec![0], (0..257).map(|n| reading(&n.to_string())).collect())), "its kinds of file are 257"),
+        (
+            Some(successor(vec![0], vec![wire::successor::FileReading { majors: vec![1; 257], ..reading("trust") }])),
+            "the file majors of trust are 257",
+        ),
+        (
+            Some(successor(
+                vec![0],
+                vec![wire::successor::FileReading { features: vec!["f".repeat(65)], ..reading("trust") }],
+            )),
+            "a feature of trust is 65 bytes",
+        ),
+    ];
+    for (successor, why) in cases {
+        let asked = wire::Handover { successor, force: true, check: false };
+        let Request::Refused(refusal) = decode_request(&request(5, ToDaemon::Handover(asked))).unwrap() else {
+            panic!("not refused: {why}")
+        };
+        assert_eq!(refusal.id, 5);
+        assert!(refusal.why.contains(why), "{}", refusal.why);
+    }
+}

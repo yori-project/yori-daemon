@@ -122,10 +122,12 @@ pub use config::{ANY_PORT_VAR, Config, Launch, Limits, PUT_BASE_VAR, PairUnfinis
 pub(crate) use conn::{Channel, Conn, Lane, TrustedConn};
 pub(crate) use credit::Credit;
 use events::Events;
+pub use file_body::declared_file_kinds;
 pub use grant::{Admission, Grant, Peer, SessionGrants, Starter};
 pub(crate) use grant_checks::{check_command, check_folder};
 pub(crate) use handover::InPlace;
 pub use handover::in_place_wait;
+pub use handover::successor::{file_kinds, this_build_as_successor};
 use identity::Identity;
 use key_changing::ChangingKeys;
 use link::Link;

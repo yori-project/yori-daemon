@@ -21,7 +21,6 @@ alias build := workspace-build
 alias test := workspace-test
 alias slow-tests := daemon-slow-tests
 alias root-tests := daemon-root-tests
-alias m2-bridge := daemon-m2-bridge
 alias server-builds := daemon-server-builds
 alias protos := daemon-protos
 alias schema-baseline := daemon-schema-baseline
@@ -56,8 +55,9 @@ scenario +args: zig
 
 # Build yori in release mode (no tests), install it into install_dir
 # (~/.local/bin) atomically, and restart the daemon onto it, keeping
-# every terminal. `just install --force` installs an older build or
-# another protocol generation too. A trial install (another install_dir,
+# every terminal; a build that can't take over (it doesn't speak a
+# running holder's protocol major, or doesn't read a file the running
+# daemon reads) is refused, `--force` or not. A trial install (another install_dir,
 # YORI_HOME or HOME) must move both folders, neither a real one, or
 # nothing is written. `just install --real`: The folders given are your
 # real setup, not a trial install: install there even outside the

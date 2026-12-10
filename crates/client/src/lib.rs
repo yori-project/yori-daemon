@@ -85,6 +85,7 @@ pub use attachment::Attachment;
 pub use control_news::{ControlNews, not_now_words};
 pub use dials::Dials;
 pub use error::Error;
+pub use file_body::declared_file_kinds;
 pub use git::GitRead;
 pub use history::{EndedSession, Happened, HistoryEntry, HistoryNews, HistoryPage};
 pub use key_address::read_key_address;

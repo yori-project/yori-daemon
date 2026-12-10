@@ -4,7 +4,7 @@ mod request;
 
 use crate::{
     Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PinEdit,
-    ReachKind, Replace, Resume, Role, SshAddress, Stamp, relay,
+    ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, relay,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -117,13 +117,10 @@ pub enum ClientMsg {
     Status {
         id: u64,
     },
-    /// Owner of the machine only. Ask the daemon to hand its terminals over
-    /// to `successor` (another build) and exit: it saves every screen, lets
-    /// go of its holders, removes its socket, replies `HandoverOk`, and
-    /// exits once this connection closes. With `check`, it only says
-    /// whether it would. Refused for an older build or another protocol
-    /// generation unless `force`.
-    Handover {
+    /// Legacy's `Handover`, with legacy's build info: said only to a
+    /// daemon of 0.1.1, and refused by every daemon of the versioning
+    /// flow, `force` or not, since 0.1.1 can't read its files.
+    LegacyHandover {
         id: u64,
         successor: BuildInfo,
         force: bool,
@@ -444,18 +441,9 @@ pub enum ClientMsg {
     },
 
     // Channel 0: restarting in place.
-    /// Owner of the machine only, and never over the network: as
-    /// `Handover`, without `check`. The daemon decides how. One its service
-    /// manager started (`yori daemon --service`) copies the binary it was
-    /// started from (never a path a client names) to its build's private
-    /// copy, refuses it unless it is `successor`, hands over as `Handover`
-    /// does but keeps its socket and its lock, replies
-    /// `HandingOverInPlace`, and once this connection closes (or 5 s after
-    /// the answer) replaces itself with that copy in the same process (the
-    /// same pid). Any other daemon hands over exactly as `Handover` does
-    /// and replies `HandoverOk`, and the asker starts the successor. Only
-    /// to a daemon whose `Welcome` lists `"in-place"`.
-    HandoverInPlace {
+    /// Legacy's `HandoverInPlace`: refused as [`ClientMsg::LegacyHandover`]
+    /// is.
+    LegacyHandoverInPlace {
         id: u64,
         successor: BuildInfo,
         force: bool,
@@ -939,5 +927,28 @@ pub enum ClientMsg {
         session: String,
         chat: Bytes,
         through: u64,
+    },
+
+    // Channel 0: the hand-over, in major 1 alone.
+    /// Owner of the machine only, and never over the network. Hand the
+    /// terminals over to `successor` once it is checked (protocol.md, "The
+    /// successor check", which `force` doesn't move), reply `HandoverOk`,
+    /// and exit once this connection closes. With `check`, only say whether
+    /// it would.
+    Handover {
+        id: u64,
+        successor: Successor,
+        force: bool,
+        check: bool,
+    },
+    /// As `Handover`, without `check`, to a daemon whose `Welcome` lists
+    /// `"in-place"`: one its service manager started replies
+    /// `HandingOverInPlace` and, once this connection closes, execs its
+    /// build's copy in the same process; any other hands over as `Handover`
+    /// does.
+    HandoverInPlace {
+        id: u64,
+        successor: Successor,
+        force: bool,
     },
 }

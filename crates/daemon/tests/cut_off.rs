@@ -47,7 +47,7 @@ impl Drop for Scratch {
 /// daemon` does, for as long as the second is kept; and what it logs.
 async fn daemon_in(home: &Path) -> (Arc<Daemon>, yori_daemon::network::OnTheNetwork, Logged) {
     let logged = Logged::default();
-    let mut config = Config::new(Some(home.into()), None, version::info("cut-off"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, version::info("cut-off"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let into = logged.clone();
     config.log = Log::to(move |m| into.0.lock().unwrap().push(m.to_string()));

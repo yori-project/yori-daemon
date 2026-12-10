@@ -13,6 +13,7 @@
 use super::harness::{Link, Room, WAIT, daemon};
 use super::person::{Person, Took};
 use crate::support::eventually;
+use crate::support::hand_over::{hand_over, successor};
 use crate::support::later_sessions::{
     KEPT_WHOLE, LATER_STARTER, file_of, later_sessions, needing_a_later_feature, until_ended_on_disk,
     with_a_later_terminal_kept_whole,
@@ -55,8 +56,7 @@ async fn held_for_ben() -> (Room, Person) {
     let (_, killed) = room.alice.link.ask(|id| ClientMsg::Kill { id, terminal: "api".into() }).await;
     assert!(!matches!(killed, ServerMsg::Error { .. }), "{killed:?}");
     until_ended_on_disk(&room.home.0, session, WAIT).await;
-    let successor = yori_daemon::version::info("bbbbbbbbbbbb");
-    let (_, handed) = room.alice.link.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&room.d, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     (room, ben)
 }
@@ -100,8 +100,7 @@ async fn a_session_holding_a_later_releases_terminal_keeps_its_chat_as_its_own_l
     let mut room = Room::new().await;
     let ben = room.joined("ben", Role::Editor).await;
     let session = room.d.session_id("api").unwrap();
-    let successor = yori_daemon::version::info("bbbbbbbbbbbb");
-    let (_, handed) = room.alice.link.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&room.d, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     with_a_later_terminal_kept_whole(&room.home.0, session);
 

@@ -44,7 +44,7 @@ impl Drop for Scratch {
 
 /// An in-process daemon whose relative paths and puts are in `scratch`.
 async fn daemon(scratch: &Path) -> Arc<Daemon> {
-    let mut config = Config::new(None, None, version::info("test"), Launch::InProcess);
+    let mut config = Config::new(None, None, version::info("test"), Launch::InProcess, Vec::new());
     std::fs::create_dir_all(scratch.join("tmp")).unwrap();
     // Private, as a put base must be (one others may write to is refused).
     std::fs::set_permissions(scratch.join("tmp"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
@@ -574,7 +574,7 @@ async fn an_owner_updates_the_machine_through_its_daemon_and_is_told_how_it_went
     )
     .unwrap();
     std::fs::set_permissions(&updater, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut config = Config::new(Some(home.clone()), None, version::info("test"), Launch::InProcess);
+    let mut config = Config::new(Some(home.clone()), None, version::info("test"), Launch::InProcess, Vec::new());
     config.places = Places { home: s.0.clone(), put: s.0.join("tmp") };
     config.updater = Some(updater.clone());
     let d = Daemon::start(config).await.unwrap();

@@ -75,6 +75,7 @@ mod writer;
 use crate::events::Events;
 use crate::log::Log;
 use body::KeptHeader;
+pub(crate) use on_disk::file_kind;
 pub use on_disk::{dir, read_all};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};

@@ -22,7 +22,8 @@ use anyhow::anyhow;
 pub use kept::{KeptPins, KeptTabs};
 use prost::Message;
 use std::collections::{BTreeSet, HashSet};
-use yori_proto::keeping::{ItemKey, Kept, NotRead, NotUnderstood, Rewritten};
+use std::sync::OnceLock;
+use yori_proto::keeping::{FileBody, ItemKey, Kept, NotRead, NotUnderstood, Rewritten};
 use yori_proto::{Pinned, Tab};
 
 /// What the structure file keeps.
@@ -71,16 +72,23 @@ pub struct Read {
 #[derive(Debug, Clone)]
 pub struct KeptStructure(Kept<Body>);
 
+/// The structure file's body, as its schema describes it: what reads and
+/// writes it, and says how it lies on disk.
+pub(super) fn schema() -> &'static FileBody<Body> {
+    static BODY: OnceLock<FileBody<Body>> = OnceLock::new();
+    BODY.get_or_init(file_body)
+}
+
 /// The structure file's kind, as its schema names it.
 pub fn kind() -> String {
-    file_body::<Body>().kind().into()
+    schema().kind().into()
 }
 
 /// A body as this release reads it. Refused when it requires a feature
 /// this release lacks (leave the file alone) or isn't a structure file's
 /// body.
 pub fn read(body: &[u8]) -> Result<Read, NotRead> {
-    let (_, kept) = file_body::<Body>().read(body)?;
+    let (_, kept) = schema().read(body)?;
     // Every item, those the keeping helpers keep whole included: what
     // those hold stays taken too, and placing what is kept needs them all.
     let whole = Body::decode(body).map_err(|error| NotRead::Malformed(error.to_string()))?;
@@ -117,7 +125,7 @@ pub fn write(file: &StructureFile, kept: Option<&KeptStructure>) -> anyhow::Resu
     };
     let mut written = match kept {
         Some(kept) => kept.written(&body)?,
-        None => read_back(Rewritten { bytes: file_body::<Body>().write_new(&body)?, replaced: Vec::new() })?,
+        None => read_back(Rewritten { bytes: schema().write_new(&body)?, replaced: Vec::new() })?,
     };
     replaced.append(&mut written.replaced);
     written.replaced = replaced;
@@ -150,8 +158,7 @@ impl KeptStructure {
 /// A body written, with what it holds that this release doesn't
 /// understand.
 fn read_back(written: Rewritten) -> anyhow::Result<Written> {
-    let (_, now) =
-        file_body::<Body>().read(&written.bytes).map_err(|e| anyhow!("the body written doesn't read back: {e}"))?;
+    let (_, now) = schema().read(&written.bytes).map_err(|e| anyhow!("the body written doesn't read back: {e}"))?;
     Ok(Written { bytes: written.bytes, kept: KeptStructure(now), replaced: written.replaced })
 }
 

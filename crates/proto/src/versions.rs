@@ -124,23 +124,6 @@
 /// is reset to 1 before the first release (roadmap M9).
 pub const PROTOCOL_VERSION: u32 = CHAT_SINCE;
 
-/// The oldest version `yori restart` still asks to hand over in its own
-/// words: to a daemon that speaks any version from this one up to (not
-/// including) [`PROTOCOL_VERSION`], it says hello in the version that
-/// daemon speaks, and sends this build's `Status`, `Handover` and
-/// `HandoverInPlace`. That holds only
-/// while every bump keeps the restart messages as they are (their variant
-/// numbers and bodies, pinned byte for byte by this crate's tests: the
-/// rule in protocol.md, Rules for changing the protocol). Older daemons go
-/// through the version 2 bridge.
-pub const OLDEST_RESTARTABLE: u32 = 8;
-
-/// Whether `yori restart` asks a daemon that speaks `version` to hand over
-/// in this build's own restart messages, said hello to in `version`.
-pub fn restartable(version: u32) -> bool {
-    (OLDEST_RESTARTABLE..PROTOCOL_VERSION).contains(&version)
-}
-
 /// The protocol version an older daemon that refused a hello says it
 /// speaks (`protocol 17 is not supported (this daemon speaks 16)`).
 pub fn speaks(refusal: &str) -> Option<u32> {

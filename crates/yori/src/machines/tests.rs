@@ -166,7 +166,7 @@ async fn a_connection_to_another_machine_let_go_of_is_closed_and_its_end_told_be
             telling: Some(telling),
             on: Some("studio".into()),
             capabilities: vec![],
-            version: yori_proto::PROTOCOL_VERSION,
+            speech: crate::Speech::Legacy { version: yori_proto::PROTOCOL_VERSION },
         };
         (conn, arrived)
     };

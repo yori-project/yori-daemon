@@ -10,6 +10,7 @@
 //! from an Owner, its structure dropped when it goes solo, and a solo
 //! session's tabs dropped from the file when the daemon starts.
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,7 +43,7 @@ impl Scratch {
     }
 
     async fn daemon(&mut self, build: &str) -> Arc<Daemon> {
-        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess);
+        let config = Config::new(Some(self.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
         let d = Daemon::start(config).await.unwrap();
         self.1.push(d.clone());
         d
@@ -447,8 +448,7 @@ async fn the_structure_and_pins_come_back_after_a_planned_restart() {
         .await
         .unwrap();
     let (before, pins) = alice.fresh().await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(alice);
 
@@ -482,8 +482,7 @@ async fn while_the_sessions_cant_be_read_a_sessions_tabs_are_written_back_as_the
     // No terminal of it runs: only the sessions file brings it back.
     alice.ask(|id| ClientMsg::Kill { id, terminal: "api".into() }).await;
     support::later_sessions::until_ended_on_disk(&home.0, session, WAIT).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = support::hand_over::hand_over(&old, support::hand_over::successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     let readable = support::later_sessions::needing_a_later_feature(&home.0);
 
@@ -662,14 +661,12 @@ async fn an_edit_caught_by_a_handover_sealing_the_structure_is_refused_never_ans
         (alice, answer)
     });
     timeout(WAIT, pause.reached.notified()).await.expect("the pin never got that far");
-    let mut bob = Client::owner(&old).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = bob.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     pause.go.notify_one();
     let (alice, answer) = timeout(WAIT, editing).await.unwrap().unwrap();
     assert_eq!(answer, Err("the daemon is restarting; try again in a moment".to_string()));
-    drop((alice, bob));
+    drop(alice);
     // What the next daemon finds is what the old one said: one pin.
     let new = home.daemon("bbbbbbbbbbbb").await;
     let mut carol = Client::owner(&new).await;
@@ -852,8 +849,7 @@ async fn a_solo_sessions_tabs_are_dropped_from_the_file_when_the_daemon_starts()
     old.trust_member(&kai, "kai", api_id, Role::Viewer).await.unwrap();
     alice.until(|c| c.session("api").shared).await;
     alice.arrange("api", Arrange::Begin { tabs: vec![tab(10, api)] }).await.unwrap();
-    let successor = version::info("bbbbbbbbbbbb");
-    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let answer = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
     drop(alice);
     // The file as a build from before only shared sessions had a structure

@@ -26,14 +26,15 @@ use super::held::Held;
 use super::session_chat::{Carried, Legacy, ReadBack};
 use super::store::switch::Switched;
 use anyhow::{Context as _, Result};
+pub(crate) use formats::file_kinds;
 use formats::{Decode, Decoded, MAX_COLD, MAX_HOT, MAX_ITEM, Major, NotDecoded};
 pub(super) use formats::{Encoded, encode_cold, encode_hot};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use yori_proto::FileLeftAlone;
 
-const HOT_FILE: &str = "hot";
-const COLD_PREFIX: &str = "cold-";
+pub(super) const HOT_FILE: &str = "hot";
+pub(super) const COLD_PREFIX: &str = "cold-";
 const ITEM_SUFFIX: &str = ".item";
 
 /// What follows a session's id in the name of a chat renamed out of place
@@ -383,7 +384,7 @@ fn cold_name(generation: u64) -> String {
     format!("{COLD_PREFIX}{generation:016x}")
 }
 
-fn item_order(name: &str) -> Option<u64> {
+pub(super) fn item_order(name: &str) -> Option<u64> {
     u64::from_str_radix(name.strip_suffix(ITEM_SUFFIX)?, 16).ok()
 }
 
@@ -393,6 +394,6 @@ fn item_file(folder: &Path, order: u64) -> PathBuf {
 
 /// The session a folder is named after: 16 hex digits, nothing else (one
 /// renamed out of place isn't).
-fn session_named(name: &str) -> Option<u64> {
+pub(super) fn session_named(name: &str) -> Option<u64> {
     (name.len() == 16).then(|| u64::from_str_radix(name, 16).ok()).flatten()
 }

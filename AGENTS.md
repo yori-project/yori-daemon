@@ -72,7 +72,6 @@ just protos         # the generated Protocol Buffers code and capability constan
 just schema-baseline   # at each release: the schemas and capabilities as they are become the baseline
 just slow-tests     # the tests too slow for `just check`
 just root-tests     # the tests that need root, through passwordless sudo
-just m2-bridge      # a real M2 build's daemon restarted onto this build, every terminal kept
 just server-builds  # the static Linux builds `yori connect` installs on servers
 just worktree ../yori-daemon-<task> <branch> [base]   # a worktree for a task, ready to build at once
 ```

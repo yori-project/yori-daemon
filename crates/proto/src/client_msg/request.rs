@@ -15,7 +15,7 @@ impl ClientMsg {
             | ClientMsg::Kill { id, .. }
             | ClientMsg::KillAll { id, .. }
             | ClientMsg::Status { id }
-            | ClientMsg::Handover { id, .. }
+            | ClientMsg::LegacyHandover { id, .. }
             | ClientMsg::Resize { id, .. }
             | ClientMsg::TakeControl { id }
             | ClientMsg::ReleaseControl { id }
@@ -46,7 +46,7 @@ impl ClientMsg {
             | ClientMsg::Invites { id }
             | ClientMsg::InviteRemove { id, .. }
             | ClientMsg::ConfirmJoin { id, .. }
-            | ClientMsg::HandoverInPlace { id, .. }
+            | ClientMsg::LegacyHandoverInPlace { id, .. }
             | ClientMsg::Arrange { id, .. }
             | ClientMsg::EditPins { id, .. }
             | ClientMsg::LeaveForGood { id, .. }
@@ -79,7 +79,9 @@ impl ClientMsg {
             | ClientMsg::ChatTaken { id, .. }
             | ClientMsg::ChatCannotFollow { id, .. }
             | ClientMsg::ChatDrop { id, .. }
-            | ClientMsg::ChatRead { id, .. } => Some(*id),
+            | ClientMsg::ChatRead { id, .. }
+            | ClientMsg::Handover { id, .. }
+            | ClientMsg::HandoverInPlace { id, .. } => Some(*id),
             ClientMsg::Input(_)
             | ClientMsg::Credit { .. }
             | ClientMsg::Close
@@ -104,8 +106,8 @@ impl ClientMsg {
                 | ClientMsg::Kill { .. }
                 | ClientMsg::KillAll { .. }
                 | ClientMsg::Status { .. }
-                | ClientMsg::Handover { .. }
-                | ClientMsg::HandoverInPlace { .. }
+                | ClientMsg::LegacyHandover { .. }
+                | ClientMsg::LegacyHandoverInPlace { .. }
                 | ClientMsg::Remove { .. }
                 | ClientMsg::Keep { .. }
                 | ClientMsg::Exec { .. }
@@ -162,6 +164,8 @@ impl ClientMsg {
                 | ClientMsg::ChatCannotFollow { .. }
                 | ClientMsg::ChatDrop { .. }
                 | ClientMsg::ChatRead { .. }
+                | ClientMsg::Handover { .. }
+                | ClientMsg::HandoverInPlace { .. }
         )
     }
 }

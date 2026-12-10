@@ -41,6 +41,7 @@ mod people;
 mod relay;
 mod told;
 
+pub use encoding::file_kind;
 pub use file::{TrustLoad, load, save, trust_file};
 pub use invites::{Forgotten, MAX_JOIN_FAILURES, UsedInvite};
 pub use people::RolesIn;
@@ -48,6 +49,9 @@ pub use relay::{MachineRelay, NewInvite, NewMachine};
 
 /// The trust store's file in a home.
 pub const TRUST_FILE: &str = "trust.json";
+
+/// The trust store's kind of file, as a release names one it left alone.
+pub const KIND: &str = "trust";
 
 /// The format this release reads and writes. A field added since is
 /// optional and left out when there is nothing to say (a machine's

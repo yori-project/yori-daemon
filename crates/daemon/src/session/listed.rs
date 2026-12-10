@@ -24,6 +24,15 @@ impl Sessions {
         s.held.push(entry);
     }
 
+    /// Each start under way, said by the session it is in: a terminal not
+    /// listed yet, which a holder of this build's runs once it starts.
+    pub fn starting(&self) -> Vec<String> {
+        let each = |s: &super::Session| {
+            s.starting.iter().map(|_| format!("a terminal starting in {}", s.name)).collect::<Vec<_>>()
+        };
+        self.by_id.values().flat_map(each).collect()
+    }
+
     /// Every terminal a session holds, with that session's id, name and
     /// where it comes in listings.
     pub fn held(&self) -> Vec<(u64, String, u64, TerminalEntry)> {

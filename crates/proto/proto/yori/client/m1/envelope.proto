@@ -8,7 +8,9 @@
 // numbers of the area's own, so areas added side by side never take one
 // number: the first frames 3 to 9, sessions and terminals 10 to 59,
 // machines, trust and invites 60 to 109, and each next area the next 50.
-// An area's messages are in its own files.
+// Taken: chat 110 to 159, structure 160 to 209, the hand-over 210 to 259,
+// history 260 to 309 and orchestration 310 to 359. An area's messages are
+// in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -18,6 +20,7 @@ import "yori/client/m1/channel.proto";
 import "yori/client/m1/chat.proto";
 import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
+import "yori/client/m1/handover.proto";
 import "yori/client/m1/invites.proto";
 import "yori/client/m1/machines.proto";
 import "yori/client/m1/nearby.proto";
@@ -111,6 +114,10 @@ message ToDaemon {
     Arrange arrange = 160;
     EditPins edit_pins = 161;
     MovePrivate move_private = 162;
+
+    // The hand-over: requests on channel 0.
+    Handover handover = 210;
+    HandoverInPlace handover_in_place = 211;
   }
 }
 
@@ -207,5 +214,9 @@ message FromDaemon {
 
     // Structure and pins, and the private move: channel 0.
     MovedPrivate moved_private = 160;
+
+    // The hand-over: channel 0.
+    HandoverOk handover_ok = 210;
+    HandingOverInPlace handing_over_in_place = 211;
   }
 }

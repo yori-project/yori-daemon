@@ -79,7 +79,7 @@ async fn machine_with(set: impl FnOnce(&mut Config)) -> Machine {
 
 /// A machine in `home`, whose config `set` changes first.
 pub(crate) async fn machine_in(home: Scratch, set: impl FnOnce(&mut Config)) -> Machine {
-    let mut config = Config::new(Some(home.0.clone()), None, version::info("pairing"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info("pairing"), Launch::InProcess, Vec::new());
     config.any_port = true;
     (config.pair_spacing, config.pair_answer_time) = (Duration::ZERO, WAIT);
     set(&mut config);

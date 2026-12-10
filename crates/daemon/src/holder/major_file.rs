@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use yori_proto::major::Major;
 
+/// The protocol major a holder of this build speaks, and says in its
+/// [`major_file`].
+pub const THIS_MAJOR: Major = Major::One;
+
 /// The file beside a holder's socket (`<pid>.major` beside `<pid>.sock`)
 /// that says the protocol major it speaks, in decimal digits and a line's
 /// end, written before it listens: how a daemon knows how to reach a
@@ -32,7 +36,7 @@ pub fn listen(socket: &Path) -> Result<tokio::net::UnixListener> {
         .mode(0o600)
         .open(&major)
         .with_context(|| format!("writing {}", major.display()))?;
-    writeln!(file, "{}", Major::One.number()).with_context(|| format!("writing {}", major.display()))?;
+    writeln!(file, "{}", THIS_MAJOR.number()).with_context(|| format!("writing {}", major.display()))?;
     let listener =
         tokio::net::UnixListener::bind(socket).with_context(|| format!("opening the socket {}", socket.display()))?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;

@@ -88,7 +88,6 @@ proptest! {
         decodes_sanely::<ClientMsg>(&frame);
         decodes_sanely::<ServerMsg>(&frame);
         let _ = proto::decode_greeting(&frame);
-        let _ = yori_proto::bridge::decode(&frame);
     }
 
     #[test]
@@ -155,6 +154,17 @@ fn a_frame_longer_than_the_limit_is_refused_from_its_length_alone() {
 // every kind, then a bit flipped, cut short, bytes put in, or the start of
 // one spliced to the end of another. Nothing panics, and whatever still
 // decodes is on a channel that exists and round-trips (`decodes_sanely`).
+
+fn successor() -> yori_proto::Successor {
+    let reading = yori_proto::FileReading { kind: "sessions".into(), majors: vec![5, 16], features: vec![] };
+    yori_proto::Successor {
+        release: "0.1.2".into(),
+        build: "0123456789ab".into(),
+        protocol_majors: vec![0, 1],
+        holder_majors: vec![0, u8::MAX],
+        files: vec![reading],
+    }
+}
 
 fn build() -> yori_proto::BuildInfo {
     yori_proto::BuildInfo {
@@ -331,7 +341,7 @@ fn every_client_msg() -> Vec<ClientMsg> {
         ClientMsg::Kill { id: 6, terminal: "#0123456789abcdef".into() },
         ClientMsg::KillAll { id: 7, session: "api".into() },
         ClientMsg::Status { id: 8 },
-        ClientMsg::Handover { id: u64::MAX, successor: build(), force: true, check: false },
+        ClientMsg::LegacyHandover { id: u64::MAX, successor: build(), force: true, check: false },
         ClientMsg::Input(Bytes::from_static(b"ls -la\r\x1b[A")),
         ClientMsg::Resize { id: 9, cols: 1000, rows: 500 },
         ClientMsg::TakeControl { id: 10 },
@@ -401,7 +411,7 @@ fn every_client_msg() -> Vec<ClientMsg> {
         ClientMsg::Invites { id: 42 },
         ClientMsg::InviteRemove { id: 43, invite: 1 },
         ClientMsg::ConfirmJoin { id: 44, join: 7, yes: true },
-        ClientMsg::HandoverInPlace { id: 45, successor: build(), force: false },
+        ClientMsg::LegacyHandoverInPlace { id: 45, successor: build(), force: false },
         ClientMsg::Arrange {
             id: 46,
             session: "api".into(),
@@ -479,6 +489,8 @@ fn every_client_msg() -> Vec<ClientMsg> {
         },
         ClientMsg::ChatDrop { id: 77, session: "api".into() },
         ClientMsg::ChatRead { id: 78, session: "api".into(), chat: Bytes::from_static(b"a chat"), through: u64::MAX },
+        ClientMsg::Handover { id: 79, successor: successor(), force: true, check: true },
+        ClientMsg::HandoverInPlace { id: 80, successor: successor(), force: false },
     ]
 }
 
@@ -1028,7 +1040,6 @@ proptest! {
         decodes_sanely::<ClientMsg>(&frame);
         decodes_sanely::<ServerMsg>(&frame);
         let _ = proto::decode_greeting(&frame);
-        let _ = yori_proto::bridge::decode(&frame);
         // And through the reader, as a stream of frames.
         runtime().block_on(async {
             let (mut a, b) = tokio::io::duplex(1 << 16);
@@ -1056,7 +1067,7 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::Kill { .. } => 5,
         ClientMsg::KillAll { .. } => 6,
         ClientMsg::Status { .. } => 7,
-        ClientMsg::Handover { .. } => 8,
+        ClientMsg::LegacyHandover { .. } => 8,
         ClientMsg::Input(_) => 9,
         ClientMsg::Resize { .. } => 10,
         ClientMsg::TakeControl { .. } => 11,
@@ -1093,7 +1104,7 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::Invites { .. } => 42,
         ClientMsg::InviteRemove { .. } => 43,
         ClientMsg::ConfirmJoin { .. } => 44,
-        ClientMsg::HandoverInPlace { .. } => 45,
+        ClientMsg::LegacyHandoverInPlace { .. } => 45,
         ClientMsg::Arrange { .. } => 46,
         ClientMsg::EditPins { .. } => 47,
         ClientMsg::LeaveForGood { .. } => 48,
@@ -1132,6 +1143,8 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::ChatCannotFollow { .. } => 81,
         ClientMsg::ChatDrop { .. } => 82,
         ClientMsg::ChatRead { .. } => 83,
+        ClientMsg::Handover { .. } => 84,
+        ClientMsg::HandoverInPlace { .. } => 85,
     }
 }
 
@@ -1249,7 +1262,7 @@ fn change_variant(c: &Change) -> usize {
 #[test]
 fn the_mutated_frames_cover_every_variant() {
     let clients: std::collections::BTreeSet<usize> = every_client_msg().iter().map(client_variant).collect();
-    assert_eq!(clients.len(), 84);
+    assert_eq!(clients.len(), 86);
     let servers: std::collections::BTreeSet<usize> = every_server_msg().iter().map(server_variant).collect();
     assert_eq!(servers.len(), 87);
     let changes: std::collections::BTreeSet<usize> = every_change().iter().map(change_variant).collect();

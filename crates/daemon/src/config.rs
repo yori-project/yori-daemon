@@ -7,6 +7,7 @@ use crate::log::Log;
 use crate::{files, holder, link, platform};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use yori_proto::keeping::FileKind;
 use yori_proto::{self as proto, BuildInfo};
 
 /// Where a daemon starts its holders.
@@ -32,8 +33,7 @@ pub struct Config {
     pub home: Option<PathBuf>,
     /// The daemon's socket, removed when it hands over.
     pub socket: Option<PathBuf>,
-    /// Which build this daemon is: its holders are this build's, and it
-    /// decides by it which builds may take over (the forward-only rule).
+    /// Which build this daemon is: its holders are this build's.
     pub build: BuildInfo,
     /// Where it starts its holders.
     pub launch: Launch,
@@ -65,6 +65,10 @@ pub struct Config {
     pub pairing_offers: Option<&'static [&'static [u8]]>,
     /// Where file requests and execs start, and where puts go.
     pub places: Places,
+    /// The kinds of file in its home that clients keep (the chat
+    /// folder's), which it never opens: a hand-over checks the successor
+    /// reads them too.
+    pub clients_files: Vec<FileKind>,
     /// Where its device key, trust store and `config.toml` are kept when
     /// it has no `home` (the scenario harness's in-process machines, whose
     /// state outlives nothing but whose identity and settings are on disk
@@ -232,8 +236,17 @@ impl Config {
     /// one: [`Limits::from_env`]). An in-process daemon's puts never go to
     /// the runtime folder ([`Places::in_process`]). An in-process daemon
     /// is a test's or the scenario harness's, so it runs this process on
-    /// the short timers ([`proto::timers::use_short`]).
-    pub fn new(home: Option<PathBuf>, socket: Option<PathBuf>, build: BuildInfo, launch: Launch) -> Config {
+    /// the short timers ([`proto::timers::use_short`]). `clients_files`
+    /// are the kinds of file clients keep in its home
+    /// ([`Config::clients_files`]): every caller says them, so no daemon
+    /// hands over without checking them by mistake.
+    pub fn new(
+        home: Option<PathBuf>,
+        socket: Option<PathBuf>,
+        build: BuildInfo,
+        launch: Launch,
+        clients_files: Vec<FileKind>,
+    ) -> Config {
         let places = match launch {
             Launch::InProcess => {
                 proto::timers::use_short();
@@ -258,6 +271,7 @@ impl Config {
             #[cfg(feature = "test-hooks")]
             pairing_offers: None,
             places,
+            clients_files,
             identity: None,
             any_port: false,
             chat_bounds: ChatBounds::Real,

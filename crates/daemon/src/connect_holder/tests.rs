@@ -29,7 +29,7 @@ fn record(socket: &str, instance: u64, holder_major: u32) -> TerminalRecord {
 /// A daemon of `version`, and what it logs.
 fn logging_daemon(version: &str) -> (Arc<Daemon>, Arc<Mutex<Vec<String>>>) {
     let build = yori_proto::BuildInfo { version: version.into(), ..crate::version::info("aaaaaaaaaaaa") };
-    let mut config = Config::new(None, None, build, Launch::InProcess);
+    let mut config = Config::new(None, None, build, Launch::InProcess, Vec::new());
     let said = Arc::new(Mutex::new(Vec::new()));
     let into = said.clone();
     config.log = Log::to(move |m| into.lock().unwrap().push(m.to_string()));

@@ -44,10 +44,6 @@ pub struct Identity {
     problems: Mutex<Vec<String>>,
 }
 
-/// The trust store's kind of file, as the daemon's status names one it
-/// left alone.
-const TRUST_KIND: &str = "trust";
-
 /// The trust store, as the daemon holds it.
 enum Store {
     Read(Trust),
@@ -220,7 +216,7 @@ impl Identity {
     /// the daemon's status to say.
     pub fn left_alone(&self) -> Option<FileLeftAlone> {
         match &*self.trust.lock().unwrap() {
-            Store::LeftAlone(why) => Some(FileLeftAlone { kind: TRUST_KIND.into(), why: why.clone() }),
+            Store::LeftAlone(why) => Some(FileLeftAlone { kind: trust::KIND.into(), why: why.clone() }),
             Store::Read(_) => None,
         }
     }

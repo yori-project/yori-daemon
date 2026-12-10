@@ -4,6 +4,7 @@
 //! with the folder on the history's `TerminalStarted`, and keeps it
 //! across a planned restart. Real terminals, in this process's holders.
 
+use crate::support::hand_over::{hand_over, successor};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,7 +47,7 @@ impl Drop for Scratch {
 }
 
 async fn daemon(home: &Scratch, build: &str) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info(build), Launch::InProcess, Vec::new());
     config.any_port = true;
     Daemon::start(config).await.unwrap()
 }
@@ -368,8 +369,7 @@ async fn the_conversation_is_kept_across_a_planned_restart_and_still_runs_once()
     let old = daemon(&home, "aaaaaaaaaaaa").await;
     let mut alice = Client::owner(&old).await;
     let first = alice.started(create(&home.folder("api"), conversation("c-1"))).await;
-    let successor = version::info("bbbbbbbbbbbb");
-    let handed = alice.request(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     drop(alice);
 
@@ -389,10 +389,9 @@ fn starts_of(history: &[HistoryEntry], address: &str) -> usize {
     history.iter().filter(|e| matches!(&e.what, Happened::TerminalStarted { address: a, .. } if a == address)).count()
 }
 
-/// Hand `alice`'s daemon over to build `to`: the next daemon, started.
-async fn planned_restart(home: &Scratch, alice: &mut Client, to: &str) -> Arc<Daemon> {
-    let successor = version::info(to);
-    let handed = alice.request(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+/// Hand `old` over to build `to`: the next daemon, started.
+async fn planned_restart(home: &Scratch, old: &Arc<Daemon>, to: &str) -> Arc<Daemon> {
+    let handed = hand_over(old, successor(to), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     daemon(home, to).await
 }
@@ -413,7 +412,7 @@ async fn a_start_a_planned_restart_overtakes_is_known_to_the_next_daemon_with_it
     let mut kai = Client::owner(&old).await;
     kai.send(start(&session, conversation("c-1"))).await;
     held.reached.notified().await;
-    let new = planned_restart(&home, &mut alice, "bbbbbbbbbbbb").await;
+    let new = planned_restart(&home, &old, "bbbbbbbbbbbb").await;
     held.let_go();
     drop((alice, kai));
 
@@ -443,8 +442,7 @@ async fn an_adopted_start_the_old_daemon_recorded_is_never_recorded_again() {
     let mut alice = Client::owner(&old).await;
     let first = alice.started(create(&home.folder("api"), conversation("c-1"))).await;
     let session = first.split('/').next().unwrap().to_string();
-    let successor = version::info("bbbbbbbbbbbb");
-    let handed = alice.request(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&old, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     // As a handover that came before its record and its entry's last
     // write left them: no record, the entry pending.
@@ -468,14 +466,13 @@ async fn an_adopted_start_the_old_daemon_recorded_is_never_recorded_again() {
 async fn a_create_a_planned_restart_overtakes_is_known_to_the_next_daemon_with_its_conversation() {
     let home = Scratch::new();
     let old = daemon(&home, "aaaaaaaaaaaa").await;
-    let mut alice = Client::owner(&old).await;
     let held = old.pause_before_recording_start();
     let mut kai = Client::owner(&old).await;
     kai.send(create(&home.folder("web"), conversation("c-1"))).await;
     held.reached.notified().await;
-    let new = planned_restart(&home, &mut alice, "bbbbbbbbbbbb").await;
+    let new = planned_restart(&home, &old, "bbbbbbbbbbbb").await;
     held.let_go();
-    drop((alice, kai));
+    drop(kai);
 
     let mut bob = Client::owner(&new).await;
     bob.until("web/1", "listed with its conversation", |t| t.conversation == Some(conversation("c-1"))).await;
@@ -504,7 +501,7 @@ async fn a_planned_restart_between_a_starts_record_and_its_listing_records_it_on
     let mut kai = Client::owner(&old).await;
     kai.send(start(&session, conversation("c-1"))).await;
     held.reached.notified().await;
-    let new = planned_restart(&home, &mut alice, "bbbbbbbbbbbb").await;
+    let new = planned_restart(&home, &old, "bbbbbbbbbbbb").await;
     held.let_go();
     drop((alice, kai));
 
@@ -681,7 +678,7 @@ async fn a_start_finished_after_its_daemon_handed_over_leaves_the_next_daemons_r
     let mut kai = Client::owner(&old).await;
     let overtaken = kai.send(start(&session, conversation("c-1"))).await;
     held.reached.notified().await;
-    let new = planned_restart(&home, &mut alice, "bbbbbbbbbbbb").await;
+    let new = planned_restart(&home, &old, "bbbbbbbbbbbb").await;
     let mut bob = Client::owner(&new).await;
     let third = bob.started(start(&session, conversation("c-2"))).await;
     held.let_go();

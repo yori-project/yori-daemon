@@ -18,3 +18,19 @@ pub(crate) mod chat_folder;
 pub(crate) mod clients;
 pub(crate) mod kept_chat;
 pub(crate) mod sessions;
+
+use yori_proto::keeping::FileKind;
+
+/// The chat folder's kinds of file as they lie on disk, for a daemon's
+/// hand-over to check, which never opens them otherwise.
+pub(crate) fn file_kinds() -> Vec<FileKind> {
+    vec![
+        chat::chat_state::file::file_kind(),
+        sessions::let_in::file::file_kind(),
+        sessions::chats_record::file::file_kind(),
+        sessions::known::file::file_kind(),
+        sessions::session_files::cannot_follow::file_kind(),
+        kept_chat::kept::file::file_kind(),
+        kept_chat::stillborn::file::file_kind(),
+    ]
+}

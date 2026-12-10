@@ -59,7 +59,7 @@ impl Logged {
 /// A daemon in `home` listening on loopback at a port the OS picks, its log kept.
 async fn daemon_in(home: &Path) -> (Arc<Daemon>, yori_daemon::network::OnTheNetwork, Logged) {
     let logged = Logged::default();
-    let mut config = Config::new(Some(home.into()), None, version::info("invites"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, version::info("invites"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let into = logged.clone();
     config.log = Log::to(move |m| into.0.lock().unwrap().push(m.to_string()));
@@ -708,7 +708,7 @@ async fn an_invite_is_announced_with_its_codes_tag_before_its_code_is_answered()
     let lan = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     lan.set_nonblocking(true).unwrap();
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess, Vec::new());
     config.any_port = true;
     config.lan = yori_net::nearby::Lan::test(lan.local_addr().unwrap()).unwrap();
     let daemon = Daemon::start(config).await.unwrap();
@@ -970,7 +970,7 @@ async fn an_invite_that_expired_before_another_was_made_is_still_told_over_to_wh
     // daemon here takes invites away only once it is told to listen, so
     // the second invite is made with the first expired and still there.
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess);
+    let mut config = Config::new(Some(home.0.clone()), None, version::info("invites"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let daemon = Daemon::start(config).await.unwrap();
     let mut alice = Local::new(&daemon, Grant::Machine).await;

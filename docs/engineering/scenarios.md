@@ -281,10 +281,12 @@ fetching its static Linux build beside its `yori`. A release
 build checks what it fetches with the key built into it, so the release
 checks itself. S-120's machines each
 `runs_the_latest_release_stamped_older()`: their daemons restart (`yori
-restart --force`) onto the latest release's own `yori`, its version stamp
+restart`) onto the latest release's own `yori`, its version stamp
 rewritten in place to the release before it written as long
-(`release_build.rs`: `0.4.38` to `0.4.37`, `0.4.10` to `0.3.10`), so the
-update installs the real release from the run's host.
+(`release_build.rs`: `0.4.38` to `0.4.37`, `0.4.10` to `0.3.10`). Release
+order decides nothing, so the stamp keeps no daemon from taking over,
+and no `--force` is said. The update then installs the real release from
+the run's host.
 `studio.is_updated_and_reached_again()` waits for the update its daemon
 was asked for, takes on the daemon it restarted onto, and has the
 run's network reach it where it listens now. A protocol person
@@ -907,9 +909,10 @@ Tagged `restart`, `released`, `protocol`; milestone M9d.
 `scenarios/legacy_connect.rs`, tagged `released` and `cli` (skipped where
 no release runs, as S-137), and each run as its parts need: `network`,
 `restart`, `ssh`. Release 0.1.1 is pinned. A refusal to go back is
-expected in the versioning design's fixed words, "this machine runs
-0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later", never read
-from this build's version (before the version moves it says 0.1.1 too).
+expected in words naming the release this build's daemon runs, "this
+machine runs <release>, whose files 0.1.1 can't read; install 0.1.2 or
+later", the release read from this build's version as the daemon reads
+it (0.1.2 once the version moves, 0.1.1 before).
 Run four times:
 - Pairing both ways: studio runs 0.1.1, the laptop this build; Bob, at
   studio's command line, runs 0.1.1's `yori` (his `yori --version` says

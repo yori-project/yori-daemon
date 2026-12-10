@@ -11,7 +11,7 @@
 //! (starting from [`Area::BARE`] for the hooks it has no use for), and one
 //! line in [`AREAS`].
 
-use super::{access, answers, channel, control, sessions, status, terminals};
+use super::{access, answers, channel, control, handover, sessions, status, terminals};
 use crate::wire::yori::client::m1 as wire;
 use crate::{Change, ClientMsg, Pins, ServerMsg, SessionInfo};
 use anyhow::{Result, bail};
@@ -32,6 +32,7 @@ const AREAS: &[Area] = &[
     super::chat::AREA,
     super::structure::AREA,
     access::AREA,
+    handover::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each

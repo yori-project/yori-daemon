@@ -166,8 +166,9 @@ impl Machine {
         let restarting = async {
             let (bytes, older) = stamped_older(latest_release()?).await?;
             let bin = self.new_build_of(bytes).await?;
-            // An older release than the one it runs: `yori restart` asks for `--force`.
-            self.restart_onto(&bin, &["--force"], &[]).await?;
+            // An older release than the one it runs takes over all the same:
+            // release order decides nothing.
+            self.restart_onto(&bin, &[], &[]).await?;
             self.listened_only_on_loopback().await?;
             Ok(older)
         };

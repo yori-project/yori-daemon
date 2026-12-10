@@ -111,7 +111,7 @@ pub async fn daemon(scratch: &Scratch) -> Arc<Daemon> {
     let (home, put) = (scratch.0.folder("yori"), scratch.0.folder("tmp"));
     // Private, as a put base must be.
     std::fs::set_permissions(&put, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let mut config = Config::new(Some(home), None, version::info("test"), Launch::InProcess);
+    let mut config = Config::new(Some(home), None, version::info("test"), Launch::InProcess, Vec::new());
     config.places = Places { home: scratch.home(), put };
     Daemon::start(config).await.unwrap()
 }

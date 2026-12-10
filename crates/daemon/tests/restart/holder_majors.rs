@@ -131,7 +131,7 @@ async fn a_holder_of_legacy_is_adopted_and_driven_after_a_restart() {
 
 /// A holder of legacy at `revision` in `home`, holding `old/1`: what a
 /// daemon says to it.
-fn legacy_holder_in(home: &Path, revision: u32) -> UnboundedReceiver<legacy::ToHolder> {
+pub(super) fn legacy_holder_in(home: &Path, revision: u32) -> UnboundedReceiver<legacy::ToHolder> {
     std::fs::create_dir_all(home.join("holders")).unwrap();
     let listener = tokio::net::UnixListener::bind(home.join("holders").join("4343.sock")).unwrap();
     let (tx, said) = tokio::sync::mpsc::unbounded_channel();

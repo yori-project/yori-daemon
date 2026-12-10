@@ -58,7 +58,7 @@ async fn daemon_with(
     any_port: bool,
     set: impl FnOnce(&mut Config),
 ) -> (Arc<Daemon>, yori_daemon::network::OnTheNetwork) {
-    let mut config = Config::new(Some(home.into()), None, version::info("network"), Launch::InProcess);
+    let mut config = Config::new(Some(home.into()), None, version::info("network"), Launch::InProcess, Vec::new());
     config.any_port = any_port;
     set(&mut config);
     let daemon = Daemon::start(config).await.unwrap();
@@ -264,10 +264,12 @@ async fn a_device_is_owner_over_quic_but_for_a_restart_and_is_listed_by_where_it
         }
     };
     assert!(matches!(ask(ClientMsg::Status { id: 1 }).await, ServerMsg::Status { .. }));
+    // A hand-over in legacy is refused wherever it comes from, as only
+    // 0.1.1 says it.
     let build = version::info("network");
-    let refused = ask(ClientMsg::Handover { id: 2, successor: build, force: false, check: true }).await;
+    let refused = ask(ClientMsg::LegacyHandover { id: 2, successor: build, force: false, check: true }).await;
     assert!(
-        matches!(&refused, ServerMsg::Error { message, .. } if message.contains("never over the network")),
+        matches!(&refused, ServerMsg::Error { message, .. } if message.contains("whose files 0.1.1 can't read")),
         "{refused:?}"
     );
     let key = [7; 32];

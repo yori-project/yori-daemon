@@ -232,7 +232,7 @@ fn every_client_msg() -> Vec<(u16, ClientMsg)> {
         (0, ClientMsg::Kill { id: 6, terminal: "api/1".into() }),
         (0, ClientMsg::KillAll { id: 7, session: "api".into() }),
         (0, ClientMsg::Status { id: 8 }),
-        (0, ClientMsg::Handover { id: u64::MAX, successor: build(), force: true, check: false }),
+        (0, ClientMsg::LegacyHandover { id: u64::MAX, successor: build(), force: true, check: false }),
         (1, ClientMsg::Input(Bytes::from_static(b"ls\r"))),
         (2, ClientMsg::Resize { id: 9, cols: 100, rows: 30 }),
         (3, ClientMsg::TakeControl { id: 10 }),

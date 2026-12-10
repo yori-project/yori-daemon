@@ -53,7 +53,9 @@ impl Carried {
         format!("lock={},socket={},core={core}", self.lock, self.socket)
     }
 
-    /// Read [`Carried::arg`]'s text.
+    /// Read [`Carried::arg`]'s text. A key this image doesn't know is
+    /// passed over: a later release may carry more, and must still be able
+    /// to restart in place onto this one.
     pub fn parse(text: &str) -> Result<Carried> {
         let (mut lock, mut socket, mut core) = (None, None, None);
         for part in text.split(',') {
@@ -63,7 +65,7 @@ impl Carried {
                 "socket" => socket = Some(fd(value)?),
                 "core" if value == "unlimited" => core = Some(None),
                 "core" => core = Some(Some(value.parse().with_context(|| format!("core={value:?}"))?)),
-                _ => bail!("{key:?} isn't something a restart in place carries"),
+                _ => {}
             }
         }
         match (lock, socket, core) {
@@ -300,9 +302,12 @@ mod tests {
             assert_eq!(Carried::parse(&carried.arg()).unwrap(), carried);
         }
         assert_eq!(Carried { lock: 3, socket: 4, core: None }.arg(), "lock=3,socket=4,core=unlimited");
-        for bad in ["", "lock=3", "lock=3,socket=3,core=0", "lock=1,socket=4,core=0", "lock=3,socket=4,key=0"] {
+        for bad in ["", "lock=3", "lock=3,socket=3,core=0", "lock=1,socket=4,core=0", "lock=3,socket=4,key=0", "lock"] {
             assert!(Carried::parse(bad).is_err(), "{bad}");
         }
+        // What a later release carries besides is passed over.
+        let later = Carried::parse("lock=3,later=x,socket=4,core=unlimited,more=1").unwrap();
+        assert_eq!(later, Carried { lock: 3, socket: 4, core: None });
     }
 
     #[test]

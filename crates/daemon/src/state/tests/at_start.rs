@@ -23,7 +23,8 @@ async fn a_daemon_starting_on_legacys_files_writes_each_in_its_file_major_before
     std::fs::create_dir_all(screens_dir(&home)).unwrap();
     crate::golden::put(&format!("screen/{EXITED:016x}.screen"), &screen_file(&home, EXITED));
     let _holder = unreachable_holder(&home);
-    let mut config = Config::new(Some(home.clone()), None, crate::version::info("legacy"), Launch::InProcess);
+    let mut config =
+        Config::new(Some(home.clone()), None, crate::version::info("legacy"), Launch::InProcess, Vec::new());
     config.only_awaited_writes = true;
     let d = crate::Daemon::start(config).await.unwrap();
     // Nothing waited for: the files are as `start` left them.

@@ -10,7 +10,7 @@ use anyhow::{Context as _, anyhow, bail};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use yori_net::file_format::{FileFormat, NotThisFormat};
-use yori_proto::keeping::{NeedsFeatures, NotRead};
+use yori_proto::keeping::{NeedsFeatures, NotRead, Step};
 use yori_proto::{HistoryEntry, LeftAlone};
 
 /// What a history file starts with (`yorihist`, then its format): this
@@ -18,6 +18,23 @@ use yori_proto::{HistoryEntry, LeftAlone};
 /// a newer build's is left as it is.
 pub(super) const FILE_FORMAT: FileFormat =
     FileFormat { magic: b"yorihist", writes: FORMAT, reads: legacy::OLDEST..=FORMAT, what: "a session history" };
+
+/// The history files as they lie on disk: a session's own and its typing
+/// entries', never one set aside.
+pub(crate) fn file_kind() -> yori_proto::keeping::FileKind {
+    const FILES: &[Step] = &[Step::Each(|name| session_of(name).is_some() || typing_of(name).is_some())];
+    body::file_kind(FILE_FORMAT.reads, legacy::NEWEST + 1, (FILES, FILE_FORMAT.magic))
+}
+
+/// The session whose history file is called `name`.
+pub(super) fn session_of(name: &str) -> Option<u64> {
+    name.strip_suffix(".log").and_then(|id| u64::from_str_radix(id, 16).ok())
+}
+
+/// The session whose typing entries' file is called `name`.
+pub(super) fn typing_of(name: &str) -> Option<u64> {
+    name.strip_suffix(TYPING_SUFFIX).and_then(|id| u64::from_str_radix(id, 16).ok())
+}
 
 /// The longest one part (the header, or an entry) may be on disk, 64 KiB:
 /// a rule of the history's file major, so anything claiming more is
@@ -222,7 +239,7 @@ pub fn read_all(home: &Path) -> Vec<(u64, String, Vec<HistoryEntry>)> {
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let id = u64::from_str_radix(name.strip_suffix(".log")?, 16).ok()?;
+            let id = session_of(&name)?;
             let mut read = read_file(&e.path()).ok()?;
             // Its typing entries, in their places by number.
             if let Ok(typing) = read_file(&typing_file(&dir(home), id)) {

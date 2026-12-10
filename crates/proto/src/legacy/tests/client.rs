@@ -2,8 +2,9 @@
 //! changes events carry, and the frames a connection opens with and goes
 //! on in, each as it goes on the wire, its length first.
 
-use super::{golden, release_agrees_on_every_variant, release_agrees_on_every_variant_but};
+use super::{golden, release_agrees_on_every_variant_but};
 use crate::legacy::{self, PROTOCOL_VERSION};
+use crate::shape::with_peer;
 use yori_golden::{debug, legacy_holds_every_variant, samples};
 
 #[test]
@@ -62,9 +63,28 @@ fn legacy_holds_a_frame_on_a_channel() {
     assert_eq!(legacy::decode_on::<legacy::ClientMsg>(body).expect("decoding"), (CHANNEL, framed()));
 }
 
+/// Every client message. Legacy's `Handover` and `HandoverInPlace` are
+/// this release's `LegacyHandover` and `LegacyHandoverInPlace`, in their
+/// places, since major 1's own took their names: the same bytes, by
+/// another name.
 #[test]
 fn release_agrees_on_every_client_message() {
-    release_agrees_on_every_variant::<legacy::ClientMsg, crate::ClientMsg>("client/ClientMsg", PROTOCOL_VERSION);
+    let shown = |msg: &crate::ClientMsg| {
+        let shown = format!("{msg:?}");
+        match msg {
+            crate::ClientMsg::LegacyHandover { .. } | crate::ClientMsg::LegacyHandoverInPlace { .. } => {
+                shown.replacen("Legacy", "", 1)
+            }
+            _ => shown,
+        }
+    };
+    with_peer(PROTOCOL_VERSION, || {
+        yori_golden::release_agrees_on_every_variant::<legacy::ClientMsg, crate::ClientMsg>(
+            &golden(),
+            "client/ClientMsg",
+            shown,
+        )
+    });
 }
 
 /// Every daemon message but `Status`, whose type is 0.1.1's no longer: its

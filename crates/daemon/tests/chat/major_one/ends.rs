@@ -5,9 +5,9 @@
 //! an owner's device drops it, once it is stuck.
 
 use super::super::harness::{Link, Major, Room, daemon};
+use crate::support::hand_over::{hand_over, successor};
 use bytes::Bytes;
 use std::os::unix::fs::PermissionsExt as _;
-use yori_daemon::version;
 use yori_proto::{ChatEnd, ChatNow, ChatPost, ChatRefusal, ClientMsg, Role, ServerMsg, WhyWaits};
 
 /// The machine's own user on its socket, in legacy: the trust store's
@@ -63,9 +63,7 @@ async fn a_chat_whose_files_cant_be_read_waits_and_only_an_owners_device_drops_i
     assert!(matches!(healthy, ServerMsg::ChatRefused { refusal: ChatRefusal::NotStuck, .. }), "{healthy:?}");
 
     // Handed over, and the next daemon can't read the chat's cold file.
-    let successor = version::info("bbbbbbbbbbbb");
-    let mut owner = owner_in_legacy(&room).await;
-    let (_, handed) = owner.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    let handed = hand_over(&room.d, successor("bbbbbbbbbbbb"), false).await;
     assert!(matches!(handed, ServerMsg::HandoverOk { .. }), "{handed:?}");
     let session = room.d.session_id("api").unwrap();
     let folder = room.home.0.join("state/chat-relay").join(format!("{session:016x}"));

@@ -9,12 +9,19 @@ use crate::{Daemon, log};
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use yori_proto::keeping::{NeedsFeatures, NotRead};
+use yori_proto::keeping::{FileKind, Lies, NeedsFeatures, NotRead};
 use yori_proto::{FileLeftAlone, LeftAlone};
 
 /// `state/structure.state` in `home`.
 pub fn file(home: &Path) -> PathBuf {
     home.join("state").join("structure.state")
+}
+
+/// The structure file as it lies on disk: 0.1.1's number and the file
+/// major.
+pub(crate) fn file_kind() -> FileKind {
+    let at = |home: &Path| Ok(vec![file(home)]);
+    body::schema().file_kind(format_1::FORMAT..=FORMAT, format_1::FORMAT + 1, Lies::Bare { at })
 }
 
 /// What reading `structure.state` found.

@@ -1,8 +1,7 @@
 use super::*;
 
-/// Everything `yori restart` sends a daemon of an older version it
-/// asks in its own words ([`OLDEST_RESTARTABLE`]), and reads back, as
-/// frames: the greeting, `Status`, `Handover`, `HandoverInPlace` and
+/// Everything `yori restart` sends a daemon of 0.1.1, in legacy, and
+/// reads back, as frames: the greeting, `Status`, `Handover`, `HandoverInPlace` and
 /// their answers, with every body in them (`BuildInfo`, `DaemonStatus`,
 /// `LimitsStatus`), and every variant of the enums inside them
 /// (`MemoryGuard`, `ProcessCap`, a cap said and none).
@@ -38,9 +37,12 @@ fn restart_frames() -> Vec<(&'static str, Vec<u8>)> {
         ("status", encode_on(0, &ClientMsg::Status { id: 1 }).unwrap()),
         (
             "handover",
-            encode_on(0, &ClientMsg::Handover { id: 2, successor: build(), force: true, check: false }).unwrap(),
+            encode_on(0, &ClientMsg::LegacyHandover { id: 2, successor: build(), force: true, check: false }).unwrap(),
         ),
-        ("in-place", encode_on(0, &ClientMsg::HandoverInPlace { id: 3, successor: build(), force: false }).unwrap()),
+        (
+            "in-place",
+            encode_on(0, &ClientMsg::LegacyHandoverInPlace { id: 3, successor: build(), force: false }).unwrap(),
+        ),
         ("status answer", encode_on(0, &ServerMsg::Status { id: 4, status, limits }).unwrap()),
         ("status answer, other limits", other_status.unwrap()),
         ("handover answer", encode_on(0, &ServerMsg::HandoverOk { id: 5, terminals: 2 }).unwrap()),
@@ -50,23 +52,23 @@ fn restart_frames() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// Byte for byte as version 8 encoded them: a field added inside one
-/// of these bodies, or a variant moved, fails here, and the version
-/// that does so can't be in [`OLDEST_RESTARTABLE`]'s range (protocol.md,
-/// Rules for changing the protocol).
+/// Byte for byte as 0.1.1 encodes them: a field added inside one of
+/// these bodies, or a variant moved, fails here, and `yori restart`
+/// could no longer move a daemon of 0.1.1 onto this build.
 #[test]
-fn the_restart_messages_encode_byte_for_byte_as_the_oldest_restartable_version_did() {
+fn the_restart_messages_encode_byte_for_byte_as_0_1_1_does() {
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     let got: Vec<(&str, String)> = restart_frames().into_iter().map(|(n, b)| (n, hex(&b))).collect();
     assert_eq!(got.len(), RESTART_GOLDEN.len());
     for ((name, bytes), (want_name, want)) in got.iter().zip(RESTART_GOLDEN) {
-        assert_eq!((name, bytes.as_str()), (want_name, *want), "{name} no longer encodes as version 8 did");
+        assert_eq!((name, bytes.as_str()), (want_name, *want), "{name} no longer encodes as 0.1.1 does");
     }
 }
 
-/// `restart_frames` as a version 8 build encoded them. A status's build
-/// says the numbers 0.1.1 reads (holder generation 1, revision 9, state
-/// format 15) whatever the daemon, since this build's own status keeps none.
+/// `restart_frames` as 0.1.1 encodes them (as every build since protocol
+/// version 8 has). A status's build says the numbers 0.1.1 reads (holder
+/// generation 1, revision 9, state format 15) whatever the daemon, since
+/// this build's own status keeps none.
 const RESTART_GOLDEN: &[(&str, &str)] = &[
     ("welcome", "000902020873657373696f6e7308696e2d706c616365"),
     ("refused", "0a026e6f"),
@@ -87,23 +89,20 @@ const RESTART_GOLDEN: &[(&str, &str)] = &[
     ("error", "00090108026e6f"),
 ];
 
-/// `yori restart` says hello with the previous version to a daemon of
-/// the last build (protocol.md, Rules): what it sends and reads there
-/// must encode as that version did, so their variants keep their
-/// numbers (only appended to since) and their bodies are unchanged.
+/// What `yori restart` sends a daemon of 0.1.1 and reads back must encode
+/// as 0.1.1 does, so their variants keep their numbers and their bodies
+/// are unchanged.
 #[test]
-fn what_restarting_an_older_daemon_sends_and_reads_keeps_its_numbers() {
+fn what_restarting_a_daemon_of_0_1_1_sends_and_reads_keeps_its_numbers() {
     let variant = |frame: Vec<u8>| {
         // After the channel (0, one byte): the variant, a varint.
         let (n, _) = postcard::take_from_bytes::<u32>(&frame[1..]).unwrap();
         n
     };
-    assert!(restartable(OLDEST_RESTARTABLE) && restartable(PROTOCOL_VERSION - 1));
-    assert!(!restartable(PROTOCOL_VERSION) && !restartable(OLDEST_RESTARTABLE - 1));
     assert_eq!(variant(encode_on(0, &ClientMsg::Status { id: 1 }).unwrap()), 8);
-    let handover = ClientMsg::Handover { id: 1, successor: build(), force: false, check: true };
+    let handover = ClientMsg::LegacyHandover { id: 1, successor: build(), force: false, check: true };
     assert_eq!(variant(encode_on(0, &handover).unwrap()), 9);
-    let in_place = ClientMsg::HandoverInPlace { id: 1, successor: build(), force: false };
+    let in_place = ClientMsg::LegacyHandoverInPlace { id: 1, successor: build(), force: false };
     assert_eq!(variant(encode_on(0, &in_place).unwrap()), 45);
     let (status, limits) = status();
     assert_eq!(variant(encode_on(0, &ServerMsg::Status { id: 1, status, limits }).unwrap()), 6);

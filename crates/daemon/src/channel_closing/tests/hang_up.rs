@@ -26,7 +26,8 @@ const ASKED_AFTER: u64 = 77;
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_an_untrusted_member_sends_is_acted_on_and_its_chat_watch_says_why_first() {
     let home = Scratch::new();
-    let mut config = Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess);
+    let mut config =
+        Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess, Vec::new());
     config.any_port = true;
     let d = Daemon::start(config).await.unwrap();
     let mut alice = Link::connect(&d, None).await;
@@ -198,7 +199,8 @@ fn busy_chat_watch(conn: &crate::Conn) -> Arc<Notify> {
 }
 
 async fn in_process(home: &Scratch) -> Arc<Daemon> {
-    let mut config = Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess);
+    let mut config =
+        Config::new(Some(home.path().to_path_buf()), None, version::info("hangup"), Launch::InProcess, Vec::new());
     config.any_port = true;
     Daemon::start(config).await.unwrap()
 }

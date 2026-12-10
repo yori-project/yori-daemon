@@ -23,7 +23,7 @@ impl Daemon {
     /// A daemon with no home: its holders run in this process and nothing
     /// outlives it. For tests and the scenario harness's in-process machines.
     pub fn new() -> Arc<Self> {
-        Self::with(Config::new(None, None, version::info("in-process"), Launch::InProcess))
+        Self::with(Config::new(None, None, version::info("in-process"), Launch::InProcess, Vec::new()))
     }
 
     /// Start a daemon: adopt the holders in its home and restore their
