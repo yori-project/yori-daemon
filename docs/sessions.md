@@ -1106,7 +1106,8 @@ starter, found by the daemon from the calling process.
   (exits, is ended or lost), each running helper not started
   `--outlive` is ended as `yori kill` ends one, and theirs as they end;
   a daemon that starts ends the helpers whose parent ended while none
-  ran. Removing a parent removes its exited helpers. At most 32 running
+  ran, never one whose parent may still run: a later release's terminal
+  it keeps whole, or one whose holder hasn't answered yet. Removing a parent removes its exited helpers. At most 32 running
   per parent, 256 per session.
 - **Typing as an agent.** `Send` and `Keys` type as the caller's person,
   never taking control (D26): while that person drives, or nobody does
@@ -1197,7 +1198,12 @@ What follows is the structure of a shared session.
   writes it last before handing over, and the next daemon gives each
   session its tabs as its terminals come back. A pane of a kept terminal
   whose holder isn't answering yet stays; once every holder has been
-  tried, the panes of terminals that didn't come back leave their tabs. A
+  tried, the panes of terminals that didn't come back leave their tabs,
+  and a session that didn't come back loses its tabs, unless it may
+  still be there (the sessions file keeps it for a later release's
+  terminals, or is a later release's, left alone): those are written
+  back as they were read. A session removed while the daemon runs keeps
+  its tabs by the same rule. A
   file a later release of its file major wrote is read, and a tab or
   pinned item this build can't show (one holding a kind it doesn't know,
   or past this build's bounds) is kept in its place, unseen, and written
@@ -1205,7 +1211,8 @@ What follows is the structure of a shared session.
   needing a feature this build lacks, is left alone, and every session's
   structure then says why it can't be changed (`read_only`), every edit
   refused with that reason; a damaged one is moved aside, and sessions
-  start with no tabs.
+  start with no tabs. A damaged sessions file ends its sessions as the
+  daemon starts (architecture.md, Persistence): their tabs go.
 
 ### Exited and kept terminals
 
@@ -1424,7 +1431,12 @@ and no setting records it):
   deleted, by a timer that waits for the next expiry (looked at again at
   least hourly, the wall clock may jump) and on start; nothing is
   recorded in it after its end. A session that didn't come back after a
-  daemon started (it ended while no daemon ran) ends then.
+  daemon started and isn't there (it ended while no daemon ran) ends
+  then; none does while the sessions file is a later release's, which
+  sessions are there not being known, and one removed while the daemon
+  runs ends only once it isn't there (architecture.md, Persistence). A
+  damaged sessions file's sessions ended as the daemon started: theirs
+  end then, but those whose terminals still run.
 - **Who reads it**: an Owner of the machine only, over the network
   too (`SessionHistory`, `SessionsEnded`); a member is refused as for a
   session they may not see, and only an Owner's subscription is told of

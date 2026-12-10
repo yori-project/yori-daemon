@@ -1,5 +1,6 @@
 // The daemon's status: Owner of the machine only. Its build, its holders,
-// its terminals, the limits they run under, and the files it left alone.
+// its terminals, the limits they run under, the files it left alone, and
+// those it found damaged and set aside.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -22,6 +23,8 @@ message DaemonStatus {
   Limits limits = 7;
   // Each file this daemon read and left as it was, never writing it.
   repeated FileLeftAlone left_alone = 8;
+  // Each file this daemon found damaged as it started, and set aside.
+  repeated FileSetAside set_aside = 9;
 }
 
 // One holder process the daemon knows of.
@@ -111,6 +114,18 @@ message ProcessCap {
 
 // A file the daemon left as it was, never written: of a newer file major,
 // or needing features this release lacks.
+// A file found damaged as the daemon started (it couldn't be decoded):
+// moved aside, its copy kept, and what it held lost to this daemon. A
+// damaged sessions file's sessions have ended, but those whose terminals
+// still run, which come back through their records.
+message FileSetAside {
+  // Its kind, as the file's schema names it (`sessions`, …).
+  string kind = 1;
+  // Where its copy was moved; none when it couldn't be moved, and it is
+  // left as it is, never written.
+  optional string copy = 2;
+}
+
 message FileLeftAlone {
   // Its kind, as the file's schema names it (`sessions`, `history`, …).
   string kind = 1;

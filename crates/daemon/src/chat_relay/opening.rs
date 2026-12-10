@@ -11,7 +11,7 @@
 use super::session_chat::{Carried, SessionChat};
 use super::store::Store;
 use super::store::switch::Switched;
-use super::{Answer, ChatRelays, Inner, store};
+use super::{Answer, ChatRelays, Inner, SessionNow, store};
 use crate::log::{Log, log};
 use anyhow::{Result, anyhow};
 use yori_proto::chat_id::{NEXT_LEN, Next, opens_next};
@@ -40,10 +40,11 @@ impl Inner {
     fn open(&mut self, session: u64, device: ChatDevice, public_state: &[u8], log: &Log) -> Answer<()> {
         // One that ended as it was asked is given no chat (its end
         // forgot what it had).
-        if !(self.lives)(session) {
+        let now = (self.session_now)(session);
+        if now == SessionNow::Ended {
             return Ok(Err(ChatRefusal::NoSession));
         }
-        let roles = match self.ready_to_change(session, log)? {
+        let roles = match self.ready_to_change(session, now, log)? {
             Ok(roles) => roles,
             Err(refusal) => return Ok(Err(refusal)),
         };

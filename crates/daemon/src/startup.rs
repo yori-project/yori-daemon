@@ -55,8 +55,10 @@ impl Daemon {
             tokio::task::spawn_blocking(move || history.load()).await?;
             daemon.adopt_all(&home).await?;
             // Every terminal that comes back has: a pane of one that didn't
-            // leaves its tab now.
-            daemon.sessions.lock().unwrap().settle_structure();
+            // leaves its tab now, and a session that isn't there ended
+            // while no daemon ran.
+            let there = daemon.sessions_there();
+            daemon.sessions.lock().unwrap().settle_structure(there.as_ref());
             // Solo sessions' tabs are gone from the file, nothing copied.
             let dropped = daemon.sessions.lock().unwrap().take_dropped_solo();
             if dropped > 0 {
@@ -67,11 +69,12 @@ impl Daemon {
                     if dropped == 1 { "" } else { "s" }
                 );
             }
-            // A session that didn't come back ended while no daemon ran.
-            let live: BTreeSet<u64> = daemon.sessions.lock().unwrap().iter().map(|s| s.id).collect();
-            daemon.history.settle(&live);
-            // And so did its chat.
-            daemon.read_chats(live).await;
+            // A session that isn't there: its history says it ended, and
+            // its chat goes.
+            if let Some(there) = &there {
+                daemon.history.settle(there);
+            }
+            daemon.read_chats(there).await;
             // A helper whose parent ended while no daemon ran ends now.
             daemon.end_orphaned_helpers();
         }
@@ -109,12 +112,12 @@ impl Daemon {
                 Sessions::with_events(events.clone())
                     .with_history(history.clone())
                     .on_removed({
-                        // Its invites and members go with it, off
-                        // the sessions' lock.
+                        // Whether it ended is decided off the sessions'
+                        // lock, and what it had goes with it only then.
                         let me = me.clone();
                         Arc::new(move |id| {
                             if let (Some(d), Ok(runtime)) = (me.upgrade(), tokio::runtime::Handle::try_current()) {
-                                runtime.spawn(async move { d.session_gone(id).await });
+                                runtime.spawn(async move { d.session_removed(id).await });
                             }
                         })
                     })
@@ -164,6 +167,7 @@ impl Daemon {
             worktree_generations,
             worktree_sizes,
             left_alone: Mutex::new(left_alone),
+            set_aside: Mutex::new(Vec::new()),
             restart_left_alone: AtomicBool::new(false),
             restart_kept: Mutex::new(state::RestartKept::default()),
             lost: Mutex::new(Vec::new()),
@@ -182,7 +186,7 @@ impl Daemon {
             sessions_sealed: AtomicBool::new(false),
             sessions_left_alone: AtomicBool::new(false),
             sessions_kept: Mutex::new(state::SessionsKept::default()),
-            sessions_unread: AtomicBool::new(false),
+            sessions_of_a_later_release: AtomicBool::new(false),
             writing_structure: Mutex::new(None),
             structure_due: AtomicBool::new(false),
             structure_sealed: AtomicBool::new(false),

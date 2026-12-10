@@ -40,6 +40,20 @@ impl Daemon {
         why
     }
 
+    /// Note that a file of `kind` was found damaged as this daemon started
+    /// and set aside (its copy at `copy`, if it could be moved), for its
+    /// status to say.
+    pub(crate) fn note_set_aside(&self, kind: &str, copy: Option<&std::path::Path>) {
+        let copy = copy.map(|copy| copy.display().to_string());
+        self.set_aside.lock().unwrap().push(yori_proto::FileSetAside { kind: kind.into(), copy });
+    }
+
+    /// Whether the sessions file was found damaged as this daemon started,
+    /// and set aside.
+    pub(crate) fn sessions_set_aside(&self) -> bool {
+        self.set_aside.lock().unwrap().iter().any(|file| file.kind == crate::state::sessions_kind())
+    }
+
     /// How many redraws the screen of the terminal at `address` has been
     /// built into (one per screen state someone needed), if there is such a
     /// terminal. For tests that prove a redraw is shared; not in any protocol.
@@ -102,6 +116,7 @@ impl Daemon {
             lost: self.lost.lock().unwrap().clone(),
             ended: self.ended.lock().unwrap().clone(),
             left_alone: self.left_alone(),
+            set_aside: self.set_aside.lock().unwrap().clone(),
         }
     }
 

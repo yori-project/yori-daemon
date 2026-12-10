@@ -2734,6 +2734,55 @@ async fn a_kept_terminal_with_no_record_waits_for_its_silent_holder_and_comes_ba
     bob.end("work").await;
 }
 
+/// A helper's parent whose holder isn't answering yet may still run: the
+/// helper isn't taken for orphaned, and runs on while it waits.
+#[tokio::test]
+async fn a_helper_whose_parent_waits_for_its_silent_holder_runs_on() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // SAFETY: geteuid has no memory effects.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: running as root, who may connect anyway");
+        return;
+    }
+    // The parent in the first build's holder, the helper in the next's.
+    let home = Scratch::new();
+    let first = daemon(&home.0, build("aaaaaaaaaaaa")).await;
+    let mut alice = Client::connect(&first).await;
+    alice.create("parent", &["cat"]).await;
+    let parents = holder_socket(&home.0);
+    assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
+    let second = daemon(&home.0, build("bbbbbbbbbbbb")).await;
+    let mut alice = Client::connect(&second).await;
+    alice.create("helper", &["cat"]).await;
+    crash_with_no_records(&home.0, &mut alice).await;
+    make_helper_of(&home.0, "helper", "parent");
+    std::fs::set_permissions(&parents, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let third = daemon(&home.0, build("cccccccccccc")).await;
+    let mut bob = Client::connect(&third).await;
+    bob.attach("helper").await;
+    bob.send(ClientMsg::Input(b"still-here\r".to_vec().into())).await;
+    bob.until_screen_shows("still-here").await;
+    std::fs::set_permissions(&parents, std::fs::Permissions::from_mode(0o600)).unwrap();
+    bob.status_until(all_answering).await;
+    bob.end("helper").await;
+    bob.end("parent").await;
+}
+
+/// Make the terminal of session `helper` in `home`'s sessions file a
+/// helper of the terminal of session `parent`, not to outlive it.
+fn make_helper_of(home: &Path, helper: &str, parent: &str) {
+    let state::Loaded::Read { value: mut file, mut kept } = state::load_sessions(home).unwrap() else {
+        panic!("unread")
+    };
+    let terminal_of = |name: &str| file.sessions.iter().position(|s| s.name == name).expect("no such session");
+    let (helper, parent) = (terminal_of(helper), terminal_of(parent));
+    let parent = file.sessions[parent].terminals[0].id;
+    let entry = &mut file.sessions[helper].terminals[0];
+    (entry.parent, entry.outlive) = (Some(parent), false);
+    state::save_sessions(home, &file, &mut kept).unwrap();
+}
+
 #[tokio::test]
 async fn a_terminal_with_no_record_waits_for_its_silent_holder_even_across_another_crash() {
     for another_crash in [false, true] {

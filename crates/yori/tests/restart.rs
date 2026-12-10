@@ -1200,6 +1200,7 @@ impl Machine {
                                 lost: vec![],
                                 ended: vec![],
                                 left_alone: vec![],
+                                set_aside: vec![],
                             };
                             [vec![11], postcard::to_stdvec(&status).unwrap()].concat()
                         }

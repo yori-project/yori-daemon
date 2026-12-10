@@ -40,7 +40,8 @@ impl ChatRelays {
         change: impl FnOnce(&mut SessionChat, &Roles, Room) -> Result<T, ChatRefusal>,
     ) -> Answer<T> {
         self.with_inner(|inner, log| {
-            let roles = match inner.ready_to_change(session, log)? {
+            let now = (inner.session_now)(session);
+            let roles = match inner.ready_to_change(session, now, log)? {
                 Ok(roles) => roles,
                 Err(refusal) => return Ok(Err(refusal)),
             };

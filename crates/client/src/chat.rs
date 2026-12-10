@@ -78,7 +78,8 @@ pub enum Now {
 pub enum WhyWaits {
     /// Its files can't be read now on the machine's disk.
     Unreadable,
-    /// A newer yori kept it: the machine's yori must be updated.
+    /// A newer yori kept it, or keeps its session: the machine's yori must
+    /// be updated.
     NewerBuild,
     /// Who has a role in the session can't be read on the machine now.
     Roles,

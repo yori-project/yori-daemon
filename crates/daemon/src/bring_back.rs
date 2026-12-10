@@ -9,7 +9,6 @@ use crate::{Daemon, holder, session, state, test_hooks};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use yori_proto::holder::ToHolder;
 use yori_vt::{MAX_COLS, MAX_ROWS};
 
@@ -91,7 +90,7 @@ impl Daemon {
         // At most 32 exited terminals a session, whatever came back; and
         // only the listed ones' screens are kept, unless the sessions file
         // couldn't be read: a newer build's (left alone, its screens with
-        // it) or a damaged one moved aside name screens this one can't know.
+        // it) or a damaged one set aside name screens this one can't know.
         {
             let mut sessions = self.sessions.lock().unwrap();
             for gone in sessions.trim_all() {
@@ -100,7 +99,8 @@ impl Daemon {
             }
         }
         test_hooks::settings::before_pruning(&self.config);
-        if !self.sessions_unread.load(Ordering::SeqCst)
+        if self.sessions_there().is_some()
+            && !self.sessions_set_aside()
             && let Some(me) = self.me.upgrade()
         {
             // Which are listed is decided under the sessions file's lock, as

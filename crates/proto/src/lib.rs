@@ -120,8 +120,8 @@ pub use client_msg::ClientMsg;
 pub use control::{AskOutcome, ControlHow, ControlMove, LOOKING_PER_SECOND, MAX_ASKS, Person};
 pub use conversation::{Conversation, MAX_CONVERSATION_ID, MAX_CONVERSATION_PROGRAM};
 pub use daemon_status::{
-    Build, BuildInfo, DaemonStatus, EndedTerminal, FileLeftAlone, HolderInfo, HolderLimits, LeftAlone, LimitsStatus,
-    MemoryGuard, TerminalLimit, TerminalStatus,
+    Build, BuildInfo, DaemonStatus, EndedTerminal, FileLeftAlone, FileSetAside, HolderInfo, HolderLimits, LeftAlone,
+    LimitsStatus, MemoryGuard, TerminalLimit, TerminalStatus,
 };
 pub use exec::{EXEC_TIMEOUT, ExecEnd, MAX_EXEC_ARGS, MAX_EXEC_INPUT, MAX_EXEC_OUTPUT, MAX_EXEC_TIMEOUT, Stream};
 pub use files::{

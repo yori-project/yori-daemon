@@ -18,7 +18,8 @@ use yori_proto::major::SPOKEN_AFTER_LEGACY;
 use yori_proto::settle::answer::{Answer, Heard, read_answer};
 use yori_proto::settle::preamble::encode_preamble;
 use yori_proto::{
-    self as proto, ClientMsg, FileLeftAlone, Greeting, Hello, LeftAlone, PROTOCOL_VERSION, Role, ServerMsg,
+    self as proto, ClientMsg, FileLeftAlone, FileSetAside, Greeting, Hello, LeftAlone, PROTOCOL_VERSION, Role,
+    ServerMsg,
 };
 
 mod roles;
@@ -356,4 +357,23 @@ async fn status_says_why_the_trust_store_is_left_alone_in_major_1() {
         let ServerMsg::Status { status, .. } = kai.ask(|id| ClientMsg::Status { id }).await else { panic!("status") };
         assert_eq!(status.left_alone, [FileLeftAlone { kind: "trust".into(), why }], "{written}");
     }
+}
+
+/// A damaged sessions file is named in the status as set aside, with
+/// where its copy went: its sessions ended as the daemon started.
+#[tokio::test]
+async fn status_names_a_damaged_sessions_file_set_aside_and_where_its_copy_went_in_major_1() {
+    let home = Scratch::new();
+    yori_daemon::state::make_dir(&home.0).unwrap();
+    let sessions = yori_daemon::state::sessions_file(&home.0);
+    // A body that is no message at all: a key whose varint never ends.
+    let damaged = [yori_daemon::state::FILE_MAJOR.to_be_bytes().as_slice(), &[0xff]].concat();
+    std::fs::write(&sessions, &damaged).unwrap();
+    let daemon = daemon_in(&home).await;
+    let mut kai = One::owner(&daemon).await;
+    let ServerMsg::Status { status, .. } = kai.ask(|id| ClientMsg::Status { id }).await else { panic!("status") };
+    let [FileSetAside { kind, copy: Some(copy) }] = status.set_aside.as_slice() else { panic!("{status:?}") };
+    assert_eq!(kind, "sessions");
+    assert_eq!(std::fs::read(copy).unwrap(), damaged, "its copy is not the damaged file");
+    assert!(copy.starts_with(&sessions.display().to_string()), "{copy}");
 }

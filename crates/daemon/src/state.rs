@@ -22,7 +22,7 @@ pub use screens::{
 };
 pub use sessions::{
     ExitedEntry, LoadedSessions, MAX_SESSIONS_WRITTEN, MAX_STRING, SessionRecord, SessionsFile, SessionsKept,
-    TerminalEntry, capped, load_sessions, save_sessions, sessions_file,
+    TerminalEntry, capped, load_sessions, save_sessions, sessions_file, sessions_kind,
 };
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

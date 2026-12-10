@@ -344,8 +344,12 @@ holders with none either; and each file it left alone (`FileLeftAlone {
 kind, why }`: `sessions`, `structure`, `screen`, `trust`,
 `chat-relay-hot` and the rest, by the kind its schema names), why as a
 structured value: `newer_major`, the file major it is in, or `lacks`, the
-required features this release doesn't have. Legacy's status says the
-same as before, without the files left alone, its build with the numbers
+required features this release doesn't have; and each file it found
+damaged as it started (`FileSetAside { kind, copy? }`), where its copy was
+moved (none: it couldn't be, and is left as it is, never written). What
+such a file held is lost to the daemon: a damaged `sessions` file's
+sessions ended, but those whose terminals still run. Legacy's status says
+the same as before, without the files left alone or set aside, its build with the numbers
 0.1.1 reads (holder generation 1, revision 9, state format 15) whatever
 the daemon, since Yori's own status keeps none. The client crate speaks
 this in major 1 as well, but offers legacy until major 1 carries every
@@ -1171,7 +1175,7 @@ Invites (Joining with a key code, below):
 | `ChatPosted { id, order, at }` | Version 39: the answer to `ChatPost`: where it comes among everything taken for the chat, and when the daemon took it. |
 | `ChatKeyPackage { id, package }` | Version 39: the answer to `ChatKeyPackage`. |
 | `LetInNoMore { why }` | Version 39, on channel 0, the last message on a connection the daemon cuts off: its key is let in no more here (it lost its last role, or its access was taken away), and why, in the daemon's words. Sent on the stream like any message, and delivered before the connection is closed (sent again until acknowledged, for at most `network.idle_timeout`), so it arrives however the network and the closing packet fare; the client stops dialing this machine at once, and the closing packet's reason (`Ended::Refused`) is only a fallback. A connection through a relay that can move from path to path has its last message acknowledged by its pump: the other end's pump acknowledges everything at once as the stream's end follows it (#245), so the daemon closes it as soon as it is delivered there too, or once the client ends it. A peer before 39 is sent the reason as an `Error` with no id. |
-| `ChatRefused { id, refusal }` | Version 39: a chat request refused as a value, nothing changed: `ChatRefusal::NoChat`, `AlreadyOpen`, `NotInChat { device }`, `StaleEpoch { epoch }`, `NoRole { device }`, `WelcomeMissing`, `NothingAdded`, `OutsideLifetime`, `NoKeyPackage`, `TooBig { most }`, `NotThisHome`, `Invalid { why }`, `NotYoursToRemove { device }`, `HoldingTooMuch { most }`, `OwnersOnly`, `ProposalPosted`, `SealedChange`, `TooManyWaiting { most }`, `HeldBack { remaining }` (a key package of a device whose re-add is held back), `CommitUnknown` (a `Commit` report of an epoch no commit is recorded for), `NotNext` (an open whose id doesn't begin with the session's `next`), `NoSession` (no role in a session of that name; a session that lives lists no terminal while its holders haven't answered after a restart, and is still found), `Restarting` (the daemon is handing over: nothing changed), `NotKept` (the change wasn't written and didn't happen: `ChatAgain(Kept)` comes once a write of the chat succeeds), `Waits { why }` (the chat waits on its machine, as its status says), `NotStuck` (a `ChatDrop` of a chat that isn't stuck: nothing healthy is dropped), `CommitFirst { epoch }` (a message sealed in `epoch` while the relay's request to remove a device waits for a commit there: seal it again once past it), `MachineFull { most }` (no room on the machine: the other chats alone hold `most` bytes past their floors; `ChatAgain(Room)` comes once there is) or `EmptyCommit` (a commit that adds, removes and carries nothing). |
+| `ChatRefused { id, refusal }` | Version 39: a chat request refused as a value, nothing changed: `ChatRefusal::NoChat`, `AlreadyOpen`, `NotInChat { device }`, `StaleEpoch { epoch }`, `NoRole { device }`, `WelcomeMissing`, `NothingAdded`, `OutsideLifetime`, `NoKeyPackage`, `TooBig { most }`, `NotThisHome`, `Invalid { why }`, `NotYoursToRemove { device }`, `HoldingTooMuch { most }`, `OwnersOnly`, `ProposalPosted`, `SealedChange`, `TooManyWaiting { most }`, `HeldBack { remaining }` (a key package of a device whose re-add is held back), `CommitUnknown` (a `Commit` report of an epoch no commit is recorded for), `NotNext` (an open whose id doesn't begin with the session's `next`), `NoSession` (no role in a session of that name; a session that lives lists no terminal while its holders haven't answered after a restart, and is still found; never said of a session named by its id that may be there though the daemon doesn't hold it, whose chat waits: Chat in a session, below), `Restarting` (the daemon is handing over: nothing changed), `NotKept` (the change wasn't written and didn't happen: `ChatAgain(Kept)` comes once a write of the chat succeeds), `Waits { why }` (the chat waits on its machine, as its status says), `NotStuck` (a `ChatDrop` of a chat that isn't stuck: nothing healthy is dropped), `CommitFirst { epoch }` (a message sealed in `epoch` while the relay's request to remove a device waits for a commit there: seal it again once past it), `MachineFull { most }` (no room on the machine: the other chats alone hold `most` bytes past their floors; `ChatAgain(Room)` comes once there is) or `EmptyCommit` (a commit that adds, removes and carries nothing). |
 | `ChatAgain(again)` | Version 39, on a chat's watch, after every other server message: what this chat's devices were refused as passing may be asked again now: `Again::Kept` (a write of the chat succeeded after a `NotKept`), `Unsealed` (a handover failed and this daemon carries on), `Room` (the machine has room again after a `MachineFull`). The client asks again, paced (Chat in a session, below). |
 | `Missed` | Channel 0: events this subscriber was owed are gone (it fell behind, or resumed from a seq no longer kept or another epoch); a fresh `Snapshot` follows (with the request's id if it answers a `Subscribe`, without if the subscriber fell behind). |
 | `Done { id }` | The request was done; what it changed arrives as it happens (`Presence`, `Exited`). |
@@ -2157,7 +2161,17 @@ NoSession }` (a watch among them), one value whether the session ended,
 the role went or there never was one. A client asks every watch after
 its first answer by the session's id (`#<id>`), never by its caller's
 spelling, so `NoSession` refusing it means that session: its role there
-is over. While the daemon hands over (sealed), every request that would
+is over. So it is never said of a session named by its id that the
+daemon doesn't hold but may be there still, and of which this machine
+keeps a chat: one the sessions file keeps for a later release's
+terminals, or any while that file is a later release's, left alone as
+the daemon started. That session's chat waits instead, as a watch's
+status and as every request's refusal (`Waits { why: NewerBuild }`), and
+nothing of it is let go. Only a chat kept is waited for, so what the
+daemon keeps for such watches is bounded by the chats on its disk. A
+damaged sessions file is no such case: its sessions ended as the daemon
+started, and so did their chats.
+While the daemon hands over (sealed), every request that would
 change anything is refused `Restarting`, nothing changed (a look still
 answers); the connection ends with the handover, or, the handover
 failed, every chat watch is told `ChatAgain(Unsealed)`. A session that
@@ -2191,9 +2205,11 @@ in words (`Error`) with nothing done, since no answer could be sent it.
    relay, next }` while the session has no chat, `next` the 16 random bytes
    the id of the chat to open begins with (below); or `Waits { why, waited
    }` while a chat is kept that the machine can't have back now, or the
-   machine relays no chat now, `why` a `WhyWaits`: `Unreadable` (its files
+   machine relays no chat now, or its session may be there though the
+   daemon doesn't hold it, `why` a `WhyWaits`: `Unreadable` (its files
    can't be read now; read again at each ask and tending), `NewerBuild` (a
-   newer yori kept it: update that machine), `Roles` (who has a role can't
+   newer yori kept it, or keeps its session in the sessions file, or
+   wrote that file: update that machine), `Roles` (who has a role can't
    be read now: the trust store is a newer yori's, or needs a feature this
    one lacks, or holds an entry that may give a role in the session that
    this one can't read), `RelayKeys` (the

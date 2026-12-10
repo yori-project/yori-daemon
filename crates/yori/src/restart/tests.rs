@@ -104,6 +104,7 @@ fn the_summary_says_what_happened() {
         lost: vec![],
         ended: vec![],
         left_alone: vec![],
+        set_aside: vec![],
     };
     assert_eq!(
         summary(&me, &s, false),

@@ -129,6 +129,7 @@ mod tests {
             lost: vec![],
             ended: vec![EndedTerminal { name: "old".into(), code: Some(1) }],
             left_alone: Vec::new(),
+            set_aside: Vec::new(),
         };
         // As an M2 daemon encodes `ServerMsg::Status(status)`: variant 11, then the status.
         let mut frame = vec![11];
