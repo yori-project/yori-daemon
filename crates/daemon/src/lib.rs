@@ -40,6 +40,8 @@
 //! every holder runs in a scope of its own in one slice whose memory is
 //! capped as a whole.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start their programs as they like"))]
+
 mod access;
 mod adding_machines;
 mod adopt;
@@ -121,7 +123,9 @@ mod worktrees;
 pub(crate) use adopt_on_start::Unanswered;
 pub use chat_relay::{CHAT_BOUNDS_VAR, ChatBounds};
 pub(crate) use config::ANY_PORT_NOTE;
-pub use config::{ANY_PORT_VAR, Config, Launch, Limits, PUT_BASE_VAR, PairUnfinished, Places, TEST_STARTED_VAR};
+pub use config::{
+    ANY_PORT_VAR, Config, HOLDS_VAR, Launch, Limits, PUT_BASE_VAR, PairUnfinished, Places, TEST_STARTED_VAR,
+};
 pub(crate) use conn::{Channel, Conn, Lane, TrustedConn};
 pub(crate) use credit::Credit;
 use events::Events;

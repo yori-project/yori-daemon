@@ -258,10 +258,14 @@ A test marks every `yori daemon` it starts, and nothing else does:
 Every harness sets it beside the short timers: the scenario harness, the
 client's contract tests and `yori`'s tests. Only
 a daemon so marked takes the settings for tests: `YORI_TEST_ANY_PORT`,
-`YORI_TEST_LAN`, `YORI_TEST_TIMERS=short`, `YORI_TEST_CHAT_BOUNDS` and
+`YORI_TEST_LAN`, `YORI_TEST_TIMERS=short`, `YORI_TEST_CHAT_BOUNDS`,
 `YORI_TEST_ADDRESSES` (the addresses it tells the machines that reach it
 through a relay; a daemon a person started tells the addresses it finds,
-`yori_net::relay::tell_found_addresses`).
+`yori_net::relay::tell_found_addresses`), and
+`YORI_TEST_HOLDS` (`yori_daemon::HOLDS_VAR`: it holds before it says it
+listens, and before it restarts in place, each time until a line comes
+on its stdin or it ends, so `yori`'s tests signal a daemon in those
+moments).
 Each is said in its log as for tests only. A daemon a person started
 takes none of them: it says in its log that it ignored each one set, runs
 on the real timers, and never passes an ignored timers switch on to its

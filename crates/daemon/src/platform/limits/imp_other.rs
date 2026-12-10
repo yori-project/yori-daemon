@@ -18,7 +18,7 @@ pub const COUNTED: &str = "processes";
 pub fn user_tasks() -> Option<u64> {
     // SAFETY: getuid can't fail.
     let me = unsafe { libc::getuid() };
-    let out = std::process::Command::new("/bin/ps")
+    let out = crate::platform::command::new("/bin/ps")
         .args(["-A", "-o", "ruid="])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

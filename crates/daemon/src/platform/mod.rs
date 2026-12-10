@@ -2,6 +2,7 @@
 //! (architecture.md, Platform policy): shared code calls these and never
 //! gates on the OS itself.
 
+pub mod command;
 pub mod dumps;
 pub mod fds;
 pub mod inherited_children;

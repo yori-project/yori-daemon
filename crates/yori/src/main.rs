@@ -1,6 +1,8 @@
 //! `yori`: the command line. Runs the daemon, and is a minimal terminal
 //! client for it until the native app exists.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start their programs as they like"))]
+
 mod attach;
 mod chat;
 mod chat_folder;
@@ -53,6 +55,11 @@ fn main() {
         Command::Daemon(DaemonArgs { in_place: Some(carried), .. }) => Some(home::crossed(carried)),
         _ => None,
     };
+    // `yori daemon` takes SIGINT only where it acts on it: blocked here,
+    // before the runtime starts a thread, it is blocked in every thread.
+    if matches!(cli.command, Command::Daemon(_)) {
+        block_sigint();
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
     let runtime = match runtime {
         Ok(r) => r,
@@ -91,6 +98,15 @@ fn main() {
 /// The exit code of a command that failed, saying why on stderr
 /// ([`failed_saying`]).
 const FAILED: i32 = 1;
+
+/// Block SIGINT in this thread ([`home::block_sigint`]), or exit saying
+/// why not.
+fn block_sigint() {
+    if let Err(e) = home::block_sigint() {
+        eprintln!("yori: blocking SIGINT: {e}");
+        std::process::exit(FAILED);
+    }
+}
 
 /// What a command that failed with `e` says on stderr.
 fn failed_saying(e: &anyhow::Error) -> String {

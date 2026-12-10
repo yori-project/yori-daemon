@@ -130,10 +130,12 @@ impl Machine {
     }
 
     /// Stop the daemon and holders now, from a destructor: no waiting.
+    /// Never panics on a lock a panicking thread left poisoned: it runs from
+    /// destructors.
     pub(crate) fn kill_now(&self) {
         match &self.0.kind {
             Kind::Process(p) => {
-                if let Some(mut running) = p.running.lock().unwrap().take() {
+                if let Some(mut running) = p.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
                     if running.is_ours() {
                         kill_group(running.pid);
                     }

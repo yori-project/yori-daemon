@@ -51,7 +51,7 @@ use anyhow::{Context as _, Result, bail};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// Set this to name the harness's Docker images, containers and networks
@@ -303,8 +303,10 @@ impl Server {
 
     /// Remove them now, without waiting for an answer (a world dropped
     /// unfinished); the watchdog removes whatever this misses.
+    /// Never panics on a lock a panicking thread left poisoned: it runs from
+    /// destructors.
     pub(crate) fn kill_now(&self) {
-        if std::mem::replace(&mut *self.0.gone.lock().unwrap(), true) {
+        if std::mem::replace(&mut *self.0.gone.lock().unwrap_or_else(PoisonError::into_inner), true) {
             return;
         }
         for args in [vec!["rm", "--force", &self.0.container], vec!["network", "rm", &self.0.network]] {

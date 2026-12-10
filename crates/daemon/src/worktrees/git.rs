@@ -118,7 +118,7 @@ impl Reads {
 /// change, which runs to its end whatever becomes of the caller: one
 /// ended halfway would leave a worktree half removed.
 pub(super) async fn run(program: &str, limit: Option<Duration>, folder: &Path, args: &[&str]) -> Result<Ran> {
-    let mut command = tokio::process::Command::new(program);
+    let mut command = tokio::process::Command::from(crate::platform::command::new(program));
     // Named with `-C`, not as the command's own folder: one that is gone
     // is then git's failure to tell, never taken for git being missing.
     command.args(NO_MONITOR).arg("-C").arg(folder).args(args);
@@ -232,5 +232,35 @@ mod tests {
         // SAFETY: signal 0 sends nothing: it only asks whether the process is there.
         until("the read outlived its caller", || unsafe { libc::kill(read, 0) } != 0).await;
         assert!(!at("read").exists() && !at("late").exists());
+    }
+
+    /// Git, and the hooks it runs, get SIGINT unblocked even from a daemon
+    /// that blocks it in every thread: a stand-in git, run from a thread
+    /// that blocks it, says it isn't blocked. A perl script, as a shell
+    /// clears its mask as it starts and could never tell.
+    #[test]
+    fn git_gets_sigint_unblocked_though_the_daemon_blocks_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = Scratch::new();
+        let probe = "#!/usr/bin/perl\nuse POSIX qw(sigprocmask SIG_BLOCK SIGINT);\nmy $old = POSIX::SigSet->new;\n\
+                     sigprocmask(SIG_BLOCK, POSIX::SigSet->new, $old) or die \"sigprocmask: $!\";\n\
+                     print $old->ismember(SIGINT) ? \"blocked\" : \"unblocked\";\n";
+        let git = scratch.file("mask-git", probe);
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (git, folder) = (git.display().to_string(), scratch.path().to_path_buf());
+        let ran = std::thread::spawn(move || {
+            let mut sigint = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+            // SAFETY: a set made empty, given SIGINT, and blocked in this
+            // thread alone.
+            unsafe {
+                libc::sigemptyset(sigint.as_mut_ptr());
+                libc::sigaddset(sigint.as_mut_ptr(), libc::SIGINT);
+                assert_eq!(libc::pthread_sigmask(libc::SIG_BLOCK, sigint.as_ptr(), std::ptr::null_mut()), 0);
+            }
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(run(&git, Some(READ_TIME), &folder, &[])).unwrap()
+        });
+        let ran = ran.join().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "unblocked", "{}", ran.stderr);
     }
 }

@@ -32,7 +32,7 @@ use anyhow::{Context as _, Result, bail};
 use bytes::Bytes;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -286,8 +286,10 @@ impl Client {
         self.with(|v| v.subscription.clone())
     }
     /// Hang up: stop the reader and writer, which closes the connection.
+    /// Never panics on a lock a panicking thread left poisoned: it runs from
+    /// destructors.
     pub fn close(&self) {
-        for task in self.tasks.lock().unwrap().drain(..) {
+        for task in self.tasks.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
             task.abort();
         }
     }

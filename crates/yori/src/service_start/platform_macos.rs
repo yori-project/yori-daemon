@@ -29,7 +29,7 @@ pub fn agent_domain(label: &str) -> Option<String> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     [format!("gui/{uid}"), format!("user/{uid}")].into_iter().find(|domain| {
-        std::process::Command::new("launchctl")
+        yori_daemon::platform::command::new("launchctl")
             .args(["print", &format!("{domain}/{label}")])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

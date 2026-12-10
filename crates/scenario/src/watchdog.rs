@@ -37,7 +37,7 @@ use std::io::{PipeWriter, Write as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// `kill -KILL -<pgid>` (no `--`) is the form the `/bin/sh` of both Linux and macOS accept.
 /// The root is only deleted if it looks like a scratch root.
@@ -181,14 +181,16 @@ impl Tracker {
     /// blocks for longer than a write syscall, so it's fine from async code,
     /// threads and `Drop`.
     fn say(&self, line: &str) -> Result<()> {
-        let mut pipe = self.pipe.lock().unwrap();
+        let mut pipe = self.pipe.lock().unwrap_or_else(PoisonError::into_inner);
         let pipe = pipe.as_mut().context("the watchdog was already told the run is done")?;
         pipe.write_all(format!("{line}\n").as_bytes()).context("telling the watchdog")
     }
 
-    /// Say `done` (once) and close the pipe.
+    /// Say `done` (once) and close the pipe. [`Watchdog`]'s destructor
+    /// calls it, so it takes the pipe even if a panicking thread left its
+    /// lock poisoned.
     fn done(&self) {
-        if let Some(mut pipe) = self.pipe.lock().unwrap().take() {
+        if let Some(mut pipe) = self.pipe.lock().unwrap_or_else(PoisonError::into_inner).take() {
             let _ = pipe.write_all(b"done\n");
         }
     }
@@ -276,7 +278,7 @@ impl Drop for Watchdog {
         self.tracker.done();
         // Reap it if it has already gone; otherwise it exits on `done`
         // and this process's exit reaps it.
-        if let Some(child) = self.child.lock().unwrap().as_mut() {
+        if let Some(child) = self.child.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             let _ = child.try_wait();
         }
     }
