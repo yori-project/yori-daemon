@@ -2,8 +2,9 @@
 //! rustls, dialed by device key over raw-public-key TLS ([`crate::tls`]),
 //! on a direct path or through a relay ([`crate::relay`]).
 //!
-//! - **Accepting** ([`Listener`]): one UDP socket, the two ALPNs a daemon
-//!   offers (`yori` and `yori-pair`), and fixed limits:
+//! - **Accepting** ([`Listener`]): one UDP socket, the ALPNs a daemon
+//!   offers (the client protocol's, pairing's and moving's, each in every
+//!   major it speaks, and `yori-majors`), and fixed limits:
 //!   at most [`HANDSHAKES`] handshakes in progress and
 //!   [`HANDSHAKES_PER_ADDRESS`] from one address, past [`RETRY_PAST`] the
 //!   dialer must first prove its address (QUIC's Retry), each handshake
@@ -80,7 +81,9 @@ mod unreached;
 mod via;
 
 use accepting::{Counts, accept};
-pub use alpn::{ALPN, ALPN_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_PAIR, Alpn};
+pub use alpn::{
+    ALPN, ALPN_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR, ALPN_PAIR_1, Alpn,
+};
 use alpn::{agreed_to_move, alpn_of};
 pub use connection::{Closer, Connection};
 use connection::{Told, Watching, peer_key};

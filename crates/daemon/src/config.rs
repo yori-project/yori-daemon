@@ -59,6 +59,10 @@ pub struct Config {
     /// a test sees what those writes alone leave.
     #[cfg(feature = "test-hooks")]
     pub only_awaited_writes: bool,
+    /// Tests only: its pairing dials offer these protocol names alone, as
+    /// a daemon of another release's do (`yori-pair` alone: 0.1.1's).
+    #[cfg(feature = "test-hooks")]
+    pub pairing_offers: Option<&'static [&'static [u8]]>,
     /// Where file requests and execs start, and where puts go.
     pub places: Places,
     /// Where its device key, trust store and `config.toml` are kept when
@@ -251,6 +255,8 @@ impl Config {
             before_pruning: None,
             #[cfg(feature = "test-hooks")]
             only_awaited_writes: false,
+            #[cfg(feature = "test-hooks")]
+            pairing_offers: None,
             places,
             identity: None,
             any_port: false,

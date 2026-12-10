@@ -284,8 +284,9 @@ its daemon answers either.
   before proving a key, and the majors name the side to update. The
   dialer compares them with the majors of the names it offered and says
   `studio speaks protocol majors 2 to 3, and this machine protocol major
-  0: update this machine` (or `update studio`). Only the client
-  protocol's dials offer `yori-majors` yet; pairing and joining don't.
+  0: update this machine` (or `update studio`). Every dial offers
+  `yori-majors` last: the client protocol's, pairing's and joining's, and
+  a move's.
 
 **Major 1's frames** are the same big-endian `u32` length and 16 MiB
 limit, then one Protocol Buffers message, the envelope (`yori.client.m1`
@@ -477,7 +478,8 @@ Behind the capability `"relay"` (`daemon_version` reads a daemon
 without it as 37, its one constant, `RELAY_SINCE`). Relays were built
 as 36, which is no version now (`NO_VERSIONS`): 37 was released first,
 so they took the next free number. The pairing
-exchange is version 3 from this build (The pairing exchange, below).
+exchange is version 3 in legacy, and has no version in major 1, whose
+name settles it (The pairing exchange, below).
 
 38 is not released yet, so it is still being finished in place:
 `MachineRelayChange::Told` was appended to it rather than given a version of
@@ -3152,16 +3154,20 @@ relay", "Who is at a relay, and who is dialed through one").
   - **No 0-RTT and no resumption**: the server issues no tickets
     and takes no early data, so every connection is a full handshake.
   - **ALPN**: `yori` for the client protocol, `yori-pair` for
-    pairing and joining (The pairing exchange, below). The client
-    protocol's major is in its name: `yori/1` and `yori-movable/1` are
-    major 1's, `yori` and `yori-movable` legacy's. A listener lists
-    `yori-movable/1, yori/1, yori-movable, yori, yori-pair, yori-move,
-    yori-majors`, and its order decides (the first of its names the
-    dialer offered), so the newest major both speak wins with no retry.
-    A dialer offers its names newest first, then `yori-majors`, settled
-    on only when nothing else is shared (Framing, above); this build's
-    dialers offer legacy's names alone until major 1 carries every
-    area's messages. `yori-majors` connections have places of their
+    pairing and joining (The pairing exchange, below), `yori-move` for a
+    move (Direct paths, below). The major is in each name: `yori/1`,
+    `yori-movable/1`, `yori-pair/1` and `yori-move/1` are major 1's,
+    `yori`, `yori-movable`, `yori-pair` and `yori-move` legacy's. A
+    listener lists `yori-movable/1, yori/1, yori-movable, yori,
+    yori-pair/1, yori-pair, yori-move/1, yori-move, yori-majors`, and its
+    order decides (the first of its names the dialer offered), so the
+    newest major both speak wins with no retry. A dialer offers one
+    purpose's names, newest first, then `yori-majors`, settled on only
+    when nothing else is shared (Framing, above): pairing and joining
+    offer `yori-pair/1, yori-pair`, a move `yori-move/1, yori-move`;
+    the client protocol's dials offer legacy's names alone until major 1
+    carries every area's messages. Each connection's messages are in the
+    major its own name settled. `yori-majors` connections have places of their
     own: at most 8 open at once and 2 from one address, so strangers
     asking never take pairing's or a trusted key's. A dialer allows the
     listener the one unidirectional stream its frame needs. Any other
@@ -3183,10 +3189,12 @@ relay", "Who is at a relay, and who is dialed through one").
     read at once, one per source address, each given 3 s to say `Hello`;
     one more is turned away at once (code 2: `too many connections to this
     machine are saying what they are for: try again shortly`). An address
-    whose connection doesn't say `Hello` in time (or says something else)
-    waits 10 s before one from it is read again (code 2: `a connection
-    from your address didn't say what it was for in time: try again in
-    9 s`), so a few addresses that stall can't hold every place. An
+    whose connection doesn't say `Hello` in time (or says something else
+    it can read) waits 10 s before one from it is read again (code 2: `a
+    connection from your address didn't say what it was for in time: try
+    again in 9 s`), so a few addresses that stall can't hold every place;
+    one whose first message can't be read (a dialer from before 0.1.1,
+    told to update) said something, and doesn't wait. An
     address is counted by its /64 for IPv6 (an IPv4 address written as
     IPv6 as itself), here and in the guessing limits below. Those turned
     away are logged, and told to whoever waits at `yori invite` and to an
@@ -3564,7 +3572,10 @@ relay", "Who is at a relay, and who is dialed through one").
       - *Addresses.* Each end tells the other every address it has, in
         QUIC datagrams of the connection itself, grouped by the socket
         that answers there (`Addresses { generation, sockets: [{ socket,
-        addresses }] }`, postcard, at most 8 addresses and 8 sockets, a
+        addresses }] }`, in the major the connection's stream began in:
+        legacy's postcard, or major 1's `Said` (`yori.move.m1`, below,
+        where an address this build can't read is passed over alone);
+        at most 8 addresses and 8 sockets, a
         socket's number a random 32-bit one for each of a dialer's
         sockets and 0 for a listener's one, a socket with no address
         another machine reaches told with none; answered `Have { generation
@@ -3637,7 +3648,9 @@ relay", "Who is at a relay, and who is dialed through one").
         relay on a dial of its own, at the process's connection to that
         relay as it is now (a new one, if the relay was lost since). It
         is a dial like any other (TLS 1.3, the two device keys, the other
-        end's key expected) on the ALPN `yori-move`. Its transport is a
+        end's key expected) on the ALPN `yori-move/1`, then legacy's
+        `yori-move` (a dial to a machine sharing neither is given up as a
+        move turned away is). Its transport is a
         direct connection's, with path MTU discovery from 1200 bytes up;
         one through the relay keeps to 1200 (below). On its one stream it
         says `Resume { token, number }`: the connection it carries on, by
@@ -3723,7 +3736,13 @@ relay", "Who is at a relay, and who is dialed through one").
       - *What the stream carries.* On every connection on `yori` that
         came through a relay, and those that take its place, the one
         stream carries frames of `crates/net`'s own (each its length, 4
-        bytes big-endian, then postcard): `Data { at, bytes }` (the
+        bytes big-endian, then the frame in the major that connection's
+        name settled: legacy's postcard on `yori-movable` and
+        `yori-move`, major 1's `MoveFrame` envelope, `yori.move.m1` in
+        `crates/net/proto`, on `yori-movable/1` and `yori-move/1`, where
+        a frame of a kind this build doesn't know is passed over; a move
+        may settle another major than the connection it carries on, and
+        the protocol's bytes inside stay in theirs): `Data { at, bytes }` (the
         protocol's bytes, at most 16 KiB, `at` where in it they start),
         `Ack` (how many of the other end's it has delivered, every
         64 KiB, and at once for all of it once the other end's `Finish`
@@ -4284,15 +4303,21 @@ man in the middle shows as two screens showing different codes. The
 already proved each side's device key to the other (Transports, above).
 
 **Messages.** One bidirectional stream, opened by the dialer. Each message
-is a frame of a big-endian `u32` length and at most 4096 bytes of postcard
-`pair::Msg`, exactly one message with nothing left over; anything else ends
-the connection. Each side waits at most 10 s for the other's next message
-(the people have 2 minutes to answer, below):
+is a frame of a big-endian `u32` length and at most 4096 bytes, exactly
+one message with nothing left over, in the major the connection's name
+settled: on `yori-pair/1` major 1's `PairMessage` envelope (`yori.pair.m1`
+in `crates/net/proto`, a `oneof` of the messages below; one this build
+doesn't know is refused), on `yori-pair` legacy's postcard `pair::Msg` at
+version 3, as 0.1.1 says it. Anything else ends the connection: every
+message that can't be read, by either side, at any step of pairing or of
+joining, is refused saying why first. Each side waits at most
+10 s for the other's next message (the people have 2 minutes to answer,
+below):
 
 | Message | From | Meaning |
 |---|---|---|
-| `Hello { version, purpose, name, user, addresses }` | dialer, first | `version` is 3 (any other is refused, saying the version each side speaks and which of them is to update yori, `yori update`; 2 since joining with a key code added `Join`, `Salt`, `Proof` and `Joined`, after pairing's messages; 3 since the home relay added `HomeRelay`, the twelfth message, after those, and the let-in letter has each side name who let the other in: `Paired` and `Joined` carry it, and `LetInBy`, the thirteenth, comes right after `HomeRelay`; the two shipped in one release, one version 3). `purpose`: `Pair { both }` or `Join { tag }` (Joining with a key code, below). `name`, `user`: what the dialer calls itself and the user it runs as, labels for the other side to show. `addresses`: where it may be dialed back, possibly none. |
-| `Welcome { name, user, addresses }` | accepter | It goes ahead, saying the same of itself. |
+| `Hello { purpose, name, user, addresses, capabilities }` | dialer, first | No version in major 1: the name settled the major, and `capabilities` names what the dialer can do in pairing beyond what major 1 began with (none yet), at most 16 names of at most 32 bytes each, a hello listing more or longer refused; legacy's has none. Legacy's carries `version`, which is 3, 0.1.1's (any other, from a release before it, is refused, saying the version the dialer speaks and that it is the one to update yori, `yori update`; 3 since the home relay added `HomeRelay`, the twelfth message, after joining's, and the let-in letter has each side name who let the other in: `Paired` and `Joined` carry it, and `LetInBy`, the thirteenth, comes right after `HomeRelay`). `purpose`: `Pair { both }` or `Join { tag }` (Joining with a key code, below). `name`, `user`: what the dialer calls itself and the user it runs as, labels for the other side to show. `addresses`: where it may be dialed back, possibly none. |
+| `Welcome { name, user, addresses, capabilities }` | accepter | It goes ahead, saying the same of itself, its `capabilities` bounded as `Hello`'s. |
 | `Commit(c)` | dialer | Step 2, below. |
 | `Nonce(nA)` | accepter | Step 3. |
 | `Reveal(nD)` | dialer | Step 4. |

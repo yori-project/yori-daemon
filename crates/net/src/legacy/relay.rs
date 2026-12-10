@@ -16,9 +16,11 @@ pub const DEFAULT_PORT: u16 = 443;
 pub const PIN_MARK: char = '#';
 
 /// What every `y1:` address starts with.
+#[cfg(test)]
 pub const KEY_ADDRESS_PREFIX: &str = "y1:";
 
 /// What comes between the key and the relay in a `y1:` address.
+#[cfg(test)]
 pub const KEY_ADDRESS_AT: char = '@';
 
 /// A relay's address as 0.1.1 encodes it: its text, the host, `:port`
@@ -50,6 +52,7 @@ impl RelayAddress {
 }
 
 /// The `y1:` address of the machine whose key's text is `key` at `relay`.
+#[cfg(test)]
 pub fn key_address(key: &str, relay: &RelayAddress) -> String {
     format!("{KEY_ADDRESS_PREFIX}{key}{KEY_ADDRESS_AT}{}", relay.0)
 }

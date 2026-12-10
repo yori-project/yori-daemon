@@ -6,6 +6,10 @@ use proptest::prelude::*;
 use yori_net::pair::{Hello, Msg, Purpose, Welcome};
 use yori_net::trust::{Added, Decoded, Trust, TrustRole};
 use yori_net::{DeviceKey, PublicKey, Secret};
+use yori_proto::major::Major;
+
+/// Every major pairing is spoken in.
+const MAJORS: [Major; 2] = [Major::Legacy, Major::One];
 
 fn store(devices: u8, members: u8) -> Trust {
     let mut t = Trust::default();
@@ -23,13 +27,14 @@ fn store(devices: u8, members: u8) -> Trust {
 fn message(kind: u8, bytes: [u8; 32], text: String, yes: bool) -> Msg {
     match kind % 9 {
         0 => Msg::Hello(Hello {
-            version: u32::from(bytes[0]),
             purpose: Purpose::Pair { both: yes },
             name: text.clone(),
             user: text.clone(),
             addresses: vec![text; usize::from(bytes[1] % 3)],
+            // Legacy lists none, so a message that round-trips in both does too.
+            capabilities: vec![],
         }),
-        1 => Msg::Welcome(Welcome { name: text.clone(), user: text, addresses: vec![] }),
+        1 => Msg::Welcome(Welcome { name: text.clone(), user: text, addresses: vec![], capabilities: vec![] }),
         2 => Msg::Commit(bytes),
         3 => Msg::Nonce(Secret::new(bytes)),
         4 => Msg::Reveal(Secret::new(bytes)),
@@ -43,9 +48,11 @@ fn message(kind: u8, bytes: [u8; 32], text: String, yes: bool) -> Msg {
 proptest! {
     #[test]
     fn arbitrary_bytes_never_panic_the_pairing_decoder(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
-        if let Ok(m) = Msg::decode(&bytes) {
-            // Whatever it reads, it writes back as itself.
-            prop_assert_eq!(Msg::decode(&m.encode().unwrap()).unwrap(), m);
+        for major in MAJORS {
+            if let Ok(m) = Msg::decode(major, &bytes) {
+                // Whatever it reads, it writes back as itself.
+                prop_assert_eq!(Msg::decode(major, &m.encode(major).unwrap()).unwrap(), m);
+            }
         }
     }
 
@@ -59,13 +66,15 @@ proptest! {
         byte in any::<u8>(),
     ) {
         let m = message(kind, bytes, text, yes);
-        let encoded = m.encode().unwrap();
-        prop_assert_eq!(Msg::decode(&encoded).unwrap(), m);
-        let mut flipped = encoded.clone();
-        let at = at % flipped.len();
-        flipped[at] = byte;
-        let _ = Msg::decode(&flipped);
-        let _ = Msg::decode(&encoded[..at]);
+        for major in MAJORS {
+            let encoded = m.encode(major).unwrap();
+            prop_assert_eq!(&Msg::decode(major, &encoded).unwrap(), &m);
+            let mut flipped = encoded.clone();
+            let at = at % flipped.len();
+            flipped[at] = byte;
+            let _ = Msg::decode(major, &flipped);
+            let _ = Msg::decode(major, &encoded[..at]);
+        }
     }
 
     #[test]

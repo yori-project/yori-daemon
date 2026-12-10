@@ -30,6 +30,7 @@ use crate::relay::dialed::DialHeard;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::watch;
+use yori_proto::major::Major;
 
 /// The most addresses of the other end's told on.
 const MOST_TOLD: usize = 8;
@@ -38,6 +39,9 @@ pub(crate) struct Session {
     pub token: Token,
     /// The key the other end proved, on every underlying connection.
     pub peer: PublicKey,
+    /// The client protocol's major its stream began in, whichever
+    /// connection carries it now: what its direct-path messages are said in.
+    pub major: Major,
     current: Mutex<Underlying>,
     /// At the end that dialed: the underlying connections moved away
     /// from, until they close (the other end closes each as it switches
@@ -100,12 +104,13 @@ impl Drop for Session {
 }
 
 impl Session {
-    pub(in crate::quic) fn new(token: Token, peer: PublicKey, first: Underlying) -> Arc<Session> {
+    pub(in crate::quic) fn new(token: Token, peer: PublicKey, major: Major, first: Underlying) -> Arc<Session> {
         let changes = watch::channel(first.conn.clone()).0;
         let (ended, admitted, told) = (watch::channel(None).0, watch::channel(false).0, watch::channel(Vec::new()).0);
         let session = Arc::new(Session {
             token,
             peer,
+            major,
             current: Mutex::new(first),
             leaving: Mutex::default(),
             begun: AtomicU64::new(0),

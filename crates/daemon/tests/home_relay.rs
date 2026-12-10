@@ -29,10 +29,15 @@ pub(crate) fn written(relay: &TestRelay) -> String {
 
 /// A machine whose `network.relay` is `relay` (as `config.toml` says it).
 pub(crate) async fn machine_at(relay: &str) -> Machine {
+    machine_in(at_relay_home(relay), |_| {}).await
+}
+
+/// A home whose `config.toml` says its `network.relay` is `relay`.
+fn at_relay_home(relay: &str) -> Scratch {
     let home = Scratch::new();
     let config = format!("[network]\nlisten = [\"127.0.0.1\"]\nlan = false\nrelay = \"{relay}\"\n");
     std::fs::write(home.0.join("config.toml"), config).unwrap();
-    machine_in(home, |_| {}).await
+    home
 }
 
 /// Wait until `relay` has `keys` keys listened for.
@@ -144,8 +149,21 @@ async fn who_may_ask_for_anywhere_is_asked_before_anything_is_said_of_the_relay(
 
 #[tokio::test]
 async fn two_machines_pair_by_a_y1_address_through_the_relay_and_dial_each_other_through_it_from_then_on() {
+    pair_by_a_y1_address(None).await;
+}
+
+#[tokio::test]
+async fn a_machine_that_speaks_legacy_alone_pairs_by_a_y1_address_through_the_relay_as_well() {
+    pair_by_a_y1_address(Some(crate::pairing::LEGACY_PAIRING)).await;
+}
+
+/// Studio and the laptop, both at one relay, pair both ways by studio's
+/// `y1:` address, the laptop's pairing dials offering `offers` alone if
+/// given; then each dials the other through the relay.
+async fn pair_by_a_y1_address(offers: Option<&'static [&'static [u8]]>) {
     let relay = relay().await;
-    let (studio, laptop) = (machine_at(&written(&relay)).await, machine_at(&written(&relay)).await);
+    let studio = machine_at(&written(&relay)).await;
+    let laptop = machine_in(at_relay_home(&written(&relay)), |config| config.pairing_offers = offers).await;
     let (mut s, mut l) = (Local::new(&studio).await, Local::new(&laptop).await);
     let (window, address) = opens_a_window_for_anywhere(&mut s).await;
     listened_for(&relay, 1).await;

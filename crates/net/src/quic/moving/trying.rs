@@ -3,7 +3,7 @@
 //! another key, or one its daemon never let go direct, saying it carries
 //! on a connection it isn't.
 
-use super::frame::{Frame, Token};
+use super::frame::{Frame, Framed, Token};
 pub use super::session::SwitchHold;
 use crate::quic::Connection;
 
@@ -82,14 +82,14 @@ impl Connection {
         self.told.session().map_or(1, |session| session.held())
     }
 
-    /// Tests: on this connection, dialed on `yori-move`, say it carries
-    /// on `ticket` as its first move: how much the other end said it has
-    /// delivered, or how it was turned away.
+    /// Tests: on this connection, dialed on `yori-move` or `yori-move/1`,
+    /// say it carries on `ticket` as its first move: how much the other end
+    /// said it has delivered, or how it was turned away.
     pub async fn tries_to_carry_on(&self, ticket: Ticket) -> Result<u64, String> {
-        let (mut send, mut recv) = self.inner.open_bi().await.map_err(|e| e.to_string())?;
-        Frame::Resume { token: ticket.0, number: 1 }.write(&mut send).await.map_err(|e| e.to_string())?;
-        match Frame::read(&mut recv).await {
-            Ok(Frame::Resumed { delivered }) => Ok(delivered),
+        let (mut send, mut recv) = self.move_stream().await?;
+        send.write(Frame::Resume { token: ticket.0, number: 1 }).await.map_err(|e| e.to_string())?;
+        match recv.read().await {
+            Ok(Some(Frame::Resumed { delivered })) => Ok(delivered),
             Ok(other) => Err(format!("it answered {other:?}")),
             Err(_) => Err(self.closed().await.to_string()),
         }
@@ -98,13 +98,21 @@ impl Connection {
     /// Tests: carry on `ticket` here as its first move, then put `raw` on
     /// the stream: what a stream that breaks carries.
     pub async fn carries_on_saying(&self, ticket: Ticket, raw: &[u8]) -> Result<(), String> {
-        let (mut send, mut recv) = self.inner.open_bi().await.map_err(|e| e.to_string())?;
-        Frame::Resume { token: ticket.0, number: 1 }.write(&mut send).await.map_err(|e| e.to_string())?;
-        let Ok(Frame::Resumed { .. }) = Frame::read(&mut recv).await else { return Err("it didn't answer".into()) };
-        Frame::Moved { delivered: 0 }.write(&mut send).await.map_err(|e| e.to_string())?;
-        tokio::io::AsyncWriteExt::write_all(&mut send, raw).await.map_err(|e| e.to_string())?;
+        let (mut send, mut recv) = self.move_stream().await?;
+        send.write(Frame::Resume { token: ticket.0, number: 1 }).await.map_err(|e| e.to_string())?;
+        let Ok(Some(Frame::Resumed { .. })) = recv.read().await else { return Err("it didn't answer".into()) };
+        send.write(Frame::Moved { delivered: 0 }).await.map_err(|e| e.to_string())?;
+        tokio::io::AsyncWriteExt::write_all(&mut send.stream, raw).await.map_err(|e| e.to_string())?;
         // Kept open until the other end has read it.
-        let _ = recv.read_to_end(usize::MAX).await;
+        let _ = recv.stream.read_to_end(usize::MAX).await;
         Ok(())
+    }
+
+    /// A stream of frames opened on this connection, in the major its name
+    /// settled.
+    async fn move_stream(&self) -> Result<(Framed<quinn::SendStream>, Framed<quinn::RecvStream>), String> {
+        let major = self.alpn.major().ok_or("it settled no major")?;
+        let (send, recv) = self.inner.open_bi().await.map_err(|e| e.to_string())?;
+        Ok((Framed::new(send, major), Framed::new(recv, major)))
     }
 }

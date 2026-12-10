@@ -20,6 +20,7 @@ mod namespace;
 mod network;
 mod new_network;
 mod pair;
+mod pair_majors;
 mod props;
 mod quic;
 mod relay_dials;

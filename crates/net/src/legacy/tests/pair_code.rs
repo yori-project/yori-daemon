@@ -40,7 +40,6 @@ fn release_agrees_on_the_pairing_constants() {
     assert_eq!(labels, [EXPORTER_LABEL, COMMIT_LABEL, CODE_LABEL], "0.1.1 labels otherwise");
     let sizes = [crate::pair::EXPORTED, crate::pair::MAX_MESSAGE];
     assert_eq!(sizes, [EXPORTED, MAX_MESSAGE], "0.1.1 sizes otherwise");
-    assert_eq!(crate::pair::VERSION, VERSION, "0.1.1 pairs at another version");
     let refusals = [crate::pair::NO_WINDOW, crate::pair::JOIN_AT_WINDOW];
     assert_eq!(refusals, [NO_WINDOW, JOIN_AT_WINDOW], "0.1.1 refuses a join in other words");
     golden().check(CONSTANTS_FILE, constants().as_bytes());

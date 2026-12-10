@@ -1,5 +1,5 @@
-//! Joining with a key code, on the `yori-pair` ALPN, with
-//! the pairing exchange ([`crate::pair`], which both share).
+//! Joining with a key code, on the `yori-pair` ALPNs (`yori-pair/1`, then
+//! legacy's), with the pairing exchange ([`crate::pair`], which both share).
 //!
 //! The joiner doesn't know the inviting machine's key, so it dials whatever
 //! answers at the address it was given (`yori join <code> --at <address>`)
@@ -145,16 +145,16 @@ impl Joining {
             Ok(s) => s,
             Err(e) => bail!("{}", refusal(&conn).await.unwrap_or_else(|| format!("{e:#}"))),
         };
-        let mut wire = Wire::new(recv, send);
+        let mut wire = Wire::new(pair::major_of(&conn)?, recv, send);
         let exported = conn.export(crate::code::EXPORTER_LABEL)?;
         // No user's name before both people have confirmed: only the name
         // offered to be shown by.
         let hello = Hello {
-            version: pair::VERSION,
             purpose: Purpose::Join { tag: code.tag() },
             name: name.to_string(),
             user: String::new(),
             addresses: Vec::new(),
+            capabilities: pair::own_capabilities(),
         };
         if let Err(e) = wire.send(&Msg::Hello(hello)).await {
             bail!("{}", refusal(&conn).await.unwrap_or_else(|| format!("{e:#}")));

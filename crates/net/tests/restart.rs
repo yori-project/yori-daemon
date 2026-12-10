@@ -165,7 +165,7 @@ impl Process {
                     let mut kept = Vec::new();
                     while let Some(conn) = listener.accept().await {
                         match conn.alpn() {
-                            Alpn::Move => drop(tokio::spawn(async move { conn.moves_in().await })),
+                            Alpn::Move(_) => drop(tokio::spawn(async move { conn.moves_in().await })),
                             _ => {
                                 conn.go_direct();
                                 kept.push(tokio::spawn(read_all(conn)));

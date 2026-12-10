@@ -3,7 +3,7 @@
 //! code exchange. Then it is asked about (`asking.rs`).
 
 use super::joining::{Hold, JoinGuard};
-use super::limits::{Tries, address_group};
+use super::limits::{Reading, Tries, address_group};
 use super::{Waiter, close_wait, tell, turned_away_every};
 use crate::Daemon;
 use crate::identity;
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use yori_net::code::proves;
 use yori_net::join::WRONG_CODE;
-use yori_net::pair::{self, Msg, Purpose, Session, Side, Welcome, Wire};
+use yori_net::pair::{self, Hello, Msg, Purpose, Session, Side, Welcome, Wire};
 use yori_net::quic::{Connection, Remote, Source};
 use yori_net::trust::{Invite, Trust};
 use yori_proto::ServerMsg;
@@ -82,54 +82,8 @@ impl Daemon {
             return;
         }
         let started = Instant::now();
-        // At most a few are read at once, one from each address, each for a
-        // short while: the rest are turned away at once, before anything is
-        // read, so strangers that open no stream can't hold the port's
-        // pairing places for long.
-        // A staller's address waits before it is read again (counted by
-        // its /64 for IPv6), and those turned away are told of, so a few
-        // addresses that stall can't keep joins out unseen.
-        let from = conn.remote().source().grouped(address_group);
-        let mut reading = match self.invites.start_reading(from, Instant::now()) {
-            Ok(r) => r,
-            Err((why, due)) => {
-                conn.turn_away(&why);
-                if due {
-                    let me = Arc::downgrade(&self);
-                    tokio::spawn(async move {
-                        tokio::time::sleep(turned_away_every()).await;
-                        if let Some(d) = me.upgrade() {
-                            d.tell_turned_away();
-                        }
-                    });
-                }
-                return;
-            }
-        };
-        let hello_wait = self.config.pair_hello_wait;
-        let read = async {
-            let (send, recv) = conn.accept_stream(hello_wait).await.ok()?;
-            // The stream is written by one task at a time, never under a lock.
-            let mut wire = Wire::new(recv, send);
-            let msg = wire.recv_within(hello_wait).await;
-            Some((wire, msg))
-        };
-        let (mut wire, hello) = match tokio::time::timeout(hello_wait, read).await {
-            Ok(Some((wire, Ok(Msg::Hello(h))))) => {
-                reading.heard();
-                (wire, h)
-            }
-            Ok(Some((mut wire, _))) => {
-                wire.refuse("a yori-pair connection starts with Hello").await;
-                return conn.close_within(close_wait()).await;
-            }
-            _ => return conn.close(),
-        };
-        if hello.version != pair::VERSION {
-            let why = crate::pairing::other_version::refused(hello.version);
-            wire.refuse(&why).await;
-            return conn.close_within(close_wait()).await;
-        }
+        let Some(mut reading) = self.reading_from(&conn) else { return };
+        let Some((wire, hello)) = self.hello_on(&conn, &mut reading).await else { return };
         drop(reading);
         match hello.purpose {
             Purpose::Join { tag } => self.join_on(conn, wire, tag, &hello.name, started).await,
@@ -138,6 +92,63 @@ impl Daemon {
                 self.pair_arrived_with(conn, Some((wire, hello)), tokio::time::Instant::from_std(started))
             }
         }
+    }
+
+    /// Room to read `conn`'s hello, or none: it was turned away. At most a
+    /// few are read at once, one from each address, each for a short
+    /// while: the rest are turned away at once, before anything is read,
+    /// so strangers that open no stream can't hold the port's pairing
+    /// places for long. A staller's address waits before it is read again
+    /// (counted by its /64 for IPv6), and those turned away are told of, so
+    /// a few addresses that stall can't keep joins out unseen.
+    fn reading_from(self: &Arc<Self>, conn: &Connection) -> Option<Reading<'_>> {
+        let from = conn.remote().source().grouped(address_group);
+        let (why, due) = match self.invites.start_reading(from, Instant::now()) {
+            Ok(reading) => return Some(reading),
+            Err(turned) => turned,
+        };
+        conn.turn_away(&why);
+        if due {
+            let me = Arc::downgrade(self);
+            tokio::spawn(async move {
+                tokio::time::sleep(turned_away_every()).await;
+                if let Some(d) = me.upgrade() {
+                    d.tell_turned_away();
+                }
+            });
+        }
+        None
+    }
+
+    /// The `Hello` `conn`'s dialer says first, on the stream it opens,
+    /// within `pair_hello_wait`; or none, anything else refused and the
+    /// connection closed. One that said something, a hello or a first
+    /// message it is told it can't be read (a dialer from before 0.1.1, at
+    /// another pairing version, told to update), is no staller.
+    async fn hello_on(&self, conn: &Connection, reading: &mut Reading<'_>) -> Option<(Wire, Hello)> {
+        let hello_wait = self.config.pair_hello_wait;
+        let read = async {
+            let (send, recv) = conn.accept_stream(hello_wait).await.ok()?;
+            // The stream is written by one task at a time, never under a lock.
+            let mut wire = Wire::new(conn.major()?, recv, send);
+            let msg = wire.recv_within(hello_wait).await;
+            Some((wire, msg))
+        };
+        let Ok(Some((mut wire, msg))) = tokio::time::timeout(hello_wait, read).await else {
+            conn.close();
+            return None;
+        };
+        match msg {
+            Ok(Msg::Hello(hello)) => {
+                reading.heard();
+                return Some((wire, hello));
+            }
+            // Refused already, in its words.
+            Err(e) if e.is::<pair::Unreadable>() => reading.heard(),
+            _ => wire.refuse("a yori-pair connection starts with Hello").await,
+        }
+        conn.close_within(close_wait()).await;
+        None
     }
 
     /// A join with a key code on `conn`, its hello read, `started` when
@@ -216,7 +227,8 @@ impl Daemon {
     /// machine's home relay. No user's name before both
     /// people have confirmed: the machine's name only.
     async fn welcomes_a_joiner(&self, wire: &mut Wire) -> Result<()> {
-        let welcome = Welcome { name: self.identity.name().to_string(), user: String::new(), addresses: Vec::new() };
+        let (name, capabilities) = (self.identity.name().to_string(), pair::own_capabilities());
+        let welcome = Welcome { name, user: String::new(), addresses: Vec::new(), capabilities };
         wire.send(&Msg::Welcome(welcome)).await?;
         wire.send_home_relay(self.home_relay()).await
     }

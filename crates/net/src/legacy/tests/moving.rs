@@ -5,8 +5,10 @@
 
 use super::{bytes, golden};
 use crate::legacy::quic::moving::{Frame, MOST_DATA, MOST_FRAME, TOKEN_LABEL};
+use crate::quic::moving::frame::Framed;
 use yori_golden::listed;
-use yori_golden::{debug, samples_of_variant, variant_names};
+use yori_golden::{samples_of_variant, variant_names};
+use yori_proto::major::Major;
 
 /// Each frame's golden file, under its variant's name.
 const GROUP: &str = "moving/Frame";
@@ -37,51 +39,32 @@ async fn legacy_holds_every_frame() {
     assert_eq!(golden.names(GROUP).len(), names.len(), "{GROUP} holds files for frames legacy lacks");
 }
 
+/// This build writes moving's frames in legacy through legacy's own
+/// framing: every frame legacy holds converts to this build's and back
+/// unchanged, and this build writes it in legacy's bytes and reads those
+/// back to it. Read-only: nothing here writes a golden file.
 #[tokio::test]
-async fn release_agrees_on_every_frame() {
+async fn this_build_writes_every_frame_in_legacys_bytes() {
     let golden = golden();
-    for (number, name) in variant_names::<Frame>().iter().enumerate() {
+    for name in variant_names::<Frame>() {
         let file = format!("{GROUP}/{name}.bin");
-        let legacy = written(&samples_of_variant(number)).await;
-        let release = release_read(&legacy, &file).await;
-        let mut bytes = Vec::new();
-        for frame in &release {
-            frame.write(&mut bytes).await.expect("writing");
+        let kept = golden.read(&file);
+        let own: Vec<Own> = legacy_read(&kept, &file).await.into_iter().map(Own::from).collect();
+        let back: Vec<Frame> = own.iter().cloned().map(Frame::from).collect();
+        assert_eq!(written(&back).await, kept, "{file}: converts otherwise");
+        let mut writing = Framed::new(Vec::new(), Major::Legacy);
+        for frame in &own {
+            writing.write(frame.clone()).await.expect("writing");
         }
-        assert_eq!(bytes, legacy, "{file}: 0.1.1 writes otherwise");
-        golden.check(&file, &bytes);
-        let release_samples: Vec<ReleaseFrame> = samples_of_variant(number);
-        legacy_reads_the_release(&release_samples, &file).await;
+        assert_eq!(writing.stream, kept, "{file}: this build writes otherwise");
+        let mut reading = Framed::new(kept.as_slice(), Major::Legacy);
+        for frame in &own {
+            assert_eq!(reading.read().await.expect(&file).as_ref(), Some(frame), "{file}: reads otherwise");
+        }
     }
 }
 
-type ReleaseFrame = crate::quic::moving::frame::Frame;
-
-/// 0.1.1's frames in `bytes`, shown as legacy's are.
-async fn release_read(bytes: &[u8], file: &str) -> Vec<ReleaseFrame> {
-    let legacy_frames = legacy_read(bytes, file).await;
-    let mut reading = bytes;
-    let mut read = Vec::new();
-    for legacy in legacy_frames {
-        let frame = ReleaseFrame::read(&mut reading).await.expect(file);
-        assert_eq!(debug(&frame), debug(&legacy), "{file}: 0.1.1 reads legacy's bytes otherwise");
-        read.push(frame);
-    }
-    read
-}
-
-/// Legacy reads 0.1.1's own samples to the same frames, and writes them
-/// back alike.
-async fn legacy_reads_the_release(release: &[ReleaseFrame], file: &str) {
-    let mut bytes = Vec::new();
-    for frame in release {
-        frame.write(&mut bytes).await.expect("writing");
-    }
-    let read = legacy_read(&bytes, file).await;
-    let shown = |frames: &[_]| frames.iter().map(debug).collect::<Vec<_>>();
-    assert_eq!(read.iter().map(debug).collect::<Vec<_>>(), shown(release), "{file}: legacy reads 0.1.1's otherwise");
-    assert_eq!(written(&read).await, bytes, "{file}: legacy writes 0.1.1's otherwise");
-}
+type Own = crate::quic::moving::frame::Frame;
 
 /// Legacy's frames in `bytes`, to their end.
 async fn legacy_read(mut bytes: &[u8], file: &str) -> Vec<Frame> {

@@ -37,15 +37,18 @@
 //! first), and a session whose two keys are the same key is refused
 //! ([`Session::new`]): a machine never pairs with itself.
 //!
-//! The messages are [`Msg`], postcard-encoded, each in a frame of a
-//! big-endian `u32` length and at most [`MAX_MESSAGE`] bytes, on the
-//! connection's one stream ([`Wire`]). Only SHA-256 (`sha2`), the TLS
+//! The messages are [`Msg`], each in a frame of a big-endian `u32` length
+//! and at most [`MAX_MESSAGE`] bytes, on the connection's one stream
+//! ([`Wire`]), encoded in the protocol major its name settled: major 1's
+//! envelope on `yori-pair/1`, or legacy's pairing version 3, as 0.1.1
+//! says it, on `yori-pair`. Only SHA-256 (`sha2`), the TLS
 //! exporter (rustls) and the OS's random numbers are used: no primitive of
 //! our own. The nonces and the code are [`Secret`](crate::secret::Secret)s: never formatted,
 //! never logged; a code is shown only by [`Code::shown`].
 
 mod answer;
 mod home_relay;
+mod m1;
 mod msg;
 mod refusal;
 mod session;
@@ -54,10 +57,11 @@ mod wire;
 pub use answer::Answer;
 pub use msg::{Hello, Msg, Purpose, Welcome};
 pub use session::{Code, Nonce, Session, Side, code, commitment, nonce};
-pub use wire::Wire;
+pub use wire::{Unreadable, Wire};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use std::time::Duration;
+use yori_proto::major::Major;
 
 /// The label the exported value is taken with (RFC 8446, 7.5).
 pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-yori-pair";
@@ -71,18 +75,27 @@ pub const COMMIT_LABEL: &[u8] = b"yori pairing commitment";
 /// The code's hash starts with this, then a NUL.
 pub const CODE_LABEL: &[u8] = b"yori pairing code";
 
-/// The pairing messages' own version: refused unless the same. 2 since
-/// joining's messages were added (after pairing's, so none of them moved);
-/// 3 since each side tells its home relay (`HomeRelay`, the
-/// twelfth message, after those) and names who let the other in (the letter:
-/// `Paired` and `Joined` name it, and a `both` dialer sends `LetInBy`, the
-/// thirteenth, after `HomeRelay`), the two shipped in one release: a pairing's
-/// dialer says `Hello`, `HomeRelay`, then, for a pairing `both` ways,
-/// `LetInBy`; the accepter `Welcome`, then `HomeRelay`.
-pub const VERSION: u32 = 3;
-
 /// The longest message, encoded.
 pub const MAX_MESSAGE: usize = 4096;
+
+/// The most capabilities a hello or a welcome lists: few and short, so
+/// the message fits its frame.
+pub const MAX_CAPABILITIES: usize = 16;
+
+/// The most bytes of one capability's name.
+pub const MAX_CAPABILITY: usize = 32;
+
+/// The major pairing is said in on `conn`, as its name settled it: none
+/// on a connection that settled `yori-majors`, which carries no pairing.
+pub fn major_of(conn: &crate::quic::Connection) -> Result<Major> {
+    conn.major().ok_or_else(|| anyhow!("the connection settled no protocol major, so it carries no pairing"))
+}
+
+/// What this build can do in pairing beyond what major 1 began with, as
+/// its hello and its welcome list it: nothing, so none.
+pub fn own_capabilities() -> Vec<String> {
+    Vec::new()
+}
 
 /// How long each side waits for the other's next message:
 /// 10 s ([`yori_proto::timers`]).

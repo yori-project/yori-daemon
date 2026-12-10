@@ -21,16 +21,19 @@
 use super::going::MOST_TOLD;
 use super::landed::SocketId;
 use bytes::Bytes;
-use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
+use yori_proto::major::Major;
+
+mod m1;
 
 /// How many times one change is told while the other end hasn't said it
 /// has it.
 const SENDS: u32 = 3;
 
-/// One datagram's worth.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One datagram's worth, said in the client protocol's major the
+/// connection's stream began in ([`Said::encode`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Said {
     /// Every address of the sender's, by the socket that answers there, as
     /// of its change `generation`.
@@ -40,7 +43,7 @@ pub(crate) enum Said {
 }
 
 /// One socket of an end's, by its number, and the addresses it answers at.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ToldSocket {
     pub socket: u32,
     pub addresses: Vec<SocketAddr>,
@@ -69,13 +72,23 @@ fn bounded(sockets: Vec<ToldSocket>) -> Vec<ToldSocket> {
 }
 
 impl Said {
-    pub(crate) fn encode(&self) -> Bytes {
-        Bytes::from(postcard::to_stdvec(self).expect("addresses always encode"))
+    /// The datagram, in `major`: major 1's `Said`, or legacy's, as 0.1.1
+    /// says it.
+    pub(crate) fn encode(&self, major: Major) -> Bytes {
+        match major {
+            Major::Legacy => crate::legacy::relay::direct::Said::from(self.clone()).encode(),
+            Major::One => m1::encode(self),
+        }
     }
 
-    /// `bytes` as one, if they are.
-    pub(crate) fn decode(bytes: &[u8]) -> Option<Said> {
-        postcard::from_bytes(bytes).ok()
+    /// `bytes`, in `major`, as one, if they are: anything else (one of a
+    /// kind a later release added, too) is passed over, as a lost datagram
+    /// is.
+    pub(crate) fn decode(major: Major, bytes: &[u8]) -> Option<Said> {
+        match major {
+            Major::Legacy => crate::legacy::relay::direct::Said::decode(bytes).map(Said::from),
+            Major::One => m1::decode(bytes),
+        }
     }
 }
 
@@ -267,8 +280,10 @@ mod tests {
         let Said::Addresses { sockets, .. } = &said else { panic!("{said:?}") };
         assert_eq!(sockets.len(), MOST_TOLD);
         assert_eq!(ToldSocket::addresses(sockets).len(), MOST_TOLD);
-        assert_eq!(Said::decode(&said.encode()), Some(said));
-        assert_eq!(Said::decode(b"\xff\xff"), None);
+        for major in [Major::Legacy, Major::One] {
+            assert_eq!(Said::decode(major, &said.encode(major)).as_ref(), Some(&said), "{major:?}");
+            assert_eq!(Said::decode(major, b"\xff\xff"), None, "{major:?}");
+        }
         let one_socket = Telling::new(vec![told(0, &(1..=20).collect::<Vec<u8>>())], EVERY, start);
         assert_eq!(ToldSocket::addresses(&one_socket.sockets).len(), MOST_TOLD, "a listener's one socket");
     }

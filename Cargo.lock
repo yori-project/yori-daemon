@@ -3313,6 +3313,7 @@ dependencies = [
  "mdns-sd",
  "postcard",
  "proptest",
+ "prost",
  "quinn",
  "quinn-proto",
  "ring",

@@ -32,7 +32,8 @@ impl Daemon {
             false => None,
         };
         let name = self.identity.name().to_string();
-        let welcome = Welcome { name, user: self.user(), addresses: self.reported_addresses() };
+        let (user, addresses, capabilities) = (self.user(), self.reported_addresses(), pair::own_capabilities());
+        let welcome = Welcome { name, user, addresses, capabilities };
         wire.send(&Msg::Welcome(welcome)).await?;
         wire.send_home_relay(self.home_relay()).await?;
         Ok(Heard { came, letter })
@@ -48,11 +49,11 @@ impl Daemon {
         letter: Option<PublicKey>,
     ) -> Result<(Welcome, Option<RelayAddress>)> {
         let hello = Hello {
-            version: pair::VERSION,
             purpose: Purpose::Pair { both: letter.is_some() },
             name: self.identity.name().to_string(),
             user: self.user(),
             addresses: self.reported_addresses(),
+            capabilities: pair::own_capabilities(),
         };
         wire.send(&Msg::Hello(hello)).await?;
         wire.send_home_relay(self.home_relay()).await?;

@@ -55,7 +55,7 @@ impl Daemon {
             Some(read) => read,
             None => {
                 let (send, recv) = conn.accept_stream(pair::message_time()).await?;
-                let mut wire = Wire::new(recv, send);
+                let mut wire = Wire::new(pair::major_of(conn)?, recv, send);
                 let hello = match wire.recv().await? {
                     Msg::Hello(h) => h,
                     Msg::Refused(why) => bail!("{}", yori_net::name::peer_text(&why)),
@@ -69,11 +69,6 @@ impl Daemon {
             wire.refuse(why).await;
             bail!("{why}");
         };
-        if hello.version != pair::VERSION {
-            let why = super::other_version::refused(hello.version);
-            wire.refuse(&why).await;
-            bail!("{why}");
-        }
         let session = Session::of(conn, Side::Accepter, me)?;
         let heard = self.welcomes(conn, &mut wire, both).await?;
         *reached = Reached::Exchange;

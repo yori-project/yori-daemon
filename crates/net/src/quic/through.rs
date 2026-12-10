@@ -132,7 +132,8 @@ impl Dialer {
         alpn: &[u8],
     ) -> std::result::Result<Connection, DialError> {
         let relayed: Attempt<'_> = Box::pin(self.try_through(name, through, alpn));
-        let wanted = Wanted { expect: Expect::Key(through.key), alpns: Dialer::offered_movable(&alpn) };
+        let alpns = self.offers_movable(&alpn);
+        let wanted = Wanted { expect: Expect::Key(through.key), alpns };
         let conn = self.dial_racing(name, addresses, Some(relayed), wanted).await?;
         Ok(self.kept_moving(conn, through))
     }
@@ -161,7 +162,7 @@ impl Dialer {
         let (stable, place, dial) = (socket.stable(), socket.place(), socket.heard());
         let transport = relayed_transport(self.timers, false, None).map_err(|e| Unreached::failed(format!("{e:#}")))?;
         let endpoint = super::going_direct::endpoint_config();
-        let alpns = Dialer::offered(&alpn);
+        let alpns = self.offers(&alpn);
         let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpns, transport, endpoint, by };
         let (endpoint, Answered { conn, peer, alpn }) = dial_on(Arc::new(socket), stable, how)
             .await
@@ -208,12 +209,15 @@ impl Dialed {
     fn connection(self) -> Connection {
         let Dialed { conn, peer, alpn, endpoint, place, dial, redial } = self;
         let remote = Remote::Relayed { reported: None };
-        let token = matches!(alpn, Alpn::Yori(_)).then(|| token_of(&conn)).flatten();
-        let (session, endpoint) = match token {
-            Some(token) => {
+        let started = match alpn {
+            Alpn::Yori(major) => token_of(&conn).map(|token| (token, major)),
+            _ => None,
+        };
+        let (session, endpoint) = match started {
+            Some((token, major)) => {
                 let held = Held::dialed(endpoint, Some(dial));
                 let first = Underlying { conn: conn.clone(), via: Via::Relayed, held };
-                (Some(Session::new(token, peer, first)), None)
+                (Some(Session::new(token, peer, major, first)), None)
             }
             None => (None, Some(endpoint)),
         };

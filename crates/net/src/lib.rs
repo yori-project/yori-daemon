@@ -27,11 +27,6 @@ pub mod file_format;
 pub mod fs;
 pub mod join;
 pub mod key;
-#[expect(
-    dead_code,
-    unused_imports,
-    reason = "frozen ahead of this crate's legacy speakers, which are built next and use it, its paths 0.1.1's"
-)]
 pub(crate) mod legacy;
 pub mod name;
 pub mod nearby;
@@ -42,6 +37,7 @@ pub mod relay;
 pub mod secret;
 pub mod tls;
 pub mod trust;
+mod wire;
 
 pub use key::{DeviceKey, KeyFile, PublicKey, fingerprint};
 pub use secret::Secret;

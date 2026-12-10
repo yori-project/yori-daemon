@@ -4,6 +4,7 @@
 //!
 //! Frozen as 0.1.1 has it ([`crate::legacy`]).
 
+#[cfg(test)]
 pub mod probe;
 
 use bytes::Bytes;

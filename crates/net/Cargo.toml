@@ -39,6 +39,8 @@ if-addrs.workspace = true
 libc.workspace = true
 mdns-sd.workspace = true
 postcard.workspace = true
+# Pairing's and moving's messages in major 1: the generated code's runtime.
+prost.workspace = true
 quinn.workspace = true
 quinn-proto.workspace = true
 # The tags of the probes that take a connection direct:

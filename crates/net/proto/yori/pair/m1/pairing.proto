@@ -1,0 +1,141 @@
+// Pairing and joining with a key code in major 1 (docs/protocol.md, "The
+// pairing exchange"): each message on a `yori-pair/1` connection's stream
+// is one `PairMessage`, a big-endian `u32` length before it, at most 4096
+// bytes. The messages mean what legacy's do; no hello carries a version,
+// since the connection's name settled the major.
+syntax = "proto3";
+
+package yori.pair.m1;
+
+// One message, either way.
+message PairMessage {
+  oneof message {
+    // Dialer, first.
+    Hello hello = 1;
+    // Accepter, answering `Hello`.
+    Welcome welcome = 2;
+    // Dialer: the commitment to its nonce.
+    Commit commit = 3;
+    // Accepter: its nonce.
+    Nonce nonce = 4;
+    // Dialer: its nonce, revealed.
+    Reveal reveal = 5;
+    // Either side, once: its person's answer.
+    Confirm confirm = 6;
+    // Accepter: it recorded what was agreed.
+    Paired paired = 7;
+    // Either side: it stops here, saying why.
+    Refused refused = 8;
+    // Accepter, for a join: the invite's salt.
+    Salt salt = 9;
+    // Dialer, for a join: its proof that it knows the key code.
+    Proof proof = 10;
+    // Accepter, for a join: it recorded the dialer as a member.
+    Joined joined = 11;
+    // Each side, after its `Hello` or `Welcome`: its home relay.
+    HomeRelay home_relay = 12;
+    // A pairing's dialer, both ways: the device that lets the accepter in.
+    LetInBy let_in_by = 13;
+  }
+}
+
+// What a connection is for.
+message Purpose {
+  oneof purpose {
+    Pair pair = 1;
+    Join join = 2;
+  }
+  // Pair the dialer as an owner of the accepter's machine; with `both`, the
+  // accepter as an owner of the dialer's too.
+  message Pair {
+    bool both = 1;
+  }
+  // Join a session with a key code, whose 16-bit tag is `tag`.
+  message Join {
+    uint32 tag = 1;
+  }
+}
+
+message Hello {
+  Purpose purpose = 1;
+  // What the dialer calls itself.
+  string name = 2;
+  // The user it runs as.
+  string user = 3;
+  // Where it may be dialed back: may be none.
+  repeated string addresses = 4;
+  // What it can do beyond what major 1 began with: at most 16 names of at
+  // most 32 bytes each, so a hello fits its frame.
+  repeated string capabilities = 5;
+}
+
+message Welcome {
+  string name = 1;
+  string user = 2;
+  repeated string addresses = 3;
+  // As `Hello`'s.
+  repeated string capabilities = 4;
+}
+
+// 32 bytes.
+message Commit {
+  bytes commitment = 1;
+}
+
+// 32 bytes.
+message Nonce {
+  bytes nonce = 1;
+}
+
+// 32 bytes.
+message Reveal {
+  bytes nonce = 1;
+}
+
+message Confirm {
+  bool yes = 1;
+}
+
+message Paired {
+  // The key, 32 bytes, of the device that let the dialer in.
+  bytes let_in_by = 1;
+}
+
+message Refused {
+  string why = 1;
+}
+
+// 16 bytes.
+message Salt {
+  bytes salt = 1;
+}
+
+// 32 bytes.
+message Proof {
+  bytes proof = 1;
+}
+
+message Joined {
+  uint64 session = 1;
+  string session_name = 2;
+  Role role = 3;
+  // The key, 32 bytes, of the device whose yes let the joiner in.
+  bytes let_in_by = 4;
+}
+
+// A role an invite grants.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_VIEWER = 1;
+  ROLE_EDITOR = 2;
+}
+
+message HomeRelay {
+  // The relay's address as it is written; none when it uses none.
+  optional string relay = 1;
+}
+
+message LetInBy {
+  // The key, 32 bytes, of the device that asked for the dial.
+  bytes device = 1;
+}

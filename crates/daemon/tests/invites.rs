@@ -500,6 +500,18 @@ async fn asked(alice: &mut Local, channel: u16) -> (u64, String, String) {
 
 #[tokio::test]
 async fn a_join_both_people_confirm_records_a_member_and_no_secret_reaches_the_log() {
+    both_confirm_a_join(|dialer| dialer).await;
+}
+
+#[tokio::test]
+async fn a_join_from_a_dialer_of_0_1_1_both_people_confirm_records_a_member_as_well() {
+    both_confirm_a_join(|dialer| dialer.offering(crate::pairing::LEGACY_PAIRING)).await;
+}
+
+/// Kai joins by a key code, dialing with the dialer `dialing` makes, and
+/// both people confirm: a member by his key, the invite used up, and
+/// nothing secret logged.
+async fn both_confirm_a_join(dialing: impl FnOnce(Dialer) -> Dialer) {
     let home = Scratch::new();
     let (daemon, _on, logged) = daemon_in(&home.0).await;
     let mut alice = Local::new(&daemon, Grant::Machine).await;
@@ -507,7 +519,7 @@ async fn a_join_both_people_confirm_records_a_member_and_no_secret_reaches_the_l
     let (channel, _, code) = alice.invite("pair", Role::Editor, 600).await;
     let at = alice.listening().await[0].clone();
     let kai = DeviceKey::generate().unwrap();
-    let dialer = Dialer::new(kai.clone(), Timers::default());
+    let dialer = dialing(Dialer::new(kai.clone(), Timers::default()));
     let typed = KeyCode::parse(&code).unwrap();
     let secrets = verifiers(&home.0);
     let joining = timeout(WAIT, Joining::begin(&dialer, std::slice::from_ref(&at), &typed, "kai")).await.unwrap();
@@ -729,6 +741,38 @@ async fn an_invite_is_announced_with_its_codes_tag_before_its_code_is_answered()
 }
 
 #[tokio::test]
+async fn a_dialer_from_before_0_1_1_is_told_to_update_and_its_address_needn_t_wait() {
+    use tokio::io::AsyncWriteExt;
+    let home = Scratch::new();
+    let (daemon, _on, _) = daemon_in(&home.0).await;
+    let mut alice = Local::new(&daemon, Grant::Machine).await;
+    alice.session(&home.0, "pair").await;
+    let (channel, _, code) = alice.invite("pair", Role::Viewer, 600).await;
+    let at = alice.listening().await[0].clone();
+    let dialer =
+        Dialer::new(DeviceKey::generate().unwrap(), Timers::default()).offering(crate::pairing::LEGACY_PAIRING);
+    let conn = dialer
+        .dial("studio", std::slice::from_ref(&at), yori_net::tls::Expect::Any, yori_net::quic::ALPN_PAIR)
+        .await
+        .unwrap();
+    let (mut send, recv) = conn.open_stream().await.unwrap();
+    // Legacy's `Hello` at pairing version 2, to pair, every text empty and
+    // no addresses: its variant, the version, the purpose's variant and
+    // `both`, and each text and list's length.
+    let hello = [0, 2, 0, 0, 0, 0, 0];
+    send.write_all(&[&(hello.len() as u32).to_be_bytes()[..], &hello].concat()).await.unwrap();
+    let mut wire = yori_net::pair::Wire::new(yori_proto::major::Major::Legacy, recv, send);
+    let yori_net::pair::Msg::Refused(told) = wire.recv().await.unwrap() else { panic!("not refused") };
+    assert!(told.contains("update yori on the device that dialed"), "{told}");
+    let _ = timeout(WAIT, conn.closed()).await;
+    // It said something: the next join from its address is read at once.
+    let typed = KeyCode::parse(&code).unwrap();
+    let joining = timeout(WAIT, Joining::begin(&dialer, std::slice::from_ref(&at), &typed, "kai")).await.unwrap();
+    let _joining = joining.unwrap();
+    asked(&mut alice, channel).await;
+}
+
+#[tokio::test]
 async fn a_salt_asked_for_with_no_proof_counts_as_a_try() {
     let home = Scratch::new();
     let (daemon, _on, _) = daemon_in(&home.0).await;
@@ -744,13 +788,13 @@ async fn a_salt_asked_for_with_no_proof_counts_as_a_try() {
         .await
         .unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();
-    let mut wire = yori_net::pair::Wire::new(recv, send);
+    let mut wire = yori_net::pair::Wire::new(conn.major().unwrap(), recv, send);
     let hello = yori_net::pair::Hello {
-        version: yori_net::pair::VERSION,
         purpose: yori_net::pair::Purpose::Join { tag: typed.tag() },
         name: "mallory".into(),
         user: String::new(),
         addresses: Vec::new(),
+        capabilities: Vec::new(),
     };
     wire.send(&yori_net::pair::Msg::Hello(hello)).await.unwrap();
     assert!(matches!(wire.recv().await.unwrap(), yori_net::pair::Msg::Salt(_)));

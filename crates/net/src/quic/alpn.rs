@@ -1,7 +1,7 @@
 //! The protocols a connection may agree on in its handshake (ALPN), and
-//! which one a connection agreed on. The client protocol's name carries
-//! its protocol major (`yori/1`; legacy's has none), so the major is
-//! settled with the handshake.
+//! which one a connection agreed on. Each protocol's name carries its
+//! protocol major (`yori/1`, `yori-pair/1`, `yori-move/1`; legacy's have
+//! none), so the major is settled with the handshake.
 
 use yori_proto::major::{Major, Majors};
 
@@ -13,12 +13,18 @@ pub const ALPN: &[u8] = b"yori";
 pub const ALPN_1: &[u8] = b"yori/1";
 
 /// Pairing and joining with a key code: only while a pairing
-/// window or a key code is open.
+/// window or a key code is open. Legacy's name.
 pub const ALPN_PAIR: &[u8] = b"yori-pair";
 
+/// [`ALPN_PAIR`] in major 1.
+pub const ALPN_PAIR_1: &[u8] = b"yori-pair/1";
+
 /// A connection that takes another's place on another path, carrying on
-/// its stream.
+/// its stream. Legacy's name.
 pub const ALPN_MOVE: &[u8] = b"yori-move";
+
+/// [`ALPN_MOVE`] in major 1.
+pub const ALPN_MOVE_1: &[u8] = b"yori-move/1";
 
 /// The client protocol on a connection dialed straight to a machine that
 /// has a relay, which can move from path to path as one through the relay
@@ -38,7 +44,8 @@ pub const ALPN_MAJORS: &[u8] = b"yori-majors";
 /// What a listener lists, in its order, which decides: the first of its
 /// names the dialer offered is chosen, so the newest major both speak
 /// wins with no retry. Within a major the movable name comes first.
-pub(super) const LISTED: &[&[u8]] = &[ALPN_MOVABLE_1, ALPN_1, ALPN_MOVABLE, ALPN, ALPN_PAIR, ALPN_MOVE, ALPN_MAJORS];
+pub(super) const LISTED: &[&[u8]] =
+    &[ALPN_MOVABLE_1, ALPN_1, ALPN_MOVABLE, ALPN, ALPN_PAIR_1, ALPN_PAIR, ALPN_MOVE_1, ALPN_MOVE, ALPN_MAJORS];
 
 /// What a dialer offers for the client protocol, newest major first, then
 /// [`ALPN_MAJORS`]: legacy's name alone until major 1 carries every
@@ -48,6 +55,13 @@ pub(super) const OFFERED: &[&[u8]] = &[ALPN, ALPN_MAJORS];
 /// [`OFFERED`] on a connection that can move.
 pub(super) const OFFERED_MOVABLE: &[&[u8]] = &[ALPN_MOVABLE, ALPN, ALPN_MAJORS];
 
+/// What a dialer offers for pairing and joining, newest major first, then
+/// [`ALPN_MAJORS`].
+pub(super) const OFFERED_PAIR: &[&[u8]] = &[ALPN_PAIR_1, ALPN_PAIR, ALPN_MAJORS];
+
+/// What a move's dial offers, newest major first, then [`ALPN_MAJORS`].
+pub(super) const OFFERED_MOVE: &[&[u8]] = &[ALPN_MOVE_1, ALPN_MOVE, ALPN_MAJORS];
+
 /// Which protocol a connection arrived for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alpn {
@@ -55,10 +69,11 @@ pub enum Alpn {
     /// `yori-movable`, `yori-movable/1`, the same on a connection that can
     /// move).
     Yori(Major),
-    /// `yori-pair`: pairing or joining.
-    Pair,
-    /// `yori-move`: taking another connection's place.
-    Move,
+    /// `yori-pair` or `yori-pair/1`: pairing or joining, in that major.
+    Pair(Major),
+    /// `yori-move` or `yori-move/1`: taking another connection's place,
+    /// its frames in that major.
+    Move(Major),
     /// `yori-majors`: the two ends share no major.
     Majors,
 }
@@ -68,21 +83,29 @@ impl Alpn {
         match bytes {
             ALPN | ALPN_MOVABLE => Some(Alpn::Yori(Major::Legacy)),
             ALPN_1 | ALPN_MOVABLE_1 => Some(Alpn::Yori(Major::One)),
-            ALPN_PAIR => Some(Alpn::Pair),
-            ALPN_MOVE => Some(Alpn::Move),
+            ALPN_PAIR => Some(Alpn::Pair(Major::Legacy)),
+            ALPN_PAIR_1 => Some(Alpn::Pair(Major::One)),
+            ALPN_MOVE => Some(Alpn::Move(Major::Legacy)),
+            ALPN_MOVE_1 => Some(Alpn::Move(Major::One)),
             ALPN_MAJORS => Some(Alpn::Majors),
             _ => None,
         }
     }
+
+    /// The protocol major it settled; none for `yori-majors`, which
+    /// settled none.
+    pub fn major(self) -> Option<Major> {
+        match self {
+            Alpn::Yori(major) | Alpn::Pair(major) | Alpn::Move(major) => Some(major),
+            Alpn::Majors => None,
+        }
+    }
 }
 
-/// The client protocol's majors among `offered`, a dialer's names: what
-/// it said it speaks. `None` if it offered none of the client protocol's.
+/// The majors among `offered`, a dialer's names for one protocol: what it
+/// said it speaks. `None` if it offered no name with a major.
 pub(super) fn majors_offered(offered: &[&[u8]]) -> Option<Majors> {
-    let numbers = offered.iter().filter_map(|name| match Alpn::of(name)? {
-        Alpn::Yori(major) => Some(major.number()),
-        _ => None,
-    });
+    let numbers = offered.iter().filter_map(|name| Some(Alpn::of(name)?.major()?.number()));
     let (lowest, highest) = numbers.fold(None, |range, n| match range {
         None => Some((n, n)),
         Some((lowest, highest)) => Some((n.min(lowest), n.max(highest))),
