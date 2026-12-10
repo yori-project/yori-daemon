@@ -1,9 +1,10 @@
-//! QUIC over UDP to a relay: a handshake to each of
-//! its addresses at once ([`race::first`]), within the relay's UDP
-//! patience; then, on the one that finished, the stream the relay opens
-//! with its challenge. What each attempt came to is kept, so an answer one
-//! got (a refusal, a certificate) is said even while another is still
-//! silent.
+//! QUIC over UDP to a relay: a handshake to each of its addresses at once
+//! ([`race::first`]), within the relay's UDP patience, which runs from the
+//! first handshake sent (a lookup of its name slow to answer that ends in
+//! no address is said as that, never as silence); then, on the one that
+//! finished, the stream the relay opens with its challenge. What each
+//! attempt came to is kept, so an answer one got (a refusal, a
+//! certificate) is said even while another is still silent.
 //!
 //! Nothing a QUIC handshake that failed says is the relay's for certain:
 //! a refusal comes in a packet anyone on the path can send, and a
@@ -13,7 +14,7 @@
 //! the relay's word comes inside TLS that checked.
 
 use super::cut::Cut;
-use super::open::{Opened, Outward, Relays, Transport, addresses, race, until};
+use super::open::{Found, Opened, Outward, Relays, Transport, race, until};
 use quinn::{ConnectionError, TransportErrorCode};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -46,33 +47,36 @@ pub(super) enum Udp {
 }
 
 /// QUIC to each of the relay's addresses this machine has a route to, at
-/// once, from `outward`, checked with `tls`, within `patience` and never
-/// past `relays.by`: the first to connect is the one used. With no time
-/// left for it, nothing is sent: a handshake given up at once may still
-/// reach the relay and take a place there, which the attempt over TCP
-/// after it would then find taken.
+/// once, from `outward`, checked with `tls`, within `patience` of the
+/// first handshake sent and never past `relays.by`: the first to connect
+/// is the one used; the addresses are those kept and those `lookup`, the
+/// connection's one lookup of the relay's name, finds. With no time left
+/// for it, before it starts or once the lookup answers, nothing is sent:
+/// a handshake given up at once may still reach the relay and take a
+/// place there, which the attempt over TCP after it would then find taken.
 pub(super) async fn over_udp(
     relays: Relays<'_>,
     tls: &rustls::ClientConfig,
     outward: Outward<'_>,
     patience: Duration,
+    lookup: impl Future<Output = Found>,
 ) -> Result<Opened, UdpFailed> {
     let Relays { cached, port, host, by } = relays;
-    let up = until(patience, by);
-    if up <= tokio::time::Instant::now() {
+    if until(patience, by) <= tokio::time::Instant::now() {
         return Err(chosen(Vec::new()));
     }
     let reaches = Reaches::of(outward);
     let attempt = |ip: IpAddr| handshake(SocketAddr::new(ip, port), tls.clone(), host, outward);
-    let raced = race::first(cached, addresses(relays), |ip| reaches.reaches(ip), attempt, up);
+    let patience = race::Patience { most: patience, by };
+    let raced = race::first(cached, lookup, |ip| reaches.reaches(ip), attempt, patience);
     let lost = match raced.await {
         Ok(connection) => return stream(connection).await,
         Err(lost) => lost,
     };
     match lost.unresolved {
         // Nothing was tried, and nothing can be: the name has no address.
-        Some(e) if lost.failed.is_empty() && cached.addresses().is_empty() => {
-            Err(UdpFailed::Ends(Why::Unresolved(Words::new(format!("{e:#}")))))
+        Some(why) if lost.failed.is_empty() && cached.addresses().is_empty() => {
+            Err(UdpFailed::Ends(Why::Unresolved(why)))
         }
         _ => Err(chosen(lost.failed)),
     }
