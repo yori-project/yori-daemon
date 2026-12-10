@@ -2504,6 +2504,10 @@ async fn a_change_that_cant_be_written_down_is_refused_and_changes_nothing() {
     alice.create("pair", &["cat"]).await;
     alice.create("gone", &["cat"]).await;
     alice.end("gone").await;
+    // An exit is listed before the sessions file says so, which is written
+    // in the background after it: the file is read once that write is done.
+    let mut settled = d.last_screens_settled();
+    timeout(WAIT, settled.wait_for(|n| *n >= 1)).await.expect("its exit was never written down").unwrap();
     let before = listed(&mut alice).await;
     let disk = on_disk(&home.0);
     let dir = home.0.join("state");
