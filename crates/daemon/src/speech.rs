@@ -4,7 +4,7 @@
 //! connection is served, every permission, its grant and its registration
 //! for trust changes are one for both.
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use bytes::Bytes;
 use yori_proto::m1::{self, Request};
 use yori_proto::{self as proto, Build, ClientMsg, PROTOCOL_VERSION, ServerMsg, Welcome};
@@ -58,6 +58,9 @@ impl Speech {
                 Request::Message { channel, msg } => Heard::Message(channel, msg),
                 Request::Unknown(unsupported) => Heard::Answered(Bytes::from(m1::encode_unsupported(&unsupported))),
                 Request::Refused(refusal) => Heard::Answered(Bytes::from(m1::encode_refusal(&refusal))),
+                Request::Answered(answer) => {
+                    Heard::Answered(Bytes::from(m1::encode_server(0, &answer).context("major 1 carries its answer")?))
+                }
             }),
         }
     }

@@ -280,7 +280,9 @@ async fn nothing_the_machine_keeps_holds_a_message_in_the_clear_or_a_chat_key_an
     for file in files_under(&room.home.0) {
         let bytes = std::fs::read(&file).unwrap();
         assert!(!holds(&bytes, SECRET_WORDS.as_bytes()), "{file:?} holds a message in the clear");
-        assert!(!holds(&bytes, b"7421"), "{file:?} holds part of a message in the clear");
+        // Its letters no hex can hold: a terminal's token, kept in hex,
+        // holds any run of digits by chance.
+        assert!(!holds(&bytes, b"ZEBRA"), "{file:?} holds part of a message in the clear");
         for secret in secrets {
             assert!(!holds(&bytes, secret), "{file:?} holds a chat key");
         }

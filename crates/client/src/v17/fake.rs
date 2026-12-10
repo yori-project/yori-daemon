@@ -7,6 +7,7 @@
 mod asks;
 mod exec;
 mod keys;
+mod major_one;
 mod nearby;
 mod orchestration;
 mod private_move;

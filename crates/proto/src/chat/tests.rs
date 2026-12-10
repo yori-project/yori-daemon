@@ -1,7 +1,7 @@
 //! The chat messages' frames, as the docs promise them.
 
 use super::*;
-use crate::{CAPABILITIES, CHAT_SINCE, ClientMsg, PROTOCOL_VERSION, ServerMsg, daemon_version, decode_on, encode_on};
+use crate::{ClientMsg, ServerMsg, decode_on, encode_on};
 
 const DEVICE: ChatDevice = [7; 32];
 
@@ -174,7 +174,7 @@ fn the_chat_requests_come_after_every_other_as_these_bytes() {
 }
 
 #[test]
-fn the_chat_answers_come_after_every_other_and_only_for_a_peer_of_their_version_as_these_bytes() {
+fn the_chat_answers_come_after_every_other_as_these_bytes() {
     // After `HomeRelay` (76): `ChatWatching` (77), `ChatItem`
     // (78), `ChatNews` (79) and `ChatEnded` (80) on the watch's
     // channel, `ChatPosted` (81), `ChatKeyPackage` (82) and
@@ -258,17 +258,6 @@ fn the_chat_answers_come_after_every_other_and_only_for_a_peer_of_their_version_
     let answers = every_answer();
     assert_eq!(answers.len(), frames.len());
     for ((channel, answer), frame) in answers.iter().zip(&frames) {
-        assert_eq!(answer.since(), CHAT_SINCE, "{answer:?}");
         is_frame(*channel, answer, frame);
     }
-}
-
-#[test]
-fn a_daemon_that_relays_chat_says_so_and_one_that_doesnt_is_read_as_the_version_before() {
-    assert_eq!(CAPABILITIES.last(), Some(&"chat"));
-    assert_eq!(PROTOCOL_VERSION, CHAT_SINCE);
-    let all: Vec<String> = CAPABILITIES.iter().map(|c| c.to_string()).collect();
-    assert_eq!(daemon_version(PROTOCOL_VERSION, &all), CHAT_SINCE);
-    let before: Vec<String> = all.into_iter().filter(|c| c != "chat").collect();
-    assert_eq!(daemon_version(PROTOCOL_VERSION, &before), CHAT_SINCE - 1);
 }

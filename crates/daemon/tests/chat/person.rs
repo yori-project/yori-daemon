@@ -2,7 +2,7 @@
 //! daemon, and its side of the session's chat, done with `yori-chat` as
 //! a client will.
 
-use super::harness::{Link, Scratch};
+use super::harness::{Link, Major, Scratch};
 use std::sync::Arc;
 use yori_chat::store::{InMemoryKeyPackageStorage, MemoryCounters, MemoryGroups};
 use yori_chat::{Chat, ChatKey, Clock, Commit, History, Home, MemoryStores, OwnCommit, Proposal, Received, Text, Time};
@@ -89,19 +89,25 @@ impl Person {
         }
     }
 
-    /// The machine's own user, on its socket: its device key is the home's.
-    pub async fn owner(d: &Arc<Daemon>, home: &Scratch, session: &str) -> Person {
+    /// The machine's own user, on its socket, speaking `major`: its device
+    /// key is the home's.
+    pub async fn owner_in(d: &Arc<Daemon>, home: &Scratch, session: &str, major: Major) -> Person {
         let device_key = yori_net::key::load(&home.0).unwrap();
-        Person::new("alice", device_key, Link::connect(d, "alice", None).await, session)
+        Person::new("alice", device_key, Link::connect_in(d, "alice", None, major).await, session)
     }
 
     /// Someone the trust store gives `role` in `session`, over a
     /// connection that proved their key.
     pub async fn member(d: &Arc<Daemon>, name: &str, session: &str, role: Role) -> Person {
+        Person::member_in(d, name, session, role, Major::Legacy).await
+    }
+
+    /// As [`Person::member`], speaking `major`.
+    pub async fn member_in(d: &Arc<Daemon>, name: &str, session: &str, role: Role, major: Major) -> Person {
         let device_key = DeviceKey::generate().unwrap();
         let id = d.session_id(session).unwrap();
         d.trust_member(&device_key.public(), name, id, role).await.unwrap();
-        let link = Link::connect(d, name, Some(d.admit(&device_key.public()).unwrap())).await;
+        let link = Link::connect_in(d, name, Some(d.admit(&device_key.public()).unwrap()), major).await;
         Person::new(name, device_key, link, session)
     }
 
@@ -109,19 +115,27 @@ impl Person {
     /// trust add`): an Owner of the machine, trusted by `owner`'s request,
     /// over a connection that proved its key.
     pub async fn paired(d: &Arc<Daemon>, owner: &mut Link, name: &str, session: &str) -> Person {
-        let device_key = DeviceKey::generate().unwrap();
-        let (key, name_given) = (*device_key.public().as_bytes(), name.to_string());
-        let (_, trusted) = owner.ask(|id| ClientMsg::TrustAdd { id, key, name: name_given }).await;
-        assert!(matches!(trusted, ServerMsg::Trusted { .. }), "{trusted:?}");
+        let device_key = trusted_device(owner, name).await;
         let link = Link::connect(d, name, Some(d.admit(&device_key.public()).unwrap())).await;
         Person::new(name, device_key, link, session)
     }
 
+    /// As [`Person::paired`], its own connection speaking `major`, trusted
+    /// by a connection of the machine's own user in legacy, which says the
+    /// trust store's requests whatever the device speaks.
+    pub async fn paired_in(d: &Arc<Daemon>, name: &str, session: &str, major: Major) -> Person {
+        let mut owner = Link::connect(d, "alice", None).await;
+        let device_key = trusted_device(&mut owner, name).await;
+        let link = Link::connect_in(d, name, Some(d.admit(&device_key.public()).unwrap()), major).await;
+        Person::new(name, device_key, link, session)
+    }
+
     /// The same person on a new connection (their client started again,
-    /// or the daemon did): the keys and the chat's state are kept.
+    /// or the daemon did), in the same major: the keys and the chat's
+    /// state are kept.
     pub async fn reconnected(mut self, d: &Arc<Daemon>, owner: bool) -> Person {
         let admission = (!owner).then(|| d.admit(&self.device_key.public()).unwrap());
-        self.link = Link::connect(d, &self.name, admission).await;
+        self.link = Link::connect_in(d, &self.name, admission, self.link.major).await;
         self.watch = None;
         self
     }
@@ -386,6 +400,15 @@ fn home_of(device_key: &DeviceKey, chat_secret: &Secret<[u8; SECRET_LEN]>, store
     let key = ChatKey::from_secret(chat_secret).unwrap();
     let bound = key.bind(device_key);
     Home::new(key, bound, stores, Arc::new(WallClock)).unwrap()
+}
+
+/// A new device, trusted as an Owner of the machine by `owner`'s request.
+async fn trusted_device(owner: &mut Link, name: &str) -> DeviceKey {
+    let device_key = DeviceKey::generate().unwrap();
+    let (key, name) = (*device_key.public().as_bytes(), name.to_string());
+    let (_, trusted) = owner.ask(|id| ClientMsg::TrustAdd { id, key, name }).await;
+    assert!(matches!(trusted, ServerMsg::Trusted { .. }), "{trusted:?}");
+    device_key
 }
 
 /// A device no machine knows: its device key, and a key package of its.

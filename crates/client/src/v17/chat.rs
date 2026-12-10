@@ -1,6 +1,5 @@
 //! Chat in a session: the chat requests and their
-//! answers on channel 0, and a chat's watch on a channel of its own,
-//! asked only of a daemon that says `"chat"` (protocol 39).
+//! answers on channel 0, and a chat's watch on a channel of its own.
 //!
 //! The watch outlives a connection, as a watch of the machines nearby
 //! does: when the one it was asked on ends it says the machine is away,
@@ -11,14 +10,11 @@ use super::chat_wire::{again_of, end_of, item_of, refusal_of, status_of, wire_po
 use super::link::{Link, Route, Waiter};
 use super::{Core, Way};
 use crate::chat::{CannotFollow, End, Event, Post, Posted, Refusal, Status};
-use crate::{Error, Feature, MachineState, SessionId};
+use crate::{Error, MachineState, SessionId};
 use bytes::Bytes;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
-
-/// What a daemon from before chat is said to lack: it is never asked.
-const TOO_OLD: &str = "that machine's yori is too old for chat: update it";
 
 /// A chat request's answer: done, or how the daemon refused it.
 type Answered<T> = Result<Result<T, Refusal>, Error>;
@@ -44,13 +40,13 @@ impl Core {
     /// `ChatOpen`.
     pub async fn open_chat(&self, session: &str, public_state: Vec<u8>) -> Answered<()> {
         let (session, public_state) = (session.to_string(), public_state.into());
-        done(self.ask_chat(|id| ClientMsg::ChatOpen { id, session, public_state }).await?)
+        done(self.ask(|id| ClientMsg::ChatOpen { id, session, public_state }).await?)
     }
 
     /// `ChatPost`.
     pub async fn post_chat(&self, session: &str, post: Post) -> Answered<Posted> {
         let (session, post) = (session.to_string(), wire_post(post));
-        match self.ask_chat(|id| ClientMsg::ChatPost { id, session, post }).await? {
+        match self.ask(|id| ClientMsg::ChatPost { id, session, post }).await? {
             ServerMsg::ChatPosted { order, at, .. } => Ok(Ok(Posted { order, at })),
             other => refused(other),
         }
@@ -60,13 +56,13 @@ impl Core {
     pub async fn give_chat_key_packages(&self, session: &str, packages: Vec<Vec<u8>>) -> Answered<()> {
         let session = session.to_string();
         let packages = packages.into_iter().map(Into::into).collect();
-        done(self.ask_chat(|id| ClientMsg::ChatKeyPackages { id, session, packages }).await?)
+        done(self.ask(|id| ClientMsg::ChatKeyPackages { id, session, packages }).await?)
     }
 
     /// `ChatKeyPackage`.
     pub async fn chat_key_package(&self, session: &str, device: [u8; 32]) -> Answered<Vec<u8>> {
         let session = session.to_string();
-        match self.ask_chat(|id| ClientMsg::ChatKeyPackage { id, session, device }).await? {
+        match self.ask(|id| ClientMsg::ChatKeyPackage { id, session, device }).await? {
             ServerMsg::ChatKeyPackage { package, .. } => Ok(Ok(package.to_vec())),
             other => refused(other),
         }
@@ -75,13 +71,13 @@ impl Core {
     /// `ChatTaken`.
     pub async fn chat_taken(&self, session: &str, chat: &[u8], through: u64) -> Answered<()> {
         let (session, chat) = (session.to_string(), Bytes::copy_from_slice(chat));
-        done(self.ask_chat(|id| ClientMsg::ChatTaken { id, session, chat, through }).await?)
+        done(self.ask(|id| ClientMsg::ChatTaken { id, session, chat, through }).await?)
     }
 
     /// `ChatRead`.
     pub async fn chat_read(&self, session: &str, chat: &[u8], through: u64) -> Answered<()> {
         let (session, chat) = (session.to_string(), Bytes::copy_from_slice(chat));
-        done(self.ask_chat(|id| ClientMsg::ChatRead { id, session, chat, through }).await?)
+        done(self.ask(|id| ClientMsg::ChatRead { id, session, chat, through }).await?)
     }
 
     /// `ChatCannotFollow`.
@@ -92,22 +88,13 @@ impl Core {
         (epoch, why): (u64, CannotFollow),
     ) -> Answered<()> {
         let (session, chat, why) = (session.to_string(), Bytes::copy_from_slice(chat), wire_why(why));
-        done(self.ask_chat(|id| ClientMsg::ChatCannotFollow { id, session, chat, epoch, why }).await?)
+        done(self.ask(|id| ClientMsg::ChatCannotFollow { id, session, chat, epoch, why }).await?)
     }
 
     /// `ChatDrop`.
     pub async fn drop_chat(&self, session: &str) -> Answered<()> {
         let session = session.to_string();
-        done(self.ask_chat(|id| ClientMsg::ChatDrop { id, session }).await?)
-    }
-
-    async fn ask_chat(&self, msg: impl FnOnce(u64) -> ClientMsg) -> Result<ServerMsg, Error> {
-        self.needs_chat()?;
-        self.ask(msg).await
-    }
-
-    pub(crate) fn needs_chat(&self) -> Result<(), Error> {
-        if self.can(Feature::Chat) { Ok(()) } else { Err(Error::NotAnswered(TOO_OLD.into())) }
+        done(self.ask(|id| ClientMsg::ChatDrop { id, session }).await?)
     }
 
     /// The home this client is of: where its chat folder is.
@@ -246,6 +233,9 @@ async fn pass_on(link: &Arc<Link>, mut opening: Opening, events: &mpsc::Sender<E
             Some(ServerMsg::ChatNews(status)) => Some(Event::News(status_of(status))),
             Some(ServerMsg::ChatEnded(end)) => Some(Event::Ended(end_of(end))),
             Some(ServerMsg::ChatAgain(again)) => Some(Event::Again(again_of(again))),
+            // What the watch told couldn't be read: it ends so, never as
+            // its connection ending, which would ask for it again.
+            Some(ServerMsg::Error { message, .. }) => Some(Event::Ended(End::Failed(Error::NotAnswered(message)))),
             Some(_) => None,
             None => return Passing::ConnectionEnded,
         };

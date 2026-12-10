@@ -180,6 +180,17 @@ fn an_answer_this_client_cant_read_is_its_requests_error() {
     assert!(message.contains("couldn't be read: why the sessions file"), "{message}");
 }
 
+/// One on a channel other than 0 keeps that channel, the id of the
+/// request it answers (0 for none) and why: the reader closes a channel
+/// an unreadable answer opened, and ends whatever reads one already open.
+#[test]
+fn a_message_on_a_channel_this_client_cant_read_keeps_its_channel_id_and_why() {
+    let why = "the session's chat is missing".to_string();
+    let read = read_told(proto::m1::Told::Unreadable { channel: 4, id: 9, why: why.clone() });
+    let Read::UnreadOnChannel { channel: 4, id: 9, why: kept } = read else { panic!("not kept with its channel") };
+    assert_eq!(kept, why);
+}
+
 #[test]
 fn a_terminal_is_found_by_id_or_by_address() {
     let s = sessions(&listing(), &HashMap::new());

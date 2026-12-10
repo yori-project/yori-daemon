@@ -22,6 +22,10 @@ pub enum Request {
     /// A message with a value out of range, refused alone, on channel 0
     /// with its id ([`encode_refusal`]); the connection carries on.
     Refused(Refusal),
+    /// A request its area refused before reading it, past a bound its type
+    /// sets: this answer, its area's own value, on channel 0 with its id;
+    /// the connection carries on.
+    Answered(Box<ServerMsg>),
 }
 
 /// A request refused by itself: its id, and why.
@@ -47,19 +51,32 @@ pub struct Unsupported {
 /// doesn't decode or a second hello is an error.
 pub fn decode_request(frame: &[u8]) -> Result<Request> {
     let envelope = wire::ToDaemon::decode(frame).context("decoding a message")?;
-    let refused = |why: anyhow::Error| Request::Refused(Refusal { id: envelope.id, why: format!("{why:#}") });
     let channel = match channel_of(envelope.channel) {
         Ok(channel) => channel,
-        Err(why) => return Ok(refused(why)),
+        Err(why) => return Ok(refused(envelope.id, &why)),
     };
     match envelope.message {
         None => Ok(Request::Unknown(Unsupported { channel, id: envelope.id, field: unknown_field(frame) })),
         Some(ToDaemon::Hello(_)) => bail!("the client said hello twice"),
-        Some(case) => match areas::asked(envelope.id, case) {
-            Ok(msg) => Ok(Request::Message { channel, msg }),
-            Err(why) => Ok(refused(why)),
-        },
+        Some(case) => Ok(read_case(channel, envelope.id, case)),
     }
+}
+
+/// The request `case`, on `channel` with the envelope's `id`, as its area
+/// answers it before reading it, or reads it.
+fn read_case(channel: u16, id: u64, case: ToDaemon) -> Request {
+    if let Some(answer) = areas::answered(id, &case) {
+        return Request::Answered(Box::new(answer));
+    }
+    match areas::asked(id, case) {
+        Ok(msg) => Request::Message { channel, msg },
+        Err(why) => refused(id, &why),
+    }
+}
+
+/// Request `id` refused alone, saying `why`.
+fn refused(id: u64, why: &anyhow::Error) -> Request {
+    Request::Refused(Refusal { id, why: format!("{why:#}") })
 }
 
 /// `msg` on `channel` as its frame's body: none for a message no area of

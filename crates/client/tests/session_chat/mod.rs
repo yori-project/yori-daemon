@@ -20,6 +20,7 @@ mod full;
 mod in_the_clear;
 mod letters;
 mod lock;
+mod major_one;
 mod offers;
 mod owner_removal;
 mod owners;

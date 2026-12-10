@@ -14,6 +14,7 @@ package yori.client.m1;
 
 import "yori/client/m1/answers.proto";
 import "yori/client/m1/channel.proto";
+import "yori/client/m1/chat.proto";
 import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
 import "yori/client/m1/sessions.proto";
@@ -56,6 +57,17 @@ message ToDaemon {
     AskControl ask_control = 31;
     HandBack hand_back = 32;
     Seen seen = 33;
+
+    // Chat: requests on channel 0.
+    ChatWatch chat_watch = 110;
+    ChatOpen chat_open = 111;
+    ChatPost chat_post = 112;
+    ChatKeyPackages chat_key_packages = 113;
+    ChatKeyPackage chat_key_package = 114;
+    ChatTaken chat_taken = 115;
+    ChatCannotFollow chat_cannot_follow = 116;
+    ChatDrop chat_drop = 117;
+    ChatRead chat_read = 118;
   }
 }
 
@@ -106,5 +118,16 @@ message FromDaemon {
     AgentStatus agent_status = 34;
     // Channel 0, the last message before the daemon hangs up.
     LetInNoMore let_in_no_more = 35;
+
+    // Chat: answers on channel 0, but `ChatWatching`, which opens its
+    // watch's channel, where the rest come.
+    ChatWatching chat_watching = 110;
+    ChatItem chat_item = 111;
+    ChatNews chat_news = 112;
+    ChatEnded chat_ended = 113;
+    ChatPosted chat_posted = 114;
+    ChatKeyPackageGiven chat_key_package = 115;
+    ChatRefused chat_refused = 116;
+    ChatAgain chat_again = 117;
   }
 }

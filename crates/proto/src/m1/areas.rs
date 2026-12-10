@@ -29,11 +29,16 @@ const AREAS: &[Area] = &[
     channel::AREA,
     control::AREA,
     status::AREA,
+    super::chat::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each
 /// function takes what is its area's and gives anything else back.
 pub(super) struct Area {
+    /// The answer to a request of the area's that it refuses before
+    /// reading it, with the envelope's id: one past a bound its type sets
+    /// (more items than may be given), refused as the area's own value.
+    pub(super) answered: fn(u64, &ToDaemon) -> Option<ServerMsg>,
     /// A request (or a terminal channel's message) of the area's, read with
     /// the envelope's id, and checked.
     pub(super) asked: fn(u64, ToDaemon) -> Taken<ClientMsg, ToDaemon>,
@@ -66,6 +71,7 @@ impl Area {
     /// An area of no messages, changes or parts: each area's own starts
     /// from it, for the hooks it has no use for.
     pub(super) const BARE: Area = Area {
+        answered: |_, _| None,
         asked: |_, case| Taken::Not(case),
         ask: |_| None,
         told: |_, case| Taken::Not(case),
@@ -94,6 +100,12 @@ pub(super) struct Carries {
 pub(super) enum Taken<Own, Case> {
     Mine(Result<Own>),
     Not(Case),
+}
+
+/// The answer an area gives the request `case`, with the envelope's `id`,
+/// before reading it, if it refuses it so.
+pub(super) fn answered(id: u64, case: &ToDaemon) -> Option<ServerMsg> {
+    AREAS.iter().find_map(|area| (area.answered)(id, case))
 }
 
 /// The client message `case`, with the envelope's `id`, as the area that

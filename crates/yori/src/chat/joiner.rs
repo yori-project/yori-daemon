@@ -12,9 +12,9 @@ use super::add::{self, Adding};
 use super::outcome::{done, failed, refused};
 use super::{Connected, Opened, words};
 use crate::orchestrate::Ended;
+use yori_client::SessionId;
 use yori_client::chat::{DeviceKey, End, Event, Standing as ToldStanding};
 use yori_client::session_chat::{Backlog, ChatEvent, ChatStatus, Entry, Happened};
-use yori_client::{Feature, SessionId};
 
 /// After `yori invite` let `who` (whose device key is `device`) into
 /// `session` on `on`'s machine or this one, reached through `dials`: they
@@ -46,14 +46,9 @@ pub async fn let_into_chat(
 }
 
 /// Where this home stands in `session`'s chat, as its machine says, with
-/// nothing done there: `None` when it has no chat (or the machine can't
-/// chat).
+/// nothing done there: `None` when it has no chat.
 async fn standing_there(connected: &Connected, session: &str) -> Result<Option<ToldStanding>, Ended> {
-    let client = connected.client();
-    if !client.can(Feature::Chat) {
-        return Ok(None);
-    }
-    let mut watch = client.watch_chat(&SessionId::new(session)).map_err(|e| failed(&e, session))?;
+    let mut watch = connected.client().watch_chat(&SessionId::new(session)).map_err(|e| failed(&e, session))?;
     loop {
         let why = match watch.next().await {
             Some(Event::Watching { status, .. }) => return Ok(status.open().map(|chat| chat.you)),

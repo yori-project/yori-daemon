@@ -59,6 +59,10 @@ pub(super) enum Read {
     /// Event `seq`, whose change this client can't read: its listing
     /// missed it, and takes a fresh snapshot.
     ChangeUnread { seq: u64 },
+    /// A message on a channel other than 0 this client can't read, and
+    /// why: the answer to request `id` that opened `channel`, or (`id` 0)
+    /// one on a channel already open.
+    UnreadOnChannel { channel: u16, id: u64, why: String },
     /// Nothing it can read: passed over.
     Nothing,
 }
@@ -72,6 +76,7 @@ pub(super) fn read_told(told: Told) -> Read {
             error(unknown.id, format!("the daemon doesn't know this request (field {})", unknown.field))
         }
         Told::Refused(refusal) => error(refusal.id, refusal.why),
+        Told::Unreadable { channel, id, why } if channel != 0 => Read::UnreadOnChannel { channel, id, why },
         Told::Unreadable { id, why, .. } if id != 0 => error(id, format!("its answer couldn't be read: {why}")),
         Told::ChangeUnread { seq, .. } => Read::ChangeUnread { seq },
         Told::Unreadable { .. } | Told::Unknown => Read::Nothing,

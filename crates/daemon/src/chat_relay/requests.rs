@@ -15,7 +15,7 @@ use crate::grant::{MadeFrom, Peer};
 use crate::{Conn, Daemon};
 use anyhow::{Result, anyhow, bail};
 use bytes::Bytes;
-use yori_proto::{CHAT_SINCE, CannotFollow, ChatDevice, ChatPost, ChatRefusal, ClientMsg, ServerMsg};
+use yori_proto::{CannotFollow, ChatDevice, ChatPost, ChatRefusal, ClientMsg, ServerMsg};
 
 /// What a chat request asks of a session's chat.
 enum Ask {
@@ -74,11 +74,6 @@ impl Daemon {
     /// The session `name` names, which `conn` has a role in, and the
     /// device `conn` is in its chat.
     pub(super) fn chat_asker(&self, conn: &Conn, name: &str) -> Result<Result<Asker, ChatRefusal>> {
-        // Its answers are never sent to an older client: nothing is done
-        // for one that couldn't be told.
-        if conn.version < CHAT_SINCE {
-            bail!("chat needs a client that speaks protocol {CHAT_SINCE} or later");
-        }
         // No role in a session of that name: it ended, the role went, or
         // there never was one, told as one value. A session that lives but
         // lists no terminal now (its holders not answering yet after a

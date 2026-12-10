@@ -880,9 +880,8 @@ commit another came before, `NoRole(device)`, `NotInChat(device)`,
 chat that isn't stuck), and the rest as protocol.md lists them), or an
 `Error`. A watch refused as it was asked for ends
 `Event::Ended(End::Refused(refusal))`.
-`Feature::Chat` says whether the daemon can (`"chat"`, protocol 39): one
-that can't is never asked, and each call says `that machine's yori is
-too old for chat: update it` (`Error::NotAnswered`). The contract tests
+Every daemon a client of this release reaches can (0.1.1 and later say
+`"chat"`), so it is asked without a check. The contract tests
 (`tests/chat.rs`) run it against a real daemon with a device that does
 the cryptography itself, and against a daemon a test plays.
 

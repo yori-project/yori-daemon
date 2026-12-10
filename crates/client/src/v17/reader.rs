@@ -31,6 +31,10 @@ pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<C
                 }
                 continue;
             }
+            Read::UnreadOnChannel { channel, id, why } => {
+                unread_on_channel(&link, channel, id, &why);
+                continue;
+            }
             Read::Nothing => continue,
         };
         if channel == 0 {
@@ -106,6 +110,20 @@ fn resubscribe(link: &Link, core: &Core) {
     if !sent {
         link.end();
     }
+}
+
+/// A message this client couldn't read on `channel`, other than 0. One
+/// answering request `id` is its error, and the channel it opened is
+/// closed again, since nothing here reads it, so the daemon stops what
+/// runs there. One on a channel already open is an error to whoever
+/// opened it, which ends a chat's watch.
+fn unread_on_channel(link: &Arc<Link>, channel: u16, id: u64, why: &str) {
+    if id == 0 {
+        let message = format!("a message from the daemon couldn't be read: {why}");
+        return route(link, channel, ServerMsg::Error { id: None, message });
+    }
+    link.close_soon(channel);
+    answer_waiter(link, ServerMsg::Error { id: Some(id), message: format!("its answer couldn't be read: {why}") });
 }
 
 /// Answer the request `msg` answers, if one waits for it. One waiting for
