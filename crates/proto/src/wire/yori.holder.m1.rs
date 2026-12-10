@@ -422,6 +422,10 @@ pub struct Held {
     /// The folder its program started in, if it is UTF-8 and short enough.
     #[prost(bytes = "vec", optional, tag = "10")]
     pub started_in: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    /// The token its program was started with (`YORI_TERMINAL_TOKEN` in the
+    /// spawn's environment), if it was given one.
+    #[prost(string, optional, tag = "11")]
+    pub token: ::core::option::Option<::prost::alloc::string::String>,
 }
 impl ::prost::Name for Held {
     const NAME: &'static str = "Held";

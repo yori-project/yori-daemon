@@ -27,7 +27,7 @@ SessionsFile {
                         },
                     ),
                     pending: false,
-                    started_by: Some(
+                    started_by: Named(
                         Key(
                             [
                                 240,
@@ -65,6 +65,7 @@ SessionsFile {
                             ],
                         ),
                     ),
+                    token_hash: None,
                     started_name: Some(
                         "s47",
                     ),
@@ -102,7 +103,7 @@ SessionsFile {
                         },
                     ),
                     pending: true,
-                    started_by: Some(
+                    started_by: Named(
                         Key(
                             [
                                 191,
@@ -140,6 +141,7 @@ SessionsFile {
                             ],
                         ),
                     ),
+                    token_hash: None,
                     started_name: Some(
                         "s96",
                     ),
@@ -183,7 +185,7 @@ SessionsFile {
                         },
                     ),
                     pending: false,
-                    started_by: Some(
+                    started_by: Named(
                         Key(
                             [
                                 140,
@@ -221,6 +223,7 @@ SessionsFile {
                             ],
                         ),
                     ),
+                    token_hash: None,
                     started_name: Some(
                         "s147",
                     ),
@@ -258,41 +261,42 @@ SessionsFile {
                         },
                     ),
                     pending: true,
-                    started_by: Some(
-                        Key(
+                    started_by: Unknown,
+                    token_hash: Some(
+                        TokenHash(
                             [
-                                218,
-                                217,
-                                216,
-                                215,
-                                214,
-                                213,
-                                212,
-                                211,
-                                210,
-                                209,
-                                208,
-                                207,
-                                206,
-                                205,
-                                204,
-                                203,
-                                202,
-                                201,
-                                200,
-                                199,
-                                198,
-                                197,
-                                196,
-                                195,
-                                194,
-                                193,
-                                192,
-                                191,
-                                190,
-                                189,
-                                188,
-                                187,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
+                                92,
                             ],
                         ),
                     ),

@@ -39,16 +39,17 @@ async fn a_holder_of_major_one_is_adopted_and_driven_after_a_restart() {
         bob.send(ClientMsg::Input(b"echo said-$((6*7)); stty size\r".to_vec().into())).await;
         bob.until_screen_shows("said-42").await;
         bob.until_screen_shows("30 100").await;
-        // A record a crash lost is never written again for a terminal
-        // adopted without one.
+        // A record a crash lost is made again from its holder's word, in
+        // the background.
         let recorded: &[u32] = match known {
-            Known::Record => &[1],
-            Known::MajorFile => &[],
+            Known::Record | Known::MajorFile => &[1],
             // The older holder's record is kept, as any is whose holder
             // hasn't answered.
-            Known::MajorFileOverAnOlderRecord => &[state::LEGACY_MAJOR],
+            Known::MajorFileOverAnOlderRecord => &[state::LEGACY_MAJOR, 1],
         };
-        assert_eq!(holder_majors(&home.0), recorded, "{known:?}");
+        eventually(WAIT, async || holds(holder_majors(&home.0) == recorded))
+            .await
+            .unwrap_or_else(|()| panic!("{known:?}: recorded {:?}", holder_majors(&home.0)));
         let status = bob.status().await;
         let holder = status.holders.iter().find(|h| h.terminals == 1).expect("its holder");
         assert_eq!((holder.generation, holder.revision, holder.problem.as_deref()), (1, 9, None), "{known:?}");
@@ -75,7 +76,7 @@ async fn crash(home: &Path, c: &mut Client, known: Known) {
                 instance: legacy_holder::INSTANCE,
                 terminal: 1,
                 name: "gone/1".into(),
-                token: "0123456789abcdef0123456789abcdef".into(),
+                token: yori_daemon::holder::sweep::new_token().unwrap(),
                 program_session: None,
                 cgroup: None,
                 session: None,
@@ -83,8 +84,9 @@ async fn crash(home: &Path, c: &mut Client, known: Known) {
                 turns: 0,
                 conversation: None,
                 holder_major: state::LEGACY_MAJOR,
+                starter: yori_daemon::RecordedStarter::Unnamed,
             };
-            let records = state::Terminals { records: vec![older] };
+            let records = state::Terminals { records: vec![older], ..Default::default() };
             state::save_terminals(home, &records, &mut Default::default()).unwrap();
         }
     }
@@ -161,7 +163,9 @@ async fn a_holder_whose_major_this_daemon_cant_tell_or_doesnt_speak_is_reported_
 /// The protocol major each terminal's record says its holder speaks.
 fn holder_majors(home: &Path) -> Vec<u32> {
     let (records, _) = state::load_terminals(home).unwrap().value().unwrap();
-    records.records.iter().map(|r| r.holder_major).collect()
+    let mut majors: Vec<u32> = records.records.iter().map(|r| r.holder_major).collect();
+    majors.sort();
+    majors
 }
 
 /// Until session `session`'s terminal is listed exited with `code`.
@@ -251,6 +255,7 @@ async fn holder_with_too_long_a_list(listener: tokio::net::UnixListener) {
         end: 0,
         exited: None,
         started_in: Some("/".repeat(hp::MAX_FOLDER)),
+        token: None,
     });
     let frame = encode_from_holder(FromHolder::Terminals { held: piece.collect(), more: true });
     while let Ok((stream, _)) = listener.accept().await {

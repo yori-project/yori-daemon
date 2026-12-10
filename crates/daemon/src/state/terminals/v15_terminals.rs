@@ -48,7 +48,8 @@ pub enum Seer {
 
 impl From<Terminals> for super::Terminals {
     fn from(t: Terminals) -> super::Terminals {
-        super::Terminals { records: t.records.into_iter().map(super::TerminalRecord::from).collect() }
+        let records = t.records.into_iter().map(super::TerminalRecord::from).collect();
+        super::Terminals { records, ..Default::default() }
     }
 }
 
@@ -72,6 +73,8 @@ impl From<TerminalRecord> for super::TerminalRecord {
             turns: r.turns,
             conversation: r.conversation.map(|c| yori_proto::Conversation { program: c.program, id: c.id }),
             holder_major: super::LEGACY_MAJOR,
+            // Legacy kept none: given as its terminal is adopted.
+            starter: crate::grant::RecordedStarter::Unnamed,
         }
     }
 }

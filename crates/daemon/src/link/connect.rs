@@ -161,6 +161,28 @@ impl Link {
         Link::unconnected(hello, Some(socket))
     }
 
+    /// A link to a holder it `speaks` to that is connected (as far as it
+    /// knows), and what it sends that holder: for tests.
+    #[cfg(test)]
+    pub(crate) fn to_outbox(speaks: Speaks) -> (Arc<Link>, mpsc::UnboundedReceiver<ToHolder>) {
+        let (out, outbox) = mpsc::unbounded_channel();
+        let link = Arc::new(Link {
+            hello: Hello::new("0.1.0", "aaaaaaaaaaaa"),
+            speaks,
+            socket: None,
+            out,
+            inner: Mutex::new(Inner { next_id: Some(1), ..Inner::default() }),
+            started_folders: BTreeMap::new(),
+            writer: Mutex::new(None),
+            tasks: Mutex::new(Vec::new()),
+            born: Instant::now(),
+            backoff: Mutex::new(Duration::ZERO),
+            limits: Mutex::new(None),
+            watch_delay: Mutex::new(Duration::ZERO),
+        });
+        (link, outbox)
+    }
+
     /// No holder at all: what an exited terminal is left with once its
     /// holder has let it go. Nothing sent here goes anywhere.
     pub fn ended() -> Arc<Link> {

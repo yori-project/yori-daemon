@@ -68,7 +68,16 @@ fn from_holder() -> Vec<(&'static str, FromHolder)> {
     vec![
         (
             "Terminals",
-            FromHolder::Terminals { held: vec![held(Some(None), Some("/home/me")), held(None, None)], more: false },
+            FromHolder::Terminals {
+                held: vec![
+                    Held {
+                        token: Some("5ec7e7a1b2c3d4e5f60718293a4b5c6d".into()),
+                        ..held(Some(None), Some("/home/me"))
+                    },
+                    held(None, None),
+                ],
+                more: false,
+            },
         ),
         ("TerminalsPiece", FromHolder::Terminals { held: vec![held(None, Some("/home/me"))], more: true }),
         ("Busy", FromHolder::Busy),
@@ -100,6 +109,7 @@ fn held(exited: Option<Option<u32>>, started_in: Option<&str>) -> Held {
         end: 9,
         exited,
         started_in: started_in.map(Into::into),
+        token: None,
     }
 }
 

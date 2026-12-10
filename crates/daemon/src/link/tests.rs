@@ -4,30 +4,15 @@
 use super::input::{PASTE_END, PASTE_START, PasteScan, tell_let_go};
 use super::*;
 use crate::terminal::{Place, Terminal};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::mpsc;
-use yori_proto::holder::{self as hp, FromHolder, Hello, ToHolder};
+use yori_proto::holder::{self as hp, FromHolder, ToHolder};
 
 /// A link to a holder it `speaks` to that is connected (as far as it
 /// knows), and what it sends that holder.
 fn link_to(speaks: Speaks) -> (Arc<Link>, mpsc::UnboundedReceiver<ToHolder>) {
-    let (out, outbox) = mpsc::unbounded_channel();
-    let link = Arc::new(Link {
-        hello: Hello::new("0.1.0", "aaaaaaaaaaaa"),
-        speaks,
-        socket: None,
-        out,
-        inner: Mutex::new(Inner { next_id: Some(1), ..Inner::default() }),
-        started_folders: BTreeMap::new(),
-        writer: Mutex::new(None),
-        tasks: Mutex::new(Vec::new()),
-        born: Instant::now(),
-        backoff: Mutex::new(Duration::ZERO),
-        limits: Mutex::new(None),
-        watch_delay: Mutex::new(Duration::ZERO),
-    });
-    (link, outbox)
+    Link::to_outbox(speaks)
 }
 
 fn link(speaks: Speaks) -> Arc<Link> {
@@ -55,7 +40,8 @@ async fn a_folder_a_holder_says_is_taken_only_as_a_full_path_within_bounds() {
             cols: 80,
             rows: 24,
         };
-        let (id, answer) = link.spawn(spawn).unwrap();
+        let id = link.reserve().unwrap();
+        let answer = link.spawn_as(id, spawn).unwrap();
         let started = hp::Started { id, pid: 1, started: None, cgroup: None };
         link.dispatch(&daemon, FromHolder::Started { started, folder: folder.map(String::from) });
         assert_eq!(answer.await.unwrap().unwrap().folder.as_deref(), taken, "{folder:?}");
@@ -71,6 +57,7 @@ async fn a_folder_a_holder_says_is_taken_only_as_a_full_path_within_bounds() {
         end: 0,
         exited: None,
         started_in: folder.map(String::from),
+        token: None,
     };
     let listed = started_folders(&[said(1, Some("/src")), said(2, Some("src")), said(3, Some(&long)), said(4, None)]);
     assert_eq!(listed, BTreeMap::from([(1, "/src".to_string())]));
@@ -80,7 +67,8 @@ async fn a_folder_a_holder_says_is_taken_only_as_a_full_path_within_bounds() {
 fn shown(link: &Arc<Link>, id: u64) -> Arc<Terminal> {
     let place = Place { session: 1, session_name: "pair".into(), id, number: u32::try_from(id).unwrap(), name: None };
     let screen = crate::terminal::new_screen(80, 24).unwrap();
-    let t = Terminal::new(place, None, "sh".into(), link.clone(), id, screen, 0, None);
+    let t =
+        Terminal::new(place, crate::grant::RecordedStarter::Unnamed, "sh".into(), link.clone(), id, screen, 0, None);
     link.inner.lock().unwrap().terminals.insert(id, t.clone());
     t
 }
@@ -389,6 +377,32 @@ async fn a_holder_of_legacy_runs_commands_from_revision_5_on() {
     let (link, mut said) = link_to(Speaks::Legacy { revision: 5 });
     let (id, _started, _events) = link.exec(exec, None).unwrap();
     assert!(matches!(said.try_recv(), Ok(ToHolder::Exec { id: sent, .. }) if sent == id));
+}
+
+/// A start waiting for its holder's answer when the link ends, as its
+/// connection breaks or as a failed restart in place takes its holder
+/// back, gets no answer: never a refusal, since the holder may have read
+/// the request and started the program, whose start then goes as one
+/// whose holder went.
+#[tokio::test]
+async fn a_start_waiting_when_its_link_ends_is_never_answered_as_refused() {
+    for how in ["gone", "taken back"] {
+        let (link, _outbox) = link_to(Speaks::One);
+        let id = link.reserve().unwrap();
+        let spawn = ToHolder::Spawn {
+            id: 0,
+            name: "pair/1".into(),
+            command: "sh".into(),
+            argv: None,
+            cwd: None,
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+        };
+        let answer = link.spawn_as(id, spawn).unwrap();
+        let _terminals = if how == "gone" { link.gone() } else { link.taken_back() };
+        assert!(answer.await.is_err(), "{how}: answered");
+    }
 }
 
 #[test]

@@ -18,7 +18,9 @@ use yori_proto::{
 
 use crate::support;
 
+mod bring_back;
 mod holder_majors;
+mod legacy_unrecorded;
 mod state_files;
 mod successor_check;
 use support::hand_over::{Asker, successor_of};
@@ -1846,7 +1848,7 @@ async fn format_4_state_from_the_first_sessions_builds_comes_back_in_sessions_st
         legacy_holder::INSTANCE,
         1,
         "pair/1".into(),
-        "0123456789abcdef0123456789abcdef".into(),
+        yori_daemon::holder::sweep::new_token().unwrap(),
         None,
         None,
         Some((session, "pair".into(), false, "pair".into(), 1, None)),
@@ -2210,9 +2212,10 @@ async fn a_kept_start_whose_start_cant_be_written_down_is_refused_and_leaves_not
     let mut alice = Client::connect(&d).await;
     let folder = home.0.join("pair");
     std::fs::create_dir_all(&folder).unwrap();
-    // Its place is written down, pending; then `state/` turns read-only, so
-    // the write saying it started can't be made.
-    let hold = d.pause_before_applying();
+    // Its place and its record are written down, its program started;
+    // then `state/` turns read-only, so the write saying it started can't
+    // be made.
+    let hold = d.pause_before_listing_start();
     let _go = LetGo(hold.clone());
     let (command, cwd) = (Some(vec!["cat".to_string()]), Some(folder.display().to_string()));
     alice
@@ -2227,7 +2230,7 @@ async fn a_kept_start_whose_start_cant_be_written_down_is_refused_and_leaves_not
             conversation: None,
         })
         .await;
-    timeout(WAIT, hold.reached.notified()).await.expect("its place was never written down");
+    timeout(WAIT, hold.reached.notified()).await.expect("its program never started");
     let dir = home.0.join("state");
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     hold.let_go();
@@ -2417,7 +2420,8 @@ async fn a_refused_kept_start_never_comes_back_after_a_crash_nor_does_one_left_p
         folder: Some(folder.display().to_string()),
         ended: None,
         pending: true,
-        started_by: None,
+        started_by: yori_daemon::RecordedStarter::Unnamed,
+        token_hash: None,
         started_name: None,
         parent: None,
         outlive: false,
@@ -3023,8 +3027,12 @@ async fn a_start_is_answered_only_once_its_record_is_written() {
     alice.end("first").await;
 }
 
+/// A start whose record can't be written before its program starts is
+/// refused, kept or not, and nothing is started: a program running with
+/// no record would come back after a crash with no one's authority but
+/// the owner's.
 #[tokio::test]
-async fn a_kept_start_whose_record_cant_be_written_is_refused_and_leaves_nothing_running() {
+async fn a_start_whose_record_cant_be_written_first_is_refused_and_starts_nothing() {
     let home = Scratch::new();
     let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
     let mut alice = Client::connect(&d).await;
@@ -3041,21 +3049,19 @@ async fn a_kept_start_whose_record_cant_be_written_is_refused_and_leaves_nothing
         let (command, cwd) = (Some(vec!["cat".to_string()]), Some(folder.display().to_string()));
         ClientMsg::Create { id: 0, name: None, command, cwd, cols: 80, rows: 24, keep: Some(keep), conversation: None }
     };
-    alice.send(start(true)).await;
-    let refused = alice.reply().await;
-    assert!(
-        matches!(&refused, ServerMsg::Error { message, .. } if message.contains("it wasn't started")),
-        "{refused:?}"
-    );
-    let now = listed(&mut alice).await;
-    assert!(now.iter().all(|t| t.0 == "first"), "{now:?}");
+    for keep in [true, false] {
+        alice.send(start(keep)).await;
+        let refused = alice.reply().await;
+        assert!(
+            matches!(&refused, ServerMsg::Error { message, .. } if message.contains("its record couldn't be written")),
+            "kept {keep}: {refused:?}"
+        );
+        let now = listed(&mut alice).await;
+        assert!(now.iter().all(|t| t.0 == "first"), "kept {keep}: {now:?}");
+        assert_eq!(alice.status().await.terminals.len(), 1, "kept {keep}: a program was started");
+    }
     assert!(on_disk(&home.0).iter().all(|t| t.0 == "first"), "{:?}", on_disk(&home.0));
-    // One not kept is still started: it was written down before it
-    // started, and is found there by its address after a crash.
-    alice.send(start(false)).await;
-    assert!(matches!(alice.reply().await, ServerMsg::Created { .. }));
     std::fs::remove_dir_all(&records).unwrap();
-    alice.end("work").await;
     alice.end("first").await;
 }
 
@@ -3218,7 +3224,8 @@ async fn a_holder_that_hangs_up_before_saying_where_its_terminals_started_is_rea
         folder: None,
         ended: None,
         pending: true,
-        started_by: None,
+        started_by: yori_daemon::RecordedStarter::Unnamed,
+        token_hash: None,
         started_name: None,
         parent: None,
         outlive: false,

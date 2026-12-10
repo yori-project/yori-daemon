@@ -1035,7 +1035,9 @@ Built (as the owner changed it on 2026-11-04;
   that moment refuses it whole. A start counts as being started from when
   its place is taken until it is listed or given up: refused, failed, or its
   request dropped at any point (its connection gone, or its member's access
-  taken away), so one given up never holds `KillAll` off. A refusal is an
+  taken away), so one given up never holds `KillAll` off. One given up
+  once its holder was asked to start its program, before it was listed,
+  has its holder end that program, whose record goes. A refusal is an
   `Error` and changes nothing.
 - **Across restarts**:
   `state/sessions.state` keeps each session's id and name, in the order
@@ -1043,16 +1045,49 @@ Built (as the owner changed it on 2026-11-04;
   terminal's record in `state/terminals.state` (format 5) keeps its
   session's id and its own id, number and name. So a planned restart or a
   crash puts every terminal back in its session exactly as it was, and
-  nothing new takes an id a restart may bring back. A start is answered
-  only once its record is written (a kept one also once the sessions
-  file says it started), so a crash any time after the answer brings it
-  back with the id the answer gave: the record alone says where it
-  belongs, so for one not kept the sessions file is written in the
-  background. A kept start whose record can't be written is refused,
-  with nothing left running; for one not kept that is only logged. One
-  its holder has that no record names (the daemon stopped between
-  starting it and writing its record, the record couldn't be written, or
-  `terminals.state` was lost or damaged) is found in `sessions.state` by
+  nothing new takes an id a restart may bring back. A terminal's record
+  is written before its holder is asked to start its program, with its
+  place, its token and who started it, so a crash or a restart at any
+  moment of a start leaves the next daemon a record of every program
+  started (which it adopts as its starter's); a start whose record can't
+  be written then is refused, and nothing is started. A start is
+  answered only once its record is written again with what its holder
+  said (a kept one also once the sessions file says it started), so a
+  crash any time after the answer brings it back with the id the answer
+  gave: the record alone says where it belongs, so for one not kept the
+  sessions file is written in the background. A kept start whose record
+  can't be written that second time is refused, with nothing left
+  running; for one not kept that is only logged, its first record
+  standing. A holder of major 1 says each terminal's token with its
+  terminal list (`token`), the one its program carries, so the next
+  daemon sets the record right from it: a record with another token
+  takes the holder's, and one its holder has that no record names
+  (`terminals.state` lost, damaged or left alone, or its record one this
+  release can't hold) has its record made again. Its starter is the one
+  its entry in `sessions.state` names only if that entry carries the
+  hash of the token (an entry found by the address alone may be another
+  terminal's, one that came back renamed; nobody named there: this
+  machine's owner, as for a terminal of a build before M4). With no
+  entry, an entry carrying another token's hash, or one of a build
+  before that kept no hash, nobody the daemon can know started it: a
+  call from inside it is then refused. A holder that answers only after
+  the daemon started is checked the same way once it lists its
+  terminals; until then they are listed unreachable, started by whom
+  their entry names, or by nobody known with no entry. A holder of
+  legacy says no token: a terminal of one that no record names (one
+  whose start a hand-over from 0.1.1 overtook, say) has its record made
+  again from the token its running program's environment shows (read
+  again twice over 100 ms while it shows none, as a program in the
+  middle of an exec does, then taken from the other processes of its
+  Unix session, if they all carry the same one), unless
+  another record carries that token; with none to be had, nobody the
+  daemon can know started it, and a call from its program's Unix
+  session is refused while it lasts. Each is said in the log. A record
+  made again keeps no Unix session or cgroup of its program, so if its
+  holder dies, only what carries its token is ended. One its holder has
+  that no record names (started by an
+  earlier build, which wrote the record only once it was listed, or
+  `terminals.state` lost or damaged) is found in `sessions.state` by
   the address its holder was given when it started: the one running (or
   pending) terminal there at that address that no record claims, the
   holder's running terminals tried before those that ended while no
@@ -1062,7 +1097,7 @@ Built (as the owner changed it on 2026-11-04;
   through every write until it is listed or refused (its session keeps
   its entry meanwhile), a handover's last write included, so a planned
   restart that overtakes a start (its program started in its holder, not
-  yet listed or recorded) leaves the next daemon what it needs: the entry
+  yet listed) leaves the next daemon what it needs: the entry
   (state format 15 keeps the conversation in it, written before the start),
   and the folder its holder says the program started in with its terminal
   list (`started_in`; from a holder of legacy, `StartedFolders`). That daemon lists it with its
@@ -1099,7 +1134,13 @@ Built (as the owner changed it on 2026-11-04;
   no longer kept, it never comes back; otherwise it comes back as a
   fresh shell when the daemon next starts. A daemon that starts with
   no holder that may have it brings a kept one back as a fresh shell at
-  once, and drops one not kept. A terminal of a build from before sessions (M2), or one
+  once, and drops one not kept. Bringing one back is a start like any
+  other, so it needs `state/terminals.state` writable: its record is
+  written before its shell starts. One that can't come back (that file
+  can't be written, no holder can be started, or its shell can't start)
+  is said in the log and listed `lost (kept)` with a blank screen, its
+  entry kept in the sessions file as it was, so the next start tries
+  again. A terminal of a build from before sessions (M2), or one
   neither file has, comes back in a session of its own, named after it
   (so a restart from an M2 build loses no terminal). From state format 7
   `sessions.state` also keeps each session's terminals (below).

@@ -22,6 +22,7 @@
 //!
 //! Refusals are values ([`proto::Refusal`]), which the client words (D27).
 
+use crate::grant::RecordedStarter;
 use crate::terminal::{AgentTyping, Terminal, Typed};
 use crate::{Conn, Daemon, log, state};
 use anyhow::{Result, bail};
@@ -78,7 +79,7 @@ impl Daemon {
         };
         let _begun = self.begun(&place);
         // Started by the parent's starter, as its listing names them.
-        let started_by = parent.started_by().unwrap_or(conn.starter());
+        let started_by = parent.started_by().starter().unwrap_or(conn.starter());
         let started_name = parent.starter_name().unwrap_or_else(|| conn.name.clone());
         let helper = crate::StartedAs {
             by: started_by,
@@ -90,7 +91,7 @@ impl Daemon {
         let _written = self.write_down(&place, &command, &cwd, false, &helper).await?;
         let (cols, rows) = parent.size();
         let written = place.id;
-        let started = (Some(helper.by), Some(helper.name.clone()));
+        let started = (RecordedStarter::Named(helper.by), Some(helper.name.clone()));
         // Its start is in the session history as its parent's.
         let by = parent.starter_person().unwrap_or_else(|| conn.told());
         let parenting = Some((&*parent, outlive));

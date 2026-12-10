@@ -130,14 +130,7 @@ impl Daemon {
         }
         // And the terminals' records, as they are now, for the next daemon:
         // the last write of each file here.
-        if let Some(me) = self.me.upgrade() {
-            let _ = tokio::task::spawn_blocking(move || {
-                me.seal_records();
-                me.seal_sessions();
-                me.seal_structure();
-            })
-            .await;
-        }
+        self.seal_state_files().await;
         // Nor records anything more in a session's history, once what
         // happens to its terminals is the next daemon's (an exit from here
         // on is listed by it): what it has is on disk, whole, before the
@@ -172,6 +165,24 @@ impl Daemon {
         let how = if in_place { " in place" } else { "" };
         log!(self.config.log, "yori: handed {terminals} terminal(s) over to {successor}{how}");
         Ok(terminals)
+    }
+
+    /// Write the terminals' records, the sessions file and the structure
+    /// for the last time, for the next daemon. A start in flight settles
+    /// first, so it isn't cut in half (no new one begins now); one that
+    /// doesn't settle in time is covered by its record, written before its
+    /// program started.
+    async fn seal_state_files(&self) {
+        if !self.starts_settled().await {
+            log!(self.config.log, "yori: handing over with a terminal still starting: the next daemon adopts it");
+        }
+        let Some(me) = self.me.upgrade() else { return };
+        let _ = tokio::task::spawn_blocking(move || {
+            me.seal_records();
+            me.seal_sessions();
+            me.seal_structure();
+        })
+        .await;
     }
 
     /// `HandoverInPlace` to a daemon its service manager started: make

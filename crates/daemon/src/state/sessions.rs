@@ -71,9 +71,15 @@ pub struct TerminalEntry {
     /// was refused, or never finished, isn't a kept terminal); one a holder
     /// has is adopted as any other.
     pub pending: bool,
-    /// Who started it: a key, or this machine's own
-    /// socket. `None` for terminals from builds before M4.
-    pub started_by: Option<crate::grant::Starter>,
+    /// Who started it: a key, or this machine's own socket; nobody named
+    /// for terminals from builds before M4; or nobody this daemon can know.
+    pub started_by: crate::grant::RecordedStarter,
+    /// The hash of the token its program carries, if known: a daemon that
+    /// lost the terminal's record takes this entry's starter for the
+    /// terminal its holder lists at its address only when the token that
+    /// holder says has this hash. `None` from builds before, and for a
+    /// start written down before its token was made.
+    pub token_hash: Option<crate::holder::sweep::TokenHash>,
     /// The name its starter was known by here then: what its
     /// listing calls them. `None` from builds before.
     pub started_name: Option<String>,

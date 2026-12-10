@@ -31,6 +31,22 @@ pub fn terminals_file(home: &Path) -> PathBuf {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Terminals {
     pub records: Vec<TerminalRecord>,
+    /// The tokens of terminals whose programs ended, oldest first.
+    pub ended: Vec<EndedToken>,
+    /// The fingerprint of the key the daemon that wrote these signed its
+    /// terminals' tokens with (`None`: one that signed none).
+    pub token_key_fingerprint: Option<[u8; 32]>,
+}
+
+/// The token of a terminal whose program ended (or whose start was given
+/// up once its program may have run): a process it left that carries it
+/// acts as its terminal's starter still.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndedToken {
+    pub token: String,
+    /// The terminal's id.
+    pub terminal: u64,
+    pub starter: crate::grant::RecordedStarter,
 }
 
 /// One running terminal.
@@ -72,6 +88,11 @@ pub struct TerminalRecord {
     /// reach it before saying anything: [`LEGACY_MAJOR`] for a holder of
     /// legacy, as every record legacy kept is.
     pub holder_major: u32,
+    /// Who a call from inside it acts as: who started it, kept with its
+    /// token from before its program starts, so a call is never taken for
+    /// one from outside every terminal while it isn't listed (starting,
+    /// given up, being ended).
+    pub starter: crate::grant::RecordedStarter,
 }
 
 /// The protocol major of legacy, the one before major 1 (0.1.1's), where a
@@ -107,13 +128,24 @@ pub const MAX_TERMINALS_FILE: u64 = 64 << 20;
 /// What a terminals' records file read had that this release doesn't
 /// understand, for its next write: nothing for a file this release starts.
 #[derive(Debug, Clone, Default)]
-pub struct TerminalsKept(Option<Kept<wire::TerminalsFile>>);
+pub struct TerminalsKept {
+    kept: Option<Kept<wire::TerminalsFile>>,
+    /// Why each record read that decodes but holds what this release
+    /// can't (a starter's key of the wrong length, say) was kept whole.
+    skipped: Vec<String>,
+}
 
 impl TerminalsKept {
     /// How many items of the file read this release can't understand: kept
     /// whole, written back, and never acted on.
     pub fn not_understood(&self) -> usize {
-        not_understood(self.0.as_ref())
+        not_understood(self.kept.as_ref())
+    }
+
+    /// Why each record read that this release can't hold was kept whole
+    /// rather than read: the rest of the file is read all the same.
+    pub fn skipped(&self) -> &[String] {
+        &self.skipped
     }
 }
 
@@ -127,7 +159,7 @@ pub type LoadedTerminals = Loaded<(Terminals, Vec<SessionRecord>), TerminalsKept
 /// kept whole that one of this release's at its key replaced.
 pub fn save_terminals(home: &Path, terminals: &Terminals, kept: &mut TerminalsKept) -> Result<Vec<NotUnderstood>> {
     let body = body::to_wire(terminals);
-    write_file(&terminals_file(home), MAX_TERMINALS_FILE, terminals_body(), &mut kept.0, &body)
+    write_file(&terminals_file(home), MAX_TERMINALS_FILE, terminals_body(), &mut kept.kept, &body)
 }
 
 /// Read the terminals' records. One of a newer file major, or needing a
@@ -139,9 +171,9 @@ pub fn load_terminals(home: &Path) -> Result<LoadedTerminals> {
             Found::Legacy(format, rest) => {
                 Loaded::Read { value: legacy(format, &rest)?, kept: TerminalsKept::default() }
             }
-            Found::Read(body, kept) => {
-                let value = (body::from_wire(body)?, Vec::new());
-                Loaded::Read { value, kept: TerminalsKept(Some(kept)) }
+            Found::Read(body, mut kept) => {
+                let (terminals, skipped) = body::from_wire(body, &mut kept);
+                Loaded::Read { value: (terminals, Vec::new()), kept: TerminalsKept { kept: Some(kept), skipped } }
             }
             Found::LeftAlone(why) => Loaded::LeftAlone(why),
         })

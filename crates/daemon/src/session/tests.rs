@@ -16,7 +16,7 @@ fn terminal(place: Place) -> Arc<Terminal> {
         std::path::PathBuf::from("/nonexistent.sock"),
     );
     let screen = crate::terminal::new_screen(80, 24).unwrap();
-    Terminal::new(place, None, "sh".into(), link, 1, screen, 0, None)
+    Terminal::new(place, crate::grant::RecordedStarter::Unnamed, "sh".into(), link, 1, screen, 0, None)
 }
 
 fn start_new(s: &mut Sessions, base: &str, name: Option<&str>) -> Arc<Terminal> {

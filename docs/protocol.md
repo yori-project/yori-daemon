@@ -1865,7 +1865,10 @@ one of its terminals' makes the connection act as that terminal's
 starter (their person, and what the trust store gives their key now:
 Owner of the machine for this machine's own socket or one of its
 devices, a member's roles otherwise; a starter no longer trusted is
-refused at the greeting). Nothing a client says names the caller. A
+refused at the greeting). A token the daemon signed (its home's token
+key) that names none of its terminals, running or ended, is refused at
+the greeting too: the terminal has ended, or can't be reached yet.
+Nothing a client says names the caller. A
 connection over the network, or from outside every terminal here, is
 what its transport makes it, as ever.
 
@@ -2850,7 +2853,9 @@ on, in order, instead of asking again and again.
   trust store's name for the key, or this machine's user for its own
   socket), the key's fingerprint (none on the socket), and `you` for each
   subscriber whose person (D26) started it; none for a terminal of a build
-  before M4. `parent` (version 25) is the terminal it is a helper of
+  before M4, or one nothing says who started (its records lost with
+  its sessions entry: sessions.md, Across restarts), which is never
+  `you` for anyone. `parent` (version 25) is the terminal it is a helper of
   (Orchestration, below). `conversation` (version 37) is the agent's
   conversation its program runs, as it was started with one (`Create`'s or
   `Start`'s), while that program runs: none for any other terminal, and none
@@ -3265,10 +3270,15 @@ After the hello the holder sends `Terminals { terminals: [Held], more }`:
 every terminal it has, with its id, name, command (at most 1024 bytes,
 `MAX_COMMAND`: a longer one is kept cut at a character's edge), pid,
 size, the offsets of the oldest and newest output it keeps (`start`,
-`end`), its exit status if the program has ended, and the folder its program started in (`started_in`, as
+`end`), its exit status if the program has ended, the folder its program started in (`started_in`, as
 `Started` said it), so a daemon that adopts a terminal whose start it
 never heard (a planned restart overtook it; sessions.md, Across
-restarts) knows it too. Then `Limits`.
+restarts) knows it too, and the token its program was started with
+(`token`: the `YORI_TERMINAL_TOKEN` of `Spawn`'s environment, when it
+gave one of the form a daemon makes), so a daemon whose record of the
+terminal is lost or carries another token takes the holder's word
+(sessions.md, Across restarts). A holder of legacy says no token. Then
+`Limits`.
 
 The list comes in as many `Terminals` pieces as keep each frame within
 the 1 MiB limit, in order, `more` set on each but the last; a list that
@@ -3302,7 +3312,7 @@ connection.
 |---|---|
 | `Terminals { terminals: [Held], more }` | After hello: a piece of the terminal list, more pieces following while `more` is set (above). |
 | `Busy` | After hello instead of `Terminals`: another daemon is connected. Then it hangs up. |
-| `Started { started, folder? }`, `SpawnFailed { id, reason }` | The answer to `Spawn` or `Exec`. `started` is `{ id, pid, started?, cgroup? }`: when the program started (it leads a session whose id is its pid; a later leader of that number is someone else) and its own cgroup's directory, if it has one; the daemon keeps both in `state/terminals.state`, so if the holder dies it can kill that cgroup and end what is left in that session. `folder`, for a terminal: the folder the holder started it in (the `cwd` asked for if it is a folder, else the holder's home, else `/`), a full path of at most 4096 bytes (`MAX_FOLDER`) in UTF-8 (none: it isn't, or an exec). Said with the start, so the daemon knows it before it lists the terminal or records its start, and before anything of its program can say it ended. The daemon records it on the session history's `TerminalStarted` for a terminal started with an agent's conversation (Session history, above), checked as `Folder`'s is. |
+| `Started { started, folder? }`, `SpawnFailed { id, reason }` | The answer to `Spawn` or `Exec`. `started` is `{ id, pid, started?, cgroup? }`: when the program started (it leads a session whose id is its pid; a later leader of that number is someone else) and its own cgroup's directory, if it has one; the daemon keeps both in `state/terminals.state`, so if the holder dies it can kill that cgroup and end what is left in that session. `folder`, for a terminal: the folder the holder started it in (the `cwd` asked for if it is a folder, else the holder's home, else `/`), a full path of at most 4096 bytes (`MAX_FOLDER`) in UTF-8 (none: it isn't, or an exec). Said with the start, so the daemon knows it before it lists the terminal or records what the start said, and before anything of its program can say it ended. The daemon records it on the session history's `TerminalStarted` for a terminal started with an agent's conversation (Session history, above), checked as `Folder`'s is. |
 | `Output { id, at, bytes }` | Output from offset `at` (at most 64 KiB). `at` later than asked means bytes were no longer kept: the daemon marks the screen approximate. |
 | `Exited { id, code? }` | The program ended, so did everything in its cgroup and every process carrying its token, and all its output was sent. |
 | `Limits(Limits)` | After `Terminals`, after every start, and whenever a terminal hits its process cap, each replacing the last. `Limits { cap, terminals }`: the `ProcessCap` new terminals get (above), and per terminal `{ id, cap, hit }`. |

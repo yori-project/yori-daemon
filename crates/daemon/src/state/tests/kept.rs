@@ -85,6 +85,29 @@ fn a_later_releases_terminals_records_keep_what_this_release_doesnt_know_through
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+/// A record that decodes but holds what this release can't (a starter's
+/// key of 31 bytes) is kept whole: the rest of the file is read, and the
+/// record written back as it was, never acted on.
+#[test]
+fn a_terminals_record_this_release_cant_hold_is_kept_whole_and_the_rest_read() {
+    use crate::wire::yori::files::m1::terminals_file::terminal_record::{Starter as WireStarter, starter};
+    let home = scratch();
+    let bad = WireStarter { starter: Some(starter::Starter::Key(vec![7; 31])) };
+    let bad = WireRecord { starter: Some(bad), ..wire_record('b', 2) };
+    let mut body = field(RECORDS_FIELD, &wire_record('a', 1).encode_to_vec());
+    body.extend(field(RECORDS_FIELD, &bad.encode_to_vec()));
+    write_atomic(&terminals_file(&home), &file_of(&body)).unwrap();
+    let Loaded::Read { value: (terminals, _), mut kept } = load_terminals(&home).unwrap() else { panic!("not read") };
+    let tokens: Vec<String> = terminals.records.iter().map(|r| r.token.clone()).collect();
+    assert_eq!(tokens, [token('a')], "the rest read");
+    assert_eq!(kept.not_understood(), 1);
+    assert!(kept.skipped()[0].contains("31 bytes"), "{:?}", kept.skipped());
+    save_terminals(&home, &terminals, &mut kept).unwrap();
+    let written = std::fs::read(terminals_file(&home)).unwrap();
+    assert!(written.windows(bad.encoded_len()).any(|w| w == bad.encode_to_vec()), "b written back as it was");
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 /// A terminal's entry whose starter is of a kind this release doesn't know:
 /// a case of its `oneof` at a number it doesn't have.
 fn entry_of_a_later_starter(id: u64) -> Vec<u8> {
@@ -265,7 +288,7 @@ fn a_terminals_record_whose_socket_and_cgroup_arent_utf8_is_read_and_written_as_
     let home = scratch();
     let (socket, cgroup) = (Some(NOT_UTF8.to_vec()), Some([b"/sys/fs/cgroup/", NOT_UTF8].concat()));
     let records = vec![WireRecord { socket, cgroup, ..wire_record('a', 1) }];
-    let read = file_of(&TerminalsFile { required: Vec::new(), records }.encode_to_vec());
+    let read = file_of(&TerminalsFile { records, ..Default::default() }.encode_to_vec());
     write_atomic(&terminals_file(&home), &read).unwrap();
     let Loaded::Read { value: (terminals, _), mut kept } = load_terminals(&home).unwrap() else { panic!("not read") };
     let record = &terminals.records[0];

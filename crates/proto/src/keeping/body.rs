@@ -13,10 +13,11 @@ use prost_reflect::bytes::Bytes;
 use prost_reflect::{DynamicMessage, Kind, MessageDescriptor};
 
 use super::file_kind::{FileKind, Lies};
+use super::keys::ItemKey;
 use super::not_read::{NeedsFeatures, NotRead};
 use super::not_understood::{NotUnderstood, not_understood};
 use super::not_written::NotWritten;
-use super::read::{ReadMessage, parse};
+use super::read::{ItemContent, ReadMessage, parse};
 use super::required::required_features;
 use super::schema::Schema;
 use super::wire::{delimited, raw_fields};
@@ -158,6 +159,18 @@ impl<T: Message> Kept<T> {
     /// than.
     pub fn required(&self) -> &BTreeSet<String> {
         &self.required
+    }
+
+    /// The item at `key` of the body's list `list` (a field of its top
+    /// message), read and decoded, is kept whole from now on, as one this
+    /// release can't understand is: for an item whose fields decode but
+    /// whose values a kind can't hold. False if the list has no such item.
+    pub fn keep_whole(&mut self, list: &str, key: &ItemKey) -> bool {
+        let Some(field) = self.descriptor.get_field_by_name(list) else { return false };
+        let items = self.read.items.get_mut(&field.number());
+        let Some(item) = items.and_then(|items| items.iter_mut().find(|item| item.key == *key)) else { return false };
+        item.content = ItemContent::NotUnderstood;
+        true
     }
 
     /// Every item this release read and can't understand: a kind lists

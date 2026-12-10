@@ -9,6 +9,7 @@ use crate::key_changing::ChangingKeys;
 use crate::log::log;
 use crate::session::Sessions;
 use crate::state_writes::Writes;
+use crate::terminal_token::TokenKey;
 use crate::{
     Daemon, chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees,
 };
@@ -93,6 +94,8 @@ impl Daemon {
         // Said once the daemon listens ([`Daemon::limits_said`]).
         let (identity, mut said) = Identity::load(config.home.as_deref().or(config.identity.as_deref()));
         said.extend(config::for_tests_said(&config));
+        let (token_key, token_said) = TokenKey::of_home(config.home.as_deref());
+        said.extend(token_said);
         // A later release's trust store, left as it is from the start.
         let left_alone = identity.left_alone().into_iter().collect();
         let join_log = config.log.clone();
@@ -138,6 +141,9 @@ impl Daemon {
             keyed: Mutex::new(BTreeMap::new()),
             helpers_starting: tokio::sync::Mutex::new(()),
             ended_tokens: Mutex::new(std::collections::VecDeque::new()),
+            unknown_programs: Mutex::new(BTreeMap::new()),
+            token_key,
+            starts_in_flight: Default::default(),
             conns: Mutex::new(BTreeMap::new()),
             moving: tokio::sync::Mutex::new(()),
             member_ids: Mutex::new(BTreeSet::new()),

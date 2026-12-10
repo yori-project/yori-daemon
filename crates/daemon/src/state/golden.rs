@@ -18,6 +18,7 @@ use super::sessions::v15_sessions;
 use super::terminals::v15_terminals;
 use super::*;
 use crate::golden::put;
+use crate::grant::RecordedStarter;
 use crate::worktrees::scratch::Scratch;
 use std::fmt::Debug;
 use yori_golden::{GoldenFolder, samples};
@@ -116,8 +117,13 @@ fn reads_terminals_state_until_legacy_goes() {
         put(&name, &terminals_file(home.path()));
         let ((read_now, moved), mut kept) = read(load_terminals(home.path()).unwrap(), &name);
         assert!(moved.is_empty(), "{name}: no sessions moved out of it");
-        // Every record legacy kept is of a holder of legacy.
+        // Every record legacy kept is of a holder of legacy, and names no
+        // starter (its terminal's is given as it is adopted).
         let shown = format!("{read_now:?}").replace(&format!(", holder_major: {LEGACY_MAJOR}"), "");
+        let shown = shown
+            .replace(", starter: Unnamed", "")
+            .replace(", ended: []", "")
+            .replace(", token_key_fingerprint: None", "");
         assert_eq!(shown, format!("{:?}", highest_turn_each(sample)), "{name}: read otherwise");
         save_terminals(home.path(), &read_now, &mut kept).unwrap();
         assert_eq!(number_of(&terminals_file(home.path())), FILE_MAJOR, "{name}: written in the file major");
@@ -175,14 +181,35 @@ fn highest_turn_each(t: &v15_terminals::Terminals) -> v15_terminals::Terminals {
 const SAMPLE_HOLDER_MAJOR: u32 = 1;
 
 /// This release's samples of the terminals' records: legacy's, as this
-/// release reads them, each of a holder of major 1.
+/// release reads them, each of a holder of major 1, the last with the
+/// tokens of ended terminals and the token key's fingerprint, which legacy
+/// never kept.
 fn terminals_samples() -> Vec<Terminals> {
+    // Each kind of starter, in turn, across the samples' records.
+    let mut starters = [
+        RecordedStarter::Named(crate::grant::Starter::Key([0xa5; 32])),
+        RecordedStarter::Named(crate::grant::Starter::ThisMachine),
+        RecordedStarter::Unknown,
+        RecordedStarter::Unnamed,
+    ]
+    .into_iter()
+    .cycle();
     let of_major_1 = |t: v15_terminals::Terminals| {
         let mut t = Terminals::from(t);
         t.records.iter_mut().for_each(|r| r.holder_major = SAMPLE_HOLDER_MAJOR);
+        t.records.iter_mut().zip(&mut starters).for_each(|(r, s)| r.starter = s);
         t
     };
-    samples::<v15_terminals::Terminals>().into_iter().map(of_major_1).collect()
+    let mut samples: Vec<Terminals> = samples::<v15_terminals::Terminals>().into_iter().map(of_major_1).collect();
+    let ended = |n: u64, starter| EndedToken { token: format!("{n:032x}"), terminal: n, starter };
+    let last = samples.last_mut().expect("a sample");
+    last.token_key_fingerprint = Some([0x3c; 32]);
+    last.ended = vec![
+        ended(7, RecordedStarter::Named(crate::grant::Starter::Key([0x5a; 32]))),
+        ended(8, RecordedStarter::Unnamed),
+        ended(9, RecordedStarter::Unknown),
+    ];
+    samples
 }
 
 #[test]
@@ -192,7 +219,11 @@ fn reads_sessions_state_until_legacy_goes() {
         let (home, name) = (home(), file("sessions", number));
         put(&name, &sessions_file(home.path()));
         let (read_now, mut kept) = read(load_sessions(home.path()).unwrap(), &name);
-        assert_eq!(format!("{read_now:?}"), format!("{sample:?}"), "{name}: read otherwise");
+        // Legacy's starter was an option: named, or nobody named; it kept
+        // no token's hash.
+        let shown = format!("{read_now:?}").replace("started_by: Named(", "started_by: Some(");
+        let shown = shown.replace("started_by: Unnamed", "started_by: None").replace(", token_hash: None", "");
+        assert_eq!(shown, format!("{sample:?}"), "{name}: read otherwise");
         save_sessions(home.path(), &read_now, &mut kept).unwrap();
         assert_eq!(number_of(&sessions_file(home.path())), FILE_MAJOR, "{name}: written in the file major");
         let (again, _) = read(load_sessions(home.path()).unwrap(), &name);
@@ -201,10 +232,22 @@ fn reads_sessions_state_until_legacy_goes() {
     assert_eq!(crate::golden::folder().names("sessions").len(), samples.len(), "golden files without a sample");
 }
 
+/// This release's samples of the sessions file: legacy's, as this release
+/// reads them, the last terminal of the last naming a starter nobody can
+/// know and carrying its token's hash, which only this release writes.
+fn sessions_samples() -> Vec<SessionsFile> {
+    let mut samples: Vec<SessionsFile> =
+        samples::<v15_sessions::SessionsFile>().into_iter().map(SessionsFile::from).collect();
+    let last = samples.last_mut().and_then(|f| f.sessions.last_mut()).and_then(|s| s.terminals.last_mut());
+    let last = last.expect("a sample with a terminal");
+    last.started_by = RecordedStarter::Unknown;
+    last.token_hash = Some(crate::holder::sweep::TokenHash([0x5c; 32]));
+    samples
+}
+
 #[test]
 fn release_writes_sessions_state_in_its_file_major() {
-    let samples = samples::<v15_sessions::SessionsFile>().into_iter().map(SessionsFile::from);
-    for (number, sample) in (1..).zip(samples) {
+    for (number, sample) in (1..).zip(sessions_samples()) {
         let (home, name) = (home(), file("sessions", number));
         save_sessions(home.path(), &sample, &mut SessionsKept::default()).unwrap();
         golden().check(&name, &std::fs::read(sessions_file(home.path())).unwrap());
