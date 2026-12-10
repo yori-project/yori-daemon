@@ -7,18 +7,19 @@
 
 use super::*;
 use crate::chat::{End, Event};
+use crate::fake::in_major_one;
+use crate::v17::greeting::Opened;
 use proto::m1::{self, Request};
-use proto::settle::answer::{Answer, encode_answer};
-use proto::settle::preamble::PREAMBLE_BYTES;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use proto::major::Major;
 
 /// The channel the daemon opens a chat's watch or a terminal on.
 const OPENED: u16 = 5;
 
-/// The daemon's end of a connection in major 1.
+/// The daemon's end of a connection in major 1, and the hello it heard.
 struct OneDaemon {
     rd: proto::Reader<ReadHalf<DuplexStream>>,
     wr: proto::Writer<WriteHalf<DuplexStream>>,
+    hello: m1::Hello,
 }
 
 impl OneDaemon {
@@ -58,31 +59,42 @@ async fn connected_in_major_one() -> (Arc<Core>, OneDaemon) {
     (core, d)
 }
 
+/// The hello in major 1 lists the capabilities this client reads, each
+/// once and registered for the client protocol: never the daemon's list,
+/// which holds `in-place`, an answer only `yori restart` asks for. The
+/// daemon doesn't act on a hello's list yet: this holds what the client
+/// says it reads for when it does.
+#[tokio::test]
+async fn the_hello_lists_what_this_client_reads() {
+    let (_core, d) = connected_in_major_one().await;
+    assert_eq!(d.hello.capabilities, crate::CAPABILITIES_READ);
+    let registered = proto::capability::CLIENT_PROTOCOL;
+    for (i, c) in d.hello.capabilities.iter().enumerate() {
+        assert!(registered.contains(&c.as_str()), "{c} isn't registered for the client protocol");
+        assert!(!d.hello.capabilities[..i].contains(c), "{c} said twice");
+    }
+    assert!(!d.hello.capabilities.iter().any(|c| c == proto::capability::IN_PLACE), "this client never reads it");
+}
+
 /// A client greeted in major 1 by a daemon the test plays, its
 /// subscription with id `id` answered with the frame `answer(id)`: the
 /// client, what establishing the connection gave, and the daemon.
 async fn establishing(answer: impl FnOnce(u64) -> Vec<u8>) -> (Arc<Core>, Result<(), Error>, OneDaemon) {
     let core = new_core();
-    core.for_tests.speaks_major_one.store(true, std::sync::atomic::Ordering::Relaxed);
     let (client, daemon) = tokio::io::duplex(64 << 10);
     let (cr, cw) = tokio::io::split(client);
-    let (mut dr, mut dw) = tokio::io::split(daemon);
+    let (dr, dw) = tokio::io::split(daemon);
     let serve = async {
-        let mut preamble = [0; PREAMBLE_BYTES];
-        dr.read_exact(&mut preamble).await.unwrap();
-        dw.write_all(&encode_answer(&Answer::Chosen(1))).await.unwrap();
-        let mut d = OneDaemon { rd: proto::reader(dr), wr: proto::writer(dw) };
-        let hello = proto::recv_frame(&mut d.rd).await.unwrap().expect("a hello");
-        m1::decode_hello(&hello).unwrap();
-        let capabilities = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-        let build = proto::Build { release: "0.1.2".into(), build: "b".into() };
-        let welcome = m1::Welcome { client_id: 1, role: proto::Role::Owner, capabilities, build };
-        d.send_frame(m1::encode_greeting(&m1::Greeting::Welcome(welcome))).await;
+        let mut rd = proto::reader(dr);
+        let hello = in_major_one::hello(&mut rd).await.expect("a hello");
+        let mut d = OneDaemon { rd, wr: proto::writer(dw), hello };
+        in_major_one::welcome(&mut d.wr).await.expect("welcomed");
         let (0, ClientMsg::Subscribe { id, .. }) = d.next().await else { panic!("no subscription") };
         d.send_frame(answer(id)).await;
         d
     };
-    let (established, d) = tokio::join!(core.establish(Box::new(cr), Box::new(cw), LOCAL, None), serve);
+    let opened = Opened { halves: (Box::new(cr), Box::new(cw)), major: Major::One };
+    let (established, d) = tokio::join!(core.establish(opened, LOCAL, None), serve);
     (core, established.map(|_| ()), d)
 }
 

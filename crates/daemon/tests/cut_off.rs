@@ -201,7 +201,7 @@ async fn dial_unwelcomed_with(
         ServerMsg::Key { key, .. } => yori_net::PublicKey::from_bytes(key.key).unwrap(),
         other => panic!("{other:?}"),
     };
-    let dialer = Dialer::new(key.clone(), timers);
+    let dialer = Dialer::new(key.clone(), timers).offering_legacy();
     let expect = yori_net::tls::Expect::Key(server);
     let conn = dialer.dial("studio", &[at.to_string()], expect, yori_net::quic::ALPN).await.unwrap();
     let (send, recv) = conn.open_stream().await.unwrap();

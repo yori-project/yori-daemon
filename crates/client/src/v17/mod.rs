@@ -32,7 +32,9 @@ pub(crate) mod exec;
 #[cfg(test)]
 mod fake;
 pub(crate) mod files;
+mod greeting;
 mod hearing;
+mod here;
 pub(crate) mod history;
 pub(crate) mod home_relay;
 pub(crate) mod home_socket;
@@ -40,8 +42,6 @@ mod joined;
 pub(crate) mod link;
 mod listing;
 pub(crate) mod machines;
-#[cfg(feature = "test-hooks")]
-mod major_one;
 pub(crate) mod nearby;
 mod orchestrate;
 mod owner_news;
@@ -121,22 +121,19 @@ struct Remote {
 
 impl Remote {
     /// `machine`, as this home's daemon lists it, dialed with the home's
-    /// `key`, waiting for `dialing` before each dial when given, saying
-    /// and hearing what `dials` gives.
-    fn of(
-        machine: &proto::MachineInfo,
-        key: yori_net::DeviceKey,
-        dialing: Option<Arc<tokio::sync::Semaphore>>,
-        dials: &crate::Dials,
-    ) -> Result<Remote, Error> {
+    /// `key` as `options` say: waiting for their `dialing` before each dial
+    /// when given, saying and hearing what their `dials` give, offering the
+    /// majors they offer.
+    fn of(machine: &proto::MachineInfo, key: yori_net::DeviceKey, options: &Options) -> Result<Remote, Error> {
         let listed = home_socket::Listed::of(machine)?;
+        let dialer = options.dials.dialer(key, yori_net::quic::Timers::default());
         Ok(Remote {
             name: listed.reach.name.clone(),
             key: listed.reach.key,
             listed: Mutex::new(listed),
-            dialer: dials.dialer(key, yori_net::quic::Timers::default()),
+            dialer: options.offers.dialer(dialer),
             transport: Transport { owns_machine: matches!(machine.gives, proto::Gives::Owner) },
-            dialing,
+            dialing: options.dialing.clone(),
         })
     }
 }
@@ -158,6 +155,8 @@ pub(crate) struct Core {
     /// Start this machine's daemon again once none comes back after a
     /// connection ended ([`Options::start_again`]).
     start_again: bool,
+    /// The majors it offers ([`Options::offers`]).
+    offers: crate::options::Offers,
     way: Way,
     /// The name this client says hello with.
     name: String,
@@ -246,6 +245,7 @@ impl Core {
             daemon: Daemon::new(options.home, options.yori, options.env),
             dials_with: options.dials,
             start_again: options.start_again,
+            offers: options.offers,
             way,
             name: options.name.unwrap_or_else(default_name),
             link: watch::channel(None).0,

@@ -36,7 +36,9 @@ use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, Command, DaemonArgs, On, SharingCommand};
 use conn::connect;
-pub use conn::{Conn, HELLO_WAIT, Rd, Settled, Speech, Wr, hello, hello_over, settle_here, speaks, user_name};
+pub use conn::{
+    Conn, HELLO_WAIT, Rd, Settled, Speech, Wr, hello, hello_in_legacy, hello_over, settle_here, speaks, user_name,
+};
 pub use ls::list;
 use ls::listing;
 pub(crate) use ls::role_word;

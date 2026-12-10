@@ -2334,7 +2334,10 @@ your user there, and pairing it in the same step.
   to it (one that can't take over is refused, naming what blocks it, and
   nothing changes), then it replaces the old one and `yori restart` runs there,
   keeping every terminal (`studio: restarted onto 0.1.0 (build …); 1
-  terminal kept`), and it ends `updated and connected: …`. A daemon its
+  terminal kept`, then a line for each file the new daemon left as it is
+  or set aside, as `yori holders` says them: `studio: trust file left as
+  it is: it is in file major 2, newer than this release reads`), and it
+  ends `updated and connected: …`. A daemon its
   user unit or launch agent started restarts **in place**: the new build
   replaces it in the same process, so the unit keeps it as its main process
   (and restarts it if it fails), every terminal kept exactly: `studio:
@@ -2409,7 +2412,9 @@ your user there, and pairing it in the same step.
   `uninstall`; its `items` are the numbered lines as printed, without
   their numbers), `question` and `answer` (`go-on`, `linger`), `step`
   (`begin` and `done` around `copy`, `start` or `restart`, `trust`,
-  `record` and `dial`, `text` the line it printed then or null), and last
+  `record` and `dial`, `text` the line it printed then or null; for
+  `restart` every line it printed then, joined by newlines: the summary,
+  then each file the new daemon left as it is or set aside), and last
   exactly one of `done` and `failed`. `failed` ends every run that ends
   with an error, refusals included: `why` is the error as printed, and
   `undone` what a failed fresh install took back (`nothing of Yori was

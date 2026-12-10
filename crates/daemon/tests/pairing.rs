@@ -521,7 +521,7 @@ async fn one_attempt_per_address_within_the_spacing_and_the_owners_devices_are_n
     let (_, trusted) = s.ask(|id| ClientMsg::TrustAdd { id, key, name: "desk".into() }).await;
     assert!(matches!(trusted, ServerMsg::Trusted { .. }), "{trusted:?}");
     let server = yori_net::PublicKey::from_bytes(s.key().await.key).unwrap();
-    let dialer = yori_net::quic::Dialer::new(device, yori_net::quic::Timers::default());
+    let dialer = yori_net::quic::Dialer::new(device, yori_net::quic::Timers::default()).offering_legacy();
     let conn = dialer
         .dial("studio", &[at], yori_net::tls::Expect::Key(server), yori_net::quic::ALPN)
         .await

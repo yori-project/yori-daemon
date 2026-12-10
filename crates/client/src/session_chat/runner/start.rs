@@ -70,11 +70,15 @@ pub(crate) async fn start(start: Start, commands: mpsc::Receiver<Command>) {
         }
     };
     let place = Place { home, machine, session, client: mark.id(), began: clock.now() };
+    // Held until the mark is gone: the caller hears the runner's end (its
+    // events closing) only once nothing of it writes to the folder.
+    let ending = events.clone();
     let runner = Runner::new(core, place, clock, events);
     runner.begin(backlog, first, Heard { watch, commands }).await;
     // Its mark goes as it ends, under the folder's lock (which may be
     // another client's for a moment), off the async threads.
     joined(tokio::task::spawn_blocking(move || mark.end()).await);
+    drop(ending);
 }
 
 /// What a blocking task gave back: nothing if the runtime shut down

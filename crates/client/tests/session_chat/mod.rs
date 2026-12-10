@@ -40,7 +40,9 @@ use crate::support::{Machine, WAIT, within};
 use std::path::Path;
 use yori_client::chat::DeviceKey;
 use yori_client::session_chat::{Backlog, ChatEvent, ChatStatus, Entry, Happened, NotAccepted, SessionChat, Standing};
-use yori_client::{Client, InviteEvent, PairWith, PairingEvent, Role, SessionId, Size, StartTerminal, Started};
+use yori_client::{
+    Client, InviteEvent, Options, PairWith, PairingEvent, Role, SessionId, Size, StartTerminal, Started,
+};
 
 /// A session's chat as one client sees it: everything it was told.
 pub struct Chatting {
@@ -60,6 +62,13 @@ impl Chatting {
     pub fn open(client: &Client, session: &SessionId) -> Chatting {
         let chat = client.chat(session, Backlog::All).expect("the chat opens");
         Chatting { chat, seen: Vec::new(), machine: client.state(), accepts_the_machine: true }
+    }
+
+    /// Stop this client's work on the chat, as dropping it does, once
+    /// nothing of it writes to its home's chat folder any more: before a
+    /// test changes that folder by hand.
+    pub async fn close(self) {
+        within("the chat to stop", self.chat.close_for_tests()).await;
     }
 
     /// As [`Chatting::open`], nobody here accepting any offered welcome.
@@ -205,6 +214,19 @@ pub async fn let_in(
     name: &str,
     role: Role,
 ) -> Client {
+    let_in_as(studio, owner, session, home, (name, role), |options| options).await
+}
+
+/// [`let_in`], their client of `studio` connecting with the options
+/// `client` makes of their home's.
+pub async fn let_in_as(
+    studio: &Machine,
+    owner: &Client,
+    session: &SessionId,
+    home: &Machine,
+    (name, role): (&str, Role),
+    client: fn(Options) -> Options,
+) -> Client {
     let local = home.connect(name).await;
     let ten = std::time::Duration::from_secs(600);
     let mut invitation =
@@ -224,7 +246,7 @@ pub async fn let_in(
             other => panic!("not let in: {other:?}"),
         }
     }
-    within("reaching it", Client::connect_to_with(home.options(name), &joined.machine.name)).await.unwrap()
+    within("reaching it", Client::connect_to_with(client(home.options(name)), &joined.machine.name)).await.unwrap()
 }
 
 /// The chat's own files of `home`: each chat's state, by chat.

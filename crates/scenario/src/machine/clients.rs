@@ -3,7 +3,7 @@
 
 use super::runtime::Grants;
 use super::{Kind, Machine};
-use crate::client::{self, Client, Reply};
+use crate::client::{self, Client, Opened, Reply};
 use crate::wait::CHECK_TIMEOUT;
 use anyhow::{Context as _, Result, bail};
 use yori_proto::{ClientMsg, DaemonStatus, Role};
@@ -49,14 +49,24 @@ impl Machine {
                         self.0.name
                     );
                 }
-                let stream = tokio::net::UnixStream::connect(self.socket())
+                let socket = self.socket();
+                let connect = || async { Ok(tokio::net::UnixStream::connect(&socket).await?.into_split()) };
+                let opened = Opened::settled(connect, CHECK_TIMEOUT)
                     .await
                     .with_context(|| format!("connecting to {}'s daemon", self.0.name))?;
-                Client::connect(stream.into_split(), name, (role, None), steps, CHECK_TIMEOUT).await
+                Client::connect(opened, name, (role, None), steps, CHECK_TIMEOUT).await
             }
             Kind::Added(added) => {
                 let (stream, grants) = added.admit(role, key, shared)?;
-                Client::connect(tokio::io::split(stream), name, (role, grants), steps, CHECK_TIMEOUT).await
+                // A daemon in this process is this build, which answers the
+                // preamble: there is no second connection to fall back on.
+                let mut admitted = Some(tokio::io::split(stream));
+                let connect = || {
+                    let halves = admitted.take().ok_or_else(|| std::io::Error::other("it answered no preamble"));
+                    async { halves }
+                };
+                let opened = Opened::settled(connect, CHECK_TIMEOUT).await?;
+                Client::connect(opened, name, (role, grants), steps, CHECK_TIMEOUT).await
             }
         }
     }

@@ -5,7 +5,6 @@
 use crate::{
     Client, Code, Error, Fingerprint, Nearby, NearbyEvent, PairPeer, PairWith, PairingEvent, Runtime, session_chat, v17,
 };
-use bytes::Bytes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::mpsc;
@@ -192,9 +191,7 @@ impl Pairing {
         if attempt == 0 {
             return Err(Error::NotAnswered("no code has been shown yet: there is nothing to confirm".into()));
         }
-        let frame = yori_proto::encode_on(self.channel, &ClientMsg::PairConfirm { attempt, yes })
-            .map_err(|e| Error::NotAnswered(format!("{e:#}")))?;
-        self.link.out_now(Bytes::from(frame))
+        self.link.send_now(self.channel, &ClientMsg::PairConfirm { attempt, yes })
     }
 }
 

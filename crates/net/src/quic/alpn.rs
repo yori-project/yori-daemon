@@ -48,12 +48,13 @@ pub(super) const LISTED: &[&[u8]] =
     &[ALPN_MOVABLE_1, ALPN_1, ALPN_MOVABLE, ALPN, ALPN_PAIR_1, ALPN_PAIR, ALPN_MOVE_1, ALPN_MOVE, ALPN_MAJORS];
 
 /// What a dialer offers for the client protocol, newest major first, then
-/// [`ALPN_MAJORS`]: legacy's name alone until major 1 carries every
-/// message (each area's messages move into it one by one).
-pub(super) const OFFERED: &[&[u8]] = &[ALPN, ALPN_MAJORS];
+/// [`ALPN_MAJORS`]: a listener of this flow chooses major 1, and one of
+/// 0.1.1, which lists legacy's name alone, chooses that.
+pub(super) const OFFERED: &[&[u8]] = &[ALPN_1, ALPN, ALPN_MAJORS];
 
-/// [`OFFERED`] on a connection that can move.
-pub(super) const OFFERED_MOVABLE: &[&[u8]] = &[ALPN_MOVABLE, ALPN, ALPN_MAJORS];
+/// [`OFFERED`] on a connection that can move: within each major the
+/// movable name first, as a listener lists them.
+pub(super) const OFFERED_MOVABLE: &[&[u8]] = &[ALPN_MOVABLE_1, ALPN_1, ALPN_MOVABLE, ALPN, ALPN_MAJORS];
 
 /// What a dialer offers for pairing and joining, newest major first, then
 /// [`ALPN_MAJORS`].

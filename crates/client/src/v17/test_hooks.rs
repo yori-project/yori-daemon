@@ -1,11 +1,13 @@
 //! What tests reach into a client by: counters of what it did, and ways
 //! to have a machine, a connection or the network act as a test needs.
 
+use super::greeting::Opened;
 use super::{Core, LOCAL, Rd, Way, Wr};
 use crate::{Error, Options};
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use yori_proto::major::Major;
 
 /// What tests have a client do that no person can choose.
 #[cfg(feature = "test-hooks")]
@@ -14,28 +16,29 @@ pub(super) struct ForTests {
     /// Every closing packet's reason is taken as lost, as one the network
     /// dropped ([`Core::lose_close_reasons`]).
     pub(super) loses_close_reasons: AtomicBool,
-    /// Each connection offers major 1 and is greeted in it
-    /// ([`crate::Client::connect_in_major_one_for_tests`]).
-    pub(super) speaks_major_one: AtomicBool,
 }
 
 #[cfg(feature = "test-hooks")]
 impl crate::Client {
-    /// Tests only: [`crate::Client::connect_with`], each connection
-    /// offering major 1 and greeted in it, which clients don't offer
-    /// until it carries every message they send. A seam for tests, never
-    /// a setting.
-    pub async fn connect_in_major_one_for_tests(options: Options) -> Result<crate::Client, Error> {
-        let core = Core::new(options, Way::Local);
-        core.for_tests.speaks_major_one.store(true, Ordering::Relaxed);
-        let runtime = Arc::new(crate::Runtime::new()?);
-        let (core, task) = runtime.run(Core::connect_as(core)).await??;
-        runtime.tasks.lock().unwrap().push(task);
-        Ok(crate::Client { core, runtime })
+    /// Tests only: the protocol major this client's connection speaks,
+    /// as it settled when it was made; `None` while it has none.
+    pub fn major_for_tests(&self) -> Option<Major> {
+        self.core.major()
     }
 }
 
 impl Core {
+    /// Tests only: the protocol major the connection now speaks, settled
+    /// as it was made; `None` while there is none.
+    #[cfg(feature = "test-hooks")]
+    pub fn major(&self) -> Option<Major> {
+        let link = self.link.borrow().clone()?;
+        Some(match link.speech {
+            super::speech::Speech::Legacy => Major::Legacy,
+            super::speech::Speech::One => Major::One,
+        })
+    }
+
     /// Tests only: how many doubts ended with the connection kept, with
     /// a fresh one in its place, with it ended, and with it left to its
     /// timers.
@@ -91,11 +94,12 @@ impl Core {
         }
     }
 
-    /// Tests only: say hello on `r` and `w` as on this machine's socket,
-    /// and subscribe ([`Core::establish`]).
+    /// Tests only: say hello on `r` and `w` as on this machine's socket
+    /// to a daemon that didn't answer the preamble, in legacy, and
+    /// subscribe ([`Core::establish`]).
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) async fn establish_for_tests(self: &Arc<Self>, r: Rd, w: Wr) -> Result<(), Error> {
-        self.establish(r, w, LOCAL, None).await
+        self.establish(Opened { halves: (r, w), major: Major::Legacy }, LOCAL, None).await
     }
 
     /// Tests only: drop the connection and stay away until `hold` is false.

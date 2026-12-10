@@ -33,6 +33,11 @@ const START_WAIT: Duration = Duration::from_secs(20);
 /// `scripts/install.sh` installs anyway.
 pub const TOO_OLD_TO_HAND_OVER: i32 = 3;
 
+/// How `yori restart`'s summary of what happened begins. The lines after
+/// it are the files the new daemon left as it is or set aside, so `yori
+/// connect` says the summary and those, of a restart it runs on a server.
+pub const RESTARTED_ONTO: &str = "restarted onto";
+
 /// The capability of a daemon that restarts in place when its service
 /// manager started it.
 const IN_PLACE: &str = "in-place";
@@ -46,6 +51,14 @@ enum Running {
 }
 
 impl Running {
+    /// `conn`, as the major it settled on.
+    fn of(conn: Conn) -> Running {
+        match conn.speech {
+            crate::Speech::One => Running::One(conn),
+            crate::Speech::Legacy => Running::Legacy(conn),
+        }
+    }
+
     /// The running daemon: in major 1 when it answers the preamble, else in
     /// legacy ([`Running::legacy`]).
     async fn connect(stream: UnixStream, me: &str) -> Result<Running> {
@@ -60,7 +73,7 @@ impl Running {
     /// version it speaks: then this exits with [`TOO_OLD_TO_HAND_OVER`]
     /// and says what to do.
     async fn legacy(stream: UnixStream, me: &str) -> Result<Running> {
-        let e = match crate::hello(stream).await {
+        let e = match crate::hello_in_legacy(stream).await {
             Ok(conn) => return Ok(Running::Legacy(conn)),
             Err(e) => e,
         };

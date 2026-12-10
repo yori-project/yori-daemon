@@ -251,9 +251,13 @@ on the transport.
 
 **The protocol major** is settled before the first message. Legacy, the
 protocol of 0.1.1 that the versions below describe, is major 0; major 1
-frames Protocol Buffers envelopes. This build speaks both. Its clients
-still say legacy's hello until major 1 carries every area's messages;
-its daemon answers either.
+frames Protocol Buffers envelopes. This build speaks both: its daemon
+answers either, and its clients (the client crate, `yori`'s own
+connection and the scenario harness's) offer major 1 and speak
+whichever major settles. With a daemon of this build every connection
+settles major 1; with one of 0.1.1, legacy: on this machine's socket that
+daemon answers no preamble, and across the network it agrees on a name of
+legacy's.
 
 - *On this machine's socket* the client writes a **preamble** first:
   `YORI` (`59 4F 52 49`), then the lowest and the highest major it speaks
@@ -271,7 +275,15 @@ its daemon answers either.
   word, and may write a legacy refusal before reading anything, so a
   client reads an answer that doesn't begin `YORI`, or none (end of file,
   a reset, a broken pipe), as a daemon of 0.1.1, and says its legacy hello
-  once on a new connection. A connection refused at its hello (a terminal
+  once on a new connection. A daemon of 0.1.1 handing its socket over to a
+  later one in between leaves that connection in legacy with the later
+  daemon: the client crate asks its status there, and when its release is
+  past 0.1.1 settles again, once, on a fresh connection with the preamble
+  (a client that isn't an Owner of the machine isn't told the release, and
+  stays). An answer that begins `YORI` and can't be read (a major the
+  client didn't offer, a refusal past its bound) is no daemon for the
+  client, never reached again; only a connection lost while settling is
+  tried again. A connection refused at its hello (a terminal
   whose starter has lost access here) is refused in the major it settled.
 - *Over the network* the connection's ALPN carries the major (Transports,
   below). A connection settled on `yori-majors` shares no major: the
@@ -298,6 +310,10 @@ in `crates/proto/proto`): `ToDaemon { channel = 1, id = 2, oneof message
 capabilities }` (no version: the major is settled) and `Welcome {
 client_id, role, capabilities, build { release, build } }` or `Refused {
 why }`; at most 256 capabilities of at most 64 bytes each. The hello's
+`capabilities` are what the client reads (the client crate's own list,
+with `in-place` added by `yori`'s connection, which alone asks to
+restart in place), never the daemon's list; the daemon doesn't act on
+them yet. The welcome's are what the daemon can do. The hello's
 frame is held to 64 KiB, before anything in it is decoded: a longer one
 is answered `Refused` (`a hello is at most 65536 bytes`) and the
 connection ends. Since the
@@ -310,11 +326,10 @@ on channel 0 with its id, and the connection carries on. `Refused` is
 only ever a connection's refusal, at its hello: after the greeting a
 client takes one as an error. A request's id is never 0, which says
 "no id": a client numbers its requests from 1. A second hello, or a
-frame that isn't an envelope, ends the connection. Each area's
-messages join the `oneof`s as they move into major 1; until then every
-request of an area not moved yet is answered `Unsupported`.
+frame that isn't an envelope, ends the connection. Every client
+message is in major 1, each area's in its own file:
 
-Moved so far: **sessions and terminals** (`answers`, `sessions`,
+**sessions and terminals** (`answers`, `sessions`,
 `terminals`, `channel`, `control` and `status` in
 `crates/proto/proto/yori/client/m1`): subscribing and the listing's
 snapshots and events, creating, starting, joining, leaving, attaching
@@ -417,8 +432,8 @@ daemon's refusal), so no request waits for ever, and an unreadable
 answer to the subscription is no daemon to work with (`NoDaemon`); so
 does the daemon saying it doesn't know a request (`Unsupported`), and a
 request the daemon refused by itself (`RequestRefused`) is the daemon's
-refusal. `yori`'s own major 1 connection (`yori restart`, `yori
-holders`) tells them apart alike. One
+refusal. `yori`'s own connection (`yori restart`, `yori holders` and
+the rest of its own requests), in major 1, tells them apart alike. One
 on another channel is logged too: an answer that opened that channel
 leaves its request not answered, and the channel is closed again, so the daemon stops what it runs there;
 one on a channel the client opened is an error to whatever reads that
@@ -445,7 +460,9 @@ damaged as it started (`FileSetAside { kind, copy? }`), where its copy was
 moved (none: it couldn't be, and is left as it is, never written);
 `yori holders` says each in a line of its own after its holders (`trust
 file left as it is: it is in file major 2, newer than this release
-reads`, `sessions file was damaged: set aside, its copy is at …`). What
+reads`, `sessions file was damaged: set aside, its copy is at …`), and
+`yori restart` the same lines after its summary, of the daemon it
+restarted onto. What
 such a file held is lost to the daemon: a damaged `sessions` file's
 sessions ended, but those whose terminals still run. Legacy's status says
 the same as before, without the files left alone or set aside, its build with the numbers
@@ -485,11 +502,6 @@ is not refused: the daemon holds it at the most, as in legacy. A
 terminal's history from before attaching is `Attach`'s `history` lines
 and `History { bytes, last }` on its channel, carried with the sessions
 and terminals.
-
-The client crate speaks
-this in major 1 as well, but offers legacy until major 1 carries every
-area; its tests reach major 1 through a seam for tests only
-(`Client::connect_in_major_one_for_tests`, with `test-hooks`).
 
 **The handshake** in legacy is the same in every version, so any build
 reads another's version:
@@ -3421,10 +3433,10 @@ relay", "Who is at a relay, and who is dialed through one").
     newest major both speak wins with no retry. A dialer offers one
     purpose's names, newest first, then `yori-majors`, settled on only
     when nothing else is shared (Framing, above): pairing and joining
-    offer `yori-pair/1, yori-pair`, a move `yori-move/1, yori-move`;
-    the client protocol's dials offer legacy's names alone until major 1
-    carries every area's messages. Each connection's messages are in the
-    major its own name settled. `yori-majors` connections have places of their
+    offer `yori-pair/1, yori-pair`, a move `yori-move/1, yori-move`,
+    the client protocol `yori/1, yori` (`yori-movable/1, yori/1,
+    yori-movable, yori` where its connection may move). Each
+    connection's messages are in the major its own name settled. `yori-majors` connections have places of their
     own: at most 8 open at once and 2 from one address, so strangers
     asking never take pairing's or a trusted key's. A dialer allows the
     listener the one unidirectional stream its frame needs. Any other

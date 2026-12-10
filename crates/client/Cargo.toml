@@ -37,10 +37,11 @@ tracing.workspace = true
 
 [features]
 # Hooks only tests use (`Client::hold_disconnected`, `MemberId::for_tests`,
-# and `fake`, a daemon a test plays); the contract tests turn it on through
-# the dev-dependency on this crate below, the app's and `yori`'s tests
-# through theirs. Nothing shipped has it.
-test-hooks = []
+# `fake`, a daemon a test plays, and `Options::offering_legacy_alone`, a
+# client as 0.1.1's, whose dials need the network crate's hook too); the
+# contract tests turn it on through the dev-dependency on this crate below,
+# the app's and `yori`'s tests through theirs. Nothing shipped has it.
+test-hooks = ["yori-net/test-hooks"]
 
 [dev-dependencies]
 # Golden bytes: 0.1.1's chat files, which `legacy` is held to.

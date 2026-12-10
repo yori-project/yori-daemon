@@ -9,11 +9,10 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 /// How a connection speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Speech {
-    /// Legacy: postcard, as 0.1.1 speaks it.
+    /// Legacy: postcard, as 0.1.1 speaks it, to a daemon of 0.1.1.
     Legacy,
-    /// Major 1: Protocol Buffers envelopes. `yori restart` and `yori
-    /// holders` say it to a daemon of this flow, for what legacy no longer
-    /// may.
+    /// Major 1: Protocol Buffers envelopes, which every connection of
+    /// `yori` to a daemon of this flow settles.
     One,
 }
 

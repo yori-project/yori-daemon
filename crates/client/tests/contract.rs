@@ -14,6 +14,7 @@
 use crate::support;
 
 use support::{Machine, Pane, Seen, eventually, find, holds, until_listed, within};
+use yori_client::fake::in_major_one;
 use yori_client::{
     Client, Error, Event, Feature, MachineState, PairWith, PairingEvent, Size, StartTerminal, Started, TerminalId,
     TerminalState,
@@ -1021,7 +1022,7 @@ async fn a_command_lines_own_connection_tells_its_home_each_period_it_answers_an
     // The home here is a stand-in that notes what it is told; the period
     // 300 ms.
     use std::sync::{Arc, Mutex};
-    use yori_proto::{ClientMsg, Greeting, Hello, ServerMsg, Welcome};
+    use yori_proto::{ClientMsg, ServerMsg};
     let (laptop, studio) = (Machine::new(), Machine::quick());
     let _here = laptop.connect("alice").await;
     let _bob = studio.connect("bob").await;
@@ -1043,12 +1044,13 @@ async fn a_command_lines_own_connection_tells_its_home_each_period_it_answers_an
     )
     .await
     .unwrap();
+    assert_eq!(quic.major(), Some(yori_proto::major::Major::One));
     let (send, recv) = quic.open_stream().await.unwrap();
     let (mut rd, mut wr) = (yori_proto::reader(recv), yori_proto::writer(send));
-    yori_proto::send_hello(&mut wr, &Hello { version: yori_proto::PROTOCOL_VERSION, name: "alice".into() })
-        .await
-        .unwrap();
-    assert!(matches!(yori_proto::recv_greeting(&mut rd).await.unwrap(), Some(Greeting::Welcome(_))));
+    let hello = yori_proto::m1::Hello { name: "alice".into(), capabilities: Vec::new() };
+    yori_proto::send_frame(&mut wr, yori_proto::m1::encode_hello(&hello).into()).await.unwrap();
+    let greeting = yori_proto::recv_frame(&mut rd).await.unwrap().expect("a greeting");
+    assert!(matches!(yori_proto::m1::decode_greeting(&greeting).unwrap(), yori_proto::m1::Greeting::Welcome(_)));
 
     // The stand-in home: what each connection to it says.
     let mut template = *b"/tmp/yori-XXXXXX\0";
@@ -1063,19 +1065,14 @@ async fn a_command_lines_own_connection_tells_its_home_each_period_it_answers_an
     let serving = tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
-            let (r, w) = stream.into_split();
-            let (mut rd, mut wr) = (yori_proto::reader(r), yori_proto::writer(w));
-            let _hello = yori_proto::recv_hello(&mut rd).await.unwrap().unwrap();
-            let capabilities = yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-            let welcome = Welcome { client_id: 1, role: yori_proto::Role::Owner, capabilities };
-            yori_proto::send_greeting(&mut wr, &Greeting::Welcome(welcome)).await.unwrap();
-            let (id, what) = match yori_proto::recv_on(&mut rd).await.unwrap() {
+            let in_major_one::Greeted { mut rd, mut wr, .. } = in_major_one::greeted(stream).await.expect("greeted");
+            let (id, what) = match in_major_one::recv(&mut rd).await {
                 Some((_, ClientMsg::MachineReached { id, refused: Some(why), .. })) => (id, Err(why)),
                 Some((_, ClientMsg::ReachedMachine { id, kind, .. })) => (id, Ok(kind)),
                 other => panic!("not told of a machine as this daemon's version would be: {other:?}"),
             };
             noted.lock().unwrap().push(what);
-            yori_proto::send_on(&mut wr, 0, &ServerMsg::Done { id }).await.unwrap();
+            in_major_one::send(&mut wr, 0, &ServerMsg::Done { id }).await.expect("answered");
         }
     });
     let telling = tokio::spawn(yori_client::reach::keep_home_told(
@@ -2395,24 +2392,17 @@ async fn a_machine_sending_a_big_snapshot_slowly_but_steadily_is_waited_for() {
         use tokio::io::AsyncWriteExt as _;
         let (mut send, recv) = conn.accept_stream(std::time::Duration::from_secs(10)).await.unwrap();
         let mut rd = yori_proto::reader(recv);
-        yori_proto::recv_hello(&mut rd).await.unwrap();
-        let welcome = yori_proto::Welcome {
-            client_id: 1,
-            role: yori_proto::Role::Owner,
-            capabilities: yori_proto::CAPABILITIES.iter().map(|c| c.to_string()).collect(),
-        };
-        yori_proto::send_greeting(&mut yori_proto::writer(&mut send), &yori_proto::Greeting::Welcome(welcome))
-            .await
-            .unwrap();
+        in_major_one::hello(&mut rd).await.expect("a hello");
+        in_major_one::welcome(&mut yori_proto::writer(&mut send)).await.expect("welcomed");
         let id = loop {
-            let (_, msg) = yori_proto::recv_on::<_, yori_proto::ClientMsg>(&mut rd).await.unwrap().unwrap();
+            let (_, msg) = in_major_one::recv(&mut rd).await.expect("a subscription");
             if let yori_proto::ClientMsg::Subscribe { id, .. } = msg {
                 break id;
             }
         };
         let snapshot = yori_proto::ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 0, sessions, pins: None };
         let mut framed = yori_proto::writer(Vec::new());
-        yori_proto::send_on(&mut framed, 0, &snapshot).await.unwrap();
+        yori_proto::send_frame(&mut framed, in_major_one::frame(0, &snapshot).into()).await.unwrap();
         let bytes = framed.into_inner();
         assert!(bytes.len() > 1 << 20, "{} bytes", bytes.len());
         // Steadily: a piece every half second, the last half a second past

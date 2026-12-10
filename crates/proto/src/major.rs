@@ -45,6 +45,17 @@ pub const SPOKEN: Majors = Majors { lowest: Major::Legacy.number(), highest: Maj
 /// and what its daemon answers a preamble from.
 pub const SPOKEN_AFTER_LEGACY: Majors = Majors { lowest: Major::One.number(), highest: Major::One.number() };
 
+/// The last release whose daemon speaks legacy alone: every later one
+/// answers the preamble.
+const LEGACY_ALONE_UNTIL: &str = "0.1.1";
+
+/// Whether a daemon of `release` (`0.1.2`, as its status says it)
+/// answers the preamble: a release past the last that spoke legacy
+/// alone. One that can't be read as a release is taken as not.
+pub fn answers_the_preamble(release: &str) -> bool {
+    crate::release::is_newer(release, LEGACY_ALONE_UNTIL)
+}
+
 impl Majors {
     /// Whether `major` is one of these.
     pub fn contains(self, major: u8) -> bool {

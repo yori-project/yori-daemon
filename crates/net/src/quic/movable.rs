@@ -73,7 +73,7 @@ impl Dialer {
     /// relay's straight attempts): the names of one that can move
     /// ([`ALPN_MOVABLE`](super::ALPN_MOVABLE)) first.
     pub(super) fn offers_movable<'a>(&self, alpn: &'a &'a [u8]) -> &'a [&'a [u8]] {
-        self.offering.unwrap_or(Dialer::offered_from(alpn, OFFERED_MOVABLE))
+        self.offering_movable.unwrap_or(Dialer::offered_from(alpn, OFFERED_MOVABLE))
     }
 
     /// `client`, the client protocol's names, for `alpn` if it is the

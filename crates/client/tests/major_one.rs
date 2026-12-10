@@ -1,10 +1,13 @@
-//! The client in major 1, against a real daemon: sessions and terminals,
-//! a session's layout, the pins and the private move, histories, how the
-//! last update went, exec and files (`files`), what an agent asks
-//! (`orchestration`) and worktrees (`worktrees`) said in major 1 reach the
-//! same daemon, and the same terminals, as a legacy client's. Clients
-//! offer legacy until they are moved to major 1 for good, so these connect
-//! through the crate's seam for tests.
+//! The client in major 1, against a real daemon of this build, which every
+//! client of this build reaches in major 1: on this machine's socket by
+//! the preamble, over the network by the protocol name (`remote`, an
+//! Editor of another machine). Sessions and terminals, a session's layout,
+//! the pins and the private move, histories, how the last update went,
+//! exec and files (`files`), what an agent asks (`orchestration`) and
+//! worktrees (`worktrees`) said in major 1 reach the same daemon, and the
+//! same terminals, as a legacy client's: one that offers legacy alone, as
+//! 0.1.1's client does, so an app of 0.1.1 beside one of this release
+//! works on one daemon of this release.
 
 use crate::support;
 
@@ -12,17 +15,21 @@ mod access;
 mod files;
 mod history;
 mod orchestration;
+mod remote;
 mod worktrees;
 
 use support::{Machine, Pane, find, until_listed, within};
 use yori_client::{Client, Event, Size, StartTerminal, Started, TerminalId, TerminalState};
+use yori_proto::major::Major;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
 
-/// A client called `name` that offers major 1 and is greeted in it.
+/// A client called `name` of `m`'s socket, which settles major 1 with
+/// its daemon, as every client of this build does.
 async fn in_major_one(m: &Machine, name: &str) -> Client {
-    let connecting = Client::connect_in_major_one_for_tests(m.options(name));
-    within("connecting in major 1", connecting).await.expect("connected in major 1")
+    let client = m.connect(name).await;
+    assert_eq!(client.major_for_tests(), Some(Major::One), "settled on major 1 with this build's daemon");
+    client
 }
 
 async fn start(client: &Client, argv: &[&str]) -> Started {
@@ -48,7 +55,7 @@ async fn attach(client: &Client, terminal: &yori_client::TerminalId) -> Pane {
 #[tokio::test]
 async fn a_client_in_major_one_starts_lists_drives_and_ends_terminals_beside_a_legacy_one() {
     let m = Machine::new();
-    let legacy = m.connect("alice").await;
+    let legacy = m.connect_as_0_1_1("alice").await;
     let one = in_major_one(&m, "alice").await;
     let started = start(&one, &["/bin/cat"]).await;
     // Listed to both, each in its own major.
@@ -79,7 +86,7 @@ async fn a_client_in_major_one_starts_lists_drives_and_ends_terminals_beside_a_l
 #[tokio::test]
 async fn the_daemons_build_is_the_same_in_either_major() {
     let m = Machine::new();
-    let legacy = m.connect("alice").await;
+    let legacy = m.connect_as_0_1_1("alice").await;
     let one = in_major_one(&m, "alice").await;
     let in_legacy = within("the build in legacy", legacy.version()).await.unwrap();
     let in_one = within("the build in major 1", one.version()).await.unwrap();
@@ -90,7 +97,7 @@ async fn the_daemons_build_is_the_same_in_either_major() {
 #[tokio::test]
 async fn how_the_last_update_went_is_the_same_in_either_major() {
     let m = Machine::new();
-    let legacy = m.connect("alice").await;
+    let legacy = m.connect_as_0_1_1("alice").await;
     let one = in_major_one(&m, "alice").await;
     let in_one = within("the last update in major 1", one.last_update()).await.unwrap();
     assert_eq!(in_one, None, "never updated");
@@ -123,7 +130,7 @@ async fn shared_with_two(m: &Machine, legacy: &Client) -> (Started, (Machine, St
 #[tokio::test]
 async fn a_terminal_moved_private_in_major_one_is_listed_in_its_new_session_in_either_major() {
     let m = Machine::new();
-    let legacy = m.connect("alice").await;
+    let legacy = m.connect_as_0_1_1("alice").await;
     let one = in_major_one(&m, "alice").await;
     let (started, _bob) = shared_with_two(&m, &legacy).await;
     let mut listings = [one.sessions().await.unwrap(), legacy.sessions().await.unwrap()];
@@ -145,7 +152,7 @@ async fn a_terminal_moved_private_in_major_one_is_listed_in_its_new_session_in_e
 async fn a_layout_and_a_pin_edited_in_major_one_reach_a_legacy_client() {
     use yori_client::{Arrange, Node, PaneId, PinEdit, PinId, Pinned, Tab, TabId};
     let m = Machine::new();
-    let legacy = m.connect("alice").await;
+    let legacy = m.connect_as_0_1_1("alice").await;
     let one = in_major_one(&m, "alice").await;
     let (started, _bob) = shared_with_two(&m, &legacy).await;
     let pane = PaneId::fresh();

@@ -186,7 +186,7 @@ async fn a_message_set_aside_and_refused_not_kept_is_posted_again_once_the_machi
     let mut first = Chatting::open(&bob, &session);
     first.until_up_to_date_inside().await;
     first.chat.die_while_sending_for_tests("set aside", Dying::BeforePosting).await.expect("it dies sending");
-    drop(first);
+    first.close().await;
     // The next client posts it again as it is up to date, and the
     // machine's disk refuses it: not kept.
     let folder = relayed_chat(&studio);

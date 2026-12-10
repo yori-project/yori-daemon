@@ -30,7 +30,7 @@ async fn an_owner_in_major_one_reads_a_file_and_lists_its_folder_as_in_legacy() 
     let folder = m.home.join("notes");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("todo"), "milk\n").unwrap();
-    let legacy = m.connect("alice").await;
+    let legacy = m.connect_as_0_1_1("alice").await;
     let one = in_major_one(&m, "alice").await;
 
     let read = within("reading in major 1", one.read_file(folder.join("todo"))).await.expect("read");

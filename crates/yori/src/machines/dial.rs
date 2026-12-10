@@ -27,7 +27,8 @@ pub(super) async fn dial(m: &MachineInfo, timers: Timers, dials: &Dials) -> Resu
             _ => bail!("{}: {e:#}", m.name),
         },
     };
-    match crate::hello_over(Box::new(recv), Box::new(send)).await {
+    let major = link.major().context("it agreed on no protocol major")?;
+    match crate::hello_over(Box::new(recv), Box::new(send), major).await {
         Ok(conn) => Ok(welcomed(conn, m, link, dialer, dialed).await),
         // Refused before anything was read: the reason came with the close.
         Err(e) => match tokio::time::timeout(Duration::from_secs(1), link.closed()).await {

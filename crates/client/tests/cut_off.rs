@@ -10,9 +10,10 @@ use crate::support;
 use support::{Machine, within};
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
+use yori_client::fake::in_major_one;
 use yori_client::{Client, MachineState};
 use yori_net::quic::{Connection, Listener, RecvStream, SendStream, Timers};
-use yori_proto::{self as proto, ClientMsg, Greeting, ServerMsg, Welcome};
+use yori_proto::{self as proto, ClientMsg, ServerMsg};
 
 /// A machine the test plays: each connection is greeted, its subscription
 /// answered with no sessions, and handed to the test to do as it says.
@@ -67,15 +68,13 @@ impl Played {
 async fn greet(conn: Connection) -> Option<Greeted> {
     let (send, recv) = conn.accept_stream(std::time::Duration::from_secs(10)).await.ok()?;
     let (mut rd, mut wr) = (proto::reader(recv), proto::writer(send));
-    proto::recv_hello(&mut rd).await.ok()?;
-    let capabilities = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-    let welcome = Welcome { client_id: 1, role: proto::Role::Owner, capabilities };
-    proto::send_greeting(&mut wr, &Greeting::Welcome(welcome)).await.ok()?;
+    in_major_one::hello(&mut rd).await?;
+    in_major_one::welcome(&mut wr).await?;
     loop {
-        let (_, msg) = proto::recv_on::<_, ClientMsg>(&mut rd).await.ok()??;
+        let (_, msg) = in_major_one::recv(&mut rd).await?;
         if let ClientMsg::Subscribe { id, .. } = msg {
             let snapshot = ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 0, sessions: Vec::new(), pins: None };
-            proto::send_on(&mut wr, 0, &snapshot).await.ok()?;
+            in_major_one::send(&mut wr, 0, &snapshot).await?;
             return Some(Greeted { conn, send: wr, recv: rd });
         }
     }
@@ -101,7 +100,7 @@ async fn a_machines_word_that_it_lets_this_home_in_no_more_is_made_safe_before_i
     let mut state = client.state();
 
     let why = format!("\x1b]0;owned\x07\u{202e}gone\r\nfor good {}", "x".repeat(64 << 10));
-    proto::send_on(&mut greeted.send, 0, &ServerMsg::LetInNoMore { why }).await.unwrap();
+    in_major_one::send(&mut greeted.send, 0, &ServerMsg::LetInNoMore { why }).await.unwrap();
     // Its stream finished, and once the client has all of it, the
     // connection closed saying nothing: what it said on the stream is all
     // there is.
@@ -144,7 +143,7 @@ async fn a_machine_that_lets_this_home_in_no_more_has_every_chat_of_it_given_up(
     let (client, mut greeted) = connected(&laptop, &mut played).await;
     let mut state = client.state();
     let why = "your access to studio was removed".to_string();
-    proto::send_on(&mut greeted.send, 0, &ServerMsg::LetInNoMore { why }).await.unwrap();
+    in_major_one::send(&mut greeted.send, 0, &ServerMsg::LetInNoMore { why }).await.unwrap();
     let mut send = greeted.send.into_inner();
     send.shutdown().await.unwrap();
     within("the stream delivered", send.stopped()).await;
@@ -176,9 +175,8 @@ async fn a_machines_refusal_at_its_greeting_is_made_safe_before_it_is_said() {
         let conn = listener.accept().await.unwrap();
         let (send, recv) = conn.accept_stream(std::time::Duration::from_secs(10)).await.unwrap();
         let (mut rd, mut wr) = (proto::reader(recv), proto::writer(send));
-        proto::recv_hello(&mut rd).await.unwrap();
-        let why = "not you\x1b[2J\u{202e}\never".to_string();
-        proto::send_greeting(&mut wr, &Greeting::Refused(why)).await.unwrap();
+        in_major_one::hello(&mut rd).await.unwrap();
+        in_major_one::refuse(&mut wr, "not you\x1b[2J\u{202e}\never").await.unwrap();
         let mut send = wr.into_inner();
         send.shutdown().await.unwrap();
         send.stopped().await;
@@ -205,13 +203,13 @@ async fn a_machine_that_stops_reading_but_keeps_the_connection_open_is_dialed_ag
     // client has the answer it has heard the stop too, sent before it.
     let stopping = async {
         let id = loop {
-            if let (_, ClientMsg::Trust { id }) = proto::recv_on(&mut greeted.recv).await.unwrap().unwrap() {
+            if let (_, ClientMsg::Trust { id }) = in_major_one::recv(&mut greeted.recv).await.unwrap() {
                 break id;
             }
         };
         greeted.recv.get_mut().stop_reading().unwrap();
         let trust = proto::TrustInfo { devices: Vec::new(), members: Vec::new() };
-        proto::send_on(&mut greeted.send, 0, &ServerMsg::Trust { id, trust }).await.unwrap();
+        in_major_one::send(&mut greeted.send, 0, &ServerMsg::Trust { id, trust }).await.unwrap();
     };
     let (asked, ()) =
         within("the request before the machine stopped reading", async { tokio::join!(client.trust(), stopping) })

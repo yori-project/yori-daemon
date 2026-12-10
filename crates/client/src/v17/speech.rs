@@ -13,13 +13,7 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 pub(super) enum Speech {
     /// Legacy: postcard, as 0.1.1 speaks it.
     Legacy,
-    /// Major 1: Protocol Buffers envelopes. Clients don't offer it until
-    /// it carries every message they send; tests reach it through
-    /// [`crate::Client::connect_in_major_one_for_tests`].
-    #[cfg_attr(
-        not(feature = "test-hooks"),
-        expect(dead_code, reason = "offered by tests only, until it carries every message")
-    )]
+    /// Major 1: Protocol Buffers envelopes.
     One,
 }
 

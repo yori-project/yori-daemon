@@ -2,7 +2,7 @@
 //! that something else brings about (a file written, a process gone, a
 //! line logged), when nothing tells the test once it holds; speaking to a
 //! holder as a daemon would ([`as_a_daemon`]); asking a daemon to hand
-//! over ([`hand_over`]); a holder of legacy ([`legacy_holder`]); and a
+//! over ([`hand_over`]); a holder of legacy ([`legacy_holder`]); a
 //! sessions file only a later release reads ([`later_sessions`]).
 
 pub mod as_a_daemon;
