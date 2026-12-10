@@ -139,7 +139,8 @@ each release of the major.
 
 - **To 0.1.1: refused while a daemon runs.** A daemon of 0.1.2 refuses every legacy
   `Handover` and `HandoverInPlace`, with `--force` too: "this machine runs
-  0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later". So `yori
+  0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later" (naming the
+  release running, from 0.1.3 on too). So `yori
   restart` of a 0.1.1 binary fails, and `yori connect` from a 0.1.1
   machine to a 0.1.2 server is refused plainly and leaves the server as
   it is (0.1.1's `yori connect` always sends its own build). With no

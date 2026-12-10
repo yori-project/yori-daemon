@@ -223,10 +223,17 @@ said by the successor's own `yori restart`. The running daemon checks it:
 
 1. every running holder's major is among `holder_majors`, else refused,
    naming that holder's terminals ("end them first");
-2. every file on disk is in a file major the successor lists for its kind,
-   and needs no feature it doesn't list, else refused, naming the file;
+2. every file on disk that the running daemon reads is in a file major the
+   successor lists for its kind, and needs no feature it doesn't list, else
+   refused, naming the file; a file the running daemon itself leaves alone
+   blocks nothing, and stays as it is for the release that wrote it;
 3. nothing about release order: an earlier release of the major may take
    over (promise 1).
+
+A holder running no terminals blocks nothing, since nothing is lost with
+it, and neither does a damaged file, which the successor passes over as
+this release does. Requests in major 1 are numbered from 1: the envelope
+reads id 0 as none.
 
 Text files and binary files are checked alike: a text file's `required`
 list is its features (versioning-files.md).
