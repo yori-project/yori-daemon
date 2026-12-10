@@ -857,6 +857,1029 @@ impl ::prost::Name for AgentStatus {
         "/yori.client.m1.AgentStatus".into()
     }
 }
+/// Watch `session`'s chat (a name or `#<id>`): answered `ChatWatching` on a
+/// channel of the watch's own, where what is held for this device follows,
+/// then each thing posted and every change of the chat's status.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatWatch {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ChatWatch {
+    const NAME: &'static str = "ChatWatch";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatWatch".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatWatch".into()
+    }
+}
+/// Open `session`'s chat: the public state of a chat this device made,
+/// naming this machine's relay identity, with this device alone in it.
+/// Answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatOpen {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub public_state: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for ChatOpen {
+    const NAME: &'static str = "ChatOpen";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatOpen".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatOpen".into()
+    }
+}
+/// Post to `session`'s chat, from a device in it: answered `ChatPosted`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatPost {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub post: ::core::option::Option<chat_post::Post>,
+}
+/// Nested message and enum types in `ChatPost`.
+pub mod chat_post {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Post {
+        #[prost(oneof = "post::What", tags = "1, 2, 3")]
+        pub what: ::core::option::Option<post::What>,
+    }
+    /// Nested message and enum types in `Post`.
+    pub mod post {
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum What {
+            /// For every device in the chat: a sealed message, a proposal, or a
+            /// commit that adds no device.
+            #[prost(bytes, tag = "1")]
+            ToChat(::prost::alloc::vec::Vec<u8>),
+            /// A commit that adds one device, and the welcome it joins with.
+            #[prost(message, tag = "2")]
+            Add(super::Add),
+            /// A sealed piece of the chat's history, for one device alone.
+            #[prost(message, tag = "3")]
+            History(super::History),
+        }
+    }
+    impl ::prost::Name for Post {
+        const NAME: &'static str = "Post";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatPost.Post".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatPost.Post".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Add {
+        #[prost(bytes = "vec", tag = "1")]
+        pub commit: ::prost::alloc::vec::Vec<u8>,
+        #[prost(bytes = "vec", tag = "2")]
+        pub welcome: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for Add {
+        const NAME: &'static str = "Add";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatPost.Add".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatPost.Add".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct History {
+        /// 32 bytes: the device it is for.
+        #[prost(bytes = "vec", tag = "1")]
+        pub to: ::prost::alloc::vec::Vec<u8>,
+        #[prost(bytes = "vec", tag = "2")]
+        pub piece: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for History {
+        const NAME: &'static str = "History";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatPost.History".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatPost.History".into()
+        }
+    }
+}
+impl ::prost::Name for ChatPost {
+    const NAME: &'static str = "ChatPost";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatPost".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatPost".into()
+    }
+}
+/// This device's key packages for `session`'s chat, in place of any held
+/// for it: answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatKeyPackages {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", repeated, tag = "2")]
+    pub packages: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+}
+impl ::prost::Name for ChatKeyPackages {
+    const NAME: &'static str = "ChatKeyPackages";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatKeyPackages".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatKeyPackages".into()
+    }
+}
+/// Take one key package of `device` (32 bytes), to add exactly that device:
+/// answered `ChatKeyPackageGiven`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatKeyPackage {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub device: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for ChatKeyPackage {
+    const NAME: &'static str = "ChatKeyPackage";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatKeyPackage".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatKeyPackage".into()
+    }
+}
+/// This device took, and kept, every item of the chat `chat` (its id)
+/// through the one ordered `through`: answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatTaken {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub chat: ::prost::alloc::vec::Vec<u8>,
+    #[prost(uint64, tag = "3")]
+    pub through: u64,
+}
+impl ::prost::Name for ChatTaken {
+    const NAME: &'static str = "ChatTaken";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatTaken".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatTaken".into()
+    }
+}
+/// This device can't follow the chat `chat` (its id) at `epoch`, the epoch
+/// it was told, for `why`: answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatCannotFollow {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub chat: ::prost::alloc::vec::Vec<u8>,
+    #[prost(uint64, tag = "3")]
+    pub epoch: u64,
+    #[prost(enumeration = "chat_cannot_follow::Why", tag = "4")]
+    pub why: i32,
+}
+/// Nested message and enum types in `ChatCannotFollow`.
+pub mod chat_cannot_follow {
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Why {
+        Unspecified = 0,
+        /// The commit made in `epoch` doesn't open for it.
+        Commit = 1,
+        /// It was passed something of a later epoch than its state is in.
+        Missed = 2,
+        /// It holds nothing of the chat.
+        NoState = 3,
+        /// Its welcome can't be joined.
+        Welcome = 4,
+    }
+    impl Why {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "WHY_UNSPECIFIED",
+                Self::Commit => "WHY_COMMIT",
+                Self::Missed => "WHY_MISSED",
+                Self::NoState => "WHY_NO_STATE",
+                Self::Welcome => "WHY_WELCOME",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "WHY_UNSPECIFIED" => Some(Self::Unspecified),
+                "WHY_COMMIT" => Some(Self::Commit),
+                "WHY_MISSED" => Some(Self::Missed),
+                "WHY_NO_STATE" => Some(Self::NoState),
+                "WHY_WELCOME" => Some(Self::Welcome),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for ChatCannotFollow {
+    const NAME: &'static str = "ChatCannotFollow";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatCannotFollow".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatCannotFollow".into()
+    }
+}
+/// A device of an owner of the session's machine drops the session's chat
+/// that is stuck there: answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatDrop {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+}
+impl ::prost::Name for ChatDrop {
+    const NAME: &'static str = "ChatDrop";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatDrop".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatDrop".into()
+    }
+}
+/// This device's person has read the chat `chat` (its id) through the item
+/// ordered `through`: answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatRead {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub chat: ::prost::alloc::vec::Vec<u8>,
+    #[prost(uint64, tag = "3")]
+    pub through: u64,
+}
+impl ::prost::Name for ChatRead {
+    const NAME: &'static str = "ChatRead";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatRead".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatRead".into()
+    }
+}
+/// The answer to `ChatWatch`, on the watch's own channel: the chat as its
+/// machine knows it now, for this device; the session's id, however the
+/// request named it; and the order of the newest item held for this device
+/// that it hasn't taken (0 for none).
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ChatWatching {
+    #[prost(message, optional, tag = "1")]
+    pub status: ::core::option::Option<ChatStatus>,
+    #[prost(uint64, tag = "2")]
+    pub session: u64,
+    #[prost(uint64, tag = "3")]
+    pub held: u64,
+}
+impl ::prost::Name for ChatWatching {
+    const NAME: &'static str = "ChatWatching";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatWatching".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatWatching".into()
+    }
+}
+/// On a chat's watch: something held for this device, in order.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatItem {
+    /// Its place among everything the machine took for the chat.
+    #[prost(uint64, tag = "1")]
+    pub order: u64,
+    /// When the machine took it, in milliseconds since 1970 by its clock.
+    #[prost(uint64, tag = "2")]
+    pub at: u64,
+    #[prost(message, optional, tag = "3")]
+    pub what: ::core::option::Option<chat_item::Passed>,
+}
+/// Nested message and enum types in `ChatItem`.
+pub mod chat_item {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Passed {
+        #[prost(oneof = "passed::What", tags = "1, 2, 3")]
+        pub what: ::core::option::Option<passed::What>,
+    }
+    /// Nested message and enum types in `Passed`.
+    pub mod passed {
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum What {
+            /// Passed to every device in the chat: a sealed message, a proposal
+            /// or a commit.
+            #[prost(bytes, tag = "1")]
+            ToChat(::prost::alloc::vec::Vec<u8>),
+            /// The welcome this device joins the chat with.
+            #[prost(bytes, tag = "2")]
+            Welcome(::prost::alloc::vec::Vec<u8>),
+            /// A piece of the chat's history, sealed to this device.
+            #[prost(bytes, tag = "3")]
+            History(::prost::alloc::vec::Vec<u8>),
+        }
+    }
+    impl ::prost::Name for Passed {
+        const NAME: &'static str = "Passed";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatItem.Passed".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatItem.Passed".into()
+        }
+    }
+}
+impl ::prost::Name for ChatItem {
+    const NAME: &'static str = "ChatItem";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatItem".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatItem".into()
+    }
+}
+/// On a chat's watch: the chat's status changed.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ChatNews {
+    #[prost(message, optional, tag = "1")]
+    pub status: ::core::option::Option<ChatStatus>,
+}
+impl ::prost::Name for ChatNews {
+    const NAME: &'static str = "ChatNews";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatNews".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatNews".into()
+    }
+}
+/// On a chat's watch, its last message: why it ended.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatEnded {
+    #[prost(enumeration = "chat_ended::End", tag = "1")]
+    pub end: i32,
+}
+/// Nested message and enum types in `ChatEnded`.
+pub mod chat_ended {
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum End {
+        Unspecified = 0,
+        /// The connection has no role in the session any more.
+        NoRole = 1,
+        /// The session ended, and its chat with it.
+        SessionEnded = 2,
+        /// The machine has a new device key: watch again, as the new one.
+        NewKey = 3,
+    }
+    impl End {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "END_UNSPECIFIED",
+                Self::NoRole => "END_NO_ROLE",
+                Self::SessionEnded => "END_SESSION_ENDED",
+                Self::NewKey => "END_NEW_KEY",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "END_UNSPECIFIED" => Some(Self::Unspecified),
+                "END_NO_ROLE" => Some(Self::NoRole),
+                "END_SESSION_ENDED" => Some(Self::SessionEnded),
+                "END_NEW_KEY" => Some(Self::NewKey),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for ChatEnded {
+    const NAME: &'static str = "ChatEnded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatEnded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatEnded".into()
+    }
+}
+/// The answer to `ChatPost`: held for every device it is for, as the item
+/// ordered `order`, taken at `at` (milliseconds since 1970 by the machine's
+/// clock).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatPosted {
+    #[prost(uint64, tag = "1")]
+    pub order: u64,
+    #[prost(uint64, tag = "2")]
+    pub at: u64,
+}
+impl ::prost::Name for ChatPosted {
+    const NAME: &'static str = "ChatPosted";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatPosted".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatPosted".into()
+    }
+}
+/// The answer to `ChatKeyPackage`: one key package of that device, given to
+/// nobody else.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatKeyPackageGiven {
+    #[prost(bytes = "vec", tag = "1")]
+    pub package: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for ChatKeyPackageGiven {
+    const NAME: &'static str = "ChatKeyPackageGiven";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatKeyPackageGiven".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatKeyPackageGiven".into()
+    }
+}
+/// On a chat's watch: what its devices were refused as passing may be asked
+/// again now.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatAgain {
+    #[prost(enumeration = "chat_again::Again", tag = "1")]
+    pub again: i32,
+}
+/// Nested message and enum types in `ChatAgain`.
+pub mod chat_again {
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Again {
+        Unspecified = 0,
+        /// A write of the chat succeeded after one was refused `not_kept`.
+        Kept = 1,
+        /// A handover failed and the daemon carries on: what was refused
+        /// `restarting` may be asked again.
+        Unsealed = 2,
+        /// The machine has room again after it refused something
+        /// `machine_full`.
+        Room = 3,
+    }
+    impl Again {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "AGAIN_UNSPECIFIED",
+                Self::Kept => "AGAIN_KEPT",
+                Self::Unsealed => "AGAIN_UNSEALED",
+                Self::Room => "AGAIN_ROOM",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "AGAIN_UNSPECIFIED" => Some(Self::Unspecified),
+                "AGAIN_KEPT" => Some(Self::Kept),
+                "AGAIN_UNSEALED" => Some(Self::Unsealed),
+                "AGAIN_ROOM" => Some(Self::Room),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for ChatAgain {
+    const NAME: &'static str = "ChatAgain";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatAgain".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatAgain".into()
+    }
+}
+/// A session's chat as its machine knows it, for the device asking: one of
+/// three, never two at once.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ChatStatus {
+    #[prost(oneof = "chat_status::Chat", tags = "1, 2, 3")]
+    pub chat: ::core::option::Option<chat_status::Chat>,
+}
+/// Nested message and enum types in `ChatStatus`.
+pub mod chat_status {
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Open {
+        /// The machine's relay identity, which the chat names.
+        #[prost(bytes = "vec", tag = "1")]
+        pub relay: ::prost::alloc::vec::Vec<u8>,
+        #[prost(message, optional, tag = "2")]
+        pub info: ::core::option::Option<super::ChatInfo>,
+    }
+    impl ::prost::Name for Open {
+        const NAME: &'static str = "Open";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatStatus.Open".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatStatus.Open".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Unopened {
+        #[prost(bytes = "vec", tag = "1")]
+        pub relay: ::prost::alloc::vec::Vec<u8>,
+        /// 16 bytes.
+        #[prost(bytes = "vec", tag = "2")]
+        pub next: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for Unopened {
+        const NAME: &'static str = "Unopened";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatStatus.Unopened".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatStatus.Unopened".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Waits {
+        #[prost(enumeration = "super::WhyWaits", tag = "1")]
+        pub why: i32,
+        /// The milliseconds since this daemon first found it so.
+        #[prost(uint64, tag = "2")]
+        pub waited: u64,
+    }
+    impl ::prost::Name for Waits {
+        const NAME: &'static str = "Waits";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatStatus.Waits".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatStatus.Waits".into()
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Chat {
+        /// The session's chat.
+        #[prost(message, tag = "1")]
+        Open(Open),
+        /// It has none: open one, its id `next` and 16 bytes of the opening
+        /// device's own.
+        #[prost(message, tag = "2")]
+        Unopened(Unopened),
+        /// A chat is kept that can't be had back now, or the machine relays no
+        /// chat now.
+        #[prost(message, tag = "3")]
+        Waits(Waits),
+    }
+}
+impl ::prost::Name for ChatStatus {
+    const NAME: &'static str = "ChatStatus";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatStatus".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatStatus".into()
+    }
+}
+/// A chat's public facts: nothing here opens a message. Every device is 32
+/// bytes.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ChatInfo {
+    #[prost(bytes = "vec", tag = "1")]
+    pub id: ::prost::alloc::vec::Vec<u8>,
+    /// The epoch the next commit must be made for.
+    #[prost(uint64, tag = "2")]
+    pub epoch: u64,
+    #[prost(bytes = "vec", repeated, tag = "3")]
+    pub devices: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+    /// The devices that wait to be let in.
+    #[prost(bytes = "vec", repeated, tag = "4")]
+    pub waiting: ::prost::alloc::vec::Vec<::prost::alloc::vec::Vec<u8>>,
+    #[prost(message, repeated, tag = "5")]
+    pub held_back: ::prost::alloc::vec::Vec<chat_info::HeldBack>,
+    /// Where the asking device stands.
+    #[prost(message, optional, tag = "6")]
+    pub you: ::core::option::Option<chat_info::Standing>,
+    /// The role in the session of each device listed above.
+    #[prost(message, repeated, tag = "7")]
+    pub roles: ::prost::alloc::vec::Vec<chat_info::DeviceRole>,
+    /// What the asking device's person hasn't read.
+    #[prost(uint64, tag = "8")]
+    pub unread: u64,
+}
+/// Nested message and enum types in `ChatInfo`.
+pub mod chat_info {
+    /// A device held back from being let in again, and the milliseconds of
+    /// its hold left when the status was made.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct HeldBack {
+        #[prost(bytes = "vec", tag = "1")]
+        pub device: ::prost::alloc::vec::Vec<u8>,
+        #[prost(uint64, tag = "2")]
+        pub remaining: u64,
+    }
+    impl ::prost::Name for HeldBack {
+        const NAME: &'static str = "HeldBack";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatInfo.HeldBack".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatInfo.HeldBack".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct DeviceRole {
+        #[prost(bytes = "vec", tag = "1")]
+        pub device: ::prost::alloc::vec::Vec<u8>,
+        #[prost(enumeration = "super::Role", tag = "2")]
+        pub role: i32,
+    }
+    impl ::prost::Name for DeviceRole {
+        const NAME: &'static str = "DeviceRole";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatInfo.DeviceRole".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatInfo.DeviceRole".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Standing {
+        #[prost(oneof = "standing::Standing", tags = "1, 2, 3, 4")]
+        pub standing: ::core::option::Option<standing::Standing>,
+    }
+    /// Nested message and enum types in `Standing`.
+    pub mod standing {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Standing {
+            /// Not in the chat, with how many of its key packages are held.
+            #[prost(message, tag = "1")]
+            Outside(super::Outside),
+            /// In the chat.
+            #[prost(message, tag = "2")]
+            Inside(super::super::Nothing),
+            /// In the chat, but something held for it went before it took it.
+            #[prost(message, tag = "3")]
+            Behind(super::super::Nothing),
+            /// A commit in `epoch` added it, and it hasn't taken its welcome.
+            #[prost(message, tag = "4")]
+            Joining(super::Joining),
+        }
+    }
+    impl ::prost::Name for Standing {
+        const NAME: &'static str = "Standing";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatInfo.Standing".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatInfo.Standing".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Outside {
+        #[prost(uint32, tag = "1")]
+        pub key_packages: u32,
+    }
+    impl ::prost::Name for Outside {
+        const NAME: &'static str = "Outside";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatInfo.Outside".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatInfo.Outside".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Joining {
+        #[prost(uint64, tag = "1")]
+        pub epoch: u64,
+    }
+    impl ::prost::Name for Joining {
+        const NAME: &'static str = "Joining";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatInfo.Joining".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatInfo.Joining".into()
+        }
+    }
+}
+impl ::prost::Name for ChatInfo {
+    const NAME: &'static str = "ChatInfo";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatInfo".into()
+    }
+}
+/// A chat request refused, as a value the client words (D27): nothing
+/// changed.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ChatRefused {
+    #[prost(
+        oneof = "chat_refused::Why",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29"
+    )]
+    pub why: ::core::option::Option<chat_refused::Why>,
+}
+/// Nested message and enum types in `ChatRefused`.
+pub mod chat_refused {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Device {
+        /// 32 bytes.
+        #[prost(bytes = "vec", tag = "1")]
+        pub device: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for Device {
+        const NAME: &'static str = "Device";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatRefused.Device".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatRefused.Device".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Epoch {
+        #[prost(uint64, tag = "1")]
+        pub epoch: u64,
+    }
+    impl ::prost::Name for Epoch {
+        const NAME: &'static str = "Epoch";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatRefused.Epoch".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatRefused.Epoch".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Remaining {
+        /// Milliseconds of the hold left.
+        #[prost(uint64, tag = "1")]
+        pub remaining: u64,
+    }
+    impl ::prost::Name for Remaining {
+        const NAME: &'static str = "Remaining";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatRefused.Remaining".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatRefused.Remaining".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Most {
+        #[prost(uint32, tag = "1")]
+        pub most: u32,
+    }
+    impl ::prost::Name for Most {
+        const NAME: &'static str = "Most";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatRefused.Most".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatRefused.Most".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct MostBytes {
+        #[prost(uint64, tag = "1")]
+        pub most: u64,
+    }
+    impl ::prost::Name for MostBytes {
+        const NAME: &'static str = "MostBytes";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatRefused.MostBytes".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatRefused.MostBytes".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Invalid {
+        #[prost(string, tag = "1")]
+        pub why: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Invalid {
+        const NAME: &'static str = "Invalid";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatRefused.Invalid".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatRefused.Invalid".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Waits {
+        #[prost(enumeration = "super::WhyWaits", tag = "1")]
+        pub why: i32,
+    }
+    impl ::prost::Name for Waits {
+        const NAME: &'static str = "Waits";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.ChatRefused.Waits".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.ChatRefused.Waits".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Why {
+        #[prost(message, tag = "1")]
+        NoChat(super::Nothing),
+        #[prost(message, tag = "2")]
+        AlreadyOpen(super::Nothing),
+        /// The device that posted, or that a piece of history is for, isn't in
+        /// the chat.
+        #[prost(message, tag = "3")]
+        NotInChat(Device),
+        /// The chat's epoch now.
+        #[prost(message, tag = "4")]
+        StaleEpoch(Epoch),
+        /// The device added, given history or asked a key package of has no
+        /// role in the session.
+        #[prost(message, tag = "5")]
+        NoRole(Device),
+        #[prost(message, tag = "6")]
+        WelcomeMissing(super::Nothing),
+        #[prost(message, tag = "7")]
+        NothingAdded(super::Nothing),
+        #[prost(message, tag = "8")]
+        OutsideLifetime(super::Nothing),
+        #[prost(message, tag = "9")]
+        NoKeyPackage(super::Nothing),
+        #[prost(message, tag = "10")]
+        HeldBack(Remaining),
+        #[prost(message, tag = "11")]
+        CommitUnknown(super::Nothing),
+        #[prost(message, tag = "12")]
+        TooBig(Most),
+        #[prost(message, tag = "13")]
+        NotThisHome(super::Nothing),
+        /// In the chat relay's words.
+        #[prost(message, tag = "14")]
+        Invalid(Invalid),
+        #[prost(message, tag = "15")]
+        NotYoursToRemove(Device),
+        #[prost(message, tag = "16")]
+        HoldingTooMuch(Most),
+        #[prost(message, tag = "17")]
+        OwnersOnly(super::Nothing),
+        #[prost(message, tag = "18")]
+        ProposalPosted(super::Nothing),
+        #[prost(message, tag = "19")]
+        SealedChange(super::Nothing),
+        #[prost(message, tag = "20")]
+        TooManyWaiting(Most),
+        #[prost(message, tag = "21")]
+        NotNext(super::Nothing),
+        #[prost(message, tag = "22")]
+        NotKept(super::Nothing),
+        #[prost(message, tag = "23")]
+        Waits(Waits),
+        #[prost(message, tag = "24")]
+        NotStuck(super::Nothing),
+        #[prost(message, tag = "25")]
+        NoSession(super::Nothing),
+        #[prost(message, tag = "26")]
+        Restarting(super::Nothing),
+        #[prost(message, tag = "27")]
+        CommitFirst(Epoch),
+        #[prost(message, tag = "28")]
+        MachineFull(MostBytes),
+        #[prost(message, tag = "29")]
+        EmptyCommit(super::Nothing),
+    }
+}
+impl ::prost::Name for ChatRefused {
+    const NAME: &'static str = "ChatRefused";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ChatRefused".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ChatRefused".into()
+    }
+}
+/// Why a session's chat waits on its machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum WhyWaits {
+    Unspecified = 0,
+    /// Its files can't be read now.
+    Unreadable = 1,
+    /// A newer yori kept it: that machine's yori is to be updated.
+    NewerBuild = 2,
+    /// Who has a role in the session can't be read now.
+    Roles = 3,
+    /// The machine's relay keys can't be loaded.
+    RelayKeys = 4,
+}
+impl WhyWaits {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "WHY_WAITS_UNSPECIFIED",
+            Self::Unreadable => "WHY_WAITS_UNREADABLE",
+            Self::NewerBuild => "WHY_WAITS_NEWER_BUILD",
+            Self::Roles => "WHY_WAITS_ROLES",
+            Self::RelayKeys => "WHY_WAITS_RELAY_KEYS",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "WHY_WAITS_UNSPECIFIED" => Some(Self::Unspecified),
+            "WHY_WAITS_UNREADABLE" => Some(Self::Unreadable),
+            "WHY_WAITS_NEWER_BUILD" => Some(Self::NewerBuild),
+            "WHY_WAITS_ROLES" => Some(Self::Roles),
+            "WHY_WAITS_RELAY_KEYS" => Some(Self::RelayKeys),
+            _ => None,
+        }
+    }
+}
 /// Drive the terminal: at once if nobody drives (or for an owner), else
 /// the driver is asked.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -2148,7 +3171,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 110, 111, 112, 113, 114, 115, 116, 117, 118"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -2209,6 +3232,25 @@ pub mod to_daemon {
         HandBack(super::HandBack),
         #[prost(message, tag = "33")]
         Seen(super::Seen),
+        /// Chat: requests on channel 0.
+        #[prost(message, tag = "110")]
+        ChatWatch(super::ChatWatch),
+        #[prost(message, tag = "111")]
+        ChatOpen(super::ChatOpen),
+        #[prost(message, tag = "112")]
+        ChatPost(super::ChatPost),
+        #[prost(message, tag = "113")]
+        ChatKeyPackages(super::ChatKeyPackages),
+        #[prost(message, tag = "114")]
+        ChatKeyPackage(super::ChatKeyPackage),
+        #[prost(message, tag = "115")]
+        ChatTaken(super::ChatTaken),
+        #[prost(message, tag = "116")]
+        ChatCannotFollow(super::ChatCannotFollow),
+        #[prost(message, tag = "117")]
+        ChatDrop(super::ChatDrop),
+        #[prost(message, tag = "118")]
+        ChatRead(super::ChatRead),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -2231,7 +3273,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 110, 111, 112, 113, 114, 115, 116, 117"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -2309,6 +3351,24 @@ pub mod from_daemon {
         /// Channel 0, the last message before the daemon hangs up.
         #[prost(message, tag = "35")]
         LetInNoMore(super::LetInNoMore),
+        /// Chat: answers on channel 0, but `ChatWatching`, which opens its
+        /// watch's channel, where the rest come.
+        #[prost(message, tag = "110")]
+        ChatWatching(super::ChatWatching),
+        #[prost(message, tag = "111")]
+        ChatItem(super::ChatItem),
+        #[prost(message, tag = "112")]
+        ChatNews(super::ChatNews),
+        #[prost(message, tag = "113")]
+        ChatEnded(super::ChatEnded),
+        #[prost(message, tag = "114")]
+        ChatPosted(super::ChatPosted),
+        #[prost(message, tag = "115")]
+        ChatKeyPackage(super::ChatKeyPackageGiven),
+        #[prost(message, tag = "116")]
+        ChatRefused(super::ChatRefused),
+        #[prost(message, tag = "117")]
+        ChatAgain(super::ChatAgain),
     }
 }
 impl ::prost::Name for FromDaemon {

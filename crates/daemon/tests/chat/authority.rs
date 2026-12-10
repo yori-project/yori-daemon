@@ -16,7 +16,7 @@ use yori_net::DeviceKey;
 use yori_proto::{ChatPost, ChatRefusal, ChatStanding, ClientMsg, Role, ServerMsg};
 
 /// Every chat request about `session`.
-fn every_request(session: &str) -> Vec<Box<dyn FnOnce(u64) -> ClientMsg>> {
+pub(super) fn every_request(session: &str) -> Vec<Box<dyn FnOnce(u64) -> ClientMsg>> {
     let name = || session.to_string();
     let (a, b, c, d, e, f) = (name(), name(), name(), name(), name(), name());
     let (g, h) = (name(), name());

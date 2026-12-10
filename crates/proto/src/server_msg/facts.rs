@@ -116,16 +116,7 @@ impl ServerMsg {
             ServerMsg::Release { .. } => RELEASE_SINCE,
             ServerMsg::WorktreeList { .. } | ServerMsg::WorktreeRemoved { .. } => WORKTREES_SINCE,
             ServerMsg::HomeRelay { .. } => RELAY_SINCE,
-            ServerMsg::ChatWatching { .. }
-            | ServerMsg::ChatItem(_)
-            | ServerMsg::ChatNews(_)
-            | ServerMsg::ChatEnded(_)
-            | ServerMsg::ChatAgain(_)
-            | ServerMsg::ChatPosted { .. }
-            | ServerMsg::ChatKeyPackage { .. }
-            | ServerMsg::ChatRefused { .. }
-            | ServerMsg::LetInNoMore { .. }
-            | ServerMsg::DirectPaths { .. } => CHAT_SINCE,
+            ServerMsg::LetInNoMore { .. } | ServerMsg::DirectPaths { .. } => CHAT_SINCE,
             ServerMsg::ControlMoved(moved) => moved.how.since(),
             ServerMsg::Notice(_) | ServerMsg::InviteOver { .. } | ServerMsg::AccessChanged => TELLS_SINCE,
             ServerMsg::Event { change, .. } => change.since(),

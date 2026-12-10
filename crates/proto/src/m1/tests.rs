@@ -104,5 +104,6 @@ fn capabilities_past_their_bounds_are_refused() {
     assert_eq!(decode_hello(&encode_hello(&most)).unwrap(), most);
 }
 
+mod chat;
 mod checks;
 mod messages;

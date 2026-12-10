@@ -1,0 +1,364 @@
+// Chat in a session, as its machine relays it: the chat requests, their
+// answers, and what a chat's watch tells on a channel of its own. Every
+// chat's content is bytes the devices made, which the machine never opens.
+// A device is its whole 32-byte device key; who asks is the key the
+// connection's transport proved, never anything said here.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/answers.proto";
+import "yori/client/m1/people.proto";
+
+// Watch `session`'s chat (a name or `#<id>`): answered `ChatWatching` on a
+// channel of the watch's own, where what is held for this device follows,
+// then each thing posted and every change of the chat's status.
+message ChatWatch {
+  string session = 1;
+}
+
+// Open `session`'s chat: the public state of a chat this device made,
+// naming this machine's relay identity, with this device alone in it.
+// Answered `Done`.
+message ChatOpen {
+  string session = 1;
+  bytes public_state = 2;
+}
+
+// Post to `session`'s chat, from a device in it: answered `ChatPosted`.
+message ChatPost {
+  string session = 1;
+  Post post = 2;
+
+  message Post {
+    oneof what {
+      // For every device in the chat: a sealed message, a proposal, or a
+      // commit that adds no device.
+      bytes to_chat = 1;
+      // A commit that adds one device, and the welcome it joins with.
+      Add add = 2;
+      // A sealed piece of the chat's history, for one device alone.
+      History history = 3;
+    }
+  }
+
+  message Add {
+    bytes commit = 1;
+    bytes welcome = 2;
+  }
+
+  message History {
+    // 32 bytes: the device it is for.
+    bytes to = 1;
+    bytes piece = 2;
+  }
+}
+
+// This device's key packages for `session`'s chat, in place of any held
+// for it: answered `Done`.
+message ChatKeyPackages {
+  string session = 1;
+  repeated bytes packages = 2;
+}
+
+// Take one key package of `device` (32 bytes), to add exactly that device:
+// answered `ChatKeyPackageGiven`.
+message ChatKeyPackage {
+  string session = 1;
+  bytes device = 2;
+}
+
+// This device took, and kept, every item of the chat `chat` (its id)
+// through the one ordered `through`: answered `Done`.
+message ChatTaken {
+  string session = 1;
+  bytes chat = 2;
+  uint64 through = 3;
+}
+
+// This device can't follow the chat `chat` (its id) at `epoch`, the epoch
+// it was told, for `why`: answered `Done`.
+message ChatCannotFollow {
+  string session = 1;
+  bytes chat = 2;
+  uint64 epoch = 3;
+  Why why = 4;
+
+  enum Why {
+    WHY_UNSPECIFIED = 0;
+    // The commit made in `epoch` doesn't open for it.
+    WHY_COMMIT = 1;
+    // It was passed something of a later epoch than its state is in.
+    WHY_MISSED = 2;
+    // It holds nothing of the chat.
+    WHY_NO_STATE = 3;
+    // Its welcome can't be joined.
+    WHY_WELCOME = 4;
+  }
+}
+
+// A device of an owner of the session's machine drops the session's chat
+// that is stuck there: answered `Done`.
+message ChatDrop {
+  string session = 1;
+}
+
+// This device's person has read the chat `chat` (its id) through the item
+// ordered `through`: answered `Done`.
+message ChatRead {
+  string session = 1;
+  bytes chat = 2;
+  uint64 through = 3;
+}
+
+// The answer to `ChatWatch`, on the watch's own channel: the chat as its
+// machine knows it now, for this device; the session's id, however the
+// request named it; and the order of the newest item held for this device
+// that it hasn't taken (0 for none).
+message ChatWatching {
+  ChatStatus status = 1;
+  uint64 session = 2;
+  uint64 held = 3;
+}
+
+// On a chat's watch: something held for this device, in order.
+message ChatItem {
+  // Its place among everything the machine took for the chat.
+  uint64 order = 1;
+  // When the machine took it, in milliseconds since 1970 by its clock.
+  uint64 at = 2;
+  Passed what = 3;
+
+  message Passed {
+    oneof what {
+      // Passed to every device in the chat: a sealed message, a proposal
+      // or a commit.
+      bytes to_chat = 1;
+      // The welcome this device joins the chat with.
+      bytes welcome = 2;
+      // A piece of the chat's history, sealed to this device.
+      bytes history = 3;
+    }
+  }
+}
+
+// On a chat's watch: the chat's status changed.
+message ChatNews {
+  ChatStatus status = 1;
+}
+
+// On a chat's watch, its last message: why it ended.
+message ChatEnded {
+  End end = 1;
+
+  enum End {
+    END_UNSPECIFIED = 0;
+    // The connection has no role in the session any more.
+    END_NO_ROLE = 1;
+    // The session ended, and its chat with it.
+    END_SESSION_ENDED = 2;
+    // The machine has a new device key: watch again, as the new one.
+    END_NEW_KEY = 3;
+  }
+}
+
+// The answer to `ChatPost`: held for every device it is for, as the item
+// ordered `order`, taken at `at` (milliseconds since 1970 by the machine's
+// clock).
+message ChatPosted {
+  uint64 order = 1;
+  uint64 at = 2;
+}
+
+// The answer to `ChatKeyPackage`: one key package of that device, given to
+// nobody else.
+message ChatKeyPackageGiven {
+  bytes package = 1;
+}
+
+// On a chat's watch: what its devices were refused as passing may be asked
+// again now.
+message ChatAgain {
+  Again again = 1;
+
+  enum Again {
+    AGAIN_UNSPECIFIED = 0;
+    // A write of the chat succeeded after one was refused `not_kept`.
+    AGAIN_KEPT = 1;
+    // A handover failed and the daemon carries on: what was refused
+    // `restarting` may be asked again.
+    AGAIN_UNSEALED = 2;
+    // The machine has room again after it refused something
+    // `machine_full`.
+    AGAIN_ROOM = 3;
+  }
+}
+
+// A session's chat as its machine knows it, for the device asking: one of
+// three, never two at once.
+message ChatStatus {
+  oneof chat {
+    // The session's chat.
+    Open open = 1;
+    // It has none: open one, its id `next` and 16 bytes of the opening
+    // device's own.
+    Unopened unopened = 2;
+    // A chat is kept that can't be had back now, or the machine relays no
+    // chat now.
+    Waits waits = 3;
+  }
+
+  message Open {
+    // The machine's relay identity, which the chat names.
+    bytes relay = 1;
+    ChatInfo info = 2;
+  }
+
+  message Unopened {
+    bytes relay = 1;
+    // 16 bytes.
+    bytes next = 2;
+  }
+
+  message Waits {
+    WhyWaits why = 1;
+    // The milliseconds since this daemon first found it so.
+    uint64 waited = 2;
+  }
+}
+
+// Why a session's chat waits on its machine.
+enum WhyWaits {
+  WHY_WAITS_UNSPECIFIED = 0;
+  // Its files can't be read now.
+  WHY_WAITS_UNREADABLE = 1;
+  // A newer yori kept it: that machine's yori is to be updated.
+  WHY_WAITS_NEWER_BUILD = 2;
+  // Who has a role in the session can't be read now.
+  WHY_WAITS_ROLES = 3;
+  // The machine's relay keys can't be loaded.
+  WHY_WAITS_RELAY_KEYS = 4;
+}
+
+// A chat's public facts: nothing here opens a message. Every device is 32
+// bytes.
+message ChatInfo {
+  bytes id = 1;
+  // The epoch the next commit must be made for.
+  uint64 epoch = 2;
+  repeated bytes devices = 3;
+  // The devices that wait to be let in.
+  repeated bytes waiting = 4;
+  repeated HeldBack held_back = 5;
+  // Where the asking device stands.
+  Standing you = 6;
+  // The role in the session of each device listed above.
+  repeated DeviceRole roles = 7;
+  // What the asking device's person hasn't read.
+  uint64 unread = 8;
+
+  // A device held back from being let in again, and the milliseconds of
+  // its hold left when the status was made.
+  message HeldBack {
+    bytes device = 1;
+    uint64 remaining = 2;
+  }
+
+  message DeviceRole {
+    bytes device = 1;
+    Role role = 2;
+  }
+
+  message Standing {
+    oneof standing {
+      // Not in the chat, with how many of its key packages are held.
+      Outside outside = 1;
+      // In the chat.
+      Nothing inside = 2;
+      // In the chat, but something held for it went before it took it.
+      Nothing behind = 3;
+      // A commit in `epoch` added it, and it hasn't taken its welcome.
+      Joining joining = 4;
+    }
+  }
+
+  message Outside {
+    uint32 key_packages = 1;
+  }
+
+  message Joining {
+    uint64 epoch = 1;
+  }
+}
+
+// A chat request refused, as a value the client words (D27): nothing
+// changed.
+message ChatRefused {
+  oneof why {
+    Nothing no_chat = 1;
+    Nothing already_open = 2;
+    // The device that posted, or that a piece of history is for, isn't in
+    // the chat.
+    Device not_in_chat = 3;
+    // The chat's epoch now.
+    Epoch stale_epoch = 4;
+    // The device added, given history or asked a key package of has no
+    // role in the session.
+    Device no_role = 5;
+    Nothing welcome_missing = 6;
+    Nothing nothing_added = 7;
+    Nothing outside_lifetime = 8;
+    Nothing no_key_package = 9;
+    Remaining held_back = 10;
+    Nothing commit_unknown = 11;
+    Most too_big = 12;
+    Nothing not_this_home = 13;
+    // In the chat relay's words.
+    Invalid invalid = 14;
+    Device not_yours_to_remove = 15;
+    Most holding_too_much = 16;
+    Nothing owners_only = 17;
+    Nothing proposal_posted = 18;
+    Nothing sealed_change = 19;
+    Most too_many_waiting = 20;
+    Nothing not_next = 21;
+    Nothing not_kept = 22;
+    Waits waits = 23;
+    Nothing not_stuck = 24;
+    Nothing no_session = 25;
+    Nothing restarting = 26;
+    Epoch commit_first = 27;
+    MostBytes machine_full = 28;
+    Nothing empty_commit = 29;
+  }
+
+  message Device {
+    // 32 bytes.
+    bytes device = 1;
+  }
+
+  message Epoch {
+    uint64 epoch = 1;
+  }
+
+  message Remaining {
+    // Milliseconds of the hold left.
+    uint64 remaining = 1;
+  }
+
+  message Most {
+    uint32 most = 1;
+  }
+
+  message MostBytes {
+    uint64 most = 1;
+  }
+
+  message Invalid {
+    string why = 1;
+  }
+
+  message Waits {
+    WhyWaits why = 1;
+  }
+}

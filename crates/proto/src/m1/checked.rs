@@ -33,3 +33,10 @@ pub(super) fn fingerprint_of(bytes: Option<Vec<u8>>) -> Result<Option<Fingerprin
 pub(super) fn fingerprint_bytes(fingerprint: &Option<Fingerprint>) -> Option<Vec<u8>> {
     fingerprint.as_ref().map(|f| f.0.to_vec())
 }
+
+/// `bytes`, the field `name`, which are exactly `N` (a device key's 32, a
+/// chat's `next` 16).
+pub(super) fn array_of<const N: usize>(name: &str, bytes: Vec<u8>) -> Result<[u8; N]> {
+    let length = bytes.len();
+    bytes.try_into().ok().with_context(|| format!("{name} of {length} bytes, not {N}"))
+}

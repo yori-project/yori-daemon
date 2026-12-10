@@ -29,6 +29,13 @@ pub const MAX_CHAT_HISTORY_PIECE: usize = 96 << 10;
 /// session.
 pub const MAX_KEY_PACKAGES: usize = 8;
 
+/// Why `count` key packages, given at once, are refused, if they are:
+/// more than [`MAX_KEY_PACKAGES`].
+pub fn too_many_key_packages(count: usize) -> Option<ChatRefusal> {
+    let most = u32::try_from(MAX_KEY_PACKAGES).expect("a handful");
+    (count > MAX_KEY_PACKAGES).then_some(ChatRefusal::TooBig { most })
+}
+
 /// The most bytes of one key package.
 pub const MAX_KEY_PACKAGE: usize = 4 << 10;
 

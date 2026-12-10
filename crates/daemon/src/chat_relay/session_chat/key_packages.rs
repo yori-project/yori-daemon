@@ -7,15 +7,15 @@
 
 use super::{Roles, SessionChat, too_big};
 use bytes::Bytes;
-use yori_proto::chat::{MAX_KEY_PACKAGE, MAX_KEY_PACKAGES};
+use yori_proto::chat::{MAX_KEY_PACKAGE, too_many_key_packages};
 use yori_proto::{ChatDevice, ChatRefusal};
 
 impl SessionChat {
     /// These are `device`'s key packages now: each device in the chat may
     /// take one of them.
     pub fn give_key_packages(&mut self, device: ChatDevice, packages: Vec<Bytes>) -> Result<(), ChatRefusal> {
-        if packages.len() > MAX_KEY_PACKAGES {
-            return Err(ChatRefusal::TooBig { most: MAX_KEY_PACKAGES as u32 });
+        if let Some(refusal) = too_many_key_packages(packages.len()) {
+            return Err(refusal);
         }
         for package in &packages {
             too_big(package, MAX_KEY_PACKAGE)?;

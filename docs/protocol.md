@@ -325,11 +325,19 @@ check, role and grant is the same in both, as is a trust change or a
 hang-up reaching a connection. A request with a value Yori's types can't
 hold (a size past 65535) or without a field it requires refuses that
 message alone: `RequestRefused { why }` on its id, naming the field
-(`rows 70000 is past 65535`), and the connection carries on. A message to
-a client that it can't read (a role or a fingerprint that isn't one, a
-case of a later release) answers the request it answers, if any, as that
-request's error, naming what couldn't be read, so no request waits for
-ever; any other is passed over. A message to a client that major 1
+(`rows 70000 is past 65535`), and the connection carries on. New behaviour is
+used only where the other side lists its capability: a daemon says a
+later release's case (of an enum or a `oneof`) only to a client that
+lists the capability it came with, so a message a client can't read (a
+role or a fingerprint that isn't one, a case it doesn't know) is a bug
+at one end, never routine, in every area. The client never passes one
+over in silence: it logs it, naming what couldn't be read. One that
+answers a request is that request's error, so no request waits for ever,
+and a channel the answer opened is closed again, so the daemon stops
+what it runs there. One on a channel the client opened is an error to
+whatever reads that channel, which ends a chat's watch with it (never
+as the connection ending, which would ask for the watch again). Any
+other is only logged. A message to a client that major 1
 doesn't carry yet is logged, by its kind, and not sent. An event whose
 change a client can't read (one major 1 doesn't carry yet, `Structure`,
 `Pins`, `Machines` or `TakenPrivate`, sent with its change unset; a later
@@ -347,7 +355,24 @@ structured value: `newer_major`, the file major it is in, or `lacks`, the
 required features this release doesn't have. Legacy's status says the
 same as before, without the files left alone, its build with the numbers
 0.1.1 reads (holder generation 1, revision 9, state format 15) whatever
-the daemon, since Yori's own status keeps none. The client crate speaks
+the daemon, since Yori's own status keeps none.
+
+Then **chat** (`chat` in the same folder): every chat request, its
+answers, and what a chat's watch tells on its channel, as "Chat in a
+session" says below. A device is its whole key, 32 bytes, and a chat's
+`next` 16 bytes; another length refuses that message alone, naming it
+(`a device of 31 bytes, not 32`). A post, a status, an item or a refusal
+of a case this build doesn't know (a later release's), or a reason it
+doesn't know (why a chat waits, why a watch ended, what may be asked
+again, why a device can't follow), refuses that message alone too: a
+request so refused is answered `RequestRefused`, and a message to a
+client so unread is taken as above. More key packages than a device may
+give (8) are refused before they are read, as the chat relay refuses
+them: `ChatRefused { too_big }`, naming the most. Why a chat
+request was refused is a value, `ChatRefused { why }`, a case for each
+reason with the device, epoch or bound it names, never words.
+
+The client crate speaks
 this in major 1 as well, but offers legacy until major 1 carries every
 area; its tests reach major 1 through a seam for tests only
 (`Client::connect_in_major_one_for_tests`, with `test-hooks`).
@@ -569,14 +594,12 @@ unreleased, took its number at merge, after M8a's 38), and
 `ChatKeyPackage` and `ChatRefused` after every other server message
 (variants 77 to 83, after M8a's `HomeRelay`, 76; the proto tests
 `the_chat_requests_come_after_every_other_as_these_bytes` and
-`the_chat_answers_come_after_every_other_and_only_for_a_peer_of_their_version_as_these_bytes`,
-literal bytes), behind the capability `"chat"` (`daemon_version` reads a
-daemon without it as 38, its one constant, `CHAT_SINCE`). A client asks
-only a daemon that says it (the client crate's
-`a_daemon_a_test_plays_refuses_as_values_ends_a_watch_and_one_before_chat_is_never_asked`);
-every server message here answers one of those requests or comes on the
-channel one opened, so an older client is never sent one
-(`ServerMsg::since`). `LetInNoMore` (variant 84) and `ChatAgain` (85)
+`the_chat_answers_come_after_every_other_as_these_bytes`, literal
+bytes), behind the capability `"chat"`. Every daemon a client of this
+build lets in says it (0.1.1, version 39, and later), and every server
+message here answers one of those requests or comes on the channel one
+opened, so a client asks chat of any daemon it reaches, and no peer
+before chat is let in to be sent one. `LetInNoMore` (variant 84) and `ChatAgain` (85)
 came after them, in place, chat's version being unreleased. No variant
 number moves; `RESTART_GOLDEN` is unchanged, and `yori restart` asks a
 daemon of 38 in its own words, as any version from 8 up. What the messages
@@ -2172,8 +2195,6 @@ answered `ChatRefused { NotThisHome }`, since that starter's keys aren't
 on this machine and what is held for their device is theirs to take.
 That holds for a process left over from a terminal since removed, too:
 where a call came from is the connection's own fact.
-A client that said hello in a version before 39 is refused each of them
-in words (`Error`) with nothing done, since no answer could be sent it.
 
 **A session's chat.** A session has at most one chat, the first opened:
 

@@ -6,6 +6,7 @@
 mod authority;
 mod away;
 mod harness;
+mod major_one;
 mod order;
 mod person;
 mod removal;

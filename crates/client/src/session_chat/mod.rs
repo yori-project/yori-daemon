@@ -77,12 +77,10 @@ impl Client {
     /// the chat is kept by the id the machine resolves it to. Its events
     /// say first as much of what this home kept before as `backlog` asks
     /// for, then what is kept and where this home stands
-    /// ([`SessionChat::next`]); it sends, and adds a waiting device. A
-    /// daemon without [`crate::Feature::Chat`] is never asked. Dropping
-    /// it stops this client's work on the chat: what the machine holds
+    /// ([`SessionChat::next`]); it sends, and adds a waiting device.
+    /// Dropping it stops this client's work on the chat: what the machine holds
     /// for this home waits there for the next client.
     pub fn chat(&self, session: &SessionId, backlog: Backlog) -> Result<SessionChat, Error> {
-        self.core.needs_chat()?;
         let (commands, commands_rx) = mpsc::channel(COMMANDS_QUEUE);
         let (told, events) = mpsc::channel(EVENTS_QUEUE);
         let start = Start {
