@@ -1,5 +1,5 @@
 //! The daemon's status, each way: legacy's is Yori's own without the files
-//! left alone, which legacy has no place for, so Yori's own is said in
+//! left alone or set aside, which legacy has no place for, so Yori's own is said in
 //! legacy as legacy's ([`crate::DaemonStatus`]).
 
 use crate::legacy::daemon_status::STATE_FORMAT;
@@ -16,6 +16,7 @@ impl From<DaemonStatus> for crate::DaemonStatus {
             lost: s.lost,
             ended: s.ended.into_iter().map(|e| crate::EndedTerminal { name: e.name, code: e.code }).collect(),
             left_alone: Vec::new(),
+            set_aside: Vec::new(),
         }
     }
 }

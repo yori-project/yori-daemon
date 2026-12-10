@@ -174,6 +174,7 @@ fn status() -> (DaemonStatus, LimitsStatus) {
         lost: vec!["api/2".into()],
         ended: vec![EndedTerminal { name: "api/3".into(), code: Some(7) }],
         left_alone: Vec::new(),
+        set_aside: Vec::new(),
     };
     let limits = LimitsStatus {
         memory: MemoryGuard::Slice { slice: "yori.slice".into(), max: 1 << 30, ram: 1 << 31 },

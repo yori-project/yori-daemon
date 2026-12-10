@@ -5401,6 +5401,9 @@ pub struct DaemonStatus {
     /// Each file this daemon read and left as it was, never writing it.
     #[prost(message, repeated, tag = "8")]
     pub left_alone: ::prost::alloc::vec::Vec<FileLeftAlone>,
+    /// Each file this daemon found damaged as it started, and set aside.
+    #[prost(message, repeated, tag = "9")]
+    pub set_aside: ::prost::alloc::vec::Vec<FileSetAside>,
 }
 impl ::prost::Name for DaemonStatus {
     const NAME: &'static str = "DaemonStatus";
@@ -5642,6 +5645,30 @@ impl ::prost::Name for ProcessCap {
 }
 /// A file the daemon left as it was, never written: of a newer file major,
 /// or needing features this release lacks.
+/// A file found damaged as the daemon started (it couldn't be decoded):
+/// moved aside, its copy kept, and what it held lost to this daemon. A
+/// damaged sessions file's sessions have ended, but those whose terminals
+/// still run, which come back through their records.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct FileSetAside {
+    /// Its kind, as the file's schema names it (`sessions`, …).
+    #[prost(string, tag = "1")]
+    pub kind: ::prost::alloc::string::String,
+    /// Where its copy was moved; none when it couldn't be moved, and it is
+    /// left as it is, never written.
+    #[prost(string, optional, tag = "2")]
+    pub copy: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for FileSetAside {
+    const NAME: &'static str = "FileSetAside";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.FileSetAside".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.FileSetAside".into()
+    }
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FileLeftAlone {
     /// Its kind, as the file's schema names it (`sessions`, `history`, …).

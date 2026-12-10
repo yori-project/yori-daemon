@@ -211,14 +211,24 @@ impl Daemon {
 
     /// Once a daemon has taken its terminals back: a helper whose parent
     /// ended while no daemon ran (or isn't listed any more) is ended now,
-    /// unless it outlives it (the link across a restart).
+    /// unless it outlives it (the link across a restart), or its parent may
+    /// still run: a kept one its session holds while its holder hasn't
+    /// answered yet, or a later release's terminal the sessions file keeps
+    /// whole, which this release never runs or lists. A helper's parent is
+    /// known from the sessions file alone: while it couldn't be read, no
+    /// terminal comes back with one, and none is ended here.
     pub(crate) fn end_orphaned_helpers(&self) {
-        let all = self.sessions.lock().unwrap().terminals();
+        let (all, held) = {
+            let sessions = self.sessions.lock().unwrap();
+            (sessions.terminals(), sessions.held().into_iter().map(|(.., entry)| entry.id).collect::<Vec<u64>>())
+        };
+        let kept_whole = self.sessions_kept.lock().unwrap().terminals_kept_whole().clone();
         let running = |id: u64| all.iter().any(|t| t.id() == id && t.is_running());
+        let may_run = |id: u64| held.contains(&id) || kept_whole.contains(&id) || running(id);
         for h in &all {
             if let Some((parent, false)) = h.parent()
                 && h.is_running()
-                && !running(parent)
+                && !may_run(parent)
                 && let Err(e) = h.kill()
             {
                 log!(self.config.log, "yori: helper {} of a terminal that ended couldn't be ended: {e:#}", h.address());

@@ -4,7 +4,7 @@
 //! handover that failed. Each runs off the async threads: the relay reads and
 //! writes files.
 
-use super::{Bounds, ChatBounds, ChatRelays, Roles, Setup, WallClock};
+use super::{Bounds, ChatBounds, ChatRelays, Roles, SessionNow, Setup, WallClock};
 use crate::log::{Log, log};
 use crate::{Daemon, TaskGuard};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use yori_net::DeviceKey;
-use yori_proto::{ChatDevice, Role};
+use yori_proto::{ChatDevice, Role, WhyWaits};
 
 /// How often every chat is looked at for what it held as long as it may be.
 const TEND_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -29,14 +29,32 @@ impl ChatRelays {
     ) -> Arc<ChatRelays> {
         let of = daemon.clone();
         let roles = Arc::new(move |session| of.upgrade().and_then(|daemon| daemon.chat_roles(session)));
-        let lives = Arc::new(move |session| daemon.upgrade().is_some_and(|daemon| daemon.session_lives(session)));
+        let session_now = Arc::new(move |session| match daemon.upgrade() {
+            Some(daemon) => daemon.chat_session_now(session),
+            None => SessionNow::Ended,
+        });
         let bounds = Bounds::of(bounds);
         let disk = Arc::new(super::disk::OnDisk);
-        ChatRelays::new(home, device_key, Setup { clock: Arc::new(WallClock), bounds, roles, lives, log, disk })
+        ChatRelays::new(home, device_key, Setup { clock: Arc::new(WallClock), bounds, roles, session_now, log, disk })
     }
 }
 
 impl Daemon {
+    /// `session` as its chat goes by: held here, ended, or not held and
+    /// maybe there still, as [`Daemon::sessions_there`] says (a session
+    /// the sessions file keeps for a later release's terminals, or any
+    /// while that file is a later release's, left alone): its chat waits
+    /// for a newer yori then.
+    pub(super) fn chat_session_now(&self, session: u64) -> SessionNow {
+        if self.sessions.lock().unwrap().get(session).is_some() {
+            return SessionNow::Lives;
+        }
+        match self.sessions_there() {
+            Some(there) if !there.contains(&session) => SessionNow::Ended,
+            _ => SessionNow::MayBeThere(WhyWaits::NewerBuild),
+        }
+    }
+
     /// Who has a role in `session` now: this machine's own device, the
     /// devices and members its trust store gives one there, and the keys
     /// a transport in this process gave one. `None` while the trust store
@@ -69,12 +87,16 @@ impl Daemon {
     }
 
     /// As the daemon starts: read the chats kept, and let go of those
-    /// whose session isn't among `live` (it ended while no daemon ran).
-    pub(crate) async fn read_chats(&self, live: BTreeSet<u64>) {
+    /// whose session isn't among `there` (it ended while no daemon ran);
+    /// of none while which sessions are there isn't known
+    /// ([`Daemon::sessions_there`]).
+    pub(crate) async fn read_chats(&self, there: Option<BTreeSet<u64>>) {
         let device_key = self.identity.device_key();
         self.with_chat_relay(move |relays| {
             relays.load(device_key);
-            relays.settle(&live);
+            if let Some(there) = &there {
+                relays.settle(there);
+            }
         })
         .await;
     }
@@ -124,9 +146,10 @@ impl Daemon {
 
     /// A handover failed and this daemon carries on: chats are relayed
     /// again, and what couldn't be done meanwhile is done now (a role
-    /// that went, a session that ended).
+    /// that went, a session that ended, unless which sessions are there
+    /// isn't known: [`Daemon::sessions_there`]).
     pub(crate) async fn carry_on_relaying_chats(&self) {
-        let live: BTreeSet<u64> = self.sessions.lock().unwrap().iter().map(|s| s.id).collect();
+        let there = self.sessions_there();
         // A device key changed while it was sealed is taken now.
         let key = self.identity.device_key();
         if let Err(why) = &key {
@@ -141,7 +164,9 @@ impl Daemon {
             if let Some(key) = &key {
                 relays.rebound(key);
             }
-            relays.settle(&live);
+            if let Some(there) = &there {
+                relays.settle(there);
+            }
             relays.tend();
         })
         .await;

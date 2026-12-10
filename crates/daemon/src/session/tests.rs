@@ -276,6 +276,27 @@ fn a_session_kept_whole_is_listed_read_only_saying_why_and_every_edit_is_refused
 }
 
 #[test]
+fn a_removed_sessions_tabs_wait_until_it_is_known_to_have_ended() {
+    let mut s = Sessions::default();
+    let one = start_new(&mut s, "api", None);
+    let id = one.session();
+    s.set_shared([id].into());
+    let kept = kept_tab_showing(one.id());
+    s.by_id.get_mut(&id).unwrap().kept_tabs = kept.clone();
+    let written =
+        |s: &Sessions| s.structure_file().0.sessions.into_iter().map(|(id, tabs)| (id, tabs.kept)).collect::<Vec<_>>();
+    // Its last terminal removed, it may still be there (a later
+    // release's): its tabs are written back as they were.
+    s.remove(&one);
+    assert!(s.get(id).is_none());
+    assert_eq!(written(&s), [(id, kept)], "its tabs went with it");
+    // Once it ended, they go.
+    s.forget_waiting_tabs(id);
+    assert_eq!(written(&s), []);
+    assert_eq!(s.structure_file().0.dropped, [id].into());
+}
+
+#[test]
 fn while_which_sessions_are_shared_isnt_known_no_sessions_tabs_are_dropped() {
     use crate::structure::body::{SessionTabs, StructureFile};
     use yori_proto::{Arrange, Role};

@@ -467,6 +467,45 @@ async fn the_structure_and_pins_come_back_after_a_planned_restart() {
 }
 
 #[tokio::test]
+async fn while_the_sessions_cant_be_read_a_sessions_tabs_are_written_back_as_they_were() {
+    let mut home = Scratch::new();
+    let old = home.daemon("aaaaaaaaaaaa").await;
+    let mut alice = Client::owner(&old).await;
+    alice.create(&home.0, "api").await;
+    alice.subscribe().await;
+    let one = alice.terminal("api", 1);
+    let session = old.session_id("api").unwrap();
+    let kai = DeviceKey::generate().unwrap().public();
+    old.trust_member(&kai, "kai", session, Role::Viewer).await.unwrap();
+    alice.until(|c| c.session("api").shared).await;
+    alice.arrange("api", Arrange::Begin { tabs: vec![tab(10, one)] }).await.unwrap();
+    // No terminal of it runs: only the sessions file brings it back.
+    alice.ask(|id| ClientMsg::Kill { id, terminal: "api".into() }).await;
+    support::later_sessions::until_ended_on_disk(&home.0, session, WAIT).await;
+    let successor = version::info("bbbbbbbbbbbb");
+    let answer = alice.ask(|id| ClientMsg::Handover { id, successor, force: false, check: false }).await;
+    assert!(matches!(answer, ServerMsg::HandoverOk { .. }), "{answer:?}");
+    let readable = support::later_sessions::needing_a_later_feature(&home.0);
+
+    // A daemon that can't read the sessions file holds none of the
+    // session, and the structure file it writes keeps the session's tabs.
+    let earlier = home.daemon("bbbbbbbbbbbb").await;
+    assert_eq!(earlier.session_id("api"), None, "the session came back without its file");
+    let pin = PinEdit::Pin { pin: 1, path: home.0.join("api").display().to_string(), before: None };
+    Client::owner(&earlier).await.edit_pins(pin).await.unwrap();
+    let saved = until_saved(&home.0, |f| !f.pins.shown.is_empty()).await;
+    assert_eq!(shown(&saved), [(session, vec![tab(10, one)])], "the session's tabs went");
+    earlier.stop_writing();
+
+    // The release that reads the sessions file gives the session its tabs.
+    std::fs::write(yori_daemon::state::sessions_file(&home.0), readable).unwrap();
+    let later = home.daemon("cccccccccccc").await;
+    let (sessions, _) = Client::owner(&later).await.fresh().await;
+    let api = sessions.iter().find(|s| s.id == session).expect("the session came back");
+    assert_eq!(api.structure.tabs, vec![tab(10, one)]);
+}
+
+#[tokio::test]
 async fn a_newer_structure_file_is_left_alone_and_every_edit_says_why() {
     let mut newer = (structure::FORMAT + 1).to_be_bytes().to_vec();
     newer.extend(b"a newer build's");

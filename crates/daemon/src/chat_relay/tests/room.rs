@@ -4,18 +4,18 @@
 
 use crate::chat_relay::disk::{Disk, OnDisk};
 use crate::chat_relay::held::Window;
-use crate::chat_relay::{Bounds, ChatRelays, Look, Roles, Setup, store};
+use crate::chat_relay::{Bounds, ChatRelays, Look, Roles, SessionNow, Setup, store};
 use crate::log::Log;
 use crate::worktrees::scratch::Scratch;
 use bytes::Bytes;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use yori_chat::store::{InMemoryKeyPackageStorage, MemoryCounters, MemoryGroups};
 use yori_chat::{Chat, ChatKey, Clock, Home, MemoryStores, Received, RelayIdentity, Text, Time};
 use yori_net::DeviceKey;
-use yori_proto::{CannotFollow, ChatDevice, ChatPassed, ChatPost, ChatRefusal, ChatStanding};
+use yori_proto::{CannotFollow, ChatDevice, ChatPassed, ChatPost, ChatRefusal, ChatStanding, WhyWaits};
 
 type TestHome = Home<MemoryGroups, InMemoryKeyPackageStorage, MemoryCounters>;
 type TestChat = Chat<MemoryGroups, InMemoryKeyPackageStorage, MemoryCounters>;
@@ -43,11 +43,15 @@ type SharedRoles = Arc<Mutex<Option<Roles>>>;
 /// What a machine's relays said in the log, line by line.
 type Logged = Arc<Mutex<Vec<String>>>;
 
+/// Each session as its chat goes by, as the test sets it: one not in it
+/// lives.
+type SessionsNow = Arc<Mutex<BTreeMap<u64, SessionNow>>>;
+
 /// What a machine's relays go by, in the test's hands.
 struct Parts {
     clock: Arc<TestClock>,
     roles: SharedRoles,
-    ended: Arc<Mutex<BTreeSet<u64>>>,
+    sessions: SessionsNow,
     logged: Logged,
 }
 
@@ -78,8 +82,9 @@ pub struct Machine {
     pub clock: Arc<TestClock>,
     /// `None`: the trust store can't be read.
     pub roles: SharedRoles,
-    /// The sessions that ended: every other lives.
-    ended: Arc<Mutex<BTreeSet<u64>>>,
+    /// Each session that ended or may be there, not held: every other
+    /// lives.
+    sessions: SessionsNow,
     pub relays: Arc<ChatRelays>,
     /// Where its relays write.
     disk: Arc<dyn Disk>,
@@ -102,10 +107,11 @@ impl Machine {
         let clock = Arc::new(TestClock(AtomicU64::new(1_794_873_600_000)));
         let roles = Arc::new(Mutex::new(Some(Roles::default())));
         let logged = Arc::new(Mutex::new(Vec::new()));
-        let ended = Arc::new(Mutex::new(BTreeSet::new()));
-        let parts = Parts { clock: clock.clone(), roles: roles.clone(), ended: ended.clone(), logged: logged.clone() };
+        let sessions = SessionsNow::default();
+        let parts =
+            Parts { clock: clock.clone(), roles: roles.clone(), sessions: sessions.clone(), logged: logged.clone() };
         let relays = Machine::load(&scratch, Ok(device_key.clone()), (parts, disk.clone()), bounds);
-        Machine { scratch, logged, device_key, clock, roles, ended, relays, disk }
+        Machine { scratch, logged, device_key, clock, roles, sessions, relays, disk }
     }
 
     /// What its relays go by, kept across restarts.
@@ -113,7 +119,7 @@ impl Machine {
         Parts {
             clock: self.clock.clone(),
             roles: self.roles.clone(),
-            ended: self.ended.clone(),
+            sessions: self.sessions.clone(),
             logged: self.logged.clone(),
         }
     }
@@ -138,11 +144,12 @@ impl Machine {
         (parts, disk): (Parts, Arc<dyn Disk>),
         bounds: Bounds,
     ) -> Arc<ChatRelays> {
-        let Parts { clock, roles, ended, logged } = parts;
+        let Parts { clock, roles, sessions, logged } = parts;
         let roles = Arc::new(move |_| roles.lock().unwrap().clone());
-        let lives = Arc::new(move |session| !ended.lock().unwrap().contains(&session));
+        let session_now =
+            Arc::new(move |session| sessions.lock().unwrap().get(&session).copied().unwrap_or(SessionNow::Lives));
         let log = Log::to(move |line| logged.lock().unwrap().push(line.to_string()));
-        let setup = Setup { clock, bounds, roles, lives, log, disk };
+        let setup = Setup { clock, bounds, roles, session_now, log, disk };
         let relays = ChatRelays::new(Some(scratch.path()), device_key.clone(), setup);
         relays.load(device_key);
         relays
@@ -198,8 +205,14 @@ impl Machine {
 
     /// `session`'s last terminal ends: it is removed, then its chat goes.
     pub fn session_ends(&self, session: u64) {
-        self.ended.lock().unwrap().insert(session);
+        self.sessions.lock().unwrap().insert(session, SessionNow::Ended);
         self.relays.session_ended(session);
+    }
+
+    /// `session` is no longer held, but may be there still: a later
+    /// release's, as the sessions file says.
+    pub fn session_may_be_there(&self, session: u64) {
+        self.sessions.lock().unwrap().insert(session, SessionNow::MayBeThere(WhyWaits::NewerBuild));
     }
 
     pub fn take_role(&self, device: &ChatDevice) {

@@ -6,6 +6,7 @@
 use super::{Kept, Sessions};
 use crate::state::TerminalEntry;
 use crate::structure;
+use crate::structure::body::SessionTabs;
 use crate::terminal::{Ending, Terminal};
 use anyhow::{Result, bail};
 use std::sync::Arc;
@@ -196,22 +197,21 @@ impl Sessions {
         self.remove(terminal)
     }
 
+    /// Session `id` leaves the list once nothing is in it: its tabs wait,
+    /// written back as they were, and the daemon is told. Whether it ended
+    /// is the daemon's to decide ([`Sessions::forget_waiting_tabs`]): it may
+    /// still be there, as a later release's.
     fn remove_if_empty(&mut self, id: u64) {
-        if self.by_id.get(&id).is_some_and(|s| s.terminals.is_empty() && s.starting.is_empty() && s.held.is_empty()) {
-            // Its structure goes with it.
-            let had_tabs = self.by_id.remove(&id).is_some_and(|s| !s.tabs.is_empty() || !s.kept_tabs.is_empty());
-            if had_tabs {
-                self.structure_dropped.note(id);
-            }
-            if let Some(history) = &self.history {
-                history.session_ended(id);
-            }
-            if let Some(removed) = &self.on_removed {
-                removed(id);
-            }
-            if had_tabs {
-                self.structure_changed();
-            }
+        let empty = |s: &super::Session| s.terminals.is_empty() && s.starting.is_empty() && s.held.is_empty();
+        if !self.by_id.get(&id).is_some_and(empty) {
+            return;
+        }
+        let Some(s) = self.by_id.remove(&id) else { return };
+        if !s.tabs.is_empty() || !s.kept_tabs.is_empty() {
+            self.waiting_tabs.insert(id, SessionTabs { shown: s.tabs, kept: s.kept_tabs });
+        }
+        if let Some(removed) = &self.on_removed {
+            removed(id);
         }
     }
 

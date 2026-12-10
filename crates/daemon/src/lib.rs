@@ -238,6 +238,9 @@ pub struct Daemon {
     worktree_sizes: Arc<worktrees::Sizes>,
     /// Each kind of file it left alone, and why: said in its status.
     left_alone: Mutex<std::collections::BTreeSet<yori_proto::FileLeftAlone>>,
+    /// Each file it found damaged as it started, and set aside: said in
+    /// its status.
+    set_aside: Mutex<Vec<yori_proto::FileSetAside>>,
     /// `restart.state` is of a newer file major, or needs a feature this
     /// release lacks: written over only by a hand-over, which describes
     /// the terminals running then.
@@ -291,10 +294,11 @@ pub struct Daemon {
     /// What `sessions.state` had that this release doesn't understand,
     /// which each write of it carries.
     sessions_kept: Mutex<state::SessionsKept>,
-    /// `sessions.state` couldn't be read when this daemon started (left
-    /// alone, or damaged and moved aside): which exited terminals its
-    /// screens in `state/screens/` belong to isn't known, so none is pruned.
-    sessions_unread: AtomicBool,
+    /// `sessions.state` is a later release's, left alone as this daemon
+    /// started: which sessions are there isn't known
+    /// ([`Daemon::sessions_there`]), nor which exited terminals its
+    /// screens in `state/screens/` belong to, so none is pruned.
+    sessions_of_a_later_release: AtomicBool,
     /// One write of `structure.state` at a time, each of the newest
     /// structure, carrying what the file last read or written held that
     /// this release doesn't understand (none before a file is read).

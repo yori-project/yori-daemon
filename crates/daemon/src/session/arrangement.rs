@@ -101,14 +101,21 @@ impl Sessions {
         }
     }
 
-    /// The daemon has brought back every terminal it could: the tabs of
-    /// sessions that didn't come back are forgotten, and every session's
-    /// panes of terminals it doesn't have leave its tabs.
-    pub fn settle_structure(&mut self) {
+    /// The daemon has brought back every terminal it could, and `there`
+    /// are the sessions known to be there (`None`: which are isn't known):
+    /// the tabs of a session that didn't come back and isn't there are
+    /// forgotten, while those of one that may be there wait on, written
+    /// back as they were read; and every session's panes of terminals it
+    /// doesn't have leave its tabs.
+    pub fn settle_structure(&mut self, there: Option<&BTreeSet<u64>>) {
         self.bringing_back = false;
-        let waiting = std::mem::take(&mut self.waiting_tabs);
-        waiting.keys().for_each(|id| self.structure_dropped.note(*id));
-        let forgotten = !waiting.is_empty() || self.dropped_solo > 0;
+        let ended = |id: &u64| there.is_some_and(|there| !there.contains(id));
+        let gone: Vec<u64> = self.waiting_tabs.keys().copied().filter(ended).collect();
+        for id in &gone {
+            self.waiting_tabs.remove(id);
+            self.structure_dropped.note(*id);
+        }
+        let forgotten = !gone.is_empty() || self.dropped_solo > 0;
         let ids: Vec<u64> = self.by_id.keys().copied().collect();
         for id in ids {
             self.publish(id);
@@ -118,16 +125,27 @@ impl Sessions {
         }
     }
 
+    /// Session `id`, which left the list, ended: the tabs it left waiting
+    /// go, and the structure file is written without them.
+    pub fn forget_waiting_tabs(&mut self, id: u64) {
+        if self.waiting_tabs.remove(&id).is_some() {
+            self.structure_dropped.note(id);
+            self.structure_changed();
+        }
+    }
+
     /// What the structure file keeps now: every session's tabs (those that
-    /// have any, shown or kept unseen) in the order sessions started, the
-    /// pins, and the sessions dropped since a write took that in; and the
-    /// mark to give [`Sessions::structure_written`] once it is written.
+    /// have any, shown or kept unseen) in the order sessions started, then
+    /// those waiting for a session not here, the pins, and the sessions
+    /// dropped since a write took that in; and the mark to give
+    /// [`Sessions::structure_written`] once it is written.
     pub fn structure_file(&self) -> (StructureFile, u64) {
         let sessions = self.iter().filter(|s| !s.tabs.is_empty() || !s.kept_tabs.is_empty());
         let sessions = sessions.map(|s| (s.id, SessionTabs { shown: s.tabs.clone(), kept: s.kept_tabs.clone() }));
+        let waiting = self.waiting_tabs.iter().map(|(id, tabs)| (*id, tabs.clone()));
         let pins = FilePins { shown: self.pins.clone(), kept: self.kept_pins.clone() };
         let (dropped, mark) = self.structure_dropped.noted();
-        (StructureFile { sessions: sessions.collect(), pins, dropped }, mark)
+        (StructureFile { sessions: sessions.chain(waiting).collect(), pins, dropped }, mark)
     }
 
     /// A structure file taken at `mark` ([`Sessions::structure_file`]) was

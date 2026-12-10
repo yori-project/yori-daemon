@@ -10,12 +10,12 @@
 //! to take. Whether a call came from inside a terminal is the
 //! connection's own fact, true of a terminal since removed too.
 
-use super::{Answer, ChatRelays};
+use super::{Answer, ChatRelays, SessionNow};
 use crate::grant::{MadeFrom, Peer};
 use crate::{Conn, Daemon};
 use anyhow::{Result, anyhow, bail};
 use bytes::Bytes;
-use yori_proto::{CannotFollow, ChatDevice, ChatPost, ChatRefusal, ClientMsg, ServerMsg};
+use yori_proto::{CannotFollow, ChatDevice, ChatPost, ChatRefusal, ClientMsg, ServerMsg, parse_id};
 
 /// What a chat request asks of a session's chat.
 enum Ask {
@@ -77,7 +77,9 @@ impl Daemon {
         // No role in a session of that name: it ended, the role went, or
         // there never was one, told as one value. A session that lives but
         // lists no terminal now (its holders not answering yet after a
-        // restart) is still there, and so is its chat.
+        // restart) is still there, and so is its chat; so is one named by
+        // its id that this daemon doesn't hold but may be there, whose
+        // chat waits.
         let Some(session) = self.chat_session(conn, name) else { return Ok(Err(ChatRefusal::NoSession)) };
         Ok(match (conn.peer, conn.caller) {
             (Peer::ThisMachine, _) => {
@@ -93,11 +95,22 @@ impl Daemon {
 }
 
 impl Daemon {
-    /// The id of the session `name` names, if it exists and `conn` has a
-    /// role in it.
+    /// The id of the session `name` names, if it exists, or may (named by
+    /// its id, not held here, and not known to have ended), and `conn` has
+    /// a role in it.
     fn chat_session(&self, conn: &Conn, name: &str) -> Option<u64> {
-        let id = self.sessions.lock().unwrap().existing(name, |id| conn.grant.sees(id))?.id;
+        let held = self.sessions.lock().unwrap().existing(name, |id| conn.grant.sees(id)).map(|s| s.id);
+        let id = held.or_else(|| parse_id(name).filter(|id| self.may_be_there_with_a_chat(*id)))?;
         conn.grant.role_in(id).map(|_| id)
+    }
+
+    /// Session `id`, which this daemon doesn't hold, may be there, and
+    /// this machine keeps a chat of it: only a chat kept is waited for.
+    /// So what the relay keeps for watches of such a session (its wakes,
+    /// and since when its chat waits) is bounded by the chats on disk,
+    /// however many ids an owner, who has a role in any, asks for.
+    fn may_be_there_with_a_chat(&self, id: u64) -> bool {
+        self.chat_session_now(id) != SessionNow::Ended && self.chat_relays.keeps(id)
     }
 }
 

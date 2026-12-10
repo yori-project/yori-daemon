@@ -11,4 +11,5 @@ mod order;
 mod person;
 mod removal;
 mod rogue;
+mod sessions_left_alone;
 mod talk;

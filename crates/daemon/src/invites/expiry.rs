@@ -5,13 +5,12 @@ use crate::identity;
 use crate::{Daemon, TaskGuard, TrustedConn, log};
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use yori_net::trust::show_id;
 use yori_proto::{Happened, InviteEnd};
 
 impl Daemon {
-    /// Session `session` was removed (its last terminal gone):
+    /// Session `session` ended ([`Daemon::session_removed`] decides):
     /// its invites and its members' roles there go, written down, and every
     /// connection that loses something is told as `Untrust` tells it.
     pub(crate) async fn session_gone(&self, session: u64) {
@@ -58,15 +57,11 @@ impl Daemon {
     /// isn't there once the daemon has adopted what comes back: forgotten
     /// as if it had just been removed. Removals while it
     /// runs are handed on as they happen; this catches any whose hand-on
-    /// was lost (no runtime to run it, a crash in between). A session the
-    /// sessions file keeps for a later release's terminals is there,
-    /// though this release holds none of it; and while the sessions file
-    /// couldn't be read, which sessions are there isn't known, so none is
-    /// forgotten.
+    /// was lost (no runtime to run it, a crash in between). Which sessions
+    /// are there is [`Daemon::sessions_there`]'s to say: while that isn't
+    /// known, none is forgotten.
     pub(crate) async fn forget_gone_sessions(&self) {
-        if self.sessions_unread.load(Ordering::SeqCst) {
-            return;
-        }
+        let Some(there) = self.sessions_there() else { return };
         let named: BTreeSet<u64> = self
             .identity
             .read(|t| {
@@ -74,12 +69,7 @@ impl Daemon {
                 invited.chain(t.members.iter().flat_map(|m| m.sessions.iter().map(|s| s.session))).collect()
             })
             .unwrap_or_default();
-        let kept = self.sessions_kept.lock().unwrap().sessions_holding_kept_whole().clone();
-        let gone: Vec<u64> = {
-            let sessions = self.sessions.lock().unwrap();
-            named.into_iter().filter(|id| sessions.get(*id).is_none() && !kept.contains(id)).collect()
-        };
-        for id in gone {
+        for id in named.difference(&there).copied() {
             self.session_gone(id).await;
         }
     }

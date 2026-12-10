@@ -60,6 +60,21 @@ pub struct DaemonStatus {
     /// Each kind of file the daemon left as it was, never writing it, and
     /// why.
     pub left_alone: Vec<FileLeftAlone>,
+    /// Each file the daemon found damaged as it started, and set aside.
+    pub set_aside: Vec<FileSetAside>,
+}
+
+/// A file the daemon found damaged as it started (it couldn't be
+/// decoded): moved aside, and what it held lost to this daemon. A damaged
+/// sessions file's sessions have ended, but those whose terminals still
+/// run, which come back through their records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSetAside {
+    /// Its kind, as the file's schema names it (`sessions`, …).
+    pub kind: String,
+    /// Where its copy was moved; `None` when it couldn't be moved, and it
+    /// is left as it is, never written.
+    pub copy: Option<String>,
 }
 
 /// A kind of file the daemon left as it was, never written, and why.

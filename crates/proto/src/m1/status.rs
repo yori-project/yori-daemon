@@ -1,13 +1,13 @@
 //! The daemon's status, each way: its build (its release and hash, without
 //! legacy's numbers), holders, terminals, limits, and the files it left
-//! alone.
+//! alone or set aside.
 
 use super::areas::{Area, Taken};
 use super::checked::required;
 use crate::wire::yori::client::m1 as wire;
 use crate::{
-    Build, ClientMsg, DaemonStatus, EndedTerminal, FileLeftAlone, HolderInfo, HolderLimits, LeftAlone, LimitsStatus,
-    MemoryGuard, ProcessCap, ServerMsg, TerminalLimit, TerminalStatus,
+    Build, ClientMsg, DaemonStatus, EndedTerminal, FileLeftAlone, FileSetAside, HolderInfo, HolderLimits, LeftAlone,
+    LimitsStatus, MemoryGuard, ProcessCap, ServerMsg, TerminalLimit, TerminalStatus,
 };
 use anyhow::Result;
 use wire::file_left_alone::Why;
@@ -61,6 +61,7 @@ fn status_of(s: wire::DaemonStatus) -> Result<(DaemonStatus, LimitsStatus)> {
         lost: s.lost,
         ended: s.ended.into_iter().map(|e| EndedTerminal { name: e.name, code: e.code }).collect(),
         left_alone: s.left_alone.into_iter().map(left_alone_of).collect::<Result<_>>()?,
+        set_aside: s.set_aside.into_iter().map(|f| FileSetAside { kind: f.kind, copy: f.copy }).collect(),
     };
     Ok((status, limits_of(required("the daemon's limits", s.limits)?)?))
 }
@@ -126,6 +127,11 @@ fn wire_status(s: &DaemonStatus, l: &LimitsStatus) -> wire::DaemonStatus {
         ended: s.ended.iter().map(|e| wire::EndedTerminal { name: e.name.clone(), code: e.code }).collect(),
         limits: Some(wire_limits(l)),
         left_alone: s.left_alone.iter().map(wire_left_alone).collect(),
+        set_aside: s
+            .set_aside
+            .iter()
+            .map(|f| wire::FileSetAside { kind: f.kind.clone(), copy: f.copy.clone() })
+            .collect(),
     }
 }
 

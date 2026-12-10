@@ -219,11 +219,12 @@ pub struct Sessions {
     /// The order the next terminal to exit gets.
     next_exit: u64,
     /// Told the id of each session removed (its last terminal gone), under
-    /// the sessions' lock: it must only hand the work on.
+    /// the sessions' lock: it must only hand the work on, deciding whether
+    /// the session ended.
     on_removed: Option<Arc<dyn Fn(u64) + Send + Sync>>,
     /// Each session's history: told who is in each session
-    /// whenever that may have changed, and when one ends; and handed to
-    /// each terminal put in its session, for its control moves.
+    /// whenever that may have changed; and handed to each terminal put in
+    /// its session, for its control moves.
     history: Option<Arc<crate::history::History>>,
     /// This machine's pins and groups.
     pins: Vec<Pinned>,
@@ -234,8 +235,10 @@ pub struct Sessions {
     /// Why no structure can be changed, if it can't: the structure file is
     /// a newer build's, left alone.
     read_only: Option<String>,
-    /// The tabs the structure file kept for sessions not back yet, while
-    /// the daemon starts: each session takes its own as it comes back.
+    /// The tabs the structure file kept for sessions not here: while the
+    /// daemon starts, each session takes its own as it comes back; after,
+    /// those of a session that may still be there
+    /// ([`Sessions::settle_structure`]), written back as they were read.
     waiting_tabs: BTreeMap<u64, SessionTabs>,
     /// The sessions whose entry left the structure file's contents since
     /// a write took that in.
@@ -274,8 +277,8 @@ impl Sessions {
         self
     }
 
-    /// Record each session's people and its end in `history`, and each
-    /// terminal's control moves.
+    /// Record each session's people in `history`, and each terminal's
+    /// control moves.
     pub fn with_history(mut self, history: Arc<crate::history::History>) -> Sessions {
         self.history = Some(history);
         self

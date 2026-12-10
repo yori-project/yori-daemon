@@ -288,6 +288,12 @@ fn legacy(format: u32, rest: &[u8]) -> Result<SessionsFile> {
 }
 
 /// The sessions file's body, as its schema describes it.
+/// The sessions file's kind, as its schema names it: what a daemon says of
+/// it in its status.
+pub fn sessions_kind() -> &'static str {
+    sessions_body().kind()
+}
+
 fn sessions_body() -> &'static FileBody<wire::SessionsFile> {
     static BODY: OnceLock<FileBody<wire::SessionsFile>> = OnceLock::new();
     BODY.get_or_init(file_body)

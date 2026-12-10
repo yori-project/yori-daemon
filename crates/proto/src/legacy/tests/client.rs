@@ -97,6 +97,7 @@ fn a_status_said_in_legacy_carries_0_1_1s_build_numbers() {
         lost: Vec::new(),
         ended: Vec::new(),
         left_alone: Vec::new(),
+        set_aside: Vec::new(),
     };
     let said = legacy::DaemonStatus::from(status.clone()).build;
     let expected = legacy::BuildInfo {

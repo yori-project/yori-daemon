@@ -30,6 +30,7 @@ mod refused_posts;
 mod removal;
 mod retention;
 mod room;
+mod sessions_left_alone;
 mod signals;
 mod stale;
 mod together;
