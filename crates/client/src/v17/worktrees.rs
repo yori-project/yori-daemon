@@ -1,9 +1,8 @@
 //! Listing a machine's worktrees and removing one (`Worktrees` and
-//! `RemoveWorktree`): each a request and its
-//! answer on channel 0, asked only of a daemon that says
-//! `"worktree-sizes"` (protocol 35): it lists only what can be cleaned up,
-//! with each worktree's size on disk, and answers one `Worktrees` a second
-//! time once the sizes its first answer lacked are measured.
+//! `RemoveWorktree`): each a request and its answer on channel 0. The
+//! daemon lists only what can be cleaned up, with each worktree's size on
+//! disk, and answers one `Worktrees` a second time once the sizes its
+//! first answer lacked are measured.
 
 use super::Core;
 use super::link::{Link, Waiter};
@@ -11,15 +10,11 @@ use crate::worktrees::{
     AgainstDefault, BranchOutcome, ComparedWith, DiskSize, Facts, Generation, Head, Removal, Removed, Repository,
     State, Worktree, Worktrees,
 };
-use crate::{Error, Feature, TerminalId};
+use crate::{Error, TerminalId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
-
-/// What a daemon from before the worktrees is said to lack: it is never
-/// asked.
-const TOO_OLD: &str = "that machine's yori is too old to list worktrees: update it";
 
 impl Core {
     /// `Worktrees`: every linked worktree of the repositories the daemon
@@ -27,7 +22,6 @@ impl Core {
     /// disk where the daemon has measured it; and the same list once
     /// more, once it has measured the rest.
     pub async fn worktrees(&self) -> Result<Listed, Error> {
-        self.needs_worktrees()?;
         let link = self.current()?;
         let id = self.id();
         let (first, list) = oneshot::channel();
@@ -38,8 +32,9 @@ impl Core {
             return Err(self.after_close(e));
         }
         match list.await {
-            Ok(ServerMsg::Error { message, .. }) => Err(Error::Refused(message)),
-            Ok(answer) => Ok(Listed { list: listed(answer, DiskSize::Measuring)?, measured: Measured(measured) }),
+            Ok(Ok(ServerMsg::Error { message, .. })) => Err(Error::Refused(message)),
+            Ok(Ok(answer)) => Ok(Listed { list: listed(answer, DiskSize::Measuring)?, measured: Measured(measured) }),
+            Ok(Err(e)) => Err(e),
             Err(_) => Err(self.after_close(Error::Disconnected)),
         }
     }
@@ -47,11 +42,10 @@ impl Core {
     /// `RemoveWorktree`: the linked worktree at `path` goes: what became
     /// of its branch, and where the removal comes among the lists.
     /// Refused in git's words, with nothing changed:
-    /// [`Error::Refused`] is only ever the daemon's own answer; a daemon
-    /// never asked (too old, a path that isn't UTF-8) or an answer that
-    /// isn't one is [`Error::NotAnswered`].
+    /// [`Error::Refused`] is only ever the daemon's own answer; a path
+    /// that isn't UTF-8, never sent, or an answer that isn't one is
+    /// [`Error::NotAnswered`].
     pub async fn remove_worktree(&self, path: &Path, removal: Removal) -> Result<Removed, Error> {
-        self.needs_worktrees()?;
         let path = super::files::wire_path(path)?;
         let Removal { force, delete_branch } = removal;
         match self.ask(|id| ClientMsg::RemoveWorktree { id, path, force, delete_branch }).await? {
@@ -60,10 +54,6 @@ impl Core {
             }
             other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
         }
-    }
-
-    fn needs_worktrees(&self) -> Result<(), Error> {
-        if self.can(Feature::Worktrees) { Ok(()) } else { Err(Error::NotAnswered(TOO_OLD.into())) }
     }
 }
 
@@ -83,22 +73,22 @@ pub struct Listed {
 /// it is [`DiskSize::Unknown`], never measuring. Nothing is asked again, and
 /// nothing here waits a set time or looks again (D27).
 #[derive(Debug)]
-pub struct Measured(oneshot::Receiver<ServerMsg>);
+pub struct Measured(oneshot::Receiver<Result<ServerMsg, Error>>);
 
 impl Measured {
     /// The list with the sizes measured since. `None` when none is
     /// coming: nothing in the first was being measured
     /// ([`Worktrees::is_measuring`]), or the connection it was asked on
-    /// has ended.
+    /// has ended; or when it couldn't be read.
     pub async fn list(self) -> Option<Worktrees> {
-        listed(self.0.await.ok()?, DiskSize::Unknown).ok()
+        listed(self.0.await.ok()?.ok()?, DiskSize::Unknown).ok()
     }
 }
 
 /// Who waits for a `Worktrees`' answers.
 pub(super) struct Waiting {
-    first: oneshot::Sender<ServerMsg>,
-    again: oneshot::Sender<ServerMsg>,
+    first: oneshot::Sender<Result<ServerMsg, Error>>,
+    again: oneshot::Sender<Result<ServerMsg, Error>>,
 }
 
 impl Waiting {
@@ -110,7 +100,12 @@ impl Waiting {
         if comes_again {
             link.waiting.lock().unwrap().insert(id, Waiter::Answer(self.again));
         }
-        let _ = self.first.send(msg);
+        let _ = self.first.send(Ok(msg));
+    }
+
+    /// The first answer couldn't be read: `error`, and no list comes again.
+    pub(super) fn failed(self, error: Error) {
+        let _ = self.first.send(Err(error));
     }
 }
 

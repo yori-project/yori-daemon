@@ -367,10 +367,10 @@ interface.
   whose `next()` comes once that has changed (the latest, if it changed
   several times meanwhile; `None` once the client has shut down). It is
   `None` until the daemon tells one: before its first check has
-  succeeded, with `check_for_updates = false` there, from a daemon older
-  than 33, and for a member who isn't an owner. What was told is kept
-  through a reconnect, until the daemon tells again, and forgotten when
-  the daemon reached then tells none. It may be older than, or the same
+  succeeded, with `check_for_updates = false` there, and for a member
+  who isn't an owner. What was told is kept through a reconnect, until
+  the daemon tells again as it welcomes the next connection (that it
+  knows of none, perhaps). It may be older than, or the same
   as, what the machine runs (`client.version()`): compare the two as
   versions (`yori_proto::release::is_newer`). Nothing is asked or
   polled, and the crate never contacts the releases' host.
@@ -812,8 +812,9 @@ as everywhere in the crate: `Error::Refused` is a machine's own answer,
 its daemon's `Error` reply or, for a git call, its git's reason; what
 the crate finds wrong before it sends (a daemon too old for the
 request, a path, folder or key it can't put on the wire, a role or a
-name that can't be asked for, a machine that isn't answering) and an
-answer that isn't one to the request are `Error::NotAnswered`, with the
+name that can't be asked for, a machine that isn't answering), an
+answer that isn't one to the request and an answer it can't read are
+`Error::NotAnswered`, with the
 same words; so nothing that follows a refusal, as forcing does, follows
 those): git's own reason when git
 refuses (uncommitted changes, a submodule, a lock), with nothing
@@ -822,17 +823,11 @@ after which a new `worktrees()` says what is left; `force` is git's
 `--force`, once. A main checkout and a bare repository are always
 refused. The removal goes on to its end in the daemon if the client
 goes meanwhile. Only an Owner of the machine may do either, and the
-daemon decides. `Feature::Worktrees` says whether the daemon can
-(`"worktree-sizes"`, protocol 35: a daemon of 34 lists main checkouts
-and no sizes, which nothing here shows, so it counts as one that
-can't): one that can't is never asked,
-and both calls say `that
-machine's yori is too old to list worktrees: update it`
-(`Error::NotAnswered`). A test's daemon
-answers them as any request (`fake::client`: `ClientMsg::Worktrees` with
-`ServerMsg::WorktreeList`, once or twice under one id, `RemoveWorktree`
-with `WorktreeRemoved`), and
-one played at `proto::WORKTREES_SINCE` says no `"worktree-sizes"`.
+daemon decides. `Feature::Worktrees` says the daemon can
+(`"worktree-sizes"`), as every daemon of 0.1.1 and later does. A test's
+daemon answers them as any request (`fake::client`:
+`ClientMsg::Worktrees` with `ServerMsg::WorktreeList`, once or twice
+under one id, `RemoveWorktree` with `WorktreeRemoved`).
 **Chat's plumbing** (`yori_client::chat`): what a
 client's chat is built on, with no cryptography (the chat itself,
 below, does it with `crates/chat`). Everything is

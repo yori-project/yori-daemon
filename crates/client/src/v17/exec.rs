@@ -118,6 +118,9 @@ impl Core {
                     open.closed = true;
                     return Err(Error::NotAnswered("the exec ended without saying how".into()));
                 }
+                // A message on its channel that couldn't be read: its bytes
+                // are lost, so the output can't be whole.
+                ServerMsg::Error { id: None, message } => return Err(Error::NotAnswered(message)),
                 _ => {}
             }
         }

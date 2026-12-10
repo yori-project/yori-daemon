@@ -18,8 +18,8 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// What one request is waiting for.
 pub(super) enum Waiter {
-    /// Its answer, whatever it is.
-    Answer(oneshot::Sender<ServerMsg>),
+    /// Its answer, whatever it is, or why none could be read.
+    Answer(oneshot::Sender<Result<ServerMsg, Error>>),
     /// An `Attach` (`history`: `AttachWithHistory`): the channel it opens,
     /// or why not.
     Attach { key: String, history: bool, reply: oneshot::Sender<Result<Opening, Error>> },
@@ -37,6 +37,23 @@ pub(super) enum Waiter {
     Worktrees(worktrees::Waiting),
     /// A `ChatWatch`: the watch's channel, or why not.
     Chat { reply: chat::OpeningReply },
+}
+
+impl Waiter {
+    /// Its request got nothing this client could read: `error`, never the
+    /// daemon's own refusal, to whoever waits.
+    pub(super) fn fail(self, error: Error) {
+        match self {
+            Waiter::Answer(reply) => drop(reply.send(Err(error))),
+            Waiter::Worktrees(waiting) => waiting.failed(error),
+            Waiter::Chat { reply } => drop(reply.send(Err(chat::NotOpened::Failed(error)))),
+            Waiter::Pairing { reply } => drop(reply.send(Err(error))),
+            Waiter::Attach { reply, .. } => drop(reply.send(Err(error))),
+            Waiter::Invite { reply } => drop(reply.send(Err(error))),
+            Waiter::Read { reply } => drop(reply.send(Err(error))),
+            Waiter::Exec { reply } => drop(reply.send(Err(error))),
+        }
+    }
 }
 
 /// A pairing's channel, just opened: its number, and what comes on it.
@@ -174,8 +191,8 @@ impl Link {
             return Err(e);
         }
         match answer.await {
-            Ok(ServerMsg::Error { message, .. }) => Err(Error::Refused(message)),
-            Ok(answer) => Ok(answer),
+            Ok(Ok(ServerMsg::Error { message, .. })) => Err(Error::Refused(message)),
+            Ok(answer) => answer,
             Err(_) => Err(Error::Disconnected),
         }
     }

@@ -4,22 +4,12 @@
 use super::Core;
 use super::sessions::find;
 use super::terminals::LISTED_WAIT;
-use crate::{Error, Feature, TerminalId};
+use crate::{Error, TerminalId};
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
 
 impl Core {
-    /// Orchestration is this daemon's: refused here,
-    /// unasked, if it isn't.
-    fn orchestrates(&self) -> Result<(), Error> {
-        match self.can(Feature::Orchestrate) {
-            true => Ok(()),
-            false => Err(Error::NotAnswered("this machine's daemon is an older build, which can't do that".into())),
-        }
-    }
-
     /// The terminal this connection was made from, as the daemon found it.
     pub async fn caller(&self) -> Result<Option<crate::orchestrate::Placed>, Error> {
-        self.orchestrates()?;
         match self.ask(|id| ClientMsg::Caller { id }).await? {
             ServerMsg::Caller { caller, .. } => Ok(caller.map(placed)),
             other => Err(unexpected(&other)),
@@ -29,7 +19,6 @@ impl Core {
     /// Start a helper of the terminal this connection was made from;
     /// once it is listed.
     pub async fn run(&self, run: crate::orchestrate::Run) -> Result<Answered<crate::orchestrate::Ran>, Error> {
-        self.orchestrates()?;
         let cwd = match run.folder {
             Some(folder) => match folder.into_os_string().into_string() {
                 Ok(folder) => Some(folder),
@@ -54,21 +43,18 @@ impl Core {
 
     /// Type `text` into `terminal` as an agent does, then Enter if `enter`.
     pub async fn send(&self, terminal: &str, text: String, enter: bool) -> Result<Answered<()>, Error> {
-        self.orchestrates()?;
         let answer = self.ask(|id| ClientMsg::Send { id, terminal: terminal.into(), text, enter }).await?;
         done(answer)
     }
 
     /// Press `keys` in `terminal` as an agent does.
     pub async fn keys(&self, terminal: &str, keys: crate::orchestrate::Keys) -> Result<Answered<()>, Error> {
-        self.orchestrates()?;
         let answer = self.ask(|id| ClientMsg::Keys { id, terminal: terminal.into(), keys: keys.0 }).await?;
         done(answer)
     }
 
     /// `terminal`'s screen as text, with `history` lines before it.
     pub async fn read(&self, terminal: &str, history: u32) -> Result<Answered<crate::orchestrate::ScreenText>, Error> {
-        self.orchestrates()?;
         match self.ask(|id| ClientMsg::Read { id, terminal: terminal.into(), history }).await? {
             ServerMsg::Text { text, .. } => Ok(Ok(crate::orchestrate::ScreenText {
                 lines: text.lines,

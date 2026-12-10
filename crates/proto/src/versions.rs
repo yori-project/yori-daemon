@@ -104,9 +104,9 @@
 /// ([`WORKTREE_SIZES_SINCE`], `"worktree-sizes"`), built on 34, lists only
 /// what can be cleaned up, with its size on disk: a `WorktreeList` to a
 /// peer of 35 holds linked worktrees only, each with its
-/// [`Worktree::size`](crate::Worktree::size) (appended, in the other side's shape), and comes a
-/// second time for one ask once the sizes it lacked are measured; a peer
-/// of 34 is answered as before; version 37
+/// [`Worktree::size`](crate::Worktree::size) (appended), and comes a
+/// second time for one ask once the sizes it lacked are measured; version
+/// 37
 /// ([`CONVERSATION_SINCE`], `"conversation"`; 36 is no version:
 /// [`NO_VERSIONS`]) has an agent's conversation said on `Create` and
 /// `Start`, kept with its terminal while its program runs

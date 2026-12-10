@@ -1,0 +1,12 @@
+// A member leaving a session for good.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// A member only, never an Owner of the machine: give up the role this
+// connection's key has in `session` (a name or `#<id>`). Its other
+// connections are detached from it; this one leaves it and stays open.
+// Answered `Done`.
+message LeaveForGood {
+  string session = 1;
+}

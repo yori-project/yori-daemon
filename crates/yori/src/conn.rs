@@ -6,6 +6,7 @@ mod speech;
 
 pub use settled::{Settled, settle_here};
 pub use speech::Speech;
+use speech::{Heard, NotAnswered};
 
 use crate::home;
 use anyhow::{Context as _, Result, bail};
@@ -100,18 +101,30 @@ impl Conn {
     }
 
     /// The next message, passing over one this build can't read (another
-    /// version's daemon). Cancel-safe, so a loop can `select!` on it.
+    /// version's daemon) that answers no request. A request the daemon
+    /// left not answered (major 1 alone) is the `Err`. Cancel-safe, so a
+    /// loop can `select!` on it.
     pub async fn recv(&mut self) -> Result<(u16, ServerMsg)> {
+        match self.heard().await? {
+            Heard::Message(channel, msg) => Ok((channel, *msg)),
+            Heard::NotAnswered { why, .. } => Err(NotAnswered(why).into()),
+        }
+    }
+
+    /// The next frame this build can read, or a request it leaves not
+    /// answered. Cancel-safe.
+    async fn heard(&mut self) -> Result<Heard> {
         loop {
             let frame = proto::recv_frame(&mut self.rd).await?.context("the daemon closed the connection")?;
-            if let Some(got) = self.speech.read(&frame) {
-                return Ok(got);
+            if let Some(heard) = self.speech.read(&frame) {
+                return Ok(heard);
             }
         }
     }
 
     /// Send the request `ask` makes with a new id and wait for its answer:
-    /// its reply, or its error as an `Err`. Anything else that arrives
+    /// its reply, or as an `Err` the daemon's error or, apart from it, the
+    /// request not answered ([`NotAnswered`]). Anything else that arrives
     /// meanwhile is passed over.
     pub async fn request(&mut self, ask: impl FnOnce(u64) -> ClientMsg) -> Result<ServerMsg> {
         Ok(self.ask(ask).await?.1)
@@ -123,9 +136,14 @@ impl Conn {
         let id = self.next_id();
         self.send(0, ask(id)).await?;
         loop {
-            match self.recv().await? {
-                (_, ServerMsg::Error { id: Some(i), message }) if i == id => bail!(message),
-                (channel, msg) if msg.id() == Some(id) => return Ok((channel, msg)),
+            let (channel, msg) = match self.heard().await? {
+                Heard::NotAnswered { id: i, why } if i == id => return Err(NotAnswered(why).into()),
+                Heard::NotAnswered { .. } => continue,
+                Heard::Message(channel, msg) => (channel, *msg),
+            };
+            match msg {
+                ServerMsg::Error { id: Some(i), message } if i == id => bail!(message),
+                msg if msg.id() == Some(id) => return Ok((channel, msg)),
                 _ => {}
             }
         }

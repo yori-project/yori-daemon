@@ -47,6 +47,5 @@ macro_rules! since {
 }
 
 since! {
-    before_worktree_sizes, since_worktree_sizes, crate::WORKTREE_SIZES_SINCE;
     before_conversation, since_conversation, crate::CONVERSATION_SINCE;
 }

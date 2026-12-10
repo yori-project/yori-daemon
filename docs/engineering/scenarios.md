@@ -995,12 +995,7 @@ words with nothing changed, then removed with `force`; an unmerged
 branch is kept, saying why; the main checkout is refused whatever is
 asked, and with no linked worktree left nothing of its repository is
 listed. S-118: an editor of a shared session (so an in-process machine)
-is refused both requests. Its other half, a daemon before protocol 35,
-is no scenario's: the runner has only this build's daemon, so the
-client crate's test plays one of 34
-(`a_daemon_a_test_plays_answers_both_requests_and_one_before_the_worktrees_is_never_asked`),
-and what a client of 34 is still sent is the daemon's tests'
-(`tests/worktrees/`, which speak 34 but for `sizes.rs`). S-121: a
+is refused both requests. S-121: a
 repository with two linked worktrees, one holding 2 MB of build output
 (random bytes, which no file system stores in less), and one with none:
 one ask lists the two, unmeasured, then their sizes come unasked, the

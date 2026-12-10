@@ -1,11 +1,10 @@
 //! A session's chat said in major 1 by the client crate: the machine's
 //! own home, its client speaking major 1, opens the chat, adds a Viewer
-//! whose client speaks legacy, and is passed what they say. Clients offer
-//! legacy until major 1 carries every message they send, so the home's
+//! whose client speaks legacy, is passed what they say and posts what it
+//! says (sending asks first which terminal the client runs in). Clients
+//! offer legacy until they are moved to major 1 for good, so the home's
 //! chat goes through the crate's seam for tests, and its invite through a
-//! legacy client of the same home. Sending asks which terminal the client
-//! runs in, which major 1 doesn't carry yet, so the home in major 1 only
-//! reads here; what major 1 posts is the daemon's tests'.
+//! legacy client of the same home.
 
 use super::{Chatting, device_of, member, session_of};
 use crate::support::{Machine, within};
@@ -13,7 +12,7 @@ use yori_client::session_chat::{Happened, Standing};
 use yori_client::{Client, Role};
 
 #[tokio::test]
-async fn a_home_speaking_major_1_opens_the_chat_adds_a_member_in_legacy_and_reads_what_they_say() {
+async fn a_home_speaking_major_1_opens_the_chat_adds_a_member_in_legacy_and_each_reads_what_the_other_says() {
     let studio = Machine::new();
     let bob = studio.connect("bob").await;
     let session = session_of(&bob).await.session;
@@ -32,4 +31,8 @@ async fn a_home_speaking_major_1_opens_the_chat_adds_a_member_in_legacy_and_read
     kais.say("said in legacy").await;
     bobs.until_said("said in legacy").await;
     assert!(bobs.messages().contains(&(device_of(&kai_home.home), "said in legacy".into())), "as kai's");
+
+    bobs.say("said in major 1").await;
+    kais.until_said("said in major 1").await;
+    assert!(kais.messages().contains(&(device_of(&studio.home), "said in major 1".into())), "as the home's");
 }

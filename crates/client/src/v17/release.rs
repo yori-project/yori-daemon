@@ -4,12 +4,11 @@
 //! The daemon checks for releases and tells every Owner of its machine
 //! the newest signed one (`Release`, right after `Welcome` and again as it
 //! changes); this keeps what it told last. Nothing is asked, polled or
-//! worked out here. What was told is kept through a reconnect (the
-//! daemon tells again as soon as it welcomes the next connection), and
-//! forgotten when the daemon welcoming it is one that tells none.
+//! worked out here. What was told is kept through a reconnect, until the
+//! daemon tells again as soon as it welcomes the next connection (that it
+//! knows of none, perhaps).
 
 use super::Core;
-use super::link::Link;
 use crate::{Client, Runtime};
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -19,8 +18,7 @@ impl Client {
     /// The newest signed release this machine's daemon knows of, as it
     /// tells it, kept current. `None` until it tells one: before its
     /// first check has succeeded, from a daemon that doesn't check
-    /// (`check_for_updates = false`) or doesn't tell
-    /// ([`crate::Feature::Release`]), and on a client that isn't an Owner
+    /// (`check_for_updates = false`), and on a client that isn't an Owner
     /// of the machine. It may be older than, or the same as, what the
     /// machine runs ([`Client::version`]): compare them
     /// (`yori_proto::release::is_newer`).
@@ -54,15 +52,6 @@ impl Core {
     pub(super) fn told_of_a_release(&self, msg: &ServerMsg) {
         if let ServerMsg::Release { latest } = msg {
             self.keep_latest_release(latest.clone());
-        }
-    }
-
-    /// `link` is the connection now: what a daemon that tells of
-    /// releases told before is kept until it tells again, and forgotten
-    /// if this one never will.
-    pub(super) fn reached_for_releases(&self, link: &Link) {
-        if !link.capabilities.iter().any(|c| c == "release") {
-            self.keep_latest_release(None);
         }
     }
 

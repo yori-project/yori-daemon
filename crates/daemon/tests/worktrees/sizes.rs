@@ -1,7 +1,6 @@
-//! What a client of protocol 35 is listed: only what
-//! can be cleaned up, each worktree with its size on disk once the daemon
-//! has measured it, told a second time with nothing asked again; and a
-//! client of 34, released before, exactly what it always was.
+//! What a client is listed: only what can be cleaned up, each worktree
+//! with its size on disk once the daemon has measured it, told a second
+//! time with nothing asked again.
 
 use super::harness::{Conn, Listed, Scratch, daemon, isolated};
 use std::os::unix::fs::PermissionsExt as _;

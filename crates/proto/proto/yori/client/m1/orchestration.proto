@@ -1,0 +1,125 @@
+// Orchestration: a helper started from the terminal a connection was made
+// from, typing and pressing keys into a terminal as a person does, reading
+// a terminal's screen as text, and which terminal a connection was made
+// from. Each is answered, or refused as a value (`Refusal`).
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/terminals.proto";
+
+// Start a helper of the terminal this connection was made from, in its
+// session, in no tab: answered `Ran`.
+message Run {
+  // Unique in the session, never a number; none: only numbered.
+  optional string name = 1;
+  // The program and its arguments, never empty.
+  repeated string command = 2;
+  // Absolute; none: the daemon's home.
+  optional string cwd = 3;
+  // It keeps running once its parent's program ends.
+  bool outlive = 4;
+}
+
+// Type `text` into `terminal` as this connection's person, then Enter
+// unless `enter` is false: answered `Done` once delivered.
+message SendText {
+  string terminal = 1;
+  string text = 2;
+  bool enter = 3;
+}
+
+// Press `keys` in `terminal`, in order, as `SendText` delivers: answered
+// `Done` once delivered.
+message Keys {
+  string terminal = 1;
+  repeated KeyPress keys = 2;
+}
+
+// One key pressed, and the modifiers held.
+message KeyPress {
+  NamedKey key = 1;
+  bool ctrl = 2;
+  bool alt = 3;
+  bool shift = 4;
+}
+
+// A key: a character key of a US keyboard by what it types unshifted, a
+// named key, or a function key.
+message NamedKey {
+  oneof key {
+    // The character's Unicode scalar value.
+    uint32 char = 1;
+    Named named = 2;
+    // F1 to F12, by its number.
+    uint32 function = 3;
+  }
+
+  enum Named {
+    NAMED_UNSPECIFIED = 0;
+    ENTER = 1;
+    ESCAPE = 2;
+    TAB = 3;
+    SPACE = 4;
+    BACKSPACE = 5;
+    DELETE = 6;
+    INSERT = 7;
+    HOME = 8;
+    END = 9;
+    PAGE_UP = 10;
+    PAGE_DOWN = 11;
+    UP = 12;
+    DOWN = 13;
+    LEFT = 14;
+    RIGHT = 15;
+  }
+}
+
+// The text of `terminal`'s screen and the newest `history` lines before
+// it, without attaching: answered `ScreenText`.
+message ReadScreen {
+  string terminal = 1;
+  uint32 history = 2;
+}
+
+// Which terminal this connection was made from, as the daemon found it:
+// answered `CalledFrom`.
+message Caller {}
+
+// The answer to `Run`: the helper started, and its parent.
+message Ran {
+  Placed helper = 1;
+  Placed parent = 2;
+}
+
+// A terminal as an orchestration request names it.
+message Placed {
+  uint64 id = 1;
+  // `session/name`, or `session/number`.
+  string address = 2;
+}
+
+// The answer to `ReadScreen`: what watching the terminal shows, as text.
+message ScreenText {
+  // The visible screen's lines, top first.
+  repeated string lines = 1;
+  // The newest lines of history before them, oldest first.
+  repeated string history = 2;
+  // The cursor's column and row on the visible screen, from 0.
+  uint32 cursor_col = 3;
+  uint32 cursor_row = 4;
+  uint32 cols = 5;
+  uint32 rows = 6;
+  optional string title = 7;
+  optional string folder = 8;
+  // A program is on the alternate screen.
+  bool alternate = 9;
+  // Its program's own status record, as its listing says it.
+  Agent agent = 10;
+}
+
+// The answer to `Caller`: the terminal this connection was made from;
+// none when it was made outside every terminal of this machine.
+message CalledFrom {
+  Placed terminal = 1;
+}

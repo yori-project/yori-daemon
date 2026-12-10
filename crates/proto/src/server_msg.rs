@@ -343,16 +343,14 @@ pub enum ServerMsg {
     Release { latest: Option<String> },
     // Version 34 ([`WORKTREES_SINCE`]), never sent to an
     // older client.
-    /// The answer to `Worktrees`. To a client of
-    /// [`WORKTREE_SIZES_SINCE`](crate::WORKTREE_SIZES_SINCE) or later: only what can be cleaned up,
-    /// each repository that has a linked worktree with its linked
-    /// worktrees and their sizes on disk, never a main checkout; and when
-    /// any [`Worktree::size`](crate::Worktree::size) in it is `None`, the same list once more
-    /// under the same `id`, once, when each of those is measured or
-    /// can't be (it is then still `None`), with nothing asked again. To a client of
-    /// [`WORKTREES_SINCE`](crate::WORKTREES_SINCE): every repository
-    /// the daemon's last search of its home found, by path, each with all
-    /// its worktrees as git lists them now, once. `searched_at`: when that search ended, in
+    /// The answer to `Worktrees`: only what can be cleaned up, each
+    /// repository the daemon's last search of its home found that has a
+    /// linked worktree, with its linked worktrees as git lists them now
+    /// and their sizes on disk, never a main checkout; and when any
+    /// [`Worktree::size`](crate::Worktree::size) in it is `None`, the same
+    /// list once more under the same `id`, once, when each of those is
+    /// measured or can't be (it is then still `None`), with nothing asked
+    /// again. `searched_at`: when that search ended, in
     /// milliseconds since 1970. `cut`: the search stopped at one of its
     /// bounds, so there may be repositories it never reached. `now`: the
     /// daemon's clock as it answered, in milliseconds since 1970: every

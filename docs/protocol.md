@@ -185,10 +185,10 @@ Version 35 (`yori_proto::WORKTREE_SIZES_SINCE`, the one
 place its number is written; built on 34) lists only what can be cleaned
 up, with its size on disk: to a peer of 35 a `WorktreeList` holds linked
 worktrees only, never a main checkout nor a repository without a linked
-worktree, each `Worktree` with its `size` appended (in the other side's
-shape), and comes a second time for one ask once the sizes it lacked are
-measured; behind the capability `"worktree-sizes"`. A peer of 34 is
-answered exactly as 34 always was.
+worktree, each `Worktree` with its `size` appended, and comes a second
+time for one ask once the sizes it lacked are measured; behind the
+capability `"worktree-sizes"`. A peer of 34 was answered as 34 always
+was; this build lets in no peer before 39.
 Version 37 (`yori_proto::CONVERSATION_SINCE`, the one
 place its number is written; built on 35: 36 is no version, kept for
 relays and the chat, which merged after 37 was released and so took 38
@@ -339,7 +339,33 @@ its answer and end, and how the invite ended, `InviteOver`: its words,
 A time in them is milliseconds since 1970, read as whole seconds by
 Yori's own types, and one past what milliseconds hold is said as the
 latest they do; a key is its 32 bytes and a fingerprint its 8, and one of
-another length refuses the message. Moved too: **the hand-over** (`handover`): `Handover {
+another length refuses the message. Then **orchestration**
+(`orchestration`): which terminal a connection was made from (`Caller`,
+answered `CalledFrom`, none from outside every terminal), starting a
+helper (`Run`, answered `Ran`), typing into a terminal and pressing keys
+as an agent does (`SendText`, `Keys`: each key a character, a named key
+or a function key, with its modifiers; one this build can't press
+refuses the request) and reading its screen (`ReadScreen`, answered
+`ScreenText` with what its agent says); **worktrees** (`worktrees`):
+listing them, once or twice under one id as in legacy, and removing one
+with what became of its branch, each case of what a worktree has checked
+out, what reading it gave, what it was compared with and what became of
+the branch a `oneof` whose absence refuses the message; **exec, files and
+put** (`files`): the requests, and on a transfer's channel what opens it,
+the bytes each way (`UploadBytes`, `ReadBytes`, `ExecOutput` from a stream
+named as an enum), the credit back (`UploadCredit`) and how it ends; a
+file's times exact, seconds and nanoseconds, before 1970 too, so a stamp
+compares alike (nanoseconds past a second's refuse the message); a
+folder's entry of a kind this build doesn't know read as anything else; **updates** (`updates`): `Update`, how the last update
+went (`LastUpdateReport`, when it started in milliseconds since 1970)
+and the newest signed release the daemon knows of (`LatestRelease`); and
+leaving a session for good (`leaving`). These take the envelope's fields
+310 to 359. Every request, answer and event of this release is carried
+then, but what is legacy's alone, which no client or daemon of this
+flow says: the hand-over in 0.1.1's words, which client a connection is
+(`Instance`), the daemon's words for an invite's end (`InviteEnded`) and
+the channel's `TakenPrivate`; and a session's history, which joins in
+its own block. Moved too: **the hand-over** (`handover`): `Handover {
 successor, force, check }` and `HandoverInPlace { successor, force }`,
 answered `HandoverOk { terminals }` and `HandingOverInPlace { terminals
 }`, in their own block of the envelope's fields (210 to 259). `successor`
@@ -373,13 +399,21 @@ number), a warning the first time on a connection for each kind (a
 frame it couldn't read, a message, by its field number, or an event's
 change) and a trace for each after, so a stream of them neither floods
 the log nor goes unseen; with no subscriber installed nothing is
-printed. One that answers a request on channel 0 is that request's
-error instead, so no request waits for ever. One on another channel is
-logged too: an answer that opened that channel is its request's error,
-and the channel is closed again, so the daemon stops what it runs there;
+printed. One that answers a request on channel 0 leaves that request
+not answered instead (the client crate's `Error::NotAnswered`, never the
+daemon's refusal), so no request waits for ever, and an unreadable
+answer to the subscription is no daemon to work with (`NoDaemon`); so
+does the daemon saying it doesn't know a request (`Unsupported`), and a
+request the daemon refused by itself (`RequestRefused`) is the daemon's
+refusal. `yori`'s own major 1 connection (`yori restart`, `yori
+holders`) tells them apart alike. One
+on another channel is logged too: an answer that opened that channel
+leaves its request not answered, and the channel is closed again, so the daemon stops what it runs there;
 one on a channel the client opened is an error to whatever reads that
 channel, which ends a chat's watch with it (never as the connection
-ending, which would ask for the watch again). Any other is only logged.
+ending, which would ask for the watch again), and an exec or a file
+read not answered, since its bytes can't be whole. Any other is only
+logged.
 A message to a client that major 1
 doesn't carry yet is logged, by its kind, and not sent. An event whose
 change a client can't read (a later release's, sent with its change
@@ -396,7 +430,10 @@ kind, why }`: `sessions`, `structure`, `screen`, `trust`,
 structured value: `newer_major`, the file major it is in, or `lacks`, the
 required features this release doesn't have; and each file it found
 damaged as it started (`FileSetAside { kind, copy? }`), where its copy was
-moved (none: it couldn't be, and is left as it is, never written). What
+moved (none: it couldn't be, and is left as it is, never written);
+`yori holders` says each in a line of its own after its holders (`trust
+file left as it is: it is in file major 2, newer than this release
+reads`, `sessions file was damaged: set aside, its copy is at …`). What
 such a file held is lost to the daemon: a damaged `sessions` file's
 sessions ended, but those whose terminals still run. Legacy's status says
 the same as before, without the files left alone or set aside, its build with the numbers
@@ -657,11 +694,10 @@ holds for a peer of 35 or later (A machine's worktrees, below):
   and every repository with no linked worktree (a bare repository's
   worktrees are all linked, and are sent). `Worktree::main` stays in the
   shape and is false in everything such a peer is sent.
-- **`Worktree::size`**, an optional `u64` appended to `Worktree`, in the
-  other side's shape (`shape::since_worktree_sizes`): the disk
-  everything in the worktree's folder uses, in bytes, or none while the
-  daemon hasn't measured it. It is neither written for nor read from a
-  peer of 34.
+- **`Worktree::size`**, an optional `u64` appended to `Worktree`: the
+  disk everything in the worktree's folder uses, in bytes, or none while
+  the daemon hasn't measured it (once shaped for a peer of 34; no longer,
+  as a peer of 0.1.1 speaks 39).
 - **One ask, perhaps two answers.** A `WorktreeList` in which any
   worktree has no size is followed by exactly one more `WorktreeList`
   with the same `id`, sent by the daemon by itself once it has measured
@@ -673,20 +709,10 @@ holds for a peer of 35 or later (A machine's worktrees, below):
 
 Behind the capability `"worktree-sizes"` (`daemon_version` reads a
 daemon without it as 34, its one constant, `WORKTREE_SIZES_SINCE`).
-Version 34 was released (v0.4.20), so a peer of 34 is answered exactly
-as it always was: every repository found, main checkouts included, no
-size, one answer for each ask (the proto tests
-`a_worktrees_size_is_appended_for_a_peer_of_its_version_and_left_out_for_an_older_one_as_these_bytes`,
-literal bytes for both versions, and
-`the_worktree_messages_come_after_every_other_and_only_for_a_peer_of_their_version_as_these_bytes`,
-34's bytes unchanged; the daemon's
-`a_client_of_34_is_still_listed_every_checkout_without_sizes_and_once`,
-and every other test of `tests/worktrees/`, which speak 34). This
-build's client asks only a daemon that says `"worktree-sizes"`: one of
-34 is told to be too old, and is never asked (the client crate's
-`a_daemon_a_test_plays_answers_both_requests_and_one_before_the_worktrees_is_never_asked`).
-`RESTART_GOLDEN` is unchanged, and `yori restart` asks a daemon of 34
-in its own words, as any version from 8 up.
+Version 34 was released (v0.4.20), and a peer of 34 was answered as it
+always was; this build lets in no peer before 39, so it neither answers
+one of 34 that way nor asks a daemon without `"worktree-sizes"` anything
+different. `RESTART_GOLDEN` is unchanged.
 
 ## Version 34 (built)
 
@@ -695,20 +721,12 @@ removing one: a peer of 34 has the release told
 (33) and everything before it too. `Worktrees` and
 `RemoveWorktree` are appended after every other client message (variants
 72 and 73), and `WorktreeList` and `WorktreeRemoved` after every other
-server message (variants 74 and 75, after 33's `Release`; the proto test
-`the_worktree_messages_come_after_every_other_and_only_for_a_peer_of_their_version_as_these_bytes`,
-literal bytes), behind the capability `"worktrees"` (`daemon_version`
-reads a daemon without it as 33, its one constant, `WORKTREES_SINCE`).
-A client asks only a daemon that says it (the client crate's test
-`a_daemon_a_test_plays_answers_both_requests_and_one_before_the_worktrees_is_never_asked`);
-both server messages only ever answer those requests, so an older client
-is never sent one (`ServerMsg::since`). Version 33 was released without
-them, so a peer of 33 is never sent either, nor read as offering them
-(the proto test
-`a_peer_of_the_released_version_before_is_never_sent_the_worktrees_nor_read_as_offering_them`;
-the daemon's
-`a_client_of_the_released_version_before_is_never_sent_a_worktree_answer`).
-No variant number moves; `RESTART_GOLDEN` is unchanged.
+server message (variants 74 and 75, after 33's `Release`; 0.1.1's
+golden bytes hold them), behind the capability `"worktrees"`
+(`daemon_version` reads a daemon without it as 33, its one constant,
+`WORKTREES_SINCE`). Both server messages only ever answer those
+requests, and no peer before 39 is let in, so none is sent one that
+doesn't read it. No variant number moves; `RESTART_GOLDEN` is unchanged.
 
 ## Version 33 (built)
 
@@ -1152,7 +1170,7 @@ Pairing (The pairing exchange, below):
 | `PairDial { id, address, key?, fingerprint?, both, name? }` | Owner of the machine only. Pairs with the machine at `address` (a host name or an IP address, with a port if it isn't 4710), which must have a window open, on a channel of its own (`Pairing` first, `window_secs: None`): this daemon dials it with this machine's key on `yori-pair` (expecting `key`, if given, or a key with `fingerprint`, as a machine announced itself nearby: any other refused in the TLS handshake, before anything of pairing is said; this machine's own key is refused), runs the exchange as the dialer, shows the code (`PairCode`) and takes `PairConfirm`. Before anything of pairing is said it checks this home has room to record it (`MAX_MACHINES`, and with `both` the devices limit), so a full trust store refuses up front. When both people said yes and the other side said `Paired`, it records the machine (giving Owner) at `address` and the addresses that machine reported, called `name` (else what it calls itself, made unique); with `both`, the other machine as a device too (added by pairing). Then `PairEnded`, `PairClosed`. |
 | `Nearby { id }` | Owner of the machine only. The machines announcing on the LAN, as the daemon finds them within 3 s (at most 64, this machine's own key left out): reply `Nearby { id, machines: [NearbyMachine { name, fingerprint, addresses, tag? }] }` (`addresses`: `ip:port`; `tag`: a live key code's). A daemon running inside another program looks for none, and says so. One look: a client that shows the machines nearby as they come and go asks a daemon that says `"nearby-pushed"` to watch instead (`WatchNearby`). |
 | `WatchNearby { id }` | Owner of the machine only (version 30, `"nearby-pushed"`). Watches the machines announcing on the LAN, on a channel of its own: `WatchingNearby { id }` first, once the daemon looks, then a `NearbyFound` for each machine as it is found (those the daemon knows of already at once) and a `NearbyGone` as each goes (A watch of the machines nearby, below). The daemon looks for as long as some watch lasts and no longer: a watch ends when its channel is closed (`Close`, answered `Closed`) or its connection ends. A connection may watch more than once (one ended and another begun needn't wait for the first one's `Closed`); every watch shares the one looking. At most 64 machines at once, this machine's own key left out. Refused on channel 0, as `Nearby` is: by a daemon whose `lan` is off (`lan = false` in config.toml), and by one running inside another program. Sent only to a daemon that says `"nearby-pushed"`. |
-| `Worktrees { id }` | Owner of the machine only (version 34, `"worktrees"`; A machine's worktrees, below). Reply `WorktreeList { id, searched_at, cut, now, generation, repositories }`: to a client of 35 or later (`"worktree-sizes"`), the linked worktrees of the repositories the daemon found under its home, each one's facts read with git as it answers and its size on disk where measured, and once more under the same `id` when any size was lacking; to a client of 34, every repository found with all its worktrees, once. |
+| `Worktrees { id }` | Owner of the machine only (version 34, `"worktrees"`; A machine's worktrees, below). Reply `WorktreeList { id, searched_at, cut, now, generation, repositories }` (`"worktree-sizes"`): the linked worktrees of the repositories the daemon found under its home, each one's facts read with git as it answers and its size on disk where measured, and once more under the same `id` when any size was lacking. |
 | `RemoveWorktree { id, path, force, delete_branch }` | Owner of the machine only (version 34, `"worktrees"`). Removes the linked worktree at `path`, one the daemon lists, never a main checkout; `force` is git's `--force`, once; with `delete_branch` its branch is then deleted if git finds it merged. Reply `WorktreeRemoved { id, branch, generation }`, or an `Error` in git's words with nothing changed. |
 | `ChatWatch { id, session }` | Anyone with a role in `session` (version 39, `"chat"`; Chat in a session, below). Watches the session's chat as this connection's device, on a channel of its own: `ChatWatching { id, status, session, held }` there, then `ChatItem`, `ChatNews` and, as its last, `ChatEnded`. One asked for as its session ends is refused `NoSession` or ends `ChatEnded(SessionEnded)`, never left waiting. Refused on channel 0. |
 | `ChatOpen { id, session, public_state }` | Anyone with a role (version 39). Opens the session's chat with the public state of a chat this device made, naming this machine's relay identity: `Done`, or `ChatRefused` (`AlreadyOpen`, `Invalid`, `TooBig`, `OwnersOnly`, `NotNext` for an id not beginning with the session's `next`, `NotKept`, `Waits`). |
@@ -1633,8 +1651,8 @@ speak 31) and `"worktrees"` (`Worktrees`, `RemoveWorktree`,
 without it is taken to speak 33, and is never asked either) and
 `"worktree-sizes"` (a `WorktreeList` of linked worktrees only, each with
 its `Worktree::size`, sent again once measured; version
-35: a daemon without it is taken to speak 34, and this build's client
-asks it for no worktrees) and `"conversation"` (`Create`'s and `Start`'s
+35: a daemon without it is taken to speak 34, which no client of this
+build reaches) and `"conversation"` (`Create`'s and `Start`'s
 `conversation`, `TerminalInfo::conversation`, and `TerminalStarted`'s
 `conversation` and `folder`; version 37: a daemon
 without it is taken to speak 35, and this build's client
@@ -2070,19 +2088,17 @@ is `main`, and all are linked worktrees (it is found through any of
 them under the home); the branch its worktrees are compared with, as the
 changes view's "Branch vs main" picks it (the one `origin/HEAD` names,
 `origin/main`; else `main`; else `master`; else none); and its worktrees
-as `git worktree list` gives them. **To a client of 35 or later, only
-what can be cleaned up**: a repository's
-linked worktrees, never its main checkout, and no repository that has no
-linked worktree; a bare repository's worktrees are sent as any other's.
-To a client of 34, as 34 always sent: every repository found, one with
-no linked worktree too, the main checkout first. Two folders
+as `git worktree list` gives them. **Only what can be cleaned up**: a
+repository's linked worktrees, never its main checkout, and no
+repository that has no linked worktree; a bare repository's worktrees
+are sent as any other's. Two folders
 found that are checkouts of one repository are one repository. Each
 `Worktree`:
 
 | Field | What |
 |---|---|
 | `path` | Its folder, as git names it (absolute, symbolic links resolved). |
-| `main` | It is the repository's main checkout: only ever true in what a client of 34 is sent. |
+| `main` | It is the repository's main checkout: kept in the shape, false in everything sent. |
 | `head` | `Branch(name)` (the short name, `feat/links`) or `Detached(commit)` (the full id). |
 | `locked` | Git has it locked. |
 | `gone` | Its folder is gone (git's `prunable`); git still keeps its record. |

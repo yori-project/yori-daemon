@@ -34,6 +34,11 @@ pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<C
                 unread.log(&what, "passed over");
                 continue;
             }
+            Read::NotAnswered { id, field, why } => {
+                unread.log(&Unread::message(0, field, &why), "its request not answered");
+                not_answered(&link, id, why);
+                continue;
+            }
             Read::UnreadOnChannel { channel, id, field, why } => {
                 unread.log(&Unread::message(channel, field, &why), after_unread_on_channel(id));
                 unread_on_channel(&link, channel, id, &why);
@@ -136,9 +141,16 @@ fn resubscribe(link: &Link, core: &Core) {
     }
 }
 
+/// Request `id` got nothing this client could read (`why`): whoever
+/// waits for it is told so, never as the daemon's refusal.
+fn not_answered(link: &Link, id: u64, why: String) {
+    let Some(waiter) = link.waiting.lock().unwrap().remove(&id) else { return };
+    waiter.fail(Error::NotAnswered(why));
+}
+
 /// A message this client couldn't read on `channel`, other than 0. One
-/// answering request `id` is its error, and the channel it opened is
-/// closed again, since nothing here reads it, so the daemon stops what
+/// answering request `id` leaves it not answered, and the channel it
+/// opened is closed again, since nothing here reads it, so the daemon stops what
 /// runs there. One on a channel already open is an error to whoever
 /// opened it, which ends a chat's watch.
 fn unread_on_channel(link: &Arc<Link>, channel: u16, id: u64, why: &str) {
@@ -147,7 +159,7 @@ fn unread_on_channel(link: &Arc<Link>, channel: u16, id: u64, why: &str) {
         return route(link, channel, ServerMsg::Error { id: None, message });
     }
     link.close_soon(channel);
-    answer_waiter(link, ServerMsg::Error { id: Some(id), message: format!("its answer couldn't be read: {why}") });
+    not_answered(link, id, format!("its answer couldn't be read: {why}"));
 }
 
 /// What follows a message on a channel other than 0 that couldn't be
@@ -155,7 +167,7 @@ fn unread_on_channel(link: &Arc<Link>, channel: u16, id: u64, why: &str) {
 fn after_unread_on_channel(id: u64) -> &'static str {
     match id {
         0 => "an error to what reads its channel",
-        _ => "its request's error, and the channel it opened closed",
+        _ => "its request not answered, and the channel it opened closed",
     }
 }
 
@@ -165,7 +177,7 @@ fn answer_waiter(link: &Arc<Link>, msg: ServerMsg) {
     let Some(id) = msg.id() else { return };
     let Some(waiter) = link.waiting.lock().unwrap().remove(&id) else { return };
     match waiter {
-        Waiter::Answer(reply) => drop(reply.send(msg)),
+        Waiter::Answer(reply) => drop(reply.send(Ok(msg))),
         Waiter::Worktrees(waiting) => waiting.answered(link, id, msg),
         Waiter::Chat { reply } => chat::not_opened(reply, msg),
         Waiter::Pairing { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a pairing")))),

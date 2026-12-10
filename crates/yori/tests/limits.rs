@@ -1,7 +1,8 @@
 //! Built-in limits with real holder processes: with a systemd user manager,
 //! each terminal runs in a cgroup of its own with a process cap, every holder
 //! runs in one slice whose memory is capped, and ending a terminal ends its
-//! whole cgroup, even processes that keep forking under new pids.
+//! whole cgroup, even processes that keep forking under new pids; and
+//! `yori holders` says what the daemon left as it is.
 //!
 //! Each test makes its own slice, `yori_tests-<random>.slice` (never the
 //! real `yori.slice`), with its own caps, and stops and reverts it when it
@@ -606,6 +607,18 @@ async fn without_systemd_each_program_gets_rlimit_nproc_and_yori_holders_says_pe
     assert!(said.contains(&format!("terminal plain/1: at most {soft} processes per user, not per terminal")), "{said}");
     assert!(said.contains(&format!("no cgroup: {why}")), "{said}");
     alice.end("plain").await;
+}
+
+/// `yori holders` says each file the daemon left as it is, and why: here
+/// a trust store of a later file major.
+#[tokio::test(flavor = "multi_thread")]
+async fn yori_holders_says_each_file_the_daemon_left_as_it_is_and_why() {
+    let mut m = Machine::without_systemd();
+    std::fs::write(m.home.join("trust.json"), r#"{"format": 99}"#).unwrap();
+    m.start(yori_daemon::platform::limits::PROCESS_CAP).await;
+    let said = m.holders();
+    let line = "trust file left as it is: it is in file major 99, newer than this release reads";
+    assert!(said.lines().any(|l| l == line), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,7 +1,6 @@
 //! A machine's worktrees through the client crate: [`Client::worktrees`] and
 //! [`Client::remove_worktree`] against a real daemon in a scratch home, and
-//! against a daemon a test plays, which is never asked when it is too old to
-//! say `"worktree-sizes"`.
+//! against a daemon a test plays.
 
 use crate::support::{Machine, within};
 use std::path::Path;
@@ -14,7 +13,7 @@ use yori_client::worktrees::{
 use yori_client::{Error, Feature, Size, StartTerminal, TerminalId};
 
 /// Run `git <args>` in `folder`, with no one's own git settings.
-fn git(folder: &Path, args: &[&str]) {
+pub(crate) fn git(folder: &Path, args: &[&str]) {
     let ran = Command::new("git")
         .current_dir(folder)
         .args(["-c", "init.defaultBranch=main", "-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -146,7 +145,7 @@ fn listed(id: u64, size: Option<u64>) -> proto::ServerMsg {
 }
 
 #[tokio::test]
-async fn a_daemon_a_test_plays_answers_both_requests_and_one_before_the_worktrees_is_never_asked() {
+async fn a_daemon_a_test_plays_answers_both_requests_and_a_path_it_cant_carry_is_never_sent() {
     let (client, mut daemon) = fake::client(proto::PROTOCOL_VERSION, 1).await.unwrap();
     let play = async {
         let (0, proto::ClientMsg::Worktrees { id }) = daemon.next().await else { panic!("not asked to list") };
@@ -215,16 +214,4 @@ async fn a_daemon_a_test_plays_answers_both_requests_and_one_before_the_worktree
     let not_utf8 = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/w/\xff"));
     let unsent = within("a path that isn't UTF-8", client.remove_worktree(not_utf8, Removal::default())).await;
     assert!(matches!(&unsent, Err(Error::NotAnswered(why)) if why.contains("isn't valid UTF-8")), "{unsent:?}");
-
-    // A daemon of the version released before the sizes lists main
-    // checkouts and no sizes, and says no "worktree-sizes": refused here,
-    // in words, and nothing is sent to it.
-    let (client, mut older) = fake::client(proto::WORKTREES_SINCE, 1).await.unwrap();
-    assert!(client.can(Feature::Release) && !client.can(Feature::Worktrees));
-    let list = within("an older daemon's worktrees", client.worktrees()).await;
-    assert!(matches!(&list, Err(Error::NotAnswered(why)) if why.contains("too old to list worktrees")), "{list:?}");
-    let remove = within("removing on an older daemon", client.remove_worktree("/w", Removal::default())).await;
-    assert!(matches!(&remove, Err(Error::NotAnswered(why)) if why.contains("too old")), "{remove:?}");
-    let asked = tokio::time::timeout(Duration::from_millis(200), older.next()).await;
-    assert!(asked.is_err(), "the older daemon was asked {asked:?}");
 }
