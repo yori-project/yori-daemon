@@ -1,4 +1,4 @@
-use super::{ChatsRecord, How, MOST_CHATS, MOST_REJOINS, NotAReAdd, record_opened};
+use super::{CameIn, ChatEntry, ChatsRecord, How, MOST_CHATS, MOST_REJOINS, NotAReAdd, record_opened};
 use crate::session_chat::folder::chat::chat_state::chat_folder;
 use crate::session_chat::folder::chat_folder::ChatFolder;
 use crate::session_chat::folder::sessions::session_files::SessionFiles;
@@ -53,4 +53,27 @@ fn a_chat_let_go_past_the_most_goes_with_its_files() {
         record_opened(&locked, &files, &[chat; 32], 0).unwrap();
     }
     assert_eq!(locked.read(&chat_folder(&oldest).join("sent")).unwrap(), None, "its sent counter kept for good");
+}
+
+/// A later release may keep more of each: past this release's most, all
+/// that is over goes at the next addition, not one at a time.
+#[test]
+fn a_later_releases_longer_lists_are_cut_to_the_most_at_once() {
+    let rejoins = u64::try_from(MOST_REJOINS).unwrap() + 5;
+    let came_in = (1..=rejoins).map(|sequence| CameIn { sequence, how: by(sequence) }).collect();
+    let chat = ChatEntry { id: vec![1; 32], epoch: rejoins, came_in, kept_came_in: Vec::new(), rejoins_let_go: 0 };
+    let others = (2..=u8::try_from(MOST_CHATS).unwrap() + 3).map(|id| ChatEntry {
+        id: vec![id; 32],
+        epoch: 0,
+        came_in: vec![CameIn { sequence: rejoins + u64::from(id), how: How::Opened }],
+        kept_came_in: Vec::new(),
+        rejoins_let_go: 0,
+    });
+    let mut record = ChatsRecord { entries: std::iter::once(chat).chain(others).collect(), chats_let_go: 0 };
+    record.joined(&[1; 32], rejoins + 1, by(rejoins + 1)).unwrap();
+    let entry = record.entry(&[1; 32]).unwrap();
+    assert_eq!((entry.came_in.len(), entry.rejoins_let_go), (MOST_REJOINS + 1, 5));
+    assert_eq!(entry.came_in[0].how, by(1), "how it first had it stays");
+    let let_go = record.opened(&[250; 32], 0);
+    assert_eq!((record.entries().len(), record.chats_let_go(), let_go.len()), (MOST_CHATS, 4, 4));
 }

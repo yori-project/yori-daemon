@@ -19,9 +19,13 @@ yori-net.workspace = true
 # its home relay.
 yori-relay-client.workspace = true
 # Chat's cryptography: a client does every MLS step, and
-# keeps what it needs in the home's chat folder as postcard.
+# keeps what it needs in the home's chat folder.
 yori-chat.workspace = true
+# 0.1.1's chat folder files, read by legacy's frozen types.
 postcard.workspace = true
+# The generated Protocol Buffers types of the bodies of the chat folder's
+# files.
+prost.workspace = true
 serde.workspace = true
 zeroize.workspace = true
 bytes.workspace = true

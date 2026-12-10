@@ -30,8 +30,13 @@ pub(super) fn due(
 ) -> Vec<Entry> {
     let Some(entry) = record.entry(chat) else { return Vec::new() };
     let mut lines = Vec::new();
-    if !std::mem::replace(&mut told.restart, true) && record.entries().first().is_some_and(|first| first.id != chat) {
-        lines.push(Entry { placed, what: Happened::Restarted { let_in_by: let_in_by(entry.came_in[0].how) } });
+    let restarted = record.entries().first().is_some_and(|first| first.id != chat);
+    // How it first had it is unknown when a later release recorded it.
+    if !std::mem::replace(&mut told.restart, true)
+        && restarted
+        && let Some(first) = entry.came_in.first().filter(|first| first.sequence == entry.sequence())
+    {
+        lines.push(Entry { placed, what: Happened::Restarted { let_in_by: let_in_by(first.how) } });
     }
     for rejoin in entry.came_in.iter().skip(1 + told.rejoins) {
         let How::Joined { order: at, .. } = rejoin.how else { break };
@@ -46,14 +51,16 @@ pub(super) fn due(
 
 /// Whether the session's chat this home is in or waits for (`chat`, the
 /// one it holds or the machine names; `None` for none) isn't the first it
-/// had.
+/// had. Who let it in last is unknown when a later release recorded that
+/// time, kept whole: nothing is said then, rather than an earlier time's
+/// device.
 pub(crate) fn restart_of(record: &ChatsRecord, chat: Option<&[u8]>) -> Option<Restart> {
     let first = record.entries().first()?;
     if chat == Some(first.id.as_slice()) {
         return None;
     }
     match chat.and_then(|chat| record.entry(chat)) {
-        Some(entry) => entry.came_in.last().map(|came| Restart::LetIn(let_in_by(came.how))),
+        Some(entry) => entry.last_how().map(|how| Restart::LetIn(let_in_by(how))),
         None => Some(Restart::Waiting),
     }
 }

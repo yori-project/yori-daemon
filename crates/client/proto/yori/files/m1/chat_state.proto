@@ -1,0 +1,109 @@
+// What a home keeps of one chat it is in, `chat/chats/<chat id>/state`:
+// the chat library's state, as its own bytes, and beside it what the client
+// must not lose between two steps. After its magic and file major, written
+// whole at each step.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// One chat's state file.
+message ChatState {
+  option (yori.file) = "chat-state";
+  repeated string required = 1;
+  // The chat library's state of the group, in its own encoding.
+  bytes group = 2;
+  // The order of the last item of the chat relay's that was taken and
+  // kept.
+  uint64 taken = 3;
+  // How this home came into the chat; none when it made it.
+  JoinedBy joined = 4;
+  // The chat was opened: answered, shown as the session's, or joined.
+  bool opened = 5;
+  // Messages this home sealed that haven't come back ordered.
+  repeated Unordered unordered = 6;
+  // The commit this home built that hasn't come back.
+  WaitingChange change = 7;
+  // The device this home is letting in.
+  Adding adding = 8;
+  // A request of the chat relay's waits for a commit.
+  bool asked = 9;
+  // Key packages of waiting devices this home took and hasn't added with.
+  repeated Fetched fetched = 10;
+  // The device, 32 bytes, a person here is removing from the chat.
+  optional bytes removing = 11;
+
+  // How this home came into a chat it didn't make.
+  message JoinedBy {
+    // The welcome's order.
+    uint64 order = 1;
+    // The device, 32 bytes, whose commit added this home.
+    bytes added_by = 2;
+    // The chat's history is still being gathered.
+    bool gathering = 3;
+  }
+
+  // A message this home sealed that hasn't come back ordered, by its
+  // ciphertext, which no two seals share.
+  message Unordered {
+    bytes ciphertext = 1 [(yori.key) = true];
+    // The message as it is kept, signed: a device can't open its own
+    // ciphertext.
+    bytes message = 2;
+    // The epoch it was sealed in.
+    uint64 epoch = 3;
+    // The client that sealed it, 16 bytes.
+    bytes by = 4;
+    Posting posting = 5;
+
+    // How it is posted.
+    message Posting {
+      oneof posting {
+        // As it was sealed.
+        AsSealed as_sealed = 1;
+        // Sealed again first, once this home's state reaches the epoch
+        // the chat relay said it was in when it refused it.
+        SealAgain seal_again = 2;
+      }
+
+      message AsSealed {}
+
+      message SealAgain {
+        uint64 relay_epoch = 1;
+      }
+    }
+  }
+
+  // The commit this home built that hasn't come back.
+  message WaitingChange {
+    // The epoch it was built for.
+    uint64 epoch = 1;
+    bytes commit = 2;
+    optional bytes welcome = 3;
+  }
+
+  // The device this home is letting in.
+  message Adding {
+    // Its key, 32 bytes.
+    bytes device = 1;
+    // The one key package of its this home took.
+    bytes key_package = 2;
+    // Once it is in the chat: the pieces of history sealed for it that
+    // aren't posted yet, the next first.
+    Passing passing = 3;
+    // The order of this home's commit that added it, once taken.
+    optional uint64 added_at = 4;
+
+    message Passing {
+      repeated bytes pieces = 1;
+    }
+  }
+
+  // A waiting device's key package this home took, by the device's key,
+  // 32 bytes: the chat relay gives each device one.
+  message Fetched {
+    bytes device = 1 [(yori.key) = true];
+    bytes key_package = 2;
+  }
+}

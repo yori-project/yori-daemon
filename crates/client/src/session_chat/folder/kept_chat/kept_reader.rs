@@ -13,7 +13,7 @@
 use crate::session_chat::events::{Entry, Failure, Happened, MessageNumber, Placed};
 use crate::session_chat::folder::chat_folder::{Locked, hex, unhex};
 use crate::session_chat::folder::kept_chat::kept::{
-    Kept, KeptHole, KeptMessage, KeptNumbers, decoded, is_given_up, number_of, relay_time, said,
+    Kept, KeptHole, KeptMessage, KeptNumbers, is_given_up, number_of, read_kept, relay_time, said,
 };
 use crate::session_chat::folder::kept_chat::restart_lines::{self, LinesTold};
 use crate::session_chat::folder::kept_chat::{given_up, stillborn};
@@ -95,8 +95,7 @@ impl KeptReader {
             let mut kept_elsewhere = KeptNumbers::of(session, &chat);
             let mut left = names.into_iter();
             for name in left.by_ref().take(most_files - read) {
-                let kept = locked.read(&folder.join(&name))?.map(|bytes| decoded(&folder.join(&name), &bytes));
-                let mut kept = kept.transpose()?.unwrap_or_default();
+                let mut kept = read_kept(locked, &folder.join(&name))?.unwrap_or_default();
                 if is_given_up(&name) {
                     kept = given_up::told(locked, kept, &mut kept_elsewhere)?;
                 }
@@ -172,9 +171,8 @@ impl KeptReader {
             return Ok(Some(start));
         }
         for name in locked.names(folder)? {
-            let path = folder.join(name);
-            let Some(bytes) = locked.read(&path)? else { continue };
-            if let Some(start) = decoded(&path, &bytes)?.iter().find_map(relay_time) {
+            let Some(kept) = read_kept(locked, &folder.join(name))? else { continue };
+            if let Some(start) = kept.iter().find_map(relay_time) {
                 self.chat(chat).start = Some(start);
                 return Ok(Some(start));
             }
@@ -292,9 +290,8 @@ pub(crate) fn kept_messages(
     let folder = session.kept().join(hex(chat));
     let (mut messages, mut seen) = (Vec::new(), HashSet::new());
     for name in locked.names(&folder)? {
-        let path = folder.join(name);
-        let Some(bytes) = locked.read(&path)? else { continue };
-        for kept in decoded(&path, &bytes)? {
+        let Some(read) = read_kept(locked, &folder.join(name))? else { continue };
+        for kept in read {
             let found = match kept {
                 Kept::Message { order, message, .. } if order <= through => vec![message],
                 Kept::History { messages, .. } => messages,

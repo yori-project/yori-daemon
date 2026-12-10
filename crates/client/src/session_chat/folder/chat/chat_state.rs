@@ -11,30 +11,33 @@
 //! so a step that dies half way is taken again from the state before
 //! it, and nothing is sealed twice from one state.
 //!
-//! The file says the format it was written in ([`FORMAT`]): a newer
-//! build's is refused in words and left as it is, and one that can't be
-//! read (an older build's too) is moved aside, with why beside it, so the
-//! home holds nothing of that chat and starts afresh there, as a home
-//! whose chat folder was lost does.
+//! The file says the file major it was written in ([`file`]): a later
+//! release's (a newer major, or one needing a feature this release lacks)
+//! is refused in words and left as it is, and one that can't be read is
+//! moved aside, with why beside it, so the home holds nothing of that chat
+//! and starts afresh there, as a home whose chat folder was lost does. What
+//! a later release wrote that this one doesn't understand is written back
+//! with every flush.
+
+mod file;
 
 use crate::session_chat::events::Failure;
+use crate::session_chat::folder::chat_file::{Loaded, Opened};
 use crate::session_chat::folder::chat_folder::{Locked, hex};
 use crate::session_chat::folder::clients::ClientId;
-use serde::{Deserialize, Serialize};
+use crate::wire::yori::files::m1 as wire;
+use file::CHAT_STATE;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use yori_chat::store::{EpochRecord, GroupState, GroupStateStorage};
 use yori_chat::{ChatId, ChatMessage};
-use yori_net::file_format::{FileFormat, NotThisFormat};
+use yori_proto::keeping::Kept;
 use zeroize::Zeroizing;
 
-/// What a chat's state file starts with, and its format: 1, this build's,
-/// the only one there has been.
-const FORMAT: FileFormat = FileFormat { magic: b"yorihome", writes: 1, reads: 1..=1, what: "a chat's state" };
-
 /// One chat's state file.
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Clone, Default)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct ChatState {
     group: Vec<u8>,
     /// The order of the last item of the chat relay's that was taken and
@@ -63,13 +66,15 @@ pub(crate) struct ChatState {
     pub(crate) removing: Option<[u8; 32]>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct Fetched {
     pub(crate) device: [u8; 32],
     pub(crate) key_package: Vec<u8>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct JoinedBy {
     /// The welcome's order.
     pub(crate) order: u64,
@@ -80,7 +85,8 @@ pub(crate) struct JoinedBy {
     pub(crate) gathering: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct Unordered {
     pub(crate) ciphertext: Vec<u8>,
     /// The message as it is kept (`ChatMessage::to_bytes`): a device
@@ -107,7 +113,7 @@ impl Unordered {
 }
 
 /// How a message set aside is posted.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Posting {
     /// As it was sealed: the chat relay may have taken it.
     AsSealed,
@@ -122,7 +128,8 @@ pub(crate) enum Posting {
     },
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct WaitingChange {
     /// The epoch it was built for.
     pub(crate) epoch: u64,
@@ -130,7 +137,8 @@ pub(crate) struct WaitingChange {
     pub(crate) welcome: Option<Vec<u8>>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct Adding {
     pub(crate) device: [u8; 32],
     /// The one key package of its this home took: the chat relay gives
@@ -155,6 +163,9 @@ pub(crate) struct ChatStates {
 
 struct Staged {
     state: ChatState,
+    /// What the file carries that this release doesn't understand: none
+    /// for a state not written yet.
+    kept: Option<Kept<wire::ChatState>>,
     changed: bool,
 }
 
@@ -200,8 +211,7 @@ impl ChatStates {
     /// Writes every state changed since the last flush.
     pub(crate) fn flush(&self) -> Result<(), Failure> {
         for (id, staged) in self.staged.lock().unwrap().iter_mut().filter(|(_, staged)| staged.changed) {
-            let body = postcard::to_stdvec(&staged.state).map_err(|e| Failure::Folder(e.to_string()))?;
-            self.locked.write(&state_file(id), &FORMAT.frame(&body))?;
+            staged.kept = Some(CHAT_STATE.save(&self.locked, &state_file(id), &staged.state, staged.kept.as_ref())?);
             staged.changed = false;
         }
         Ok(())
@@ -217,14 +227,14 @@ impl ChatStates {
         self.locked.remove(&chat_folder(id).join(PIECES))
     }
 
-    /// Whether the chat `id`'s state is a newer build's, which this build
-    /// leaves as it is.
+    /// Whether the chat `id`'s state is a later release's (a newer file
+    /// major, or one needing a feature this release lacks), which this
+    /// release leaves as it is.
     pub(crate) fn is_newer(&self, id: &[u8]) -> Result<bool, Failure> {
         if self.staged.lock().unwrap().contains_key(id) {
             return Ok(false);
         }
-        let Some(bytes) = self.locked.read(&state_file(id))? else { return Ok(false) };
-        Ok(matches!(FORMAT.unframe(&bytes), Err(NotThisFormat::Newer(_))))
+        Ok(CHAT_STATE.left_alone(&self.locked, &state_file(id))?.is_some())
     }
 
     /// Reads the chat `id`'s file, unless it is staged already.
@@ -232,25 +242,22 @@ impl ChatStates {
         if self.staged.lock().unwrap().contains_key(id) {
             return Ok(());
         }
-        let Some(bytes) = self.locked.read(&state_file(id))? else { return Ok(()) };
-        match decode(&bytes) {
-            Ok(state) => drop(self.staged.lock().unwrap().insert(id.to_vec(), Staged { state, changed: false })),
-            Err(NotThisFormat::Newer(format)) => {
+        match CHAT_STATE.open(&self.locked, &state_file(id))? {
+            Opened::Missing => {}
+            Opened::Loaded(Loaded { value, kept }) => {
+                let staged = Staged { state: value, kept: Some(kept), changed: false };
+                self.staged.lock().unwrap().insert(id.to_vec(), staged);
+            }
+            Opened::LeftAlone(why) => {
                 return Err(Failure::Folder(format!(
-                    "the state of chat {} was written by a newer yori (format {format}): update yori to open it",
+                    "the state of chat {} was written by a newer yori ({why}): update yori to open it",
                     hex(id)
                 )));
             }
-            Err(NotThisFormat::Unreadable(why)) => self.locked.set_aside(&state_file(id), &why)?,
+            Opened::Damaged(why) => self.locked.set_aside(&state_file(id), &why)?,
         }
         Ok(())
     }
-}
-
-/// A chat's state from its file's bytes.
-fn decode(bytes: &[u8]) -> Result<ChatState, NotThisFormat> {
-    let body = FORMAT.unframe(bytes)?.body;
-    postcard::from_bytes(body).map_err(|e| NotThisFormat::Unreadable(format!("it can't be decoded: {e}")))
 }
 
 /// Why the MLS library's read or write of a chat's state failed.
@@ -297,7 +304,8 @@ impl GroupStateStorage for ChatStates {
         assert!(inserts.is_empty() && updates.is_empty(), "a chat's store was handed a past epoch's keys");
         self.stage(&state.id)?;
         let mut staged = self.staged.lock().unwrap();
-        let entry = staged.entry(state.id).or_insert_with(|| Staged { state: ChatState::default(), changed: true });
+        let entry =
+            staged.entry(state.id).or_insert_with(|| Staged { state: ChatState::default(), kept: None, changed: true });
         entry.changed = true;
         let kept = &mut entry.state;
         kept.group = state.data.to_vec();

@@ -8,7 +8,7 @@
 //! [`super::look`], [`super::take`], [`super::say`], [`super::change`]
 //! and [`super::history`].
 
-use crate::session_chat::events::{Entry, Failure};
+use crate::session_chat::events::{ChatEvent, Entry, Failure};
 use crate::session_chat::folder::chat::chat_home::{ChatHome, OpenChat, chat_failed, chat_home};
 use crate::session_chat::folder::chat::chat_state::{ChatState, ChatStates};
 use crate::session_chat::folder::chat::key_packages::KeyPackages;
@@ -78,6 +78,19 @@ impl<'a> Step<'a> {
         let home = chat_home(&locked, &place.home, stores, clock)?;
         let files = SessionFiles::of(&place.machine, &place.session);
         Ok(Step { place, locked, states, key_packages, home, files, now })
+    }
+
+    /// Runs `work` as one step: what it gives, and what it is to tell once
+    /// done (what its writes replaced of a later release's), told only of
+    /// a step that succeeded.
+    pub(crate) fn run<T>(
+        place: &'a Place,
+        clock: Arc<dyn Clock>,
+        work: impl FnOnce(&Step<'_>) -> Result<T, Failure>,
+    ) -> Result<(T, Vec<ChatEvent>), Failure> {
+        let step = Step::begin(place, clock)?;
+        let value = work(&step)?;
+        Ok((value, step.locked.take_replaced().into_iter().map(ChatEvent::Replaced).collect()))
     }
 
     /// This home's device key.

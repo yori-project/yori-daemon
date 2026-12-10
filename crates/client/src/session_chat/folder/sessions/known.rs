@@ -9,71 +9,80 @@
 //! reads ([`super::super::super::work::continuity`]).
 //!
 //! A file that can't be read is moved aside, with why beside it, and the
-//! home knows nobody there (it offers the next welcome); a newer build's is
-//! refused in words.
+//! home knows nobody there (it offers the next welcome); a later release's
+//! is refused in words, and what one wrote that this release doesn't
+//! understand is written back with each change.
+
+mod file;
 
 use crate::session_chat::events::Failure;
+use crate::session_chat::folder::chat_file::{Loaded, Opened};
 use crate::session_chat::folder::chat_folder::Locked;
 use crate::session_chat::folder::sessions::session_files::SessionFiles;
-use serde::{Deserialize, Serialize};
+use crate::wire::yori::files::m1 as wire;
+use file::CHAT_KNOWN;
 use std::path::PathBuf;
-use yori_net::file_format::{FileFormat, NotThisFormat};
-
-/// What a session's known devices start with: format 1, the only one.
-const FORMAT: FileFormat =
-    FileFormat { magic: b"yoriknow", writes: 1, reads: 1..=1, what: "a session's known devices" };
+use yori_proto::keeping::Kept;
 
 /// The file, in the session's folder.
 const KNOWN_FILE: &str = "known";
 
 /// The devices this home knows in a session.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Known {
     /// The chat this home was last in, by its id.
     pub(crate) chat: Vec<u8>,
     /// The devices it saw there.
     pub(crate) devices: Vec<[u8; 32]>,
-    /// The devices a person here accepted, each for the chat its welcome
+    /// The devices a person here accepted, by the chat each one's welcome
     /// was to.
     pub(crate) accepted: Vec<Accepted>,
 }
 
-/// A device a person here accepted, for the chat its welcome was to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The devices a person here accepted for one chat: the chat their
+/// welcomes were to.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Accepted {
     pub(crate) chat: Vec<u8>,
-    pub(crate) device: [u8; 32],
+    pub(crate) devices: Vec<[u8; 32]>,
 }
 
 impl Known {
     /// What `files` keep; none known before the home was in a chat there.
     pub(crate) fn read(locked: &Locked, files: &SessionFiles) -> Result<Known, Failure> {
-        let path = known_file(files);
-        let Some(bytes) = locked.read(&path)? else { return Ok(Known::default()) };
-        let decoded = FORMAT.unframe(&bytes).and_then(|framed| {
-            postcard::from_bytes(framed.body).map_err(|e| NotThisFormat::Unreadable(format!("it doesn't decode: {e}")))
-        });
-        match decoded {
-            Ok(known) => Ok(known),
-            Err(NotThisFormat::Newer(format)) => Err(Failure::Folder(format!(
-                "this session's known devices were written by a newer yori (format {format}): update yori to open them"
-            ))),
-            Err(NotThisFormat::Unreadable(why)) => {
-                locked.set_aside(&path, &why)?;
-                Ok(Known::default())
-            }
-        }
+        Ok(load(locked, files)?.0)
     }
 
     /// Whether a person here accepted `device` for the chat `chat`.
     pub(crate) fn accepted(&self, chat: &[u8], device: &[u8; 32]) -> bool {
-        self.accepted.iter().any(|accepted| accepted.chat == chat && accepted.device == *device)
+        self.accepted.iter().any(|accepted| accepted.chat == chat && accepted.devices.contains(device))
     }
+}
 
-    fn write(&self, locked: &Locked, files: &SessionFiles) -> Result<(), Failure> {
-        let body = postcard::to_stdvec(self).map_err(|e| Failure::Folder(e.to_string()))?;
-        locked.write(&known_file(files), &FORMAT.frame(&body))
+/// What `files` keep, and what the file carries that this release doesn't
+/// understand.
+fn load(locked: &Locked, files: &SessionFiles) -> Result<(Known, Option<Kept<wire::ChatKnown>>), Failure> {
+    let path = known_file(files);
+    match CHAT_KNOWN.open(locked, &path)? {
+        Opened::Missing => Ok((Known::default(), None)),
+        Opened::Loaded(Loaded { value, kept }) => Ok((value, Some(kept))),
+        Opened::LeftAlone(why) => Err(Failure::Folder(format!(
+            "this session's known devices were written by a newer yori ({why}): update yori to open them"
+        ))),
+        Opened::Damaged(why) => {
+            locked.set_aside(&path, &why)?;
+            Ok((Known::default(), None))
+        }
     }
+}
+
+fn save(
+    locked: &Locked,
+    files: &SessionFiles,
+    known: &Known,
+    kept: Option<Kept<wire::ChatKnown>>,
+) -> Result<(), Failure> {
+    CHAT_KNOWN.save(locked, &known_file(files), known, kept.as_ref()).map(drop)
 }
 
 /// This home is in the chat `chat` now, with `devices` in it (joining
@@ -85,10 +94,10 @@ pub(crate) fn known_now(
     chat: &[u8],
     devices: Vec<[u8; 32]>,
 ) -> Result<(), Failure> {
-    let mut known = Known::read(locked, files)?;
+    let (mut known, kept) = load(locked, files)?;
     known.accepted.retain(|accepted| accepted.chat == chat);
     let known = Known { chat: chat.to_vec(), devices, accepted: known.accepted };
-    known.write(locked, files)
+    save(locked, files, &known, kept)
 }
 
 /// A commit this home took in the chat `chat` put `added` in and took
@@ -99,13 +108,13 @@ pub(crate) fn known_changed(
     chat: &[u8],
     (added, removed): (&[[u8; 32]], &[[u8; 32]]),
 ) -> Result<(), Failure> {
-    let mut known = Known::read(locked, files)?;
+    let (mut known, kept) = load(locked, files)?;
     if known.chat != chat || (added.is_empty() && removed.is_empty()) {
         return Ok(());
     }
     known.devices.retain(|device| !removed.contains(device));
     known.devices.extend(added.iter().filter(|device| !known.devices.contains(device)).copied().collect::<Vec<_>>());
-    known.write(locked, files)
+    save(locked, files, &known, kept)
 }
 
 /// A person here accepted `device`'s welcome into the chat `chat`.
@@ -115,12 +124,15 @@ pub(crate) fn known_accepted(
     chat: &[u8],
     device: [u8; 32],
 ) -> Result<(), Failure> {
-    let mut known = Known::read(locked, files)?;
+    let (mut known, kept) = load(locked, files)?;
     if known.accepted(chat, &device) {
         return Ok(());
     }
-    known.accepted.push(Accepted { chat: chat.to_vec(), device });
-    known.write(locked, files)
+    match known.accepted.iter_mut().find(|accepted| accepted.chat == chat) {
+        Some(accepted) => accepted.devices.push(device),
+        None => known.accepted.push(Accepted { chat: chat.to_vec(), devices: vec![device] }),
+    }
+    save(locked, files, &known, kept)
 }
 
 fn known_file(files: &SessionFiles) -> PathBuf {

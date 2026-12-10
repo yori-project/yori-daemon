@@ -55,6 +55,10 @@ impl Reader {
             ChatEvent::UpToDate => return self.up_to_date(),
             ChatEvent::Refused(refused) => said(&refused_words(&refused, &session)),
             ChatEvent::AddGivenUp { .. } => {}
+            // What a later release's item replaced says to a person isn't
+            // decided yet: it gets its words with the chat's other notices
+            // to the client, and is printed then.
+            ChatEvent::Replaced(_) => {}
             ChatEvent::Away => return self.away(),
             ChatEvent::Ended(end) => return Some(self.ended(words::end(&end, &session))),
             ChatEvent::Failed(failure) => return Some(self.ended(words::failure(&failure))),

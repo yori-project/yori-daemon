@@ -10,19 +10,19 @@
 //! device took out of the chat (an owner's removal) isn't: its record for that
 //! session goes.
 
+mod file;
+
 use crate::SessionId;
 use crate::session_chat::events::Failure;
+use crate::session_chat::folder::chat_file::{Loaded, Opened};
 use crate::session_chat::folder::chat_folder::{ChatFolder, Locked};
+use crate::wire::yori::files::m1 as wire;
+use file::CHAT_LET_IN;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use yori_net::file_format::{FileFormat, NotThisFormat};
+use yori_proto::keeping::Kept;
 
 const FILE: &str = "let-in";
-
-/// What the file starts with, and its format: 1, this build's, the only
-/// one there has been.
-const FORMAT: FileFormat =
-    FileFormat { magic: b"yorilets", writes: 1, reads: 1..=1, what: "the devices this home let in" };
 
 /// A device a client of this home let in.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -59,22 +59,87 @@ impl LetIn {
     pub fn as_owner(machine: [u8; 32], device: [u8; 32]) -> LetIn {
         LetIn { machine, sessions: Sessions::Every { except: Vec::new() }, device }
     }
+}
 
-    /// Whether this is the device `device`, let into `session` on
-    /// `machine`.
+/// Every device let in, by the machine it was let in on.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct LetInFile {
+    pub(crate) machines: Vec<MachineLetIn>,
+}
+
+/// The devices let in on one machine, by its device key.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct MachineLetIn {
+    pub(crate) machine: [u8; 32],
+    pub(crate) devices: Vec<DeviceLetIn>,
+}
+
+/// One device let in on a machine, by its whole key, and the sessions it
+/// was let into.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DeviceLetIn {
+    pub(crate) device: [u8; 32],
+    /// Paired as an owner: every session but these, which a device took it
+    /// out of the chat of.
+    pub(crate) every: Option<Vec<String>>,
+    /// Each session it was let into by an invite.
+    pub(crate) sessions: Vec<String>,
+}
+
+impl LetInFile {
+    /// Whether the device `device` was let into `session` on `machine`.
     fn lets_in(&self, machine: &[u8; 32], session: &str, device: &[u8; 32]) -> bool {
-        let into = match &self.sessions {
-            Sessions::One(one) => one == session,
-            Sessions::Every { except } => !except.iter().any(|out| out == session),
-        };
-        self.machine == *machine && self.device == *device && into
+        let found = self.machine(machine).and_then(|on| on.devices.iter().find(|one| one.device == *device));
+        found.is_some_and(|one| one.lets_into(session))
     }
 
-    /// The same device on the same machine, into the same sessions.
-    fn same_as(&self, other: &LetIn) -> bool {
-        let same_kind = matches!((&self.sessions, &other.sessions), (Sessions::Every { .. }, Sessions::Every { .. }))
-            || self.sessions == other.sessions;
-        self.machine == other.machine && self.device == other.device && same_kind
+    fn machine(&self, machine: &[u8; 32]) -> Option<&MachineLetIn> {
+        self.machines.iter().find(|on| on.machine == *machine)
+    }
+
+    fn machine_mut(&mut self, machine: &[u8; 32]) -> Option<&mut MachineLetIn> {
+        self.machines.iter_mut().find(|on| on.machine == *machine)
+    }
+
+    /// The device `device` let in on `machine`, made if it isn't there.
+    fn device_made(&mut self, machine: [u8; 32], device: [u8; 32]) -> &mut DeviceLetIn {
+        let at = match self.machines.iter().position(|on| on.machine == machine) {
+            Some(at) => at,
+            None => {
+                self.machines.push(MachineLetIn { machine, devices: Vec::new() });
+                self.machines.len() - 1
+            }
+        };
+        let devices = &mut self.machines[at].devices;
+        let at = match devices.iter().position(|one| one.device == device) {
+            Some(at) => at,
+            None => {
+                devices.push(DeviceLetIn { device, every: None, sessions: Vec::new() });
+                devices.len() - 1
+            }
+        };
+        &mut devices[at]
+    }
+
+    /// Drops the machines this release emptied: none of its devices is
+    /// let in any more.
+    fn drop_emptied(&mut self, machine: &[u8; 32]) {
+        self.machines.retain(|on| on.machine != *machine || !on.devices.is_empty());
+    }
+}
+
+impl MachineLetIn {
+    /// Drops the device `device` if this release emptied it: it is let
+    /// into nothing it knows of any more.
+    fn drop_if_emptied(&mut self, device: &[u8; 32]) {
+        self.devices.retain(|one| one.device != *device || one.every.is_some() || !one.sessions.is_empty());
+    }
+}
+
+impl DeviceLetIn {
+    fn lets_into(&self, session: &str) -> bool {
+        let every = self.every.as_ref().is_some_and(|except| !except.iter().any(|out| out == session));
+        every || self.sessions.iter().any(|one| one == session)
     }
 }
 
@@ -85,10 +150,14 @@ impl LetIn {
 /// the record says, those a device took it out of too.
 pub fn let_in(home: &Path, let_in: LetIn) -> Result<(), Failure> {
     let locked = ChatFolder::open(home)?.lock()?;
-    let mut all = read(&locked)?;
-    all.retain(|kept| !kept.same_as(&let_in));
-    all.push(let_in);
-    write(&locked, &all)
+    let (mut all, kept) = read(&locked)?;
+    let device = all.device_made(let_in.machine, let_in.device);
+    match let_in.sessions {
+        Sessions::One(session) if !device.sessions.contains(&session) => device.sessions.push(session),
+        Sessions::One(_) => {}
+        Sessions::Every { except } => device.every = Some(except),
+    }
+    write(&locked, &all, kept)
 }
 
 /// Which of `waiting` a client of this home let into `session` on
@@ -111,71 +180,77 @@ pub(crate) fn every_let_in(
     session: &str,
     waiting: &[[u8; 32]],
 ) -> Result<Vec<[u8; 32]>, Failure> {
-    let all = read(locked)?;
-    let lets_in = |device: &&[u8; 32]| all.iter().any(|let_in| let_in.lets_in(machine, session, device));
-    Ok(waiting.iter().filter(lets_in).copied().collect())
+    let (all, _) = read(locked)?;
+    Ok(waiting.iter().filter(|device| all.lets_in(machine, session, device)).copied().collect())
 }
 
 /// A device took `device` out of `session`'s chat on `machine`: this home
 /// lets it into that chat no more.
 pub(crate) fn forget(locked: &Locked, machine: &[u8; 32], session: &str, device: &[u8; 32]) -> Result<(), Failure> {
-    let mut all = read(locked)?;
-    if !all.iter().any(|let_in| let_in.lets_in(machine, session, device)) {
+    let (mut all, kept) = read(locked)?;
+    let Some(on) = all.machine_mut(machine) else { return Ok(()) };
+    let Some(one) = on.devices.iter_mut().find(|one| one.device == *device) else { return Ok(()) };
+    if !one.lets_into(session) {
         return Ok(());
     }
-    for let_in in all.iter_mut().filter(|let_in| let_in.machine == *machine && let_in.device == *device) {
-        if let Sessions::Every { except } = &mut let_in.sessions {
-            except.push(session.to_string());
-        }
+    if let Some(except) = &mut one.every {
+        except.push(session.to_string());
     }
-    all.retain(|let_in| {
-        !(let_in.machine == *machine && let_in.device == *device && let_in.sessions == Sessions::One(session.into()))
-    });
-    write(locked, &all)
+    one.sessions.retain(|one| one != session);
+    on.drop_if_emptied(device);
+    all.drop_emptied(machine);
+    write(locked, &all, kept)
 }
 
 /// `session` on `machine` is deleted: nothing is let into it any more.
 pub(crate) fn session_deleted(locked: &Locked, machine: &[u8; 32], session: &str) -> Result<(), Failure> {
-    let mut all = read(locked)?;
-    let before = all.clone();
-    all.retain(|let_in| !(let_in.machine == *machine && let_in.sessions == Sessions::One(session.into())));
-    for let_in in all.iter_mut().filter(|let_in| let_in.machine == *machine) {
-        if let Sessions::Every { except } = &mut let_in.sessions {
+    let (mut all, kept) = read(locked)?;
+    let Some(on) = all.machine_mut(machine) else { return Ok(()) };
+    let mut changed = Vec::new();
+    for one in &mut on.devices {
+        let named = one.sessions.iter().chain(one.every.iter().flatten()).any(|named| named == session);
+        if !named {
+            continue;
+        }
+        one.sessions.retain(|one| one != session);
+        if let Some(except) = &mut one.every {
             except.retain(|out| out != session);
         }
+        changed.push(one.device);
     }
-    if all == before { Ok(()) } else { write(locked, &all) }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    changed.iter().for_each(|device| on.drop_if_emptied(device));
+    all.drop_emptied(machine);
+    write(locked, &all, kept)
 }
 
 /// `machine` is forgotten: nothing is let in on it any more, into one
 /// session or every one.
 pub(crate) fn machine_forgotten(locked: &Locked, machine: &[u8; 32]) -> Result<(), Failure> {
-    let mut all = read(locked)?;
-    let before = all.len();
-    all.retain(|let_in| let_in.machine != *machine);
-    if all.len() == before { Ok(()) } else { write(locked, &all) }
+    let (mut all, kept) = read(locked)?;
+    let before = all.machines.len();
+    all.machines.retain(|on| on.machine != *machine);
+    if all.machines.len() == before { Ok(()) } else { write(locked, &all, kept) }
 }
 
-/// Every device let in. A file a newer build wrote is refused in words,
+/// Every device let in, and what the file carries that this release
+/// doesn't understand. A file a later release wrote is refused in words,
 /// and never written over.
-fn read(locked: &Locked) -> Result<Vec<LetIn>, Failure> {
-    let Some(bytes) = locked.read(FILE.as_ref())? else { return Ok(Vec::new()) };
-    let unreadable = |why: &dyn std::fmt::Display| Failure::Folder(format!("the devices let in can't be read: {why}"));
-    let body = match FORMAT.unframe(&bytes) {
-        Ok(framed) => framed.body,
-        Err(NotThisFormat::Newer(format)) => {
-            return Err(Failure::Folder(format!(
-                "the devices let in were written by a newer yori (format {format}): update yori to let devices in"
-            )));
-        }
-        Err(NotThisFormat::Unreadable(why)) => return Err(unreadable(&why)),
-    };
-    postcard::from_bytes(body).map_err(|e| unreadable(&e))
+pub(crate) fn read(locked: &Locked) -> Result<(LetInFile, Option<Kept<wire::ChatLetIn>>), Failure> {
+    match CHAT_LET_IN.open(locked, FILE.as_ref())? {
+        Opened::Missing => Ok((LetInFile::default(), None)),
+        Opened::Loaded(Loaded { value, kept }) => Ok((value, Some(kept))),
+        Opened::LeftAlone(why) => Err(Failure::Folder(format!(
+            "the devices let in were written by a newer yori ({why}): update yori to let devices in"
+        ))),
+        Opened::Damaged(why) => Err(Failure::Folder(format!("the devices let in can't be read: {why}"))),
+    }
 }
 
-fn write(locked: &Locked, all: &[LetIn]) -> Result<(), Failure> {
-    let body = postcard::to_stdvec(all).map_err(|e| Failure::Folder(e.to_string()))?;
-    locked.write(FILE.as_ref(), &FORMAT.frame(&body))
+fn write(locked: &Locked, all: &LetInFile, kept: Option<Kept<wire::ChatLetIn>>) -> Result<(), Failure> {
+    CHAT_LET_IN.save(locked, FILE.as_ref(), all, kept.as_ref()).map(drop)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! folder of 0600 files that only clients open, never a daemon.
 //!
 //! - [`chat_folder`]: the folder and its lock; [`clients`], the clients
-//!   working it now.
+//!   working it now; [`chat_file`], each kind of file it holds as bytes.
 //! - [`chat`]: this home's side of its chats, as the chat crate's stores:
 //!   the chat key, each chat's MLS state and what this crate must not lose
 //!   between two steps, key packages, sent counters.
@@ -13,6 +13,7 @@
 //!   devices this home's clients let in, which they add.
 
 pub(crate) mod chat;
+pub(crate) mod chat_file;
 pub(crate) mod chat_folder;
 pub(crate) mod clients;
 pub(crate) mod kept_chat;

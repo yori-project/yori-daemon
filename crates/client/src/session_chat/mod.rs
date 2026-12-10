@@ -38,7 +38,9 @@ mod shown;
 mod status;
 mod work;
 
-pub use events::{ChatEvent, Entry, Failure, Happened, MessageNumber, Placed, Refused, Remover};
+pub use events::{
+    ChatEvent, ChatFileKind, Entry, Failure, Happened, MessageNumber, Placed, Refused, Remover, Replaced,
+};
 pub use folder::sessions::let_in::{LetIn, let_in};
 pub use names::{DeviceName, DeviceNames};
 pub use order::in_order;
