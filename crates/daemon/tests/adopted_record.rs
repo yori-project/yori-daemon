@@ -21,6 +21,11 @@ use yori_daemon::{Daemon, Grant, RecordedStarter, Starter, state};
 use yori_net::DeviceKey;
 use yori_proto::{ClientMsg, Role, ServerMsg, TerminalState};
 
+/// What a refusal says after the terminal it names, when nothing says
+/// who started that terminal.
+const UNKNOWN_STARTER: &str =
+    ", the terminal this runs in, so a call from inside it is refused; run it from another terminal";
+
 /// The terminals file is gone when the next daemon starts: Kai's
 /// terminal's record is made again from its holder's word on its token,
 /// started by Kai as the sessions file says.
@@ -94,7 +99,7 @@ async fn a_members_terminal_whose_holder_answers_late_without_its_record_acts_as
 async fn a_terminal_whose_entry_at_its_address_lacks_its_tokens_hash_has_its_calls_refused() {
     for (name, meanwhile) in [("ro", owners_entry_at_kais_address as fn(&Path)), ("rh", kais_entry_with_no_hash)] {
         let seen = kais_after_a_restart(name, meanwhile).await;
-        assert!(seen.contains("nothing says who started api/2"), "{name}: let in: {seen}");
+        assert!(seen.contains(&format!("nothing says who started api/2{UNKNOWN_STARTER}")), "{name}: let in: {seen}");
     }
 }
 
@@ -125,7 +130,8 @@ async fn a_terminal_neither_file_says_who_started_has_its_calls_refused_after_ev
         daemon = restarted(&scratch, &daemon, restart.build, restart.meanwhile).await;
         let mut alice = typed_a_line_in(&daemon, "api/1").await;
         let seen = shown_after(&mut alice, &format!("RUN {run}")).await;
-        assert!(seen.contains("nothing says who started api/1"), "let in after restart {run}: {seen}");
+        let refused = format!("nothing says who started api/1{UNKNOWN_STARTER}");
+        assert!(seen.contains(&refused), "let in after restart {run}: {seen}");
         if run == restarts.len() {
             let ended = alice.ask(|id| ClientMsg::Kill { id, terminal: "api/1".into() }).await;
             assert!(matches!(ended, ServerMsg::Done { .. }), "the owner couldn't end it: {ended:?}");

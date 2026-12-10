@@ -12,7 +12,7 @@ use wire::edit_pins::{self as editing, Edit as PinsEdit};
 
 /// Why an edit is refused when its `oneof` is unset: none was said, or a
 /// later release's kind, which this build can't tell apart.
-const NO_EDIT: &str = "an edit that is missing, or of a kind this build doesn't know";
+const NO_EDIT: &str = "an edit that is missing, or of a kind this release doesn't know";
 
 pub(super) fn arrange_of(edit: Option<ArrangeEdit>) -> Result<Arrange> {
     Ok(match edit.context(NO_EDIT)? {

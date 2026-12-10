@@ -137,7 +137,7 @@ fn read_one(locked: &Locked, path: &Path) -> Result<Option<StillbornMessage>, Fa
 }
 
 fn newer(path: &Path, why: &str) -> Failure {
-    Failure::Folder(format!("{} was written by a newer yori ({why}): update yori to read this chat", path.display()))
+    Failure::Folder(format!("{} was written by a later release ({why}): update yori to read this chat", path.display()))
 }
 
 fn sequence_of(name: &str) -> Option<u64> {

@@ -317,7 +317,7 @@ pub struct Daemon {
     /// This daemon handed over and wrote `structure.state` for the last
     /// time: the next daemon owns it.
     structure_sealed: AtomicBool,
-    /// `structure.state` is a newer build's, needs a feature this build
+    /// `structure.state` is a later release's, needs a feature this build
     /// lacks, or is a damaged one that
     /// couldn't be moved aside: never written over, and every edit refused.
     structure_left_alone: AtomicBool,

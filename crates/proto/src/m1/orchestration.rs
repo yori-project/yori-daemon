@@ -108,7 +108,7 @@ fn named_key_of(key: Key) -> Result<NamedKey> {
         Key::Named(n) => match NAMED.iter().find(|(named, _)| i32::from(*named) == n) {
             Some((_, key)) => Ok(*key),
             None if n == i32::from(Named::Unspecified) => bail!("a key is missing"),
-            None => bail!("key {n} isn't one this build knows"),
+            None => bail!("key {n} isn't one this release knows"),
         },
     }
 }

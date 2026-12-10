@@ -2,7 +2,7 @@
 //! session is there: a later release wrote the sessions file (a newer file
 //! major), so the daemon that runs leaves it alone and holds none of its
 //! sessions. A member's home asks for the chat, watches it and posts to
-//! it, and is told the chat waits for a newer yori, never that the session
+//! it, and is told the chat waits for a later release, never that the session
 //! is gone: it lets go of nothing. Once a daemon reads the file again, the
 //! chat carries on where it was.
 
@@ -36,9 +36,9 @@ async fn a_chat_whose_sessions_file_a_later_release_wrote_waits_lets_nothing_go_
 
     let _earlier = studio.connect("bob").await;
     let waits = |c: &Chatting| matches!(c.standing(), Some(Standing::MachineWaits { why: WhyWaits::NewerBuild, .. }));
-    kais.until("its watch told the chat waits for a newer yori", waits).await;
+    kais.until("its watch told the chat waits for a later release", waits).await;
     let mut asked_again = Chatting::open(&kai, &session);
-    asked_again.until("the chat asked for again waits for a newer yori", waits).await;
+    asked_again.until("the chat asked for again waits for a later release", waits).await;
     let posted = within("posting", kais.chat.send("while it waits")).await;
     assert!(matches!(posted, Ok(Err(NotSent::Refused(Refusal::Waits(WhyWaits::NewerBuild))))), "{posted:?}");
     for chat in [&kais, &asked_again] {

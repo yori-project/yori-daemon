@@ -194,7 +194,7 @@ fn not_this_format<T, W>(not: NotThisFormat) -> Opened<T, W> {
 }
 
 fn newer_major(major: u32) -> String {
-    format!("it is in file major {major}, newer than this release reads ({FILE_MAJOR})")
+    format!("file major {major}; this release reads {FILE_MAJOR}")
 }
 
 fn not_read<T, W>(kind: &str, not: NotRead) -> Opened<T, W> {

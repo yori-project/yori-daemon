@@ -34,7 +34,7 @@ fn from_wire(mark: wire::ChatCannotFollow) -> Result<CannotFollowMark, String> {
         Ok(Why::Missed) => CannotFollow::Missed,
         Ok(Why::NoState) => CannotFollow::NoState,
         Ok(Why::Welcome) => CannotFollow::Welcome,
-        Ok(Why::Unspecified) | Err(_) => return Err(format!("why is {}, no reason", mark.why)),
+        Ok(Why::Unspecified) | Err(_) => return Err(format!("it gives no reason it can't follow ({})", mark.why)),
     };
     Ok(CannotFollowMark { chat: mark.chat, epoch: mark.epoch, why, at: mark.at })
 }

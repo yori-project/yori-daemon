@@ -15,10 +15,10 @@ pub(super) fn file_of(file: Option<wire::FileInfo>) -> Result<FileInfo> {
     Ok(FileInfo {
         path: text_of_bytes("the file's path", f.path)?,
         size: f.size,
-        modified: modified_of("when the file was modified", f.modified)?,
+        modified: modified_of("the file's modification time", f.modified)?,
         mode: f.mode,
         inode: f.inode,
-        changed: modified_of("when the file's inode changed", f.changed)?,
+        changed: modified_of("the file's inode change time", f.changed)?,
     })
 }
 
@@ -38,9 +38,9 @@ pub(super) fn stamp_of(stamp: Option<wire::Stamp>) -> Result<Option<Stamp>> {
     let Some(s) = stamp else { return Ok(None) };
     Ok(Some(Stamp {
         size: s.size,
-        modified: modified_of("when the file was modified", s.modified)?,
+        modified: modified_of("the file's modification time", s.modified)?,
         inode: s.inode,
-        changed: modified_of("when the file's inode changed", s.changed)?,
+        changed: modified_of("the file's inode change time", s.changed)?,
     }))
 }
 

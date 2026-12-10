@@ -67,8 +67,8 @@ fn key_file(key: &ChatKey, device: &Device) -> zeroize::Zeroizing<Vec<u8>> {
 /// history it was gathering and its key packages. What it kept of them,
 /// and its sent counters, stay, and what each set aside is kept first as
 /// maybe not sent (it may have missed items since it last took one). A
-/// newer build's state is left as it is: that chat's own steps say a
-/// newer yori wrote it, and every other chat goes on.
+/// later release's state is left as it is: that chat's own steps say a
+/// later release wrote it, and every other chat goes on.
 fn forget_old_device(locked: &Arc<Locked>, states: &ChatStates) -> Result<(), Failure> {
     KeyPackages::new(locked.clone()).delete_all()?;
     for session in every_session(locked)? {

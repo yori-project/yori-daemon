@@ -76,7 +76,7 @@ impl Daemon {
         }
         // At most 32 exited terminals a session, whatever came back; and
         // only the listed ones' screens are kept, unless the sessions file
-        // couldn't be read: a newer build's (left alone, its screens with
+        // couldn't be read: a later release's (left alone, its screens with
         // it) or a damaged one set aside name screens this one can't know.
         {
             let mut sessions = self.sessions.lock().unwrap();

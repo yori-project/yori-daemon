@@ -131,7 +131,7 @@ impl Daemon {
 
     /// Write the sessions as they are, with `patch` applied; the caller
     /// holds the write lock. Refused once this daemon has handed over, or
-    /// when the file is a newer build's (or couldn't be moved aside).
+    /// when the file is a later release's (or couldn't be moved aside).
     fn write_sessions(&self, patch: impl FnOnce(&mut state::SessionsFile)) -> Result<()> {
         let Some(home) = &self.config.home else { return Ok(()) };
         if self.sessions_sealed.load(Ordering::SeqCst) {
@@ -139,7 +139,7 @@ impl Daemon {
         }
         if self.sessions_left_alone.load(Ordering::SeqCst) {
             bail!(
-                "{} is left as it is (another release's, or it couldn't be read): nothing is written to it",
+                "{} is left as it is (a later release wrote it, or it couldn't be read), so sessions can't change now",
                 state::sessions_file(home).display()
             );
         }
@@ -191,7 +191,7 @@ impl Daemon {
     }
 
     /// Write the sessions (off the async threads), unless this daemon has
-    /// no home or the file is a newer build's. Changes that come while a
+    /// no home or the file is a later release's. Changes that come while a
     /// write is waiting to start need none of their own: it writes the
     /// newest.
     pub(crate) fn save_sessions(&self) {
@@ -214,7 +214,7 @@ impl Daemon {
     }
 
     /// [`Daemon::save_sessions`], now: the newest sessions, one write at a
-    /// time. Nothing is written once handed over, to a newer build's file,
+    /// time. Nothing is written once handed over, to a later release's file,
     /// or once the daemon has stopped writing.
     pub(crate) fn save_sessions_now(&self) {
         if self.config.home.is_none()

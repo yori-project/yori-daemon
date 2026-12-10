@@ -1,4 +1,4 @@
-//! A chat's state file says the format it was written in: a newer build's is
+//! A chat's state file says the format it was written in: a later release's is
 //! refused in words and left as it is; one that can't be read, an older build's
 //! included, is moved aside with a note of why, and the home starts afresh in
 //! that chat, holding nothing of it, as a home whose chat folder was lost does.
@@ -22,7 +22,7 @@ fn a_newer_builds_state_is_refused_in_words_and_left_as_it_is() {
     newer[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
     std::fs::write(&file, &newer).unwrap();
     let Err(Failure::Folder(why)) = ben.step(|step| step.held().map(|held| held.is_some())) else { panic!("read") };
-    assert!(why.contains("newer"), "{why}");
+    assert!(why.contains("a later release"), "{why}");
     assert_eq!(std::fs::read(&file).unwrap(), newer);
 }
 
@@ -96,7 +96,7 @@ fn a_newer_builds_kept_chat_and_devices_let_in_are_refused_in_words() {
         step.kept_next(&mut crate::session_chat::folder::kept_chat::kept_reader::KeptReader::default(), 8)
     });
     let Err(Failure::Folder(why)) = read else { panic!("read: {read:?}") };
-    assert!(why.contains("newer"), "{why}");
+    assert!(why.contains("a later release"), "{why}");
 
     let let_in = ben.file("let-in");
     crate::session_chat::folder::sessions::let_in::let_in(
@@ -110,9 +110,9 @@ fn a_newer_builds_kept_chat_and_devices_let_in_are_refused_in_words() {
     std::fs::write(&let_in, &newer).unwrap();
     let again = crate::session_chat::folder::sessions::let_in::LetIn::as_owner(machine.home.place.machine, [4; 32]);
     let Err(Failure::Folder(why)) = crate::session_chat::folder::sessions::let_in::let_in(&ben.scratch.0, again) else {
-        panic!("written over a newer build's")
+        panic!("written over a later release's")
     };
-    assert!(why.contains("newer"), "{why}");
+    assert!(why.contains("a later release"), "{why}");
     assert_eq!(std::fs::read(&let_in).unwrap(), newer);
 }
 
@@ -135,7 +135,7 @@ fn after_a_new_device_key_a_newer_builds_state_is_left_as_it_is_and_every_other_
     assert!(!other.join("state").exists(), "every other chat's state goes, as with any new device key");
     // Its own chat's steps say why, and no other's.
     let Err(Failure::Folder(why)) = ben.step(|step| step.held().map(|held| held.is_some())) else {
-        panic!("a newer build's state was opened")
+        panic!("a later release's state was opened")
     };
-    assert!(why.contains("newer"), "{why}");
+    assert!(why.contains("a later release"), "{why}");
 }

@@ -126,7 +126,8 @@ impl Trust {
         let was =
             (std::mem::replace(&mut machine.relay, now.clone()), std::mem::replace(&mut machine.no_relay, why.clone()));
         if was.0.as_ref().is_some_and(|relay| relay.known().is_none()) {
-            let note = format!("{} had a relay this release can't read: it has the one it tells now", machine.name);
+            let note =
+                format!("{}'s relay was one this release can't read: replaced by the one it tells now", machine.name);
             self.notes.push(note);
         }
         Ok(was != (now, why))
@@ -148,7 +149,8 @@ impl Trust {
             Some(OrUnknown::Known(relay)) => Ok(std::mem::replace(&mut relay.on, on) != on),
             Some(OrUnknown::Unknown(_)) => {
                 bail!(
-                    "{name}'s relay is one this release can't read: it is dialed as it was until {name} tells another"
+                    "{name}'s relay is one this release can't read, so it can't be turned on or off here; it is dialed \
+                     as it was until {name} tells another"
                 )
             }
             None if !on => Ok(false),

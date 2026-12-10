@@ -35,10 +35,10 @@ pub(super) fn with_kept_rejoins(mut record: ChatsRecord, kept: &Kept<wire::ChatC
     let came_in = format!("{}.came_in", wire::chat_chats::Entry::full_name());
     for item in kept.not_understood().into_iter().filter(|item| item.list == came_in) {
         let (ItemKey::Unsigned(sequence), [ItemKey::Bytes(id)]) = (&item.key, item.inside.as_slice()) else {
-            return Err(format!("a kept time come in, {}, isn't a chat's", item.key));
+            return Err(format!("a time this home came into a chat, kept at {}, names no chat it has", item.key));
         };
         let entry = record.entries.iter_mut().find(|entry| entry.id == *id);
-        entry.ok_or("a kept time come in has no chat")?.kept_came_in.push(*sequence);
+        entry.ok_or("a time this home came into a chat names no chat")?.kept_came_in.push(*sequence);
     }
     match record.entries.iter().any(|entry| entry.sequences().next().is_none()) {
         true => Err("a chat has no time this home came into it".to_string()),

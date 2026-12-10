@@ -142,7 +142,7 @@ fn a_file_needing_a_later_feature_or_of_a_later_major_is_refused_and_left_as_it_
             let home = ScratchHome::new();
             put(&home, &kind.name, &file);
             let Err(Failure::Folder(why)) = (kind.asked)(&home) else { panic!("{}: not refused", kind.golden_file) };
-            assert!(why.contains("newer yori"), "{}: {why}", kind.golden_file);
+            assert!(why.contains("written by a later release"), "{}: {why}", kind.golden_file);
             assert_eq!(written(&home, &kind.name), file, "{}: written over", kind.golden_file);
         }
     }

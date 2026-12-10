@@ -50,7 +50,7 @@ fn the_tabs_and_pinned_items_kept_unseen_go_each_way_and_hold_their_golden_bytes
     assert_eq!(read, Told::Message { channel: 0, msg: snapshot });
 }
 
-const NO_EDIT: &str = "an edit that is missing, or of a kind this build doesn't know";
+const NO_EDIT: &str = "an edit that is missing, or of a kind this release doesn't know";
 
 fn request(id: u64, message: ToDaemon) -> Vec<u8> {
     wire::ToDaemon { channel: 0, id, message: Some(message) }.encode_to_vec()
@@ -72,7 +72,7 @@ fn an_edit_this_build_cant_read_is_refused_alone_on_its_id_naming_why() {
     assert_eq!(refused(&request(5, ToDaemon::Arrange(none))), Refusal { id: 5, why: NO_EDIT.into() });
     let split = wire::arrange::Split { pane: 1, axis: 9, split: 2, new: 3, terminal: 4 };
     let arrange = wire::Arrange { session: "api".into(), edit: Some(wire::arrange::Edit::Split(split)) };
-    assert_eq!(refused(&request(6, ToDaemon::Arrange(arrange))).why, "axis 9 isn't one this build knows");
+    assert_eq!(refused(&request(6, ToDaemon::Arrange(arrange))).why, "axis 9 isn't one this release knows");
     let pins = wire::EditPins { edit: None };
     assert_eq!(refused(&request(7, ToDaemon::EditPins(pins))).why, NO_EDIT);
 }

@@ -196,7 +196,7 @@ async fn a_request_case_no_release_has_is_not_answered_and_the_connection_carrie
     d.send_frame(m1::encode_unsupported(&unknown)).await;
     let answered = tokio::time::timeout(Duration::from_secs(10), answer).await.unwrap().unwrap();
     let Err(Error::NotAnswered(why)) = answered else { panic!("{answered:?}") };
-    assert_eq!(why, "the daemon doesn't know this request (field 900)");
+    assert_eq!(why, "the daemon doesn't know this request (field 900): it runs an older release");
 
     let asking = tokio::spawn({
         let core = core.clone();
@@ -241,7 +241,7 @@ async fn an_unreadable_output_mid_exec_fails_it_and_closes_its_channel() {
     d.send_frame(envelope(OPENED as u8, 0, [0x82, 0x14], &[0x08, 0x07, 0x12, 0x01, b'x'])).await;
     let ran = tokio::time::timeout(Duration::from_secs(10), running).await.expect("the exec never ended").unwrap();
     let Err(Error::NotAnswered(why)) = ran else { panic!("{ran:?}") };
-    assert!(why.contains("output 7 isn't one this build knows"), "{why}");
+    assert!(why.contains("output 7 isn't one this release knows"), "{why}");
     assert_eq!(d.next().await, (OPENED, ClientMsg::Close), "its channel closed, ending the command");
 }
 

@@ -48,8 +48,8 @@ fn a_holder_of_a_major_it_doesnt_speak_is_named_by_its_terminals() {
     assert_eq!(
         refused(&successor("0.1.2"), &holders, &[]).as_deref(),
         Some(
-            "0.1.2 (build 0123456789ab) can't take over: api/1, api/2 run in a holder of protocol major 2, which it \
-             doesn't speak: end them first; web/1 run in a holder of protocol major 300, which it doesn't speak: end \
+            "0.1.2 (build 0123456789ab) can't take over: a holder of protocol major 2, which it doesn't speak, runs \
+             api/1, api/2: end them first; a holder of protocol major 300, which it doesn't speak, runs web/1: end \
              them first"
         )
     );
@@ -67,9 +67,9 @@ fn a_file_in_a_major_it_doesnt_read_or_of_a_kind_it_doesnt_know_is_named() {
     assert_eq!(
         refused(&successor("0.1.2"), &[], &files).as_deref(),
         Some(
-            "0.1.2 (build 0123456789ab) can't take over: /home/sessions.state is in file major 17 of sessions, which \
-             it doesn't read; /home/sessions.state is in file major 4 of sessions, which it doesn't read; \
-             /home/history.state is in file major 1 of history, which it doesn't read"
+            "0.1.2 (build 0123456789ab) can't take over: /home/sessions.state (sessions file) is in file major 17, \
+             which it doesn't read; /home/sessions.state (sessions file) is in file major 4, which it doesn't read; \
+             /home/history.state (history file) is in file major 1, which it doesn't read"
         )
     );
 }
@@ -80,7 +80,8 @@ fn a_file_needing_features_it_lacks_is_named_with_them() {
     assert_eq!(
         refused(&successor("0.1.2"), &[], &files).as_deref(),
         Some(
-            "0.1.2 (build 0123456789ab) can't take over: /home/sessions.state needs features of sessions it lacks: inks, lamps"
+            "0.1.2 (build 0123456789ab) can't take over: /home/sessions.state (sessions file) needs features it lacks: inks, \
+             lamps"
         )
     );
 }
@@ -88,7 +89,7 @@ fn a_file_needing_features_it_lacks_is_named_with_them() {
 #[test]
 fn every_reason_is_named_at_once() {
     let why = refused(&successor("0.1.2"), &[holder(2, &["api/1"])], &[file("sessions", 17, &[])]).unwrap();
-    assert!(why.contains("api/1 run in a holder") && why.contains("file major 17"), "{why}");
+    assert!(why.contains("runs api/1") && why.contains("file major 17"), "{why}");
 }
 
 /// A holder that doesn't answer, whose major file can't be read: its
@@ -103,8 +104,8 @@ fn a_holder_whose_major_cant_be_told_is_named_unless_it_runs_nothing() {
     assert_eq!(
         refused(&successor("0.1.2"), &[untold(&["web/1"])], &[]).as_deref(),
         Some(
-            "0.1.2 (build 0123456789ab) can't take over: web/1 run in the holder on /home/holders/7.sock, whose \
-             protocol major can't be told (holds no major): end them first"
+            "0.1.2 (build 0123456789ab) can't take over: the holder on /home/holders/7.sock, whose protocol major \
+             can't be told (holds no major), runs web/1: end them first"
         )
     );
 }

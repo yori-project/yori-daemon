@@ -299,7 +299,8 @@ legacy's.
   before proving a key, and the majors name the side to update. The
   dialer compares them with the majors of the names it offered and says
   `studio speaks protocol majors 2 to 3, and this machine protocol major
-  0: update this machine` (or `update studio`). Every dial offers
+  0: update this machine` (or `update it`, when the other machine is the
+  older). Every dial offers
   `yori-majors` last: the client protocol's, pairing's and joining's, and
   a move's.
 
@@ -359,7 +360,7 @@ another length refuses the message. Then **orchestration**
 answered `CalledFrom`, none from outside every terminal), starting a
 helper (`Run`, answered `Ran`), typing into a terminal and pressing keys
 as an agent does (`SendText`, `Keys`: each key a character, a named key
-or a function key, with its modifiers; one this build can't press
+or a function key, with its modifiers; one this release can't press
 refuses the request) and reading its screen (`ReadScreen`, answered
 `ScreenText` with what its agent says); **worktrees** (`worktrees`):
 listing them, once or twice under one id as in legacy, and removing one
@@ -371,7 +372,7 @@ the bytes each way (`UploadBytes`, `ReadBytes`, `ExecOutput` from a stream
 named as an enum), the credit back (`UploadCredit`) and how it ends; a
 file's times exact, seconds and nanoseconds, before 1970 too, so a stamp
 compares alike (nanoseconds past a second's refuse the message); a
-folder's entry of a kind this build doesn't know read as anything
+folder's entry of a kind this release doesn't know read as anything
 else; **updates** (`updates`): `Update`, how the last update went
 (`LastUpdateReport`, when it started in milliseconds since 1970)
 and the newest signed release the daemon knows of (`LatestRelease`); and
@@ -456,13 +457,18 @@ kind, why }`: `sessions`, `structure`, `screen`, `trust`,
 `chat-relay-hot` and the rest, by the kind its schema names), why as a
 structured value: `newer_major`, the file major it is in, or `lacks`, the
 required features this release doesn't have; and each file it found
-damaged as it started (`FileSetAside { kind, copy? }`), where its copy was
+damaged (`FileSetAside { kind, copy? }`), of every kind it reads (its
+state files, the structure, the trust store, histories, and chats by
+`chat-relay-hot`, a chat being set aside whole), where its copy was
 moved (none: it couldn't be, and is left as it is, never written);
+a damaged last screen is passed over, never set aside;
 `yori holders` says each in a line of its own after its holders (`trust
-file left as it is: it is in file major 2, newer than this release
-reads`, `sessions file was damaged: set aside, its copy is at …`), and
-`yori restart` the same lines after its summary, of the daemon it
-restarted onto. What
+file left as it is: a later release wrote it (file major 2)`, `trust file
+left as it is: it needs features the running daemon lacks: …`, `sessions
+file was damaged and set aside: its copy is at …`, `sessions file was
+damaged and couldn't be set aside: left as it is`), and `yori restart`
+and `yori connect` the same lines after their summary, of the daemon
+they restarted onto. What
 such a file held is lost to the daemon: a damaged `sessions` file's
 sessions ended, but those whose terminals still run. Legacy's status says
 the same as before, without the files left alone or set aside, its build with the numbers
@@ -474,7 +480,7 @@ answers, and what a chat's watch tells on its channel, as "Chat in a
 session" says below. A device is its whole key, 32 bytes, and a chat's
 `next` 16 bytes; another length refuses that message alone, naming it
 (`a device of 31 bytes, not 32`). A post, a status, an item or a refusal
-of a case this build doesn't know (a later release's), or a reason it
+of a case this release doesn't know (a later release's), or a reason it
 doesn't know (why a chat waits, why a watch ended, what may be asked
 again, why a device can't follow), refuses that message alone too: a
 request so refused is answered `RequestRefused`, and a message to a
@@ -494,7 +500,7 @@ entry told to an Owner's subscription as `HistoryAdded { session, entry
 in milliseconds, and `what` a `Happened`, a case for each thing that
 happened with the people, roles, invites' endings, control's moves and
 conversations it names in the same messages the other areas use. An
-entry this build can't read (a case it doesn't know, a person whose
+entry this release can't read (a case it doesn't know, a person whose
 fingerprint isn't 8 bytes, a role it doesn't know) refuses the message it
 came in: the whole page, which is its request's error, or the one
 `HistoryAdded`, logged and passed over. A `limit` past the most (500)
@@ -515,10 +521,10 @@ reads another's version:
    reads an old daemon's refusal). A daemon of this build lets in a
    legacy hello of version 39 alone, 0.1.1's, and refuses any other
    saying `this machine runs Yori 0.1.2, which speaks to 0.1.1 and later:
-   update the other side` (its own release named); one from before 0.1.1
+   update the Yori connecting to it` (its own release named); one from before 0.1.1
    spoke only its own, and answered any other with `protocol 16 is not
    supported (this daemon speaks 15); run `yori restart` with the new
-   build`, then hung up, which a client of this build reads as a Yori
+   build`, then hung up, which a client of this release reads as a Yori
    older than 0.1.1, saying so and naming the side to update (Rules for
    changing the protocol, below). Older CLIs read the version up to the `)`. `role` is the most the
    connection's grant gives, for the client to show; the daemon never
@@ -555,7 +561,7 @@ is added and no variant number moves; a field is appended to four types:
   only for a terminal started with a conversation, `folder` the one its
   holder started the program in, as the holder says it (holder revision
   9, `StartedIn`; Session history, below). A peer older than 37 was sent
-  the entry without them; this build speaks to 0.1.1 and later alone,
+  the entry without them; this release speaks to 0.1.1 and later alone,
   all of which read them, so it always says them.
 
 A daemon without `"conversation"` is read as 35, the version it is
@@ -1155,7 +1161,7 @@ an id (`#` and 16 hex digits).
 | `SessionHistory { id, session, before?, limit }` | Version 22, `"session-history"`. Owner of the machine only, over the network too, as `Trust`: anyone else is refused exactly as for a session they may not see (`no session called "api"`). The history of `session` (a name or `#id` of a live session, or the `#id` of one removed whose history is kept, `SessionsEnded`): reply `SessionHistory { id, entries, more }`, the newest `limit` entries (at most 500, `MAX_HISTORY_PAGE`) with a number below `before` (or the newest of all), oldest first; `more` says older ones are kept (ask again with `before` the first one's number). Session history, below. |
 | `SessionsEnded { id }` | Version 22. Owner of the machine only. The sessions removed whose history is kept (30 days after each ended): reply `SessionsEnded { id, sessions: [EndedSession { id, name, ended, entries }] }`, the one that ended last first, `ended` in milliseconds since 1970. |
 | `LastUpdate { id }` | Owner of the machine only (version 17). Reply `LastUpdate { id, update? }`: how this machine's last `Update` went, as the daemon answering read `update.json` (usually the new build's, after the restart): `UpdateReport { asked?, started, ended? }`, `ended` `None` while it runs, else `Updated { version }` (the version it runs now, `0.2.0+a1b2c3d`) or `Failed { why }` (nothing was installed; the old build runs on). One whose updater is gone without saying failed. `None`: never updated so, or the record says it ended in a way only a later release can read. `Status` doesn't carry it, as `Status` never changes (Rules, below). |
-| `Handover { id, successor, force, check }` | Major 1 only: in legacy, where `successor` is a `BuildInfo` and only 0.1.1 says one, every hand-over (this and `HandoverInPlace`, with `force` too) is refused, changing nothing, naming the release the daemon runs: `this machine runs 0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later`. Owner of the machine only, and never over the network (it hands over to a binary started on this machine). `successor` is a `Successor` (what that build speaks and reads: Major 1, below). The daemon decides: it refuses a successor that can't take over (the successor check, below). With `check` it only answers. Otherwise it saves every screen (`state/restart.state`), lets go of its holders, removes its socket, replies `HandoverOk { id, terminals }`, and exits once this connection closes. New terminals are refused from then on. |
+| `Handover { id, successor, force, check }` | Major 1 only: in legacy, where `successor` is a `BuildInfo` and only 0.1.1 says one, every hand-over (this and `HandoverInPlace`, with `force` too) is refused, changing nothing, naming the release the daemon runs: `this machine runs Yori 0.1.2, whose files 0.1.1 can't read: install 0.1.2 or later`. Owner of the machine only, and never over the network (it hands over to a binary started on this machine). `successor` is a `Successor` (what that build speaks and reads: Major 1, below). The daemon decides: it refuses a successor that can't take over (the successor check, below). With `check` it only answers. Otherwise it saves every screen (`state/restart.state`), lets go of its holders, removes its socket, replies `HandoverOk { id, terminals }`, and exits once this connection closes. New terminals are refused from then on. |
 | `HandoverInPlace { id, successor, force }` | Major 1 only, as `Handover`. Owner of the machine only, never over the network; only to a daemon whose `Welcome` lists `"in-place"`. `Handover` without `check`, the successor checked first. The daemon decides how. One its service manager started (`yori daemon --service`) claims the handover (another request meanwhile is refused), copies **the binary it was started from** (never a path a client names: `successor` only says which build that file must be) to that build's private copy (refused, changing nothing, unless it is `successor`), hands over as `Handover` does but keeps its socket and its lock and stops accepting (connections wait in the backlog), replies `HandingOverInPlace { id, terminals }`, and once this connection closes, or 5 s after the answer if it doesn't, execs that copy in its own process: the next build answers on the same socket with the same pid. If the exec fails it carries on as the build it was, unsealed (architecture.md, Restarting in place). Any other daemon hands over exactly as `Handover` does and replies `HandoverOk`; the asker then starts the successor. |
 
 | Client → daemon, a terminal's channel | Effect |
@@ -1327,12 +1333,12 @@ reachable again.
 
 **The successor check**. A daemon hands over to `successor` only if it
 speaks the protocol major of every holder running terminals and reads
-every file the running daemon reads: each file of a kind this build knows
+every file the running daemon reads: each file of a kind this release knows
 (its clients' chat folder among them), at the places that kind's files
-are, in a file major this build reads and needing no feature it lacks,
+are, in a file major this release reads and needing no feature it lacks,
 must be in a file major the successor reads of its kind and require no
 feature the successor lacks. `restart.state` counts as the hand-over
-writes it, new, in this build's file major, whatever was there. The
+writes it, new, in this release's file major, whatever was there. The
 hand-over is claimed before the check (a second meanwhile is refused, and
 no terminal starts), and no holder is adopted while it runs; a terminal
 still starting counts as one running in a holder of this build's. A
@@ -1340,10 +1346,10 @@ holder that isn't answering counts by the major its major file says; one
 whose major can't be told keeps a successor out, named by its socket, if
 it runs terminals. Otherwise it refuses, changing nothing, naming
 everything that blocks it, in one error: `0.1.3 (build …) can't take
-over: api/1, api/2 run in a holder of protocol major 2, which it doesn't
-speak: end them first; ~/.yori/state/sessions.state is in file major 16
-of sessions, which it doesn't read; ~/.yori/chat/chats/0a1b/state needs
-features of chat-state it lacks: inks`. A holder running no terminals
+over: a holder of protocol major 2, which it doesn't speak, runs api/1,
+api/2: end them first; ~/.yori/state/sessions.state (sessions file) is in
+file major 16, which it doesn't read; ~/.yori/chat/chats/0a1b/state
+(chat-state file) needs features it lacks: inks`. A holder running no terminals
 blocks nothing. A file the running daemon leaves alone (in a later
 major, or needing a feature it lacks) blocks nothing and stays as it is
 for the release that wrote it, and so does a file that doesn't read as
@@ -2352,9 +2358,9 @@ where a call came from is the connection's own fact.
    machine relays no chat now, or its session may be there though the
    daemon doesn't hold it, `why` a `WhyWaits`: `Unreadable` (its files
    can't be read now; read again at each ask and tending), `NewerBuild` (a
-   newer yori kept it, or keeps its session in the sessions file, or
+   later release kept it, or keeps its session in the sessions file, or
    wrote that file: update that machine), `Roles` (who has a role can't
-   be read now: the trust store is a newer yori's, or needs a feature this
+   be read now: the trust store is a later release's, or needs a feature this
    one lacks, or holds an entry that may give a role in the session that
    this one can't read), `RelayKeys` (the
    machine's relay keys can't be loaded: its device key or relay key can't
@@ -2410,7 +2416,7 @@ where a call came from is the connection's own fact.
    `Waits` for files that can't be read or relay keys that can't be
    loaded. The daemon reads it again first, as a look does, so one that
    would have recovered is refused `NotStuck`, as is a healthy chat, one
-   a newer build kept or one whose roles can't be read (each of which
+   a later release kept or one whose roles can't be read (each of which
    an update ends); a dropped chat's folder is renamed out of place
    (`.dropped-<16 random hex>`), kept as it was and never read again,
    and goes with its session. `Done`, or `NotKept` when the rename
@@ -2644,9 +2650,9 @@ others are let in as usual; every home keeps what it has of the old.
 Its items count from 1 again: a watch that runs on sends the new chat's
 from its first.
 
-**While roles can't be read** (the trust store is a newer build's, or
-needs a feature this build lacks, or holds an entry that may give a role
-in the session that this build can't read: a device added in a way it
+**While roles can't be read** (the trust store is a later release's, or
+needs a feature this release lacks, or holds an entry that may give a role
+in the session that this release can't read: a device added in a way it
 can't read, or a member's role there it can't read) the
 chat waits (`Waits { why: Roles }`), every change asked of it is refused
 `Waits { why: Roles }`, and the daemon asks nobody out: it doesn't know
@@ -2750,7 +2756,7 @@ socket's). For a network connection the trust store decides
 of this machine, one in `members` has the roles its entries give, and any
 other is refused (`this machine doesn't trust your key 4f2c…a91e`), as is
 every key while networking is off (its own key can't be read, or the
-trust store is a newer build's, or needs a feature this build lacks). A
+trust store is a later release's, or needs a feature this release lacks). A
 network connection's name is its trust
 entry's, never `Hello`'s (a label only, on the local socket); members and
 presences carry each member's fingerprint. A network Owner of the machine
@@ -3115,12 +3121,12 @@ private move, below).
   `structure::tree` builds the tree, refusing more than 8 splits deep
   before going deeper, and `Node::parts` flattens it. `read_only` says why
   the structure can't be changed now, if it can't (the machine's
-  structure file is a newer build's, or needs a feature this build lacks;
+  structure file is a later release's, or needs a feature this release lacks;
   it names no path, since members are
   sent it too): every `Arrange` is then refused with
   `the layout can't be changed: <why>`. A session whose own entry in the
   file is a later release's, kept as it is, says so the same way (`api's
-  tabs are a newer build's: they are kept as they are`), every edit of it
+  tabs are a later release's: they are kept as they are`), every edit of it
   refused in those words, and counts one tab kept unseen at least.
 - **A machine's pins** are `Pins { pinned: [Pinned], read_only?,
   kept_unseen }`, each `Pin(Pin { id, path })` or `Group { id, name, pins
@@ -3214,7 +3220,7 @@ the records of its terminals, the highest if they disagree, which the
 daemon logs; with neither, the holder is legacy's (a holder of 0.1.1 or
 older writes no such file). A `.major` file that can't be read or holds
 no number, or a major this daemon doesn't speak (`it speaks protocol major
-7, and this daemon speaks legacy's and protocol major 1`), leaves the
+7; this daemon speaks protocol majors 0 to 1`), leaves the
 holder reported and running, as one of another generation is. A dead
 holder's `.major` file goes with its socket, unless it is newer than the
 socket (a holder that took the dead one's pid wrote it, and listens
@@ -3714,8 +3720,8 @@ relay", "Who is at a relay, and who is dialed through one").
     home keeps for it (host names resolved at each dial; an IP address
     never looked up): IPv6 first, each next 250 ms later, the first
     handshake proving the right key winning. An address answering with
-    another key is refused (`studio at 10.0.0.4:4710 isn't the machine you
-    know as studio: it answered with key 4f2c…a91e`); when one gives up
+    another key is refused (`studio at 10.0.0.4:4710 answered with another
+    key (4f2c…a91e)`); when one gives up
     the next is tried at once; none answering says
     what was tried (`can't reach studio at dev:4710 (no answer); if it's
     behind a router, its UDP port 4710 must be reachable`). A dial to a
@@ -3751,10 +3757,9 @@ relay", "Who is at a relay, and who is dialed through one").
       that speaks none of the machine's majors says which it does (over
       QUIC its majors answer on `yori-majors`, over TCP a `426` listing
       them), and the machine says so, naming the side to update (`the
-      relay relay.example.org and this machine speak no protocol major in
-      common: it speaks protocol majors 2 to 3; this machine speaks 0 to
-      1: update this machine`), trying TCP after QUIC only where the
-      answer couldn't be read; a majors answer whose length says more
+      relay relay.example.org: it speaks protocol majors 2 to 3; this
+      machine speaks 0 to 1: update this machine`), trying TCP after QUIC
+      only where the answer couldn't be read; a majors answer whose length says more
       than 72 bytes is refused unread. In major 1 the relay's challenge
       lists its capabilities and the machine's proof its own, each at
       most 16 names of at most 32 bytes: a challenge past that ends the
@@ -3889,7 +3894,7 @@ relay", "Who is at a relay, and who is dialed through one").
         that answers there (`Addresses { generation, sockets: [{ socket,
         addresses }] }`, in the major the connection's stream began in:
         legacy's postcard, or major 1's `Said` (`yori.move.m1`, below,
-        where an address this build can't read is passed over alone);
+        where an address this release can't read is passed over alone);
         at most 8 addresses and 8 sockets, a
         socket's number a random 32-bit one for each of a dialer's
         sockets and 0 for a listener's one, a socket with no address
@@ -4055,7 +4060,7 @@ relay", "Who is at a relay, and who is dialed through one").
         name settled: legacy's postcard on `yori-movable` and
         `yori-move`, major 1's `MoveFrame` envelope, `yori.move.m1` in
         `crates/net/proto`, on `yori-movable/1` and `yori-move/1`, where
-        a frame of a kind this build doesn't know is passed over; a move
+        a frame of a kind this release doesn't know is passed over; a move
         may settle another major than the connection it carries on, and
         the protocol's bytes inside stay in theirs): `Data { at, bytes }` (the
         protocol's bytes, at most 16 KiB, `at` where in it they start),
@@ -4621,7 +4626,7 @@ already proved each side's device key to the other (Transports, above).
 is a frame of a big-endian `u32` length and at most 4096 bytes, exactly
 one message with nothing left over, in the major the connection's name
 settled: on `yori-pair/1` major 1's `PairMessage` envelope (`yori.pair.m1`
-in `crates/net/proto`, a `oneof` of the messages below; one this build
+in `crates/net/proto`, a `oneof` of the messages below; one this release
 doesn't know is refused), on `yori-pair` legacy's postcard `pair::Msg` at
 version 3, as 0.1.1 says it. Anything else ends the connection: every
 message that can't be read, by either side, at any step of pairing or of
@@ -4870,9 +4875,13 @@ Settled on 2026-11-04, and built after M3.
   than 0.1.1, which this release doesn't speak to, and the client crate and
   `yori` dialing another machine say so, naming the side to update (`it
   runs a Yori older than 0.1.1 (protocol 16), and this Yori speaks to 0.1.1
-  and later: update Yori there`); this machine's own is moved onto this
-  build by `yori restart`, as before. The handshake (`Hello` and the
-  greeting) never changes.
+  and later: update Yori there`). This machine's own daemon of that age
+  can't hand over to this release: the client crate says `the running
+  daemon is older than 0.1.1 and can't hand its terminals over to this
+  one: stop it (its terminals end with it), and it starts again as this
+  one`, and `yori` alike, of itself (`… over to this build …`), its
+  `yori restart` exiting with 3. The
+  handshake (`Hello` and the greeting) never changes.
 - **A field appended to a type every version reads went in the other
   side's shape** (made general in version 20, until 0.1.1): each such
   field carried the version that added it, and was left out of what was
@@ -4891,7 +4900,7 @@ Settled on 2026-11-04, and built after M3.
   fields appended to client messages, `Create`'s and `Start`'s
   `conversation`; and the fields of who may connect, the machines this
   home dials, relays, invites and pairing that versions 20 to 39
-  appended. None is shaped any more: this build speaks legacy to 0.1.1
+  appended. None is shaped any more: this release speaks legacy to 0.1.1
   alone, whose peers speak 39, so every field is always written and
   read; what isn't
   sent is read as its default (false, none). A client knows its daemon's version

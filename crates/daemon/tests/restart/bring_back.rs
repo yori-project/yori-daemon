@@ -59,7 +59,8 @@ async fn a_kept_terminal_nobody_known_started_comes_back_with_its_calls_refused(
     })
     .await
     .unwrap_or_else(|shown| panic!("its call never finished: {shown}"));
-    assert!(shown.contains("nothing says who started work/1"), "let in: {shown}");
+    let refused = "nothing says who started work/1, the terminal this runs in, so a call from inside it is refused; run it from another terminal";
+    assert!(shown.contains(refused), "let in: {shown}");
     alice.end("work").await;
 }
 

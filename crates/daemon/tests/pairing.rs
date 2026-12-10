@@ -746,6 +746,23 @@ async fn an_answer_typed_before_the_code_was_shown_never_counts() {
     assert!(s.trust().await.devices.is_empty(), "the typed-ahead yes didn't count");
 }
 
+/// A pairing dial at an address where nothing listens names the address
+/// once, after "the machine".
+#[tokio::test]
+async fn a_pairing_dial_nothing_answers_names_its_address_once() {
+    let laptop = quick().await;
+    let mut l = Local::new(&laptop).await;
+    let at = {
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.local_addr().unwrap().to_string()
+    };
+    let address = at.clone();
+    let (dial, _) =
+        l.ask(|id| ClientMsg::PairDial { id, address, key: None, fingerprint: None, both: false, name: None }).await;
+    let PairEnd::Refused(why) = l.ended_on(dial).await else { panic!("paired") };
+    assert!(why.starts_with(&format!("can't reach the machine at {at} (")), "{why}");
+}
+
 #[tokio::test]
 async fn a_machine_not_announced_with_that_fingerprint_is_refused_before_any_code() {
     let (studio, laptop) = (quick().await, quick().await);
@@ -758,7 +775,7 @@ async fn a_machine_not_announced_with_that_fingerprint_is_refused_before_any_cod
     let (dial, _) =
         l.ask(|id| ClientMsg::PairDial { id, address, key: None, fingerprint, both: false, name: None }).await;
     let PairEnd::Refused(why) = l.ended_on(dial).await else { panic!("paired") };
-    assert!(why.contains("isn't the machine you know"), "{why}");
+    assert!(why.starts_with(&format!("the machine at {at} answered with another key (")), "{why}");
     // Studio's window was never shown a code, and stays open for the right one.
     let real = s.key().await.fingerprint;
     let address = at.clone();

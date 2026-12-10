@@ -396,3 +396,47 @@ async fn status_names_a_damaged_sessions_file_set_aside_and_where_its_copy_went_
     assert_eq!(std::fs::read(copy).unwrap(), damaged, "its copy is not the damaged file");
     assert!(copy.starts_with(&sessions.display().to_string()), "{copy}");
 }
+
+/// Every kind of file the daemon reads that it finds damaged as it starts
+/// is named in the status as set aside, with where its copy went: its
+/// state files, its trust store and its histories alike.
+#[tokio::test]
+async fn status_names_every_kind_of_damaged_file_set_aside_in_major_1() {
+    let home = Scratch::new();
+    yori_daemon::state::make_dir(&home.0).unwrap();
+    // Bodies that are no message at all: a key whose varint never ends.
+    let structure = home.0.join("state/structure.state");
+    std::fs::write(&structure, [yori_daemon::structure::FORMAT.to_be_bytes().as_slice(), &[0xff]].concat()).unwrap();
+    let terminals = yori_daemon::state::terminals_file(&home.0);
+    std::fs::write(&terminals, [yori_daemon::state::FILE_MAJOR.to_be_bytes().as_slice(), &[0xff]].concat()).unwrap();
+    std::fs::write(home.0.join("trust.json"), "{ not a trust store").unwrap();
+    let histories = yori_daemon::history::dir(&home.0);
+    std::fs::create_dir_all(&histories).unwrap();
+    std::fs::write(histories.join(format!("{:016x}.log", 7)), "not a history").unwrap();
+    let daemon = daemon_in(&home).await;
+    let mut kai = One::owner(&daemon).await;
+    let ServerMsg::Status { status, .. } = kai.ask(|id| ClientMsg::Status { id }).await else { panic!("status") };
+    let mut kinds: Vec<&str> = status.set_aside.iter().map(|file| file.kind.as_str()).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["history", "structure", "terminals", "trust"], "{status:?}");
+    for file in &status.set_aside {
+        let copy = file.copy.as_deref().unwrap_or_else(|| panic!("{file:?} not moved"));
+        assert!(std::path::Path::new(copy).exists(), "{file:?}: no copy there");
+    }
+}
+
+/// A history file a later release wrote is named in the status as left as
+/// it is, with its file major.
+#[tokio::test]
+async fn status_names_a_history_file_left_as_it_is_in_major_1() {
+    let home = Scratch::new();
+    yori_daemon::state::make_dir(&home.0).unwrap();
+    let histories = yori_daemon::history::dir(&home.0);
+    std::fs::create_dir_all(&histories).unwrap();
+    let later = [b"yorihist".as_slice(), &99u32.to_be_bytes(), b"a later release's"].concat();
+    std::fs::write(histories.join(format!("{:016x}.log", 7)), &later).unwrap();
+    let daemon = daemon_in(&home).await;
+    let mut kai = One::owner(&daemon).await;
+    let ServerMsg::Status { status, .. } = kai.ask(|id| ClientMsg::Status { id }).await else { panic!("status") };
+    assert_eq!(status.left_alone, [FileLeftAlone { kind: "history".into(), why: LeftAlone::NewerMajor(99) }]);
+}

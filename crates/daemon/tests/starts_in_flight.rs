@@ -293,7 +293,7 @@ async fn a_call_from_a_terminal_still_starting_past_the_wait_is_refused() {
 
     let (mut kai, kais) = starting.await.unwrap();
     kai.attach(&kais).await;
-    kai.sees("is still starting; try again in a moment").await;
+    kai.sees(&format!("{kais}, the terminal this runs in, is still starting; try again in a moment")).await;
     assert!(!kai.seen.contains("ANSWER 0"), "let in: {}", kai.seen);
     alice.send(ClientMsg::KillAll { id: 0, session: "api".into() }).await;
 }

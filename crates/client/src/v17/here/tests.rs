@@ -59,7 +59,7 @@ async fn an_answer_to_the_preamble_that_cant_be_read_is_no_daemon_and_never_reac
     let Err(Error::NoDaemon(why)) = connect(&home).await.map(|_| ()) else { panic!("connected") };
     assert_eq!(
         why,
-        "its answer to the preamble couldn't be read: the daemon chose major 7, which this client didn't offer"
+        "its answer on which protocol major to speak couldn't be read: the daemon chose major 7, which this client didn't offer"
     );
     serving.abort();
     let _ = std::fs::remove_dir_all(&home);

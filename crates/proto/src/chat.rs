@@ -94,11 +94,11 @@ pub enum WhyWaits {
     /// Its files can't be read now (the disk failed to read them): read
     /// again at each ask, and at each tending.
     Unreadable,
-    /// A newer yori kept it, or keeps its session: this machine's yori
+    /// A later release kept it, or keeps its session: this machine's yori
     /// must be updated.
     NewerBuild,
     /// Who has a role in the session can't be read now (the trust store is
-    /// a newer yori's).
+    /// a later release's).
     Roles,
     /// This machine's relay keys can't be loaded (its device key or its
     /// relay key can't be read): it relays no chat until they can.

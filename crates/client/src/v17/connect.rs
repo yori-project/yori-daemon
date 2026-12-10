@@ -29,6 +29,11 @@ fn answer_wait() -> Duration {
     proto::timers::get().answer_wait
 }
 
+/// Why this machine's own daemon refused this client for being older than
+/// 0.1.1: it can't hand its terminals over, so only stopping it helps.
+const OLDER_DAEMON_HERE: &str = "the running daemon is older than 0.1.1 and can't hand its terminals over to this one: \
+                                 stop it (its terminals end with it), and it starts again as this one";
+
 /// A reader that counts the bytes read through it.
 struct Counted {
     inner: Rd,
@@ -192,9 +197,10 @@ impl Core {
         };
         match greeted {
             Ok(Some(Greeting::Welcome(welcome))) => Ok(welcome),
-            Ok(Some(Greeting::Refused(why))) => match proto::older_than_legacy(&why) {
-                Some(older) => Err(Error::NoDaemon(older)),
-                None => Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why)))),
+            Ok(Some(Greeting::Refused(why))) => match (proto::older_than_legacy(&why), quic) {
+                (Some(_), None) => Err(Error::NoDaemon(OLDER_DAEMON_HERE.into())),
+                (Some(older), Some(_)) => Err(Error::NoDaemon(older)),
+                (None, _) => Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why)))),
             },
             Ok(None) | Err(_) => Err(self.why_closed(quic).await),
         }

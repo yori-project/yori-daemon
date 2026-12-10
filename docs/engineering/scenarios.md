@@ -910,8 +910,8 @@ Tagged `restart`, `released`, `protocol`; milestone M9d.
 no release runs, as S-137), and each run as its parts need: `network`,
 `restart`, `ssh`. Release 0.1.1 is pinned. A refusal to go back is
 expected in words naming the release this build's daemon runs, "this
-machine runs <release>, whose files 0.1.1 can't read; install 0.1.2 or
-later", the release read from this build's version as the daemon reads
+machine runs Yori <release>, whose files 0.1.1 can't read: install 0.1.2
+or later", the release read from this build's version as the daemon reads
 it (0.1.2 once the version moves, 0.1.1 before).
 Run five times:
 - Pairing both ways: studio runs 0.1.1, the laptop this build; Bob, at

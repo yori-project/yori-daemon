@@ -55,7 +55,7 @@ fn stream_of(number: i32) -> Result<Stream> {
         Ok(WireStream::Stdout) => Ok(Stream::Stdout),
         Ok(WireStream::Stderr) => Ok(Stream::Stderr),
         Ok(WireStream::Unspecified) => bail!("which output the bytes came from is missing"),
-        Err(_) => bail!("output {number} isn't one this build knows"),
+        Err(_) => bail!("output {number} isn't one this release knows"),
     }
 }
 

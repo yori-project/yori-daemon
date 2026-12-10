@@ -76,7 +76,7 @@ pub(super) fn why_waits_of(number: i32) -> Result<WhyWaits> {
         Ok(wire::WhyWaits::Roles) => Ok(WhyWaits::Roles),
         Ok(wire::WhyWaits::RelayKeys) => Ok(WhyWaits::RelayKeys),
         Ok(wire::WhyWaits::Unspecified) => bail!("why the chat waits is missing"),
-        Err(_) => bail!("a chat waits for reason {number}, which this build doesn't know"),
+        Err(_) => bail!("a chat waits for reason {number}, which this release doesn't know"),
     }
 }
 

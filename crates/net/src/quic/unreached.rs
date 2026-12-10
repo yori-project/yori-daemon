@@ -13,18 +13,18 @@ pub(super) fn directly(targets: &[(String, SocketAddr)], unresolved: bool) -> Op
     (!targets.is_empty() || unresolved).then_some(port)
 }
 
-/// What a person can do about a dial to `name` that reached nothing,
+/// What a person can do about a dial that reached nothing,
 /// after what each attempt said: for an address of the machine's own
 /// (`directly`, its port), the router in front of it; through its relay alone,
 /// nothing about a router is true, and a machine nothing answers for is
 /// at its relay only while it runs and lets this device in through it. A relay
 /// that can't be reached, or a machine that is busy, has said so already.
-pub(super) fn hint(name: &str, directly: Option<u16>, hows: &[How]) -> String {
+pub(super) fn hint(directly: Option<u16>, hows: &[How]) -> String {
     if let Some(port) = directly {
         return format!("; if it's behind a router, its UDP port {port} must be reachable");
     }
     if hows.contains(&How::Silent) {
-        return format!("; {name} is at its relay only while it runs and lets this device in through it");
+        return "; it is at its relay only while it runs and lets this device in through it".into();
     }
     String::new()
 }

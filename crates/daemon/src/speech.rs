@@ -93,7 +93,7 @@ const FIRST_AFTER_LEGACY: &str = "0.1.2";
 fn going_back_refused() -> String {
     let running = version::release_of(version::current());
     format!(
-        "this machine runs {running}, whose files {LEGACY_RELEASE} can't read; install {FIRST_AFTER_LEGACY} or later"
+        "this machine runs Yori {running}, whose files {LEGACY_RELEASE} can't read: install {FIRST_AFTER_LEGACY} or later"
     )
 }
 

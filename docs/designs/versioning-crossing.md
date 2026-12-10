@@ -14,7 +14,7 @@ the oldest restartable version, every shape for a version below 39).
   when the listener settles on a legacy name or a local daemon's answer to
   the preamble doesn't begin `YORI` (or there is none). A legacy hello at any other version is refused in words:
   "this machine runs Yori 0.1.2, which speaks to 0.1.1 and later: update
-  the other side".
+  the Yori connecting to it".
 - **Pairing and joining at version 3**, on `yori-pair`, both ends.
 - **Moving**, 0.1.1's frames on `yori-move`, and the direct-path
   messages carried inside a legacy connection, both ends.
@@ -139,7 +139,7 @@ each release of the major.
 
 - **To 0.1.1: refused while a daemon runs.** A daemon of 0.1.2 refuses every legacy
   `Handover` and `HandoverInPlace`, with `--force` too: "this machine runs
-  0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later" (naming the
+  Yori 0.1.2, whose files 0.1.1 can't read: install 0.1.2 or later" (naming the
   release running, from 0.1.3 on too). So `yori
   restart` of a 0.1.1 binary fails, and `yori connect` from a 0.1.1
   machine to a 0.1.2 server is refused plainly and leaves the server as

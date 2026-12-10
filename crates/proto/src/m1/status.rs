@@ -68,7 +68,7 @@ fn status_of(s: wire::DaemonStatus) -> Result<(DaemonStatus, LimitsStatus)> {
 }
 
 fn set_aside_of(f: wire::FileSetAside) -> Result<FileSetAside> {
-    Ok(FileSetAside { kind: f.kind, copy: maybe_text_of_bytes("where the file's copy was moved", f.copy)? })
+    Ok(FileSetAside { kind: f.kind, copy: maybe_text_of_bytes("the path of the file's copy", f.copy)? })
 }
 
 fn holder_of(h: wire::Holder) -> HolderInfo {

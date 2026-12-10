@@ -37,21 +37,25 @@ impl Daemon {
                 let why = self.note_left_alone(file);
                 log!(
                     self.config.log,
-                    "yori: {} is left as it is ({why}), and what the programs of terminals already running \
-                     started can't be ended if their holder dies",
+                    "yori: {} is left as it is ({why}), so if a running terminal's holder dies, what its program \
+                     started can't be ended",
                     state::terminals_file(home).display()
                 );
             }
             // Damaged: moved aside (never written over: the tokens of
             // running terminals may be in it), and this daemon starts afresh.
             Err(e) => match state::set_aside(&state::terminals_file(home)) {
-                Ok(aside) => log!(
-                    self.config.log,
-                    "yori: the terminals' records can't be read ({e:#}); moved them to {} and carrying on \
-                     without them",
-                    aside.display()
-                ),
+                Ok(aside) => {
+                    self.note_set_aside(&state::terminals_kind().kind, Some(&aside));
+                    log!(
+                        self.config.log,
+                        "yori: the terminals' records can't be read ({e:#}); moved them to {} and carrying on \
+                         without them",
+                        aside.display()
+                    )
+                }
                 Err(moving) => {
+                    self.note_set_aside(&state::terminals_kind().kind, None);
                     self.records_left_alone.store(true, Ordering::SeqCst);
                     log!(
                         self.config.log,
@@ -72,7 +76,7 @@ impl Daemon {
                 self.config.log,
                 "yori: the terminals' tokens were signed with another key than {} holds now (it was replaced, \
                  removed or couldn't be read): a call carrying a token the old key signed, of a terminal this \
-                 daemon doesn't know, is taken for one from outside every terminal, which acts as an Owner",
+                 daemon doesn't know, is taken as from outside every terminal: it acts as this machine's owner",
                 crate::terminal_token::KEY_FILE
             );
         }
@@ -91,8 +95,8 @@ impl Daemon {
     /// that this one can't understand, kept as they are and never acted on.
     pub(crate) fn say_not_understood(&self, path: &Path, items: usize) {
         if items > 0 {
-            let what = "this release can't understand: they are kept as they are, and never acted on";
-            log!(self.config.log, "yori: {} holds {items} item(s) {what}", path.display());
+            let items = crate::file_body::not_understood_items(items);
+            log!(self.config.log, "yori: {} holds {items}: kept as they are, never acted on", path.display());
         }
     }
 
@@ -292,7 +296,7 @@ impl Daemon {
     }
 
     /// Write the terminals' records (off the async threads), unless this
-    /// daemon has no home or the file is a newer build's.
+    /// daemon has no home or the file is a later release's.
     pub(crate) fn save_records(&self) {
         if self.config.home.is_none()
             || self.records_left_alone.load(Ordering::SeqCst)
@@ -309,7 +313,7 @@ impl Daemon {
     }
 
     /// [`Daemon::save_records`], returning once it is written, or why it
-    /// couldn't be (which it logs too). A newer build's file, left alone,
+    /// couldn't be (which it logs too). A later release's file, left alone,
     /// isn't an error: nothing is written to it, ever.
     pub(crate) async fn records_written(&self) -> Result<()> {
         let me = self.me.upgrade().context("the daemon is stopping")?;

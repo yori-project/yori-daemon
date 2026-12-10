@@ -961,7 +961,7 @@ away).
   says a commit added this home and it hasn't taken its welcome: it takes
   it as it comes, or the one that came before the status said so, kept in
   the runner's memory meanwhile and never said taken); `NeedsUpdate` (a
-  newer yori wrote this home's state of the chat: nothing is reported or
+  later release wrote this home's state of the chat: nothing is reported or
   asked, since a newer client of this home may be following it);
   `MachineWaits { why, waited }` (the machine keeps the chat and
   can't have it back now, or relays no chat now, `chat::WhyWaits`:
@@ -1257,7 +1257,7 @@ away).
   `End::NewKey`) every session of the old key is ended as this home
   keeps them, and the client watches again as the new device, with a new
   chat key: what the old one held (each chat's state, its pieces of
-  history, its key packages) is deleted. A chat's state a newer yori
+  history, its key packages) is deleted. A chat's state a later release
   wrote is left as it is (that chat's steps say so, `update yori to open
   it`), and every other chat goes on.
 - **Membership over, one rule**. Every typed
@@ -2231,8 +2231,8 @@ home keeps for it; its daemon decides everything by the key it proved.
   machine: this machine doesn't trust your key 4f2c…a91e`), and this home
   keeps it; one that said so before and doesn't answer now says that
   (`studio refused this machine when it was last reached: …`); an address
-  answering with another key is refused (`studio at 10.0.0.4:4710 isn't
-  the machine you know as studio: it answered with key 9c0b…3619`); one
+  answering with another key is refused (`studio at 10.0.0.4:4710
+  answered with another key (9c0b…3619)`); one
   that doesn't answer says what was tried and that its UDP port must be
   reachable. Before it exits, `yori` closes each connection to
   another machine, so that machine knows at once.
@@ -2336,7 +2336,7 @@ your user there, and pairing it in the same step.
   keeping every terminal (`studio: restarted onto 0.1.0 (build …); 1
   terminal kept`, then a line for each file the new daemon left as it is
   or set aside, as `yori holders` says them: `studio: trust file left as
-  it is: it is in file major 2, newer than this release reads`), and it
+  it is: a later release wrote it (file major 2)`), and it
   ends `updated and connected: …`. A daemon its
   user unit or launch agent started restarts **in place**: the new build
   replaces it in the same process, so the unit keeps it as its main process

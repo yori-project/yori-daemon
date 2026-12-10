@@ -478,8 +478,8 @@ it types or is resized while looked at.
   `--force` changes nothing. A file the running daemon leaves alone (a
   later release's) stays as it is and blocks nothing. Which release is
   newer decides nothing. A `yori restart` of 0.1.1 is refused by a daemon
-  of 0.1.2 or later, naming the release it runs ("this machine runs
-  0.1.2, whose files 0.1.1 can't read; install 0.1.2 or later"). A daemon
+  of 0.1.2 or later, naming the release it runs ("this machine runs Yori
+  0.1.2, whose files 0.1.1 can't read: install 0.1.2 or later"). A daemon
   older than 0.1.1 is left running: `yori restart` exits with 3 and says
   to stop it.
   A snapshot that can't be decoded (damaged, another snapshot format,
@@ -602,7 +602,7 @@ it types or is resized while looked at.
   terminal has really gone.
 - **A terminal ends with its program, and so does everything it started**: a
   job left in the background or disowned, a daemon it started by forking
-  twice, a process that left its session, one that cleared its environment.
+  twice, a process that left its Unix session, one that cleared its environment.
   When the program exits, its holder:
   1. finds every process of the same user whose environment carries
      exactly the terminal's `YORI_TERMINAL_TOKEN`, or which is still in
@@ -1259,12 +1259,12 @@ What follows is the structure of a shared session.
   back as they were read. A session removed while the daemon runs keeps
   its tabs by the same rule. A
   file a later release of its file major wrote is read, and a tab or
-  pinned item this build can't show (one holding a kind it doesn't know
-  or a path that isn't UTF-8, or past this build's bounds) is kept in its place, unseen, and written
+  pinned item this release can't show (one holding a kind it doesn't know
+  or a path that isn't UTF-8, or past this release's bounds) is kept in its place, unseen, and written
   back as it was; no edit takes a terminal, path or id one holds. How many
   tabs a session keeps unseen, and how many pinned items the machine does,
   is told to clients in major 1 (`kept_unseen`), so an app says so. A file of a newer file major, or
-  needing a feature this build lacks, is left alone, and every session's
+  needing a feature this release lacks, is left alone, and every session's
   structure then says why it can't be changed (`read_only`), every edit
   refused with that reason; a damaged one is moved aside, and sessions
   start with no tabs. A damaged sessions file ends its sessions as the
@@ -1353,8 +1353,8 @@ Built:
   comes first leaves none behind) and removed with
   it; one too big, or whose file is gone, comes back blank, marked
   approximate. A daemon starting removes the screens no exited terminal
-  names any more (none, if it couldn't read the sessions file: a newer
-  build's, left as it is, or a damaged one moved aside), and the temp
+  names any more (none, if it couldn't read the sessions file: a later
+  release's, left as it is, or a damaged one moved aside), and the temp
   files of writes that stopped half way.
 
 ### The session history
@@ -1429,10 +1429,10 @@ and no setting records it):
   Protocol Buffers, no part over 64 KiB (a rule of the file major). An
   entry is never encoded again once written: rewriting a file copies each
   entry as it was read, so an entry a later release of the file major
-  wrote that this build doesn't understand (one holding a folder that
+  wrote that this release doesn't understand (one holding a folder that
   isn't UTF-8 too), or one saying what Yori can't hold (said in the
   log), is kept in its place, never shown, and
-  what a later release added to the header or to an entry this build
+  what a later release added to the header or to an entry this release
   does understand is kept too. An entry needing a feature the header
   lacks is written with the whole file again, the header then requiring
   it. Formats 1 (up to v0.4.28; a start without its
@@ -1442,9 +1442,9 @@ and no setting records it):
   as it is, and the next entry writes it whole. The files take the shared rule for kept files
   (`yori_net::file_format`): every format a released build wrote is
   read, each body by its own format, and never moved aside for its
-  format; a session's files a newer yori wrote (a later format), or that
-  need a feature this build lacks, are left as they are, said in the
-  log, and this build keeps none of that session's history on disk
+  format; a session's files a later release wrote (a later format), or that
+  need a feature this release lacks, are left as they are, said in the
+  log, and this release keeps none of that session's history on disk
   (never writing over or deleting them). A writer
   thread of the daemon appends each entry as it is decided, never before,
   and syncs within a second: a crash loses at most that second, and a

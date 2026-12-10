@@ -5,7 +5,7 @@
 //! session ended, and lets go of none of its chats, as it starts, as it
 //! carries on after a restart in place that failed, or as the session's
 //! own last terminal is removed while it holds a later release's: the chat
-//! waits for a newer build,
+//! waits for a later release,
 //! and the release that reads the file again finds each chat whole, what
 //! is held for a device among it. And a damaged sessions file, whose
 //! sessions ended as the daemon started: their chats with them.
@@ -191,7 +191,7 @@ async fn watch_by_id(person: &mut Person, session: u64) -> ServerMsg {
     person.ask(|id, session| ClientMsg::ChatWatch { id, session }).await
 }
 
-/// `answer` is a watch whose chat waits for a newer build.
+/// `answer` is a watch whose chat waits for a later release.
 fn waits_for_a_newer_build(answer: &ServerMsg) -> bool {
     let ServerMsg::ChatWatching { status, .. } = answer else { return false };
     matches!(status.chat, ChatNow::Waits { why: WhyWaits::NewerBuild, .. })

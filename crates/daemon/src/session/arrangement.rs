@@ -90,7 +90,7 @@ impl Sessions {
         self.events.pins(self.pins_info());
     }
 
-    /// The structure file is a newer build's (`why`): it is left alone, and
+    /// The structure file is a later release's (`why`): it is left alone, and
     /// every edit is refused, saying so.
     pub fn structure_left_alone(&mut self, why: String) {
         self.read_only = Some(why);
@@ -236,6 +236,6 @@ impl Session {
     /// file is a later release's, kept as it is: its listing says so, and
     /// every edit is refused saying it.
     pub(super) fn kept_whole(&self) -> Option<String> {
-        self.kept_tabs.whole().then(|| format!("{}'s tabs are a newer build's: they are kept as they are", self.name))
+        self.kept_tabs.whole().then(|| format!("{}'s tabs are a later release's: they are kept as they are", self.name))
     }
 }

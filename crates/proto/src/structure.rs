@@ -90,7 +90,7 @@ pub struct Tab {
 pub struct Structure {
     pub tabs: Vec<Tab>,
     /// Edits are refused, and why: this machine's structure file is a
-    /// newer build's, or needs a feature this build lacks, so it is left
+    /// later release's, or needs a feature this release lacks, so it is left
     /// alone (and the session shows its terminals side by side,
     /// read-only). `None` normally.
     pub read_only: Option<String>,

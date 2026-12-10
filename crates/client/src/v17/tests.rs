@@ -190,7 +190,7 @@ fn an_answer_this_client_cant_read_leaves_its_request_not_answered() {
     let Read::NotAnswered { id: 7, field: 900, why } = read_told(proto::m1::Told::Unsupported(unknown)) else {
         panic!("not request 7 not answered")
     };
-    assert_eq!(why, "the daemon doesn't know this request (field 900)");
+    assert_eq!(why, "the daemon doesn't know this request (field 900): it runs an older release");
     let refused = proto::m1::Refusal { id: 6, why: "rows 70000 is past 65535".into() };
     let Read::Message(0, msg) = read_told(proto::m1::Told::Refused(refused)) else { panic!("not an answer") };
     assert_eq!(*msg, ServerMsg::Error { id: Some(6), message: "rows 70000 is past 65535".into() });
@@ -210,7 +210,7 @@ fn a_message_this_client_cant_read_is_logged_by_its_kind_naming_why() {
     let Read::Unread(Unread { kind: UnreadKind::Message { field: 140 }, why }) = read else {
         panic!("not passed over")
     };
-    assert_eq!(why, "on channel 0: of a kind this build doesn't know (field 140)");
+    assert_eq!(why, "on channel 0: of a kind this release doesn't know (field 140)");
     let read = read_told(proto::m1::Told::Unknown { channel: 0, id: 8, field: 140 });
     let Read::NotAnswered { id: 8, field: 140, why } = read else { panic!("not request 8 not answered") };
     assert!(why.contains("(field 140)"), "{why}");
@@ -234,7 +234,7 @@ fn a_message_on_a_channel_this_client_cant_read_keeps_its_channel_id_and_why() {
     let Read::UnreadOnChannel { channel: 4, id: 0, field: 140, why } = read else {
         panic!("not kept with its channel")
     };
-    assert_eq!(why, "of a kind this build doesn't know (field 140)");
+    assert_eq!(why, "of a kind this release doesn't know (field 140)");
 }
 
 #[test]

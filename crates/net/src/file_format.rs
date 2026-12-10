@@ -1,6 +1,6 @@
 //! A kept file's first bytes: what it is (eight bytes of its own) and the
 //! format it was written in (a big-endian `u32`), so a build reads only
-//! the formats it says it reads, leaves a newer build's alone and says
+//! the formats it says it reads, leaves a later release's alone and says
 //! why it reads neither. A build that writes a new format goes on reading
 //! the older ones it lists, each body by its format.
 
@@ -26,7 +26,7 @@ pub struct Framed<'a> {
 /// Why a file isn't one this build reads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotThisFormat {
-    /// A newer build's, in this format: leave it as it is.
+    /// A later release's, in this format: leave it as it is.
     Newer(u32),
     /// Not such a file, or one in a format this build doesn't read, in
     /// words.

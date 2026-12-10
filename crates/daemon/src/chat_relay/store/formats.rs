@@ -59,6 +59,12 @@ pub(super) const MAX_COLD: u64 = 16 << 20;
 /// The most read of one item: the longest thing passed, and its framing.
 pub(super) const MAX_ITEM: u64 = (yori_proto::chat::MAX_CHAT_CHANGE as u64) + 1024;
 
+/// The kind of a chat's hot file, the one a chat is read from first: how
+/// the daemon's status names a chat set aside whole.
+pub(in crate::chat_relay) fn hot_kind() -> &'static str {
+    HOT_BODY.kind()
+}
+
 /// A live chat's files as they lie on disk, each kind by its name in the
 /// chat's folder: never one of a chat renamed out of its place, which no
 /// daemon reads again. An item of legacy's has no magic: it is read as

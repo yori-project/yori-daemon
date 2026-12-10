@@ -54,7 +54,7 @@ fn machine_add_of(id: u64, a: wire::relay_ask::MachineAdd) -> Result<RelayAsk> {
         Ok(Wire::Relay) => JoinedAt::Relay,
         Ok(Wire::Addresses) => JoinedAt::Addresses,
         Ok(Wire::Unspecified) => bail!("where the join reached the machine is missing"),
-        Err(_) => bail!("a join reached the machine at {}, which this build doesn't know", a.joined_at),
+        Err(_) => bail!("a join reached the machine a way this release doesn't know ({})", a.joined_at),
     };
     Ok(RelayAsk::MachineAdd {
         id,

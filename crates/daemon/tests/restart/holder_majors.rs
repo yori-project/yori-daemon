@@ -143,7 +143,9 @@ pub(super) fn legacy_holder_in(home: &Path, revision: u32) -> UnboundedReceiver<
 
 #[tokio::test]
 async fn a_holder_whose_major_this_daemon_cant_tell_or_doesnt_speak_is_reported_and_left_running() {
-    for (written, why) in [("7\n", "protocol major 7"), ("seven\n", "can't be told")] {
+    for (written, why) in
+        [("7\n", "it speaks protocol major 7; this daemon speaks protocol majors 0 to 1"), ("seven\n", "can't be told")]
+    {
         let home = Scratch::new();
         std::fs::create_dir_all(home.0.join("holders")).unwrap();
         let socket = home.0.join("holders").join("4545.sock");

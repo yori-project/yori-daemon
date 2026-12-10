@@ -31,7 +31,7 @@ const SAYERS: [fn(&Happened) -> Option<What>; 5] = [wire_people, wire_invites, w
 
 /// Why an entry can't be read when it says nothing happened: a later
 /// release's case arrives as none, so the two can't be told apart.
-pub(super) const NO_HAPPENED: &str = "what happened, missing or of a kind this build doesn't know";
+pub(super) const NO_HAPPENED: &str = "what happened, missing or of a kind this release doesn't know";
 
 /// What an entry records: none said (a later release's case, sent only to
 /// a client that lists its capability) refuses the message.
@@ -39,7 +39,7 @@ pub(super) fn happened_of(happened: wire::Happened) -> Result<Happened> {
     let what = happened.what.context(NO_HAPPENED)?;
     match first_taker(what, READERS, |read, what| read(what)) {
         Taken::Mine(read) => read,
-        Taken::Not(what) => bail!("a history entry no group of this build reads: {what:?}"),
+        Taken::Not(what) => bail!("a history entry no group of this release reads: {what:?}"),
     }
 }
 

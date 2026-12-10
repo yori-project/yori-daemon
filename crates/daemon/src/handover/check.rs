@@ -60,10 +60,10 @@ fn holder_refused(successor: &Successor, holder: &RunningHolder) -> Option<Strin
     match &holder.major {
         HolderMajor::Told(major) if u8::try_from(*major).is_ok_and(|m| successor.holder_majors.contains(&m)) => None,
         HolderMajor::Told(major) => Some(format!(
-            "{terminals} run in a holder of protocol major {major}, which it doesn't speak: end them first"
+            "a holder of protocol major {major}, which it doesn't speak, runs {terminals}: end them first"
         )),
         HolderMajor::Untold { socket, why } => Some(format!(
-            "{terminals} run in the holder on {}, whose protocol major can't be told ({why}): end them first",
+            "the holder on {}, whose protocol major can't be told ({why}), runs {terminals}: end them first",
             socket.display()
         )),
     }
@@ -75,7 +75,7 @@ fn file_refused(successor: &Successor, file: &FileFound) -> Option<String> {
     let path = file.path.display();
     let (kind, major) = (&file.kind, file.on_disk.major);
     let Some(reading) = successor.reading(kind).filter(|reading| reading.majors.contains(&major)) else {
-        return Some(format!("{path} is in file major {major} of {kind}, which it doesn't read"));
+        return Some(format!("{path} ({kind} file) is in file major {major}, which it doesn't read"));
     };
     let lacking: Vec<&str> = file
         .on_disk
@@ -87,7 +87,7 @@ fn file_refused(successor: &Successor, file: &FileFound) -> Option<String> {
     if lacking.is_empty() {
         return None;
     }
-    Some(format!("{path} needs features of {kind} it lacks: {}", lacking.join(", ")))
+    Some(format!("{path} ({kind} file) needs features it lacks: {}", lacking.join(", ")))
 }
 
 #[cfg(test)]

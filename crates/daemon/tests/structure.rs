@@ -507,15 +507,15 @@ async fn while_the_sessions_cant_be_read_a_sessions_tabs_are_written_back_as_the
 #[tokio::test]
 async fn a_newer_structure_file_is_left_alone_and_every_edit_says_why() {
     let mut newer = (structure::FORMAT + 1).to_be_bytes().to_vec();
-    newer.extend(b"a newer build's");
-    left_alone_and_every_edit_says_why(newer, "newer build's").await;
+    newer.extend(b"a later release's");
+    left_alone_and_every_edit_says_why(newer, "is a later release's").await;
 }
 
 #[tokio::test]
 async fn a_structure_file_needing_a_feature_this_build_lacks_is_left_alone_and_every_edit_says_why() {
     let mut needing = structure::FORMAT.to_be_bytes().to_vec();
     needing.extend(text_field(1, "holograms"));
-    left_alone_and_every_edit_says_why(needing, "needs features this build lacks (holograms)").await;
+    left_alone_and_every_edit_says_why(needing, "needs features this release lacks (holograms)").await;
 }
 
 /// A daemon starting on the structure file `contents` leaves it as it is,

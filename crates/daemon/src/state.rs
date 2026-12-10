@@ -32,6 +32,7 @@ pub use terminals::{
 };
 
 pub(crate) use restart::restart_kind;
+pub(crate) use terminals::terminals_kind;
 
 /// The state files' kinds as they lie on disk, for a hand-over's check.
 pub(crate) fn file_kinds() -> [yori_proto::keeping::FileKind; 4] {

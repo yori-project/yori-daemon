@@ -358,7 +358,7 @@ fn another_machine_is_reached_with_on_by_its_key_and_an_unknown_one_is_refused_l
     // An address that answers with another key is refused, saying so.
     other.yori(&["machines", "add", "wrong", &at, "--key", &laptop_key]);
     let out = other.yori(&["ls", "--on", "wrong"]);
-    assert!(text(&out.stderr).contains("isn't the machine you know as wrong"), "{out:?}");
+    assert!(text(&out.stderr).contains("answered with another key"), "{out:?}");
 
     // This machine's own key is no machine to dial; removed, it is dialed no more.
     let out = laptop.yori(&["machines", "add", "me", &at, "--key", &laptop_key]);

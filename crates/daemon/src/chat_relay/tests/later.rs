@@ -35,7 +35,10 @@ fn what_a_later_release_wrote_is_written_back_by_each_rewrite() {
 
     let machine = machine.restarted(ROOMY);
     let logged = machine.logged.lock().unwrap().join("\n");
-    assert!(logged.contains("holds 1 items a later release wrote"), "{logged}");
+    assert!(
+        logged.contains("holds 1 item a later release wrote, which this release doesn't understand: kept as they are"),
+        "{logged}"
+    );
     // A post writes the hot file; key packages given, a new cold file.
     ana.say(&machine, SESSION, "after the later release");
     let cy = [0x0c; 32];
@@ -69,8 +72,9 @@ fn a_report_kept_whole_is_replaced_by_one_this_release_makes_at_its_device_and_s
     machine.report(&ben.key, machine.epoch(SESSION), CannotFollow::Missed).unwrap();
     let logged = machine.logged.lock().unwrap().join("\n");
     let said = format!(
-        "yori: the chat of session #{SESSION:016x}: yori.files.m1.ChatRelayCold.Unfollowable.reported's item at key \
-         32 bytes, a later release's kept whole, is replaced by this release's own at that key"
+        "yori: the chat of session #{SESSION:016x}: the item at key 32 bytes in \
+         yori.files.m1.ChatRelayCold.Unfollowable.reported, kept whole from a later release, is replaced by this \
+         release's own"
     );
     assert!(logged.contains(&said), "{logged}");
     let cold = body_of(&folder.join(cold_named(&machine)));

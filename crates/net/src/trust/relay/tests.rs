@@ -142,13 +142,17 @@ fn a_relay_that_cant_be_read_is_kept_whole_and_never_dialed_through_until_its_ma
     assert_eq!(read.machines[1].relay, trust.machines[1].relay, "desk's relay is read");
     assert_eq!(String::from_utf8(read.encode().unwrap()).unwrap(), changed, "written back as it was read");
     let refused = read.dial_through_relay(&studio, false).unwrap_err().to_string();
-    assert!(refused.contains("studio's relay is one this release can't read"), "{refused}");
+    assert_eq!(
+        refused,
+        "studio's relay is one this release can't read, so it can't be turned on or off here; it is dialed as it was \
+         until studio tells another"
+    );
 
     // It tells its relay: that one is kept, said in the notes.
     assert!(read.machine_relay_is(&studio, Ok(relay("other.example.org"))).unwrap());
     let kept = read.machine(&studio).unwrap().known_relay().cloned();
     assert_eq!(kept, Some(MachineRelay { at: relay("other.example.org"), on: false, other: OtherKeys::default() }));
-    assert_eq!(read.notes, ["studio had a relay this release can't read: it has the one it tells now"]);
+    assert_eq!(read.notes, ["studio's relay was one this release can't read: replaced by the one it tells now"]);
 }
 
 #[test]

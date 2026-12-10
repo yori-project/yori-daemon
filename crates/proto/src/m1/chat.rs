@@ -125,7 +125,7 @@ fn cannot_follow_of(number: i32) -> Result<CannotFollow> {
         Ok(Why::NoState) => Ok(CannotFollow::NoState),
         Ok(Why::Welcome) => Ok(CannotFollow::Welcome),
         Ok(Why::Unspecified) => bail!("why it can't follow is missing"),
-        Err(_) => bail!("can't follow for reason {number}, which this build doesn't know"),
+        Err(_) => bail!("can't follow for reason {number}, which this release doesn't know"),
     }
 }
 
@@ -234,7 +234,7 @@ fn end_of(number: i32) -> Result<ChatEnd> {
         Ok(End::SessionEnded) => Ok(ChatEnd::SessionEnded),
         Ok(End::NewKey) => Ok(ChatEnd::NewKey),
         Ok(End::Unspecified) => bail!("why the watch ended is missing"),
-        Err(_) => bail!("a watch ended for reason {number}, which this build doesn't know"),
+        Err(_) => bail!("a watch ended for reason {number}, which this release doesn't know"),
     }
 }
 
@@ -246,7 +246,7 @@ fn again_of(number: i32) -> Result<Again> {
         Ok(Kind::Unsealed) => Ok(Again::Unsealed),
         Ok(Kind::Room) => Ok(Again::Room),
         Ok(Kind::Unspecified) => bail!("what may be asked again is missing"),
-        Err(_) => bail!("{number} may be asked again, which this build doesn't know"),
+        Err(_) => bail!("{number} may be asked again, which this release doesn't know"),
     }
 }
 

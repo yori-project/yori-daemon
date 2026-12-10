@@ -107,7 +107,7 @@ fn write_again(path: &Path) -> Result<Option<FileLeftAlone>> {
         None => Ok(None),
         Some(_) => match read_file(path, MAX_SCREEN_FILE, screen_body())? {
             Some(Found::Legacy(_, redraw)) => {
-                write_new(path, &redraw).context("it couldn't be written in the file major").map(|()| None)
+                write_new(path, &redraw).context("it couldn't be written in this release's file major").map(|()| None)
             }
             _ => Ok(None),
         },

@@ -29,7 +29,7 @@ pub(super) fn refusal_of(refused: wire::ChatRefused) -> Result<ChatRefusal> {
             Taken::Not(other) => why = other,
         }
     }
-    bail!("a refusal no group of this build reads: {why:?}")
+    bail!("a refusal no group of this release reads: {why:?}")
 }
 
 /// A refusal, said by the group whose reason it is.

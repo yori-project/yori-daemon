@@ -228,7 +228,7 @@ impl Daemon {
                 state::ScreenLeft::Unwritten(words) => log!(self.config.log, "yori: {words}"),
                 state::ScreenLeft::Newer(path, file) => {
                     let why = self.note_left_alone(file);
-                    log!(self.config.log, "yori: the last screen {}: it is left as it is: {why}", path.display());
+                    log!(self.config.log, "yori: the last screen {} is left as it is: {why}", path.display());
                 }
             }
         }

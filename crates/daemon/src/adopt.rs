@@ -144,8 +144,8 @@ impl Daemon {
         }
         log!(
             self.config.log,
-            "yori: terminal {name} is a later release's that this one doesn't understand; it is left running in its \
-             holder, untouched"
+            "yori: terminal {name} is a later release's, which this one doesn't understand: it is left running in \
+             its holder, untouched"
         );
         true
     }

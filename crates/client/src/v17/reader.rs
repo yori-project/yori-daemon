@@ -166,7 +166,7 @@ fn unread_on_channel(link: &Arc<Link>, channel: u16, id: u64, why: &str) {
 /// read, answering request `id` (0 for none) ([`unread_on_channel`]).
 fn after_unread_on_channel(id: u64) -> &'static str {
     match id {
-        0 => "an error to what reads its channel",
+        0 => "told as an error to whatever reads its channel",
         _ => "its request not answered, and the channel it opened closed",
     }
 }

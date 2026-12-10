@@ -97,7 +97,7 @@ fn own_part(part: &body::Part) -> Result<(Part, Option<(u64, u64)>), String> {
                 _ => return Err(format!("split {} has no axis", id_address(id))),
             };
             let ratio = u16::try_from(split.ratio)
-                .map_err(|_| format!("split {}'s ratio {} is past any ratio", id_address(id), split.ratio))?;
+                .map_err(|_| format!("split {}'s ratio {} is out of range", id_address(id), split.ratio))?;
             Ok((Part::Split { id, axis, ratio }, Some((split.first, split.second))))
         }
         None => Err(format!("part {} is neither a pane nor a split", id_address(id))),

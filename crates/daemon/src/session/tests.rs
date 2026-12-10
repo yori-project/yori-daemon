@@ -244,7 +244,7 @@ fn a_session_keeps_its_tabs_kept_unseen_until_its_structure_goes() {
     let owner = |_: &str| Ok(Role::Owner);
     let tab = |terminal| Tab { id: 100, parts: vec![Part::Pane { id: 101, terminal }] };
     let refused = s.arrange(id, &Arrange::Begin { tabs: vec![tab(two.id())] }, "desktop", owner).unwrap_err();
-    assert!(refused.to_string().contains("in a pane of a newer build's tab"), "{refused}");
+    assert!(refused.to_string().contains("in a pane of a later release's tab"), "{refused}");
     s.arrange(id, &Arrange::Begin { tabs: vec![tab(one.id())] }, "desktop", owner).unwrap();
     // Its last tab shown closed: the kept one stays.
     s.arrange(id, &Arrange::CloseTab { tab: 100 }, "desktop", owner).unwrap();
@@ -268,7 +268,7 @@ fn a_session_kept_whole_is_listed_read_only_saying_why_and_every_edit_is_refused
     s.set_shared([id].into());
     s.by_id.get_mut(&id).unwrap().kept_tabs = crate::structure::body::KeptTabs::of_whole(&[]);
     let structure = s.by_id[&id].shape(&None, true).structure;
-    let why = "api's tabs are a newer build's: they are kept as they are";
+    let why = "api's tabs are a later release's: they are kept as they are";
     assert_eq!((structure.read_only.as_deref(), structure.kept_unseen), (Some(why), 1));
     let owner = |_: &str| Ok(Role::Owner);
     let refused = s.arrange(id, &Arrange::CloseTab { tab: 1 }, "desktop", owner).unwrap_err();

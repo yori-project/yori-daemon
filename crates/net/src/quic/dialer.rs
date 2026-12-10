@@ -175,7 +175,7 @@ impl Dialer {
         }
         let hows: Vec<How> = failures.iter().map(|(_, how)| *how).collect();
         let tried = failures.into_iter().map(|(why, _)| why).collect::<Vec<_>>().join(", ");
-        let why = format!("can't reach {name} at {tried}{}", unreached::hint(name, directly, &hows));
+        let why = format!("can't reach {name} at {tried}{}", unreached::hint(directly, &hows));
         Err(unreached::ended(&hows, why, unreached.relay))
     }
 
@@ -192,10 +192,7 @@ impl Dialer {
                 if matches!(expect, Expect::Key(k) if k != other)
                     || matches!(expect, Expect::Fingerprint(f) if f != other.fingerprint()) =>
             {
-                Tried::Other(format!(
-                    "{name} at {shown} isn't the machine you know as {name}: it answered with key {}",
-                    other.fingerprint().short()
-                ))
+                Tried::Other(format!("{name} at {shown} answered with another key ({})", other.fingerprint().short()))
             }
             Err((_, why)) => Tried::Failed { how: How::of(&why), why: format!("{shown} ({why})") },
         }

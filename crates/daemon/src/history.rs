@@ -82,7 +82,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use stored::Stored;
 use writer::{Op, Unwritten, write_all};
-use yori_proto::{ControlMove, FileLeftAlone, Fingerprint, Happened, Person, Role};
+use yori_proto::{ControlMove, FileLeftAlone, FileSetAside, Fingerprint, Happened, Person, Role};
 
 /// The most entries one session's history keeps.
 pub const MAX_ENTRIES: usize = 10_000;
@@ -268,10 +268,13 @@ pub struct History {
     log: Log,
     writer: Mutex<Option<std::sync::mpsc::Sender<Op>>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
-    /// The sessions whose files a newer build wrote, or need features
-    /// this build lacks, and why: left as they are, never written over nor
-    /// deleted.
+    /// The sessions whose files a later release wrote, or need features
+    /// this release lacks, and why: left as they are, never written over
+    /// nor deleted.
     left: Mutex<BTreeMap<u64, FileLeftAlone>>,
+    /// The files found damaged as they were loaded, and where each copy
+    /// went: for the daemon's status to say.
+    set_aside: Mutex<Vec<FileSetAside>>,
     /// The sessions whose last whole write failed, shared with the writer.
     unwritten: Unwritten,
 }
@@ -314,6 +317,7 @@ impl History {
             writer: Mutex::new(writer),
             thread: Mutex::new(thread),
             left: Mutex::new(BTreeMap::new()),
+            set_aside: Mutex::new(Vec::new()),
             unwritten,
         })
     }

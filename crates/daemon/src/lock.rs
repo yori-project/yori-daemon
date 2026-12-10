@@ -138,8 +138,7 @@ impl DaemonLock {
 fn taken(file: File, home: &Path) -> Result<DaemonLock> {
     if !is_the_lock_of(&file, home)? {
         anyhow::bail!(
-            "the home {} was replaced while this daemon waited for its lock (removed, or removed and made again): \
-             not starting",
+            "the home {} was removed, or removed and made again, while this daemon waited for it: not starting",
             home.display()
         );
     }
@@ -240,7 +239,10 @@ mod tests {
         let new = DaemonLock::try_take(&home).unwrap().expect("the new home's lock is free");
         drop(old);
         let refused = waiter.join().unwrap().expect_err("the old home's lock was taken");
-        assert!(format!("{refused:#}").contains("was replaced while this daemon waited for its lock"), "{refused:#}");
+        assert!(
+            format!("{refused:#}").contains("was removed, or removed and made again, while this daemon waited for it"),
+            "{refused:#}"
+        );
         assert_eq!(holder(&home), Some(std::process::id()), "the new home's lock is still held");
         assert_eq!(std::fs::read_to_string(path(&home)).unwrap(), format!("{}\n", std::process::id()));
         drop(new);

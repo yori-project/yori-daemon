@@ -44,7 +44,7 @@ impl Daemon {
     /// maybe there still, as [`Daemon::sessions_there`] says (a session
     /// the sessions file keeps for a later release's terminals, or any
     /// while that file is a later release's, left alone): its chat waits
-    /// for a newer yori then.
+    /// for a later release then.
     pub(super) fn chat_session_now(&self, session: u64) -> SessionNow {
         if self.sessions.lock().unwrap().get(session).is_some() {
             return SessionNow::Lives;

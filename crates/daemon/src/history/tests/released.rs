@@ -111,6 +111,6 @@ async fn a_newer_builds_history_is_left_as_it_is_and_never_written_over() {
     assert_eq!((std::fs::read(&path).unwrap(), std::fs::read(&typing).unwrap()), (newer.clone(), newer));
     assert_eq!(files(&home), ["0000000000000007.log", "0000000000000007.typing.log"], "nothing moved aside");
     let said = said.lock().unwrap().join("\n");
-    let newer = format!("session 0000000000000007's history file is a newer yori's (format {})", FORMAT + 1);
+    let newer = format!("session #0000000000000007's history file is a later release's (file major {})", FORMAT + 1);
     assert!(said.contains(&newer), "{said}");
 }

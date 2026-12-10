@@ -58,7 +58,7 @@ async fn known_by_its_token(before: &str, reads_missed: usize) {
     .await;
     assert_eq!(rebuilt, Ok(yori_daemon::RecordedStarter::Unknown), "its record, from its program's token");
     let said = program.asked().await;
-    assert!(said.contains("nothing says who started old/1"), "let in: {said}");
+    assert!(said.contains("nothing says who started old/1, the terminal this runs in, so a call from inside it is refused; run it from another terminal"), "let in: {said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -68,7 +68,9 @@ async fn a_legacy_terminal_with_no_record_and_no_token_has_calls_from_its_sessio
     let _d = adopted_with(&home.0, &program, 0).await;
 
     let said = program.asked().await;
-    assert!(said.contains("nothing says who started the terminal it runs in"), "let in: {said}");
+    let refused = "nothing says who started the terminal this runs in, so a call from inside it is refused; run it from \
+                   another terminal";
+    assert!(said.contains(refused), "let in: {said}");
 }
 
 /// A daemon in `home`, serving its socket there, that has adopted a

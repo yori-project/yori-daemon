@@ -6,7 +6,8 @@ use crate::{Daemon, settings};
 use std::path::Path;
 use std::sync::Arc;
 use yori_proto::{
-    Build, BuildInfo, DaemonStatus, FileLeftAlone, HolderInfo, HolderLimits, LeftAlone, LimitsStatus, TerminalLimit,
+    Build, BuildInfo, DaemonStatus, FileLeftAlone, FileSetAside, HolderInfo, HolderLimits, LeftAlone, LimitsStatus,
+    TerminalLimit,
 };
 
 impl Daemon {
@@ -45,7 +46,7 @@ impl Daemon {
     /// status to say.
     pub(crate) fn note_set_aside(&self, kind: &str, copy: Option<&std::path::Path>) {
         let copy = copy.map(|copy| copy.display().to_string());
-        self.set_aside.lock().unwrap().push(yori_proto::FileSetAside { kind: kind.into(), copy });
+        self.set_aside.lock().unwrap().push(FileSetAside { kind: kind.into(), copy });
     }
 
     /// Whether the sessions file was found damaged as this daemon started,
@@ -116,7 +117,7 @@ impl Daemon {
             lost: self.lost.lock().unwrap().clone(),
             ended: self.ended.lock().unwrap().clone(),
             left_alone: self.left_alone(),
-            set_aside: self.set_aside.lock().unwrap().clone(),
+            set_aside: self.set_aside(),
         }
     }
 
@@ -127,6 +128,17 @@ impl Daemon {
         left.extend(self.history.left_alone());
         left.extend(self.chat_relays.left_alone());
         left.into_iter().collect()
+    }
+
+    /// Each file it found damaged and set aside, of every kind it reads,
+    /// and where its copy went: its own state files', its trust store's,
+    /// its histories' and its chats'.
+    fn set_aside(&self) -> Vec<FileSetAside> {
+        let mut aside: Vec<FileSetAside> = self.identity.set_aside().into_iter().collect();
+        aside.extend(self.set_aside.lock().unwrap().iter().cloned());
+        aside.extend(self.history.set_aside());
+        aside.extend(self.chat_relays.set_aside());
+        aside
     }
 
     /// The limits in force (protocol 3, after `Status`): the memory guard,

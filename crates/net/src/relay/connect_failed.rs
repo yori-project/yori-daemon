@@ -252,7 +252,7 @@ fn not_proved(f: &mut std::fmt::Formatter<'_>, relay: &str, case: NotProved<'_>)
             )
         }
         NotProved::NoMajorInCommon(majors) => {
-            write!(f, "the relay {relay} and this machine speak no protocol major in common: {majors}")
+            write!(f, "the relay {relay}: {majors}")
         }
         NotProved::Failed(why) => write!(f, "the relay {relay}: {why}"),
     }

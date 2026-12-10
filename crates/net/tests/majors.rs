@@ -151,6 +151,26 @@ async fn a_pairing_dial_offers_yori_majors_last_and_is_told_which_machine_to_upd
     answering.abort();
 }
 
+/// A join dialed at a plain address that shares no major says that address
+/// once, before the machine's own words.
+#[tokio::test]
+async fn a_join_at_an_address_sharing_no_major_says_the_address_once() {
+    let studio = DeviceKey::generate().unwrap();
+    let (at, answering) = newer_listener(&studio).await;
+    let dialer = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
+    let code = yori_net::code::KeyCode::generate().unwrap();
+    let joining = yori_net::join::Joining::begin(&dialer, std::slice::from_ref(&at), &code, "laptop");
+    let Err(refused) = timeout(WAIT, joining).await.unwrap() else { panic!("joined") };
+    assert_eq!(
+        format!("{refused:#}"),
+        format!(
+            "can't reach the machine at {at}: the machine speaks protocol majors 2 to 3, and this machine protocol \
+             majors 0 to 1: update this machine"
+        )
+    );
+    answering.abort();
+}
+
 /// A dial on the client protocol offers major 1 first and settles it with
 /// a listener of this build; a dialer of 0.1.1, offering legacy's name
 /// alone, settles legacy with it.

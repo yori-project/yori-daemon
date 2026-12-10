@@ -50,10 +50,27 @@ pub(crate) fn say_replaced(log: &Log, what: &str, replaced: &[NotUnderstood]) {
         let inside: String = item.inside.iter().map(|key| format!("{key}/")).collect();
         log!(
             log,
-            "yori: {what}: {}'s item at key {inside}{}, a later release's kept whole, is replaced by this release's own \
-             at that key",
-            item.list,
-            item.key
+            "yori: {what}: the item at key {inside}{} in {}, kept whole from a later release, is replaced by this \
+             release's own",
+            item.key,
+            item.list
         );
+    }
+}
+
+/// `count` items a file holds that a later release wrote, in the words
+/// every kind's log line says them in: "1 item …", "2 items …".
+pub(crate) fn not_understood_items(count: usize) -> String {
+    let items = if count == 1 { "item" } else { "items" };
+    format!("{count} {items} a later release wrote, which this release doesn't understand")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn one_item_is_said_alone_and_more_as_items() {
+        let words = super::not_understood_items;
+        assert_eq!(words(1), "1 item a later release wrote, which this release doesn't understand");
+        assert_eq!(words(2), "2 items a later release wrote, which this release doesn't understand");
     }
 }

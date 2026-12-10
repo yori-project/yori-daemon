@@ -139,7 +139,7 @@ impl Daemon {
         }
         log!(
             self.config.log,
-            "yori: terminal {}: it has no record, and no token is to be had: calls from its program's session are refused",
+            "yori: terminal {}: it has no record, and no token is to be had: calls from its program's Unix session are refused",
             h.name
         );
         self.unknown_programs.lock().unwrap().insert((link.hello.instance, h.id), Session::of_program(h.pid));

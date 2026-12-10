@@ -219,7 +219,7 @@ fn load(locked: &Locked, files: &SessionFiles) -> Result<(ChatsRecord, Option<Ke
         Opened::Loaded(Loaded { value, kept }) => with_kept_rejoins(value, &kept).map(|record| (record, kept)),
         Opened::LeftAlone(why) => {
             return Err(Failure::Folder(format!(
-                "this session's record of its chats was written by a newer yori ({why}): update yori to open it"
+                "this session's record of its chats was written by a later release ({why}): update yori to open it"
             )));
         }
         Opened::Damaged(why) => Err(why),

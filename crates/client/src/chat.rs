@@ -78,7 +78,7 @@ pub enum Now {
 pub enum WhyWaits {
     /// Its files can't be read now on the machine's disk.
     Unreadable,
-    /// A newer yori kept it, or keeps its session: the machine's yori must
+    /// A later release kept it, or keeps its session: the machine's yori must
     /// be updated.
     NewerBuild,
     /// Who has a role in the session can't be read on the machine now.
@@ -93,7 +93,7 @@ impl WhyWaits {
     /// which an owner's device may drop
     /// ([`crate::session_chat::SessionChat::drop_stuck`]):
     /// its files can't be read, or the relay keys can't be loaded. One a
-    /// newer build kept, or whose roles can't be read, an update ends.
+    /// later release kept, or whose roles can't be read, an update ends.
     pub fn is_stuck(self) -> bool {
         matches!(self, WhyWaits::Unreadable | WhyWaits::RelayKeys)
     }
