@@ -8,7 +8,6 @@
 
 use super::chat_folder::{ChatFolder, Locked, hex, unhex};
 use crate::session_chat::events::Failure;
-use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -16,10 +15,20 @@ const CLIENTS: &str = "clients";
 
 /// A client's id: 16 random bytes, its file named by their hex, so no id
 /// read from a chat's state names a path anywhere else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ClientId([u8; 16]);
 
 impl ClientId {
+    /// The id made of `bytes`, as a chat's state keeps it.
+    pub(crate) fn from_bytes(bytes: [u8; 16]) -> ClientId {
+        ClientId(bytes)
+    }
+
+    /// Its bytes, as a chat's state keeps them.
+    pub(crate) fn bytes(self) -> [u8; 16] {
+        self.0
+    }
+
     fn mark(self) -> PathBuf {
         Path::new(CLIENTS).join(hex(&self.0))
     }

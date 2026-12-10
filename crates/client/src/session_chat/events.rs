@@ -4,6 +4,7 @@
 
 use super::status::{ChatStatus, LetInBy};
 use crate::chat::{DeviceKey, End};
+use yori_proto::keeping::NotUnderstood;
 
 /// What happens in a session's chat, as this client sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,12 @@ pub enum ChatEvent {
     /// [`ChatEvent::Failed`] should the kept chat fail to be read as the
     /// rest is told. What this home keeps of it stays.
     Ended(End),
+    /// A step of this client's wrote an item of its own at the key of an
+    /// item a later release of the file's major wrote, which this release
+    /// kept whole without understanding it: that item is gone. Told once
+    /// the step is done, structured: what it says to a person isn't
+    /// decided.
+    Replaced(Replaced),
     /// A step of this client's failed beneath (the home's chat folder,
     /// or the chat's cryptography): nothing follows. What the machine
     /// passed and wasn't taken comes again to the next client.
@@ -288,4 +295,44 @@ impl std::fmt::Display for Failure {
             }
         }
     }
+}
+
+/// Items a later release wrote that writes of this client's replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replaced {
+    /// In one file of the home's chat folder, by one write.
+    Items {
+        /// The kind of file.
+        file: ChatFileKind,
+        /// Each item replaced: its list, its key there, and the keys of the
+        /// items it is inside.
+        items: Vec<NotUnderstood>,
+    },
+    /// More writes replaced items, as those told before, while the caller
+    /// didn't read: how many. Counted rather than told one by one, so what
+    /// waits for a caller that doesn't read stays a few events.
+    More {
+        /// How many writes.
+        count: u64,
+    },
+}
+
+/// A kind of file of the home's chat folder that holds items a later
+/// release may write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatFileKind {
+    /// A chat's state.
+    State,
+    /// The devices this home's clients let in.
+    LetIn,
+    /// A session's record of its chats.
+    Chats,
+    /// The devices this home knows in a session.
+    Known,
+    /// What this home can't follow in a session.
+    CannotFollow,
+    /// What a step kept of a chat.
+    Kept,
+    /// A message set aside in a chat never opened.
+    Stillborn,
 }

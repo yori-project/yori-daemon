@@ -20,7 +20,7 @@
 use crate::session_chat::events::Failure;
 use crate::session_chat::folder::chat_folder::{Locked, hex};
 use crate::session_chat::folder::kept_chat::kept::{
-    ANSWERED, GIVEN_UP, Kept, KeptMessage, KeptNumbers, Number, decoded, write,
+    ANSWERED, GIVEN_UP, Kept, KeptMessage, KeptNumbers, Number, read_kept, write,
 };
 use crate::session_chat::folder::sessions::session_files::SessionFiles;
 use std::collections::HashSet;
@@ -97,9 +97,8 @@ fn given_up_named(
 /// The entry of the message `id` given up, if it was: what it says is
 /// maybe not sent, after which item, if it says so.
 fn entry(locked: &Locked, of: InChat<'_>, id: &str) -> Result<Option<Option<(u64, KeptMessage)>>, Failure> {
-    let path = of.path(given_up_name(id));
-    let Some(bytes) = locked.read(&path)? else { return Ok(None) };
-    Ok(Some(decoded(&path, &bytes)?.into_iter().find_map(|kept| match kept {
+    let Some(entry) = read_kept(locked, &of.path(given_up_name(id)))? else { return Ok(None) };
+    Ok(Some(entry.into_iter().find_map(|kept| match kept {
         Kept::MaybeNotSent { after, message } => Some((after, message)),
         _ => None,
     })))

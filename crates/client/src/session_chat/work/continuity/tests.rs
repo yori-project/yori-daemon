@@ -27,12 +27,12 @@ fn a_first_chat_is_joined_from_the_letter_and_a_later_one_from_a_device_seen_in_
 fn the_machines_own_welcome_is_always_offered_apart_and_a_persons_word_lets_in_that_one_alone() {
     let mut machine = welcome(MACHINE, true);
     assert_eq!(welcomed(&machine, &known()), Welcomed::Offered { the_machine: true }, "though seen in the latest chat");
-    let accepted = Known { accepted: vec![Accepted { chat: vec![9; 32], device: MACHINE }], ..known() };
+    let accepted = Known { accepted: vec![Accepted { chat: vec![9; 32], devices: vec![MACHINE] }], ..known() };
     assert_eq!(welcomed(&machine, &accepted), Welcomed::Offered { the_machine: true }, "never kept as known");
     machine.accepted_now = true;
     assert_eq!(welcomed(&machine, &known()), Welcomed::Joined { accepted: true });
     // Any other device a person accepted for that chat is joined from.
-    let accepted = Known { accepted: vec![Accepted { chat: vec![9; 32], device: STRANGER }], ..known() };
+    let accepted = Known { accepted: vec![Accepted { chat: vec![9; 32], devices: vec![STRANGER] }], ..known() };
     assert_eq!(welcomed(&welcome(STRANGER, true), &accepted), Welcomed::Joined { accepted: true });
 }
 

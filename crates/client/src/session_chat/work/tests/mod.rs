@@ -485,6 +485,7 @@ mod joining;
 mod look;
 mod membership;
 mod removal;
+mod replaced;
 mod seal_again;
 mod stale;
 mod state_format;

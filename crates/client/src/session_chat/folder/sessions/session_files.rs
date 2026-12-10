@@ -9,22 +9,19 @@
 //! `gone` (when the session was
 //! first known to have ended, [`crate::session_chat::folder::kept_chat::retention`]).
 
+mod cannot_follow;
+
 use crate::chat::CannotFollow;
 use crate::session_chat::events::Failure;
+use crate::session_chat::folder::chat_file::{Loaded, Opened};
 use crate::session_chat::folder::chat_folder::{ChatFolder, Locked, hex, unhex};
-use serde::{Deserialize, Serialize};
+use cannot_follow::CHAT_CANNOT_FOLLOW;
 use std::path::{Path, PathBuf};
-use yori_net::file_format::FileFormat;
-
-/// What the mark that this home can't follow a chat starts with: format
-/// 1, the only one there has been.
-const MARK_FORMAT: FileFormat =
-    FileFormat { magic: b"yoricant", writes: 1, reads: 1..=1, what: "what this home can't follow" };
 
 /// That this home can't follow a chat: which, the epoch it tells the
 /// machine, why, and the order of the item it gave the chat up at (what
 /// it set aside is shown after it).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CannotFollowMark {
     pub(crate) chat: Vec<u8>,
     pub(crate) epoch: u64,
@@ -105,19 +102,29 @@ impl SessionFiles {
 
     /// This home can't follow the chat `mark` names, and gave it up as it
     /// says: the machine is to be told, until it has taken this home out
-    /// of the chat. Written before anything else of the give-up.
+    /// of the chat. Written before anything else of the give-up. A mark
+    /// before it of the same chat is rewritten, carrying what a later
+    /// release wrote in it; one of another chat, given up before, or one
+    /// that can't be read, is replaced, nothing of it carried. One a later
+    /// release wrote that this release can't read is left alone, refused
+    /// in words.
     pub(crate) fn mark_cannot_follow(&self, locked: &Locked, mark: &CannotFollowMark) -> Result<(), Failure> {
-        let body = postcard::to_stdvec(mark).map_err(|e| Failure::Folder(e.to_string()))?;
-        locked.write(&self.cannot_follow(), &MARK_FORMAT.frame(&body))
+        let kept = match CHAT_CANNOT_FOLLOW.open(locked, &self.cannot_follow())? {
+            Opened::Loaded(Loaded { value, kept }) if value.chat == mark.chat => Some(kept),
+            Opened::LeftAlone(why) => return Err(cannot_follow_newer(&why)),
+            Opened::Missing | Opened::Loaded(_) | Opened::Damaged(_) => None,
+        };
+        CHAT_CANNOT_FOLLOW.save(locked, &self.cannot_follow(), mark, kept.as_ref()).map(drop)
     }
 
     /// What this home can't follow, while the machine is to be told.
     pub(crate) fn cannot_follow_mark(&self, locked: &Locked) -> Result<Option<CannotFollowMark>, Failure> {
-        let Some(bytes) = locked.read(&self.cannot_follow())? else { return Ok(None) };
-        let unreadable =
-            |why: &dyn std::fmt::Display| Failure::Folder(format!("what this home can't follow can't be read: {why}"));
-        let body = MARK_FORMAT.unframe(&bytes).map_err(|e| unreadable(&format!("{e:?}")))?.body;
-        postcard::from_bytes(body).map(Some).map_err(|e| unreadable(&e))
+        match CHAT_CANNOT_FOLLOW.open(locked, &self.cannot_follow())? {
+            Opened::Missing => Ok(None),
+            Opened::Loaded(Loaded { value, .. }) => Ok(Some(value)),
+            Opened::LeftAlone(why) => Err(cannot_follow_newer(&why)),
+            Opened::Damaged(why) => Err(Failure::Folder(format!("what this home can't follow can't be read: {why}"))),
+        }
     }
 
     /// What this home can't follow of the chat `chat`, while the machine
@@ -131,6 +138,10 @@ impl SessionFiles {
     pub(crate) fn followed_again(&self, locked: &Locked) -> Result<(), Failure> {
         locked.remove(&self.cannot_follow())
     }
+}
+
+fn cannot_follow_newer(why: &str) -> Failure {
+    Failure::Folder(format!("what this home can't follow was written by a newer yori ({why}): update yori to open it"))
 }
 
 /// The folder of the sessions of one machine.

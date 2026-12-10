@@ -17,6 +17,10 @@ generated = "crates/proto/src/wire"
 source = "crates/daemon/proto"
 generated = "crates/daemon/src/wire"
 
+[[schemas]]
+source = "crates/client/proto"
+generated = "crates/client/src/wire"
+
 # The capability registry, and the Rust file of its constants.
 [capabilities]
 registry = "crates/proto/capabilities.toml"

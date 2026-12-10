@@ -16,7 +16,8 @@
 //! **Frozen:** nothing here ever changes, since it must keep reading
 //! exactly what 0.1.1 wrote; the golden bytes captured from 0.1.1
 //! (`golden/0.1.1/`) hold it to that. Only this crate's readers of format
-//! 1 use it, and it is deleted with legacy, in the release after the next
+//! 1 use it ([`to_wire`], each body as this release's message of its
+//! kind), and it is deleted with legacy, in the release after the next
 //! protocol major.
 #![allow(
     missing_docs,
@@ -31,6 +32,7 @@ pub(crate) mod kept;
 pub(crate) mod known;
 pub(crate) mod let_in;
 pub(crate) mod stillborn;
+pub(crate) mod to_wire;
 
 #[cfg(test)]
 pub(crate) mod samples;

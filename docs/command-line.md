@@ -916,6 +916,13 @@ away).
   wait for, `WelcomeNotExpected`; a message, a piece of history or a
   change that didn't prove itself, `Item` with the chat crate's words;
   `More { count }` for those past the first 16 a caller left unread),
+  `Replaced` when a step of this client's wrote an item of its own at
+  the key of one a later release of the file major wrote, which this
+  release kept whole without understanding it (`Items { file, items }`:
+  the kind of file of the chat folder and each item, by its list and
+  keys, told once the step is done; `More { count }` for writes past the
+  first 16 a caller left unread; what it says to a person isn't decided,
+  and `yori chat` prints nothing of it yet),
   `Away` while the machine isn't answering, and last `Ended(End)` (the
   session ended, this home lost its role there, the machine refused) or
   `Failed(Failure)` (the home's chat folder, or the cryptography, in
@@ -927,7 +934,8 @@ away).
   holds what it has to say as little as it can: what was kept stays in
   the kept chat and is told from there as the caller reads, a few files
   at a time; only the latest `Status`; the first 16 refusals, then how
-  many more; each `AddGivenUp` once; `UpToDate` and `Away` while they
+  many more; the first 16 writes' replacements, then how many more; each
+  `AddGivenUp` once; `UpToDate` and `Away` while they
   hold; the end last, after everything before it. So a caller that only
   sends is answered whatever it leaves unread. An `Entry` is `placed`
   `Ordered { order, at }` (the machine's order and time, which everyone

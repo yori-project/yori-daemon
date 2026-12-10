@@ -463,7 +463,8 @@ Four kinds of test use them:
   prints through its own code. With `YORI_GOLDEN=write` they write the
   golden files instead of comparing.
 - `reads_*_until_legacy_goes`: the live reader of a file 0.1.1 wrote (a
-  state file, a history file, the chat relay's files, the trust store)
+  state file, a history file, the chat relay's files, the chat folder's
+  files, the trust store)
   reads its golden file to its sample. These stay as long as a release
   reads 0.1.1's files.
 - `as_is_*`: files whose layout never changes (the chat folder's
@@ -492,7 +493,7 @@ live type's samples of the wider one.
 
 A file kind moved to its first file major of the flow keeps that major's
 golden files in `golden/<release>/` from the major's first release on
-(the structure file's in `golden/0.1.2/`): a `release_writes_*` test
+(the structure file's and the chat folder's in `golden/0.1.2/`): a `release_writes_*` test
 writes each example through the live writer and compares, and a `reads_*`
 test reads each to its example; every later release of the major keeps
 the reading one. A text file whose number stays (`trust.json` in

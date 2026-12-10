@@ -17,7 +17,8 @@ yori-schema@<version>`, at the version it pins);
 
 - Each crate that owns a protocol or a file kind keeps its schemas in
   `proto/` beside its `src/` (`crates/proto/proto/`; the files the
-  daemon keeps in `crates/daemon/proto/`), each file at the path
+  daemon keeps in `crates/daemon/proto/`, and those the client keeps in
+  a home's chat folder in `crates/client/proto/`), each file at the path
   of its package: `yori/client/m1/sessions.proto` for package
   `yori.client.m1`.
 - A package is named by its protocol and its major,

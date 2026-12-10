@@ -6,10 +6,12 @@
 //! few file reads and one MLS step and never waits for the network, so
 //! whoever comes second waits for the lock rather than being refused.
 
-use crate::session_chat::events::Failure;
+use crate::session_chat::events::{ChatFileKind, Failure, Replaced};
 use std::fs::File;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use yori_proto::keeping::NotUnderstood;
 
 /// The folder's name in the home.
 const FOLDER: &str = "chat";
@@ -18,7 +20,7 @@ const PRIVATE_FOLDER: u32 = 0o700;
 const PRIVATE_FILE: u32 = 0o600;
 /// The most one file of the folder is read as: more than a chat's state
 /// or one step's kept entries come to.
-const MAX_FILE: u64 = 64 << 20;
+pub(crate) const MAX_FILE: u64 = 64 << 20;
 
 /// A home's chat folder, not yet locked.
 pub(crate) struct ChatFolder {
@@ -30,6 +32,10 @@ pub(crate) struct ChatFolder {
 pub(crate) struct Locked {
     root: PathBuf,
     _lock: File,
+    /// What its writes replaced of a later release's, in order, until the
+    /// step that holds it takes them to tell: a step's own, as it locks the
+    /// folder anew.
+    replaced: Mutex<Vec<Replaced>>,
 }
 
 impl ChatFolder {
@@ -55,7 +61,7 @@ impl ChatFolder {
             // SAFETY: `lock` is an open file for the whole call.
             let held = unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) };
             if held == 0 {
-                return Ok(Locked { root: self.root.clone(), _lock: lock });
+                return Ok(Locked::held(self.root.clone(), lock));
             }
             let why = std::io::Error::last_os_error();
             if why.kind() != std::io::ErrorKind::Interrupted {
@@ -68,7 +74,7 @@ impl ChatFolder {
     pub(crate) fn lock_now(&self) -> Result<Option<Locked>, Failure> {
         let (path, lock) = self.lock_file()?;
         match try_lock(&lock) {
-            Ok(true) => Ok(Some(Locked { root: self.root.clone(), _lock: lock })),
+            Ok(true) => Ok(Some(Locked::held(self.root.clone(), lock))),
             Ok(false) => Ok(None),
             Err(why) => Err(failed("locking", &path, why)),
         }
@@ -85,6 +91,21 @@ impl ChatFolder {
 }
 
 impl Locked {
+    fn held(root: PathBuf, lock: File) -> Locked {
+        Locked { root, _lock: lock, replaced: Mutex::new(Vec::new()) }
+    }
+
+    /// A write replaced `items`, a later release's, in a file of the kind
+    /// `file`: told once the step is done.
+    pub(crate) fn note_replaced(&self, file: ChatFileKind, items: Vec<NotUnderstood>) {
+        self.replaced.lock().unwrap_or_else(PoisonError::into_inner).push(Replaced::Items { file, items });
+    }
+
+    /// What writes replaced since the folder was locked, or last taken.
+    pub(crate) fn take_replaced(&self) -> Vec<Replaced> {
+        std::mem::take(&mut *self.replaced.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// What the file `name` (a path inside the folder) holds, if it is there.
     pub(crate) fn read(&self, name: &Path) -> Result<Option<Vec<u8>>, Failure> {
         let path = self.root.join(name);

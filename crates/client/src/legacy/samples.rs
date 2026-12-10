@@ -53,6 +53,17 @@ pub(crate) fn chat_state() -> ChatState {
     state
 }
 
+/// [`chat_state`], each message set aside sealed apart, its ciphertext its
+/// own, as in every state 0.1.1 wrote: the sample's share one, which no
+/// two seals do.
+pub(crate) fn chat_state_sealed_apart() -> ChatState {
+    let mut state = chat_state();
+    for (unordered, apart) in state.unordered.iter_mut().zip(0..) {
+        *unordered.ciphertext.last_mut().expect("a sample's bytes are never empty") ^= apart;
+    }
+    state
+}
+
 /// The devices let in, one into each kind of sessions.
 pub(crate) fn let_in() -> Vec<LetIn> {
     one_per_variant(&sample::<LetIn>(), |let_in, sessions| let_in.sessions = sessions)
@@ -63,6 +74,19 @@ pub(crate) fn chats_record() -> ChatsRecord {
     let mut record: ChatsRecord = sample();
     let entry = &mut record.entries[0];
     entry.came_in = one_per_variant(&entry.came_in[0], |came_in, how| came_in.how = how);
+    record
+}
+
+/// [`chats_record`], each time come into its chat numbered apart, in the
+/// order they came, as in every record 0.1.1 wrote: the sample's share one
+/// number, which no two times do.
+pub(crate) fn chats_record_numbered_apart() -> ChatsRecord {
+    let mut record = chats_record();
+    let came_in = &mut record.entries[0].came_in;
+    let last = came_in.len() as u64 - 1;
+    for (came, nth) in came_in.iter_mut().zip(0..) {
+        came.sequence -= last - nth;
+    }
     record
 }
 

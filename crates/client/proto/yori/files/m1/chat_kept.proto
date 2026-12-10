@@ -1,0 +1,158 @@
+// The chat a home keeps of each session, in the session's folder of the
+// chat folder: one file for each step that kept something
+// (`kept/<chat>/<step>`), and each message a chat never opened set aside
+// (`stillborn/<sequence>-g<message id>`). Each starts with its own magic and
+// file major, and is written once: a file is never rewritten, so no item of
+// it is ever matched to another, and the lists' items are keyed by their
+// place in the list alone.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+// What one step kept of a chat, in the order kept.
+message ChatKept {
+  option (yori.file) = "chat-kept";
+  repeated string required = 1;
+  repeated Item items = 2;
+
+  // One thing kept, at its place in the file, from 0.
+  message Item {
+    uint64 place = 1 [(yori.key) = true];
+    Kept kept = 2;
+  }
+
+  // What a thing kept is.
+  message Kept {
+    oneof kept {
+      // A message the chat relay ordered.
+      Said said = 1;
+      // A device joined the chat.
+      Joined joined = 2;
+      // A device was taken out of the chat.
+      Left left = 3;
+      // The chat from before this home joined, as the device that added
+      // it passed it on.
+      History history = 4;
+      // This home's own message, never taken by the chat relay: it was
+      // never sent.
+      Unsent not_sent = 5;
+      // This home's own message, not seen ordered when the chat's state
+      // went: it may have been sent.
+      Unsent maybe_not_sent = 6;
+    }
+  }
+
+  // A message, where the chat relay put it and when by its clock, in
+  // milliseconds since 1970.
+  message Said {
+    uint64 order = 1;
+    uint64 at = 2;
+    Message message = 3;
+  }
+
+  // A device (32 bytes) let in by the commit of `added_by` (32 bytes).
+  message Joined {
+    uint64 order = 1;
+    uint64 at = 2;
+    bytes device = 3;
+    bytes added_by = 4;
+  }
+
+  // A device (32 bytes) taken out of the chat, and by whom.
+  message Left {
+    uint64 order = 1;
+    uint64 at = 2;
+    bytes device = 3;
+    Remover by = 4;
+  }
+
+  // Who took a device out of the chat.
+  message Remover {
+    oneof by {
+      // The session's machine.
+      Plain machine = 1;
+      // A device of the chat, by its key, 32 bytes.
+      bytes device = 2;
+      // The device that let a newcomer in, in its stead.
+      Plain newcomer = 3;
+    }
+  }
+
+  // A case that says nothing more than which it is.
+  message Plain {}
+
+  // The history the device `added_by` (32 bytes) passed on: the messages
+  // this home didn't keep already, in the order passed, and the holes in
+  // what was passed.
+  message History {
+    bytes added_by = 1;
+    repeated Passed messages = 2;
+    repeated Hole holes = 3;
+
+    // A message passed on, at its place in the history, from 0.
+    message Passed {
+      uint64 place = 1 [(yori.key) = true];
+      Message message = 2;
+    }
+
+    // `sender` (32 bytes) skipped `missing` counters after its message
+    // `after`; at its place among the holes, from 0.
+    message Hole {
+      uint64 place = 1 [(yori.key) = true];
+      bytes sender = 2;
+      uint64 after = 3;
+      uint64 missing = 4;
+    }
+  }
+
+  // This home's own message, set aside after the item of order `after`.
+  message Unsent {
+    uint64 after = 1;
+    Message message = 2;
+  }
+
+  // A message as it is kept: what is shown of it, and the signed bytes
+  // that prove it to a newcomer.
+  message Message {
+    // The sender's device key, 32 bytes.
+    bytes sender = 1;
+    // By the sender's clock, in milliseconds since 1970.
+    uint64 sent_at = 2;
+    uint64 counter = 3;
+    string text = 4;
+    // The terminal it was sent from, by its title, as its sender marked
+    // it.
+    optional string terminal = 5;
+    bytes signed = 6;
+  }
+}
+
+// One message set aside in a chat this home made that was never opened:
+// never sent, and shown as not sent.
+message ChatStillborn {
+  option (yori.file) = "chat-stillborn";
+  repeated string required = 1;
+  // The chat it was sealed in, by its id.
+  bytes chat = 2;
+  // Which of the never-opened chats of its sequence it was in, counting
+  // from 1 in the order they were given up.
+  uint64 nth = 3;
+  Message message = 4;
+
+  // A message as it is kept: what is shown of it, and the signed bytes
+  // that prove it.
+  message Message {
+    // The sender's device key, 32 bytes.
+    bytes sender = 1;
+    // By the sender's clock, in milliseconds since 1970.
+    uint64 sent_at = 2;
+    uint64 counter = 3;
+    string text = 4;
+    // The terminal it was sent from, by its title, as its sender marked
+    // it.
+    optional string terminal = 5;
+    bytes signed = 6;
+  }
+}
