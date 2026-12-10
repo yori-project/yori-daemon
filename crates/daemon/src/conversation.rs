@@ -20,10 +20,10 @@
 //!   planned restart, and ended with its program: a kept terminal that
 //!   comes back as a shell comes back without it.
 //! - **Recorded** on the history's `TerminalStarted`, with the folder
-//!   its holder started the program in, as the holder says it (holder
-//!   revision 9): the one asked for if it is a folder, else the holder's
-//!   home, else `/`. A holder before revision 9 doesn't say, and then no
-//!   folder is recorded (so its start has no Resume).
+//!   its holder started the program in, as the holder says it with the
+//!   start: the one asked for if it is a folder, else the holder's home,
+//!   else `/`. A holder of legacy before revision 9 doesn't say, and then
+//!   no folder is recorded (so its start has no Resume).
 
 use crate::Daemon;
 use crate::session::Sessions;
@@ -191,8 +191,8 @@ fn is_program(program: &str) -> bool {
 
 /// The history's entry for `t` starting, by `by`: with the
 /// conversation its program runs, and then also the folder its holder
-/// started it in (`folder`, as the holder said it: none from a holder
-/// before revision 9).
+/// started it in (`folder`, as the holder said it: none from a holder of
+/// legacy before revision 9).
 pub(crate) fn started(t: &Terminal, by: Option<Person>, folder: Option<String>) -> Happened {
     let conversation = t.conversation();
     let folder = conversation.as_ref().and(folder);

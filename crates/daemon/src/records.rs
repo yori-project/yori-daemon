@@ -120,7 +120,7 @@ impl Daemon {
             seen: Vec::new(),
             turns: 0,
             conversation: t.conversation(),
-            holder_major: link.major,
+            holder_major: link.speaks.major(),
         };
         self.records.lock().unwrap().insert((record.instance, id), record);
     }

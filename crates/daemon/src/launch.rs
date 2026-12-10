@@ -3,9 +3,10 @@
 //! of builds nobody runs any more pruned.
 
 use crate::config::Launch;
-use crate::link::{Handshake, Link};
+use crate::link::{Approach, Handshake, Link, Unspoken};
 use crate::log::log;
 use crate::task_guard::TaskGuard;
+use crate::version::release_of;
 use crate::{Daemon, holder, platform};
 use anyhow::{Context as _, Result, bail};
 use std::collections::BTreeSet;
@@ -15,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use yori_proto::holder::Hello;
+use yori_proto::major::Major;
 use yori_proto::{self as proto, BuildInfo};
 
 /// How long a holder process this daemon started may take to say it is
@@ -67,7 +69,7 @@ impl Daemon {
                 holder::make_dir(home)?;
                 let n = NEXT.fetch_add(1, Ordering::Relaxed);
                 let path = holder::dir(home).join(format!("in-process-{}-{n}.sock", std::process::id()));
-                let listener = Self::bind_unix(&path)?;
+                let listener = holder::listen(&path)?;
                 // Outlives this daemon on purpose, as a holder process
                 // would; it ends once its last terminal is forgotten.
                 let held = self.in_process_holder().await?;
@@ -75,6 +77,7 @@ impl Daemon {
                 let serving = tokio::spawn(async move {
                     let _ = held.serve_unix(listener).await;
                     let _ = std::fs::remove_file(&socket);
+                    let _ = std::fs::remove_file(holder::major_file(&socket));
                 });
                 self.in_process_holders.lock().unwrap().push(serving);
                 let (r, w) = tokio::net::UnixStream::connect(&path).await?.into_split();
@@ -200,14 +203,16 @@ impl Daemon {
     }
 
     /// Say hello to a holder this daemon just started and start reading it.
-    /// It started from this build's checked copy, so it is this build.
+    /// It started from this build's checked copy, so it is this build, and
+    /// speaks major 1.
     async fn connect_new<R, W>(&self, r: R, w: W, socket: Option<PathBuf>) -> Result<Arc<Link>>
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        match Link::connect(r, w, &self.hello(), socket, self.config.holder_hello_wait).await {
-            Handshake::Unspoken { why, .. } => bail!("the new holder can't be spoken to: {why}"),
+        let major = Major::One.number().into();
+        match Link::connect(r, w, &self.approach(), major, socket).await {
+            Handshake::Unspoken(Unspoken { why, .. }) => bail!("the new holder can't be spoken to: {why}"),
             Handshake::Spoken(link, held, rd) => {
                 link.delay_watches(self.config.watch_delay);
                 if !held.is_empty() {
@@ -219,10 +224,17 @@ impl Daemon {
         }
     }
 
-    /// This daemon's hello to its holders.
-    pub(crate) fn hello(&self) -> Hello {
+    /// How this daemon approaches its holders: its hello, which says its
+    /// release alone ([`release_of`]), its whole version for legacy's
+    /// hello, how long it waits for theirs, and its log.
+    pub(crate) fn approach(&self) -> Approach {
         let BuildInfo { version, build, .. } = &self.config.build;
-        Hello::new(version, build)
+        Approach {
+            hello: Hello::new(release_of(version), build),
+            version: version.clone(),
+            wait: self.config.holder_hello_wait,
+            log: self.config.log.clone(),
+        }
     }
 
     /// Remove the copies of builds with no daemon or holder left

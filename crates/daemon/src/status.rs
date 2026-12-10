@@ -71,16 +71,7 @@ impl Daemon {
             .lock()
             .unwrap()
             .iter()
-            .map(|l| HolderInfo {
-                build: l.build().into(),
-                version: l.hello.version.clone(),
-                generation: l.hello.generation,
-                revision: l.revision,
-                pid: Some(l.hello.pid),
-                terminals: u32::try_from(l.terminal_count()).unwrap_or(u32::MAX),
-                current: l.build() == mine && l.is_open(),
-                problem: None,
-            })
+            .map(|l| HolderInfo { current: l.build() == mine && l.is_open(), ..l.holder_info() })
             .collect();
         holders.extend(self.unanswered.lock().unwrap().values().map(|u| HolderInfo {
             terminals: u32::try_from(u.terminals.len()).unwrap_or(u32::MAX),

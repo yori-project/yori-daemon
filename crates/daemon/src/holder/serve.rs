@@ -2,22 +2,22 @@
 //! ends, the daemons' pids spared by every sweep, and `yori holder` itself.
 
 use super::capping::Limiting;
-use super::output::{Watching, adopt_hold};
-use super::{Holder, exec, make_dir, socket};
+use super::{Holder, listen, major_file, make_dir, socket};
 use crate::TaskGuard;
 use crate::log::{Log, log};
 use crate::platform::limits::{self, Cgroups};
-use anyhow::{Context as _, Result, bail};
-use std::collections::BTreeMap;
+use crate::version::release_of;
+use anyhow::{Result, bail};
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{mpsc, watch};
-use yori_proto::holder::{self as hp, FromHolder, Hello, ToHolder};
-use yori_proto::{recv, send};
+use tokio::sync::watch;
+use yori_proto::holder::m1::{decode_hello_to_holder, encode_from_holder, encode_hello_from_holder};
+use yori_proto::holder::settling::{self, Answered};
+use yori_proto::holder::{self as hp, FromHolder, Hello};
+use yori_proto::{recv_frame, send_frame};
 
 /// How long a connection may take to say hello before it is dropped.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
@@ -120,102 +120,23 @@ impl Holder {
         R: AsyncRead + Unpin,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let mut rd = hp::reader(r);
-        let mut wr = hp::writer(w);
-        let hello = match tokio::time::timeout(HELLO_WAIT, recv::<_, Hello>(&mut rd)).await {
-            Ok(Ok(Some(h))) => h,
-            Ok(Ok(None)) => return Ok(()),
-            Ok(Err(e)) => return Err(e),
+        let greeted = match tokio::time::timeout(HELLO_WAIT, greeted(r, w)).await {
+            Ok(greeted) => greeted?,
             Err(_) => bail!("the daemon didn't say hello within {} s", HELLO_WAIT.as_secs()),
         };
-        let mine = Hello { instance: self.instance, ..Hello::new(&self.version, &self.build) };
-        send(&mut wr, &mine).await?;
-        if hello.generation != hp::GENERATION {
-            // It can't speak to us; say who we are (done above) and hang up.
-            bail!(
-                "a generation {} daemon connected; this holder speaks generation {}",
-                hello.generation,
-                hp::GENERATION
-            );
-        }
-        // Both sides speak the lower revision. What a holder receives only
-        // a daemon of revision 2 or later sends (`Nudge`); what it sends of
-        // revision 3 (`Limits`) goes only to a daemon that reads it.
-        let revision = hello.revision.min(hp::REVISION);
+        let Some((rd, mut wr, hello)) = greeted else { return Ok(()) };
+        let mine = Hello { instance: self.instance, ..Hello::new(release_of(&self.version), &self.build) };
+        send_frame(&mut wr, encode_hello_from_holder(&mine).into()).await?;
         // Dropped after `_connected` (made after it), however this ends.
         let _settle = Settle(self.clone());
         let Some(_connected) = self.claim().await else {
-            let _ = send(&mut wr, &FromHolder::Busy).await;
+            let _ = send_frame(&mut wr, encode_from_holder(FromHolder::Busy).into()).await;
             bail!("another daemon is connected; refused one more (pid {})", hello.pid);
         };
         if let Some(pid) = peer {
             spare(&self.daemons, pid);
         }
-        // The execs this connection starts end with it, however it ends.
-        let conn = self.connections.fetch_add(1, Ordering::Relaxed);
-        let _execs = EndExecs { holder: self.clone(), conn };
-        // From now until this daemon watches them (after a planned restart,
-        // the new daemon), its terminals are held back from the oldest
-        // output still kept, so none of it is overwritten in between: a
-        // program waits instead. Each daemon's `Watch` replaces the hold,
-        // and its `Release` (revision 4: a terminal it can't show) ends it;
-        // one it neither watches nor releases runs on after `adopt_hold`
-        // (a daemon that hangs), and all of them do if it hangs up.
-        let mut first: BTreeMap<u64, Watching> =
-            self.terminals.lock().unwrap().iter().map(|(id, t)| (*id, Watching::start(t, 0))).collect();
-        let adopted: Vec<u64> = first.keys().copied().collect();
-        let hold = adopt_hold();
-        let mut hold_ends = (!adopted.is_empty()).then(|| tokio::time::Instant::now() + hold);
-
-        let (out, mut outbox) = mpsc::channel::<FromHolder>(64);
-        let _writer = TaskGuard::spawn(async move {
-            while let Some(msg) = outbox.recv().await {
-                if send(&mut wr, &msg).await.is_err() {
-                    return;
-                }
-            }
-        });
-        out.send(FromHolder::Terminals(self.list())).await?;
-        if revision >= 9 {
-            out.send(FromHolder::StartedFolders(self.started_folders())).await?;
-        }
-        let limits = revision >= 3;
-        if limits {
-            out.send(FromHolder::Limits(self.limits())).await?;
-        }
-        let mut pumps: BTreeMap<u64, TaskGuard> = BTreeMap::new();
-        // `first` also takes the first watch of each terminal this
-        // connection spawns, until it watches it (`Watching::spawned`);
-        // dropped with the connection, which frees the programs.
-        let mut finished = self.finished.subscribe();
-        let mut hits = self.limits_changed.subscribe();
-        loop {
-            let msg = tokio::select! {
-                msg = recv::<_, ToHolder>(&mut rd) => Some(msg),
-                _ = finished.wait_for(|done| *done) => return Ok(()),
-                Ok(()) = hits.changed(), if limits => None,
-                _ = tokio::time::sleep_until(hold_ends.unwrap_or_else(tokio::time::Instant::now)),
-                    if hold_ends.is_some() =>
-                {
-                    // Terminals found on connecting that it hasn't watched
-                    // by now run on without it.
-                    for id in &adopted {
-                        first.remove(id);
-                    }
-                    hold_ends = None;
-                    continue;
-                }
-            };
-            let Some(msg) = msg else {
-                // A terminal hit its cap.
-                out.send(FromHolder::Limits(self.limits())).await?;
-                continue;
-            };
-            match msg? {
-                Some(msg) => self.handle(msg, conn, &out, &mut pumps, &mut first, revision).await?,
-                None => return Ok(()),
-            }
-        }
+        self.serve_claimed(rd, wr).await
     }
 
     /// Accept daemon connections on `listener` until the holder is done.
@@ -241,6 +162,24 @@ impl Holder {
     }
 }
 
+/// Settle the major with a daemon on a new connection and read its hello:
+/// `None` if it closed first. A daemon that says a legacy hello (one of
+/// 0.1.1) is told nothing: a holder of this build speaks major 1 alone.
+async fn greeted<R, W>(r: R, w: W) -> Result<Option<(hp::Reader<R>, hp::Writer<W>, Hello)>>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let (mut rd, wr) = match settling::answer(r, w).await? {
+        Answered::Major { rd, wr } => (rd, wr),
+        Answered::Refused(why) => bail!("a daemon's preamble was refused: {why}"),
+        Answered::Legacy => bail!("a daemon said a legacy hello: this holder speaks protocol major 1 alone"),
+        Answered::Closed => return Ok(None),
+    };
+    let Some(frame) = recv_frame(&mut rd).await? else { return Ok(None) };
+    Ok(Some((rd, wr, decode_hello_to_holder(&frame)?)))
+}
+
 /// When a daemon connection ends: [`Holder::settle`].
 struct Settle(Arc<Holder>);
 
@@ -250,31 +189,12 @@ impl Drop for Settle {
     }
 }
 
-/// Ends the execs of daemon connection `conn` when it is dropped: when that
-/// connection ends, however it ends.
-struct EndExecs {
-    holder: Arc<Holder>,
-    conn: u64,
-}
-
-impl Drop for EndExecs {
-    fn drop(&mut self) {
-        let execs: Vec<Arc<exec::Exec>> =
-            self.holder.execs.lock().unwrap().values().filter(|e| e.conn == self.conn).cloned().collect();
-        for e in execs {
-            if tokio::runtime::Handle::try_current().is_ok() {
-                e.kill();
-            }
-        }
-    }
-}
-
-/// `yori holder`: a holder for `build`, on `home/holders/<pid>.sock`.
-/// Prints `ready` on stdout once it accepts connections, and runs until
-/// its last terminal is forgotten. Its socket is private (0600, in a 0700
+/// `yori holder`: a holder for `build`, on `home/holders/<pid>.sock`, its
+/// major in `<pid>.major` beside it ([`listen`]). Prints `ready` on stdout
+/// once it accepts connections, and runs until its last terminal is
+/// forgotten. Its socket and major file are private (0600, in a 0700
 /// directory) and removed when it exits.
 pub async fn run_process(home: &Path, version: &str, build: &str, limiting: Limiting) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     if build.is_empty() || !build.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         bail!("a build id is letters, digits and dashes, not {build:?}");
     }
@@ -289,9 +209,7 @@ pub async fn run_process(home: &Path, version: &str, build: &str, limiting: Limi
     let path = socket(home, std::process::id());
     // Left by an earlier process with this pid that died: nobody listens.
     let _ = std::fs::remove_file(&path);
-    let listener =
-        tokio::net::UnixListener::bind(&path).with_context(|| format!("opening the socket {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let listener = listen(&path)?;
 
     // Only now: the daemon that started us connects as soon as it reads this.
     let mut stdout = std::io::stdout();
@@ -321,5 +239,6 @@ pub async fn run_process(home: &Path, version: &str, build: &str, limiting: Limi
             .await?;
     let served = holder.serve_unix(listener).await;
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(major_file(&path));
     served
 }

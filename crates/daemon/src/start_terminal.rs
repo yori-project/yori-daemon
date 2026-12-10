@@ -256,7 +256,8 @@ impl Daemon {
             Err(_) => bail!("the holder stopped while starting {shown}"),
         };
         // The program leads a session of its own, whose id is its pid. A
-        // holder before revision 3 doesn't say when it started: read now.
+        // holder that couldn't read when it started (a program that ended at
+        // once) doesn't say: read now.
         let program = match started.started {
             Some(at) => holder::sweep::Session { id: started.pid, started: Some(at) },
             None => holder::sweep::Session::of_program(started.pid),
@@ -284,8 +285,8 @@ struct Spawned {
     /// Its Unix session, and its own cgroup's directory, if it has one.
     program: holder::sweep::Session,
     cgroup: Option<String>,
-    /// The folder its holder started it in (holder revision 9; `None`
-    /// from an older holder).
+    /// The folder its holder started it in, as the holder said it with
+    /// its start (`None`: not a full path within the bound).
     folder: Option<String>,
 }
 

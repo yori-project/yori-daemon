@@ -140,7 +140,7 @@ invite links, machine directory, relay
   connection's channels, beside its attached terminals), its bytes within
   the channel's credit both ways; `yori_daemon::files` resolves, checks
   and writes paths (atomically, off the async threads). An exec runs in
-  the current holder (`holder::exec`, holder protocol revision 5), so it
+  the current holder (`holder::exec`), so it
   gets a terminal's cgroup, cap and token sweep; the holder ends the execs
   of a daemon connection that ends, and the daemon ends an exec whose
   channel closes. A holder left with nothing to run, terminals or execs,
@@ -308,13 +308,15 @@ yori daemon (build B)                    its own session (setsid)
   never said it was ready being killed.
 - **Each holder listens on `holders/<pid>.sock`** (0600, in a 0700
   directory), named by its pid so a draining holder and the next one of the
-  same build never share a path. It speaks the holder protocol
-  (protocol.md): output out, input, sizes and kills in, and how much of
-  each terminal's input it has written to the PTY (`Wrote`, revision 6),
+  same build never share a path, and first writes `holders/<pid>.major`
+  beside it: the protocol major it speaks (1). It speaks the holder
+  protocol's major 1 alone (protocol.md, Holder protocol): output out,
+  input, sizes and kills in, and how much of
+  each terminal's input it has written to the PTY (`Wrote`),
   by which the daemon keeps what waits for a program to 16 MiB, and for a holder's programs together to 64 MiB past 64 KiB each (sessions.md,
-  Limits), and each terminal's foreground program (`Program`, revision 7)
-  and the folder that program is in (`Folder`, revision 8), and with each
-  start the folder the program started in (`StartedIn`, revision 9): the
+  Limits), and each terminal's foreground program (`Program`)
+  and the folder that program is in (`Folder`), and with each
+  start the folder the program started in (`Started`): the
   holder owns the PTYs, so it alone can ask each one which process group is
   in its foreground. Two threads per holder (`holder::program`, never a
   PTY's own: the prober, and its thread for reads that may wait on a file
@@ -327,11 +329,16 @@ yori daemon (build B)                    its own session (setsid)
   it (`Forget`).
 - **Starting**, the daemon first takes `daemon.lock` (one daemon per
   home: a second refuses to start), then binds its socket (connections
-  wait in the backlog), then connects to every socket in `holders/`: a
-  socket nobody listens on is a dead holder's and is removed; a holder of
-  another generation, one busy with another daemon, or one that hangs up or
-  says something unreadable is reported (`yori holders`) and left running,
-  never signalled, and the daemon carries on with the rest.
+  wait in the backlog), then connects to every socket in `holders/`, in
+  the major its `.major` file says, else its terminals' records, else in
+  legacy (a holder of 0.1.1 or older, spoken to in `yori_proto::legacy` at
+  its revision): a socket nobody listens on is a dead holder's and is
+  removed, with its `.major` file unless a newer holder of that pid wrote
+  it, and a `.major` file with no socket beside it is removed; a holder of another generation or of a
+  major this daemon doesn't speak, one busy with another daemon, or one
+  that hangs up or says something unreadable is reported (`yori holders`)
+  and left running, never signalled, and the daemon carries on with the
+  rest.
   It adopts each terminal of the others and restores its screen:
   *exactly*, from the screen a handing-over daemon saved
   (`state/restart.state`) replayed with everything the holder received
@@ -342,10 +349,10 @@ yori daemon (build B)                    its own session (setsid)
   row smaller and, 100 ms later, back to its size (its driver's, if one
   came meanwhile), so a full-screen program redraws itself and the screen
   is usually exact again. A terminal one
-  row high isn't nudged. The holder does both resizes itself (`Nudge`,
-  holder protocol revision 2), so a daemon that crashes or hands over
-  meanwhile can't leave the terminal one row smaller; a revision 1 holder
-  is sent the two resizes. The mark stays: the daemon can't know the redraw
+  row high isn't nudged. The holder does both resizes itself (`Nudge`),
+  so a daemon that crashes or hands over
+  meanwhile can't leave the terminal one row smaller; a holder of legacy's
+  revision 1 is sent the two resizes. The mark stays: the daemon can't know the redraw
   made the screen exact. Saved screens are
   matched by the holder's instance id and the terminal id. A program that
   ended while no daemon was running is reported as ended, with its exit
@@ -567,15 +574,14 @@ yori daemon (build B)                    its own session (setsid)
   between the two the child writes `0` to its cgroup's `cgroup.procs`, so it
   is in the cgroup before it can start anything, and all it starts is capped
   with it. An inotify watch on each `pids.events` notices a fork refused
-  at the cap: the holder logs it once and tells the daemon (`Limits`,
-  holder protocol revision 3). Ending a terminal: once the program has
+  at the cap: the holder logs it once and tells the daemon (`Limits`). Ending a terminal: once the program has
   exited, its cgroup is hung up (with SIGCONT) and terminated, 0.5 s
   apart, then killed with `cgroup.kill` (atomic: a process that keeps
   forking can't outrun it), the holder waiting up to 5 s for `populated
   0`; then the token sweep runs as a second pass; then the cgroup is
   removed and the exit reported. The cgroups belong to the holder, so
   they outlive any daemon restart. The holder tells the daemon each
-  program's cgroup and start time (`Started`, revision 3), which it keeps
+  program's cgroup and start time (`Started`), which it keeps
   in `state/terminals.state`: if the holder dies, the daemon writes `1` to
   each of its terminals' `cgroup.kill` (only for a path that is a Yori
   terminal's cgroup, `…/yori-holder-….scope/terminal-…`), waits up to 5 s

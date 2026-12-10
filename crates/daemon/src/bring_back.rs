@@ -162,16 +162,16 @@ impl Daemon {
     /// again. It ends at the terminal's size then (its driver's, if one
     /// came meanwhile). Skipped for a terminal one row high. The screen
     /// stays marked approximate: the daemon can't know the redraw made it
-    /// exact. A holder of revision 2 or later does it all itself
-    /// (`Nudge`), so it is finished even if this daemon crashes or hands
-    /// over meanwhile; an older one is sent both resizes.
+    /// exact. The holder does it all itself (`Nudge`), so it is finished
+    /// even if this daemon crashes or hands over meanwhile; one of legacy
+    /// before revision 2 is sent both resizes.
     pub(crate) fn nudge(&self, terminal: &Arc<Terminal>) {
         let (cols, rows) = terminal.size();
         if rows <= 1 {
             return;
         }
         let (link, id) = (terminal.link(), terminal.holder_id());
-        if link.revision >= 2 {
+        if link.speaks.has(2) {
             link.send(ToHolder::Nudge { id });
             return;
         }

@@ -18,6 +18,7 @@ use yori_proto::{
 
 use crate::support;
 
+mod holder_majors;
 mod state_files;
 use support::{eventually, holds};
 
@@ -482,16 +483,16 @@ async fn a_terminal_the_daemon_cant_show_is_released_at_once() {
     let (mut rd, mut wr, held) = as_a_daemon(&path).await;
     assert_eq!(held.len(), 1, "{held:?}");
     for msg in [ToHolder::Watch { id: 1, from: u64::MAX }, ToHolder::Kill { id: 1 }] {
-        proto::send(&mut wr, &msg).await.unwrap();
+        say(&mut wr, &msg).await;
     }
     loop {
-        let msg = timeout(WAIT, proto::recv::<_, FromHolder>(&mut rd)).await.unwrap().unwrap();
+        let msg = timeout(WAIT, hear(&mut rd)).await.unwrap();
         if let Some(FromHolder::Exited { id: 1, .. }) = msg {
             break;
         }
         assert!(msg.is_some(), "the holder hung up");
     }
-    proto::send(&mut wr, &ToHolder::Forget { id: 1 }).await.unwrap();
+    say(&mut wr, &ToHolder::Forget { id: 1 }).await;
     timeout(WAIT, holder.finished()).await.expect("the holder is done");
 }
 
@@ -524,7 +525,12 @@ async fn output_older_than_the_holder_keeps_makes_the_screen_approximate() {
     let mut bob = Client::connect(&new).await;
     bob.attach("noisy").await;
     bob.until_screen_shows("last-42").await;
-    assert!(bob.approximate, "the saved screen couldn't be brought up to date exactly");
+    // The saved screen couldn't be brought up to date exactly: so says
+    // `ScreenApproximate`, right after `Attached`, whose screen may already
+    // show the end. Read on until it comes (or the wait runs out).
+    while !bob.approximate {
+        bob.next().await;
+    }
     let why = bob.status().await.terminals[0].approximate.clone().unwrap_or_default();
     assert!(why.contains("more was written during the restart than a holder keeps"), "{why}");
     bob.end("noisy").await;
@@ -557,20 +563,20 @@ async fn an_older_build_or_another_generation_is_refused_unless_forced() {
 
 #[tokio::test]
 async fn a_holder_it_cant_speak_to_is_reported_and_left_running() {
-    use yori_proto::holder::{self as hp, Hello};
     let home = Scratch::new();
     std::fs::create_dir_all(home.0.join("holders")).unwrap();
     let path = home.0.join("holders").join("4242.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
-    // A holder from a future generation: it says who it is and records
-    // anything a daemon sends after hello (which must be nothing).
+    // A holder of legacy from a future generation (it writes no major
+    // file): it says who it is and records anything a daemon sends after
+    // hello (which must be nothing).
     let (said_tx, mut said) = tokio::sync::mpsc::unbounded_channel::<String>();
     let future = tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-            let hello = Hello {
+            let hello = legacy::Hello {
                 generation: 99,
                 revision: 1,
                 version: "9.0.0".into(),
@@ -579,8 +585,8 @@ async fn a_holder_it_cant_speak_to_is_reported_and_left_running() {
                 instance: 9,
             };
             proto::send(&mut wr, &hello).await.unwrap();
-            let _: Option<Hello> = proto::recv(&mut rd).await.unwrap();
-            let said = match proto::recv::<_, hp::ToHolder>(&mut rd).await {
+            let _: Option<legacy::Hello> = proto::recv(&mut rd).await.unwrap();
+            let said = match proto::recv::<_, legacy::ToHolder>(&mut rd).await {
                 Ok(None) => "hung up".to_string(),
                 Ok(Some(msg)) => format!("{msg:?}"),
                 Err(e) => format!("{e:#}"),
@@ -643,15 +649,18 @@ async fn saved_screens_whose_holder_is_gone_are_lost_terminals() {
 // connections, programs that end while no daemon is there.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use support::as_a_daemon::{greet, hear, say};
+use support::legacy_holder;
 use yori_daemon::holder::Holder;
 use yori_proto::holder::{self as hp, FromHolder, Hello, ToHolder};
+use yori_proto::legacy::holder as legacy;
 
 /// A holder of `build` running in this process on `path`, outside any
 /// daemon, on the short timers as the in-process daemons here.
 fn standalone_holder(path: &Path, build: &str) -> Arc<Holder> {
     yori_proto::timers::use_short();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let listener = tokio::net::UnixListener::bind(path).unwrap();
+    let listener = yori_daemon::holder::listen(path).unwrap();
     let holder = Holder::new("0.1.0", build);
     tokio::spawn(holder.clone().serve_unix(listener));
     holder
@@ -660,14 +669,12 @@ fn standalone_holder(path: &Path, build: &str) -> Arc<Holder> {
 type HolderReader = hp::Reader<tokio::net::unix::OwnedReadHalf>;
 type HolderWriter = hp::Writer<tokio::net::unix::OwnedWriteHalf>;
 
-/// Speak to the holder at `path` as a daemon would: its hello and terminals.
+/// Speak to the holder at `path` as a daemon would: its hello and
+/// terminals (its limits, next, are left to read).
 async fn as_a_daemon(path: &Path) -> (HolderReader, HolderWriter, Vec<hp::Held>) {
     let (r, w) = tokio::net::UnixStream::connect(path).await.unwrap().into_split();
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    // Revision 1, as an older daemon: no `Limits` among the replies.
-    proto::send(&mut wr, &Hello { revision: 1, ..Hello::new("0.1.0", "test") }).await.unwrap();
-    let _: Hello = proto::recv(&mut rd).await.unwrap().unwrap();
-    let Some(FromHolder::Terminals(held)) = proto::recv(&mut rd).await.unwrap() else { panic!("no terminals") };
+    let (mut rd, wr, _) = greet(r, w, &Hello::new("0.1.0", "test")).await;
+    let Some(FromHolder::Terminals { held, more: false }) = hear(&mut rd).await else { panic!("no terminals") };
     (rd, wr, held)
 }
 
@@ -691,12 +698,18 @@ async fn start_sized_in_holder(path: &Path, name: &str, script: &str, marker: &s
         cols: 80,
         rows,
     };
-    proto::send(&mut wr, &spawn).await.unwrap();
-    assert!(matches!(proto::recv(&mut rd).await.unwrap(), Some(FromHolder::Spawned { id: 1, .. })));
-    proto::send(&mut wr, &ToHolder::Watch { id: 1, from: 0 }).await.unwrap();
+    say(&mut wr, &spawn).await;
+    loop {
+        match hear(&mut rd).await {
+            Some(FromHolder::Started { started: hp::Started { id: 1, .. }, .. }) => break,
+            Some(FromHolder::Limits(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    say(&mut wr, &ToHolder::Watch { id: 1, from: 0 }).await;
     let mut seen = Vec::new();
     while !String::from_utf8_lossy(&seen).contains(marker) {
-        if let Some(FromHolder::Output { bytes, .. }) = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap() {
+        if let Some(FromHolder::Output { bytes, .. }) = timeout(WAIT, hear(&mut rd)).await.unwrap() {
             seen.extend(bytes);
         }
     }
@@ -784,9 +797,9 @@ async fn a_program_that_ends_during_a_handover_is_reported_as_ended_not_lost() {
     // Wait (as a daemon would see it) until the program has ended.
     let (mut rd, mut wr, held) = as_a_daemon(&holder_socket(&home.0)).await;
     let quitter = held.iter().find(|h| h.name == "quitter/1").unwrap();
-    proto::send(&mut wr, &ToHolder::Watch { id: quitter.id, from: quitter.end }).await.unwrap();
+    say(&mut wr, &ToHolder::Watch { id: quitter.id, from: quitter.end }).await;
     loop {
-        if let Some(FromHolder::Exited { .. }) = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap() {
+        if let Some(FromHolder::Exited { .. }) = timeout(WAIT, hear(&mut rd)).await.unwrap() {
             break;
         }
     }
@@ -833,10 +846,8 @@ async fn someone_else_saying_hello_to_a_holder_doesnt_take_it_from_its_daemon() 
     alice.attach("work").await;
 
     let (r, w) = tokio::net::UnixStream::connect(holder_socket(&home.0)).await.unwrap().into_split();
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    proto::send(&mut wr, &Hello { pid: 1, ..Hello::new("0.1.0", "intruder") }).await.unwrap();
-    let _: Hello = proto::recv(&mut rd).await.unwrap().unwrap();
-    let answer: Option<FromHolder> = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap();
+    let (mut rd, _wr, _) = greet(r, w, &Hello { pid: 1, ..Hello::new("0.1.0", "intruder") }).await;
+    let answer = timeout(WAIT, hear(&mut rd)).await.unwrap();
     assert_eq!(answer, Some(FromHolder::Busy));
 
     alice.send(ClientMsg::Input(b"still-mine\r".to_vec().into())).await;
@@ -873,6 +884,13 @@ fn forward_to(conns: &Conns, mut inbound: tokio::net::UnixStream, to: PathBuf) {
 
 impl Proxy {
     fn start(listen: &Path, to: PathBuf) -> Proxy {
+        // It speaks for the holder on `to`: where that holder says its
+        // major and nothing beside `listen` does yet (a holder's socket
+        // moved away leaves its major file), it says the same.
+        let (theirs, says) = (yori_daemon::holder::major_file(&to), yori_daemon::holder::major_file(listen));
+        if theirs.exists() && !says.exists() {
+            std::fs::copy(theirs, says).unwrap();
+        }
         let listener = tokio::net::UnixListener::bind(listen).unwrap();
         let forward = Arc::new(AtomicBool::new(true));
         let accepted = Arc::new((AtomicUsize::new(0), tokio::sync::Notify::new()));
@@ -1393,7 +1411,8 @@ async fn a_holder_that_keeps_hanging_up_is_reached_again_with_a_growing_wait() {
     std::fs::create_dir_all(home.0.join("holders")).unwrap();
     let path = home.0.join("holders").join("in-process-flap.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
-    // A holder with one terminal that hangs up as soon as it has said so.
+    // A holder of legacy (no major file) with one terminal that hangs up
+    // as soon as it has said so.
     let (at_tx, mut at) = tokio::sync::mpsc::unbounded_channel::<tokio::time::Instant>();
     let flapping = tokio::spawn(async move {
         loop {
@@ -1401,22 +1420,12 @@ async fn a_holder_that_keeps_hanging_up_is_reached_again_with_a_growing_wait() {
             let _ = at_tx.send(tokio::time::Instant::now());
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-            let _: Option<Hello> = proto::recv(&mut rd).await.unwrap_or_default();
-            let hello = Hello { pid: 1, instance: 77, ..Hello::new("0.1.0", "aaaaaaaaaaaa") };
-            let held = hp::Held {
-                id: 1,
-                name: "flap".into(),
-                command: "fake".into(),
-                pid: 1,
-                cols: 80,
-                rows: 24,
-                start: 0,
-                end: 0,
-                exited: None,
-            };
+            let _: Option<legacy::Hello> = proto::recv(&mut rd).await.unwrap_or_default();
+            let hello = legacy_holder::hello(legacy::REVISION, "aaaaaaaaaaaa", 77);
+            let held = legacy_holder::held(1, "flap", "fake", 0);
             let _ = proto::send(&mut wr, &hello).await;
-            let _ = proto::send(&mut wr, &FromHolder::Terminals(vec![held])).await;
-            let _ = proto::send(&mut wr, &FromHolder::StartedFolders(vec![])).await;
+            let _ = proto::send(&mut wr, &legacy::FromHolder::Terminals(vec![held])).await;
+            let _ = proto::send(&mut wr, &legacy::FromHolder::StartedFolders(vec![])).await;
         }
     });
 
@@ -1826,15 +1835,14 @@ async fn sessions_come_back_whole_and_unchanged_after_a_restart_and_after_a_cras
 
 #[tokio::test]
 async fn format_4_state_from_the_first_sessions_builds_comes_back_in_sessions_state() {
-    // As a format 4 daemon left it: each record held its whole session.
+    // As a format 4 daemon left it: each record held its whole session,
+    // and its terminal runs on in a holder of legacy at an older revision.
     let home = Scratch::new();
-    let old = daemon(&home.0, build("aaaaaaaaaaaa")).await;
-    let mut alice = Client::connect(&old).await;
-    alice.create("pair", &["cat"]).await;
-    assert!(matches!(alice.hand_over(build("bbbbbbbbbbbb"), false, false).await, ServerMsg::HandoverOk { .. }));
-    let (records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
-    let r = &records.records[0];
-    let session = r.session.clone().unwrap();
+    std::fs::create_dir_all(home.0.join("holders")).unwrap();
+    let listener = tokio::net::UnixListener::bind(home.0.join("holders").join("4343.sock")).unwrap();
+    let (said, _heard) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(legacy_holder::serve(listener, 2, "pair/1".into(), said));
+    let session = 0x0000_0000_0000_0b0b_u64;
     type V4 = (
         Option<String>,
         u64,
@@ -1847,25 +1855,24 @@ async fn format_4_state_from_the_first_sessions_builds_comes_back_in_sessions_st
         Option<(u64, String, bool, String, u32, Option<String>)>,
     );
     let v4: (Vec<V4>,) = (vec![(
-        r.socket.clone(),
-        r.instance,
-        r.terminal,
-        r.name.clone(),
-        r.token.clone(),
-        r.program_session.map(|p| (p.id, p.started)),
-        r.cgroup.clone(),
-        Some((session.session, "pair".into(), false, "pair".into(), 1, None)),
+        Some("4343.sock".into()),
+        legacy_holder::INSTANCE,
+        1,
+        "pair/1".into(),
+        "0123456789abcdef0123456789abcdef".into(),
+        None,
+        None,
+        Some((session, "pair".into(), false, "pair".into(), 1, None)),
     )],);
     let mut bytes = 4u32.to_be_bytes().to_vec();
     bytes.extend(postcard::to_stdvec(&v4).unwrap());
     state::make_dir(&home.0).unwrap();
     state::write_atomic(&state::terminals_file(&home.0), &bytes).unwrap();
-    std::fs::remove_file(state::sessions_file(&home.0)).unwrap();
 
     let new = daemon(&home.0, build("bbbbbbbbbbbb")).await;
     let mut bob = Client::connect(&new).await;
     let now = kept(&mut bob).await;
-    assert_eq!((now[0].0, now[0].1.as_str(), now[0].2[0].1), (session.session, "pair", 1), "{now:?}");
+    assert_eq!((now[0].0, now[0].1.as_str(), now[0].2[0].1), (session, "pair", 1), "{now:?}");
     let saved = saved_sessions(&home.0, 1).await;
     assert_eq!(saved.sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["pair"], "in its own file now");
     bob.end("pair").await;
@@ -3180,8 +3187,8 @@ async fn a_holder_that_hangs_up_before_saying_where_its_terminals_started_is_rea
     };
     let record = state::SessionRecord { id: 0x0000_0000_0000_0a0a, name: "work".into(), terminals: vec![entry] };
     state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![record] }, &mut Default::default()).unwrap();
-    // Its holder hangs up after its terminal list the first time, and
-    // answers whole after.
+    // Its holder, of legacy (no major file), hangs up after its terminal
+    // list the first time, and answers whole after.
     let path = home.0.join("holders").join("in-process-late.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     let answering = tokio::spawn(async move {
@@ -3190,27 +3197,17 @@ async fn a_holder_that_hangs_up_before_saying_where_its_terminals_started_is_rea
             let (stream, _) = listener.accept().await.unwrap();
             let (r, w) = stream.into_split();
             let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-            let _: Option<Hello> = proto::recv(&mut rd).await.unwrap_or_default();
-            let hello = Hello { pid: 1, instance: 78, ..Hello::new("0.1.0", "aaaaaaaaaaaa") };
-            let held = hp::Held {
-                id: 1,
-                name: "work/1".into(),
-                command: "an-agent".into(),
-                pid: 1,
-                cols: 80,
-                rows: 24,
-                start: 0,
-                end: 0,
-                exited: None,
-            };
+            let _: Option<legacy::Hello> = proto::recv(&mut rd).await.unwrap_or_default();
+            let hello = legacy_holder::hello(legacy::REVISION, "aaaaaaaaaaaa", 78);
+            let held = legacy_holder::held(1, "work/1", "an-agent", 0);
             let _ = proto::send(&mut wr, &hello).await;
-            let _ = proto::send(&mut wr, &FromHolder::Terminals(vec![held])).await;
+            let _ = proto::send(&mut wr, &legacy::FromHolder::Terminals(vec![held])).await;
             if std::mem::take(&mut first) {
                 continue;
             }
-            let folder = hp::StartedFolder { id: 1, folder: Some("/somewhere".into()) };
-            let _ = proto::send(&mut wr, &FromHolder::StartedFolders(vec![folder])).await;
-            while let Ok(Some(_)) = proto::recv::<_, ToHolder>(&mut rd).await {}
+            let folder = legacy::StartedFolder { id: 1, folder: Some("/somewhere".into()) };
+            let _ = proto::send(&mut wr, &legacy::FromHolder::StartedFolders(vec![folder])).await;
+            while let Ok(Some(_)) = proto::recv::<_, legacy::ToHolder>(&mut rd).await {}
         }
     });
 

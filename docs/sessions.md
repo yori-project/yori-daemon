@@ -437,11 +437,10 @@ it types or is resized while looked at.
   holds that terminal back from the oldest output it still keeps, so a
   planned restart never loses output once the new daemon is there:
   programs pause briefly instead. A terminal the daemon can't show (no
-  screen could be made for it) it **releases** at once (`Release`, holder
-  protocol revision 4), so its program runs on without
+  screen could be made for it) it **releases** at once (`Release`), so its program runs on without
   waiting. One it neither watches nor releases (a daemon that hangs) runs
-  on after 30 s, a safety net only; a holder from before revision 4 still
-  holds it for its own 5 s. With no daemon connected
+  on after 30 s, a safety net only; a holder of legacy before revision 4
+  still holds it for its own 5 s. With no daemon connected
   (between the old daemon letting go and the new one connecting, or
   after a crash), programs run freely and the holder keeps the newest
   1 MiB.
@@ -1053,7 +1052,7 @@ Built (as the owner changed it on 2026-11-04;
   yet listed or recorded) leaves the next daemon what it needs: the entry
   (state format 15 keeps the conversation in it, written before the start),
   and the folder its holder says the program started in with its terminal
-  list (holder revision 9, `StartedFolders`). That daemon lists it with its
+  list (`started_in`; from a holder of legacy, `StartedFolders`). That daemon lists it with its
   conversation, refuses a second start of it, and records its start in
   the session history as the old daemon would have (by its starter, with
   its conversation and that folder; a helper's as its parent's helper,
@@ -1319,10 +1318,10 @@ and no setting records it):
   command, at most 1 KiB of it; for one started with an agent's
   conversation, and only then, that conversation and the folder its
   holder started the program in, as the holder says it with the start
-  (holder revision 9): the one asked for if it is a folder, else the
+  (`Started`): the one asked for if it is a folder, else the
   holder's home, else `/`, which is where the agent ran and keeps its
-  conversation (none is recorded from a holder of an older revision,
-  which this daemon never starts a terminal in): these entries alone
+  conversation (none is recorded from a holder of legacy before
+  revision 9, which this daemon never starts a terminal in): these entries alone
   name a folder, since a resume needs it; one longer than
   4096 bytes names no folder and isn't kept), ended (its exit code), lost, removed (by
   whom, or by the daemon, the oldest of too many exited), kept or no
@@ -1524,7 +1523,7 @@ protocol.md, Exec, files and put):
   terminal's session or the connection that drives it when the put
   begins; one for a terminal outside the grant is refused as one that
   doesn't exist.
-- **An exec runs in the current holder** (holder protocol revision 5),
+- **An exec runs in the current holder**,
   so it runs under exactly a terminal's limits: its own cgroup
   (`exec-<id>-…`, at most 4096 processes) in `yori.slice` with the memory
   guard, or `RLIMIT_NPROC` without cgroups, and a token of its own

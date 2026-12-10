@@ -1,7 +1,7 @@
 //! A daemon's answer to a preamble: the major chosen, or a refusal.
 
 use super::MAGIC;
-use crate::major::{Majors, Meeting, SPOKEN, SPOKEN_AFTER_LEGACY, Side};
+use crate::major::{Majors, Meeting, SPOKEN, Side};
 use anyhow::{Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
@@ -18,23 +18,45 @@ pub enum Answer {
     Refused(String),
 }
 
-/// What this build's daemon answers a preamble offering `offered`: the
-/// highest major both speak, or a refusal naming the side to update. An
-/// offer that starts at legacy's 0 or whose lowest is past its highest is
-/// malformed, and refused so.
+/// Who answers a preamble and who wrote it, for a refusal's words.
+pub struct Parties {
+    /// The side that answers, `the daemon`.
+    pub listener: &'static str,
+    /// The side that wrote the preamble, as the refusal names it to that
+    /// side's person, `this client`.
+    pub connector: &'static str,
+    /// What the listener speaks: the major it chooses is the highest of
+    /// these the preamble offers, and its refusal says them.
+    pub speaks: Majors,
+}
+
+/// A client's preamble to this build's daemon.
+pub const CLIENT_TO_DAEMON: Parties = Parties { listener: "the daemon", connector: "this client", speaks: SPOKEN };
+
+/// What this build's daemon answers a client's preamble offering
+/// `offered` ([`answer_between`]).
 pub fn answer_to(offered: Majors) -> Answer {
+    answer_between(&CLIENT_TO_DAEMON, offered)
+}
+
+/// What `parties.listener`, of this build, answers a preamble offering
+/// `offered`: the highest major both speak (an offer never holds
+/// legacy's), or a refusal naming the side to update. An offer that starts at legacy's 0 or whose
+/// lowest is past its highest is malformed, and refused so.
+pub fn answer_between(parties: &Parties, offered: Majors) -> Answer {
+    let Parties { listener, connector, speaks } = parties;
     if offered.lowest == 0 || offered.lowest > offered.highest {
         return Answer::Refused(format!(
-            "the client's preamble is malformed: it offers majors {} to {}",
+            "{connector}'s preamble is malformed: it offers majors {} to {}",
             offered.lowest, offered.highest
         ));
     }
-    let update = match SPOKEN_AFTER_LEGACY.meet(offered) {
+    let update = match speaks.meet(offered) {
         Meeting::Shared(major) => return Answer::Chosen(major),
-        Meeting::Update(Side::This) => "the daemon",
-        Meeting::Update(Side::Other) => "this client",
+        Meeting::Update(Side::This) => listener,
+        Meeting::Update(Side::Other) => connector,
     };
-    Answer::Refused(format!("the daemon speaks {SPOKEN} and this client {offered}: update {update}"))
+    Answer::Refused(format!("{listener} speaks {speaks} and {connector} {offered}: update {update}"))
 }
 
 /// `answer` as its bytes: [`MAGIC`], then the major chosen; or

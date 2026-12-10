@@ -1,4 +1,4 @@
-//! Execs (holder protocol revision 5): a command run without
+//! Execs: a command run without
 //! a terminal, its stdout and stderr read through pipes and sent to the
 //! daemon that started it, at most [`MAX_EXEC_OUTPUT`] of each (the rest
 //! is read and dropped, so the command never waits on a full pipe).

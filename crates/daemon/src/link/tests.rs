@@ -9,14 +9,13 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use yori_proto::holder::{self as hp, FromHolder, Hello, ToHolder};
 
-/// A link to a holder of `revision` that is connected (as far as it
+/// A link to a holder it `speaks` to that is connected (as far as it
 /// knows), and what it sends that holder.
-fn link_to(revision: u32) -> (Arc<Link>, mpsc::UnboundedReceiver<ToHolder>) {
+fn link_to(speaks: Speaks) -> (Arc<Link>, mpsc::UnboundedReceiver<ToHolder>) {
     let (out, outbox) = mpsc::unbounded_channel();
     let link = Arc::new(Link {
-        revision,
-        hello: Hello { revision, ..Hello::new("0.1.0", "aaaaaaaaaaaa") },
-        major: crate::state::LEGACY_MAJOR,
+        hello: Hello::new("0.1.0", "aaaaaaaaaaaa"),
+        speaks,
         socket: None,
         out,
         inner: Mutex::new(Inner { next_id: Some(1), ..Inner::default() }),
@@ -31,18 +30,17 @@ fn link_to(revision: u32) -> (Arc<Link>, mpsc::UnboundedReceiver<ToHolder>) {
     (link, outbox)
 }
 
-fn link(revision: u32) -> Arc<Link> {
-    link_to(revision).0
+fn link(speaks: Speaks) -> Arc<Link> {
+    link_to(speaks).0
 }
 
-/// The folder a holder says a
-/// program started in, with its start (`StartedIn`) or with its
-/// terminal list (`StartedFolders`), is taken only as a full path of
-/// at most [`hp::MAX_FOLDER`] bytes.
+/// The folder a holder says a program started in, with its start or with
+/// its terminal list, is taken only as a full path of at most
+/// [`hp::MAX_FOLDER`] bytes.
 #[tokio::test]
 async fn a_folder_a_holder_says_is_taken_only_as_a_full_path_within_bounds() {
     let daemon = crate::Daemon::new();
-    let (link, _outbox) = link_to(hp::REVISION);
+    let (link, _outbox) = link_to(Speaks::One);
     let long = format!("/{}", "a".repeat(hp::MAX_FOLDER));
     let cases =
         [(Some("/src/api"), Some("/src/api")), (Some("src/api"), None), (Some(long.as_str()), None), (None, None)];
@@ -59,12 +57,22 @@ async fn a_folder_a_holder_says_is_taken_only_as_a_full_path_within_bounds() {
         };
         let (id, answer) = link.spawn(spawn).unwrap();
         let started = hp::Started { id, pid: 1, started: None, cgroup: None };
-        link.dispatch(&daemon, FromHolder::StartedIn { started, folder: folder.map(String::from) });
+        link.dispatch(&daemon, FromHolder::Started { started, folder: folder.map(String::from) });
         assert_eq!(answer.await.unwrap().unwrap().folder.as_deref(), taken, "{folder:?}");
     }
-    let said = |id: u64, folder: Option<&str>| hp::StartedFolder { id, folder: folder.map(String::from) };
-    let listed =
-        started_folders(vec![said(1, Some("/src")), said(2, Some("src")), said(3, Some(&long)), said(4, None)]);
+    let said = |id: u64, folder: Option<&str>| hp::Held {
+        id,
+        name: "pair/1".into(),
+        command: "sh".into(),
+        pid: 1,
+        cols: 80,
+        rows: 24,
+        start: 0,
+        end: 0,
+        exited: None,
+        started_in: folder.map(String::from),
+    };
+    let listed = started_folders(&[said(1, Some("/src")), said(2, Some("src")), said(3, Some(&long)), said(4, None)]);
     assert_eq!(listed, BTreeMap::from([(1, "/src".to_string())]));
 }
 
@@ -94,7 +102,7 @@ const MIB: usize = 1 << 20;
 
 #[test]
 fn input_past_the_bound_is_refused_whole_and_then_until_everything_waiting_is_written() {
-    let (link, mut outbox) = link_to(hp::REVISION);
+    let (link, mut outbox) = link_to(Speaks::One);
     let mib = vec![b'x'; MIB];
     for _ in 0..(MAX_WAITING_INPUT >> 20) {
         assert_eq!(link.input(1, 7, &mib), InputTaken::Sent);
@@ -129,7 +137,7 @@ fn input_past_the_bound_is_refused_whole_and_then_until_everything_waiting_is_wr
 
 #[test]
 fn each_connection_refused_is_told_once_a_latch_and_every_one_of_them_when_it_is_let_go() {
-    let link = link(hp::REVISION);
+    let link = link(Speaks::One);
     let t = shown(&link, 1);
     let mut events = t.subscribe_for_tests();
     let mib = vec![b'x'; MIB];
@@ -166,7 +174,7 @@ fn each_connection_refused_is_told_once_a_latch_and_every_one_of_them_when_it_is
 
 #[test]
 fn a_paste_the_latch_cuts_short_is_ended_by_the_daemon() {
-    let (link, mut outbox) = link_to(hp::REVISION);
+    let (link, mut outbox) = link_to(Speaks::One);
     // Its start split between two pieces, as a client may send it.
     let mut first = vec![b'x'; MIB - 3];
     first.extend_from_slice(b"\x1b[2");
@@ -228,7 +236,7 @@ fn a_paste_marker_split_anywhere_is_followed() {
 
 #[test]
 fn the_holders_bound_never_refuses_a_terminal_with_little_waiting() {
-    let link = link(hp::REVISION);
+    let link = link(Speaks::One);
     let mib = vec![b'x'; MIB];
     let floor = vec![b'k'; INPUT_FLOOR as usize];
     let terminals = MAX_HOLDER_INPUT / MAX_WAITING_INPUT;
@@ -278,7 +286,7 @@ fn the_holders_bound_never_refuses_a_terminal_with_little_waiting() {
 
 #[test]
 fn a_connection_that_stops_watching_is_told_nothing_more() {
-    let link = link(hp::REVISION);
+    let link = link(Speaks::One);
     let mib = vec![b'x'; MIB];
     for _ in 0..=(MAX_WAITING_INPUT >> 20) {
         link.input(1, 7, &mib);
@@ -293,7 +301,7 @@ fn a_connection_that_stops_watching_is_told_nothing_more() {
 
 #[test]
 fn a_notice_that_input_is_taken_again_is_owed_until_it_reaches_the_channel() {
-    let link = link(hp::REVISION);
+    let link = link(Speaks::One);
     let mib = vec![b'x'; MIB];
     for _ in 0..=(MAX_WAITING_INPUT >> 20) {
         link.input(1, 7, &mib);
@@ -311,7 +319,7 @@ fn a_notice_that_input_is_taken_again_is_owed_until_it_reaches_the_channel() {
 
 #[test]
 fn watching_again_starts_the_count_and_the_latch_again() {
-    let link = link(hp::REVISION);
+    let link = link(Speaks::One);
     let t = shown(&link, 1);
     let mut events = t.subscribe_for_tests();
     let mib = vec![b'x'; MIB];
@@ -327,7 +335,7 @@ fn watching_again_starts_the_count_and_the_latch_again() {
 
 #[tokio::test]
 async fn a_delayed_watch_starts_the_count_again_when_it_goes() {
-    let link = link(hp::REVISION);
+    let link = link(Speaks::One);
     let t = shown(&link, 1);
     link.delay_watches(Duration::from_millis(50));
     link.watch(1, t, 0).unwrap();
@@ -345,15 +353,15 @@ async fn a_delayed_watch_starts_the_count_again_when_it_goes() {
 
 #[test]
 fn a_frame_of_input_always_fits_when_nothing_waits() {
-    let link = link(hp::REVISION);
+    let link = link(Speaks::One);
     let paste = vec![b'x'; yori_proto::MAX_FRAME - 64];
     assert_eq!(link.input(1, 7, &paste), InputTaken::Sent);
 }
 
 #[test]
 fn a_holder_that_doesnt_say_what_it_wrote_isnt_bounded() {
-    // Revision 5 sends no `Wrote`: counting would refuse for good.
-    let link = link(5);
+    // Legacy's revision 5 sends no `Wrote`: counting would refuse for good.
+    let link = link(Speaks::Legacy { revision: 5 });
     let mib = vec![b'x'; MIB];
     for _ in 0..=(MAX_HOLDER_INPUT >> 20) {
         assert_eq!(link.input(1, 7, &mib), InputTaken::Sent);
@@ -362,8 +370,30 @@ fn a_holder_that_doesnt_say_what_it_wrote_isnt_bounded() {
 }
 
 #[test]
+fn a_holder_of_legacy_is_released_from_revision_4_on() {
+    for (revision, released) in [(3, None), (4, Some(ToHolder::Release { id: 1 }))] {
+        let (link, mut outbox) = link_to(Speaks::Legacy { revision });
+        link.wont_watch(1);
+        assert_eq!(outbox.try_recv().ok(), released, "revision {revision}");
+    }
+}
+
+#[tokio::test]
+async fn a_holder_of_legacy_runs_commands_from_revision_5_on() {
+    let exec = ToHolder::Exec { id: 0, argv: vec!["true".into()], cwd: None, env: Vec::new(), stdin: false };
+    let (older, mut said) = link_to(Speaks::Legacy { revision: 4 });
+    let Err(refused) = older.exec(exec.clone(), None) else { panic!("refused") };
+    let refused = refused.to_string();
+    assert!(refused.contains("can't run commands"), "{refused}");
+    assert!(said.try_recv().is_err(), "nothing sent");
+    let (link, mut said) = link_to(Speaks::Legacy { revision: 5 });
+    let (id, _started, _events) = link.exec(exec, None).unwrap();
+    assert!(matches!(said.try_recv(), Ok(ToHolder::Exec { id: sent, .. }) if sent == id));
+}
+
+#[test]
 fn input_once_the_connection_is_cut_is_held_in_order_up_to_the_bound_never_sent_through_it() {
-    let (link, mut outbox) = link_to(hp::REVISION);
+    let (link, mut outbox) = link_to(Speaks::One);
     assert_eq!(link.input(1, 7, b"sent"), InputTaken::Sent);
     link.gone();
     assert_eq!(link.input(1, 7, b"a"), InputTaken::Sent);
@@ -395,7 +425,7 @@ fn input_once_the_connection_is_cut_is_held_in_order_up_to_the_bound_never_sent_
 
 #[test]
 fn a_paste_open_when_the_held_keys_reach_the_bound_is_ended_by_the_daemon() {
-    let (link, _outbox) = link_to(hp::REVISION);
+    let (link, _outbox) = link_to(Speaks::One);
     // The paste opened before the connection was cut, and goes on held.
     assert_eq!(link.input(1, 7, PASTE_START), InputTaken::Sent);
     link.release();

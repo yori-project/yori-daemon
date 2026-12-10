@@ -25,10 +25,9 @@ pub(super) struct Watching {
 pub(super) const FIRST_WATCH: u64 = 1;
 
 /// The longest a daemon that connects holds back the terminals it found
-/// without watching them (see `serve_peer`): a planned
+/// without watching them (see `serve_claimed`): a planned
 /// restart's new daemon watches each within milliseconds, and releases at
-/// once each one it can't show (`Release`, revision 4). Only a daemon that
-/// hangs, or one older than revision 4 with a terminal it can't show,
+/// once each one it can't show (`Release`). Only a daemon that hangs
 /// waits this out: a safety net, not a deadline. 30 s (`adopt_hold` in
 /// [`yori_proto::timers`]).
 pub fn adopt_hold() -> Duration {
@@ -78,35 +77,29 @@ impl Drop for Watching {
     }
 }
 
-/// What a pump tells its daemon besides output and the exit.
-pub(super) struct Tell {
-    /// A daemon of revision 6 or later: how much input had been written
-    /// when its `Watch` came. It is told how much more has been written to
-    /// the PTY since (`Wrote`).
-    pub(super) wrote: Option<u64>,
-    /// A daemon of revision 7 or later: it is told the terminal's
-    /// foreground program when the watch starts (if one is known) and
-    /// whenever it changes (`Program`).
-    pub(super) programs: bool,
-    /// A daemon of revision 8 or later: it is told the folder the
-    /// terminal's foreground process is in, as `programs` (`Folder`).
-    pub(super) folders: bool,
-}
-
 /// Send `t`'s output from `from` on, then live, then its exit. While it
 /// runs, the program can't get more than [`RING_BYTES`] ahead of what was
 /// sent ([`Watching`]): a live daemon never misses output. Only bytes older
 /// than the ring when the watch starts (a daemon that was away) can be
 /// gone; then the first `Output` starts later than asked, and the daemon
-/// sees the gap. What else it is told ([`Tell`]) depends on its revision.
-pub(super) async fn pump(t: Arc<Held>, from: u64, out: mpsc::Sender<FromHolder>, first: Option<Watching>, tell: Tell) {
+/// sees the gap. It is told too how much more of the program's input has
+/// been written to the PTY since `written` (`Wrote`), and the terminal's
+/// foreground program and its folder when the watch starts and whenever
+/// they change.
+pub(super) async fn pump(
+    t: Arc<Held>,
+    from: u64,
+    out: mpsc::Sender<FromHolder>,
+    first: Option<Watching>,
+    written: u64,
+) {
     let watching = Watching::start(&t, from);
     // Only now that this watch holds the program back: the first one
     // (`Watching::spawned`) goes without a moment of free running.
     drop(first);
     let mut changed = t.changed.subscribe();
     let mut at = from;
-    let mut told = tell.wrote;
+    let mut told = written;
     // What it was told the program is: nothing yet, so it is told once
     // whatever it is (none too), and a daemon that watches again (the
     // terminal was unreachable) never keeps what it had before.
@@ -114,23 +107,8 @@ pub(super) async fn pump(t: Arc<Held>, from: u64, out: mpsc::Sender<FromHolder>,
     let mut folder: Option<Option<String>> = None;
     loop {
         changed.borrow_and_update();
-        if tell.programs {
-            let now = t.program.lock().unwrap().clone();
-            if program.as_ref() != Some(&now) {
-                program = Some(now.clone());
-                if out.send(FromHolder::Program { id: t.id, program: now }).await.is_err() {
-                    return;
-                }
-            }
-        }
-        if tell.folders {
-            let now = t.folder.lock().unwrap().clone();
-            if folder.as_ref() != Some(&now) {
-                folder = Some(now.clone());
-                if out.send(FromHolder::Folder { id: t.id, folder: now }).await.is_err() {
-                    return;
-                }
-            }
+        if tell_what_runs(&t, &out, &mut program, &mut folder).await.is_err() {
+            return;
         }
         let (start, bytes, exited) = {
             let o = t.out.lock().unwrap();
@@ -139,14 +117,12 @@ pub(super) async fn pump(t: Arc<Held>, from: u64, out: mpsc::Sender<FromHolder>,
         };
         // Read after the change was marked seen: a write after this marks
         // it again, so none goes untold.
-        if let Some(before) = told {
-            let written = t.written.load(Ordering::Acquire);
-            if written > before {
-                if out.send(FromHolder::Wrote { id: t.id, bytes: written - before }).await.is_err() {
-                    return;
-                }
-                told = Some(written);
+        let written = t.written.load(Ordering::Acquire);
+        if written > told {
+            if out.send(FromHolder::Wrote { id: t.id, bytes: written - told }).await.is_err() {
+                return;
             }
+            told = written;
         }
         if !bytes.is_empty() {
             at = start + bytes.len() as u64;
@@ -164,6 +140,28 @@ pub(super) async fn pump(t: Arc<Held>, from: u64, out: mpsc::Sender<FromHolder>,
             return;
         }
     }
+}
+
+/// Tell the daemon `t`'s foreground program and its folder, each if it
+/// isn't what it was told last (`program`, `folder`: nothing told yet,
+/// so it is told once whatever it is). An error: the connection is gone.
+async fn tell_what_runs(
+    t: &Held,
+    out: &mpsc::Sender<FromHolder>,
+    program: &mut Option<Option<yori_proto::Program>>,
+    folder: &mut Option<Option<String>>,
+) -> Result<(), mpsc::error::SendError<FromHolder>> {
+    let now = t.program.lock().unwrap().clone();
+    if program.as_ref() != Some(&now) {
+        *program = Some(now.clone());
+        out.send(FromHolder::Program { id: t.id, program: now }).await?;
+    }
+    let now = t.folder.lock().unwrap().clone();
+    if folder.as_ref() != Some(&now) {
+        *folder = Some(now.clone());
+        out.send(FromHolder::Folder { id: t.id, folder: now }).await?;
+    }
+    Ok(())
 }
 
 /// Read `t`'s PTY into its ring until its program has been waited for and

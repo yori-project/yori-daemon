@@ -98,7 +98,7 @@ impl Held {
         let held = Arc::new(Held {
             id,
             name,
-            command,
+            command: hp::kept_command(command),
             pid,
             // Watched from 0 by the connection that spawned it (`FIRST_WATCH`).
             out: Mutex::new(Out {

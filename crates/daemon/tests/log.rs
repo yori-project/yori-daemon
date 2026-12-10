@@ -4,12 +4,14 @@
 
 use std::path::PathBuf;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use yori_daemon::holder::Holder;
 use yori_daemon::{Config, Daemon, Launch, Log, version};
 use yori_proto as proto;
-use yori_proto::holder::{self as hp, Hello};
+use yori_proto::holder as hp;
+use yori_proto::legacy::holder as legacy;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -74,14 +76,22 @@ async fn a_holder_logs_to_the_log_it_was_given() {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let serving = tokio::spawn(holder.serve_unix(listener));
 
-    // A daemon of another generation: told who the holder is, then hung up on.
-    let (r, w) = tokio::net::UnixStream::connect(&socket).await.unwrap().into_split();
-    let (mut rd, mut wr) = (hp::reader(r), hp::writer(w));
-    let theirs = Hello { generation: hp::GENERATION + 1, ..Hello::new("0.1.0", "aaaaaaaaaaaa") };
-    proto::send(&mut wr, &theirs).await.unwrap();
-    let mine: Option<Hello> = timeout(WAIT, proto::recv(&mut rd)).await.unwrap().unwrap();
-    assert!(mine.is_some());
+    // A daemon of 0.1.1, which says its legacy hello: hung up on, and logged.
+    let (r, mut w) = tokio::net::UnixStream::connect(&socket).await.unwrap().into_split();
+    let theirs = legacy::Hello {
+        generation: legacy::GENERATION,
+        revision: legacy::REVISION,
+        version: "0.1.1".into(),
+        build: "aaaaaaaaaaaa".into(),
+        pid: 1,
+        instance: 0,
+    };
+    w.write_all(&legacy::frame(&postcard::to_stdvec(&theirs).unwrap()).unwrap()).await.unwrap();
+    let mut rd = hp::reader(r);
+    // Hung up on, unread bytes and all: an end or a reset, never a frame.
+    let heard = timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap();
+    assert!(!matches!(heard, Ok(Some(_))), "{heard:?}");
     let line = next(&mut logged).await;
-    assert!(line.starts_with("yori holder: daemon connection ended: a generation"), "{line}");
+    assert!(line.starts_with("yori holder: daemon connection ended: a daemon said a legacy hello"), "{line}");
     serving.abort();
 }

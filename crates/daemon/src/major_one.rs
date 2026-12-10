@@ -45,7 +45,7 @@ impl Daemon {
     /// This daemon's build, as major 1 says it.
     fn build_said(&self) -> Build {
         let build = self.build();
-        Build { release: yori_version::Version::parse(&build.version).release.into(), build: build.build.clone() }
+        Build { release: crate::version::release_of(&build.version).into(), build: build.build.clone() }
     }
 }
 

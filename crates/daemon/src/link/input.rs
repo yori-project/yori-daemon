@@ -236,7 +236,7 @@ impl Link {
 
     /// [`Link::input`] through this connection, under its lock.
     fn send_input(&self, inner: &mut Inner, id: u64, from: u64, bytes: &[u8]) -> InputTaken {
-        if self.revision >= 6 {
+        if self.speaks.has(6) {
             let total = inner.input_total();
             let waiting = inner.input.entry(id).or_default();
             if waiting.refusing {
@@ -350,7 +350,7 @@ impl Link {
     }
 
     /// How much of terminal `id`'s input waits to be written to its PTY,
-    /// as far as this link knows (0 from a holder before revision 6).
+    /// as far as this link knows (0 from a holder of legacy before revision 6).
     pub fn input_waiting(&self, id: u64) -> u64 {
         self.inner.lock().unwrap().input.get(&id).map_or(0, |w| w.bytes)
     }

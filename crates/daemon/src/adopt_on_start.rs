@@ -4,7 +4,7 @@
 
 use crate::adopt::restore_image;
 use crate::file_body::say_replaced;
-use crate::link::{Handshake, Link};
+use crate::link::{Handshake, Introduced, Link, Unspoken};
 use crate::log::log;
 use crate::reaching::FIRST_RETRY;
 use crate::state::SavedScreen;
@@ -24,16 +24,7 @@ impl Daemon {
     pub(crate) async fn adopt_all(&self, home: &Path) -> Result<()> {
         self.load_records(home).await;
         let (had_file, mut saved) = self.load_saved_screens(home).await?;
-        let dir = holder::dir(home);
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e.filter_map(|e| e.ok()).map(|e| e.path()).collect(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
-        };
-        let mut sockets: Vec<PathBuf> =
-            entries.into_iter().filter(|p| p.extension().is_some_and(|x| x == "sock")).collect();
-        sockets.sort();
-        let hello = self.hello();
+        let sockets = holder_sockets(&holder::dir(home))?;
         // Those that listen but don't answer: tried again once all are seen.
         let mut waiting = Vec::new();
         // The running terminals of the holders that answered.
@@ -43,7 +34,7 @@ impl Daemon {
                 Ok(s) => s,
                 Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
                     // Nobody listens: its holder is gone (and so are its programs).
-                    let _ = std::fs::remove_file(&path);
+                    holder::remove_dead(&path);
                     continue;
                 }
                 Err(e) => {
@@ -52,10 +43,9 @@ impl Daemon {
                     continue;
                 }
             };
-            let (r, w) = stream.into_split();
-            match Link::connect(r, w, &hello, Some(path.clone()), self.config.holder_hello_wait).await {
-                Handshake::Unspoken { hello, why, never } => {
-                    self.not_answering(&path, hello, why, never);
+            match self.connect_holder(&path, stream).await {
+                Handshake::Unspoken(Unspoken { introduced, why, never }) => {
+                    self.not_answering(&path, introduced, why, never);
                     waiting.push(path);
                 }
                 Handshake::Spoken(link, held, rd) => {
@@ -152,23 +142,23 @@ impl Daemon {
         let _ = tokio::task::spawn_blocking(move || me.save_sessions_now()).await;
     }
 
-    /// On start: the holder on `path` listens but isn't answering (`hello`:
+    /// On start: the holder on `path` listens but isn't answering (`introduced`:
     /// what it said, if anything; `never`: it answered as no holder this
     /// daemon can speak to). It is left running and tried again.
-    fn not_answering(&self, path: &Path, hello: Option<Hello>, why: String, never: bool) {
+    fn not_answering(&self, path: &Path, introduced: Option<Introduced>, why: String, never: bool) {
         log!(self.config.log, "yori: the holder {} isn't answering ({why}); trying it again", path.display());
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let info = HolderInfo {
-            build: hello.as_ref().map_or_else(|| "?".into(), |h| h.build.clone()),
-            version: hello.as_ref().map_or_else(|| "?".into(), |h| h.version.clone()),
-            generation: hello.as_ref().map_or(0, |h| h.generation),
-            revision: hello.as_ref().map_or(0, |h| h.revision),
-            pid: hello.as_ref().map(|h| h.pid).or_else(|| stem.parse().ok()),
+            build: introduced.as_ref().map_or_else(|| "?".into(), |h| h.hello.build.clone()),
+            version: introduced.as_ref().map_or_else(|| "?".into(), |h| h.hello.release.clone()),
+            generation: introduced.as_ref().map_or(0, |h| h.generation),
+            revision: introduced.as_ref().map_or(0, |h| h.revision),
+            pid: introduced.as_ref().map(|h| h.hello.pid).or_else(|| stem.parse().ok()),
             terminals: 0,
             current: false,
             problem: Some(why),
         };
-        let instance = hello.map(|h| h.instance);
+        let instance = introduced.map(|h| h.hello.instance);
         self.unanswered
             .lock()
             .unwrap()
@@ -311,4 +301,19 @@ pub(crate) struct Unanswered {
     /// (`Handshake::Unspoken`'s `never`): it can't be the one that has a
     /// terminal no record names.
     pub(crate) never: bool,
+}
+
+/// The holder sockets in `dir`, in order. A major file with no socket
+/// beside it is a holder's that is gone, and is removed.
+fn holder_sockets(dir: &Path) -> Result<Vec<PathBuf>> {
+    let entries: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(e) => e.filter_map(|e| e.ok()).map(|e| e.path()).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+    };
+    holder::remove_strays(&entries);
+    let mut sockets: Vec<PathBuf> =
+        entries.into_iter().filter(|p| p.extension().is_some_and(|x| x == "sock")).collect();
+    sockets.sort();
+    Ok(sockets)
 }

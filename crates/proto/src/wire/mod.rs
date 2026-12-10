@@ -5,4 +5,9 @@ pub mod yori {
             include!("yori.client.m1.rs");
         }
     }
+    pub mod holder {
+        pub mod m1 {
+            include!("yori.holder.m1.rs");
+        }
+    }
 }

@@ -195,8 +195,8 @@ async fn each_terminals_record_says_the_protocol_major_its_holder_speaks() {
     let mut alice = Client::connect(&d).await;
     alice.create("pair", &["cat"]).await;
     let (records, _) = state::load_terminals(&home.0).unwrap().value().unwrap();
-    // Every holder speaks legacy's hello so far.
-    assert_eq!(records.records.iter().map(|r| r.holder_major).collect::<Vec<_>>(), [state::LEGACY_MAJOR]);
+    // A holder this build starts speaks major 1.
+    assert_eq!(records.records.iter().map(|r| r.holder_major).collect::<Vec<_>>(), [1]);
     alice.end("pair").await;
 }
 

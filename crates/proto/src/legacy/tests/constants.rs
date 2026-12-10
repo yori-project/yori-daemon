@@ -28,20 +28,10 @@ fn legacy_refuses_a_frame_past_the_most() {
 
 #[test]
 fn release_agrees_on_the_constants() {
-    let release = [
-        crate::PROTOCOL_VERSION,
-        crate::MAX_CHANNELS.into(),
-        crate::CHANNEL_CREDIT,
-        crate::holder::GENERATION,
-        crate::holder::REVISION,
-    ];
-    let legacy = [
-        legacy::PROTOCOL_VERSION,
-        legacy::MAX_CHANNELS.into(),
-        legacy::CHANNEL_CREDIT,
-        holder::GENERATION,
-        holder::REVISION,
-    ];
+    // The holder protocol's generation and revision are legacy's alone:
+    // a holder of this build speaks major 1.
+    let release = [crate::PROTOCOL_VERSION, crate::MAX_CHANNELS.into(), crate::CHANNEL_CREDIT];
+    let legacy = [legacy::PROTOCOL_VERSION, legacy::MAX_CHANNELS.into(), legacy::CHANNEL_CREDIT];
     assert_eq!(release, legacy, "0.1.1 numbers otherwise");
     let sizes = [crate::MAX_FRAME, crate::holder::MAX_FRAME, crate::MESSAGE_CREDIT];
     assert_eq!(sizes, [legacy::MAX_FRAME, holder::MAX_FRAME, legacy::MESSAGE_CREDIT], "0.1.1 sizes otherwise");
