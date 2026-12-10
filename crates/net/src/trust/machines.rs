@@ -1,10 +1,11 @@
 //! The machines this home dials: added, found, renamed and removed, and
 //! what a client of this home last found reaching each.
 
-use super::{Gives, MAX_MACHINES, MAX_TRUSTED, Machine, Refused, Ssh, Trust};
+use super::{GivenSession, Gives, MAX_MACHINES, MAX_TRUSTED, Machine, Refused, Ssh, Trust};
 use crate::key::PublicKey;
 use crate::name::{unique_name, usable_name};
 use anyhow::{Context as _, Result, bail};
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 
 impl Trust {
     pub fn machine(&self, key: &PublicKey) -> Option<&Machine> {
@@ -42,7 +43,11 @@ impl Trust {
             let mut seen = std::collections::BTreeSet::new();
             m.addresses.retain(|a| seen.insert(a.clone()));
             m.addresses.truncate(crate::address::MAX_ADDRESSES);
-            m.gives = merged(std::mem::replace(&mut m.gives, Gives::Owner), gives);
+            if replaces_unread(&m.gives, &gives) {
+                let note = format!("{} gave this home what this release can't read: it gives what it says now", m.name);
+                self.notes.push(note);
+            }
+            m.gives = OrUnknown::Known(merged(&m.gives, gives));
             // Recorded again (paired, joined or added again): it may trust
             // this home now, so it is dialed again.
             m.refused = None;
@@ -58,7 +63,7 @@ impl Trust {
             key,
             name,
             addresses: fresh,
-            gives,
+            gives: OrUnknown::Known(gives),
             since: now,
             refused: None,
             ssh: None,
@@ -67,6 +72,7 @@ impl Trust {
             relay: None,
             no_relay: None,
             told: Vec::new(),
+            other: OtherKeys::default(),
         });
         Ok(self.machines.last().expect("just pushed"))
     }
@@ -161,8 +167,9 @@ impl Trust {
         };
         let kept = match (refused, &m.refused) {
             (None, _) => None,
-            (Some(why), was) => {
-                Some(Refused { why: crate::name::peer_text(why), since: was.as_ref().map_or(now, |was| was.since) })
+            (Some(why), Some(was)) => Some(refused_again(was, crate::name::peer_text(why))),
+            (Some(why), None) => {
+                Some(Refused { why: crate::name::peer_text(why), since: now, other: OtherKeys::default() })
             }
         };
         if m.refused == kept {
@@ -226,16 +233,41 @@ impl Trust {
 
 /// What a machine gives once it gave `old` and now gives `new` too: Owner
 /// of it stays so; roles in sessions add up, the newest role in a session
-/// replacing the one before (a join).
-fn merged(old: Gives, new: Gives) -> Gives {
-    match (old, new) {
-        (Gives::Owner, _) | (_, Gives::Owner) => Gives::Owner,
-        (Gives::Sessions(mut had), Gives::Sessions(more)) => {
+/// replacing the one before (a join). What a later release recorded that
+/// this one can't read is replaced by `new`, the newest word on it.
+fn merged(old: &OrUnknown<Gives>, new: Gives) -> Gives {
+    match (old.known(), new) {
+        (Some(Gives::Owner), _) | (_, Gives::Owner) => Gives::Owner,
+        (None, new) => new,
+        (Some(Gives::Sessions(had)), Gives::Sessions(more)) => {
+            let mut had = had.clone();
             for s in more {
                 had.retain(|h| h.session != s.session);
                 had.push(s);
             }
             Gives::Sessions(had)
+        }
+    }
+}
+
+/// A machine that refused this home before, refusing it again saying
+/// `why`: since the first refusal, with what a later release kept of
+/// that one only while it says the same.
+fn refused_again(was: &Refused, why: String) -> Refused {
+    let other = if was.why == why { was.other.clone() } else { OtherKeys::default() };
+    Refused { why, since: was.since, other }
+}
+
+/// Whether [`merged`] replaces what this release can't read of `old`: all
+/// of it, or a role in a session `new` gives again.
+fn replaces_unread(old: &OrUnknown<Gives>, new: &Gives) -> bool {
+    let unread = |given: &&GivenSession| given.role.known().is_none();
+    match (old.known(), new) {
+        (None, _) => true,
+        (Some(Gives::Owner), _) => false,
+        (Some(Gives::Sessions(had)), Gives::Owner) => had.iter().any(|given| unread(&given)),
+        (Some(Gives::Sessions(had)), Gives::Sessions(more)) => {
+            had.iter().filter(unread).any(|given| more.iter().any(|again| again.session == given.session))
         }
     }
 }

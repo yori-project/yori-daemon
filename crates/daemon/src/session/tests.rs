@@ -256,3 +256,25 @@ fn a_session_keeps_its_tabs_kept_unseen_until_its_structure_goes() {
     s.structure_written(mark);
     assert!(s.structure_file().0.dropped.is_empty());
 }
+
+#[test]
+fn while_which_sessions_are_shared_isnt_known_no_sessions_tabs_are_dropped() {
+    use crate::structure::body::{SessionTabs, StructureFile};
+    use yori_proto::{Arrange, Role};
+    let mut s = Sessions::default();
+    let one = start_new(&mut s, "api", None);
+    let id = one.session();
+    let tabs = |terminal| SessionTabs { shown: vec![], kept: kept_tab_showing(terminal) };
+    let file =
+        StructureFile { sessions: vec![(7, tabs(1)), (8, tabs(2))], pins: Default::default(), dropped: [].into() };
+    s.kept_structure(file);
+    assert_eq!(s.take_dropped_solo(), 0, "none dropped as solo");
+    assert_eq!(s.waiting_tabs.keys().copied().collect::<Vec<_>>(), [7, 8]);
+    assert!(!s.is_shared(id), "never said to be shared");
+    let refused = s.arrange(id, &Arrange::CloseTab { tab: 1 }, "desktop", |_| Ok(Role::Owner)).unwrap_err();
+    assert_eq!(refused.to_string(), "who api is shared with can't be read now: its tabs are kept as they are");
+
+    // Known, a solo session's tabs go.
+    s.set_shared([7].into());
+    assert_eq!(s.waiting_tabs.keys().copied().collect::<Vec<_>>(), [7]);
+}

@@ -12,7 +12,7 @@ use super::not_read::{NeedsFeatures, NotRead};
 /// written back with it: `#[serde(flatten)] other: OtherKeys` on every
 /// struct, and every enum variant with named fields, of a text file that
 /// is rewritten, so a known variant's data keeps its unknown keys too.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OtherKeys(Map<String, Value>);
 
@@ -20,7 +20,7 @@ pub struct OtherKeys(Map<String, Value>);
 /// variant it doesn't know, or one it knows that is malformed), the value
 /// as it was: written back unchanged and never acted on. On every enum of
 /// a text file that is rewritten.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum OrUnknown<T> {
     Known(T),

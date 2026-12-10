@@ -40,7 +40,7 @@ impl Machine {
                     t.devices.iter().map(|d| format!("{} ({})", d.name, d.key.fingerprint().short())).collect();
                 bail!("{}'s trust.json trusts as devices: [{}]", self.0.name, names.join(", "));
             }
-            if let Some(d) = t.devices.iter().find(|d| d.added != yori_net::trust::Added::Pair) {
+            if let Some(d) = t.devices.iter().find(|d| d.added.known() != Some(&yori_net::trust::Added::Pair)) {
                 bail!("{} is trusted on {}, but wasn't added by pairing", d.name, self.0.name);
             }
             if !t.members.is_empty() {
@@ -70,7 +70,7 @@ impl Machine {
                     t.machines.iter().map(|m| format!("{} ({})", m.name, m.key.fingerprint().short())).collect();
                 bail!("{}'s trust.json dials: [{}]", self.0.name, names.join(", "));
             }
-            if let Some(m) = t.machines.iter().find(|m| m.gives != yori_net::trust::Gives::Owner) {
+            if let Some(m) = t.machines.iter().find(|m| !m.gives_owner()) {
                 bail!("{} dials {} for less than an owner's grant", self.0.name, m.name);
             }
             Ok(())

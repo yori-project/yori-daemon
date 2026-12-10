@@ -130,7 +130,7 @@ impl Sessions {
         }
         let name = new.name.clone();
         let (events, read_only) = (self.events.clone(), self.read_only.clone());
-        let (from_shared, to_shared) = (self.shared.contains(&from), self.shared.contains(&to));
+        let (from_shared, to_shared) = (self.is_shared(from), self.is_shared(to));
         let ids: Vec<u64> = moving.iter().map(|t| t.id()).collect();
         let told = by.told(crate::terminal::Person::Owner);
         let mut members = BTreeMap::new();

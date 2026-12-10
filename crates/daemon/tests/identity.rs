@@ -843,7 +843,7 @@ async fn a_lowered_role_takes_effect_at_once_and_a_driver_stops_driving() {
 /// The role `trust.json` gives `key` in session `id` now, as written.
 fn written_role(home: &Path, key: &PublicKey, id: u64) -> Option<yori_net::trust::TrustRole> {
     let yori_net::trust::TrustLoad::Read(t) = yori_net::trust::load(home) else { return None };
-    t.member(key)?.sessions.iter().find(|s| s.session == id).map(|s| s.role)
+    t.member(key)?.roles().find(|(session, _)| *session == id).map(|(_, role)| role)
 }
 
 #[tokio::test]

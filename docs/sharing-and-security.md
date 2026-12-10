@@ -61,7 +61,11 @@ nothing. Its terminals keep running in their holders either way.
   `devices` (Owners of this machine), `members` (roles in some sessions),
   `machines` (whom this home dials) and `invites`, every entry by key.
   Only the daemon writes it, each change before it takes effect; a newer
-  format lets nobody in (fail closed). A device or a member that reaches this
+  format, or one requiring a feature this release lacks (its
+  `"required"`), lets nobody in (fail closed). What a later release wrote
+  that this one can't read is kept and written back, and an entry holding
+  it is never acted on: a key behind it isn't let in, and nothing it may
+  grant is taken away for it. A device or a member that reaches this
   machine through its home relay has `through_relay: true`, and an
   invite made for someone outside its networks `anywhere: true` (both
   left out otherwise). Names in it are local labels, made

@@ -17,9 +17,11 @@
 //! own modules reach (`history`'s, `chat_relay`'s, `state`'s and
 //! `structure`'s tests); every other kind is here.
 
+use crate::update::{Ended, Record};
 use crate::worktrees::scratch::Scratch;
 use std::path::Path;
-use yori_golden::{GoldenFolder, sample, samples_of_variant, variant_names};
+use yori_golden::GoldenFolder;
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 
 /// The golden files of the 0.1.1 release.
 pub(crate) fn folder() -> GoldenFolder {
@@ -46,13 +48,25 @@ fn home() -> Scratch {
 }
 
 /// One `update.json` for each way an update ends, by its name: written,
-/// and read back from its golden file.
+/// with nothing a later release kept, as 0.1.1 wrote it, and read back
+/// from its golden file. What this release keeps of a later one's is held
+/// beside the record's reader (`update`'s tests).
 #[test]
 fn as_is_update_json() {
-    for (number, name) in variant_names::<yori_proto::UpdateEnd>().iter().enumerate() {
+    let other = OtherKeys::default;
+    let ends = [
+        ("Updated", Ended::Updated { version: "s1".into(), other: other() }),
+        ("Failed", Ended::Failed { why: "s1".into(), other: other() }),
+    ];
+    for (name, end) in ends {
         let file = format!("update/{name}.json");
-        let mut record: crate::update::Record = sample();
-        record.ended = Some(samples_of_variant(number).swap_remove(0));
+        let record = Record {
+            asked: Some("s1".into()),
+            started: u64::MAX - 2,
+            pid: u32::MAX - 3,
+            ended: Some(OrUnknown::Known(end)),
+            other: other(),
+        };
         let home = home();
         crate::update::write(home.path(), &record).unwrap();
         holds(&home.path().join(crate::update::RECORD), &file);

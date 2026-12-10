@@ -11,11 +11,15 @@
 //! running then (usually the new build) reads for `LastUpdate`.
 //! `update.json` says the version asked for, when it started, the
 //! updater's pid, and how it ended: an update whose updater is gone
-//! without saying failed.
+//! without saying failed. It has no number: another release's `yori
+//! update` may write it, so the keys and the ends this release doesn't
+//! know are kept and written back, and one that can't be read reads as no
+//! record, which is harmless.
 
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 use yori_proto::{UpdateEnd, UpdateReport};
 
 /// The record of the last update, in the daemon's home.
@@ -34,7 +38,43 @@ pub struct Record {
     pub asked: Option<String>,
     pub started: u64,
     pub pid: u32,
-    pub ended: Option<UpdateEnd>,
+    pub ended: Option<OrUnknown<Ended>>,
+    #[serde(flatten)]
+    pub other: OtherKeys,
+}
+
+/// How an update ended, as `update.json` keeps it ([`UpdateEnd`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ended {
+    Updated {
+        version: String,
+        #[serde(flatten)]
+        other: OtherKeys,
+    },
+    Failed {
+        why: String,
+        #[serde(flatten)]
+        other: OtherKeys,
+    },
+}
+
+impl From<UpdateEnd> for Ended {
+    fn from(end: UpdateEnd) -> Ended {
+        let other = OtherKeys::default();
+        match end {
+            UpdateEnd::Updated { version } => Ended::Updated { version, other },
+            UpdateEnd::Failed { why } => Ended::Failed { why, other },
+        }
+    }
+}
+
+impl From<Ended> for UpdateEnd {
+    fn from(end: Ended) -> UpdateEnd {
+        match end {
+            Ended::Updated { version, .. } => UpdateEnd::Updated { version },
+            Ended::Failed { why, .. } => UpdateEnd::Failed { why },
+        }
+    }
 }
 
 fn now() -> u64 {
@@ -64,17 +104,24 @@ pub fn write(home: &Path, record: &Record) -> Result<()> {
 /// The updater's last word (`yori update --report`): how it ended.
 pub fn ended(record_path: &Path, end: UpdateEnd) -> Result<()> {
     let home = record_path.parent().context("the record has no folder")?;
-    let mut record = read(home).unwrap_or(Record { asked: None, started: now(), pid: std::process::id(), ended: None });
-    record.ended = Some(end);
+    let mut record = read(home).unwrap_or_else(|| new_record(None, std::process::id()));
+    record.ended = Some(OrUnknown::Known(end.into()));
     write(home, &record)
 }
 
+/// A record of an update starting now, asking for `asked`, run by `pid`.
+fn new_record(asked: Option<String>, pid: u32) -> Record {
+    Record { asked, started: now(), pid, ended: None, other: OtherKeys::default() }
+}
+
 /// How the last update went, as `LastUpdate` says it: one whose updater
-/// is gone without saying ended in failure.
+/// is gone without saying ended in failure. One that ended in a way only
+/// a later release can read says nothing this one can tell: as no record.
 pub fn last(home: &Path) -> Option<UpdateReport> {
     let r = read(home)?;
     let ended = match r.ended {
-        Some(end) => Some(end),
+        Some(OrUnknown::Known(end)) => Some(end.into()),
+        Some(OrUnknown::Unknown(_)) => return None,
         None if alive(r.pid) && now().saturating_sub(r.started) < RUNS_AT_MOST => None,
         None => Some(UpdateEnd::Failed { why: format!("the update stopped without saying how it went: see {LOG}") }),
     };
@@ -134,8 +181,7 @@ pub fn start(home: &Path, updater: &Path, version: Option<String>) -> Result<()>
         });
     }
     let child = cmd.spawn().with_context(|| format!("running {} update", updater.display()))?;
-    let record = Record { asked: version, started: now(), pid: child.id(), ended: None };
-    write(home, &record)?;
+    write(home, &new_record(version, child.id()))?;
     // Waited for here if it ends while this image runs. It usually ends
     // after its restart: one in place keeps this process, so it is still
     // this process's child and the next image waits for it
@@ -147,6 +193,9 @@ pub fn start(home: &Path, updater: &Path, version: Option<String>) -> Result<()>
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod kept;
 
 #[cfg(test)]
 mod tests {
@@ -196,7 +245,7 @@ mod tests {
         // 100 000): one that might be a live process makes this pass only
         // some runs.
         let gone = i32::MAX as u32;
-        write(&h, &Record { asked: None, started: now(), pid: gone, ended: None }).unwrap();
+        write(&h, &new_record(None, gone)).unwrap();
         let r = last(&h).unwrap();
         assert!(matches!(r.ended, Some(UpdateEnd::Failed { ref why }) if why.contains("stopped without saying")));
         std::fs::remove_dir_all(&h).unwrap();

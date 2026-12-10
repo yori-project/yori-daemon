@@ -5,6 +5,8 @@
 use crate::terminal::Terminal;
 use crate::{Daemon, state, terminal};
 use std::sync::atomic::Ordering;
+use yori_net::PublicKey;
+use yori_net::trust::Trust;
 
 impl Daemon {
     /// What each person has seen of `t`'s agent changed: its
@@ -84,27 +86,50 @@ impl Daemon {
         t.restore_seen(turns, seen);
     }
 
-    /// Who this machine trusts changed: what anyone no longer trusted as a
-    /// member had seen of every terminal's agent is forgotten. This machine's
-    /// owners stay.
+    /// Who this machine trusts changed: what anyone no longer trusted had
+    /// seen of every terminal's agent is forgotten. This machine's owners
+    /// stay, and so does a key the store still has any entry of, whether
+    /// this release can read it or not.
     pub(crate) fn forget_seen_of_the_untrusted(&self) {
         // A trust store this build can't read says nothing of who is
         // trusted: nobody is forgotten for it.
         if self.identity.read(|_| ()).is_none() {
             return;
         }
-        let trusted = |p: &terminal::Person| match p {
-            terminal::Person::Key(key) => yori_net::PublicKey::from_bytes(*key)
-                .ok()
-                .and_then(|k| self.identity.read(|t| t.member(&k).is_some()))
-                .unwrap_or(true),
-            _ => true,
-        };
+        let trusted = |person: &terminal::Person| self.identity.read(|t| keeps_seen(t, person)).unwrap_or(true);
         let terminals = self.sessions.lock().unwrap().terminals();
         for t in terminals {
             if t.forget_seen(trusted) {
                 self.keep_seen(&t);
             }
         }
+    }
+}
+
+/// Whether what `person` has seen stays, as the trust store `trust` says:
+/// anyone not known by a key, and a key the store has any entry of,
+/// whether this release can read that entry or not. A key that can't be
+/// one is never anyone's, and stays.
+fn keeps_seen(trust: &Trust, person: &terminal::Person) -> bool {
+    let terminal::Person::Key(key) = person else { return true };
+    PublicKey::from_bytes(*key).map_or(true, |key| trust.name_of(&key).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yori_net::trust::Decoded;
+
+    #[test]
+    fn a_key_the_store_has_any_entry_of_keeps_what_it_has_seen() {
+        let (relayed, gone) = (yori_net::DeviceKey::generate().unwrap(), yori_net::DeviceKey::generate().unwrap());
+        let relayed = relayed.public();
+        let written = format!(
+            r#"{{"format": 1, "required": [], "devices": [{{"key": "{relayed}", "name": "relayed", "added": "relay", "since": 0}}]}}"#
+        );
+        let Decoded::Trust(trust) = Trust::decode(written.as_bytes()).unwrap() else { panic!("left alone") };
+        assert!(keeps_seen(&trust, &terminal::Person::Key(*relayed.as_bytes())), "added in a way it can't read");
+        assert!(!keeps_seen(&trust, &terminal::Person::Key(*gone.public().as_bytes())), "no longer trusted");
+        assert!(keeps_seen(&trust, &terminal::Person::Owner));
     }
 }

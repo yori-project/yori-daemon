@@ -249,8 +249,9 @@ pub struct Sessions {
     /// The sessions a person other than this machine's owners has a role
     /// in, as the daemon last told ([`Sessions::set_shared`]):
     /// only these keep a structure. Ids of sessions not here yet too (one
-    /// coming back after a restart).
-    shared: BTreeSet<u64>,
+    /// coming back after a restart). None until told, and while the trust
+    /// store can't be read: nothing is dropped for being solo then.
+    shared: Option<BTreeSet<u64>>,
     /// How many solo sessions' tabs the structure file had that were
     /// dropped as the daemon started.
     dropped_solo: usize,
@@ -298,7 +299,7 @@ impl Sessions {
             _ => false,
         };
         match self.by_id.get(&id) {
-            Some(s) => self.events.session(s.shape(&self.read_only, self.shared.contains(&id))),
+            Some(s) => self.events.session(s.shape(&self.read_only, self.is_shared(id))),
             None => self.events.session_gone(id),
         }
         // Who is in it now, as people: a key, or the

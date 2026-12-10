@@ -1,10 +1,21 @@
 //! Devices and members: the keys that may connect to this machine, found
 //! by name or fingerprint, named, and given or taken a role.
 
-use super::{Added, Device, MAX_TRUSTED, Member, SessionRole, Trust, TrustRole, Untrust};
+use super::{Added, Device, MAX_TRUSTED, Member, SessionRole, Trust, TrustRole, Untrust, show_id};
 use crate::key::PublicKey;
 use crate::name::{unique_name, usable_name};
 use anyhow::{Result, bail};
+use std::collections::BTreeSet;
+use yori_proto::keeping::{OrUnknown, OtherKeys};
+
+/// Who the store gives a role in one session ([`Trust::roles_in`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RolesIn {
+    /// This machine's devices: an owner in every session.
+    pub owners: Vec<PublicKey>,
+    /// Each member with a role there, and that role.
+    pub members: Vec<(PublicKey, TrustRole)>,
+}
 
 impl Trust {
     pub fn device(&self, key: &PublicKey) -> Option<&Device> {
@@ -13,6 +24,33 @@ impl Trust {
 
     pub fn member(&self, key: &PublicKey) -> Option<&Member> {
         self.members.iter().find(|m| m.key == *key)
+    }
+
+    /// Who has a role in `session`, as the store gives it. None while an
+    /// entry holds what this release can't read that may say otherwise: a
+    /// device added in a way it can't read (an owner everywhere, or not),
+    /// or a member's role there it can't read. Whether that key has a role
+    /// isn't known then, so nobody's is acted on.
+    pub fn roles_in(&self, session: u64) -> Option<RolesIn> {
+        if !self.devices.iter().all(Device::lets_in) {
+            return None;
+        }
+        let mut members = Vec::new();
+        for member in &self.members {
+            let Some(given) = member.sessions.iter().find(|given| given.session == session) else { continue };
+            members.push((member.key, *given.role.known()?));
+        }
+        Some(RolesIn { owners: self.devices.iter().map(|device| device.key).collect(), members })
+    }
+
+    /// Every session a member has an entry in, whether this release can
+    /// read the role there or not, but for members that are also one of
+    /// this machine's devices that lets their key in: the sessions shared
+    /// with someone other than this machine's owners.
+    pub fn sessions_with_members(&self) -> BTreeSet<u64> {
+        let owner = |key: &PublicKey| self.device(key).is_some_and(Device::lets_in);
+        let members = self.members.iter().filter(|member| !owner(&member.key));
+        members.flat_map(|member| member.sessions.iter().map(|given| given.session)).collect()
     }
 
     /// Its name here, as a device (first) or a member.
@@ -66,9 +104,18 @@ impl Trust {
 
     /// Trust `key` as a device called (about) `name`, made unique among
     /// those who may connect. One already trusted as a device is left as it
-    /// is. Refused past [`MAX_TRUSTED`].
+    /// is, unless how it was added is a later release's that this one
+    /// can't read: added now, it lets its key in from now on, keeping its
+    /// name, said in the notes. Refused past [`MAX_TRUSTED`].
     pub fn add_device(&mut self, key: PublicKey, name: &str, added: Added, now: u64) -> Result<&Device> {
         if let Some(i) = self.devices.iter().position(|d| d.key == key) {
+            let device = &mut self.devices[i];
+            if !device.lets_in() {
+                let name = device.name.clone();
+                *device = new_device(key, name.clone(), added, now);
+                self.notes
+                    .push(format!("{name} was added in a way this release can't read: added again, it is let in"));
+            }
             return Ok(&self.devices[i]);
         }
         if self.devices.len() + self.members.len() >= MAX_TRUSTED {
@@ -79,12 +126,13 @@ impl Trust {
             Some(m) => m.name.clone(),
             None => self.free_name(name, &key),
         };
-        self.devices.push(Device { key, name, added, since: now, last_seen: None, through_relay: false });
+        self.devices.push(new_device(key, name, added, now));
         Ok(self.devices.last().expect("just pushed"))
     }
 
     /// Give `key` `role` in `session` (an invite's join),
-    /// making it a member called (about) `name` if it isn't one.
+    /// making it a member called (about) `name` if it isn't one. A role
+    /// there this release can't read is replaced, said in the notes.
     pub fn give(
         &mut self,
         key: PublicKey,
@@ -94,10 +142,18 @@ impl Trust {
         invite: Option<u64>,
         now: u64,
     ) -> Result<()> {
-        let given = SessionRole { session, role, invite, since: now };
+        let given =
+            SessionRole { session, role: OrUnknown::Known(role), invite, since: now, other: OtherKeys::default() };
         if let Some(m) = self.members.iter_mut().find(|m| m.key == key) {
             match m.sessions.iter_mut().find(|s| s.session == session) {
-                Some(s) => *s = given,
+                Some(s) => {
+                    let unread = s.role.known().is_none();
+                    *s = given;
+                    if unread {
+                        let note = role_replaced(&m.name, session, role);
+                        self.notes.push(note);
+                    }
+                }
                 None => m.sessions.push(given),
             }
             return Ok(());
@@ -109,13 +165,16 @@ impl Trust {
             Some(d) => d.name.clone(),
             None => self.free_name(name, &key),
         };
-        self.members.push(Member { key, name, since: now, sessions: vec![given], through_relay: false });
+        let other = OtherKeys::default();
+        self.members.push(Member { key, name, since: now, sessions: vec![given], through_relay: false, other });
         Ok(())
     }
 
     /// Member `key` has `role` in `session` from now on, where they have a
-    /// role already: when they were let in, and by which
-    /// invite, stay as they were. Whether it changed anything; refused for
+    /// role already (one a later release gave that this one can't read
+    /// included, which is replaced, said in the notes): when they were let
+    /// in, and by which invite, stay as they were. Whether it changed
+    /// anything; refused for
     /// a key that isn't a member of that session (a device is an owner of
     /// this machine, and has no role to change).
     pub fn set_role(&mut self, key: &PublicKey, session: u64, role: TrustRole) -> Result<bool> {
@@ -129,9 +188,12 @@ impl Trust {
             .find(|m| m.key == *key)
             .and_then(|m| m.sessions.iter_mut().find(|s| s.session == session));
         match given {
-            Some(s) if s.role == role => Ok(false),
+            Some(s) if s.role.known() == Some(&role) => Ok(false),
             Some(s) => {
-                s.role = role;
+                if s.role.known().is_none() {
+                    self.notes.push(role_replaced(&name, session, role));
+                }
+                s.role = OrUnknown::Known(role);
                 Ok(true)
             }
             None if device => {
@@ -212,6 +274,12 @@ impl Trust {
     }
 }
 
+/// A device as this release adds it.
+fn new_device(key: PublicKey, name: String, added: Added, now: u64) -> Device {
+    let added = OrUnknown::Known(added);
+    Device { key, name, added, since: now, last_seen: None, through_relay: false, other: OtherKeys::default() }
+}
+
 /// The one key among those a fingerprint prefix `digits` matched (a key
 /// both a device and a member counts once), or why not.
 pub(super) fn one_of(digits: &str, mut found: Vec<(PublicKey, &str)>) -> Result<PublicKey> {
@@ -225,4 +293,11 @@ pub(super) fn one_of(digits: &str, mut found: Vec<(PublicKey, &str)>) -> Result<
             bail!("{digits} is the start of more than one fingerprint: {}; give more digits", listed.join(", "))
         }
     }
+}
+
+/// The note for `name`'s role in `session`, one this release couldn't
+/// read, replaced by `role`.
+fn role_replaced(name: &str, session: u64, role: TrustRole) -> String {
+    let role = format!("{role:?}").to_lowercase();
+    format!("{name}'s role in session {} was one this release can't read: it is {role} now", show_id(session))
 }

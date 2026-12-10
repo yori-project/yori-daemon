@@ -16,7 +16,7 @@ fn dialing() -> (Trust, PublicKey) {
 }
 
 fn letters(trust: &Trust, machine: &PublicKey) -> Vec<Letter> {
-    trust.machine(machine).unwrap().let_in.iter().map(|kept| kept.letter()).collect()
+    trust.machine(machine).unwrap().let_in.iter().filter_map(|kept| kept.letter()).collect()
 }
 
 #[test]

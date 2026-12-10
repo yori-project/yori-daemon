@@ -40,23 +40,18 @@ impl Daemon {
     /// Who has a role in `session` now: this machine's own device, the
     /// devices and members its trust store gives one there, and the keys
     /// a transport in this process gave one. `None` while the trust store
-    /// can't be read (a newer build's): nobody's role is known then, to
-    /// have or to have lost.
+    /// can't be read (left alone), or holds an entry that may give a role
+    /// there that this release can't read (`Trust::roles_in`): nobody's
+    /// role is known then, to have or to have lost.
     fn chat_roles(&self, session: u64) -> Option<Roles> {
         let key = |key: &yori_net::PublicKey| *key.as_bytes();
-        let (devices, members) = self.identity.read(|trust| {
-            let role_there = |member: &yori_net::trust::Member| {
-                let given = member.sessions.iter().find(|s| s.session == session);
-                given.map(|given| (key(&member.key), Role::from(given.role)))
-            };
-            let devices: Vec<ChatDevice> = trust.devices.iter().map(|device| key(&device.key)).collect();
-            let members: Vec<(ChatDevice, Role)> = trust.members.iter().filter_map(role_there).collect();
-            (devices, members)
-        })?;
-        let mut owners: BTreeSet<ChatDevice> = devices.into_iter().collect();
+        let given = self.identity.read(|trust| trust.roles_in(session)).flatten()?;
+        let devices = given.owners.iter().map(key);
+        let members = given.members.iter().map(|(member, role)| (key(member), Role::from(*role)));
+        let mut owners: BTreeSet<ChatDevice> = devices.collect();
         owners.extend(self.identity.device_key().ok().map(|own| key(&own.public())));
         let owned = owners.iter().map(|owner| (*owner, Role::Owner));
-        let mut with_a_role: BTreeMap<ChatDevice, Role> = members.into_iter().chain(owned).collect();
+        let mut with_a_role: BTreeMap<ChatDevice, Role> = members.chain(owned).collect();
         for (keyed, grant) in self.keyed.lock().unwrap().iter() {
             let Some(role) = grant.role_in(session) else { continue };
             if grant.owns_machine() {

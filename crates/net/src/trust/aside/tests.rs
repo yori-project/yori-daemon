@@ -49,12 +49,12 @@ fn what_a_released_build_dropped_is_put_back_to_the_entries_still_there() {
     assert!(trust.members[0].through_relay, "kai reaches it through its relay");
     let studio = machine(&trust, "studio");
     assert_eq!(
-        studio.relay.as_ref().map(|relay| (relay.at.to_string(), relay.on)),
+        studio.known_relay().map(|relay| (relay.at.to_string(), relay.on)),
         Some(("relay.example.org".into(), true))
     );
     assert!(studio.reached_only_through_relay(), "added by its y1: address");
     let lab = machine(&trust, "lab");
-    assert_eq!(lab.relay.as_ref().map(|relay| relay.on), Some(false));
+    assert_eq!(lab.known_relay().map(|relay| relay.on), Some(false));
     assert_eq!(lab.told, ["192.0.2.7:4710"]);
     assert!(trust.invites[0].anywhere, "an invite for anywhere");
     assert!(trust.notes.iter().any(|note| note.contains("put back")), "{:?}", trust.notes);
@@ -64,13 +64,17 @@ fn what_a_released_build_dropped_is_put_back_to_the_entries_still_there() {
 fn an_entry_a_released_build_made_again_is_given_nothing_its_old_one_had() {
     let trust = read(&home(READDED));
     let desk = device(&trust, "desk").expect("added again");
-    assert_eq!((desk.added, desk.through_relay), (Added::Ssh, false), "another entry: trust is never widened");
+    assert_eq!(
+        (desk.added.known(), desk.through_relay),
+        (Some(&Added::Ssh), false),
+        "another entry: trust is never widened"
+    );
     assert!(device(&trust, "laptop").unwrap().through_relay);
 }
 
 #[test]
 fn a_store_this_build_wrote_is_read_as_it_is_whatever_the_side_file_says() {
-    let Decoded::Trust(mut trust) = Trust::decode(BEFORE.as_bytes()).unwrap() else { panic!("too new") };
+    let Decoded::Trust(mut trust) = Trust::decode(BEFORE.as_bytes()).unwrap() else { panic!("left alone") };
     let laptop = device(&trust, "laptop").unwrap().key;
     trust.reach_through_relay(&laptop, false).unwrap();
     let home = home(std::str::from_utf8(&trust.encode().unwrap()).unwrap());
