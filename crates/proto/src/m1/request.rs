@@ -56,7 +56,7 @@ pub fn decode_request(frame: &[u8]) -> Result<Request> {
         Err(why) => return Ok(refused(envelope.id, &why)),
     };
     match envelope.message {
-        None => Ok(Request::Unknown(Unsupported { channel, id: envelope.id, field: unknown_field(frame) })),
+        None => Ok(Request::Unknown(Unsupported { channel, id: envelope.id, field: case_field(frame) })),
         Some(ToDaemon::Hello(_)) => bail!("the client said hello twice"),
         Some(case) => Ok(read_case(channel, envelope.id, case)),
     }
@@ -106,10 +106,11 @@ pub fn encode_refusal(refusal: &Refusal) -> Vec<u8> {
 const ENVELOPE_FIELDS: [u32; 2] = [1, 2];
 
 /// The number of the first field of `frame`, an envelope that decoded,
-/// that isn't its channel or id: the case of its `oneof` this build
-/// doesn't know. 0 if there is none. The library says only that it
-/// skipped one, so the tags are walked once more, here alone.
-fn unknown_field(frame: &[u8]) -> u32 {
+/// that isn't its channel or id: the case of its `oneof`, which names the
+/// message's kind where this build doesn't know it or can't read it. 0 if
+/// there is none. The library says only that it skipped one, so the tags
+/// are walked once more, here alone.
+pub(super) fn case_field(frame: &[u8]) -> u32 {
     let mut rest = frame;
     while !rest.is_empty() {
         let Ok((tag, wire_type)) = decode_key(&mut rest) else { return 0 };

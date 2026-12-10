@@ -104,9 +104,20 @@ where
 {
     for &id in ids {
         proto::send_frame(wr, unknown_request(id)).await.unwrap();
-        let frame = timeout(WAIT, proto::recv_frame(rd)).await.unwrap().unwrap().expect("an answer");
-        let Told::Unsupported(unsupported) = m1::decode_told(&frame).unwrap() else { panic!("unsupported") };
+        let Told::Unsupported(unsupported) = answer(rd).await else { panic!("unsupported") };
         assert_eq!((unsupported.channel, unsupported.id, unsupported.field), (0, u64::from(id), 40));
+    }
+}
+
+/// The next frame that answers a request: past the news an owner is told
+/// as it connects (this machine's relay, whether it goes direct).
+async fn answer<R: tokio::io::AsyncRead + Unpin>(rd: &mut proto::Reader<R>) -> Told {
+    loop {
+        let frame = timeout(WAIT, proto::recv_frame(rd)).await.unwrap().unwrap().expect("an answer");
+        match m1::decode_told(&frame).unwrap() {
+            Told::Message { msg, .. } if msg.id().is_none() => continue,
+            told => return told,
+        }
     }
 }
 
@@ -126,8 +137,7 @@ async fn a_preamble_is_answered_with_major_1_whose_hello_is_welcomed_and_unknown
     // A channel past the last refuses that request alone.
     let past = Bytes::from(vec![0x08, 0xac, 0x02, 0x10, 9]); // channel 300, id 9
     proto::send_frame(&mut wr, past).await.unwrap();
-    let frame = timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap().unwrap().expect("an answer");
-    let Told::Refused(refusal) = m1::decode_told(&frame).unwrap() else { panic!("refused") };
+    let Told::Refused(refusal) = answer(&mut rd).await else { panic!("refused") };
     assert_eq!((refusal.id, refusal.why.as_str()), (9, "there is no channel 300: channels go up to 256"));
     each_is_unsupported(&mut rd, &mut wr, &[10]).await;
     serving.abort();

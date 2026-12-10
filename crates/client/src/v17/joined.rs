@@ -16,9 +16,8 @@ impl Core {
     /// address is dialed through its relay from now on; one joined at an
     /// address is dialed there, and its home relay, as the join was told
     /// it, is kept off for its owner to turn on. Each in the one ask that
-    /// adds it (the relay's `MachineAdd`), to a home that keeps where a join
-    /// reached a machine (chat's version); an older home is asked to add it at
-    /// its address alone.
+    /// adds it (the relay's `MachineAdd`) when the join named its relay, else
+    /// at its address alone.
     pub async fn record_joined(&self, joined: &Joined, at: &str) -> Result<crate::Machine, Error> {
         let role = match joined.role {
             yori_net::trust::TrustRole::Viewer => proto::Role::Viewer,
@@ -36,11 +35,10 @@ impl Core {
         };
         let added = match JoinAt::typed(at)? {
             JoinAt::Relay(by_key) => {
-                self.home_keeps_relays()?;
                 let relay = told.unwrap_or_else(|| by_key.relay.to_string());
                 self.ask(at_relay(Vec::new(), relay, JoinedAt::Relay)).await?
             }
-            JoinAt::Addresses { addresses, .. } => match told.filter(|_| self.can(crate::Feature::Chat)) {
+            JoinAt::Addresses { addresses, .. } => match told {
                 Some(relay) => self.ask(at_relay(addresses, relay, JoinedAt::Addresses)).await?,
                 None => {
                     self.ask(move |id| ClientMsg::MachineAdd { id, key, name, addresses, gives, let_in_by }).await?

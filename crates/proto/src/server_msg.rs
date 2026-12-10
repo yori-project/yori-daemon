@@ -7,7 +7,7 @@ use crate::{
     DaemonStatus, DirectPaths, EndedSession, Entry, ExecEnd, FileInfo, Fingerprint, HistoryEntry, InviteEnd,
     InviteInfo, JoinOutcome, KeyInfo, LimitsStatus, MachineInfo, NearbyMachine, NetStatus, Notice, PairCode, PairEnd,
     PairingInfo, Person, Pins, Placed, Presence, Refusal, Repository, ScreenText, SessionInfo, Stream, TrustInfo,
-    TrustedDevice, Untrusted, UpdateReport, relay, shape,
+    TrustedDevice, Untrusted, UpdateReport, relay,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -188,16 +188,8 @@ pub enum ServerMsg {
     /// `ConfirmJoin`; nobody is let in unasked.
     ///
     /// `key` is the joiner's whole device key, so the inviter's client adds
-    /// exactly that key to the session's chat once they are let in: from
-    /// [`CHAT_SINCE`](crate::CHAT_SINCE), `None` from an older daemon.
-    JoinAsked {
-        join: u64,
-        name: String,
-        fingerprint: Fingerprint,
-        code: String,
-        #[serde(default, skip_serializing_if = "shape::before_chat", deserialize_with = "shape::since_chat")]
-        key: Option<[u8; 32]>,
-    },
+    /// exactly that key to the session's chat once they are let in.
+    JoinAsked { join: u64, name: String, fingerprint: Fingerprint, code: String, key: Option<[u8; 32]> },
     /// How join `join` ended.
     JoinEnded { join: u64, outcome: JoinOutcome },
     /// The invite lets nobody in any more (used, expired, taken away,

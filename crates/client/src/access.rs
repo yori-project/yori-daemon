@@ -29,7 +29,7 @@ impl Client {
     /// `from` a network the machine is on or anywhere, through its home
     /// relay (its [`Invite::anywhere`] is then the
     /// `y1:` address they join at; refused by a machine that uses no
-    /// relay, and never asked of a daemon from before relays). An owner
+    /// relay). An owner
     /// of the machine only. The [`Invitation`] has the key code (shown
     /// once: the daemon keeps only its hash) and confirms, from this
     /// client, everyone who joins with it: nobody is let in unasked, and
@@ -91,7 +91,7 @@ impl Client {
     /// already: a [`Role::Viewer`] or an [`Role::Editor`].
     /// An owner of the machine only, over the network too. Answered once
     /// every connection of theirs has it: a driver lowered to Viewer
-    /// stops driving there and then. Needs [`Feature::Roles`](crate::Feature::Roles).
+    /// stops driving there and then.
     pub async fn set_role(&self, who: &str, session: &SessionId, role: Role) -> Result<(), Error> {
         let (core, who, session) = (self.core.clone(), who.to_string(), session.as_str().to_string());
         self.runtime.run(async move { core.set_role(&who, &session, role).await }).await?

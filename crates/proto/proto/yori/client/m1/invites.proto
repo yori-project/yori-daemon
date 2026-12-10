@@ -1,0 +1,123 @@
+// Invites: making one, waiting on it, listing and taking one away; on an
+// invite's channel, each join asked with it, its answer, how it ended, and
+// how the invite came to let nobody in any more.
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/people.proto";
+
+// Owner of the machine only. Invite someone to `session` as a Viewer or
+// an Editor, for `expires` seconds and one join: answered `Inviting` on a
+// channel of its own, with the key code.
+message Invite {
+  string session = 1;
+  Role role = 2;
+  uint32 expires = 3;
+}
+
+// Owner of the machine only. Confirm joins with live invite `invite`
+// from this connection: answered `Inviting` on a channel of its own,
+// without the code.
+message InviteWait {
+  uint64 invite = 1;
+}
+
+// Owner of the machine only. The live invites: answered `InviteList`.
+message Invites {}
+
+// The live invites.
+message InviteList {
+  repeated InviteInfo invites = 1;
+}
+
+// Owner of the machine only. Take live invite `invite` away: answered
+// `Done`.
+message InviteRemove {
+  uint64 invite = 1;
+}
+
+// On an invite's channel: let the joiner of join `join` in, or not.
+// Answered `Done`; how the join ended comes as `JoinEnded`.
+message ConfirmJoin {
+  uint64 join = 1;
+  bool yes = 2;
+}
+
+// A live invite: never its key code, which the daemon doesn't keep.
+message InviteInfo {
+  uint64 id = 1;
+  uint64 session = 2;
+  // The session's name, while it has terminals listed.
+  optional string session_name = 3;
+  // What it grants there: a Viewer or an Editor.
+  Role role = 4;
+  // When its key code stops working, in milliseconds since 1970.
+  uint64 expires_ms = 5;
+  // Joins left.
+  uint32 uses = 6;
+  // Its joins taken, of three, one under way among them.
+  uint32 failures = 7;
+  // A connection waits to confirm who joins with it.
+  bool waiting = 8;
+  // Seconds left before it expires, by the machine's own clock as it
+  // answered.
+  optional uint32 expires_in = 9;
+  // An invite for someone outside this machine's networks: the `y1:`
+  // address they join at.
+  optional string anywhere = 10;
+}
+
+// The first message on an invite's channel, answering `Invite` (with its
+// key code, the only time it is sent) or `InviteWait` (without).
+message Inviting {
+  InviteInfo invite = 1;
+  optional string code = 2;
+}
+
+// Someone wants to join with the invite: answer with `ConfirmJoin`.
+message JoinAsked {
+  uint64 join = 1;
+  // The name they offer: a label.
+  string name = 2;
+  // The fingerprint of the key they proved: 8 bytes.
+  bytes fingerprint = 3;
+  // The six digits their screen shows too.
+  string code = 4;
+  // The joiner's whole device key: 32 bytes.
+  optional bytes key = 5;
+}
+
+// How join `join` ended.
+message JoinEnded {
+  uint64 join = 1;
+  oneof outcome {
+    // They are a member of the session now.
+    LetIn let_in = 2;
+    // They weren't, and why: nothing was recorded.
+    string refused = 3;
+  }
+
+  message LetIn {}
+}
+
+// The invite lets nobody in any more, and how.
+message InviteOver {
+  oneof how {
+    // It was used: `by` (as this machine calls them now) joined.
+    string used_by = 1;
+    // Its time ran out.
+    Expired expired = 2;
+    // An Owner took it away.
+    Revoked revoked = 3;
+    // Three joins with it failed.
+    Failed failed = 4;
+    // Its session ended.
+    SessionEnded session_ended = 5;
+  }
+
+  message Expired {}
+  message Revoked {}
+  message Failed {}
+  message SessionEnded {}
+}

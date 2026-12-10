@@ -230,13 +230,6 @@ pub async fn rename(mut conn: Conn, who: String, name: String) -> Result<()> {
 /// a member's role in one session, which every connection of theirs takes
 /// at once. Said only once the daemon has done it.
 pub async fn role(mut conn: Conn, who: String, session: String, role: yori_proto::Role) -> Result<()> {
-    let there = conn.on.clone().unwrap_or_else(|| "this machine".into());
-    if !conn.capabilities.iter().any(|c| c == "roles") {
-        bail!(
-            "{there}'s yori is older and can't change a role: update it (`yori update`), or remove them and invite \
-             them again"
-        );
-    }
     let (asked, s) = (who.clone(), session.clone());
     conn.request(move |id| ClientMsg::MemberRole { id, who: asked, session: s, role }).await?;
     let word = match role {

@@ -3,6 +3,7 @@
 //! the connection is greeted; everything else in the client works with
 //! Yori's own messages, whichever it is.
 
+use super::unread::{Unread, UnreadKind};
 use crate::Error;
 use bytes::Bytes;
 use yori_proto::m1::{self, Told};
@@ -45,9 +46,9 @@ impl Speech {
         match self {
             Speech::Legacy { version } => match proto::decode_server_on(frame, version) {
                 Ok((channel, msg)) => Read::Message(channel, Box::new(msg)),
-                Err(_) => Read::Nothing,
+                Err(e) => unread(e),
             },
-            Speech::One => m1::decode_told(frame).map_or(Read::Nothing, read_told),
+            Speech::One => m1::decode_told(frame).map_or_else(unread, read_told),
         }
     }
 }
@@ -56,29 +57,55 @@ impl Speech {
 pub(super) enum Read {
     /// A message, on its channel.
     Message(u16, Box<ServerMsg>),
-    /// Event `seq`, whose change this client can't read: its listing
-    /// missed it, and takes a fresh snapshot.
-    ChangeUnread { seq: u64 },
-    /// A message on a channel other than 0 this client can't read, and
-    /// why: the answer to request `id` that opened `channel`, or (`id` 0)
-    /// one on a channel already open.
-    UnreadOnChannel { channel: u16, id: u64, why: String },
-    /// Nothing it can read: passed over.
-    Nothing,
+    /// Event `seq`, whose change this client can't read (`why`, for its
+    /// log): its listing missed it, and takes a fresh snapshot.
+    ChangeUnread { seq: u64, why: String },
+    /// A message on a channel other than 0 this client can't read, of the
+    /// envelope's `field`, and why: the answer to request `id` that opened
+    /// `channel`, or (`id` 0) one on a channel already open. Logged, and
+    /// the reader closes a channel an unreadable answer opened, and ends
+    /// whatever reads one already open.
+    UnreadOnChannel { channel: u16, id: u64, field: u32, why: String },
+    /// Something it can't read that answers no request: passed over, and
+    /// logged.
+    Unread(Unread),
+}
+
+/// A frame that doesn't decode, for `e`.
+fn unread(e: impl std::fmt::Display) -> Read {
+    Read::Unread(Unread { kind: UnreadKind::Frame, why: format!("{e:#}") })
 }
 
 /// What `told`, read in major 1, is to this client.
 pub(super) fn read_told(told: Told) -> Read {
-    let error = |id, message| Read::Message(0, Box::new(ServerMsg::Error { id: Some(id), message }));
     match told {
         Told::Message { channel, msg } => Read::Message(channel, Box::new(msg)),
         Told::Unsupported(unknown) => {
-            error(unknown.id, format!("the daemon doesn't know this request (field {})", unknown.field))
+            answer_error(unknown.id, format!("the daemon doesn't know this request (field {})", unknown.field))
         }
-        Told::Refused(refusal) => error(refusal.id, refusal.why),
-        Told::Unreadable { channel, id, why } if channel != 0 => Read::UnreadOnChannel { channel, id, why },
-        Told::Unreadable { id, why, .. } if id != 0 => error(id, format!("its answer couldn't be read: {why}")),
-        Told::ChangeUnread { seq, .. } => Read::ChangeUnread { seq },
-        Told::Unreadable { .. } | Told::Unknown => Read::Nothing,
+        Told::Refused(refusal) => answer_error(refusal.id, refusal.why),
+        Told::Unreadable { channel, id, field, why } => not_read(channel, id, field, why),
+        Told::Unknown { channel, id, field } => {
+            not_read(channel, id, field, format!("of a kind this build doesn't know (field {field})"))
+        }
+        Told::ChangeUnread { seq, why } => Read::ChangeUnread { seq, why },
     }
+}
+
+/// A message this client couldn't read, of the envelope's `field`, and
+/// why. An answer to request `id` on channel 0 is that request's error,
+/// where it is waited for; one on another channel is kept with it, for the
+/// reader; anything else is passed over, for the log.
+fn not_read(channel: u16, id: u64, field: u32, why: String) -> Read {
+    match (channel, id) {
+        (0, 0) => Read::Unread(Unread::message(channel, field, why)),
+        (0, id) => answer_error(id, format!("its answer couldn't be read: {why}")),
+        (channel, id) => Read::UnreadOnChannel { channel, id, field, why },
+    }
+}
+
+/// Request `id`'s error, saying `message`, on channel 0 where its answer
+/// is waited for.
+fn answer_error(id: u64, message: String) -> Read {
+    Read::Message(0, Box::new(ServerMsg::Error { id: Some(id), message }))
 }

@@ -1,6 +1,6 @@
 //! Pairing two machines, and the machines nearby.
 
-use crate::{Fingerprint, shape};
+use crate::Fingerprint;
 use serde::{Deserialize, Serialize};
 
 /// What a pairing's channel is (`Pairing`): this machine as the other
@@ -12,8 +12,7 @@ pub struct PairingInfo {
     /// A window: the seconds it stays open. `None` when this machine dials.
     pub window_secs: Option<u32>,
     /// A window opened for someone outside this machine's networks: the
-    /// `y1:` address they pair with. [`RELAY_SINCE`](crate::RELAY_SINCE), in the other side's shape.
-    #[serde(default, skip_serializing_if = "shape::before_relay", deserialize_with = "shape::since_relay")]
+    /// `y1:` address they pair with.
     pub anywhere: Option<String>,
 }
 
@@ -70,14 +69,8 @@ pub enum PairEnd {
     /// Paired: the other machine, as it is called here now, and the
     /// device that let this machine in there, as the other side named it
     /// (kept by the daemon already; none from a side that named none: a
-    /// dialer without `both`). `let_in_by` is chat's version
-    /// ([`CHAT_SINCE`](crate::CHAT_SINCE)), in the other side's shape.
-    Paired {
-        name: String,
-        fingerprint: Fingerprint,
-        #[serde(default, skip_serializing_if = "shape::before_chat", deserialize_with = "shape::since_chat")]
-        let_in_by: Option<[u8; 32]>,
-    },
+    /// dialer without `both`).
+    Paired { name: String, fingerprint: Fingerprint, let_in_by: Option<[u8; 32]> },
     /// Not paired, and why: nothing was recorded.
     Refused(String),
 }

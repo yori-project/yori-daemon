@@ -6,6 +6,8 @@
 
 use crate::support;
 
+mod access;
+
 use support::{Machine, Pane, find, until_listed, within};
 use yori_client::{Client, Error, Event, Size, StartTerminal, Started, TerminalId, TerminalState};
 
@@ -83,7 +85,7 @@ async fn the_daemons_build_is_the_same_in_either_major() {
 async fn a_request_major_one_doesnt_carry_yet_is_an_error_here_and_never_sent() {
     let m = Machine::new();
     let one = in_major_one(&m, "alice").await;
-    let asked = within("the machines", one.machines()).await;
+    let asked = within("how the last update went", one.last_update()).await;
     assert!(matches!(&asked, Err(Error::NotAnswered(why)) if why.contains("major 1")), "{asked:?}");
     // The connection is still there, and still answers what it carries.
     let started = start(&one, &["/bin/cat"]).await;

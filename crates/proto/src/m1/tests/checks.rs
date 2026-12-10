@@ -27,7 +27,7 @@ fn change_unread(frame: &[u8]) -> String {
 /// Why `frame`, a message on channel 0 answering request `id`, can't be read.
 fn unreadable(frame: &[u8], id: u64) -> String {
     match decode_told(frame).unwrap() {
-        Told::Unreadable { channel: 0, id: got, why } if got == id => why,
+        Told::Unreadable { channel: 0, id: got, why, .. } if got == id => why,
         other => panic!("read as {other:?}"),
     }
 }

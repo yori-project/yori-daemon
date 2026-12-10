@@ -3211,6 +3211,7 @@ dependencies = [
  "serde_json",
  "socket2",
  "tokio",
+ "tracing",
  "yori-chat",
  "yori-client",
  "yori-daemon",

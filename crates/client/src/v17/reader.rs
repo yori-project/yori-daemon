@@ -4,6 +4,7 @@
 use super::link::{Link, Opened, Opening, Route, Waiter};
 use super::listing::{Took, skip_change, take};
 use super::speech::Read;
+use super::unread::{Unread, UnreadKind, UnreadLog};
 use super::{Core, Rd, chat, exec, files, history, sharing};
 use crate::{Error, SessionId};
 use std::sync::Arc;
@@ -15,27 +16,29 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 /// requests, events to the listing, a terminal's messages to its channel.
 pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<Core>) {
     let mut gone = link.gone.subscribe();
+    let mut unread = UnreadLog::default();
     loop {
         let frame = tokio::select! {
             frame = proto::recv_frame(&mut rd) => frame,
             _ = gone.wait_for(|g| *g) => break,
         };
         let Ok(Some(frame)) = frame else { break };
-        // A message this build can't read (another version's daemon) is
-        // passed over; the rest go on.
+        // What this build can't read is logged, and the rest go on.
         let (channel, msg) = match link.speech.read(&frame) {
             Read::Message(channel, msg) => (channel, *msg),
-            Read::ChangeUnread { seq } => {
-                if skip_change(&mut core.listing.lock().unwrap(), seq) == Took::Gap {
-                    resubscribe(&link, &core);
-                }
+            Read::ChangeUnread { seq, why } => {
+                change_unread(&link, &core, &mut unread, seq, why);
                 continue;
             }
-            Read::UnreadOnChannel { channel, id, why } => {
+            Read::Unread(what) => {
+                unread.log(&what, "passed over");
+                continue;
+            }
+            Read::UnreadOnChannel { channel, id, field, why } => {
+                unread.log(&Unread::message(channel, field, &why), after_unread_on_channel(id));
                 unread_on_channel(&link, channel, id, &why);
                 continue;
             }
-            Read::Nothing => continue,
         };
         if channel == 0 {
             core.told_as_an_owner(&msg);
@@ -46,6 +49,27 @@ pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<C
     }
     link.end();
     core.lost(&link);
+}
+
+/// Event `seq`, whose change couldn't be read (`why`): its listing moves
+/// past it, and is read afresh unless it is already, or is past it.
+fn change_unread(link: &Arc<Link>, core: &Core, unread: &mut UnreadLog, seq: u64, why: String) {
+    let took = skip_change(&mut core.listing.lock().unwrap(), seq);
+    let unread_change = Unread { kind: UnreadKind::Change, why: format!("event {seq}'s change, {why}") };
+    unread.log(&unread_change, after_unread_change(&took));
+    if took == Took::Gap {
+        resubscribe(link, core);
+    }
+}
+
+/// What follows a change that couldn't be read, as the listing `took` it.
+pub(super) fn after_unread_change(took: &Took) -> &'static str {
+    match took {
+        Took::Gap => "the sessions are listed afresh",
+        Took::Same | Took::Changed => {
+            "passed over: the sessions are being listed afresh already, or the listing is past it"
+        }
+    }
 }
 
 fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
@@ -124,6 +148,15 @@ fn unread_on_channel(link: &Arc<Link>, channel: u16, id: u64, why: &str) {
     }
     link.close_soon(channel);
     answer_waiter(link, ServerMsg::Error { id: Some(id), message: format!("its answer couldn't be read: {why}") });
+}
+
+/// What follows a message on a channel other than 0 that couldn't be
+/// read, answering request `id` (0 for none) ([`unread_on_channel`]).
+fn after_unread_on_channel(id: u64) -> &'static str {
+    match id {
+        0 => "an error to what reads its channel",
+        _ => "its request's error, and the channel it opened closed",
+    }
 }
 
 /// Answer the request `msg` answers, if one waits for it. One waiting for

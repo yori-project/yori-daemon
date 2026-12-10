@@ -4,7 +4,6 @@
 use super::{Core, Way, home_socket};
 use crate::Error;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use yori_proto as proto;
@@ -36,25 +35,18 @@ impl Core {
     /// Tell this home's own daemon what `told` says of the machine with
     /// `key`, on a connection of its own that ends here: never one that
     /// starts the daemon, nor one this client keeps ([`home_socket::tell_home_at`]).
-    /// Notes whether it keeps when a machine was reached.
     async fn tell_home(&self, key: [u8; 32], told: crate::reach::Told) -> Result<(), Error> {
-        let keeps = home_socket::tell_home_at(&self.daemon.socket(), &self.name, key, told).await?;
-        self.home_keeps_seen.store(keeps, Ordering::Relaxed);
-        Ok(())
+        home_socket::tell_home_at(&self.daemon.socket(), &self.name, key, told).await
     }
 
     /// Tell this home's own daemon, in the background, that the machine
     /// this client dials answered just now, so it keeps when it was last
     /// reached, across restarts, for every client of the home, saying the kind
     /// of reach it is (`kind`): only one that got in forgets a refusal. Said as
-    /// it gets in (to any daemon, whose meaning is unchanged), and as it goes
-    /// on answering or its connection ends only to a daemon that keeps it. Its
+    /// it gets in, as it goes on answering, and as its connection ends. Its
     /// daemon writes it at most once every [`proto::MACHINE_SEEN_EVERY`]
     /// seconds.
     pub(super) fn tell_reached(self: &Arc<Self>, kind: proto::ReachKind) {
-        if kind != proto::ReachKind::GotIn && !self.home_keeps_seen.load(Ordering::Relaxed) {
-            return;
-        }
         self.tell(crate::reach::Told::Reached(kind), None);
     }
 

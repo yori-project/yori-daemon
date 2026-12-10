@@ -28,7 +28,7 @@ fn refused(message: ToDaemon) -> String {
 fn unreadable(message: FromDaemon) -> String {
     let frame = wire::FromDaemon { channel: 0, id: 8, message: Some(message) }.encode_to_vec();
     match decode_told(&frame).unwrap() {
-        Told::Unreadable { channel: 0, id: 8, why } => why,
+        Told::Unreadable { channel: 0, id: 8, why, .. } => why,
         other => panic!("read as {other:?}"),
     }
 }
@@ -90,7 +90,7 @@ fn a_refusal_for_a_reason_this_build_doesnt_know_answers_its_request_so() {
     // `chat_refused` (116), holding its field 90, which no release has.
     frame.extend([0xa2, 0x07, 3, 0xd2, 0x05, 0]);
     match decode_told(&frame).unwrap() {
-        Told::Unreadable { channel: 0, id: 8, why } => assert_eq!(why, "why it was refused is missing"),
+        Told::Unreadable { channel: 0, id: 8, why, .. } => assert_eq!(why, "why it was refused is missing"),
         other => panic!("read as {other:?}"),
     }
 }

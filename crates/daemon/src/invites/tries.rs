@@ -64,6 +64,6 @@ impl Daemon {
             }
             Err(e) => log!(self.config.log, "yori: invite {} couldn't be taken away: {e:#}", show_id(id)),
         }
-        self.invite_ended(id, InviteEnd::Failed, "3 joins with it failed, so it was revoked").await;
+        self.invite_ended(id, InviteEnd::Failed).await;
     }
 }

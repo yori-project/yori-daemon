@@ -108,6 +108,9 @@ subtle = "2"
 zeroize = "1"
 # Checking a release's minisign signature.
 minisign-verify = "0.3"
+# Logs (standards.md, Logging): the facade alone, which the QUIC stack
+# already brings; what prints them is the program's to install.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 # Signing stand-in releases in tests, as the release pipeline's minisign does.
 minisign = { version = "0.9", default-features = false }
 

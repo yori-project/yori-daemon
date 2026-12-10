@@ -5,6 +5,7 @@ syntax = "proto3";
 
 package yori.client.m1;
 
+import "yori/client/m1/machines.proto";
 import "yori/client/m1/people.proto";
 import "yori/client/m1/structure.proto";
 import "yori/client/m1/terminals.proto";
@@ -109,6 +110,10 @@ message Change {
     OwnRole role = 7;
     // Whether a session is shared changed.
     Shared shared = 8;
+
+    // The machines this home dials changed: an Owner's client that shows
+    // them asks `Machines` again.
+    MachinesChanged machines = 60;
 
     // Structure and pins, and the private move.
     SessionStructure structure = 160;

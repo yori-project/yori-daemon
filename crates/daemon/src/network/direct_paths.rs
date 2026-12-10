@@ -6,7 +6,7 @@
 use crate::{Conn, Daemon, TaskGuard};
 use std::sync::{Arc, Weak};
 use yori_net::relay::SystemNetworks;
-use yori_proto::{self as proto, DirectPaths, ServerMsg};
+use yori_proto::{DirectPaths, ServerMsg};
 
 impl Daemon {
     /// Off while the networks its listeners or its own dials act on can't
@@ -22,10 +22,9 @@ impl Daemon {
     /// Tell `conn` whether direct paths are on now, before anything it
     /// asks is answered, and again each time that changes, until the task
     /// this returns is dropped: an Owner of the machine on its own socket
-    /// only (whose app shows this machine's networks), and only a client
-    /// that reads `DirectPaths`.
+    /// only, whose app shows this machine's networks.
     pub(crate) async fn tell_direct_paths(self: &Arc<Self>, conn: &Conn) -> Option<TaskGuard> {
-        if !conn.grant.owns_machine() || conn.peer.is_network() || conn.version < proto::CHAT_SINCE {
+        if !conn.grant.owns_machine() || conn.peer.is_network() {
             return None;
         }
         let out = conn.out.clone();

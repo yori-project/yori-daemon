@@ -4,7 +4,7 @@ mod request;
 
 use crate::{
     Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PinEdit,
-    ReachKind, Replace, Resume, Role, SshAddress, Stamp, relay, shape,
+    ReachKind, Replace, Resume, Role, SshAddress, Stamp, relay,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -332,9 +332,7 @@ pub enum ClientMsg {
         /// The device that let this home in there, as a join's answer named
         /// it ([`letter`](crate::letter)): kept by the daemon with the machine's record, for
         /// the sessions `gives` names (every one, for an Owner). None erases
-        /// no letter kept. Chat's version ([`CHAT_SINCE`](crate::CHAT_SINCE)), in the other
-        /// side's shape.
-        #[serde(default, skip_serializing_if = "shape::before_chat", deserialize_with = "shape::since_chat")]
+        /// no letter kept.
         let_in_by: Option<[u8; 32]>,
     },
     /// Owner of the machine only. Dial `who` (a machine's name, key, or a

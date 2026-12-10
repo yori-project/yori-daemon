@@ -50,7 +50,7 @@ impl Daemon {
         drop(_one);
         closing.end().await;
         for invite in forgotten.invites {
-            self.invite_ended(invite, InviteEnd::SessionEnded, "its session ended").await;
+            self.invite_ended(invite, InviteEnd::SessionEnded).await;
         }
     }
 
@@ -104,7 +104,7 @@ impl Daemon {
             if let Some(session) = sessions.get(&id) {
                 self.record_in(*session, Happened::InviteEnded { invite: id, how: InviteEnd::Expired, by: None });
             }
-            self.invite_ended(id, InviteEnd::Expired, "it expired").await;
+            self.invite_ended(id, InviteEnd::Expired).await;
         }
         Ok(())
     }

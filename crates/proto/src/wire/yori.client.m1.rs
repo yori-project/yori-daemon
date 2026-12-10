@@ -2412,6 +2412,1851 @@ impl ::prost::Name for Unsupported {
         "/yori.client.m1.Unsupported".into()
     }
 }
+/// Owner of the machine only. Invite someone to `session` as a Viewer or
+/// an Editor, for `expires` seconds and one join: answered `Inviting` on a
+/// channel of its own, with the key code.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Invite {
+    #[prost(string, tag = "1")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(enumeration = "Role", tag = "2")]
+    pub role: i32,
+    #[prost(uint32, tag = "3")]
+    pub expires: u32,
+}
+impl ::prost::Name for Invite {
+    const NAME: &'static str = "Invite";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Invite".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Invite".into()
+    }
+}
+/// Owner of the machine only. Confirm joins with live invite `invite`
+/// from this connection: answered `Inviting` on a channel of its own,
+/// without the code.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InviteWait {
+    #[prost(uint64, tag = "1")]
+    pub invite: u64,
+}
+impl ::prost::Name for InviteWait {
+    const NAME: &'static str = "InviteWait";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.InviteWait".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.InviteWait".into()
+    }
+}
+/// Owner of the machine only. The live invites: answered `InviteList`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Invites {}
+impl ::prost::Name for Invites {
+    const NAME: &'static str = "Invites";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Invites".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Invites".into()
+    }
+}
+/// The live invites.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct InviteList {
+    #[prost(message, repeated, tag = "1")]
+    pub invites: ::prost::alloc::vec::Vec<InviteInfo>,
+}
+impl ::prost::Name for InviteList {
+    const NAME: &'static str = "InviteList";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.InviteList".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.InviteList".into()
+    }
+}
+/// Owner of the machine only. Take live invite `invite` away: answered
+/// `Done`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InviteRemove {
+    #[prost(uint64, tag = "1")]
+    pub invite: u64,
+}
+impl ::prost::Name for InviteRemove {
+    const NAME: &'static str = "InviteRemove";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.InviteRemove".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.InviteRemove".into()
+    }
+}
+/// On an invite's channel: let the joiner of join `join` in, or not.
+/// Answered `Done`; how the join ended comes as `JoinEnded`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConfirmJoin {
+    #[prost(uint64, tag = "1")]
+    pub join: u64,
+    #[prost(bool, tag = "2")]
+    pub yes: bool,
+}
+impl ::prost::Name for ConfirmJoin {
+    const NAME: &'static str = "ConfirmJoin";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ConfirmJoin".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ConfirmJoin".into()
+    }
+}
+/// A live invite: never its key code, which the daemon doesn't keep.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InviteInfo {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(uint64, tag = "2")]
+    pub session: u64,
+    /// The session's name, while it has terminals listed.
+    #[prost(string, optional, tag = "3")]
+    pub session_name: ::core::option::Option<::prost::alloc::string::String>,
+    /// What it grants there: a Viewer or an Editor.
+    #[prost(enumeration = "Role", tag = "4")]
+    pub role: i32,
+    /// When its key code stops working, in milliseconds since 1970.
+    #[prost(uint64, tag = "5")]
+    pub expires_ms: u64,
+    /// Joins left.
+    #[prost(uint32, tag = "6")]
+    pub uses: u32,
+    /// Its joins taken, of three, one under way among them.
+    #[prost(uint32, tag = "7")]
+    pub failures: u32,
+    /// A connection waits to confirm who joins with it.
+    #[prost(bool, tag = "8")]
+    pub waiting: bool,
+    /// Seconds left before it expires, by the machine's own clock as it
+    /// answered.
+    #[prost(uint32, optional, tag = "9")]
+    pub expires_in: ::core::option::Option<u32>,
+    /// An invite for someone outside this machine's networks: the `y1:`
+    /// address they join at.
+    #[prost(string, optional, tag = "10")]
+    pub anywhere: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for InviteInfo {
+    const NAME: &'static str = "InviteInfo";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.InviteInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.InviteInfo".into()
+    }
+}
+/// The first message on an invite's channel, answering `Invite` (with its
+/// key code, the only time it is sent) or `InviteWait` (without).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Inviting {
+    #[prost(message, optional, tag = "1")]
+    pub invite: ::core::option::Option<InviteInfo>,
+    #[prost(string, optional, tag = "2")]
+    pub code: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for Inviting {
+    const NAME: &'static str = "Inviting";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Inviting".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Inviting".into()
+    }
+}
+/// Someone wants to join with the invite: answer with `ConfirmJoin`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct JoinAsked {
+    #[prost(uint64, tag = "1")]
+    pub join: u64,
+    /// The name they offer: a label.
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    /// The fingerprint of the key they proved: 8 bytes.
+    #[prost(bytes = "vec", tag = "3")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    /// The six digits their screen shows too.
+    #[prost(string, tag = "4")]
+    pub code: ::prost::alloc::string::String,
+    /// The joiner's whole device key: 32 bytes.
+    #[prost(bytes = "vec", optional, tag = "5")]
+    pub key: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+}
+impl ::prost::Name for JoinAsked {
+    const NAME: &'static str = "JoinAsked";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.JoinAsked".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.JoinAsked".into()
+    }
+}
+/// How join `join` ended.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct JoinEnded {
+    #[prost(uint64, tag = "1")]
+    pub join: u64,
+    #[prost(oneof = "join_ended::Outcome", tags = "2, 3")]
+    pub outcome: ::core::option::Option<join_ended::Outcome>,
+}
+/// Nested message and enum types in `JoinEnded`.
+pub mod join_ended {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct LetIn {}
+    impl ::prost::Name for LetIn {
+        const NAME: &'static str = "LetIn";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.JoinEnded.LetIn".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.JoinEnded.LetIn".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        /// They are a member of the session now.
+        #[prost(message, tag = "2")]
+        LetIn(LetIn),
+        /// They weren't, and why: nothing was recorded.
+        #[prost(string, tag = "3")]
+        Refused(::prost::alloc::string::String),
+    }
+}
+impl ::prost::Name for JoinEnded {
+    const NAME: &'static str = "JoinEnded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.JoinEnded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.JoinEnded".into()
+    }
+}
+/// The invite lets nobody in any more, and how.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InviteOver {
+    #[prost(oneof = "invite_over::How", tags = "1, 2, 3, 4, 5")]
+    pub how: ::core::option::Option<invite_over::How>,
+}
+/// Nested message and enum types in `InviteOver`.
+pub mod invite_over {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Expired {}
+    impl ::prost::Name for Expired {
+        const NAME: &'static str = "Expired";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.InviteOver.Expired".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.InviteOver.Expired".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Revoked {}
+    impl ::prost::Name for Revoked {
+        const NAME: &'static str = "Revoked";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.InviteOver.Revoked".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.InviteOver.Revoked".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Failed {}
+    impl ::prost::Name for Failed {
+        const NAME: &'static str = "Failed";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.InviteOver.Failed".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.InviteOver.Failed".into()
+        }
+    }
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct SessionEnded {}
+    impl ::prost::Name for SessionEnded {
+        const NAME: &'static str = "SessionEnded";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.InviteOver.SessionEnded".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.InviteOver.SessionEnded".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum How {
+        /// It was used: `by` (as this machine calls them now) joined.
+        #[prost(string, tag = "1")]
+        UsedBy(::prost::alloc::string::String),
+        /// Its time ran out.
+        #[prost(message, tag = "2")]
+        Expired(Expired),
+        /// An Owner took it away.
+        #[prost(message, tag = "3")]
+        Revoked(Revoked),
+        /// Three joins with it failed.
+        #[prost(message, tag = "4")]
+        Failed(Failed),
+        /// Its session ended.
+        #[prost(message, tag = "5")]
+        SessionEnded(SessionEnded),
+    }
+}
+impl ::prost::Name for InviteOver {
+    const NAME: &'static str = "InviteOver";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.InviteOver".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.InviteOver".into()
+    }
+}
+/// This machine's name, fingerprint and key: answered `KeyInfo`. With `new`
+/// (Owner of the machine only), a new key replaces it first: every machine
+/// that trusted the old one must pair again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Key {
+    #[prost(bool, tag = "1")]
+    pub new: bool,
+}
+impl ::prost::Name for Key {
+    const NAME: &'static str = "Key";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Key".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Key".into()
+    }
+}
+/// This machine as other machines know it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KeyInfo {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    /// 8 bytes.
+    #[prost(bytes = "vec", tag = "2")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    /// The public key's 32 bytes.
+    #[prost(bytes = "vec", tag = "3")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for KeyInfo {
+    const NAME: &'static str = "KeyInfo";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.KeyInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.KeyInfo".into()
+    }
+}
+/// Owner of the machine only. Who may connect here: answered `TrustInfo`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Trust {}
+impl ::prost::Name for Trust {
+    const NAME: &'static str = "Trust";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Trust".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Trust".into()
+    }
+}
+/// Who may connect here.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TrustInfo {
+    /// Owners of this machine: its owner's own devices.
+    #[prost(message, repeated, tag = "1")]
+    pub devices: ::prost::alloc::vec::Vec<TrustedDevice>,
+    /// People with roles in some sessions.
+    #[prost(message, repeated, tag = "2")]
+    pub members: ::prost::alloc::vec::Vec<TrustedMember>,
+}
+impl ::prost::Name for TrustInfo {
+    const NAME: &'static str = "TrustInfo";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TrustInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TrustInfo".into()
+    }
+}
+/// A device trusted as an Owner of this machine.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TrustedDevice {
+    /// Its name here: a label.
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    #[prost(enumeration = "trusted_device::Added", tag = "4")]
+    pub added: i32,
+    /// When it was added, in milliseconds since 1970.
+    #[prost(uint64, tag = "5")]
+    pub since_ms: u64,
+    /// When it last connected, in milliseconds since 1970, if it has.
+    #[prost(uint64, optional, tag = "6")]
+    pub last_seen_ms: ::core::option::Option<u64>,
+}
+/// Nested message and enum types in `TrustedDevice`.
+pub mod trusted_device {
+    /// How it came to be trusted.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Added {
+        Unspecified = 0,
+        /// Paired, matching a code on both screens.
+        Pair = 1,
+        /// Added on this machine (`yori trust add`).
+        Ssh = 2,
+    }
+    impl Added {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "ADDED_UNSPECIFIED",
+                Self::Pair => "ADDED_PAIR",
+                Self::Ssh => "ADDED_SSH",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "ADDED_UNSPECIFIED" => Some(Self::Unspecified),
+                "ADDED_PAIR" => Some(Self::Pair),
+                "ADDED_SSH" => Some(Self::Ssh),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for TrustedDevice {
+    const NAME: &'static str = "TrustedDevice";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TrustedDevice".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TrustedDevice".into()
+    }
+}
+/// Someone with a role in some sessions.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TrustedMember {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    /// When they were first let in, in milliseconds since 1970.
+    #[prost(uint64, tag = "4")]
+    pub since_ms: u64,
+    #[prost(message, repeated, tag = "5")]
+    pub sessions: ::prost::alloc::vec::Vec<MemberSession>,
+}
+impl ::prost::Name for TrustedMember {
+    const NAME: &'static str = "TrustedMember";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TrustedMember".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TrustedMember".into()
+    }
+}
+/// A role in one session.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MemberSession {
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    /// Its name, while it has terminals listed.
+    #[prost(string, optional, tag = "2")]
+    pub name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(enumeration = "Role", tag = "3")]
+    pub role: i32,
+}
+impl ::prost::Name for MemberSession {
+    const NAME: &'static str = "MemberSession";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MemberSession".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MemberSession".into()
+    }
+}
+/// Owner of the machine only. Stop trusting `who` (a name, or a unique
+/// prefix of a fingerprint), entirely or only in `session`; with `check`,
+/// only say what would end. Answered `Untrusted`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Untrust {
+    #[prost(string, tag = "1")]
+    pub who: ::prost::alloc::string::String,
+    #[prost(string, optional, tag = "2")]
+    pub session: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bool, tag = "3")]
+    pub check: bool,
+}
+impl ::prost::Name for Untrust {
+    const NAME: &'static str = "Untrust";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Untrust".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Untrust".into()
+    }
+}
+/// Who was untrusted, and what ended (or would end).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Untrusted {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    /// Nothing is left of it here: its key may no longer connect.
+    #[prost(bool, tag = "4")]
+    pub entirely: bool,
+    /// The sessions it lost its role in.
+    #[prost(string, repeated, tag = "5")]
+    pub sessions: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How many of its connections were closed, having nothing left.
+    #[prost(uint32, tag = "6")]
+    pub disconnected: u32,
+    /// The terminals it had attached where it lost its role, and those it
+    /// drove.
+    #[prost(string, repeated, tag = "7")]
+    pub watching: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, repeated, tag = "8")]
+    pub driving: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+impl ::prost::Name for Untrusted {
+    const NAME: &'static str = "Untrusted";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Untrusted".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Untrusted".into()
+    }
+}
+/// Owner of the machine only. Call `who` `name` here: answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TrustName {
+    #[prost(string, tag = "1")]
+    pub who: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for TrustName {
+    const NAME: &'static str = "TrustName";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TrustName".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TrustName".into()
+    }
+}
+/// On this machine's own socket only: trust `key` as a device, an Owner of
+/// this machine, called `name`. Answered `TrustedDevice`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TrustAdd {
+    #[prost(bytes = "vec", tag = "1")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for TrustAdd {
+    const NAME: &'static str = "TrustAdd";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TrustAdd".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TrustAdd".into()
+    }
+}
+/// Owner of the machine only. Give member `who` `role` in `session`, where
+/// they have one: a Viewer or an Editor. Answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MemberRole {
+    #[prost(string, tag = "1")]
+    pub who: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub session: ::prost::alloc::string::String,
+    #[prost(enumeration = "Role", tag = "3")]
+    pub role: i32,
+}
+impl ::prost::Name for MemberRole {
+    const NAME: &'static str = "MemberRole";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MemberRole".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MemberRole".into()
+    }
+}
+/// Who has access to this machine changed: a client that shows it asks
+/// `Trust` and `Invites` again. No event: it takes no seq.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AccessChanged {}
+impl ::prost::Name for AccessChanged {
+    const NAME: &'static str = "AccessChanged";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AccessChanged".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AccessChanged".into()
+    }
+}
+/// Owner of the machine only: answered `MachineList`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Machines {}
+impl ::prost::Name for Machines {
+    const NAME: &'static str = "Machines";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Machines".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Machines".into()
+    }
+}
+/// The machines this home dials.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MachineList {
+    #[prost(message, repeated, tag = "1")]
+    pub machines: ::prost::alloc::vec::Vec<MachineInfo>,
+}
+impl ::prost::Name for MachineList {
+    const NAME: &'static str = "MachineList";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineList".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineList".into()
+    }
+}
+/// A machine this home dials.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MachineInfo {
+    /// Its name here: a label, unique among the machines.
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    /// Where it is dialed, in order.
+    #[prost(string, repeated, tag = "4")]
+    pub addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, optional, tag = "5")]
+    pub gives: ::core::option::Option<Gives>,
+    /// When it was added, in milliseconds since 1970.
+    #[prost(uint64, tag = "6")]
+    pub since_ms: u64,
+    /// It refused this home's key, as a client of this home was told.
+    #[prost(message, optional, tag = "7")]
+    pub refused: ::core::option::Option<MachineRefused>,
+    /// How this home reaches it over SSH to open its folders in an editor.
+    #[prost(message, optional, tag = "8")]
+    pub ssh: ::core::option::Option<SshAddress>,
+    /// How many seconds ago a client of this home last reached it, by this
+    /// daemon's clock as it answered.
+    #[prost(uint64, optional, tag = "9")]
+    pub seen_ago: ::core::option::Option<u64>,
+    /// Its home relay as it told, or why it has none; none while it has told
+    /// nothing.
+    #[prost(message, optional, tag = "10")]
+    pub relay: ::core::option::Option<machine_info::Relay>,
+    /// Who let this home in there.
+    #[prost(message, repeated, tag = "11")]
+    pub let_in: ::prost::alloc::vec::Vec<Letter>,
+}
+/// Nested message and enum types in `MachineInfo`.
+pub mod machine_info {
+    /// A machine's home relay as this home keeps it, or why it has none.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Relay {
+        #[prost(oneof = "relay::Relay", tags = "1, 2")]
+        pub relay: ::core::option::Option<relay::Relay>,
+    }
+    /// Nested message and enum types in `Relay`.
+    pub mod relay {
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Relay {
+            #[prost(message, tag = "1")]
+            At(super::super::MachineRelay),
+            #[prost(enumeration = "super::super::NoRelay", tag = "2")]
+            None(i32),
+        }
+    }
+    impl ::prost::Name for Relay {
+        const NAME: &'static str = "Relay";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.MachineInfo.Relay".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.MachineInfo.Relay".into()
+        }
+    }
+}
+impl ::prost::Name for MachineInfo {
+    const NAME: &'static str = "MachineInfo";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineInfo".into()
+    }
+}
+/// What a machine gives the home that dials it.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Gives {
+    #[prost(oneof = "gives::Gives", tags = "1, 2")]
+    pub gives: ::core::option::Option<gives::Gives>,
+}
+/// Nested message and enum types in `Gives`.
+pub mod gives {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Owner {}
+    impl ::prost::Name for Owner {
+        const NAME: &'static str = "Owner";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Gives.Owner".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Gives.Owner".into()
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Sessions {
+        #[prost(message, repeated, tag = "1")]
+        pub sessions: ::prost::alloc::vec::Vec<super::MemberSession>,
+    }
+    impl ::prost::Name for Sessions {
+        const NAME: &'static str = "Sessions";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Gives.Sessions".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Gives.Sessions".into()
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Gives {
+        /// Owner of that machine.
+        #[prost(message, tag = "1")]
+        Owner(Owner),
+        /// A role in each of these sessions there.
+        #[prost(message, tag = "2")]
+        Sessions(Sessions),
+    }
+}
+impl ::prost::Name for Gives {
+    const NAME: &'static str = "Gives";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Gives".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Gives".into()
+    }
+}
+/// What a machine said when it refused this home's key.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachineRefused {
+    /// Its words, as peer text.
+    #[prost(string, tag = "1")]
+    pub why: ::prost::alloc::string::String,
+    /// When it first refused, in milliseconds since 1970.
+    #[prost(uint64, tag = "2")]
+    pub since_ms: u64,
+}
+impl ::prost::Name for MachineRefused {
+    const NAME: &'static str = "MachineRefused";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineRefused".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineRefused".into()
+    }
+}
+/// Where ssh goes, as a person typed it, and the port, only when one was
+/// given.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SshAddress {
+    #[prost(string, tag = "1")]
+    pub address: ::prost::alloc::string::String,
+    #[prost(uint32, optional, tag = "2")]
+    pub port: ::core::option::Option<u32>,
+}
+impl ::prost::Name for SshAddress {
+    const NAME: &'static str = "SshAddress";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SshAddress".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SshAddress".into()
+    }
+}
+/// A machine's home relay as the home that dials it keeps it.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachineRelay {
+    #[prost(string, tag = "1")]
+    pub relay: ::prost::alloc::string::String,
+    /// This home dials the machine through it, as well as at its addresses.
+    #[prost(bool, tag = "2")]
+    pub on: bool,
+    /// This home has no address of the machine's own: only its relay
+    /// reaches it.
+    #[prost(bool, tag = "3")]
+    pub relay_only: bool,
+}
+impl ::prost::Name for MachineRelay {
+    const NAME: &'static str = "MachineRelay";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineRelay".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineRelay".into()
+    }
+}
+/// The device whose word let this home in on a machine, and the sessions
+/// it covers.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Letter {
+    /// The device's 32-byte key.
+    #[prost(bytes = "vec", tag = "1")]
+    pub device: ::prost::alloc::vec::Vec<u8>,
+    #[prost(message, optional, tag = "2")]
+    pub covers: ::core::option::Option<letter::Covers>,
+    /// It is that machine's own device key.
+    #[prost(bool, tag = "3")]
+    pub machine_itself: bool,
+}
+/// Nested message and enum types in `Letter`.
+pub mod letter {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Covers {
+        #[prost(oneof = "covers::Covers", tags = "1, 2")]
+        pub covers: ::core::option::Option<covers::Covers>,
+    }
+    /// Nested message and enum types in `Covers`.
+    pub mod covers {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+        pub struct Every {}
+        impl ::prost::Name for Every {
+            const NAME: &'static str = "Every";
+            const PACKAGE: &'static str = "yori.client.m1";
+            fn full_name() -> ::prost::alloc::string::String {
+                "yori.client.m1.Letter.Covers.Every".into()
+            }
+            fn type_url() -> ::prost::alloc::string::String {
+                "/yori.client.m1.Letter.Covers.Every".into()
+            }
+        }
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Covers {
+            /// Every session: a pairing let this home in as an owner.
+            #[prost(message, tag = "1")]
+            Every(Every),
+            /// One session, by id: a join let this home in there.
+            #[prost(uint64, tag = "2")]
+            Session(u64),
+        }
+    }
+    impl ::prost::Name for Covers {
+        const NAME: &'static str = "Covers";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Letter.Covers".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Letter.Covers".into()
+        }
+    }
+}
+impl ::prost::Name for Letter {
+    const NAME: &'static str = "Letter";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Letter".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Letter".into()
+    }
+}
+/// On this machine's own socket only: dial `key` as a machine called
+/// (about) `name`, at `addresses`, giving this home `gives` there.
+/// Answered with the machine as it is listed now.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct MachineAdd {
+    #[prost(bytes = "vec", tag = "1")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(string, repeated, tag = "3")]
+    pub addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, optional, tag = "4")]
+    pub gives: ::core::option::Option<Gives>,
+    /// The device that let this home in there, as a join's answer named it:
+    /// 32 bytes.
+    #[prost(bytes = "vec", optional, tag = "5")]
+    pub let_in_by: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+}
+impl ::prost::Name for MachineAdd {
+    const NAME: &'static str = "MachineAdd";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineAdd".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineAdd".into()
+    }
+}
+/// Owner of the machine only. Dial `who` no more: answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachineRemove {
+    #[prost(string, tag = "1")]
+    pub who: ::prost::alloc::string::String,
+}
+impl ::prost::Name for MachineRemove {
+    const NAME: &'static str = "MachineRemove";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineRemove".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineRemove".into()
+    }
+}
+/// Owner of the machine only. Call machine `who` `name` here: answered
+/// `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachineName {
+    #[prost(string, tag = "1")]
+    pub who: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for MachineName {
+    const NAME: &'static str = "MachineName";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineName".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineName".into()
+    }
+}
+/// On this machine's own socket only. What a client of this home was told
+/// dialing the machine whose key is `key`: refused, and why; or let in.
+/// Answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachineReached {
+    #[prost(bytes = "vec", tag = "1")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, optional, tag = "2")]
+    pub refused: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for MachineReached {
+    const NAME: &'static str = "MachineReached";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineReached".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineReached".into()
+    }
+}
+/// On this machine's own socket only. What kind of reach of the machine
+/// whose key is `key` a client of this home tells. Answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReachedMachine {
+    #[prost(bytes = "vec", tag = "1")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    #[prost(enumeration = "ReachKind", tag = "2")]
+    pub kind: i32,
+}
+impl ::prost::Name for ReachedMachine {
+    const NAME: &'static str = "ReachedMachine";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ReachedMachine".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ReachedMachine".into()
+    }
+}
+/// On this machine's own socket only. Give machine `who` the SSH address
+/// this home opens its folders over, or with none take it away. Answered
+/// `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachineSsh {
+    #[prost(string, tag = "1")]
+    pub who: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub ssh: ::core::option::Option<SshAddress>,
+}
+impl ::prost::Name for MachineSsh {
+    const NAME: &'static str = "MachineSsh";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachineSsh".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachineSsh".into()
+    }
+}
+/// The event that the machines this home dials changed: an Owner's client
+/// that shows them asks `Machines` again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachinesChanged {}
+impl ::prost::Name for MachinesChanged {
+    const NAME: &'static str = "MachinesChanged";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.MachinesChanged".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.MachinesChanged".into()
+    }
+}
+/// Why a machine has no home relay, as its daemon tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum NoRelay {
+    Unspecified = 0,
+    /// Its owner turned relays off.
+    Off = 1,
+    /// None is set, and Yori's hosted relay has no name yet.
+    Unnamed = 2,
+}
+impl NoRelay {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "NO_RELAY_UNSPECIFIED",
+            Self::Off => "NO_RELAY_OFF",
+            Self::Unnamed => "NO_RELAY_UNNAMED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "NO_RELAY_UNSPECIFIED" => Some(Self::Unspecified),
+            "NO_RELAY_OFF" => Some(Self::Off),
+            "NO_RELAY_UNNAMED" => Some(Self::Unnamed),
+            _ => None,
+        }
+    }
+}
+/// What a client of this home tells of a machine it holds a connection to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ReachKind {
+    Unspecified = 0,
+    /// It got in now.
+    GotIn = 1,
+    /// A connection that got in earlier still answers.
+    Answering = 2,
+    /// A connection that got in earlier answered until it ended.
+    Ended = 3,
+}
+impl ReachKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "REACH_KIND_UNSPECIFIED",
+            Self::GotIn => "REACH_KIND_GOT_IN",
+            Self::Answering => "REACH_KIND_ANSWERING",
+            Self::Ended => "REACH_KIND_ENDED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "REACH_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "REACH_KIND_GOT_IN" => Some(Self::GotIn),
+            "REACH_KIND_ANSWERING" => Some(Self::Answering),
+            "REACH_KIND_ENDED" => Some(Self::Ended),
+            _ => None,
+        }
+    }
+}
+/// Owner of the machine only. The machines announcing on the LAN, found
+/// within a few seconds: answered `NearbyList`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Nearby {}
+impl ::prost::Name for Nearby {
+    const NAME: &'static str = "Nearby";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Nearby".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Nearby".into()
+    }
+}
+/// The machines announcing on the LAN.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct NearbyList {
+    #[prost(message, repeated, tag = "1")]
+    pub machines: ::prost::alloc::vec::Vec<NearbyMachine>,
+}
+impl ::prost::Name for NearbyList {
+    const NAME: &'static str = "NearbyList";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.NearbyList".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.NearbyList".into()
+    }
+}
+/// A machine announcing on the LAN.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct NearbyMachine {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    /// Where to dial it (`ip:port`).
+    #[prost(string, repeated, tag = "3")]
+    pub addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// A live key code's tag, if it announces one.
+    #[prost(uint32, optional, tag = "4")]
+    pub tag: ::core::option::Option<u32>,
+}
+impl ::prost::Name for NearbyMachine {
+    const NAME: &'static str = "NearbyMachine";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.NearbyMachine".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.NearbyMachine".into()
+    }
+}
+/// Owner of the machine only. Watch the machines announcing on the LAN, on
+/// a channel of the watch's own: `WatchingNearby` there once it looks.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchNearby {}
+impl ::prost::Name for WatchNearby {
+    const NAME: &'static str = "WatchNearby";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WatchNearby".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WatchNearby".into()
+    }
+}
+/// The answer to `WatchNearby`, the first message on the watch's channel.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchingNearby {}
+impl ::prost::Name for WatchingNearby {
+    const NAME: &'static str = "WatchingNearby";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WatchingNearby".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WatchingNearby".into()
+    }
+}
+/// On a watch's channel: the machine found earlier with this fingerprint
+/// announces no longer.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct NearbyGone {
+    #[prost(bytes = "vec", tag = "1")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for NearbyGone {
+    const NAME: &'static str = "NearbyGone";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.NearbyGone".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.NearbyGone".into()
+    }
+}
+/// On a watch's channel, its last message but `Closed`: the daemon's
+/// looking ended by itself, and why.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct NearbyEnded {
+    #[prost(string, tag = "1")]
+    pub why: ::prost::alloc::string::String,
+}
+impl ::prost::Name for NearbyEnded {
+    const NAME: &'static str = "NearbyEnded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.NearbyEnded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.NearbyEnded".into()
+    }
+}
+/// Owner of the machine only: answered `NetStatus`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Net {}
+impl ::prost::Name for Net {
+    const NAME: &'static str = "Net";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Net".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Net".into()
+    }
+}
+/// Whether and where this machine listens, and its connections.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct NetStatus {
+    /// The addresses it listens on; none if it doesn't listen.
+    #[prost(string, repeated, tag = "1")]
+    pub listening: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Why it doesn't listen, if it doesn't.
+    #[prost(string, optional, tag = "2")]
+    pub not_listening: ::core::option::Option<::prost::alloc::string::String>,
+    /// What it couldn't use, each saying what it did instead.
+    #[prost(string, repeated, tag = "3")]
+    pub problems: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Each connection that reached it over the network.
+    #[prost(message, repeated, tag = "4")]
+    pub connections: ::prost::alloc::vec::Vec<NetConnection>,
+    #[prost(enumeration = "DirectPaths", tag = "5")]
+    pub direct_paths: i32,
+}
+impl ::prost::Name for NetStatus {
+    const NAME: &'static str = "NetStatus";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.NetStatus".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.NetStatus".into()
+    }
+}
+/// One network connection.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct NetConnection {
+    /// Its member id.
+    #[prost(uint64, tag = "1")]
+    pub member: u64,
+    /// Where it came from.
+    #[prost(string, tag = "2")]
+    pub address: ::prost::alloc::string::String,
+    /// Its round trip now, in microseconds.
+    #[prost(uint64, tag = "3")]
+    pub rtt_us: u64,
+    /// The name its key has here.
+    #[prost(string, tag = "4")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "5")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    /// What its key gives it: Owner of this machine, or roles in these
+    /// sessions.
+    #[prost(bool, tag = "6")]
+    pub owner: bool,
+    #[prost(message, repeated, tag = "7")]
+    pub sessions: ::prost::alloc::vec::Vec<MemberSession>,
+}
+impl ::prost::Name for NetConnection {
+    const NAME: &'static str = "NetConnection";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.NetConnection".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.NetConnection".into()
+    }
+}
+/// To an Owner of the machine on its own socket, after `Welcome` and as it
+/// changes: whether this machine goes direct, as `NetStatus` says.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DirectPathsNow {
+    #[prost(enumeration = "DirectPaths", tag = "1")]
+    pub direct_paths: i32,
+}
+impl ::prost::Name for DirectPathsNow {
+    const NAME: &'static str = "DirectPathsNow";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.DirectPathsNow".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.DirectPathsNow".into()
+    }
+}
+/// Whether a machine goes direct to the machines it reaches through a
+/// relay, as its daemon knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum DirectPaths {
+    Unspecified = 0,
+    On = 1,
+    /// Off, because this machine's networks can't be read: it goes through
+    /// its relays alone.
+    OffNetworksUnreadable = 2,
+}
+impl DirectPaths {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "DIRECT_PATHS_UNSPECIFIED",
+            Self::On => "DIRECT_PATHS_ON",
+            Self::OffNetworksUnreadable => "DIRECT_PATHS_OFF_NETWORKS_UNREADABLE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "DIRECT_PATHS_UNSPECIFIED" => Some(Self::Unspecified),
+            "DIRECT_PATHS_ON" => Some(Self::On),
+            "DIRECT_PATHS_OFF_NETWORKS_UNREADABLE" => Some(Self::OffNetworksUnreadable),
+            _ => None,
+        }
+    }
+}
+/// Owner of the machine only. Open a pairing window here, on a channel of
+/// its own: `Pairing` first there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairOpen {}
+impl ::prost::Name for PairOpen {
+    const NAME: &'static str = "PairOpen";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairOpen".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairOpen".into()
+    }
+}
+/// Owner of the machine only. Pair with the machine at `address`, which
+/// must have a window open, on a channel of its own: `Pairing` first
+/// there.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairDial {
+    #[prost(string, tag = "1")]
+    pub address: ::prost::alloc::string::String,
+    /// The key it must have: 32 bytes.
+    #[prost(bytes = "vec", optional, tag = "2")]
+    pub key: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    /// Else the fingerprint its key must have, as it announced itself
+    /// nearby: 8 bytes.
+    #[prost(bytes = "vec", optional, tag = "3")]
+    pub fingerprint: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    /// It lets that machine in as an owner of this one too.
+    #[prost(bool, tag = "4")]
+    pub both: bool,
+    /// What to call it here; else what it calls itself.
+    #[prost(string, optional, tag = "5")]
+    pub name: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for PairDial {
+    const NAME: &'static str = "PairDial";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairDial".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairDial".into()
+    }
+}
+/// On a pairing's channel: the person's answer to "does the other screen
+/// show the same code?" for attempt `attempt`. No answer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairConfirm {
+    #[prost(uint64, tag = "1")]
+    pub attempt: u64,
+    #[prost(bool, tag = "2")]
+    pub yes: bool,
+}
+impl ::prost::Name for PairConfirm {
+    const NAME: &'static str = "PairConfirm";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairConfirm".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairConfirm".into()
+    }
+}
+/// The first message on a pairing's channel: this machine as the other
+/// will know it, and for a window, how long it stays open.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Pairing {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+    /// A window: the seconds it stays open. None when this machine dials.
+    #[prost(uint32, optional, tag = "3")]
+    pub window_secs: ::core::option::Option<u32>,
+    /// A window for someone outside this machine's networks: the `y1:`
+    /// address they pair with.
+    #[prost(string, optional, tag = "4")]
+    pub anywhere: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for Pairing {
+    const NAME: &'static str = "Pairing";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Pairing".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Pairing".into()
+    }
+}
+/// The code to compare, for attempt `attempt`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairCode {
+    #[prost(uint64, tag = "1")]
+    pub attempt: u64,
+    /// The other machine, as it says it is.
+    #[prost(message, optional, tag = "2")]
+    pub peer: ::core::option::Option<pair_code::Peer>,
+    /// Both ways: each machine lets the other in as an owner.
+    #[prost(bool, tag = "3")]
+    pub both: bool,
+    /// The six digits, shown only to the person comparing them.
+    #[prost(string, tag = "4")]
+    pub code: ::prost::alloc::string::String,
+}
+/// Nested message and enum types in `PairCode`.
+pub mod pair_code {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Peer {
+        /// What it calls itself, and the user it runs as: labels.
+        #[prost(string, tag = "1")]
+        pub name: ::prost::alloc::string::String,
+        #[prost(string, tag = "2")]
+        pub user: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "3")]
+        pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+        #[prost(bytes = "vec", tag = "4")]
+        pub key: ::prost::alloc::vec::Vec<u8>,
+        /// Where it was dialed, or where it dialed in from.
+        #[prost(string, tag = "5")]
+        pub address: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Peer {
+        const NAME: &'static str = "Peer";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.PairCode.Peer".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.PairCode.Peer".into()
+        }
+    }
+}
+impl ::prost::Name for PairCode {
+    const NAME: &'static str = "PairCode";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairCode".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairCode".into()
+    }
+}
+/// The other side's person said yes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairConfirmed {}
+impl ::prost::Name for PairConfirmed {
+    const NAME: &'static str = "PairConfirmed";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairConfirmed".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairConfirmed".into()
+    }
+}
+/// One attempt ended.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairEnded {
+    #[prost(oneof = "pair_ended::End", tags = "1, 2")]
+    pub end: ::core::option::Option<pair_ended::End>,
+}
+/// Nested message and enum types in `PairEnded`.
+pub mod pair_ended {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Paired {
+        /// The other machine, as it is called here now.
+        #[prost(string, tag = "1")]
+        pub name: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "2")]
+        pub fingerprint: ::prost::alloc::vec::Vec<u8>,
+        /// The device that let this machine in there, as the other side named
+        /// it: 32 bytes.
+        #[prost(bytes = "vec", optional, tag = "3")]
+        pub let_in_by: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    }
+    impl ::prost::Name for Paired {
+        const NAME: &'static str = "Paired";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.PairEnded.Paired".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.PairEnded.Paired".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum End {
+        /// Paired.
+        #[prost(message, tag = "1")]
+        Paired(Paired),
+        /// Not paired, and why: nothing was recorded.
+        #[prost(string, tag = "2")]
+        Refused(::prost::alloc::string::String),
+    }
+}
+impl ::prost::Name for PairEnded {
+    const NAME: &'static str = "PairEnded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairEnded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairEnded".into()
+    }
+}
+/// Nothing more comes on a pairing's channel but `Closed`, and why.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairClosed {
+    #[prost(string, tag = "1")]
+    pub why: ::prost::alloc::string::String,
+}
+impl ::prost::Name for PairClosed {
+    const NAME: &'static str = "PairClosed";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairClosed".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairClosed".into()
+    }
+}
+/// News on a pairing's or an invite's channel that ends nothing.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PairNotice {
+    #[prost(string, tag = "1")]
+    pub why: ::prost::alloc::string::String,
+}
+impl ::prost::Name for PairNotice {
+    const NAME: &'static str = "PairNotice";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PairNotice".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PairNotice".into()
+    }
+}
+/// What a daemon is asked about relays, each on channel 0. Refused, where
+/// it needs one, when this machine uses no relay.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RelayAsk {
+    #[prost(oneof = "relay_ask::Ask", tags = "1, 2, 3, 4, 5")]
+    pub ask: ::core::option::Option<relay_ask::Ask>,
+}
+/// Nested message and enum types in `RelayAsk`.
+pub mod relay_ask {
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct MachineAdd {
+        #[prost(bytes = "vec", tag = "1")]
+        pub key: ::prost::alloc::vec::Vec<u8>,
+        #[prost(string, tag = "2")]
+        pub name: ::prost::alloc::string::String,
+        #[prost(string, repeated, tag = "3")]
+        pub addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+        #[prost(message, optional, tag = "4")]
+        pub gives: ::core::option::Option<super::Gives>,
+        #[prost(string, tag = "5")]
+        pub relay: ::prost::alloc::string::String,
+        /// 32 bytes.
+        #[prost(bytes = "vec", optional, tag = "6")]
+        pub let_in_by: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+        #[prost(enumeration = "JoinedAt", tag = "7")]
+        pub joined_at: i32,
+    }
+    impl ::prost::Name for MachineAdd {
+        const NAME: &'static str = "MachineAdd";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.RelayAsk.MachineAdd".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.RelayAsk.MachineAdd".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct MachineRelayChange {
+        #[prost(string, tag = "1")]
+        pub who: ::prost::alloc::string::String,
+        #[prost(oneof = "machine_relay_change::Change", tags = "2, 3, 4")]
+        pub change: ::core::option::Option<machine_relay_change::Change>,
+    }
+    /// Nested message and enum types in `MachineRelayChange`.
+    pub mod machine_relay_change {
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Change {
+            /// The machine's home relay is this now, as it told, or it has none.
+            #[prost(message, tag = "2")]
+            Home(super::Home),
+            /// Dial it through its home relay from now on, or only at its
+            /// addresses.
+            #[prost(bool, tag = "3")]
+            Dial(bool),
+            /// The addresses it told last, inside a connection through its
+            /// relay.
+            #[prost(message, tag = "4")]
+            Told(super::Addresses),
+        }
+    }
+    impl ::prost::Name for MachineRelayChange {
+        const NAME: &'static str = "MachineRelayChange";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.RelayAsk.MachineRelayChange".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.RelayAsk.MachineRelayChange".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Home {
+        #[prost(oneof = "home::Home", tags = "1, 2")]
+        pub home: ::core::option::Option<home::Home>,
+    }
+    /// Nested message and enum types in `Home`.
+    pub mod home {
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+        pub enum Home {
+            #[prost(string, tag = "1")]
+            Relay(::prost::alloc::string::String),
+            #[prost(enumeration = "super::super::NoRelay", tag = "2")]
+            None(i32),
+        }
+    }
+    impl ::prost::Name for Home {
+        const NAME: &'static str = "Home";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.RelayAsk.Home".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.RelayAsk.Home".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Addresses {
+        #[prost(string, repeated, tag = "1")]
+        pub addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    }
+    impl ::prost::Name for Addresses {
+        const NAME: &'static str = "Addresses";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.RelayAsk.Addresses".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.RelayAsk.Addresses".into()
+        }
+    }
+    /// Where a join reached the machine, and so how it is dialed from then
+    /// on.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum JoinedAt {
+        Unspecified = 0,
+        /// At its `y1:` address: dialed through its relay.
+        Relay = 1,
+        /// At one of its addresses: dialed there.
+        Addresses = 2,
+    }
+    impl JoinedAt {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "JOINED_AT_UNSPECIFIED",
+                Self::Relay => "JOINED_AT_RELAY",
+                Self::Addresses => "JOINED_AT_ADDRESSES",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "JOINED_AT_UNSPECIFIED" => Some(Self::Unspecified),
+                "JOINED_AT_RELAY" => Some(Self::Relay),
+                "JOINED_AT_ADDRESSES" => Some(Self::Addresses),
+                _ => None,
+            }
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Ask {
+        /// As `PairOpen`, at this machine's home relay while the window lasts.
+        #[prost(message, tag = "1")]
+        PairOpen(super::PairOpen),
+        /// As `Invite`, at this machine's home relay while the invite lives.
+        #[prost(message, tag = "2")]
+        Invite(super::Invite),
+        /// As `MachineAdd`, for a machine whose home relay is `relay`.
+        #[prost(message, tag = "3")]
+        MachineAdd(MachineAdd),
+        /// Owner of the machine, on its own socket only: change what this home
+        /// keeps of machine `who`'s relay. Answered `Done`.
+        #[prost(message, tag = "4")]
+        MachineRelay(MachineRelayChange),
+        /// An Owner of the machine, from another machine: let this
+        /// connection's key in through this machine's home relay from now on,
+        /// or no longer. Answered `Done`.
+        #[prost(bool, tag = "5")]
+        ReachMe(bool),
+    }
+}
+impl ::prost::Name for RelayAsk {
+    const NAME: &'static str = "RelayAsk";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.RelayAsk".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.RelayAsk".into()
+    }
+}
+/// To every connection of an Owner of the machine, after `Welcome`: this
+/// machine's home relay, or why it has none.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HomeRelay {
+    #[prost(oneof = "home_relay::Relay", tags = "1, 2")]
+    pub relay: ::core::option::Option<home_relay::Relay>,
+}
+/// Nested message and enum types in `HomeRelay`.
+pub mod home_relay {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct At {
+        /// The relay, as it is written.
+        #[prost(string, tag = "1")]
+        pub relay: ::prost::alloc::string::String,
+        /// This machine's `y1:` address there.
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for At {
+        const NAME: &'static str = "At";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.HomeRelay.At".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.HomeRelay.At".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Relay {
+        #[prost(message, tag = "1")]
+        At(At),
+        #[prost(enumeration = "super::NoRelay", tag = "2")]
+        None(i32),
+    }
+}
+impl ::prost::Name for HomeRelay {
+    const NAME: &'static str = "HomeRelay";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.HomeRelay".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.HomeRelay".into()
+    }
+}
 /// A session's structure, in its listing: its tabs in order.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Structure {
@@ -3300,7 +5145,10 @@ impl ::prost::Name for Joined {
 /// One change to the sessions a subscription sees.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Change {
-    #[prost(oneof = "change::Change", tags = "1, 2, 3, 4, 5, 6, 7, 8, 160, 161, 162")]
+    #[prost(
+        oneof = "change::Change",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 60, 160, 161, 162"
+    )]
     pub change: ::core::option::Option<change::Change>,
 }
 /// Nested message and enum types in `Change`.
@@ -3431,6 +5279,10 @@ pub mod change {
         /// Whether a session is shared changed.
         #[prost(message, tag = "8")]
         Shared(Shared),
+        /// The machines this home dials changed: an Owner's client that shows
+        /// them asks `Machines` again.
+        #[prost(message, tag = "60")]
+        Machines(super::MachinesChanged),
         /// Structure and pins, and the private move.
         #[prost(message, tag = "160")]
         Structure(super::SessionStructure),
@@ -3846,7 +5698,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -3907,6 +5759,59 @@ pub mod to_daemon {
         HandBack(super::HandBack),
         #[prost(message, tag = "33")]
         Seen(super::Seen),
+        /// Machines, trust and invites: requests on channel 0.
+        #[prost(message, tag = "60")]
+        Key(super::Key),
+        #[prost(message, tag = "61")]
+        Net(super::Net),
+        #[prost(message, tag = "62")]
+        Trust(super::Trust),
+        #[prost(message, tag = "63")]
+        Untrust(super::Untrust),
+        #[prost(message, tag = "64")]
+        TrustName(super::TrustName),
+        #[prost(message, tag = "65")]
+        TrustAdd(super::TrustAdd),
+        #[prost(message, tag = "66")]
+        MemberRole(super::MemberRole),
+        #[prost(message, tag = "67")]
+        Machines(super::Machines),
+        #[prost(message, tag = "68")]
+        MachineAdd(super::MachineAdd),
+        #[prost(message, tag = "69")]
+        MachineRemove(super::MachineRemove),
+        #[prost(message, tag = "70")]
+        MachineName(super::MachineName),
+        #[prost(message, tag = "71")]
+        MachineReached(super::MachineReached),
+        #[prost(message, tag = "72")]
+        ReachedMachine(super::ReachedMachine),
+        #[prost(message, tag = "73")]
+        MachineSsh(super::MachineSsh),
+        #[prost(message, tag = "74")]
+        Relay(super::RelayAsk),
+        #[prost(message, tag = "75")]
+        Invite(super::Invite),
+        #[prost(message, tag = "76")]
+        InviteWait(super::InviteWait),
+        #[prost(message, tag = "77")]
+        Invites(super::Invites),
+        #[prost(message, tag = "78")]
+        InviteRemove(super::InviteRemove),
+        #[prost(message, tag = "79")]
+        PairOpen(super::PairOpen),
+        #[prost(message, tag = "80")]
+        PairDial(super::PairDial),
+        #[prost(message, tag = "81")]
+        Nearby(super::Nearby),
+        #[prost(message, tag = "82")]
+        WatchNearby(super::WatchNearby),
+        /// An invite's channel.
+        #[prost(message, tag = "83")]
+        ConfirmJoin(super::ConfirmJoin),
+        /// A pairing's channel.
+        #[prost(message, tag = "84")]
+        PairConfirm(super::PairConfirm),
         /// Chat: requests on channel 0.
         #[prost(message, tag = "110")]
         ChatWatch(super::ChatWatch),
@@ -3955,7 +5860,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 110, 111, 112, 113, 114, 115, 116, 117, 160"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -4033,6 +5938,63 @@ pub mod from_daemon {
         /// Channel 0, the last message before the daemon hangs up.
         #[prost(message, tag = "35")]
         LetInNoMore(super::LetInNoMore),
+        /// Machines, trust and invites: channel 0.
+        #[prost(message, tag = "60")]
+        Key(super::KeyInfo),
+        #[prost(message, tag = "61")]
+        Net(super::NetStatus),
+        #[prost(message, tag = "62")]
+        Trust(super::TrustInfo),
+        #[prost(message, tag = "63")]
+        Untrusted(super::Untrusted),
+        #[prost(message, tag = "64")]
+        Trusted(super::TrustedDevice),
+        #[prost(message, tag = "65")]
+        Machines(super::MachineList),
+        #[prost(message, tag = "66")]
+        MachineAdded(super::MachineInfo),
+        #[prost(message, tag = "67")]
+        Invites(super::InviteList),
+        #[prost(message, tag = "68")]
+        Nearby(super::NearbyList),
+        /// Channel 0, no id: news to an Owner of the machine.
+        #[prost(message, tag = "69")]
+        AccessChanged(super::AccessChanged),
+        #[prost(message, tag = "70")]
+        HomeRelay(super::HomeRelay),
+        #[prost(message, tag = "71")]
+        DirectPaths(super::DirectPathsNow),
+        /// An invite's channel.
+        #[prost(message, tag = "72")]
+        Inviting(super::Inviting),
+        #[prost(message, tag = "73")]
+        JoinAsked(super::JoinAsked),
+        #[prost(message, tag = "74")]
+        JoinEnded(super::JoinEnded),
+        #[prost(message, tag = "75")]
+        InviteOver(super::InviteOver),
+        /// A pairing's channel; `PairNotice` on an invite's too.
+        #[prost(message, tag = "76")]
+        Pairing(super::Pairing),
+        #[prost(message, tag = "77")]
+        PairCode(super::PairCode),
+        #[prost(message, tag = "78")]
+        PairConfirmed(super::PairConfirmed),
+        #[prost(message, tag = "79")]
+        PairEnded(super::PairEnded),
+        #[prost(message, tag = "80")]
+        PairClosed(super::PairClosed),
+        #[prost(message, tag = "81")]
+        PairNotice(super::PairNotice),
+        /// A nearby watch's channel.
+        #[prost(message, tag = "82")]
+        WatchingNearby(super::WatchingNearby),
+        #[prost(message, tag = "83")]
+        NearbyFound(super::NearbyMachine),
+        #[prost(message, tag = "84")]
+        NearbyGone(super::NearbyGone),
+        #[prost(message, tag = "85")]
+        NearbyEnded(super::NearbyEnded),
         /// Chat: answers on channel 0, but `ChatWatching`, which opens its
         /// watch's channel, where the rest come.
         #[prost(message, tag = "110")]

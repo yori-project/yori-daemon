@@ -3,6 +3,7 @@
 
 use super::LOCAL;
 use super::listing::{Listing, Took, skip_change, take};
+use super::reader::after_unread_change;
 use super::sessions::{find, sessions};
 use super::speech::{Read, read_told};
 use crate::{Role, Terminal, TerminalState};
@@ -157,13 +158,18 @@ fn a_connection_whose_transport_doesnt_own_the_machine_never_resubscribes_on_a_g
 
 /// A change this client can't read is missed: whatever the connection
 /// sees, owner or not, it takes a fresh snapshot, and its seq moves past it.
+/// The log says which.
 #[test]
 fn a_change_this_client_cant_read_asks_for_a_fresh_snapshot_whatever_it_sees() {
     let mut l = at(1, 100);
-    assert_eq!(skip_change(&mut l, 101), Took::Gap);
+    let took = skip_change(&mut l, 101);
+    assert_eq!(took, Took::Gap);
+    assert_eq!(after_unread_change(&took), "the sessions are listed afresh");
     assert_eq!((l.as_ref().unwrap().seq, l.as_ref().unwrap().resyncing), (101, true));
     assert_eq!(take(&mut l, &event(102), false), Took::Same, "waiting for the snapshot");
-    assert_eq!(skip_change(&mut l, 103), Took::Same, "asked once");
+    let took = skip_change(&mut l, 103);
+    assert_eq!(took, Took::Same, "asked once");
+    assert!(after_unread_change(&took).starts_with("passed over"), "{}", after_unread_change(&took));
     let snapshot = ServerMsg::Snapshot { id: Some(9), epoch: 1, seq: 110, sessions: Vec::new(), pins: None };
     assert_eq!(take(&mut l, &snapshot, false), Took::Changed);
     assert!(!l.as_ref().unwrap().resyncing);
@@ -174,21 +180,54 @@ fn a_change_this_client_cant_read_asks_for_a_fresh_snapshot_whatever_it_sees() {
 #[test]
 fn an_answer_this_client_cant_read_is_its_requests_error() {
     let why = "why the sessions file was left alone is missing".to_string();
-    let read = read_told(proto::m1::Told::Unreadable { channel: 0, id: 9, why });
+    let read = read_told(proto::m1::Told::Unreadable { channel: 0, id: 9, field: 12, why });
     let Read::Message(0, msg) = read else { panic!("not an answer on channel 0") };
     let ServerMsg::Error { id: Some(9), message } = *msg else { panic!("not request 9's error: {msg:?}") };
     assert!(message.contains("couldn't be read: why the sessions file"), "{message}");
 }
 
+/// A message this client can't read that answers nothing is passed over
+/// for the log, by its kind and naming what couldn't be read; one of a
+/// kind it doesn't know that answers a request is that request's error.
+#[test]
+fn a_message_this_client_cant_read_is_logged_by_its_kind_naming_why() {
+    use super::unread::{Unread, UnreadKind};
+    let why = "the machine's home relay is missing".to_string();
+    let read = read_told(proto::m1::Told::Unreadable { channel: 0, id: 0, field: 70, why });
+    let Read::Unread(Unread { kind: UnreadKind::Message { field: 70 }, why }) = read else { panic!("not passed over") };
+    assert_eq!(why, "on channel 0: the machine's home relay is missing");
+    let read = read_told(proto::m1::Told::Unknown { channel: 0, id: 0, field: 140 });
+    let Read::Unread(Unread { kind: UnreadKind::Message { field: 140 }, why }) = read else {
+        panic!("not passed over")
+    };
+    assert_eq!(why, "on channel 0: of a kind this build doesn't know (field 140)");
+    let read = read_told(proto::m1::Told::Unknown { channel: 0, id: 8, field: 140 });
+    let Read::Message(0, msg) = read else { panic!("not an answer") };
+    assert!(
+        matches!(*msg, ServerMsg::Error { id: Some(8), ref message } if message.contains("(field 140)")),
+        "{msg:?}"
+    );
+    let unread = read_told(proto::m1::Told::ChangeUnread { seq: 4, why: "a change of 9".into() });
+    assert!(matches!(unread, Read::ChangeUnread { seq: 4, why } if why == "a change of 9"));
+}
+
 /// One on a channel other than 0 keeps that channel, the id of the
-/// request it answers (0 for none) and why: the reader closes a channel
-/// an unreadable answer opened, and ends whatever reads one already open.
+/// request it answers (0 for none), its field and why: the reader closes a
+/// channel an unreadable answer opened, and ends whatever reads one already
+/// open. One of a kind this build doesn't know is kept so too.
 #[test]
 fn a_message_on_a_channel_this_client_cant_read_keeps_its_channel_id_and_why() {
     let why = "the session's chat is missing".to_string();
-    let read = read_told(proto::m1::Told::Unreadable { channel: 4, id: 9, why: why.clone() });
-    let Read::UnreadOnChannel { channel: 4, id: 9, why: kept } = read else { panic!("not kept with its channel") };
+    let read = read_told(proto::m1::Told::Unreadable { channel: 4, id: 9, field: 113, why: why.clone() });
+    let Read::UnreadOnChannel { channel: 4, id: 9, field: 113, why: kept } = read else {
+        panic!("not kept with its channel")
+    };
     assert_eq!(kept, why);
+    let read = read_told(proto::m1::Told::Unknown { channel: 4, id: 0, field: 140 });
+    let Read::UnreadOnChannel { channel: 4, id: 0, field: 140, why } = read else {
+        panic!("not kept with its channel")
+    };
+    assert_eq!(why, "of a kind this build doesn't know (field 140)");
 }
 
 #[test]

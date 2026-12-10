@@ -1,25 +1,7 @@
 use super::*;
 
 fn as_version(msg: &ServerMsg, version: u32) -> ServerMsg {
-    // (What version 38 added to these says nothing in what is
-    // listed here: `relay`'s own tests have it said.)
-    let invite =
-        |i: &InviteInfo| InviteInfo { expires_in: i.expires_in.filter(|_| version >= TELLS_SINCE), ..i.clone() };
-    let machine = |m: &MachineInfo| MachineInfo {
-        seen_ago: m.seen_ago.filter(|_| version >= MACHINE_SEEN_SINCE),
-        let_in: if version >= CHAT_SINCE { m.let_in.clone() } else { vec![] },
-        ..m.clone()
-    };
     match msg.clone() {
-        ServerMsg::Machines { id, machines } => {
-            ServerMsg::Machines { id, machines: machines.iter().map(machine).collect() }
-        }
-        ServerMsg::MachineAdded { id, machine: m } => ServerMsg::MachineAdded { id, machine: machine(&m) },
-        ServerMsg::Net { id, net } if version < RELAY_SINCE => {
-            ServerMsg::Net { id, net: NetStatus { direct_paths: DirectPaths::default(), ..net } }
-        }
-        ServerMsg::Invites { id, invites } => ServerMsg::Invites { id, invites: invites.iter().map(invite).collect() },
-        ServerMsg::Inviting { id, invite: i, code } => ServerMsg::Inviting { id, invite: invite(&i), code },
         ServerMsg::SessionHistory { id, entries, more } => ServerMsg::SessionHistory {
             id,
             entries: entries.into_iter().map(|e| HistoryEntry { what: happened(e.what, version), ..e }).collect(),
@@ -58,88 +40,6 @@ fn records_a_start(msg: &ServerMsg) -> bool {
 }
 
 #[test]
-fn a_letter_goes_in_a_machine_add_only_to_and_from_a_peer_of_chats_version_as_these_bytes() {
-    let add = |let_in_by| ClientMsg::MachineAdd {
-        id: 5,
-        key: [1; 32],
-        name: "s".into(),
-        addresses: vec![],
-        gives: Gives::Owner,
-        let_in_by,
-    };
-    // `MachineAdd` (32), id 5, the key, name "s", no address, Owner (0).
-    let before = [&[0, 32, 5][..], &[1; 32], &[1, b's', 0, 0]].concat();
-    let older = CHAT_SINCE - 1;
-    // An older daemon is never sent it, and an older client's is read
-    // as naming no letter.
-    assert_eq!(encode_client_on(0, &add(Some([2; 32])), older).unwrap(), before);
-    assert_eq!(decode_client_on(&before, older).unwrap(), (0, add(None)));
-    // From chat's version: appended.
-    let named = [&before[..], &[1], &[2; 32]].concat();
-    assert_eq!(encode_client_on(0, &add(Some([2; 32])), CHAT_SINCE).unwrap(), named);
-    assert_eq!(decode_client_on(&named, CHAT_SINCE).unwrap(), (0, add(Some([2; 32]))));
-}
-
-/// Whether `msg` carries a machine, whose letters chat's version added.
-fn lists_a_machine(msg: &ServerMsg) -> bool {
-    match msg {
-        ServerMsg::Machines { machines, .. } => !machines.is_empty(),
-        ServerMsg::MachineAdded { .. } => true,
-        _ => false,
-    }
-}
-
-#[test]
-fn when_a_machine_was_last_reached_goes_only_to_a_peer_of_the_version_that_added_it_as_these_bytes() {
-    // `Machines` (36), id 74, one machine: its name, fingerprint, key,
-    // one address, Owner (0), since 9, no refusal, no SSH address;
-    // then from [`MACHINE_SEEN_SINCE`] how long ago it was last
-    // reached: 2 days (172800 s, varint 128 198 10), or `None` (0).
-    let msg = |seen_ago| ServerMsg::Machines { id: 74, machines: vec![a_machine(seen_ago)] };
-    let mut machine = vec![5, b'b', b'u', b'i', b'l', b'd'];
-    machine.extend(fp().0);
-    machine.extend([5; 32]);
-    machine.extend([1, 10]);
-    machine.extend(b"build:4710");
-    machine.extend([0, 9, 0, 0]);
-    let listed = [&[0, 36, 74, 1][..], &machine].concat();
-    // A peer of the version before, as this build has it.
-    let older = MACHINE_SEEN_SINCE - 1;
-    assert_eq!(daemon_version(PROTOCOL_VERSION, &without_machine_seen()), older);
-    // To an older peer: left out, whatever it is, and read as `None`.
-    for seen_ago in [Some(172_800), None] {
-        assert_eq!(encode_server_on(0, &msg(seen_ago), older).unwrap(), listed);
-        assert_eq!(encode_server_on(0, &msg(seen_ago), ORCHESTRATE_SINCE).unwrap(), listed);
-    }
-    assert_eq!(decode_server_on(&listed, older).unwrap(), (0, msg(None)));
-    // From the version that added it: appended.
-    let two_days = [&listed[..], &[1, 128, 198, 10]].concat();
-    assert_eq!(encode_server_on(0, &msg(Some(172_800)), MACHINE_SEEN_SINCE).unwrap(), two_days);
-    assert_eq!(encode_server_on(0, &msg(Some(172_800)), RELAY_SINCE - 1).unwrap(), two_days);
-    // And from chat's version, after its home relay (none, 0), the
-    // letters kept for it: none (0).
-    let with_letters = [&two_days[..], &[0, 0]].concat();
-    assert_eq!(encode_server_on(0, &msg(Some(172_800)), CHAT_SINCE).unwrap(), with_letters);
-    assert_eq!(decode_server_on(&two_days, MACHINE_SEEN_SINCE).unwrap(), (0, msg(Some(172_800))));
-    let never = [&listed[..], &[0]].concat();
-    assert_eq!(encode_server_on(0, &msg(None), MACHINE_SEEN_SINCE).unwrap(), never);
-    assert_eq!(decode_server_on(&never, MACHINE_SEEN_SINCE).unwrap(), (0, msg(None)));
-    // `MachineAdded` (37) carries the machine the same way.
-    let added = ServerMsg::MachineAdded { id: 75, machine: a_machine(Some(0)) };
-    assert_eq!(encode_server_on(0, &added, older).unwrap(), [&[0, 37, 75][..], &machine].concat());
-    assert_eq!(
-        encode_server_on(0, &added, MACHINE_SEEN_SINCE).unwrap(),
-        [&[0, 37, 75][..], &machine, &[1, 0]].concat()
-    );
-}
-
-/// This build's capabilities but `"machine-seen"`: a daemon of the
-/// version before [`MACHINE_SEEN_SINCE`].
-fn without_machine_seen() -> Vec<String> {
-    CAPABILITIES.iter().filter(|c| **c != "machine-seen").map(|c| c.to_string()).collect()
-}
-
-#[test]
 fn every_other_daemon_message_is_the_same_to_every_version() {
     for (channel, msg) in every_server_msg() {
         let frame = encode_on(channel, &msg).unwrap();
@@ -166,9 +66,7 @@ fn every_other_daemon_message_is_the_same_to_every_version() {
             let shaped = encode_server_on(channel, &msg, version).unwrap();
             // Types with fields from later versions are shaped even when
             // those fields are at their defaults.
-            let later_fields = (records_a_start(&msg) && version < CONVERSATION_SINCE)
-                || (relay::tests::says_of_relays(&msg) && version < RELAY_SINCE)
-                || (lists_a_machine(&msg) && version < CHAT_SINCE);
+            let later_fields = records_a_start(&msg) && version < CONVERSATION_SINCE;
             if as_version(&msg, version) == msg && !later_fields {
                 assert_eq!(shaped, frame, "version {version}: {msg:?}");
             }
@@ -192,7 +90,9 @@ fn version_20s_messages_are_never_for_an_older_peer_and_its_changes_come_last() 
     ];
     for (msg, n) in new.iter().zip(55..) {
         assert_eq!(variant(encode_on(2, msg).unwrap()), n, "{msg:?}");
-        assert_eq!(msg.since(), TELLS_SINCE);
+    }
+    for msg in &new[..3] {
+        assert_eq!(msg.since(), TELLS_SINCE, "{msg:?}");
     }
     assert_eq!(variant(encode_on(2, &ServerMsg::AskWithdrawn { by: 1, outcome: AskOutcome::Ended }).unwrap()), 54);
     assert_eq!(variant(encode_on(2, &ClientMsg::HandBack { id: 1 }).unwrap()), 60, "after MemberRole (59)");
@@ -208,7 +108,6 @@ fn version_20s_messages_are_never_for_an_older_peer_and_its_changes_come_last() 
         TELLS_SINCE
     );
     assert_eq!(variant(encode_on(0, &ServerMsg::AccessChanged).unwrap()), 59, "unnumbered: no event");
-    assert_eq!(ServerMsg::Event { seq: 1, change: Change::Machines }.since(), 14);
 }
 
 #[test]
@@ -241,23 +140,6 @@ fn version_22_appends_the_session_history_and_its_messages_are_never_for_an_olde
     assert_eq!(answers[2].id(), None);
     let role = ServerMsg::Event { seq: 1, change: Change::Role { session: 1, role: Role::Viewer } };
     assert_eq!(encode_on(0, &role).unwrap()[3], 9);
-}
-
-#[test]
-fn an_invites_seconds_left_goes_only_to_a_peer_of_20_as_these_bytes() {
-    // An invite: then from 20 its seconds left (Some(599): 1, 215, 4).
-    let i = an_invite();
-    let msg = ServerMsg::Invites { id: 1, invites: vec![i.clone()] };
-    let to19 = encode_server_on(0, &msg, 19).unwrap();
-    let to20 = encode_server_on(0, &msg, 20).unwrap();
-    assert_eq!(to20.len(), to19.len() + 3);
-    assert_eq!(&to20[..to19.len()], &to19[..], "20 appends, at the end");
-    assert_eq!(&to20[to19.len()..], [1, 215, 4]);
-    match decode_server_on(&to19, 19).unwrap() {
-        (0, ServerMsg::Invites { invites, .. }) => assert_eq!(invites[0].expires_in, None),
-        other => panic!("{other:?}"),
-    }
-    assert_eq!(decode_server_on(&to20, 20).unwrap(), (0, msg));
 }
 
 #[test]
@@ -515,7 +397,6 @@ fn the_nearby_watchs_messages_come_after_every_other_and_only_for_a_peer_of_thei
     // Channel 4, `NearbyEnded` (72), "gone".
     assert_eq!(encode_on(4, &ended).unwrap(), [4, 72, 4, b'g', b'o', b'n', b'e']);
     for msg in [watching, found, gone, ended] {
-        assert_eq!(msg.since(), NEARBY_PUSHED_SINCE, "{msg:?}");
         let frame = encode_on(4, &msg).unwrap();
         assert_eq!(decode_on::<ServerMsg>(&frame).unwrap(), (4, msg.clone()));
     }

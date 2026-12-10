@@ -76,7 +76,7 @@ fn a_second_hello_and_bytes_that_arent_an_envelope_are_refused() {
 fn a_client_passes_over_what_it_doesnt_know_and_refuses_a_second_greeting() {
     let mut frame = wire::FromDaemon { channel: 1, id: 0, message: None }.encode_to_vec();
     frame.extend([0xc2, 0x02, 0]);
-    assert_eq!(decode_told(&frame).unwrap(), Told::Unknown);
+    assert_eq!(decode_told(&frame).unwrap(), Told::Unknown { channel: 1, id: 0, field: 40 });
     assert!(decode_told(&encode_greeting(&Greeting::Welcome(welcome()))).is_err());
     assert!(decode_told(&encode_greeting(&refused())).is_err(), "a connection's refusal after its welcome");
 }
@@ -104,6 +104,7 @@ fn capabilities_past_their_bounds_are_refused() {
     assert_eq!(decode_hello(&encode_hello(&most)).unwrap(), most);
 }
 
+mod access;
 mod chat;
 mod checks;
 mod messages;

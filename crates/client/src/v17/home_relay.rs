@@ -18,7 +18,7 @@ use super::home_socket::{self, tell_home_at};
 use super::telling::TELL_WAIT;
 use super::{Core, Remote, Way};
 use crate::reach::Told;
-use crate::{Client, Error, Feature};
+use crate::{Client, Error};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -31,8 +31,8 @@ impl Client {
     /// choice (`yori machines relay`). On a client of another machine
     /// this home is an Owner of ([`Client::connect_to`]). Refused, in its
     /// words, by a machine that uses no relay (for on) or that this
-    /// client reaches through its relay now (for off), and never asked of
-    /// one from before relays. This home's daemon is told first, and may
+    /// client reaches through its relay now (for off). This home's daemon
+    /// is told first, and may
     /// refuse first (it can't be reached, or only the relay reaches the
     /// machine, for off): the machine is then asked nothing; one that
     /// refuses leaves the home as it was. Off for a machine that uses no
@@ -48,8 +48,8 @@ impl Client {
     /// told it: where it is, and its `y1:` address there, or why it has
     /// none (its owner turned relays off,
     /// or none is set while Yori's hosted relay has no name). `None` when
-    /// it hasn't told yet, or doesn't tell (a Yori from before relays, or
-    /// a client that isn't an Owner of it). A client of this
+    /// it hasn't told yet, or doesn't tell (a client that isn't an Owner
+    /// of it). A client of this
     /// machine's own daemon is told it too, and tells
     /// this home nothing of it.
     pub fn home_relay(&self) -> Option<Result<HomeRelay, NoRelay>> {
@@ -96,19 +96,6 @@ impl Core {
         }
     }
 
-    /// Refused, saying so, unless this home's daemon (the one this client
-    /// is connected to) keeps machines' relays: nothing about relays is
-    /// asked of one that doesn't.
-    pub(crate) fn home_keeps_relays(&self) -> Result<(), Error> {
-        match self.can(Feature::Relays) {
-            true => Ok(()),
-            false => Err(Error::NotAnswered(
-                "this machine's daemon runs a Yori from before relays: restart it on this build (`yori restart`)"
-                    .into(),
-            )),
-        }
-    }
-
     /// The home decides and acts first (D27): it keeps what the machine
     /// told of its relay and takes the change, or refuses it, before the
     /// machine is asked anything; a machine that then refuses puts the
@@ -120,9 +107,6 @@ impl Core {
             ));
         };
         let name = &remote.name;
-        if !self.can(Feature::Relays) {
-            return Err(Error::NotAnswered(format!("{name} runs a Yori from before relays: update it first")));
-        }
         let Some(told) = self.news.home_relay.lock().unwrap().clone() else {
             return Err(Error::NotAnswered(format!(
                 "{name} didn't say which relay it uses: this home isn't an owner of it, or its relay setting can't \
@@ -163,7 +147,7 @@ impl Core {
         let socket = self.daemon.socket();
         let telling = tell_home_at(&socket, &self.name, *remote.key.as_bytes(), tell);
         match tokio::time::timeout(TELL_WAIT, telling).await {
-            Ok(told) => told.map(drop),
+            Ok(told) => told,
             Err(_) => Err(Error::NotAnswered("this home's daemon didn't answer".into())),
         }
     }

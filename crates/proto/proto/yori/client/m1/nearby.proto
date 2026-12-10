@@ -1,0 +1,43 @@
+// The machines announcing on the LAN, asked once or watched on a channel
+// of the watch's own.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Owner of the machine only. The machines announcing on the LAN, found
+// within a few seconds: answered `NearbyList`.
+message Nearby {}
+
+// The machines announcing on the LAN.
+message NearbyList {
+  repeated NearbyMachine machines = 1;
+}
+
+// A machine announcing on the LAN.
+message NearbyMachine {
+  string name = 1;
+  bytes fingerprint = 2;
+  // Where to dial it (`ip:port`).
+  repeated string addresses = 3;
+  // A live key code's tag, if it announces one.
+  optional uint32 tag = 4;
+}
+
+// Owner of the machine only. Watch the machines announcing on the LAN, on
+// a channel of the watch's own: `WatchingNearby` there once it looks.
+message WatchNearby {}
+
+// The answer to `WatchNearby`, the first message on the watch's channel.
+message WatchingNearby {}
+
+// On a watch's channel: the machine found earlier with this fingerprint
+// announces no longer.
+message NearbyGone {
+  bytes fingerprint = 1;
+}
+
+// On a watch's channel, its last message but `Closed`: the daemon's
+// looking ended by itself, and why.
+message NearbyEnded {
+  string why = 1;
+}

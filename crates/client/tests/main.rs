@@ -10,7 +10,6 @@ mod contract;
 mod cut_off;
 mod home_relay;
 mod major_one;
-mod pairing;
 mod release;
 mod session_chat;
 mod support;
