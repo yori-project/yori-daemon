@@ -2575,7 +2575,10 @@ nothing a terminal runs is touched.
   serving does). It holds on to that process (a pidfd on Linux, a kqueue
   watch with its start time on macOS), so a pid reused meanwhile is never
   signalled, checks once more that it is the daemon serving, sends it one
-  SIGINT, which every release handles as a clean stop, and waits for it
+  SIGINT, which every release handles as a clean stop (one of 0.1.1 and
+  older signalled just as it took its first connections, or as it
+  restarted in place, could be ended by the signal itself instead, its
+  socket left behind), and waits for it
   to exit and for the lock to be free. It writes nothing, makes no home
   and never starts a daemon. Each wait is at most 20 s. The home is said
   as an absolute path, whatever `YORI_HOME` gives.

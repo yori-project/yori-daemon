@@ -1,0 +1,6 @@
+# Every program this crate starts begins with no signal blocked: `yori
+# daemon` blocks SIGINT in every thread, and a child inherits that.
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "start it through yori_daemon::platform::command::new, which unblocks every signal in the child" },
+    { path = "tokio::process::Command::new", reason = "start it through yori_daemon::platform::command::new (convert it with From), which unblocks every signal in the child" },
+]

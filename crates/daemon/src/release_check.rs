@@ -130,7 +130,7 @@ pub(crate) async fn tell(latest: &Latest, conn: &Conn) -> Option<TaskGuard> {
 /// Run `updater update --check`: the version the latest release is signed
 /// as. It is killed if this is dropped first.
 async fn latest_signed(updater: &Path) -> Result<String> {
-    let mut check = tokio::process::Command::new(updater);
+    let mut check = tokio::process::Command::from(crate::platform::command::new(updater));
     check
         .args(["update", "--check"])
         .stdin(std::process::Stdio::null())

@@ -16,7 +16,7 @@ use crate::shared_build::shared_copy;
 use anyhow::{Context as _, Result};
 use futures_util::future::BoxFuture;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use tokio::io::DuplexStream;
 use tokio::task::JoinHandle;
 use yori_daemon::platform::limits::Systemd;
@@ -215,13 +215,15 @@ impl DaemonRuntime for InProcessDaemon {
         Box::pin(self.stopped(before))
     }
 
+    // Never panics on a lock a panicking thread left poisoned: it runs
+    // from destructors.
     fn kill_now(&self) {
         // Its UDP port closes first: nothing more arrives from other machines.
-        drop(self.network.lock().unwrap().take());
-        if let Some(task) = self.listening.lock().unwrap().take() {
+        drop(self.network.lock().unwrap_or_else(PoisonError::into_inner).take());
+        if let Some(task) = self.listening.lock().unwrap_or_else(PoisonError::into_inner).take() {
             task.abort();
         }
-        for task in self.serving.lock().unwrap().drain(..) {
+        for task in self.serving.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
             task.abort();
         }
         if let Some(real) = &self.holders {

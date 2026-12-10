@@ -102,7 +102,7 @@ impl Ssh {
 
     /// Where ssh's config takes the destination, without connecting.
     pub async fn resolve(&self) -> Result<Resolved> {
-        let out = Command::new(&self.program)
+        let out = Command::from(yori_daemon::platform::command::new(&self.program))
             .args(self.common())
             .arg("-G")
             .arg(&self.destination)
@@ -125,7 +125,7 @@ impl Ssh {
         let socket = dir.join("c");
         let log = dir.join("ssh.log");
         let errors = std::fs::File::create(&log).context("making the ssh log")?;
-        let status = Command::new(&self.program)
+        let status = Command::from(yori_daemon::platform::command::new(&self.program))
             .args(self.common())
             .args(["-M", "-N", "-f", "-o", "ControlMaster=yes", "-o", PERSIST, "-S"])
             .arg(&socket)
@@ -175,7 +175,7 @@ impl Session {
     /// shared connection, giving it `stdin`. Never asks anything: if the
     /// connection has gone, this fails.
     pub async fn run(&self, command: &str, stdin: &[u8]) -> Result<Ran> {
-        let mut child = Command::new(&self.ssh.program)
+        let mut child = Command::from(yori_daemon::platform::command::new(&self.ssh.program))
             .args(self.ssh.common())
             .args(["-T", "-o", "ControlMaster=no", "-o", "BatchMode=yes", "-S"])
             .arg(&self.socket)
@@ -208,7 +208,7 @@ impl Session {
     /// (a session that only waits), so it doesn't end while someone takes
     /// their time over a question.
     pub fn hold(&self) -> Option<tokio::process::Child> {
-        Command::new(&self.ssh.program)
+        Command::from(yori_daemon::platform::command::new(&self.ssh.program))
             .args(self.ssh.common())
             .args(["-T", "-o", "ControlMaster=no", "-o", "BatchMode=yes", "-S"])
             .arg(&self.socket)
@@ -240,7 +240,7 @@ impl Session {
 
     /// Close the shared connection and remove its folder.
     pub async fn close(self) {
-        let _ = Command::new(&self.ssh.program)
+        let _ = Command::from(yori_daemon::platform::command::new(&self.ssh.program))
             .args(["-o", "BatchMode=yes", "-S"])
             .arg(&self.socket)
             .args(["-O", "exit"])

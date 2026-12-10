@@ -100,7 +100,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let out = std::process::Command::new("sh")
+        let out = yori_daemon::platform::command::new("sh")
             .arg("-c")
             .arg(start_script(keeping))
             .env_clear()
@@ -152,7 +152,7 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let _ = std::fs::remove_file(home.join("calls"));
-        let out = std::process::Command::new("sh")
+        let out = yori_daemon::platform::command::new("sh")
             .arg("-c")
             .arg(restart_script())
             .env_clear()

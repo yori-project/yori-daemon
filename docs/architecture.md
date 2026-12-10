@@ -502,13 +502,33 @@ yori daemon (build B)                    its own session (setsid)
   `daemon.lock` that the kernel says listens on `daemon.sock` (the
   listening socket's peer credentials) and that has taken a connection
   there (a half-closed one, never said hello on, which a daemon closes
-  once it has accepted it; a daemon accepts only once it serves, and its
-  SIGINT handler is in place only from then). A listener that goes away
-  as it is connected to, or before it takes the connection, is nothing
-  listening: a daemon stopping. A listener the lock doesn't
-  name, a listener with nothing holding the lock, or one of another user
-  is refused, nothing signalled. A daemon binds its socket only after
-  writing its pid into the lock, and one handing over removes its socket
+  once it has accepted it; a daemon accepts only once it serves). A
+  daemon sets SIGINT back to its default action (whatever started it may
+  have ignored it) and blocks it in every thread from its start, and
+  takes it only where it acts on it, so the signal never takes its
+  default action:
+  before the daemon holds its home it stops at once; while it starts, its
+  start is dropped and its socket removed; once it serves, it stops
+  cleanly. One thread takes each SIGINT with `sigwait`, on every
+  platform. A SIGINT that comes as the daemon restarts in place stops the
+  next image: the thread is parked before the exec, one it took that the
+  daemon hadn't acted on is handed over in what the exec carries
+  (`--in-place …,sigint=taken`, which a release that doesn't know it
+  passes over), and one that comes meanwhile stays pending across the
+  exec, which runs on the thread that started watching (it is checked).
+  macOS keeps a pending signal across an exec only on the thread that
+  execs; that path is untested there until a Mac run confirms it. A child
+  would inherit the mask, so every program the daemon's crate or `yori`'s
+  starts (a holder, the programs in its terminals, git and its hooks, an
+  update) begins with no signal blocked (below, Platform policy). A
+  daemon of 0.1.1 and older listened for it only as it began to serve, so
+  one signalled just as it took its first connections, or as it restarted
+  in place, could be ended by the signal itself, its socket left behind.
+  A listener that goes away as it is connected to, or before it takes the
+  connection, is nothing listening: a daemon stopping. A listener the
+  lock doesn't name, a listener with nothing holding the lock, or one of
+  another user is refused, nothing signalled. A daemon binds its socket
+  only after writing its pid into the lock, and one handing over removes its socket
   before the next binds, so the lock and the listener disagree only when
   one daemon replaced another between a look's reading of the lock and
   its connecting: a disagreement is looked at once more before it is
@@ -896,6 +916,11 @@ module per concern (`platform/pty.rs`, `platform/keys.rs`), never `#[cfg]`
 spread through shared code. Each platform quirk gets a test that runs in
 `just check` on that platform. Built: `yori_daemon::platform::limits` (cgroups,
 systemd scopes and the slice's memory guard on Linux; `RLIMIT_NPROC`
-everywhere else) and `platform::fds` (descriptors a new program mustn't
-inherit). The token sweep's per-OS process scan predates this and lives
+everywhere else), `platform::fds` (descriptors a new program mustn't
+inherit) and `platform::command` (the one way the daemon's crate and
+`yori`'s start a program, with no signal blocked; clippy refuses
+`Command::new` in those two crates, each one's `clippy.toml`; the
+client's and the release's start programs only for other commands and
+the app, which block no signal). The token sweep's per-OS process scan
+predates this and lives
 in `holder::sweep`.

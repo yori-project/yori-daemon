@@ -33,7 +33,8 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
 /// What the image before handed the next one, in its arguments
-/// (`yori daemon --in-place lock=3,socket=7,core=0`).
+/// (`yori daemon --in-place lock=3,socket=7,core=0`, and `,sigint=taken`
+/// when it hands over a SIGINT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Carried {
     /// The descriptor holding this home's `daemon.lock`.
@@ -44,20 +45,24 @@ pub struct Carried {
     /// dump no core ([`super::dumps`]), for its holders to get back
     /// (`None`: unlimited).
     pub core: Option<u64>,
+    /// The image before took a SIGINT it hadn't acted on: the next one
+    /// stops at once. A release that doesn't know it passes it over.
+    pub sigint_taken: bool,
 }
 
 impl Carried {
     /// The argument that says it.
     pub fn arg(&self) -> String {
         let core = self.core.map_or_else(|| "unlimited".to_string(), |c| c.to_string());
-        format!("lock={},socket={},core={core}", self.lock, self.socket)
+        let sigint = if self.sigint_taken { ",sigint=taken" } else { "" };
+        format!("lock={},socket={},core={core}{sigint}", self.lock, self.socket)
     }
 
     /// Read [`Carried::arg`]'s text. A key this image doesn't know is
     /// passed over: a later release may carry more, and must still be able
     /// to restart in place onto this one.
     pub fn parse(text: &str) -> Result<Carried> {
-        let (mut lock, mut socket, mut core) = (None, None, None);
+        let (mut lock, mut socket, mut core, mut sigint_taken) = (None, None, None, false);
         for part in text.split(',') {
             let (key, value) = part.split_once('=').with_context(|| format!("{part:?} isn't key=value"))?;
             match key {
@@ -65,11 +70,15 @@ impl Carried {
                 "socket" => socket = Some(fd(value)?),
                 "core" if value == "unlimited" => core = Some(None),
                 "core" => core = Some(Some(value.parse().with_context(|| format!("core={value:?}"))?)),
+                "sigint" if value == "taken" => sigint_taken = true,
+                "sigint" => bail!("sigint={value:?} isn't taken"),
                 _ => {}
             }
         }
         match (lock, socket, core) {
-            (Some(lock), Some(socket), Some(core)) if lock != socket => Ok(Carried { lock, socket, core }),
+            (Some(lock), Some(socket), Some(core)) if lock != socket => {
+                Ok(Carried { lock, socket, core, sigint_taken })
+            }
             _ => bail!("{text:?} doesn't name the lock, the socket and the core limit, two descriptors apart"),
         }
     }
@@ -295,19 +304,22 @@ mod tests {
     #[test]
     fn what_is_carried_reads_back() {
         for carried in [
-            Carried { lock: 3, socket: 4, core: Some(0) },
-            Carried { lock: 12, socket: 9, core: None },
-            Carried { lock: 5, socket: 6, core: Some(u64::MAX - 1) },
+            Carried { lock: 3, socket: 4, core: Some(0), sigint_taken: false },
+            Carried { lock: 12, socket: 9, core: None, sigint_taken: true },
+            Carried { lock: 5, socket: 6, core: Some(u64::MAX - 1), sigint_taken: false },
         ] {
             assert_eq!(Carried::parse(&carried.arg()).unwrap(), carried);
         }
-        assert_eq!(Carried { lock: 3, socket: 4, core: None }.arg(), "lock=3,socket=4,core=unlimited");
-        for bad in ["", "lock=3", "lock=3,socket=3,core=0", "lock=1,socket=4,core=0", "lock=3,socket=4,key=0", "lock"] {
+        let plain = Carried { lock: 3, socket: 4, core: None, sigint_taken: false };
+        assert_eq!(plain.arg(), "lock=3,socket=4,core=unlimited");
+        assert_eq!(Carried { sigint_taken: true, ..plain }.arg(), "lock=3,socket=4,core=unlimited,sigint=taken");
+        let bad = ["", "lock=3", "lock=3,socket=3,core=0", "lock=1,socket=4,core=0", "lock=3,socket=4,key=0", "lock"];
+        for bad in bad.into_iter().chain(["lock=3,socket=4,core=0,sigint=maybe"]) {
             assert!(Carried::parse(bad).is_err(), "{bad}");
         }
         // What a later release carries besides is passed over.
         let later = Carried::parse("lock=3,later=x,socket=4,core=unlimited,more=1").unwrap();
-        assert_eq!(later, Carried { lock: 3, socket: 4, core: None });
+        assert_eq!(later, plain);
     }
 
     #[test]

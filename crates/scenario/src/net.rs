@@ -83,7 +83,7 @@ use anyhow::{Result, bail};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::sync::{Notify, watch};
@@ -227,11 +227,11 @@ impl Net {
         Ok(link)
     }
 
-    /// Take every link down: their tasks stop and their sockets close.
-    /// What they counted stays, for the story and the report.
+    /// Take every link down: tasks stop, sockets close, counts stay for the
+    /// story and the report. Never panics on a poisoned lock: destructors call it.
     pub(crate) fn close(&self) {
         self.0.closed.store(true, Ordering::Release);
-        for l in self.0.links.lock().unwrap().iter() {
+        for l in self.0.links.lock().unwrap_or_else(PoisonError::into_inner).iter() {
             l.0.shared.close();
         }
     }
@@ -245,7 +245,7 @@ impl Net {
 
 impl Drop for NetInner {
     fn drop(&mut self) {
-        for l in self.links.get_mut().unwrap().drain(..) {
+        for l in self.links.get_mut().unwrap_or_else(PoisonError::into_inner).drain(..) {
             l.0.shared.close();
         }
     }

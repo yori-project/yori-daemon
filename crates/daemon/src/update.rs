@@ -157,7 +157,7 @@ pub fn start(home: &Path, updater: &Path, version: Option<String>) -> Result<()>
         .open(&log_path)
         .with_context(|| format!("opening {}", log_path.display()))?;
     let err = log.try_clone()?;
-    let mut cmd = std::process::Command::new(updater);
+    let mut cmd = crate::platform::command::new(updater);
     cmd.arg("update");
     if let Some(v) = &version {
         cmd.arg(v);

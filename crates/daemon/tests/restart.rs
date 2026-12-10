@@ -6,7 +6,7 @@
 //! processes: crates/yori/tests/restart.rs.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use tokio::time::timeout;
@@ -44,7 +44,7 @@ impl Drop for Scratch {
     /// landing while the home is removed would be left behind).
     fn drop(&mut self) {
         let daemons: Vec<Arc<Daemon>> = {
-            let mut started = STARTED.lock().unwrap();
+            let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
             started.retain(|(_, d)| d.strong_count() > 0);
             started.iter().filter(|(home, _)| home.starts_with(&self.0)).filter_map(|(_, d)| d.upgrade()).collect()
         };

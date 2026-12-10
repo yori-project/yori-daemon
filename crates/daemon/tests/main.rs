@@ -5,6 +5,8 @@
 //! code. A new file is a new `mod` line here; without it the file isn't
 //! built.
 
+#![allow(clippy::disallowed_methods, reason = "tests start their programs as they like")]
+
 mod agents;
 mod chat;
 mod control;

@@ -2,10 +2,11 @@
 //! daemon ([`yori_daemon::TEST_STARTED_VAR`]), and only such a daemon takes the
 //! settings for tests: ports the OS picks, the harness's LAN, the short
 //! timers, a chat relay that holds little and the addresses it tells, each
-//! said in its log as for tests only. A daemon a person started takes none
-//! of them, and says it ignored each one set. A daemon a test started also never asks the real
-//! releases' host, so the marker set by
-//! accident means no update is offered: its log says that too.
+//! said in its log as for tests only, and holds a test asks for
+//! ([`Holds`]). A daemon a person started takes none of them, and says it
+//! ignored each one set. A daemon a test started also never asks the real
+//! releases' host, so the marker set by accident means no update is
+//! offered: its log says that too.
 
 use yori_daemon::{ChatBounds, Config};
 use yori_net::nearby::{Lan, TEST_LAN_VAR};
@@ -57,9 +58,17 @@ pub fn take_timers() {
     }
 }
 
+/// What a daemon takes of the settings for tests beyond its `Config`.
+#[derive(Clone, Copy)]
+pub struct ForTests {
+    pub started: StartedBy,
+    pub holds: Holds,
+}
+
 /// `config` with this process's settings for tests, as far as the daemon
-/// takes them; and who started it.
-pub fn take(config: &mut Config) -> StartedBy {
+/// takes them; and who started it, and where it holds. Decided before it
+/// says it listens, so a person's daemon says then what it ignored.
+pub fn take(config: &mut Config) -> ForTests {
     let started = StartedBy::from_env();
     let any_port = std::env::var_os(yori_daemon::ANY_PORT_VAR).map(|_| ());
     config.any_port = started.takes(yori_daemon::ANY_PORT_VAR, any_port).is_some();
@@ -71,7 +80,8 @@ pub fn take(config: &mut Config) -> StartedBy {
     if started.takes(TEST_ADDRESSES_VAR, listed).is_none() {
         tell_found_addresses();
     }
-    started
+    let holds = std::env::var_os(yori_daemon::HOLDS_VAR).map(|_| ());
+    ForTests { started, holds: Holds(started.takes(yori_daemon::HOLDS_VAR, holds).is_some()) }
 }
 
 /// Said once the daemon listens, beside the other settings for tests it
@@ -80,6 +90,42 @@ pub fn say(started: StartedBy) {
     if started == StartedBy::Test {
         eprintln!("yori: {} {TEST_STARTED_NOTE}", yori_daemon::TEST_STARTED_VAR);
     }
+}
+
+/// Whether a daemon holds where a test asked it to
+/// ([`yori_daemon::HOLDS_VAR`]): before it says it listens, and before it
+/// restarts in place, each time until a line comes on its stdin, or it
+/// ends. A restarted image reads on from the same stdin, so a test lets
+/// each hold go with a line of its own.
+#[derive(Clone, Copy)]
+pub struct Holds(bool);
+
+impl Holds {
+    /// Hold here (`place` says where, in the log), if asked.
+    pub async fn at(self, place: &str) -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        if !self.0 {
+            return Ok(());
+        }
+        eprintln!("yori: held {place} until a line on stdin (for tests only)");
+        tokio::task::spawn_blocking(read_a_line_of_stdin)
+            .await
+            .context("holding for a test")?
+            .context("reading stdin while holding for a test")
+    }
+}
+
+/// Read stdin up to and including its next newline, or its end, a byte at
+/// a time from its descriptor (`std::io::stdin` buffers): nothing after the
+/// line is read, as it is the next image's.
+fn read_a_line_of_stdin() -> std::io::Result<()> {
+    use std::io::Read as _;
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: descriptor 0 stays open; `ManuallyDrop` never closes it.
+    let stdin = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(0) });
+    let mut byte = [0u8];
+    while (&*stdin).read(&mut byte)? == 1 && byte[0] != b'\n' {}
+    Ok(())
 }
 
 /// Where the daemon announces and looks for machines: the

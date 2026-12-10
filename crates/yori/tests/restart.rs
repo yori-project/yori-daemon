@@ -18,7 +18,7 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use support::{eventually, eventually_blocking, holds};
 use tokio::io::AsyncWriteExt as _;
@@ -142,6 +142,41 @@ impl Machine {
         self.start_daemon_copying_with(bin, args, env);
     }
 
+    /// [`Machine::start_daemon_with`], the daemon holding where a test
+    /// may hold it ([`yori_daemon::HOLDS_VAR`]): returned once it holds
+    /// before it says it listens, with its stdin, a line on which lets
+    /// each hold go (and dropping it, every one).
+    pub(crate) fn start_daemon_held(&self, bin: &Path, args: &[&str]) -> std::process::ChildStdin {
+        self.place_copy_of(bin);
+        let mut cmd = self.cmd(bin);
+        cmd.env(yori_daemon::HOLDS_VAR, "1").arg("daemon").args(args).stdin(Stdio::piped());
+        self.start_daemon_until(cmd, HELD_BEFORE_LISTENING);
+        self.children.lock().unwrap().last_mut().unwrap().stdin.take().unwrap()
+    }
+
+    /// How the `n`th daemon this test started directly ended, waiting for
+    /// it at most [`WAIT`].
+    pub(crate) fn ended(&self, n: usize) -> std::process::ExitStatus {
+        let ended = eventually_blocking(WAIT, || self.children.lock().unwrap()[n].try_wait().unwrap().ok_or(()));
+        ended.unwrap_or_else(|()| panic!("daemon {n} still ran {} s on", WAIT.as_secs()))
+    }
+
+    /// [`Machine::start_daemon`], through a program that ignores SIGINT
+    /// first, as whatever starts a daemon might: what it inherits.
+    pub(crate) fn start_daemon_ignoring_sigint(&self, bin: &Path) {
+        self.place_copy_of(bin);
+        let mut cmd = self.cmd(Path::new("/usr/bin/perl"));
+        cmd.args(["-e", "$SIG{INT} = 'IGNORE'; exec @ARGV or die \"exec: $!\\n\""]).arg(bin).arg("daemon");
+        self.start_daemon_command(cmd);
+    }
+
+    /// Wait until the daemons this test started directly have said
+    /// `what` `times` times in all.
+    pub(crate) fn until_said(&self, what: &str, times: usize) {
+        let said = eventually_blocking(WAIT, || holds(said_with(self, what).len() >= times));
+        assert!(said.is_ok(), "{what:?} wasn't said {times} times: {:?}", self.said.lock().unwrap());
+    }
+
     /// Put the copy of `bin`'s build in the home, as a link to the shared
     /// build, as if a daemon of that build had already run there: a daemon
     /// finds it checks out and copies nothing.
@@ -171,19 +206,25 @@ impl Machine {
 
     /// Start `daemon`, a `yori daemon` command, and wait until it says it's
     /// listening, failing with what it said if it exits first.
-    fn start_daemon_command(&self, mut daemon: Command) {
+    fn start_daemon_command(&self, daemon: Command) {
+        self.start_daemon_until(daemon, "daemon listening on");
+    }
+
+    /// Start `daemon`, a `yori daemon` command, and wait until it says
+    /// `until`, failing with what it said if it exits first.
+    fn start_daemon_until(&self, mut daemon: Command, until: &'static str) {
         // Its `Child` is kept (and ended on drop), never its bare pid: once
         // it has been waited for, the pid may be someone else's.
         let mut child = daemon.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let (said, listening) = std::sync::mpsc::channel();
+        let (said, saying) = std::sync::mpsc::channel();
         let stderr = child.stderr.take().unwrap();
         let all = self.said.clone();
-        // Keeps reading after "listening", so the daemon never blocks on stderr.
+        // Keeps reading after `until`, so the daemon never blocks on stderr.
         std::thread::spawn(move || {
             let mut before = Vec::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 all.lock().unwrap().push(line.clone());
-                if line.contains("daemon listening on") {
+                if line.contains(until) {
                     let _ = said.send(Ok(()));
                 } else {
                     before.push(line);
@@ -192,10 +233,10 @@ impl Machine {
             let _ = said.send(Err(before.join("\n")));
         });
         self.children.lock().unwrap().push(child);
-        match listening.recv_timeout(WAIT) {
+        match saying.recv_timeout(WAIT) {
             Ok(Ok(())) => {}
-            Ok(Err(said)) => panic!("the daemon exited before it listened, saying:\n{said}"),
-            Err(_) => panic!("the daemon didn't start listening within {} s", WAIT.as_secs()),
+            Ok(Err(said)) => panic!("the daemon exited before it said {until:?}, saying:\n{said}"),
+            Err(_) => panic!("the daemon didn't say {until:?} within {} s", WAIT.as_secs()),
         }
     }
 
@@ -261,7 +302,7 @@ impl Drop for Machine {
     fn drop(&mut self) {
         let outlived = self.stop_every_process();
         // Nothing written in the home while it is removed.
-        for daemon in self.in_process.lock().unwrap().drain(..) {
+        for daemon in self.in_process.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
             daemon.stop_writing();
         }
         let _ = std::fs::remove_dir_all(&self.root);
@@ -297,8 +338,9 @@ impl Machine {
                 }
             }
             // This test's own children are waited for here; any other is
-            // waited for by whoever its parent is now.
-            for child in self.children.lock().unwrap().iter_mut() {
+            // waited for by whoever its parent is now. Taken poisoned too:
+            // a test that panicked holding it still has them stopped.
+            for child in self.children.lock().unwrap_or_else(PoisonError::into_inner).iter_mut() {
                 // Signals nothing if it was already waited for.
                 let _ = child.kill();
                 let _ = child.wait();
@@ -653,7 +695,7 @@ fn write_binary(path: &Path, bytes: &[u8]) {
 }
 
 /// The number after `marker` on the screen.
-fn number_after(screen: &str, marker: &str) -> String {
+pub(crate) fn number_after(screen: &str, marker: &str) -> String {
     let after = screen.rsplit(marker).next().unwrap_or_default();
     let n: String = after.chars().take_while(char::is_ascii_digit).collect();
     assert!(!n.is_empty(), "no number after {marker:?} in {screen:?}");
@@ -1137,6 +1179,32 @@ async fn restart_with_no_daemon_running_only_says_so() {
     assert!(said.starts_with(&format!("no daemon running; the next yori command starts {V}")), "{said}");
     let checked = m.cmd(&bin).args(["restart", "--check"]).output().unwrap();
     assert!(checked.status.success() && checked.stdout.is_empty());
+}
+
+/// A test that panics while it holds its machine's children still has
+/// every process of the machine stopped, and its folders removed, as the
+/// machine is dropped: the poisoned list doesn't stop the cleanup.
+#[test]
+fn a_machine_stops_its_processes_after_a_panic_while_its_children_are_held() {
+    let (said, seen) = std::sync::mpsc::channel();
+    let panicked = std::thread::spawn(move || {
+        let m = Machine::new();
+        let bin = m.build(1);
+        m.start_daemon(&bin);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async { m.connect().await.create("work", vec!["/bin/cat".into()]).await });
+        said.send((m.processes(), m.root.clone())).unwrap();
+        let _children = m.children.lock().unwrap();
+        panic!("a test failing while it holds its machine's children");
+    })
+    .join();
+    assert!(panicked.is_err(), "the test's thread didn't panic");
+    let (running, root) = seen.recv().unwrap();
+    assert!(running.iter().any(|(_, line)| line.contains(" holder --home ")), "no holder to stop: {running:?}");
+    let folder = format!("{}/", root.display());
+    let left: Vec<_> = platform::command_lines().into_iter().filter(|(_, line)| line.contains(&folder)).collect();
+    assert!(left.is_empty(), "still running once the machine was dropped: {left:?}");
+    assert!(!root.exists(), "its folders stayed");
 }
 
 mod platform {
@@ -2330,6 +2398,21 @@ async fn a_kept_terminal_back_after_a_reboot_takes_exec_file_and_put_and_an_exit
 // copies the new build from the binary it was started from, as a server's
 // unit runs `~/.local/bin/yori`, so each test installs there.
 
+/// What a daemon a test holds says once it holds before it says it
+/// listens ([`Machine::start_daemon_held`]).
+pub(crate) const HELD_BEFORE_LISTENING: &str = "held before it says it listens";
+
+/// What a daemon a test holds says once it holds before it restarts in
+/// place.
+pub(crate) const HELD_BEFORE_RESTARTING: &str = "held before it restarts in place";
+
+/// Send SIGINT, as `yori stop` does, to `pid`, a daemon this test started.
+pub(crate) fn interrupt(pid: u32) {
+    // SAFETY: a signal to a daemon this test started and hasn't waited for.
+    let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) };
+    assert_eq!(sent, 0, "{}", std::io::Error::last_os_error());
+}
+
 /// The lines the daemons of `m` wrote that contain `what`.
 fn said_with(m: &Machine, what: &str) -> Vec<String> {
     m.said.lock().unwrap().iter().filter(|l| l.contains(what)).cloned().collect()
@@ -2553,6 +2636,65 @@ async fn an_update_that_restarts_the_daemon_in_place_is_reaped_by_the_image_it_r
     let status = m.connect().await.status().await;
     assert_eq!((status.pid, status.build.build), (pid, build_id(&installed)));
     no_zombie_child_of(pid).await;
+}
+
+/// A SIGINT sent while a daemon's next image, restarted in place, holds
+/// before it says it listens stops that image cleanly: the next image
+/// blocks it as the first did (the mask crosses the exec), so it waits
+/// pending until the image takes it and never takes the default action.
+#[test]
+fn a_sigint_before_the_next_image_listens_stops_a_daemon_restarted_in_place() {
+    let m = Machine::new();
+    let (pid, mut holds, restarting) = restarting_held(&m);
+    m.until_said(HELD_BEFORE_RESTARTING, 1);
+    writeln!(holds).unwrap();
+    m.until_said(HELD_BEFORE_LISTENING, 2);
+    interrupt(pid);
+    drop(holds);
+    stopped_cleanly(&m, restarting);
+}
+
+/// A SIGINT that comes once a daemon has stopped serving to restart in
+/// place, before it execs, stops the next image before it ever serves:
+/// the first image took it and hands it over in what the exec carries.
+#[test]
+fn a_sigint_as_a_daemon_restarts_in_place_stops_the_next_image() {
+    let m = Machine::new();
+    let (pid, holds, restarting) = restarting_held(&m);
+    m.until_said(HELD_BEFORE_RESTARTING, 1);
+    interrupt(pid);
+    // Every hold goes: the first image execs, and the next stops.
+    drop(holds);
+    stopped_cleanly(&m, restarting);
+    // Only the first image said it listens.
+    assert_eq!(said_with(&m, "daemon listening on").len(), 1, "{:?}", m.said.lock().unwrap());
+}
+
+/// A service daemon of build 1, started from [`Machine::installed`] and
+/// held where a test may hold it, let go on to serve, then asked to
+/// restart in place onto build 2 by `yori restart`, left running: its
+/// pid, its stdin (a line lets the next hold go) and the restart.
+fn restarting_held(m: &Machine) -> (u32, std::process::ChildStdin, Child) {
+    let first = m.build_at(&m.installed(), 1);
+    let mut holds = m.start_daemon_held(&first, &["--service"]);
+    let pid = m.children.lock().unwrap()[0].id();
+    writeln!(holds).unwrap();
+    m.until_said("daemon listening on", 1);
+    let next = m.install(2, true);
+    let restarting = m.cmd(&next).arg("restart").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    (pid, holds, restarting)
+}
+
+/// `m`'s first daemon exited 0 by itself, its socket removed and its lock
+/// free; `restarting`, the `yori restart` that asked it to restart in
+/// place, is ended.
+fn stopped_cleanly(m: &Machine, mut restarting: Child) {
+    let ended = m.ended(0);
+    let _ = restarting.kill();
+    let _ = restarting.wait();
+    assert_eq!(ended.code(), Some(0), "{ended:?}: {:?}", m.said.lock().unwrap());
+    assert!(!m.home.join("daemon.sock").exists(), "its socket stayed");
+    assert_eq!(yori_daemon::lock::holder(&m.home), None, "its lock is held");
 }
 
 #[tokio::test(flavor = "multi_thread")]

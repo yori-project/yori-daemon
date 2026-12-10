@@ -118,7 +118,8 @@ fn a_daemon_a_person_started_takes_no_setting_for_tests() {
         .env_remove(yori_daemon::TEST_STARTED_VAR)
         .env(yori_daemon::CHAT_BOUNDS_VAR, "small")
         .env(yori_net::nearby::TEST_LAN_VAR, "127.0.0.1:9")
-        .env(yori_net::relay::TEST_ADDRESSES_VAR, scratch.0.join("tells"));
+        .env(yori_net::relay::TEST_ADDRESSES_VAR, scratch.0.join("tells"))
+        .env(yori_daemon::HOLDS_VAR, "1");
     let mut child = Running(person.spawn().unwrap());
     let mut said = BufReader::new(child.0.stderr.take().unwrap());
     let mut before = String::new();
@@ -129,8 +130,14 @@ fn a_daemon_a_person_started_takes_no_setting_for_tests() {
     let _ = child.0.kill();
     let mut after = String::new();
     std::io::Read::read_to_string(&mut said, &mut after).unwrap();
-    let vars =
-        ["YORI_TEST_TIMERS", "YORI_TEST_ANY_PORT", "YORI_TEST_CHAT_BOUNDS", "YORI_TEST_LAN", "YORI_TEST_ADDRESSES"];
+    let vars = [
+        "YORI_TEST_TIMERS",
+        "YORI_TEST_ANY_PORT",
+        "YORI_TEST_CHAT_BOUNDS",
+        "YORI_TEST_LAN",
+        "YORI_TEST_ADDRESSES",
+        "YORI_TEST_HOLDS",
+    ];
     for var in vars {
         assert!(before.contains(&format!("{var} is for daemons tests start only: ignored")), "{var}: {before}");
     }

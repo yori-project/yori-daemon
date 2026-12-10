@@ -179,6 +179,12 @@ pub(crate) const ANY_PORT_NOTE: &str =
 /// [`proto::timers::SWITCH_VAR`], [`yori_net::nearby::TEST_LAN_VAR`]).
 pub use yori_proto::test_started::TEST_STARTED_VAR;
 
+/// Set (to anything) by a test for a `yori daemon` it starts with a piped
+/// stdin: a daemon it marked ([`TEST_STARTED_VAR`]) holds before it says it
+/// listens, and before it restarts in place, each time until a line comes
+/// on its stdin, or it ends.
+pub const HOLDS_VAR: &str = "YORI_TEST_HOLDS";
+
 /// What the log says of a daemon on the harness's LAN.
 const TEST_LAN_NOTE: &str =
     "YORI_TEST_LAN is set: this daemon announces and looks for machines on the harness's LAN alone (for tests only)";

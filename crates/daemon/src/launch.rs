@@ -136,7 +136,7 @@ impl Daemon {
         let log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&log_path)?;
         let mut cmd = match systemd {
             Ok(systemd) => tokio::process::Command::from(systemd.scoped("yori-holder", true, &copy)),
-            Err(_) => tokio::process::Command::new(&copy),
+            Err(_) => tokio::process::Command::from(platform::command::new(&copy)),
         };
         // `holder --home <home>` first: that is how tests and the harness
         // know a home's holders.
