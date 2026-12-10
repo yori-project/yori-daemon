@@ -498,7 +498,9 @@ yori daemon (build B)                    its own session (setsid)
   listening socket's peer credentials) and that has taken a connection
   there (a half-closed one, never said hello on, which a daemon closes
   once it has accepted it; a daemon accepts only once it serves, and its
-  SIGINT handler is in place only from then). A listener the lock doesn't
+  SIGINT handler is in place only from then). A listener that goes away
+  as it is connected to, or before it takes the connection, is nothing
+  listening: a daemon stopping. A listener the lock doesn't
   name, a listener with nothing holding the lock, or one of another user
   is refused, nothing signalled. A daemon binds its socket only after
   writing its pid into the lock, and one handing over removes its socket
