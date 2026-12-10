@@ -26,14 +26,20 @@ impl Daemon {
     /// what is compared to tell whether the machines changed: that time alone
     /// moving tells nobody.
     pub(crate) fn machine_info(&self, m: &yori_net::trust::Machine, now: Option<u64>) -> MachineInfo {
-        let gives = match &m.gives {
-            Gives::Owner => proto::Gives::Owner,
-            Gives::Sessions(given) => proto::Gives::Sessions(
+        // What a later release kept that this one can't read gives
+        // nothing it can show: no session, and no role in one.
+        let gives = match m.gives.known() {
+            Some(Gives::Owner) => proto::Gives::Owner,
+            Some(Gives::Sessions(given)) => proto::Gives::Sessions(
                 given
                     .iter()
-                    .map(|g| MemberSession { session: g.session, name: Some(g.name.clone()), role: g.role.into() })
+                    .filter_map(|g| {
+                        let role = (*g.role.known()?).into();
+                        Some(MemberSession { session: g.session, name: Some(g.name.clone()), role })
+                    })
                     .collect(),
             ),
+            None => proto::Gives::Sessions(Vec::new()),
         };
         MachineInfo {
             name: m.name.clone(),
@@ -52,7 +58,7 @@ impl Daemon {
                     relay_only: m.reached_only_through_relay(),
                 })
             }),
-            let_in: m.let_in.iter().map(|kept| kept.letter()).collect(),
+            let_in: m.let_in.iter().filter_map(|kept| kept.letter()).collect(),
         }
     }
 
@@ -71,7 +77,7 @@ impl Daemon {
         if let Some(why) = ssh.as_ref().and_then(proto::ssh_problem) {
             bail!("{why}");
         }
-        let ssh = ssh.map(|s| yori_net::trust::Ssh { address: s.address, port: s.port });
+        let ssh = ssh.map(|s| yori_net::trust::Ssh { address: s.address, port: s.port, other: Default::default() });
         let _one = self.changing_trust.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         let (name, changes) = self.store(|t| {

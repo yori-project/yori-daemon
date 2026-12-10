@@ -4,10 +4,20 @@
 use super::{Invite, MAX_INVITES, Trust, TrustRole, show_id};
 use crate::key::PublicKey;
 use anyhow::{Context as _, Result, bail};
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 
 /// How many joins an invite takes: it goes with
 /// the first let in, and once the last wasn't.
 pub const MAX_JOIN_FAILURES: u32 = 3;
+
+/// An invite someone joined with ([`Trust::use_invite`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsedInvite {
+    pub id: u64,
+    pub session: u64,
+    /// The role it gave.
+    pub role: TrustRole,
+}
 
 /// What [`Trust::forget_session`] took away.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,7 +67,7 @@ impl Trust {
         self.invites.push(Invite {
             id,
             session,
-            role,
+            role: OrUnknown::Known(role),
             expires,
             uses: 1,
             code: verifier,
@@ -65,6 +75,7 @@ impl Trust {
             tag,
             failures: 0,
             anywhere: false,
+            other: OtherKeys::default(),
         });
         Ok((self.invites.last().expect("just pushed"), code))
     }
@@ -79,9 +90,9 @@ impl Trust {
     }
 
     /// The invites that still let someone in at `now`: not expired, with
-    /// a use left.
+    /// a use left, granting a role this release can read.
     pub fn live_invites(&self, now: u64) -> impl Iterator<Item = &Invite> {
-        self.invites.iter().filter(move |i| i.is_live(now))
+        self.invites.iter().filter(move |i| i.lets_in(now).is_some())
     }
 
     /// Take invite `id` away (`yori invite rm`).
@@ -101,13 +112,14 @@ impl Trust {
     /// Someone joined with invite `id`: `key` is given its
     /// role in its session, as a member called (about) `name`, and the
     /// invite has one use fewer (gone with its last). Refused if the invite
-    /// isn't live at `now`.
-    pub fn use_invite(&mut self, id: u64, key: PublicKey, name: &str, now: u64) -> Result<Invite> {
-        let Some(i) = self.invites.iter().position(|i| i.id == id && i.is_live(now)) else {
+    /// doesn't let anyone in at `now` ([`Invite::lets_in`]).
+    pub fn use_invite(&mut self, id: u64, key: PublicKey, name: &str, now: u64) -> Result<UsedInvite> {
+        let found = self.invites.iter().enumerate().find(|(_, invite)| invite.id == id);
+        let Some((i, role)) = found.and_then(|(i, invite)| Some((i, invite.lets_in(now)?))) else {
             bail!("that invite is no longer live")
         };
-        let invite = self.invites[i].clone();
-        self.give(key, name, invite.session, invite.role, Some(id), now)?;
+        let invite = UsedInvite { id, session: self.invites[i].session, role };
+        self.give(key, name, invite.session, role, Some(id), now)?;
         self.invites[i].uses -= 1;
         if self.invites[i].uses == 0 {
             self.invites.remove(i);
@@ -120,7 +132,7 @@ impl Trust {
     /// invite isn't live at `now` or all its joins were taken. The invite
     /// stays, since the join that took the last may still be let in.
     pub fn take_a_join(&mut self, id: u64, now: u64) -> Result<bool> {
-        let invite = self.invites.iter_mut().find(|i| i.id == id && i.is_live(now));
+        let invite = self.invites.iter_mut().find(|i| i.id == id && i.lets_in(now).is_some());
         let Some(invite) = invite.filter(|i| !i.joins_all_taken()) else { bail!("that invite takes no more joins") };
         invite.failures += 1;
         Ok(invite.joins_all_taken())
@@ -155,9 +167,16 @@ impl Trust {
 }
 
 impl Invite {
-    /// It still lets someone in at `now`: not expired, with a use left.
+    /// It is still kept at `now`: not expired, with a use left.
     pub fn is_live(&self, now: u64) -> bool {
         self.expires > now && self.uses > 0
+    }
+
+    /// The role it lets someone in with at `now`: none once it isn't
+    /// live, or when the role it grants is a later release's that this
+    /// one can't read.
+    pub fn lets_in(&self, now: u64) -> Option<TrustRole> {
+        self.role.known().copied().filter(|_| self.is_live(now))
     }
 
     /// Whether it takes no more joins. Not part of [`Invite::is_live`]: the

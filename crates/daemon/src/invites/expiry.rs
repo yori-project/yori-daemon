@@ -3,7 +3,9 @@
 
 use crate::identity;
 use crate::{Daemon, TaskGuard, TrustedConn, log};
+use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use yori_net::trust::show_id;
 use yori_proto::{Happened, InviteEnd};
@@ -56,18 +58,26 @@ impl Daemon {
     /// isn't there once the daemon has adopted what comes back: forgotten
     /// as if it had just been removed. Removals while it
     /// runs are handed on as they happen; this catches any whose hand-on
-    /// was lost (no runtime to run it, a crash in between).
+    /// was lost (no runtime to run it, a crash in between). A session the
+    /// sessions file keeps for a later release's terminals is there,
+    /// though this release holds none of it; and while the sessions file
+    /// couldn't be read, which sessions are there isn't known, so none is
+    /// forgotten.
     pub(crate) async fn forget_gone_sessions(&self) {
-        let named: std::collections::BTreeSet<u64> = self
+        if self.sessions_unread.load(Ordering::SeqCst) {
+            return;
+        }
+        let named: BTreeSet<u64> = self
             .identity
             .read(|t| {
                 let invited = t.invites.iter().map(|i| i.session);
                 invited.chain(t.members.iter().flat_map(|m| m.sessions.iter().map(|s| s.session))).collect()
             })
             .unwrap_or_default();
+        let kept = self.sessions_kept.lock().unwrap().sessions_holding_kept_whole().clone();
         let gone: Vec<u64> = {
             let sessions = self.sessions.lock().unwrap();
-            named.into_iter().filter(|id| sessions.get(*id).is_none()).collect()
+            named.into_iter().filter(|id| sessions.get(*id).is_none() && !kept.contains(id)).collect()
         };
         for id in gone {
             self.session_gone(id).await;

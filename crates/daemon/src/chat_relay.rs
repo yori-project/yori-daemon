@@ -35,8 +35,9 @@
 //! fell behind), so the next to open chat starts one afresh.
 //!
 //! Who has a role is read under the relay's lock as each change is
-//! decided ([`RolesOf`]). While it can't be read (the trust store is a
-//! newer build's) nothing is changed and nobody is asked out.
+//! decided ([`RolesOf`]). While it can't be read (the trust store is left
+//! alone: a newer build's, or one needing a feature this build lacks)
+//! nothing is changed and nobody is asked out.
 
 mod bounds;
 mod changing;

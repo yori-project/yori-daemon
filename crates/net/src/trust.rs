@@ -9,12 +9,17 @@
 //! - **`machines`**: machines this home dials, and what each gives it there.
 //! - **`invites`**: live invites this daemon issued.
 //!
-//! JSON, so a person can read who may get in, with `"format": 1` first.
+//! JSON, so a person can read who may get in, with `"format": 1` first and
+//! `"required"`, the features a reader must know to read it, after it.
 //! Only the daemon writes it (atomically, 0600), and reads it at start
-//! only. A file of a newer format is left alone and nobody is let in by it
-//! (fail closed); one that can't be read is moved aside. An entry's role
-//! is never taken from anything a peer sends (D3): only pairing, the SSH
-//! bootstrap, an invite's join and `yori trust` change it.
+//! only. A file of a newer format, or one requiring a feature this release
+//! lacks, is left alone and nobody is let in by it (fail closed); one that
+//! can't be read is moved aside. A later release's keys this one doesn't
+//! know, at any depth, and its enum values this one can't read are kept
+//! and written back ([`OtherKeys`], [`OrUnknown`]); an entry holding a
+//! value this release can't read grants nothing. An entry's role is never
+//! taken from anything a peer sends (D3): only pairing, the SSH bootstrap,
+//! an invite's join and `yori trust` change it.
 
 use crate::key::PublicKey;
 
@@ -23,6 +28,7 @@ use crate::secret::Secret;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use yori_proto::Role;
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 
 pub mod aside;
 mod encoding;
@@ -36,19 +42,19 @@ mod relay;
 mod told;
 
 pub use file::{TrustLoad, load, save, trust_file};
-pub use invites::{Forgotten, MAX_JOIN_FAILURES};
+pub use invites::{Forgotten, MAX_JOIN_FAILURES, UsedInvite};
+pub use people::RolesIn;
 pub use relay::{MachineRelay, NewInvite, NewMachine};
 
 /// The trust store's file in a home.
 pub const TRUST_FILE: &str = "trust.json";
 
-/// The format this build reads and writes. A field added since is
+/// The format this release reads and writes. A field added since is
 /// optional and left out when there is nothing to say (a machine's
 /// `refused`, `ssh` and `last_seen`), so the format stays 1: a store
-/// written before it reads as having none, and a build from before it
-/// reads a store that has it (and, writing it, leaves it out) rather than
-/// taking it for a newer format and letting nobody in. Reset to 1 with
-/// every other format before the first release (M9).
+/// written before it reads as having none, and a release from before it
+/// reads a store that has it, keeping it when it writes the store again.
+/// A change a release must not ignore is a required feature instead.
 pub const FORMAT: u32 = 1;
 
 /// The most of `trust.json` read; a store that would encode
@@ -81,6 +87,8 @@ pub struct Trust {
     /// first invite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decoys: Option<Secret<String>>,
+    #[serde(flatten)]
+    pub other: OtherKeys,
     /// Names no device or member may take here: this machine's own user's,
     /// which the local socket's members go by (set by the daemon, never
     /// written).
@@ -98,7 +106,9 @@ pub struct Device {
     pub key: PublicKey,
     /// Its name here: a label.
     pub name: String,
-    pub added: Added,
+    /// How it was added: one this release can't read lets nobody in
+    /// ([`Device::lets_in`]).
+    pub added: OrUnknown<Added>,
     /// When, in seconds since 1970.
     pub since: u64,
     /// When it last connected, if it has.
@@ -107,6 +117,16 @@ pub struct Device {
     /// It reaches this machine through its home relay ([`relay`]).
     #[serde(default, skip_serializing_if = "relay::is_off")]
     pub through_relay: bool,
+    #[serde(flatten)]
+    pub other: OtherKeys,
+}
+
+impl Device {
+    /// Whether its key is let in as an owner: not when how it was added
+    /// is a later release's that this one can't read.
+    pub fn lets_in(&self) -> bool {
+        self.added.known().is_some()
+    }
 }
 
 /// How a device was added.
@@ -138,6 +158,16 @@ pub struct Member {
     /// It reaches this machine through its home relay ([`relay`]).
     #[serde(default, skip_serializing_if = "relay::is_off")]
     pub through_relay: bool,
+    #[serde(flatten)]
+    pub other: OtherKeys,
+}
+
+impl Member {
+    /// Its role in each session, where this release can read it: a role
+    /// a later release gave that this one can't read gives nothing.
+    pub fn roles(&self) -> impl Iterator<Item = (u64, TrustRole)> + '_ {
+        self.sessions.iter().filter_map(|given| given.role.known().map(|role| (given.session, *role)))
+    }
 }
 
 /// A member's role in one session.
@@ -145,11 +175,13 @@ pub struct Member {
 pub struct SessionRole {
     #[serde(with = "hex_id")]
     pub session: u64,
-    pub role: TrustRole,
+    pub role: OrUnknown<TrustRole>,
     /// The invite it came from.
     #[serde(default, with = "opt_hex_id")]
     pub invite: Option<u64>,
     pub since: u64,
+    #[serde(flatten)]
+    pub other: OtherKeys,
 }
 
 /// A role an entry gives in a session: what an invite grants.
@@ -178,8 +210,9 @@ pub struct Machine {
     /// The addresses to try: what the person typed, and what it reported.
     #[serde(default)]
     pub addresses: Vec<String>,
-    /// What it gives this home there.
-    pub gives: Gives,
+    /// What it gives this home there: one this release can't read is
+    /// taken for nothing more than a role in some sessions.
+    pub gives: OrUnknown<Gives>,
     pub since: u64,
     /// It refused this home's key, as a client of this home was told: it no
     /// longer trusts this home, so it isn't dialed again until something
@@ -204,18 +237,29 @@ pub struct Machine {
     /// Absent in a store written before it, and while none is kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub let_in: Vec<letters::KeptLetter>,
-    /// Its home relay, and whether it is dialed through it ([`relay`]).
+    /// Its home relay, and whether it is dialed through it ([`relay`]):
+    /// one this release can't read is kept, and never dialed through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<MachineRelay>,
+    pub relay: Option<OrUnknown<MachineRelay>>,
     /// Why it has no home relay, as it told a client of this home: set only
     /// while `relay` is none, by [`Trust::machine_relay_is`] alone
     /// ([`Machine::told_relay`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_relay: Option<yori_proto::relay::NoRelay>,
+    pub no_relay: Option<OrUnknown<yori_proto::relay::NoRelay>>,
     /// What it told a client of this home last, through its relay: dialed
     /// too ([`Machine::dialed_at`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub told: Vec<String>,
+    #[serde(flatten)]
+    pub other: OtherKeys,
+}
+
+impl Machine {
+    /// Whether it gives this home Owner of it, as this release reads what
+    /// it gives.
+    pub fn gives_owner(&self) -> bool {
+        self.gives.known() == Some(&Gives::Owner)
+    }
 }
 
 /// A machine's SSH address ([`Machine::ssh`]): where ssh goes, as typed,
@@ -225,6 +269,8 @@ pub struct Ssh {
     pub address: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    #[serde(flatten)]
+    pub other: OtherKeys,
 }
 
 impl Ssh {
@@ -242,6 +288,8 @@ pub struct Refused {
     pub why: String,
     /// When it first refused, in seconds since 1970.
     pub since: u64,
+    #[serde(flatten)]
+    pub other: OtherKeys,
 }
 
 /// What a machine gives the home that dials it.
@@ -260,7 +308,9 @@ pub struct GivenSession {
     #[serde(with = "hex_id")]
     pub session: u64,
     pub name: String,
-    pub role: TrustRole,
+    pub role: OrUnknown<TrustRole>,
+    #[serde(flatten)]
+    pub other: OtherKeys,
 }
 
 /// A live invite: what a key code lets in.
@@ -270,7 +320,9 @@ pub struct Invite {
     pub id: u64,
     #[serde(with = "hex_id")]
     pub session: u64,
-    pub role: TrustRole,
+    /// What it grants: one this release can't read lets nobody in
+    /// ([`Invite::lets_in`]).
+    pub role: OrUnknown<TrustRole>,
     /// When it stops working, in seconds since 1970.
     pub expires: u64,
     pub uses: u32,
@@ -291,6 +343,8 @@ pub struct Invite {
     /// For someone outside this machine's networks ([`relay`]).
     #[serde(default, skip_serializing_if = "relay::is_off")]
     pub anywhere: bool,
+    #[serde(flatten)]
+    pub other: OtherKeys,
 }
 
 /// What [`Trust::untrust`] took away.
@@ -306,8 +360,9 @@ pub struct Untrust {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decoded {
     Trust(Trust),
-    /// A newer build's: this one can't read it.
-    TooNew(u32),
+    /// Not for this release, which leaves it alone: a newer format, or
+    /// features it lacks. Why, in words.
+    LeftAlone(String),
 }
 
 /// Refused unless `addresses` holds one to dial a machine at: what a

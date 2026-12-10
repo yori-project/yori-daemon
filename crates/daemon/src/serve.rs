@@ -169,8 +169,8 @@ impl Daemon {
     /// proved the peer holds it: a device, Owner of this
     /// machine; a member, a role in each of its sessions; anyone else is
     /// refused, saying why, before anything is served. So is everyone while
-    /// networking is off (its key can't be read, or the store is a newer
-    /// build's). The name it is known by is its trust entry's.
+    /// networking is off (its key can't be read, or the store is left
+    /// alone). The name it is known by is its trust entry's.
     pub fn admit(&self, key: &PublicKey) -> Result<Admission> {
         let trusted = self.identity.admit(key)?;
         let grant = if trusted.owner { Grant::Machine } else { Grant::sessions(trusted.sessions.clone()) };

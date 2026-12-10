@@ -199,3 +199,43 @@ async fn each_terminals_record_says_the_protocol_major_its_holder_speaks() {
     assert_eq!(records.records.iter().map(|r| r.holder_major).collect::<Vec<_>>(), [state::LEGACY_MAJOR]);
     alice.end("pair").await;
 }
+
+/// A trust store giving a member a role in session `session`.
+fn member_of(home: &Path, session: u64) -> yori_net::PublicKey {
+    let kai = yori_net::DeviceKey::generate().unwrap().public();
+    let mut trust = yori_net::trust::Trust::default();
+    trust.give(kai, "kai", session, yori_net::trust::TrustRole::Editor, None, 1).unwrap();
+    yori_net::trust::save(home, &trust).unwrap();
+    kai
+}
+
+/// Whether the trust store in `home` still gives `key` a role in `session`.
+fn still_member_of(home: &Path, key: &yori_net::PublicKey, session: u64) -> bool {
+    let yori_net::trust::TrustLoad::Read(trust) = yori_net::trust::load(home) else {
+        panic!("the store can't be read")
+    };
+    trust.member(key).is_some_and(|member| member.sessions.iter().any(|given| given.session == session))
+}
+
+#[tokio::test]
+async fn a_session_kept_for_a_later_releases_terminals_keeps_its_members() {
+    let home = Scratch::new();
+    state::make_dir(&home.0).unwrap();
+    let kai = member_of(&home.0, 42);
+    std::fs::write(state::sessions_file(&home.0), later_sessions(42, "api", 0x33, true)).unwrap();
+    let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
+    Client::connect(&d).await.status().await;
+    assert!(still_member_of(&home.0, &kai, 42), "the session is there, though this release holds none of it");
+}
+
+#[tokio::test]
+async fn while_the_sessions_cant_be_read_no_session_is_taken_for_gone() {
+    let home = Scratch::new();
+    state::make_dir(&home.0).unwrap();
+    let kai = member_of(&home.0, 42);
+    let newer = [(state::FILE_MAJOR + 1).to_be_bytes().to_vec(), b"a later file major".to_vec()].concat();
+    std::fs::write(state::sessions_file(&home.0), newer).unwrap();
+    let d = daemon(&home.0, build("aaaaaaaaaaaa")).await;
+    Client::connect(&d).await.status().await;
+    assert!(still_member_of(&home.0, &kai, 42), "nobody's role is taken away for it");
+}

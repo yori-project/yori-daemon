@@ -2,6 +2,7 @@ use super::people::one_of;
 use super::*;
 use crate::fs::tests::{Scratch, mode};
 use crate::key::DeviceKey;
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 
 fn key() -> PublicKey {
     DeviceKey::generate().unwrap().public()
@@ -17,34 +18,49 @@ fn full() -> Trust {
         key: key(),
         name: "studio".into(),
         addresses: vec!["dev".into(), "203.0.113.7:4710".into()],
-        gives: Gives::Sessions(vec![GivenSession { session: 1, name: "pair".into(), role: TrustRole::Viewer }]),
+        gives: OrUnknown::Known(Gives::Sessions(vec![GivenSession {
+            session: 1,
+            name: "pair".into(),
+            role: OrUnknown::Known(TrustRole::Viewer),
+            other: OtherKeys::default(),
+        }])),
         since: 3,
-        refused: Some(Refused { why: "this machine doesn't trust your key 4f2c…a91e".into(), since: 5 }),
-        ssh: Some(Ssh { address: "alice@studio".into(), port: Some(2222) }),
+        refused: Some(Refused {
+            why: "this machine doesn't trust your key 4f2c…a91e".into(),
+            since: 5,
+            other: OtherKeys::default(),
+        }),
+        ssh: Some(Ssh { address: "alice@studio".into(), port: Some(2222), other: OtherKeys::default() }),
         last_seen: Some(1_730_800_200),
         let_in: Vec::new(),
-        relay: Some(MachineRelay { at: crate::relay::RelayAddress::parse("relay.example.org").unwrap(), on: true }),
+        relay: Some(OrUnknown::Known(MachineRelay {
+            at: crate::relay::RelayAddress::parse("relay.example.org").unwrap(),
+            on: true,
+            other: OtherKeys::default(),
+        })),
         no_relay: None,
         told: Vec::new(),
+        other: OtherKeys::default(),
     });
     t.machines.push(Machine {
         key: key(),
         name: "dev".into(),
         addresses: vec![],
-        gives: Gives::Owner,
+        gives: OrUnknown::Known(Gives::Owner),
         since: 4,
         refused: None,
-        ssh: Some(Ssh { address: "dev".into(), port: None }),
+        ssh: Some(Ssh { address: "dev".into(), port: None, other: OtherKeys::default() }),
         last_seen: None,
         let_in: Vec::new(),
         relay: None,
         no_relay: None,
         told: Vec::new(),
+        other: OtherKeys::default(),
     });
     t.invites.push(Invite {
         id: u64::MAX,
         session: 0,
-        role: TrustRole::Viewer,
+        role: OrUnknown::Known(TrustRole::Viewer),
         expires: 600,
         uses: 1,
         code: Secret::new("ab".repeat(32)),
@@ -52,6 +68,7 @@ fn full() -> Trust {
         tag: 7,
         failures: 2,
         anywhere: true,
+        other: OtherKeys::default(),
     });
     t
 }
@@ -66,8 +83,10 @@ fn a_members_role_changes_in_one_session_keeping_when_and_how_they_came() {
     assert!(t.set_role(&kai, 7, TrustRole::Viewer).unwrap());
     assert!(!t.set_role(&kai, 7, TrustRole::Viewer).unwrap(), "nothing changes the second time");
     let m = t.member(&kai).unwrap();
-    assert_eq!(m.sessions[0], SessionRole { session: 7, role: TrustRole::Viewer, invite: Some(42), since: 100 });
-    assert_eq!(m.sessions[1].role, TrustRole::Editor, "only that session");
+    let viewer = OrUnknown::Known(TrustRole::Viewer);
+    let other = OtherKeys::default();
+    assert_eq!(m.sessions[0], SessionRole { session: 7, role: viewer, invite: Some(42), since: 100, other });
+    assert_eq!(m.sessions[1].role, OrUnknown::Known(TrustRole::Editor), "only that session");
     let no = |r: Result<bool>| r.unwrap_err().to_string();
     assert!(no(t.set_role(&kai, 9, TrustRole::Editor)).contains("kai has no role in that session"));
     assert!(no(t.set_role(&laptop, 7, TrustRole::Editor)).contains("laptop is an owner of this machine"));
@@ -79,7 +98,7 @@ fn the_file_round_trips_with_its_format_first() {
     let t = full();
     let bytes = t.encode().unwrap();
     let text = String::from_utf8(bytes.clone()).unwrap();
-    assert!(text.starts_with("{\n  \"format\": 1,\n  \"devices\": ["), "{text}");
+    assert!(text.starts_with("{\n  \"format\": 1,\n  \"required\": [],\n  \"devices\": ["), "{text}");
     assert!(text.contains("\"last_seen\": 1730800200"), "{text}");
     assert!(text.contains("\"session\": \"9e3779b97f4a7c15\""), "{text}");
     assert!(text.contains("\"role\": \"editor\"") && text.contains("\"added\": \"pair\""), "{text}");
@@ -109,10 +128,11 @@ fn a_store_from_before_a_machines_last_reach_reads_with_none_and_keeps_one_in_th
     let Decoded::Trust(back) = Trust::decode(after.as_bytes()).unwrap() else { panic!("not read") };
     assert_eq!(back.machine(&studio).unwrap().last_seen, Some(1_730_900_000));
     // The same with one unknown field on a machine, as this build reads
-    // a store a later one wrote: read, the field dropped.
+    // a store a later one wrote: read, the field kept to be written back.
     let later = after.replacen("\"last_seen\": 1730900000", "\"last_seen\": 1730900000, \"later\": true", 1);
     let Decoded::Trust(read_later) = Trust::decode(later.as_bytes()).unwrap() else { panic!("not read") };
-    assert_eq!(read_later, back);
+    assert_eq!(read_later.machines[0].other, serde_json::from_str(r#"{"later": true}"#).unwrap());
+    assert!(String::from_utf8(read_later.encode().unwrap()).unwrap().contains("\"later\": true"));
 }
 
 #[test]
@@ -151,7 +171,8 @@ fn a_machines_last_reach_is_kept_at_most_once_every_30_seconds() {
 
 #[test]
 fn a_newer_format_is_told_apart_and_a_wrong_file_is_refused() {
-    assert_eq!(Trust::decode(br#"{"format": 2, "anything": [1]}"#).unwrap(), Decoded::TooNew(2));
+    let newer = Trust::decode(br#"{"format": 2, "anything": [1]}"#).unwrap();
+    assert_eq!(newer, Decoded::LeftAlone("it is in format 2, newer than this release reads".into()));
     for bad in [
         &br#"{"devices": []}"#[..],
         br#"{"format": 0}"#,
@@ -163,10 +184,13 @@ fn a_newer_format_is_told_apart_and_a_wrong_file_is_refused() {
     ] {
         assert!(Trust::decode(bad).is_err(), "{}", String::from_utf8_lossy(bad));
     }
-    // An unknown role, or one an invite can't give, isn't read as another.
+    // An unknown role, or one an invite can't give, isn't read as another:
+    // it is kept as it was, and gives nothing.
     let mut t = full();
     let text = String::from_utf8(t.encode().unwrap()).unwrap().replace("\"editor\"", "\"owner\"");
-    assert!(Trust::decode(text.as_bytes()).is_err());
+    let Decoded::Trust(read) = Trust::decode(text.as_bytes()).unwrap() else { panic!("left alone") };
+    assert_eq!(read.members[0].sessions[0].role, OrUnknown::Unknown("owner".into()));
+    assert_eq!(read.members[0].roles().count(), 0);
     // A key twice in one list, or two keys with one name.
     let d = t.devices[0].clone();
     t.devices.push(d);
@@ -184,7 +208,10 @@ fn a_refusal_is_kept_until_the_machine_lets_this_home_in_or_is_recorded_again() 
     // Told: kept with when it first came, its words as peer text.
     assert!(t.reached_machine(&kai, Some("this machine doesn't trust your key\u{1b}[31m"), 10).unwrap());
     let refused = t.machine(&kai).unwrap().refused.clone().unwrap();
-    assert_eq!(refused, Refused { why: "this machine doesn't trust your key [31m".into(), since: 10 });
+    assert_eq!(
+        refused,
+        Refused { why: "this machine doesn't trust your key [31m".into(), since: 10, other: OtherKeys::default() }
+    );
     // Told again: nothing changes, not even when.
     assert!(!t.reached_machine(&kai, Some("this machine doesn't trust your key\u{1b}[31m"), 20).unwrap());
     assert!(t.reached_machine(&kai, Some("other words"), 30).unwrap());
@@ -212,15 +239,15 @@ fn an_ssh_address_is_kept_absent_means_none_and_a_bad_one_changes_nothing() {
     // Written before it: no `ssh` in the file, read as none.
     let before = String::from_utf8(t.encode().unwrap()).unwrap();
     assert!(!before.contains("\"ssh\""), "{before}");
-    let Decoded::Trust(read) = Trust::decode(before.as_bytes()).unwrap() else { panic!("too new") };
+    let Decoded::Trust(read) = Trust::decode(before.as_bytes()).unwrap() else { panic!("left alone") };
     assert_eq!(read.machine(&build).unwrap().ssh, None);
     // Set: kept, and read back; the port only when given.
-    let at = Ssh { address: "alice@build".into(), port: None };
+    let at = Ssh { address: "alice@build".into(), port: None, other: OtherKeys::default() };
     assert!(t.set_machine_ssh(&build, Some(at.clone())).unwrap());
     assert!(!t.set_machine_ssh(&build, Some(at.clone())).unwrap(), "the same again changes nothing");
     let text = String::from_utf8(t.encode().unwrap()).unwrap();
     assert!(text.contains("\"ssh\": {\n        \"address\": \"alice@build\"\n      }"), "{text}");
-    let Decoded::Trust(read) = Trust::decode(text.as_bytes()).unwrap() else { panic!("too new") };
+    let Decoded::Trust(read) = Trust::decode(text.as_bytes()).unwrap() else { panic!("left alone") };
     assert_eq!(read.machine(&build).unwrap().ssh, Some(at.clone()));
     // Recorded again (`yori connect`'s `MachineAdd`, a pairing): kept.
     t.add_machine(build, "build", &["10.0.0.5".into()], Gives::Owner, 2).unwrap();
@@ -228,10 +255,10 @@ fn an_ssh_address_is_kept_absent_means_none_and_a_bad_one_changes_nothing() {
     assert_eq!(t.machine(&build).unwrap().ssh, Some(at.clone()));
     // A bad one is refused, nothing changed.
     for bad in [
-        Ssh { address: "-oProxyCommand=sh".into(), port: None },
-        Ssh { address: "alice@build box".into(), port: None },
-        Ssh { address: "h".repeat(256), port: None },
-        Ssh { address: "alice@build".into(), port: Some(0) },
+        Ssh { address: "-oProxyCommand=sh".into(), port: None, other: OtherKeys::default() },
+        Ssh { address: "alice@build box".into(), port: None, other: OtherKeys::default() },
+        Ssh { address: "h".repeat(256), port: None, other: OtherKeys::default() },
+        Ssh { address: "alice@build".into(), port: Some(0), other: OtherKeys::default() },
     ] {
         assert!(t.set_machine_ssh(&build, Some(bad.clone())).is_err(), "{bad:?}");
         assert_eq!(t.machine(&build).unwrap().ssh, Some(at.clone()));
@@ -239,7 +266,7 @@ fn an_ssh_address_is_kept_absent_means_none_and_a_bad_one_changes_nothing() {
     // A file holding one that can't be loses that address only, said in
     // a note; the machine and the rest of the store stay.
     let wrong = text.replace("\"alice@build\"", "\"-oProxyCommand=sh\"");
-    let Decoded::Trust(read) = Trust::decode(wrong.as_bytes()).unwrap() else { panic!("too new") };
+    let Decoded::Trust(read) = Trust::decode(wrong.as_bytes()).unwrap() else { panic!("left alone") };
     assert_eq!(read.machine(&build).unwrap().ssh, None);
     assert_eq!(read.machine(&build).unwrap().addresses, ["10.0.0.4"]);
     assert!(read.notes.iter().any(|n| n.contains("build had an SSH address that can't be one")), "{:?}", read.notes);
@@ -260,7 +287,7 @@ fn a_full_store_says_so_before_a_pairing_would_record_anything() {
             key: k,
             name: format!("m{n}"),
             addresses: vec![],
-            gives: Gives::Owner,
+            gives: OrUnknown::Known(Gives::Owner),
             since: 1,
             refused: None,
             ssh: None,
@@ -269,6 +296,7 @@ fn a_full_store_says_so_before_a_pairing_would_record_anything() {
             relay: None,
             no_relay: None,
             told: Vec::new(),
+            other: OtherKeys::default(),
         });
     }
     let new = DeviceKey::generate().unwrap().public();
@@ -280,10 +308,11 @@ fn a_full_store_says_so_before_a_pairing_would_record_anything() {
         t.devices.push(Device {
             key: k,
             name: format!("d{n}"),
-            added: Added::Pair,
+            added: OrUnknown::Known(Added::Pair),
             since: 1,
             last_seen: None,
             through_relay: false,
+            other: OtherKeys::default(),
         });
     }
     assert!(t.has_room_for(&new, false).is_ok());
@@ -304,10 +333,11 @@ fn the_store_holds_at_most_its_limits() {
     over.devices.push(Device {
         key: key(),
         name: "x".into(),
-        added: Added::Ssh,
+        added: OrUnknown::Known(Added::Ssh),
         since: 0,
         last_seen: None,
         through_relay: false,
+        other: OtherKeys::default(),
     });
     assert!(Trust::decode(&over.encode().unwrap()).unwrap_err().to_string().contains("more than 1024"));
     let mut invites = Trust::default();
@@ -571,7 +601,7 @@ fn a_store_is_saved_privately_read_back_and_a_damaged_one_moved_aside() {
     // A newer build's is left as it is.
     let newer = br#"{"format": 9}"#;
     std::fs::write(trust_file(&home.0), newer).unwrap();
-    assert!(matches!(load(&home.0), TrustLoad::TooNew(9)));
+    assert!(matches!(load(&home.0), TrustLoad::LeftAlone(why) if why.contains("format 9")));
     assert_eq!(std::fs::read(trust_file(&home.0)).unwrap(), newer);
     // A damaged one is moved aside.
     std::fs::write(trust_file(&home.0), b"{\"format\": 1, \"devices\": [").unwrap();

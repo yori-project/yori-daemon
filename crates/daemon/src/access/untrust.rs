@@ -255,7 +255,7 @@ impl Daemon {
     /// The role `key` has in each session, as the trust store says now.
     fn roles_of(&self, key: &PublicKey) -> BTreeMap<u64, proto::Role> {
         self.store(|t| {
-            t.member(key).map(|m| m.sessions.iter().map(|s| (s.session, proto::Role::from(s.role))).collect())
+            t.member(key).map(|m| m.roles().map(|(session, role)| (session, proto::Role::from(role))).collect())
         })
         .ok()
         .flatten()

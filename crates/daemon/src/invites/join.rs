@@ -57,7 +57,7 @@ fn opened_by(tagged: Option<Invite>, proof: &[u8; 32], exported: &[u8; 32]) -> R
     let verifier = tagged.as_ref().and_then(Invite::verifier);
     let matched = proves(proof, exported, verifier.as_ref().unwrap_or(&stand_in));
     // Still live now (it may have expired, or been used, meanwhile).
-    Ok(tagged.filter(|i| matched && verifier.is_some() && i.is_live(identity::now())))
+    Ok(tagged.filter(|i| matched && verifier.is_some() && i.lets_in(identity::now()).is_some()))
 }
 
 fn too_long() -> String {

@@ -31,7 +31,7 @@ impl Daemon {
         };
         let now = identity::now();
         match self.identity.read(|t| t.invite(invite).cloned()).flatten() {
-            Some(i) if !i.is_live(now) => return Err(GONE.into()),
+            Some(i) if i.lets_in(now).is_none() => return Err(GONE.into()),
             Some(i) if i.joins_all_taken() => return Err(ALL_TAKEN.into()),
             Some(_) => {}
             None => return Err(GONE.into()),

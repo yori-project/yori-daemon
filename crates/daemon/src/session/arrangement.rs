@@ -26,17 +26,23 @@ impl Sessions {
     /// solo drops its structure (every device keeps its own copy), and each
     /// that became shared has no tabs until an Owner's device gives it its
     /// first. Whether either changed is told to the events, and the
-    /// structure file written when tabs went.
+    /// structure file written when tabs went. Until first told, which
+    /// sessions are shared isn't known, and none drops its structure.
     pub fn set_shared(&mut self, shared: BTreeSet<u64>) {
-        if shared == self.shared {
-            return;
-        }
-        let was = std::mem::replace(&mut self.shared, shared);
-        let changed: Vec<u64> =
-            self.by_id.keys().copied().filter(|id| was.contains(id) != self.shared.contains(id)).collect();
+        let Some(was) = self.shared.replace(shared) else {
+            let ids: Vec<u64> = self.by_id.keys().copied().collect();
+            return self.shared_now(ids);
+        };
+        let changed = self.by_id.keys().copied().filter(|id| was.contains(id) != self.is_shared(*id)).collect();
+        self.shared_now(changed);
+    }
+
+    /// Sessions `changed` became shared or went solo: each that went solo
+    /// drops its structure, and each is told.
+    fn shared_now(&mut self, changed: Vec<u64>) {
         let mut dropped = false;
         for id in changed {
-            if !self.shared.contains(&id)
+            if !self.is_shared(id)
                 && let Some(s) = self.by_id.get_mut(&id)
                 && (!s.tabs.is_empty() || !s.kept_tabs.is_empty())
             {
@@ -47,7 +53,7 @@ impl Sessions {
             }
             self.publish(id);
         }
-        self.waiting_tabs.retain(|id, _| self.shared.contains(id));
+        self.waiting_tabs.retain(|id, _| self.shared.as_ref().is_some_and(|shared| shared.contains(id)));
         if dropped {
             self.structure_changed();
         }
@@ -60,9 +66,9 @@ impl Sessions {
         std::mem::take(&mut self.dropped_solo)
     }
 
-    /// Whether session `id` is shared now.
+    /// Whether session `id` is known to be shared now.
     pub fn is_shared(&self, id: u64) -> bool {
-        self.shared.contains(&id)
+        self.shared.as_ref().is_some_and(|shared| shared.contains(&id))
     }
 
     /// The structure file the daemon kept, as it starts: each session takes
@@ -70,9 +76,11 @@ impl Sessions {
     /// have), and the pins are the machine's from now on. Only shared
     /// sessions take theirs: a solo session's are dropped, nothing copied,
     /// and the file is
-    /// written again without them once the daemon has settled.
+    /// written again without them once the daemon has settled. While
+    /// which sessions are shared isn't known, none is dropped.
     pub fn kept_structure(&mut self, file: StructureFile) {
-        let (shared, solo): (Vec<_>, Vec<_>) = file.sessions.into_iter().partition(|(id, _)| self.shared.contains(id));
+        let keeps = |id: &u64| self.shared.as_ref().is_none_or(|shared| shared.contains(id));
+        let (shared, solo): (Vec<_>, Vec<_>) = file.sessions.into_iter().partition(|(id, _)| keeps(id));
         solo.iter().for_each(|(id, _)| self.structure_dropped.note(*id));
         self.dropped_solo = solo.len();
         self.waiting_tabs = shared.into_iter().collect();
@@ -171,8 +179,10 @@ impl Sessions {
         let Some(s) = self.by_id.get(&id) else { bail!("the session ended meanwhile") };
         let role = may(&s.name)?;
         self.refusing("layout")?;
-        if !self.shared.contains(&id) {
-            bail!("{} isn't shared: its tabs are each device's own", s.name);
+        match &self.shared {
+            None => bail!("who {} is shared with can't be read now: its tabs are kept as they are", s.name),
+            Some(shared) if !shared.contains(&id) => bail!("{} isn't shared: its tabs are each device's own", s.name),
+            Some(_) => {}
         }
         if s.kept_tabs.whole() {
             bail!("{}'s tabs are a newer build's: they are kept as they are", s.name);

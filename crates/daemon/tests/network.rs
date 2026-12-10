@@ -825,7 +825,8 @@ async fn an_ssh_address_is_set_shown_kept_and_cleared_here_only_and_a_bad_one_ch
     // Kept in the trust store: what a daemon started on this home reads.
     let (kept, _) = yori_daemon::identity::Identity::load(Some(&home.0));
     let read = kept.read(|t| t.machines[0].ssh.clone()).unwrap();
-    assert_eq!(read, Some(yori_net::trust::Ssh { address: "alice@build".into(), port: Some(2222) }));
+    let other = Default::default();
+    assert_eq!(read, Some(yori_net::trust::Ssh { address: "alice@build".into(), port: Some(2222), other }));
     // Cleared: none, and one event.
     let cleared = local.ask(|id| ClientMsg::MachineSsh { id, who: "build".into(), ssh: None }).await;
     assert!(matches!(cleared, ServerMsg::Done { .. }), "{cleared:?}");

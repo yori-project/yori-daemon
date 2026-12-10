@@ -5,10 +5,11 @@
 //! connect is written down first, atomically, and only then made in
 //! memory, so a change that can't be written changes nothing.
 //!
-//! Networking fails closed: a key that can't be read, or a trust store of a
-//! newer build's, turns it off with the reason (in the log and `yori net`),
-//! and nobody is let in over the network until that is fixed. The local
-//! socket works as before either way.
+//! Networking fails closed: a key that can't be read, or a trust store this
+//! release leaves alone (a newer format's, or one requiring a feature it
+//! lacks), turns it off with the reason (in the log and `yori net`), and
+//! nobody is let in over the network until that is fixed. The local socket
+//! works as before either way.
 
 use crate::settings::Settings;
 use anyhow::{Result, bail};
@@ -46,9 +47,10 @@ pub struct Identity {
 /// The trust store, as the daemon holds it.
 enum Store {
     Read(Trust),
-    /// A newer build's `trust.json`, in this format: left alone, and no
-    /// trust change is made.
-    TooNew(u32),
+    /// A `trust.json` this release can't read (a newer format, or one
+    /// requiring a feature it lacks), and why: left alone, and no trust
+    /// change is made.
+    LeftAlone(String),
 }
 
 /// What a key is let in as, by the trust store.
@@ -115,7 +117,7 @@ impl Identity {
                         on_disk = read_trust_file(h);
                         Store::Read(reserving(t))
                     }
-                    TrustLoad::TooNew(format) => Store::TooNew(format),
+                    TrustLoad::LeftAlone(why) => Store::LeftAlone(why),
                     TrustLoad::Damaged { why, aside } => {
                         let moved = match aside {
                             Some(p) => format!("it was moved to {}", p.display()),
@@ -136,8 +138,8 @@ impl Identity {
         if let Err(why) = &key {
             said.push(why.clone());
         }
-        if let Store::TooNew(format) = trust {
-            said.push(too_new(format));
+        if let Store::LeftAlone(why) = &trust {
+            said.push(left_alone(why));
         }
         // A daemon with no home has no identity that outlives it: nothing said.
         if let (Ok(k), Some(_)) = (&key, home) {
@@ -199,13 +201,13 @@ impl Identity {
     }
 
     /// Why nobody may be let in over the network now, if so: the key can't
-    /// be used, or the trust store is a newer build's (fail closed).
+    /// be used, or the trust store is left alone (fail closed).
     pub fn networking_off(&self) -> Option<String> {
         if let Err(why) = &*self.key.lock().unwrap() {
             return Some(why.clone());
         }
         match &*self.trust.lock().unwrap() {
-            Store::TooNew(format) => Some(too_new(*format)),
+            Store::LeftAlone(why) => Some(left_alone(why)),
             Store::Read(_) => None,
         }
     }
@@ -240,23 +242,25 @@ impl Identity {
     pub fn read<R>(&self, look: impl FnOnce(&Trust) -> R) -> Option<R> {
         match &*self.trust.lock().unwrap() {
             Store::Read(t) => Some(look(t)),
-            Store::TooNew(_) => None,
+            Store::LeftAlone(_) => None,
         }
     }
 
     /// Change the trust store: `change` is made on a copy, which is written
     /// down (blocking on the disk) and only then kept. Refused, with nothing
-    /// changed, if `change` refuses, it can't be written, or the store is a
-    /// newer build's. Callers make one change at a time.
+    /// changed, if `change` refuses, it can't be written, or the store is
+    /// left alone. Callers make one change at a time.
     pub fn change<R>(&self, change: impl FnOnce(&mut Trust) -> Result<R>) -> Result<R> {
         // Held from the copy to its being kept: a caller that stopped waiting
         // leaves its change running, and another made meanwhile would be lost.
         let mut on_disk = self.on_disk.lock().unwrap();
         let mut copy = match &*self.trust.lock().unwrap() {
             Store::Read(t) => t.clone(),
-            Store::TooNew(format) => bail!("{}", too_new(*format)),
+            Store::LeftAlone(why) => bail!("{}", left_alone(why)),
         };
         let result = change(&mut copy)?;
+        // Said once the change is kept, never for one that wasn't.
+        let said = std::mem::take(&mut copy.notes);
         if let Some(h) = &self.home {
             if read_trust_file(h) != *on_disk {
                 self.notes.lock().unwrap().push(format!(
@@ -269,6 +273,7 @@ impl Identity {
             *on_disk = Some(trust::save(h, &copy)?);
         }
         *self.trust.lock().unwrap() = Store::Read(copy);
+        self.notes.lock().unwrap().extend(said.into_iter().map(|note| format!("{}: {note}", trust::TRUST_FILE)));
         // Written again: a damaged store set aside is behind us.
         self.problems.lock().unwrap().retain(|p| !p.starts_with(trust::TRUST_FILE));
         Ok(result)
@@ -279,11 +284,17 @@ impl Identity {
         std::mem::take(&mut *self.notes.lock().unwrap())
     }
 
-    /// Someone may be let in over the network: a device or a member is
-    /// trusted, or an invite is live (an open pairing window is counted
-    /// by the pairing itself).
+    /// Someone may be let in over the network: a device or a member the
+    /// store lets in, or an invite that does (an open pairing window is
+    /// counted by the pairing itself). An entry that lets nobody in counts
+    /// for nothing.
     pub fn has_someone_to_let_in(&self) -> bool {
-        self.read(|t| !t.devices.is_empty() || !t.members.is_empty() || !t.invites.is_empty()).unwrap_or(false)
+        self.read(|t| {
+            t.devices.iter().any(|device| device.lets_in())
+                || t.members.iter().any(|member| member.roles().next().is_some())
+                || t.invites.iter().any(|invite| invite.role.known().is_some())
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -302,12 +313,18 @@ fn read_trust_file(home: &Path) -> Option<Vec<u8>> {
     }
 }
 
-/// What the trust store `t` gives `key`, if anything.
+/// What the trust store `t` gives `key`, if anything: nothing from an
+/// entry holding what a later release wrote that this one can't read.
 pub fn trusted_in(t: &Trust, key: &PublicKey) -> Option<Trusted> {
-    let name = t.name_of(key)?.to_string();
-    let sessions =
-        t.member(key).map(|m| m.sessions.iter().map(|s| (s.session, Role::from(s.role))).collect()).unwrap_or_default();
-    Some(Trusted { name, owner: t.device(key).is_some(), sessions })
+    let owner = t.device(key).is_some_and(|device| device.lets_in());
+    let sessions: BTreeMap<u64, Role> = t
+        .member(key)
+        .map(|m| m.roles().map(|(session, role)| (session, Role::from(role))).collect())
+        .unwrap_or_default();
+    if !owner && sessions.is_empty() {
+        return None;
+    }
+    Some(Trusted { name: t.name_of(key)?.to_string(), owner, sessions })
 }
 
 fn unusable_key(why: &str) -> String {
@@ -318,12 +335,8 @@ fn unusable_key(why: &str) -> String {
     )
 }
 
-fn too_new(format: u32) -> String {
-    format!(
-        "{} is in format {format}, newer than this build reads: it is left as it is, and nobody is let in over the \
-         network",
-        trust::TRUST_FILE
-    )
+fn left_alone(why: &str) -> String {
+    format!("{} is left as it is, and nobody is let in over the network: {why}", trust::TRUST_FILE)
 }
 
 /// This machine's host name, or nothing if it has none.

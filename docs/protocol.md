@@ -982,7 +982,7 @@ an id (`#` and 16 hex digits).
 | `Update { id, version? }` | Owner of the machine only, over the network too (version 17). Update this machine to release `version` (`0.2.0`, a leading `v` allowed; none: the latest). The daemon starts its own `yori update [<version>] --report <home>/update.json`, detached (its own session, without any terminal's token, its output appended to `<home>/update.log`), and answers `Done` once it has: that process fetches the release, checks its signature with the key built into it, and restarts the daemon onto it in place, every terminal kept, as `yori update` at the command line. Refused while an update runs, for a version that isn't `major.minor.patch`, and by a daemon with no binary of its own (in-process ones). What is installed is decided by the release's signature, never by who asked. |
 | `SessionHistory { id, session, before?, limit }` | Version 22, `"session-history"`. Owner of the machine only, over the network too, as `Trust`: anyone else is refused exactly as for a session they may not see (`no session called "api"`). The history of `session` (a name or `#id` of a live session, or the `#id` of one removed whose history is kept, `SessionsEnded`): reply `SessionHistory { id, entries, more }`, the newest `limit` entries (at most 500, `MAX_HISTORY_PAGE`) with a number below `before` (or the newest of all), oldest first; `more` says older ones are kept (ask again with `before` the first one's number). Session history, below. |
 | `SessionsEnded { id }` | Version 22. Owner of the machine only. The sessions removed whose history is kept (30 days after each ended): reply `SessionsEnded { id, sessions: [EndedSession { id, name, ended, entries }] }`, the one that ended last first, `ended` in milliseconds since 1970. |
-| `LastUpdate { id }` | Owner of the machine only (version 17). Reply `LastUpdate { id, update? }`: how this machine's last `Update` went, as the daemon answering read `update.json` (usually the new build's, after the restart): `UpdateReport { asked?, started, ended? }`, `ended` `None` while it runs, else `Updated { version }` (the version it runs now, `0.2.0+a1b2c3d`) or `Failed { why }` (nothing was installed; the old build runs on). One whose updater is gone without saying failed. `None`: never updated so. `Status` doesn't carry it, as `Status` never changes (Rules, below). |
+| `LastUpdate { id }` | Owner of the machine only (version 17). Reply `LastUpdate { id, update? }`: how this machine's last `Update` went, as the daemon answering read `update.json` (usually the new build's, after the restart): `UpdateReport { asked?, started, ended? }`, `ended` `None` while it runs, else `Updated { version }` (the version it runs now, `0.2.0+a1b2c3d`) or `Failed { why }` (nothing was installed; the old build runs on). One whose updater is gone without saying failed. `None`: never updated so, or the record says it ended in a way only a later release can read. `Status` doesn't carry it, as `Status` never changes (Rules, below). |
 | `Handover { id, successor, force, check }` | Owner of the machine only, and never over the network (it hands over to a binary started on this machine). `successor` is a `BuildInfo` (version, build id, holder protocol generation and revision, state format). The daemon decides: it refuses an older build or another generation unless `force` (the forward-only rule, below). With `check` it only answers. Otherwise it saves every screen (`state/restart.state`), lets go of its holders, removes its socket, replies `HandoverOk { id, terminals }`, and exits once this connection closes. New terminals are refused from then on. |
 | `HandoverInPlace { id, successor, force }` | Owner of the machine only, never over the network; only to a daemon whose `Welcome` lists `"in-place"`. `Handover` without `check`. The daemon decides how. One its service manager started (`yori daemon --service`) claims the handover (another request meanwhile is refused), copies **the binary it was started from** (never a path a client names: `successor` only says which build that file must be) to that build's private copy (refused, changing nothing, unless it is `successor`), hands over as `Handover` does but keeps its socket and its lock and stops accepting (connections wait in the backlog), replies `HandingOverInPlace { id, terminals }`, and once this connection closes, or 5 s after the answer if it doesn't, execs that copy in its own process: the next build answers on the same socket with the same pid. If the exec fails it carries on as the build it was, unsealed (architecture.md, Restarting in place). Any other daemon hands over exactly as `Handover` does and replies `HandoverOk`; the asker then starts the successor. |
 
@@ -2147,7 +2147,9 @@ in words (`Error`) with nothing done, since no answer could be sent it.
    machine relays no chat now, `why` a `WhyWaits`: `Unreadable` (its files
    can't be read now; read again at each ask and tending), `NewerBuild` (a
    newer yori kept it: update that machine), `Roles` (who has a role can't
-   be read now: the trust store is a newer yori's), `RelayKeys` (the
+   be read now: the trust store is a newer yori's, or needs a feature this
+   one lacks, or holds an entry that may give a role in the session that
+   this one can't read), `RelayKeys` (the
    machine's relay keys can't be loaded: its device key or relay key can't
    be read; every session's chat waits so, kept or not), and `waited` the
    milliseconds since this daemon first found it so for that `why` (a
@@ -2435,7 +2437,10 @@ others are let in as usual; every home keeps what it has of the old.
 Its items count from 1 again: a watch that runs on sends the new chat's
 from its first.
 
-**While roles can't be read** (the trust store is a newer build's) the
+**While roles can't be read** (the trust store is a newer build's, or
+needs a feature this build lacks, or holds an entry that may give a role
+in the session that this build can't read: a device added in a way it
+can't read, or a member's role there it can't read) the
 chat waits (`Waits { why: Roles }`), every change asked of it is refused
 `Waits { why: Roles }`, and the daemon asks nobody out: it doesn't know
 who has a role, to have or to have lost.
@@ -2538,7 +2543,8 @@ socket's). For a network connection the trust store decides
 of this machine, one in `members` has the roles its entries give, and any
 other is refused (`this machine doesn't trust your key 4f2c…a91e`), as is
 every key while networking is off (its own key can't be read, or the
-trust store is a newer build's). A network connection's name is its trust
+trust store is a newer build's, or needs a feature this build lacks). A
+network connection's name is its trust
 entry's, never `Hello`'s (a label only, on the local socket); members and
 presences carry each member's fingerprint. A network Owner of the machine
 may do everything the local socket may, but restart the daemon

@@ -142,8 +142,10 @@ impl Daemon {
             }
             Starter::Key(bytes) => {
                 let key = yori_net::PublicKey::from_bytes(bytes).ok();
-                let trusted = key
-                    .and_then(|k| self.identity.read(|t| (t.name_of(&k).map(str::to_string), t.device(&k).is_some())));
+                let trusted = key.and_then(|k| {
+                    self.identity
+                        .read(|t| (t.name_of(&k).map(str::to_string), t.device(&k).is_some_and(|d| d.lets_in())))
+                });
                 let fingerprint = yori_net::fingerprint(&bytes);
                 let (known, device) = trusted.unwrap_or((None, false));
                 let person = if device { terminal::Person::Owner } else { terminal::Person::Key(bytes) };

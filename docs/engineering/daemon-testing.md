@@ -495,7 +495,11 @@ golden files in `golden/<release>/` from the major's first release on
 (the structure file's in `golden/0.1.2/`): a `release_writes_*` test
 writes each example through the live writer and compares, and a `reads_*`
 test reads each to its example; every later release of the major keeps
-the reading one.
+the reading one. A text file whose number stays (`trust.json` in
+`yori-net`'s, `update.json` in the daemon's) keeps this release's in
+`golden/0.1.2/` alike, written with what it keeps of a later release's;
+0.1.1's are then only read (`trust.json`'s side file, still 0.1.1's
+writer's, is still compared).
 
 To make 0.1.1's again: check out the commit that added them (its code is
 the tag `v0.1.1`'s but for the legacy modules and these tests, some in a

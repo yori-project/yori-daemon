@@ -205,7 +205,7 @@ impl MachineAtRelay for Machine {
             let t = self.trust_store()?;
             let dialed: Vec<PublicKey> = t.machines.iter().map(|m| m.key).collect();
             same_keys(&dialed, machines, "dials")?;
-            match t.machines.iter().find(|m| !m.relay.as_ref().is_some_and(|relay| relay.on)) {
+            match t.machines.iter().find(|m| !m.known_relay().is_some_and(|relay| relay.on)) {
                 Some(m) => bail!("it dials {} without its relay: {:?}", m.name, m.relay),
                 None => Ok(()),
             }

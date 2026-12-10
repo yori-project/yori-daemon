@@ -3,9 +3,10 @@
 //! own): kept by a home that is an owner of it only, within bounds, and dialed
 //! as well as its own addresses. Where to try, never who answers there.
 
-use super::{Gives, Machine, Trust};
+use super::{Machine, Trust};
 use crate::key::PublicKey;
 use anyhow::{Result, bail};
+use yori_proto::keeping::OrUnknown;
 
 /// The most addresses kept of what a machine told ([`Trust::machine_told`]).
 const MOST_TOLD: usize = 8;
@@ -29,13 +30,19 @@ impl Machine {
     }
 
     /// Its home relay, or why it has none when it said: what a home
-    /// lists of it. `None` while it has told nothing.
+    /// lists of it. `None` while it has told nothing, or what it told is
+    /// a reason a later release kept that this one can't read.
     pub fn told_relay(&self) -> Option<Result<&super::relay::MachineRelay, yori_proto::relay::NoRelay>> {
-        match (&self.relay, self.no_relay) {
+        match (self.known_relay(), self.no_relay.as_ref().and_then(OrUnknown::known)) {
             (Some(relay), _) => Some(Ok(relay)),
-            (None, Some(why)) => Some(Err(why)),
+            (None, Some(why)) => Some(Err(*why)),
             (None, None) => None,
         }
+    }
+
+    /// Its home relay, where this release can read it.
+    pub fn known_relay(&self) -> Option<&super::relay::MachineRelay> {
+        self.relay.as_ref().and_then(OrUnknown::known)
     }
 
     /// Where it is dialed: its addresses, and those it told last.
@@ -52,7 +59,7 @@ impl Trust {
     /// changed what is kept.
     pub fn machine_told(&mut self, key: &PublicKey, addresses: &[String]) -> Result<bool> {
         let machine = self.dialed_machine(key)?;
-        if machine.gives != Gives::Owner {
+        if !machine.gives_owner() {
             bail!("only a home that is an owner of {} keeps the addresses it tells", machine.name);
         }
         let told: Vec<String> = addresses.iter().take(MOST_TOLD).cloned().collect();
@@ -79,8 +86,9 @@ impl Trust {
 #[cfg(test)]
 mod tests {
     use super::super::relay::tests::{key, relay, reread};
-    use super::super::{GivenSession, NewMachine, TrustRole};
+    use super::super::{GivenSession, Gives, NewMachine, TrustRole};
     use super::*;
+    use yori_proto::keeping::OtherKeys;
 
     #[test]
     fn the_addresses_a_machine_told_are_kept_by_an_owner_s_home_dialed_too_and_replaced_when_it_tells_again() {
@@ -102,7 +110,12 @@ mod tests {
             let refused = trust.machine_told(&studio, &[bad.to_string()]).unwrap_err().to_string();
             assert_eq!(refused, format!("{bad} isn't an address and a port a machine may be dialed at"));
         }
-        let sessions = Gives::Sessions(vec![GivenSession { session: 1, name: "api".into(), role: TrustRole::Editor }]);
+        let sessions = Gives::Sessions(vec![GivenSession {
+            session: 1,
+            name: "api".into(),
+            role: OrUnknown::Known(TrustRole::Editor),
+            other: OtherKeys::default(),
+        }]);
         trust.add_machine(shared, "shared", &["shared.example".into()], sessions, 1).unwrap();
         let refused = trust.machine_told(&shared, &told).unwrap_err().to_string();
         assert_eq!(refused, "only a home that is an owner of shared keeps the addresses it tells");

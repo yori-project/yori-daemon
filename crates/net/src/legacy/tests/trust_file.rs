@@ -1,8 +1,11 @@
 //! `trust.json` and `trust-aside.json` as 0.1.1 writes them: no frozen
-//! copy holds these (their readers stay Yori's own). The live writer's
-//! bytes for a store with every field filled are captured (until the
-//! writer stops being 0.1.1's), and the live reader reads the captured
-//! files to that store (while Yori reads 0.1.1's trust store).
+//! copy holds these (their readers stay Yori's own). The bytes of 0.1.1's
+//! writer for a store with every field filled were captured, and the live
+//! reader reads the captured files to that store (while Yori reads 0.1.1's
+//! trust store). The side file's writer is still 0.1.1's, so its bytes are
+//! compared too (until it stops being 0.1.1's); `trust.json`'s now writes
+//! the features the store requires, so its own are held in this release's
+//! golden files (`golden/0.1.2/trust/`).
 
 use super::golden;
 use crate::fs::tests::Scratch;
@@ -14,16 +17,15 @@ use crate::trust::{
     Added, Device, GivenSession, Gives, Invite, Machine, MachineRelay, Member, Refused, SessionRole, Ssh, Trust,
     TrustLoad, TrustRole, aside, load, save, trust_file,
 };
+use yori_proto::keeping::{OrUnknown, OtherKeys};
 use yori_proto::letter::Covers;
 use yori_proto::relay::NoRelay;
 
 #[test]
-fn release_writes_the_trust_store() {
+fn release_writes_the_trust_side_file() {
     let home = Scratch::new("legacy-trust");
     save(&home.0, &every_field()).expect("saving");
-    let golden = golden();
-    golden.check(TRUST_FILE, &std::fs::read(trust_file(&home.0)).expect("trust.json"));
-    golden.check(ASIDE_FILE, &std::fs::read(aside::aside_file(&home.0)).expect("trust-aside.json"));
+    golden().check(ASIDE_FILE, &std::fs::read(aside::aside_file(&home.0)).expect("trust-aside.json"));
 }
 
 #[test]
@@ -60,18 +62,20 @@ fn every_field() -> Trust {
             Device {
                 key: key(LAPTOP),
                 name: "laptop".into(),
-                added: Added::Pair,
+                added: OrUnknown::Known(Added::Pair),
                 since: 1_764_000_000,
                 last_seen: Some(1_764_000_050),
                 through_relay: true,
+                other: OtherKeys::default(),
             },
             Device {
                 key: key(DESK),
                 name: "desk".into(),
-                added: Added::Ssh,
+                added: OrUnknown::Known(Added::Ssh),
                 since: 1_764_000_100,
                 last_seen: None,
                 through_relay: false,
+                other: OtherKeys::default(),
             },
         ],
         members: vec![member()],
@@ -88,10 +92,23 @@ fn member() -> Member {
         name: "kai".into(),
         since: 1_764_000_200,
         sessions: vec![
-            SessionRole { session: SESSION, role: TrustRole::Viewer, invite: Some(0x8262_c1a3_ba38_4f28), since: 1 },
-            SessionRole { session: 7, role: TrustRole::Editor, invite: None, since: 2 },
+            SessionRole {
+                session: SESSION,
+                role: OrUnknown::Known(TrustRole::Viewer),
+                invite: Some(0x8262_c1a3_ba38_4f28),
+                since: 1,
+                other: OtherKeys::default(),
+            },
+            SessionRole {
+                session: 7,
+                role: OrUnknown::Known(TrustRole::Editor),
+                invite: None,
+                since: 2,
+                other: OtherKeys::default(),
+            },
         ],
         through_relay: true,
+        other: OtherKeys::default(),
     }
 }
 
@@ -102,18 +119,29 @@ fn studio() -> Machine {
         key: key(STUDIO),
         name: "studio".into(),
         addresses: vec!["studio.example:4710".into()],
-        gives: Gives::Sessions(vec![GivenSession { session: SESSION, name: "pair".into(), role: TrustRole::Editor }]),
+        gives: OrUnknown::Known(Gives::Sessions(vec![GivenSession {
+            session: SESSION,
+            name: "pair".into(),
+            role: OrUnknown::Known(TrustRole::Editor),
+            other: OtherKeys::default(),
+        }])),
         since: 1_764_000_300,
-        refused: Some(Refused { why: "this machine doesn't trust your key".into(), since: 1_764_000_350 }),
-        ssh: Some(Ssh { address: "alice@studio.example".into(), port: Some(2222) }),
+        refused: Some(Refused {
+            why: "this machine doesn't trust your key".into(),
+            since: 1_764_000_350,
+            other: OtherKeys::default(),
+        }),
+        ssh: Some(Ssh { address: "alice@studio.example".into(), port: Some(2222), other: OtherKeys::default() }),
         last_seen: Some(1_764_000_400),
-        let_in: vec![
-            KeptLetter { device: key(LAPTOP), covers: Covers::Every, machine_itself: false },
-            KeptLetter { device: key(STUDIO), covers: Covers::Session(SESSION), machine_itself: true },
-        ],
-        relay: Some(MachineRelay { at: RelayAddress::parse(&pinned).expect("a relay"), on: true }),
+        let_in: vec![letter(LAPTOP, Covers::Every, false), letter(STUDIO, Covers::Session(SESSION), true)],
+        relay: Some(OrUnknown::Known(MachineRelay {
+            at: RelayAddress::parse(&pinned).expect("a relay"),
+            on: true,
+            other: OtherKeys::default(),
+        })),
         no_relay: None,
         told: vec!["192.0.2.7:4710".into()],
+        other: OtherKeys::default(),
     }
 }
 
@@ -123,15 +151,16 @@ fn lab() -> Machine {
         key: key(LAB),
         name: "lab".into(),
         addresses: vec!["lab.example:4710".into()],
-        gives: Gives::Owner,
+        gives: OrUnknown::Known(Gives::Owner),
         since: 1_764_000_500,
         refused: None,
         ssh: None,
         last_seen: None,
         let_in: Vec::new(),
         relay: None,
-        no_relay: Some(NoRelay::Off),
+        no_relay: Some(OrUnknown::Known(NoRelay::Off)),
         told: Vec::new(),
+        other: OtherKeys::default(),
     }
 }
 
@@ -139,7 +168,7 @@ fn invite() -> Invite {
     Invite {
         id: 0x8262_c1a3_ba38_4f28,
         session: SESSION,
-        role: TrustRole::Viewer,
+        role: OrUnknown::Known(TrustRole::Viewer),
         expires: 4_102_444_800,
         uses: 1,
         code: Secret::new("da".repeat(32)),
@@ -147,5 +176,11 @@ fn invite() -> Invite {
         tag: 60_916,
         failures: 1,
         anywhere: true,
+        other: OtherKeys::default(),
     }
+}
+
+/// A letter as this release keeps it, from the device `device`.
+fn letter(device: &str, covers: Covers, machine_itself: bool) -> KeptLetter {
+    KeptLetter { device: key(device), covers: OrUnknown::Known(covers), machine_itself, other: OtherKeys::default() }
 }

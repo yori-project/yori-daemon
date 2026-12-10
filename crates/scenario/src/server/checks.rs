@@ -70,7 +70,7 @@ impl Server {
             let key = laptop.device_key()?.public();
             let devices: Vec<String> = trust.devices.iter().map(|d| format!("{} ({:?})", d.name, d.added)).collect();
             match trust.devices.as_slice() {
-                [d] if d.key == key && d.added == yori_net::trust::Added::Ssh => {}
+                [d] if d.key == key && d.added.known() == Some(&yori_net::trust::Added::Ssh) => {}
                 _ => bail!("{}'s trust.json trusts as devices: [{}]", self.0.name, devices.join(", ")),
             }
             if !trust.members.is_empty() || !trust.machines.is_empty() {
@@ -150,7 +150,7 @@ impl Machine {
         let result = async {
             let key = server.key().await?;
             let trust = self.trust_store()?;
-            let want = Some(yori_net::trust::Ssh { address: address.into(), port });
+            let want = Some(yori_net::trust::Ssh { address: address.into(), port, other: Default::default() });
             match trust.machines.iter().find(|m| m.key == key) {
                 Some(m) if m.ssh == want => Ok(()),
                 Some(m) => bail!("{}'s trust.json has {:?} as {}'s SSH address", self.name(), m.ssh, server.name()),
@@ -174,9 +174,7 @@ impl Machine {
             let trust = self.trust_store()?;
             let want = format!("127.0.0.1:{}", server.port());
             match trust.machines.as_slice() {
-                [m] if m.key == key && m.gives == yori_net::trust::Gives::Owner && m.addresses == [want.clone()] => {
-                    Ok(())
-                }
+                [m] if m.key == key && m.gives_owner() && m.addresses == [want.clone()] => Ok(()),
                 all => {
                     let all: Vec<String> = all
                         .iter()
