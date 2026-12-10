@@ -41,8 +41,10 @@ Part of [versioning.md](versioning.md) (promises 2, 8 and 10).
 - **Every file kind has a name** (`sessions`, `history`, …), used in
   `Successor`'s `FileReading` and in what a daemon says about a file it
   left alone: its top message's `yori.file`.
-- **A file kind's schema lives in the crate that owns the kind**, in the
-  shared package `yori.files.m1`. Only its top message and its records
+- **A file kind's schema lives in the crate that owns the kind** (the
+  daemon's files in the daemon crate, never in the published
+  `yori-proto`, which holds the keeping helpers and the frozen legacy
+  types), in the shared package `yori.files.m1`. Only its top message and its records
   sit at the package's top level; every other message is nested inside
   the message that uses it, so two kinds' names never clash, and the
   schema check refuses any other top-level message in a file schema.
@@ -68,7 +70,7 @@ bare number.
 | `Y/state/history/*.log`, `*.typing.log` (history) | FF `yorihist` 2 (reads 1–2); length-prefixed postcard entries, appended | FF **3**; a length-prefixed `HistoryHeader { required; name }`, then length-prefixed entries. An entry never changes once written, so a whole rewrite copies kept entries' bytes as they are. Every entry's number and time are its fields 1 and 2, read even from an entry this release doesn't understand, so it keeps its place and its number is never used again |
 | `Y/state/chat-relay/<s>/hot` (chat-relay-hot) | FF `yorichat` 1 | FF **2** |
 | `…/cold-<gen>` (chat-relay-cold) | FF `yorichgr` 1; holds the relay key's binding | FF **2**; the binding stays its signed bytes |
-| `…/<order>.item` (chat-relay-item) | postcard, no header, in its cold file's format | FF `yoriitem` **2**; one of a format-1 cold file is legacy |
+| `…/<order>.item` (chat-relay-item) | postcard, no header, in its cold file's format | FF `yoriitem` **2**; under a format-1 cold file, an item starting `yoriitem` is format 2 (no 0.1.1 item can), any other legacy, so a conversion cut short reads back |
 | `Y/chat/chats/<c>/state` (chat-state) | FF `yorihome` 1; holds signed messages and the group's state | FF **2**; signed messages and group state stay bytes |
 | `Y/chat/let-in` (chat-let-in) | FF `yorilets` 1 | FF **2** |
 | `Y/chat/machines/…/chats` (chat-chats) | FF `yorichts` 1 | FF **2** |
@@ -177,6 +179,13 @@ within 64 bits, a rule for review, and floats are read exactly (the JSON
 library's exact float reading), so every value a release writes comes back
 the same; a number written by hand outside that range may come back as a
 float (owner, 2026-12-09).
+
+**A fresh item at a kept key replaces it.** When a release writes its own
+item at a key that an item it keeps without understanding holds, its item
+replaces the kept one, and the kind logs it, so no change is dropped
+silently; two of its own items at one key are still refused. A kind whose
+own item would be poorer than the kept one (a terminal a later release
+started) doesn't write at that key (owner, 2026-12-09).
 
 **Records' features.** Writing a record returns its bytes and the features
 marked on the cases and values set in it, worked out by the same rule as a

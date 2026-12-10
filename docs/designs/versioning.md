@@ -53,6 +53,8 @@ files included. New words for `docs/product.md` in the same change:
    the same file major wrote. Rewriting it keeps every field, and every
    list item, it doesn't understand, byte for byte. A file that needs a
    feature the release lacks is left alone, never written over, and said.
+   One exception: a hand-over writes `restart.state` as a new file even
+   over one left alone, since it describes the terminals running now.
 3. **An addition needs no version.** A new field, message, variant or
    capability changes no number, no shape and no branch on a version.
 4. **The major is settled before the first message.** Over the network by

@@ -99,8 +99,9 @@ Each of these is an interface between releases, tested against the real
   version: "0.1.2+<commit>", build: <hash>, generation: 1,
   holder_revision: 9, state_format: 15 }`. True in 0.1.1's terms: 0.1.2
   speaks holder revision 9 and reads state format 15. The same numbers in
-  the legacy `DaemonStatus`, the legacy holder hello and `restart.state`'s
-  `saved_by` as read.
+  the legacy `DaemonStatus` and the legacy holder hello; `restart.state` at
+  file major 16 keeps only the release and build that saved it
+  (`saved_by`), for people reading it.
 - The build hash: the same algorithm (`yori-build-id`), since 0.1.1
   compares its installed binary's hash with the successor's build, and
   hashes the copy again before the exec.
