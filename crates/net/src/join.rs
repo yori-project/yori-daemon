@@ -76,11 +76,13 @@ enum Reach<'a> {
 }
 
 impl Reach<'_> {
-    /// Dial it on `yori-pair`, named `shown` until it says its name.
+    /// Dial it on `yori-pair`: at its addresses named `shown` until it
+    /// says its name; through a relay named by its key, since the dial
+    /// names the relay beside the name, and `shown` would name it twice.
     async fn dial(self, dialer: &Dialer, shown: &str) -> std::result::Result<Connection, crate::quic::DialError> {
         match self {
             Reach::At { addresses, expect } => dialer.dial(shown, addresses, expect, ALPN_PAIR).await,
-            Reach::Through(through) => dialer.dial_through(shown, &[], through, ALPN_PAIR).await,
+            Reach::Through(through) => dialer.dial_through(&through.machine_by_key(), &[], through, ALPN_PAIR).await,
         }
     }
 

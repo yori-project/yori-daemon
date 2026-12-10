@@ -913,7 +913,7 @@ expected in words naming the release this build's daemon runs, "this
 machine runs <release>, whose files 0.1.1 can't read; install 0.1.2 or
 later", the release read from this build's version as the daemon reads
 it (0.1.2 once the version moves, 0.1.1 before).
-Run four times:
+Run five times:
 - Pairing both ways: studio runs 0.1.1, the laptop this build; Bob, at
   studio's command line, runs 0.1.1's `yori` (his `yori --version` says
   so), Alice at the laptop's this build's. Bob opens a pairing window and
@@ -922,6 +922,24 @@ Run four times:
   studio with it, and starts and drives a terminal there. Each machine's
   daemon runs the exchange, so both daemons of each release pair, as the
   one that dials and as the one dialed.
+- Pairing both ways through a relay, with no other path between the two
+  machines, once through each relay a machine of 0.1.1 meets, both
+  started by the run: the deployed one (relay release 0.1.0, pinned),
+  which speaks legacy alone, and the latest (the run's relay: the latest
+  relay release, or the build `YORI_RELAY_BIN` names or the release
+  `YORI_RELAY_RELEASE` names, which name it alone), which speaks major 1
+  too. At each, a machine of 0.1.1 and one of this build, made once the
+  relay runs, each with its owner at its command line (studio and Bob,
+  the laptop and Alice; then workshop and Carol, the notebook and Dee):
+  the 0.1.1 owner opens a pairing window for anywhere, and once the relay
+  listens for that machine, the other pairs at the `y1:` address it
+  shows and starts and drives a terminal there; then the reverse, once
+  the relay listens for both. The 0.1.1 machine reaches each relay in
+  legacy, this build's in the newest major the relay speaks, and the
+  relay carries what they say to each other unread. While the latest is
+  older than relay 0.2.0, the first that speaks major 1, it speaks legacy
+  alone as the deployed one does: its half is left out, and the story
+  says so where it would be.
 - Joining both ways: Alice, at studio (0.1.1), invites someone to a
   session there as an editor, and Kai, at the laptop, joins it with this
   build's `yori join` and sees what she types; Bob, at the laptop,
@@ -946,9 +964,6 @@ Run four times:
 - What it doesn't hold yet, and why each waits:
   - The app's part (a 0.1.1 app with this build's daemon and the
     reverse): the app's scenarios'; this end drives no app.
-  - The relay, the deployed one and the next: the next relay is deployed
-    only in the release's publishing order, before this story is run to
-    its end; its run joins in the round that finishes it.
   - Moving between releases: it joins with the task that brings pairing,
     joining and moving into major 1, which gives moving its legacy
     speaker.

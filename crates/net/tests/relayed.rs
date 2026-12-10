@@ -159,7 +159,9 @@ async fn the_key_proved_between_the_machines_decides_whatever_the_relay_does() {
     *misled.meddling.dials_instead.lock().unwrap() = Some(other_key.public());
     let refused = dialer().dial_through("studio", &[], &through(misled, &studio), ALPN).await.unwrap_err();
     let DialError::WrongKey(why) = refused else { panic!("{refused:?}") };
-    assert!(why.contains("isn't the machine you know as studio"), "{why}");
+    let passed =
+        format!("passed this dial to a machine with key {}, not to studio", other_key.public().fingerprint().short());
+    assert!(why.contains(&passed), "{why}");
 }
 
 #[tokio::test]

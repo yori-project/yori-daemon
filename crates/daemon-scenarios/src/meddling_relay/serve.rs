@@ -1,7 +1,8 @@
 //! The meddling relay's connections, over QUIC: each is challenged and
 //! its proof checked as a relay checks one: by the key it
 //! names, over this connection's challenge and TLS session, for this
-//! relay as the machine knows it, by its pin, whatever version it says.
+//! relay as the machine knows it, by its pin, in the protocol major the
+//! connection settled.
 //! Then each frame it sends is acted on through the table, and one of a
 //! kind it doesn't know answered `NotUnderstood`, as a relay does, until
 //! it is over. It keeps no place once a connection is over, so it takes
@@ -13,7 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinSet;
 use yori_net::PublicKey;
-use yori_relay_protocol::frame::{FromRelay, Refused, ToRelay, VERSION};
+use yori_relay_protocol::capabilities::Capabilities;
+use yori_relay_protocol::frame::{FromRelay, Refused, ToRelay};
+use yori_relay_protocol::handshake::quic::{self, Settled};
 use yori_relay_protocol::link::{self, Link, Received};
 use yori_relay_protocol::proof::Exported;
 use yori_relay_protocol::proof::{self, Challenged, EXPORT_LABEL, EXPORTED, KnownAs};
@@ -83,13 +86,16 @@ async fn admit(incoming: quinn::Incoming, known_as: &KnownAs) -> Option<(Link<Fr
 }
 
 /// Finish the QUIC handshake and open the connection's one stream: the
-/// link over it, and the TLS session a proof is bound to.
+/// link over it, in the protocol major the handshake settled, and the TLS
+/// session a proof is bound to. It speaks every major the machine may
+/// settle, so no connection settles none in common.
 async fn handshake(incoming: quinn::Incoming) -> Option<(Link<FromRelay, ToRelay>, Exported)> {
     let connection = incoming.accept().ok()?.await.ok()?;
+    let Some(Settled::Major(major)) = quic::settled(&connection) else { return None };
     let (send, receive) = connection.open_bi().await.ok()?;
     let mut exported = [0u8; EXPORTED];
     connection.export_keying_material(&mut exported, EXPORT_LABEL, b"").ok()?;
-    Some((link::over(receive, send, Some(connection)), Exported::new(exported)))
+    Some((link::over(receive, send, Some(connection), major), Exported::new(exported)))
 }
 
 /// Challenge the connection and take its proof, for its key, this
@@ -102,7 +108,7 @@ async fn take_proof(
 ) -> Option<(Link<FromRelay, ToRelay>, PublicKey)> {
     let Link { sender, mut receiver } = link;
     let nonce = proof::challenge().ok()?;
-    sender.control(FromRelay::Challenge { version: VERSION, nonce });
+    sender.control(FromRelay::Challenge { nonce, capabilities: Capabilities::default() });
     let Ok(Received::Control(ToRelay::Prove { key, relay, signature, takes_over, .. })) = receiver.next().await else {
         return None;
     };

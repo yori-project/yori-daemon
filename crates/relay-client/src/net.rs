@@ -119,7 +119,12 @@ fn not_dialed(failed: Failed<DialRefused>) -> NotDialed {
     match failed {
         Failed::Refused(DialRefused::NobodyListening | DialRefused::NoAnswer) => NotDialed::NotThere(why),
         Failed::Refused(DialRefused::ListenerBusy) => NotDialed::Busy(why),
-        Failed::Refused(DialRefused::AlreadyDialed | DialRefused::TooManyMachines | DialRefused::TooManyDials)
+        Failed::Refused(
+            DialRefused::AlreadyDialed
+            | DialRefused::TooManyMachines
+            | DialRefused::TooManyDials
+            | DialRefused::Unknown,
+        )
         | Failed::Gone => NotDialed::Failed(why),
     }
 }
@@ -148,12 +153,7 @@ mod tests {
         let gone = |failed: NotTakenOver| matches!(not_taken_over(failed), TakeOver::Gone(_));
         assert!(gone(NotTakenOver::Gone));
         assert!(gone(NotTakenOver::Refused(Refused::NotTakenOver)));
-        let refusals = [
-            Refused::TooManyConnections,
-            Refused::TooManyFromAddress,
-            Refused::NotProved,
-            Refused::Version { relay: 9 },
-        ];
+        let refusals = [Refused::TooManyConnections, Refused::TooManyFromAddress, Refused::NotProved, Refused::Unknown];
         for refused in refusals {
             assert!(!gone(NotTakenOver::Refused(refused)), "{refused:?} ends nothing: a later take-over may be taken");
         }

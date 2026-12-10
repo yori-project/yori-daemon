@@ -1,7 +1,8 @@
 //! TLS over TCP to a relay:
 //! straight to it, never through a web proxy, to an address of each kind
 //! at once; then TLS, end to end with the relay, and the HTTPS request
-//! that switches it to the relay's frames ([`yori_relay_protocol::handshake::tcp`]). Its
+//! that switches it to the relay's frames in the newest protocol major
+//! both speak ([`yori_relay_protocol::handshake::tcp`]). Its
 //! addresses are those the relay was last found at that this machine has
 //! a route to, looked up again if there are none; it goes from the address
 //! the endpoint it stands in for is bound to alone, when it is, and only
@@ -11,7 +12,8 @@
 //! How it failed is told apart ([`TcpFailed`]): the relay's name with no
 //! address, no connection made, one made that then said nothing in time,
 //! a certificate that isn't the relay's or is past its dates, the relay
-//! turning it away at a limit, or anything else
+//! turning it away at a limit or speaking no protocol major this machine
+//! does, or anything else
 //! ([`yori_net::relay::Why`] says what each is).
 
 use super::cut::Cuttable;
@@ -23,6 +25,8 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use yori_net::relay::Words;
 use yori_relay_protocol::handshake::tcp::{self, Opening};
+use yori_relay_protocol::major::SPOKEN;
+use yori_relay_protocol::majors::Majors;
 use yori_relay_protocol::upgrade::answer::{NotSwitched, TurnedAway};
 
 /// How long a TCP connection to the relay has to be made.
@@ -52,6 +56,9 @@ pub enum TcpFailed {
     /// The relay turned the connection away at one of its limits, and
     /// why.
     TurnedAway(TurnedAway),
+    /// The relay speaks none of the protocol majors this machine asked
+    /// for: those it listed.
+    NoMajorInCommon(Majors),
     Other(anyhow::Error),
 }
 
@@ -62,6 +69,7 @@ impl std::fmt::Display for TcpFailed {
             TcpFailed::Unconnected(why) | TcpFailed::Certificate(why) | TcpFailed::Expired(why) => f.write_str(why),
             TcpFailed::Stalled => f.write_str("it connected, then said nothing in time"),
             TcpFailed::TurnedAway(why) => why.fmt(f),
+            TcpFailed::NoMajorInCommon(majors) => majors.fmt(f),
             TcpFailed::Other(e) => write!(f, "{e:#}"),
         }
     }
@@ -138,7 +146,7 @@ async fn opened(host: &str, port: u16, tls: rustls::ClientConfig, stream: TcpStr
     // Each frame is a packet someone waits for: never held for the next.
     stream.set_nodelay(true).map_err(|e| TcpFailed::Other(e.into()))?;
     let (stream, cut) = Cuttable::new(stream);
-    let (link, exported) = tcp::over_stream(stream, host, port, tls).await.map_err(failed)?;
+    let (link, exported) = tcp::over_stream(stream, host, port, tls, &SPOKEN).await.map_err(failed)?;
     Ok(Opened { link, exported, transport: Transport::Tcp, cut: Some(cut), from: None })
 }
 
@@ -147,6 +155,7 @@ fn failed(opening: Opening) -> TcpFailed {
     match opening {
         Opening::Tls(e) => failed_tls(e),
         Opening::Switch(NotSwitched::TurnedAway(why)) => TcpFailed::TurnedAway(why),
+        Opening::Switch(NotSwitched::NoMajorInCommon(majors)) => TcpFailed::NoMajorInCommon(majors),
         Opening::Switch(other) => TcpFailed::Other(other.into()),
         Opening::Name(why) => TcpFailed::Other(anyhow::anyhow!(why)),
         Opening::Request(e) => TcpFailed::Other(e.into()),

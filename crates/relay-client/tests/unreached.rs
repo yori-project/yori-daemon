@@ -46,7 +46,7 @@ async fn reading_proxy(relay: &TestRelay) -> (SocketAddr, JoinHandle<()>) {
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
     let onward = tokio_rustls::TlsConnector::from(Arc::new(
-        check::tls(&Check::Roots(relay.certificates.roots()), ALPN).unwrap(),
+        check::tls(&Check::Roots(relay.certificates.roots()), vec![ALPN.to_vec()]).unwrap(),
     ));
     let relay_at = relay.tcp_addr();
     let reading = tokio::spawn(async move {

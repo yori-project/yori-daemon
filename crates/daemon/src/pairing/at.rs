@@ -66,7 +66,7 @@ impl PairAt {
             PairAt::Address(address) => dialer.dial(address, std::slice::from_ref(address), expect, ALPN_PAIR).await,
             PairAt::Key(by_key) => {
                 let through = Through { relay: Arc::new(RelayAt::of(&by_key.relay)), key: by_key.key };
-                dialer.dial_through(&self.to_string(), &[], &through, ALPN_PAIR).await
+                dialer.dial_through(&through.machine_by_key(), &[], &through, ALPN_PAIR).await
             }
         }
     }

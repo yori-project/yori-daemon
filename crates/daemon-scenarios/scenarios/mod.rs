@@ -128,11 +128,12 @@ fn beside_a_release() -> [&'static Scenario; 2] {
 
 /// Beside release 0.1.1, whose protocols are legacy: it takes this build
 /// as an update, and the two work together.
-fn beside_legacy() -> [&'static Scenario; 6] {
+fn beside_legacy() -> [&'static Scenario; 7] {
     [
         &legacy_update::A_MACHINE_ON_0_1_1_TAKES_THIS_BUILD_AS_AN_UPDATE,
         &legacy_update::A_SERVICE_ON_0_1_1_TAKES_THIS_BUILD_IN_PLACE,
         &legacy_together::MACHINES_OF_0_1_1_AND_THIS_BUILD_PAIR_BOTH_WAYS,
+        &legacy_together::MACHINES_OF_0_1_1_AND_THIS_BUILD_PAIR_THROUGH_THE_DEPLOYED_RELAY_AND_THE_LATEST,
         &legacy_together::MACHINES_OF_0_1_1_AND_THIS_BUILD_JOIN_EACH_OTHERS_SESSIONS,
         &legacy_together::EACH_RELEASES_COMMAND_LINE_USES_THE_OTHERS_DAEMON,
         &legacy_connect::YORI_CONNECT_TAKES_A_0_1_1_SERVER_TO_THIS_BUILD_AND_NEVER_BACK,

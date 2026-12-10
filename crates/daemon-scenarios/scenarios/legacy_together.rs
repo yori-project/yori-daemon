@@ -8,6 +8,10 @@
 
 use super::legacy_update::LEGACY_RELEASE;
 
+/// The relay release deployed when 0.1.1 was published, which its machines
+/// reach: it speaks legacy alone.
+const DEPLOYED_RELAY: &str = "0.1.0";
+
 /// What this build's daemon says refusing a successor of 0.1.1: the
 /// release it runs, whose files 0.1.1 can't read, and the one to install
 /// instead.
@@ -15,10 +19,12 @@ pub(super) fn going_back_refused() -> String {
     let running = yori_daemon::version::release_of(yori_daemon::version::current());
     format!("this machine runs {running}, whose files 0.1.1 can't read; install 0.1.2 or later")
 }
-use crate::Released;
+use super::relay::both_say_the_codes_match;
 use crate::prelude::*;
+use crate::{Relay, Released};
 use anyhow::ensure;
 use yori_scenario::yori_binary;
+use yori_test_relay::release::MAJOR_ONE_SINCE;
 
 /// S-140: release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs.
 // Pairing both ways: each machine's daemon runs the exchange.
@@ -35,6 +41,41 @@ async fn machines_of_0_1_1_and_this_build_pair_both_ways(w: &mut World) -> Resul
     drives_a_terminal_on(&alice, &studio).await?;
     pairs(&alice, &laptop, &bob, &studio).await?;
     drives_a_terminal_on(&bob, &laptop).await
+}
+
+/// S-140: release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs.
+// Through a relay, both ways, with no other path between them, once
+// through each relay a machine of 0.1.1 meets: the deployed one, which
+// speaks legacy alone, and the latest, which speaks major 1 too. 0.1.1's
+// machine reaches each in legacy, this build's in the newest major the
+// relay speaks, and the relay carries what the two say to each other
+// unread.
+#[scenario(id = "S-140", tags = ["network", "released", "cli"])]
+async fn machines_of_0_1_1_and_this_build_pair_through_the_deployed_relay_and_the_latest(w: &mut World) -> Result<()> {
+    let released = Released::fetched(LEGACY_RELEASE).await?;
+    let deployed = w.relay_of_release(DEPLOYED_RELAY).await?;
+    pair_both_ways_through(w, &released, &deployed, [("studio", "bob"), ("laptop", "alice")]).await?;
+    let latest = w.relay().await?;
+    if speaks_legacy_alone(w, &latest).await? {
+        return Ok(());
+    }
+    pair_both_ways_through(w, &released, &latest, [("workshop", "carol"), ("notebook", "dee")]).await
+}
+
+/// Whether `latest`, the run's relay, is older than the first relay
+/// release that speaks major 1: pairing through it would then be the
+/// deployed relay's half again, so the story says so where it would be.
+async fn speaks_legacy_alone(w: &World, latest: &Relay) -> Result<bool> {
+    let release = latest.release().await?;
+    if release >= MAJOR_ONE_SINCE {
+        return Ok(false);
+    }
+    let what = format!(
+        "is release {release}, older than {MAJOR_ONE_SINCE}, the first that speaks major 1: it speaks legacy alone, as \
+         the deployed relay does, so pairing through it is left out"
+    );
+    w.steps().record_now("the relay", what, Ok(()))?;
+    Ok(true)
 }
 
 /// S-140: release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs.
@@ -97,6 +138,45 @@ async fn pairs(host: &Person, at: &Machine, guest: &Person, from: &Machine) -> R
     host.is_told_it_paired_with(from.name()).await?;
     guest.is_told_it_paired_with(at.name()).await?;
     at.lets_in_exactly(&[from]).await
+}
+
+/// A machine of 0.1.1 and one of this build, made now and so at `relay`,
+/// each with its owner at its command line, as `names` say (machine, then
+/// person): each pairs with the other at its `y1:` address, so through
+/// the relay, and starts and drives a terminal there.
+async fn pair_both_ways_through(
+    w: &mut World,
+    released: &Released,
+    relay: &Relay,
+    names: [(&str, &str); 2],
+) -> Result<()> {
+    let [(old, at_old), (new, at_new)] = names;
+    let old = w.machine(old).running(released.yori()).await?;
+    let new = w.machine(new).await?;
+    let at_old = w.person(at_old).cli().owner_on(&old).await?;
+    at_old.sees_yori_version_say(&released.version_line()).await?;
+    let at_new = w.person(at_new).cli().owner_on(&new).await?;
+    pairs_through(relay, (&at_old, &old), (&at_new, &new), &[&old]).await?;
+    drives_a_terminal_on(&at_new, &old).await?;
+    pairs_through(relay, (&at_new, &new), (&at_old, &old), &[&old, &new]).await?;
+    drives_a_terminal_on(&at_old, &new).await
+}
+
+/// A person at their machine.
+type At<'a> = (&'a Person, &'a Machine);
+
+/// The person of `window` opens a pairing window for anywhere at their
+/// machine; once `relay` listens for exactly `listened`, the person of
+/// `dialer` pairs with it at the `y1:` address it shows, so through the
+/// relay: both compare the code and say it matches.
+async fn pairs_through(relay: &Relay, window: At<'_>, dialer: At<'_>, listened: &[&Machine]) -> Result<()> {
+    let ((host, at), (guest, from)) = (window, dialer);
+    let address = host.opens_a_pairing_window_for_anywhere().await?;
+    relay.is_listened_at_by(listened).await?;
+    guest.pairs_at_the_y1_address(at.name(), &address).await?;
+    both_say_the_codes_match(guest, host).await?;
+    host.is_told_it_paired_with(from.name()).await?;
+    guest.is_told_it_paired_with(at.name()).await
 }
 
 /// `guest` starts a terminal on `machine` from their own machine, which

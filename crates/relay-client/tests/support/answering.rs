@@ -5,6 +5,7 @@
 
 use std::net::UdpSocket;
 use std::sync::Arc;
+use yori_relay_protocol::major::{SPOKEN, quic_names};
 use yori_test_relay::certificates::Certificates;
 
 /// What the box answers a machine's QUIC with.
@@ -28,7 +29,7 @@ pub fn answering(socket: UdpSocket, certificates: &Certificates, answers: Answer
         .with_no_client_auth()
         .with_single_cert(vec![expired.certificate_der()], expired.key_der())
         .unwrap();
-    tls.alpn_protocols = vec![yori_relay_protocol::frame::ALPN.to_vec()];
+    tls.alpn_protocols = quic_names(&SPOKEN);
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
     let server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let runtime = quinn::default_runtime().unwrap();

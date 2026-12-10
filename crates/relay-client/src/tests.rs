@@ -1,3 +1,7 @@
+//! A connection to a relay by hand, in either protocol major the relay
+//! settles: each test speaks the major [`opened`] gives, and those that
+//! hold what differs between majors run in each.
+//!
 //! A connection taken over while its place's dials go on. The relay says
 //! `Proved` on the stream and passes the place's packets in datagrams, which
 //! the stream doesn't wait for, so a machine may read packets of its dials
@@ -19,16 +23,19 @@ use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 use yori_net::DeviceKey;
 use yori_net::relay::{Why, Words};
 use yori_relay_protocol::frame::{
-    DialId, FromRelay, KEEPS_PLACE_LEAST, KEEPS_PLACE_MOST, MAX_PLACE_DIALS, PLACE_DIALS, PlaceDial, ToRelay, VERSION,
-    Wire,
+    Coded as _, Decoded, DialId, FromRelay, KEEPS_PLACE_LEAST, KEEPS_PLACE_MOST, MAX_PLACE_DIALS, PLACE_DIALS,
+    PlaceDial, ToRelay, Wire,
 };
 use yori_relay_protocol::handshake::check::Check;
 use yori_relay_protocol::handshake::exchange::TakingOver;
 use yori_relay_protocol::link::{self, codec_by_hand};
+use yori_relay_protocol::major::{Major, SPOKEN};
 use yori_relay_protocol::proof::Exported;
 use yori_relay_protocol::proof::{EXPORTED, KnownAs};
 use yori_relay_protocol::take_over::{Claim, Secret};
 
+mod legacy_bytes;
+mod majors;
 mod unknown_kinds;
 
 const HOST: &str = "relay.test";
@@ -37,15 +44,22 @@ const HOST: &str = "relay.test";
 const EXPORTED_BYTES: [u8; EXPORTED] = [5; EXPORTED];
 
 /// The relay's end of an in-memory connection, written frame by frame in
-/// exactly the order given.
+/// exactly the order given, in the protocol major the connection settled.
 struct RelayByHand {
     read: FramedRead<ReadHalf<DuplexStream>, LengthDelimitedCodec>,
     write: FramedWrite<WriteHalf<DuplexStream>, LengthDelimitedCodec>,
+    major: Major,
 }
 
 impl RelayByHand {
     async fn says(&mut self, frame: Wire<FromRelay>) {
-        self.write.send(Bytes::from(postcard::to_stdvec(&frame).unwrap())).await.unwrap();
+        let bytes = FromRelay::encode(frame, self.major).expect("a frame the major has words for");
+        self.says_bytes(bytes).await;
+    }
+
+    /// Say `bytes` as one frame, whatever they are.
+    async fn says_bytes(&mut self, bytes: impl Into<Bytes>) {
+        self.write.send(bytes.into()).await.unwrap();
     }
 
     async fn packet(&mut self, dial: u32, packet: &'static [u8]) {
@@ -53,7 +67,7 @@ impl RelayByHand {
     }
 
     async fn heard(&mut self) -> Wire<ToRelay> {
-        postcard::from_bytes(&self.read.next().await.unwrap().unwrap()).unwrap()
+        heard_in(&self.read.next().await.unwrap().unwrap(), self.major)
     }
 
     /// The next frame the machine says that isn't a ping.
@@ -69,7 +83,7 @@ impl RelayByHand {
     /// Challenge the machine and hear its proof: with it, the claim of
     /// the take-over it makes, if it makes one.
     async fn challenges(&mut self) -> Option<Claim> {
-        self.says(Wire::Control(FromRelay::Challenge { version: VERSION, nonce: [1; 32] })).await;
+        self.says(Wire::Control(FromRelay::Challenge { nonce: [1; 32], capabilities: Default::default() })).await;
         match self.heard().await {
             Wire::Control(ToRelay::Prove { takes_over, .. }) => takes_over,
             other => panic!("no proof: {other:?}"),
@@ -88,24 +102,38 @@ impl RelayByHand {
     }
 }
 
-/// A connection to a relay by hand, not yet proved: the machine's end
-/// and the relay's.
-fn opened() -> (Opened, RelayByHand) {
-    opened_holding(1 << 16)
+/// What the machine said in `frame`, read in `major`.
+fn heard_in(frame: &[u8], major: Major) -> Wire<ToRelay> {
+    match ToRelay::decode(frame, major) {
+        Decoded::Frame(frame) => frame,
+        other => panic!("the machine said {other:?} in {major:?}"),
+    }
 }
 
-/// [`opened`], its stream holding at most `bytes` each way that the
+/// A connection to a relay by hand, not yet proved, in major 1, which a
+/// relay of 0.2.0 or later settles: the machine's end and the relay's.
+fn opened() -> (Opened, RelayByHand) {
+    opened_in(Major::One)
+}
+
+/// [`opened`], in `major`.
+fn opened_in(major: Major) -> (Opened, RelayByHand) {
+    opened_holding(1 << 16, major)
+}
+
+/// [`opened_in`], its stream holding at most `bytes` each way that the
 /// other end hasn't read.
-fn opened_holding(bytes: usize) -> (Opened, RelayByHand) {
+fn opened_holding(bytes: usize, major: Major) -> (Opened, RelayByHand) {
     let (machine, relay) = tokio::io::duplex(bytes);
     let (machine_read, machine_write) = tokio::io::split(machine);
     let (relay_read, relay_write) = tokio::io::split(relay);
-    let link = link::over(machine_read, machine_write, None);
+    let link = link::over(machine_read, machine_write, None, major);
     let opened =
         Opened { link, exported: Exported::new(EXPORTED_BYTES), transport: Transport::Tcp, cut: None, from: None };
     let relay = RelayByHand {
         read: FramedRead::new(relay_read, codec_by_hand()),
         write: FramedWrite::new(relay_write, codec_by_hand()),
+        major,
     };
     (opened, relay)
 }
@@ -136,7 +164,12 @@ async fn connected(key: &DeviceKey) -> (Connection, Events, RelayByHand, Secret)
 /// [`connected`] to a relay that says it keeps a quiet place
 /// `keeps_place` seconds.
 async fn connected_keeping(key: &DeviceKey, keeps_place: u16) -> (Connection, Events, RelayByHand, Secret) {
-    let (first, mut relay) = opened();
+    connected_in(key, keeps_place, Major::One).await
+}
+
+/// [`connected_keeping`], in `major`.
+async fn connected_in(key: &DeviceKey, keeps_place: u16, major: Major) -> (Connection, Events, RelayByHand, Secret) {
+    let (first, mut relay) = opened_in(major);
     let secret = Secret::new().unwrap();
     let known = KnownAs::Name(HOST.to_string());
     let (proved, ()) = tokio::join!(proven(first, key, None, &known), async {
@@ -153,34 +186,28 @@ fn exported() -> Exported {
 }
 
 #[tokio::test]
-async fn a_relay_of_another_version_is_proved_to() {
-    let key = DeviceKey::generate().unwrap();
-    let (first, mut relay) = opened();
-    let known = KnownAs::Name(HOST.to_string());
-    let (proved, ()) = tokio::join!(proven(first, &key, None, &known), async {
-        relay.says(Wire::Control(FromRelay::Challenge { version: VERSION + 1, nonce: [1; 32] })).await;
-        assert!(matches!(relay.heard().await, Wire::Control(ToRelay::Prove { .. })), "no proof");
-        relay.proves(Secret::new().unwrap()).await;
-    });
-    assert!(proved.is_ok(), "a relay of version {} wasn't proved to", VERSION + 1);
-}
+async fn a_take_over_whose_packets_come_ahead_of_its_proof_is_taken_in_either_major_from_either() {
+    // A take-over's claim is bytes from TLS and a MAC, the same in every
+    // major: a place held in one is taken over in the other.
+    let majors = SPOKEN.into_iter().flat_map(|from| SPOKEN.map(|to| (from, to)));
+    for (from, major) in majors {
+        let key = DeviceKey::generate().unwrap();
+        let (connection, mut events, _old, secret) = connected_in(&key, 90, from).await;
 
-#[tokio::test]
-async fn a_take_over_whose_packets_come_ahead_of_its_proof_is_taken_and_its_holder_hears_them_first() {
-    let key = DeviceKey::generate().unwrap();
-    let (connection, mut events, _old, secret) = connected(&key).await;
-
-    let (second, mut new) = opened();
-    let (taken, ()) = tokio::join!(connection.take_over_on(async { Ok(second) }), async {
-        let claim = new.challenges().await.expect("no take-over");
-        assert!(secret.proved_by(&claim.proof, &exported()));
-        new.packet(3, b"ahead of its proof").await;
-        new.proves(Secret::new().unwrap()).await;
-        new.packet(3, b"after it").await;
-    });
-    taken.unwrap();
-    for packet in [&b"ahead of its proof"[..], b"after it"] {
-        assert_eq!(next_heard(&mut events).await, Some(Event::Packet { dial: DialId(3), packet: Bytes::from(packet) }));
+        let (second, mut new) = opened_in(major);
+        let (taken, ()) = tokio::join!(connection.take_over_on(async { Ok(second) }), async {
+            let claim = new.challenges().await.expect("no take-over");
+            assert!(secret.proved_by(&claim.proof, &exported()));
+            new.packet(3, b"ahead of its proof").await;
+            new.proves(Secret::new().unwrap()).await;
+            new.packet(3, b"after it").await;
+        });
+        taken.unwrap();
+        for packet in [&b"ahead of its proof"[..], b"after it"] {
+            let heard = next_heard(&mut events).await;
+            let packet = Some(Event::Packet { dial: DialId(3), packet: Bytes::from(packet) });
+            assert_eq!(heard, packet, "from {from:?} to {major:?}");
+        }
     }
 }
 
@@ -508,7 +535,7 @@ async fn what_squaring_says_while_the_relay_reads_none_of_it_holds_up_nothing_th
     let (connection, mut events, _old, _secret) = connected(&key).await;
     // The relay's end holds a few bytes it hasn't read, and reads nothing
     // of what squaring with its place says until the end.
-    let (next, mut relay) = opened_holding(16);
+    let (next, mut relay) = opened_holding(16, Major::One);
     let (taken, ()) = tokio::join!(connection.take_over_on(async { Ok(next) }), async {
         relay.challenges().await.expect("no take-over");
         relay.proves(Secret::new().unwrap()).await;
@@ -645,7 +672,7 @@ async fn leaving_while_no_transport_connection_holds_the_place_ends_the_connecti
     // connection waits for the next take-over, holding the place nowhere.
     let never = connection.take_over_on(std::future::pending());
     assert!(tokio::time::timeout(Duration::from_millis(50), never).await.is_err());
-    let RelayByHand { mut read, mut write } = relay;
+    let RelayByHand { mut read, mut write, major } = relay;
     tokio::io::AsyncWriteExt::shutdown(write.get_mut()).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), connection.leave()).await.expect("it waited on");
 
@@ -653,7 +680,7 @@ async fn leaving_while_no_transport_connection_holds_the_place_ends_the_connecti
     drop((connection, events));
     while let Some(frame) = tokio::time::timeout(Duration::from_secs(10), read.next()).await.expect("never ended") {
         let Ok(frame) = frame else { break };
-        let said: Wire<ToRelay> = postcard::from_bytes(&frame).unwrap();
+        let said = heard_in(&frame, major);
         assert_ne!(said, Wire::Control(ToRelay::Leaving), "it said leaving on a transport connection that is over");
     }
 }

@@ -3,6 +3,7 @@
 //! machines connected to it, and stand-ins for the networks between them.
 
 pub mod answering;
+pub mod relay_end;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
