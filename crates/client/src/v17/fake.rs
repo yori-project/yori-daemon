@@ -6,6 +6,7 @@
 
 mod asks;
 mod build_told;
+mod checked_end;
 mod connection;
 mod exec;
 mod files_not_read;
@@ -250,4 +251,40 @@ async fn events_until(opened: &mut attachment::Opened, until: impl Fn(&crate::Ev
     .await
     .unwrap_or_else(|_| panic!("not seen within 10 s: {got:?}"));
     got
+}
+
+/// Session 7, `api`, an Owner's, with `terminals`.
+fn session_with(terminals: Vec<proto::TerminalInfo>) -> proto::SessionInfo {
+    proto::SessionInfo {
+        id: 7,
+        name: "api".into(),
+        members: Vec::new(),
+        terminals,
+        structure: Default::default(),
+        role: Some(proto::Role::Owner),
+        shared: false,
+    }
+}
+
+/// Terminal `id`, numbered `number`, running.
+fn running_terminal(id: u64, number: u32) -> proto::TerminalInfo {
+    proto::TerminalInfo {
+        id,
+        number,
+        name: None,
+        command: "/bin/sh".into(),
+        folder: None,
+        title: None,
+        cols: 80,
+        rows: 24,
+        state: proto::TerminalState::Running,
+        approximate: false,
+        cap_hit: false,
+        keep: false,
+        program: None,
+        started_by: None,
+        agent: None,
+        parent: None,
+        conversation: None,
+    }
 }
