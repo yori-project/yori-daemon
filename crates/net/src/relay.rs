@@ -229,6 +229,16 @@ pub trait Link: Send + Sync {
     /// the place, and the relay then keeps it for its grace. Its events
     /// are to be read meanwhile ([`Reached::leave`]).
     fn leave(&self) -> BoxFuture<'_, ()>;
+
+    /// The room left, in bytes, for packets waiting on this machine to go
+    /// out on the transport connection that reaches the relay now, where
+    /// it can tell: QUIC's datagrams waiting for its congestion window.
+    /// Less room than with nothing waiting is a queue on this machine's
+    /// own connection to the relay, which every connection through it
+    /// waits in. `None`: it can't tell (over TCP, or never asked to).
+    fn datagram_room(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Why a connection to a relay wasn't taken over, in words.

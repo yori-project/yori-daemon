@@ -33,7 +33,10 @@
 //!   what waits goes at once ([`Path::send_again`], and [`Reopening`] on
 //!   its own at the end that polls nothing), and that while nothing is
 //!   heard for that long a packet at a time may go past a full window
-//!   ([`Path::probe`]).
+//!   ([`Path::probe`]). A forward connection's congestion control yields
+//!   instead ([`Yields`]): it keeps the queue it adds at the bottleneck
+//!   near [`YIELDING_TARGET`], so a forward never fills a buffer a
+//!   keystroke waits in.
 //!
 //! Nothing here maps ports or publishes an address: a connection uses exactly
 //! the address it dialed, or the relay it was dialed through ([`Dialer::dial_through`],
@@ -80,6 +83,7 @@ mod stream;
 mod through;
 mod unreached;
 mod via;
+mod yielding;
 
 use accepting::{Counts, accept};
 pub use alpn::{
@@ -106,6 +110,7 @@ pub use said::Said;
 use slot::Slot;
 pub use through::Through;
 pub use via::Via;
+pub use yielding::{YIELDING_TARGET, Yields};
 
 /// The UDP port every machine listens on unless its `config.toml` says
 /// otherwise, so a machine can be dialed by host name

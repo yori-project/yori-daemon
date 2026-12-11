@@ -73,11 +73,12 @@ daemon-scenario-ends-apart: (reaches-only "yori-scenario" "yori-net" "yori-proto
 daemon-test-builds:
     scripts/test-builds.sh
 
-# The put folders' swap races, 2000 tries each (minutes on macOS, too slow
-# for `just check`): ignored tests, run in the coordinator's soak.
-# Tests too slow for `just check`, run in the soak.
+# Tests too slow for `just check`, ignored and run in the coordinator's
+# soak: the put folders' swap races, 2000 tries each (minutes on macOS),
+# and typing beside a forward across a shaped link (`yori-net`'s
+# `yielding` tests; the `measure_` ones beside them are run by hand).
 daemon-slow-tests: zig
-    scripts/capped.sh scripts/with-test-yori.sh cargo nextest run --locked --run-ignored only -E 'package(yori-daemon) & test(swapped_in_meanwhile)'
+    scripts/capped.sh scripts/with-test-yori.sh cargo nextest run --locked --run-ignored only -E '(package(yori-daemon) & test(swapped_in_meanwhile)) | (package(yori-net) & test(/^yielding::/) & !test(/::measure_/))'
 
 # The tests that need root, through passwordless sudo: each makes network
 # namespaces of its own and removes them however it ends, and fails (never

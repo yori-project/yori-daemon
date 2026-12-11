@@ -277,6 +277,16 @@ impl Connection {
         self.shared.now.lock().unwrap().cut.as_ref().and_then(cut::Cut::tcp_local)
     }
 
+    /// The room left, in bytes, for datagrams waiting to go out on the
+    /// transport connection that reaches the relay now: over QUIC;
+    /// `None` over TCP.
+    pub fn datagram_room(&self) -> Option<usize> {
+        match &self.shared.now.lock().unwrap().cut {
+            Some(cut::Cut::Quic(connection)) => Some(connection.datagram_send_buffer_space()),
+            _ => None,
+        }
+    }
+
     /// This machine's address as the relay sees it: the
     /// source of this connection's own packets, kept current while it
     /// lasts.

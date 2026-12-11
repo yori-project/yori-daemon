@@ -174,7 +174,7 @@ impl Dialer {
         let carries = Carries::of(alpn);
         let transport = relayed_transport(self.timers, false, carries.reopens())
             .map_err(|e| Unreached::failed(format!("{e:#}")))?;
-        let transport = carries.shape(transport);
+        let transport = self.controlled(carries.shape(transport));
         let endpoint = super::going_direct::endpoint_config();
         let alpns = self.offers(&alpn);
         let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpns, transport, endpoint, by };
