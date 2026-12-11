@@ -296,7 +296,9 @@ What a forward could slow, and what keeps each apart:
 
 The stage is done when all of these hold:
 
-- [ ] Each task's design in `docs/designs/` reviewed before it was built
+- [x] Designs: no separate design documents; the gate is the design
+      (the owner, 2026-12-11: "we discussed the design well"). A builder
+      writes any choice the gate leaves open into Open during build
 - [ ] The echo test of Q4 meets its number, with its baseline recorded
       first, direct and through a relay; the throughput test of Q5 meets
       its
