@@ -1,7 +1,7 @@
 # Gate M9d: Versioning and compatibility
 
-Status: **Locked** (2026-12-08)
-Owner sign-off: Matthew Hammond, 2026-12-08
+Status: **Done** (2026-12-11)
+Owner sign-off: Matthew Hammond, 2026-12-08 (locked), 2026-12-11 (done)
 
 See [../stage-gates.md](../stage-gates.md) for how gates work.
 
@@ -19,7 +19,9 @@ gate reset every version to 1; Changes to locked answers.)
 
 ## In scope
 
-- Roadmap task: T9d.1, versioning and compatibility.
+- Roadmap tasks: T9d.1, versioning and compatibility; T9d.2, 0.1.3, what
+  0.1.2's crates didn't carry for the app (rows 27 to 31 of Open during
+  build).
 
 ## Explicitly out
 
@@ -128,14 +130,27 @@ before the reset.
 The stage is done when all of these hold:
 
 - [x] T9d.1's design in `docs/designs/` reviewed before it was built (signed off 2026-12-09)
-- [ ] The workspace's tests, and every scenario, pass under the versioning flow
-- [ ] Scenarios: S-139 (0.1.1 updates and keeps everything) and S-140
-  (0.1.1 and 0.1.2 work together) pass (`--json` report attached)
-- [ ] The schema check fails a change that isn't additive within a major
-- [ ] Docs updated: `docs/protocol.md`, `docs/architecture.md`,
+- [x] The workspace's tests, and every scenario, pass under the versioning flow
+  (at sign-off, 2026-12-11: the daemon's `just check` on 0.1.3, 3414
+  passed, and its scenarios on 8cf14ee, 69 of 69; the app's `just check`
+  on 4ab00de, 956 passed, its scenarios 51 of 51 and its smoke on X11 and
+  Wayland. S-120 passed with the cached 0.1.3 build made executable by
+  hand: the harness ran a fetched build it hadn't made executable, fixed
+  for the next release)
+- [x] Scenarios: S-139 (0.1.1 updates and keeps everything) and S-140
+  (0.1.1 and 0.1.2 work together) pass (2 and 5 runs, in the sign-off run
+  above)
+- [x] The schema check fails a change that isn't additive within a major
+  (its tests: a field removed, renumbered, retyped, relabelled or moved
+  into a oneof, a message, enum or oneof removed, a capability removed or
+  moved; and the release workflow's check against the last release's
+  baseline, which 0.1.3 passed against 0.1.2's)
+- [x] Docs updated: `docs/protocol.md`, `docs/architecture.md`,
   `docs/decisions.md` (D5), `docs/command-line.md`, `docs/sessions.md`
-- [ ] Owner demo: the owner's machines on 0.1.1 take 0.1.2 by Update,
-  each keeping its sessions and running terminals
+  (the docs' last pass, T9d.1m, and 0.1.3's own)
+- [x] Owner demo: the owner's machines on 0.1.1 take 0.1.2 by Update,
+  each keeping its sessions and running terminals (they took 0.1.3, the
+  latest by then, by Update on 2026-12-11; signed off the same day)
 
 ## Open during build
 
