@@ -1556,6 +1556,9 @@ stays proven by the app's smoke checks.
 
 Every scenario without app people: `crates/daemon-scenarios/tests/catalog.rs` reads this section.
 
+**S-141 notes.** Gate M5q's (locked 2026-12-11), to be written with
+T5q.1.
+
 **S-080 to S-085, S-128, S-129, S-133 and S-134 notes.** In
 `scenarios/relay.rs` (S-082 and
 S-133 in `scenarios/going_direct.rs`, S-134 in `scenarios/new_network.rs`). Each run has a relay of its own
@@ -2180,6 +2183,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-138 | Stopping this machine's daemon keeps its terminals running | cli | M9c |
 | S-139 | A machine on release 0.1.1 takes this build as an update and keeps every session, member, history, invite and running terminal | protocol | M9d |
 | S-140 | Release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs | cli | M9d |
+| S-141 | A checked end is refused while someone it doesn't name watches or drives the terminal, naming who is on it now, and ends the terminal once they are named; everyone on it is told who ended it and who removed it | protocol | M5q |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.
