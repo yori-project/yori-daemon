@@ -1016,8 +1016,10 @@ Alice at the laptop's.
   daemon's from the start. The server stops: a page is refused at once
   (a reset well under a connection's idle timeout) and the list says
   not listening; it starts again at its port and is reached. The
-  laptop's daemon restarts in place: the forward is listed at the same
-  port here and serves the page. `--stop` ends it: nothing listens
+  laptop's daemon, started by its service manager from the `yori`
+  installed there, takes another build installed as `yori update` does
+  and restarts in place onto it (keeping its pid): the forward is listed
+  at the same port here and serves the page. `--stop` ends it: nothing listens
   there, and none is listed.
 - **S-148.** Each refused in the daemon's words, none held after:
   `nothing listens on studio:<port>` (the server stopped), `port <port>

@@ -17,8 +17,13 @@ const V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
 /// Studio and the laptop, Bob's and Alice's, both at the command line,
 /// paired on the run's LAN: Alice's laptop is an owner of studio.
 async fn paired_on_the_lan(w: &mut World) -> Result<(Machine, Machine, Person, Person)> {
-    let studio = w.machine("studio").await?;
     let laptop = w.machine("laptop").await?;
+    paired_with(w, laptop).await
+}
+
+/// As [`paired_on_the_lan`], with `laptop` made as the scenario needs.
+async fn paired_with(w: &mut World, laptop: Machine) -> Result<(Machine, Machine, Person, Person)> {
+    let studio = w.machine("studio").await?;
     let bob = w.person("bob").cli().owner_on(&studio).await?;
     let alice = w.person("alice").cli().owner_on(&laptop).await?;
     bob.opens_a_pairing_window().await?;
@@ -115,7 +120,11 @@ async fn a_forward_listens_at_the_machines_port_when_free_and_says_when_it_isnt(
 /// it and its daemon's restart in place; `--stop` ends it.
 #[scenario(id = "S-146", tags = ["network", "cli", "restart"])]
 async fn a_forward_outlives_its_servers_restart_and_its_daemons_until_stopped(w: &mut World) -> Result<()> {
-    let (studio, laptop, bob, alice) = paired_on_the_lan(w).await?;
+    // The laptop's daemon is its service manager's, running the `yori`
+    // installed there, so it restarts in place, keeping its pid.
+    let yori = yori_scenario::yori_binary().await?;
+    let laptop = w.machine("laptop").running(&yori).started_by_its_service_manager().await?;
+    let (studio, laptop, bob, alice) = paired_with(w, laptop).await?;
     let server = bob.starts_a_web_server(&studio, V4).await?;
     // `yori forward` has returned: the forward is the laptop daemon's.
     let forward = alice.forwards(&studio, server.port()).await?;
@@ -130,9 +139,9 @@ async fn a_forward_outlives_its_servers_restart_and_its_daemons_until_stopped(w:
     alice.opens_through(&forward, &server).await?;
     alice.sees_forwards(&[(&forward, true)]).await?;
 
-    // The laptop's daemon restarts in place: the forward is held again,
-    // at the same port here.
-    laptop.restarts_onto_a_new_build().await?;
+    // Another build is installed at the laptop, whose daemon restarts in
+    // place onto it: the forward is held again, at the same port here.
+    laptop.installs_as_an_update(&laptop.new_build().await?).await?;
     alice.sees_forwards(&[(&forward, true)]).await?;
     alice.opens_through(&forward, &server).await?;
 
