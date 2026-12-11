@@ -1130,7 +1130,17 @@ pub struct ChatCannotFollow {
 }
 /// Nested message and enum types in `ChatCannotFollow`.
 pub mod chat_cannot_follow {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Why {
         Unspecified = 0,
@@ -1321,7 +1331,17 @@ pub struct ChatEnded {
 }
 /// Nested message and enum types in `ChatEnded`.
 pub mod chat_ended {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum End {
         Unspecified = 0,
@@ -1413,7 +1433,17 @@ pub struct ChatAgain {
 }
 /// Nested message and enum types in `ChatAgain`.
 pub mod chat_again {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Again {
         Unspecified = 0,
@@ -2771,7 +2801,17 @@ pub struct FolderEntry {
 /// Nested message and enum types in `FolderEntry`.
 pub mod folder_entry {
     /// What it is, symlinks followed.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Kind {
         Unspecified = 0,
@@ -2867,7 +2907,17 @@ pub struct ExecOutput {
 }
 /// Nested message and enum types in `ExecOutput`.
 pub mod exec_output {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Stream {
         Unspecified = 0,
@@ -3745,7 +3795,10 @@ impl ::prost::Name for HistoryEntry {
 /// them then, `you` for the machine's owners.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Happened {
-    #[prost(oneof = "happened::What", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18")]
+    #[prost(
+        oneof = "happened::What",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18"
+    )]
     pub what: ::core::option::Option<happened::What>,
 }
 /// Nested message and enum types in `Happened`.
@@ -4269,7 +4322,17 @@ pub struct TrustedDevice {
 /// Nested message and enum types in `TrustedDevice`.
 pub mod trusted_device {
     /// How it came to be trusted.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Added {
         Unspecified = 0,
@@ -5314,7 +5377,17 @@ pub struct NamedKey {
 }
 /// Nested message and enum types in `NamedKey`.
 pub mod named_key {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Named {
         Unspecified = 0,
@@ -5881,7 +5954,17 @@ pub mod relay_ask {
     }
     /// Where a join reached the machine, and so how it is dialed from then
     /// on.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum JoinedAt {
         Unspecified = 0,
@@ -6089,7 +6172,17 @@ pub mod structure {
         }
     }
     /// Which way a split puts its two parts.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Axis {
         Unspecified = 0,
@@ -6868,7 +6961,10 @@ impl ::prost::Name for Joined {
 /// One change to the sessions a subscription sees.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Change {
-    #[prost(oneof = "change::Change", tags = "1, 2, 3, 4, 5, 6, 7, 8, 60, 160, 161, 162, 410")]
+    #[prost(
+        oneof = "change::Change",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 60, 160, 161, 162, 410"
+    )]
     pub change: ::core::option::Option<change::Change>,
 }
 /// Nested message and enum types in `Change`.

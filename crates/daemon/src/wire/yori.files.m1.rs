@@ -391,7 +391,17 @@ pub mod chat_relay_cold {
         /// Nested message and enum types in `Report`.
         pub mod report {
             /// Why a device can't follow a chat, as it said so itself.
-            #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+            #[derive(
+                Clone,
+                Copy,
+                Debug,
+                PartialEq,
+                Eq,
+                Hash,
+                PartialOrd,
+                Ord,
+                ::prost::Enumeration
+            )]
             #[repr(i32)]
             pub enum CannotFollow {
                 Unspecified = 0,
@@ -713,7 +723,10 @@ pub mod history_entry {
     /// What an entry records.
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct Happened {
-        #[prost(oneof = "happened::What", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18")]
+        #[prost(
+            oneof = "happened::What",
+            tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18"
+        )]
         pub what: ::core::option::Option<happened::What>,
     }
     /// Nested message and enum types in `Happened`.
@@ -902,7 +915,10 @@ pub mod history_entry {
                 /// What moved control.
                 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
                 pub struct ControlHow {
-                    #[prost(oneof = "control_how::How", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10")]
+                    #[prost(
+                        oneof = "control_how::How",
+                        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10"
+                    )]
                     pub how: ::core::option::Option<control_how::How>,
                 }
                 /// Nested message and enum types in `ControlHow`.
@@ -911,16 +927,20 @@ pub mod history_entry {
                     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
                     pub struct MovedBy {
                         #[prost(message, optional, tag = "1")]
-                        pub by: ::core::option::Option<super::super::super::super::Person>,
+                        pub by: ::core::option::Option<
+                            super::super::super::super::Person,
+                        >,
                     }
                     impl ::prost::Name for MovedBy {
                         const NAME: &'static str = "MovedBy";
                         const PACKAGE: &'static str = "yori.files.m1";
                         fn full_name() -> ::prost::alloc::string::String {
-                            "yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.MovedBy".into()
+                            "yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.MovedBy"
+                                .into()
                         }
                         fn type_url() -> ::prost::alloc::string::String {
-                            "/yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.MovedBy".into()
+                            "/yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.MovedBy"
+                                .into()
                         }
                     }
                     /// The driver's role was lowered to Viewer: by an Owner
@@ -928,7 +948,9 @@ pub mod history_entry {
                     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
                     pub struct Lowered {
                         #[prost(message, optional, tag = "1")]
-                        pub by: ::core::option::Option<super::super::super::super::Person>,
+                        pub by: ::core::option::Option<
+                            super::super::super::super::Person,
+                        >,
                         #[prost(bool, tag = "2")]
                         pub owner: bool,
                     }
@@ -936,10 +958,12 @@ pub mod history_entry {
                         const NAME: &'static str = "Lowered";
                         const PACKAGE: &'static str = "yori.files.m1";
                         fn full_name() -> ::prost::alloc::string::String {
-                            "yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.Lowered".into()
+                            "yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.Lowered"
+                                .into()
                         }
                         fn type_url() -> ::prost::alloc::string::String {
-                            "/yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.Lowered".into()
+                            "/yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow.Lowered"
+                                .into()
                         }
                     }
                     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
@@ -970,10 +994,12 @@ pub mod history_entry {
                     const NAME: &'static str = "ControlHow";
                     const PACKAGE: &'static str = "yori.files.m1";
                     fn full_name() -> ::prost::alloc::string::String {
-                        "yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow".into()
+                        "yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow"
+                            .into()
                     }
                     fn type_url() -> ::prost::alloc::string::String {
-                        "/yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow".into()
+                        "/yori.files.m1.HistoryEntry.Happened.Control.ControlMove.ControlHow"
+                            .into()
                     }
                 }
             }
@@ -1049,10 +1075,12 @@ pub mod history_entry {
                 const NAME: &'static str = "Conversation";
                 const PACKAGE: &'static str = "yori.files.m1";
                 fn full_name() -> ::prost::alloc::string::String {
-                    "yori.files.m1.HistoryEntry.Happened.TerminalStarted.Conversation".into()
+                    "yori.files.m1.HistoryEntry.Happened.TerminalStarted.Conversation"
+                        .into()
                 }
                 fn type_url() -> ::prost::alloc::string::String {
-                    "/yori.files.m1.HistoryEntry.Happened.TerminalStarted.Conversation".into()
+                    "/yori.files.m1.HistoryEntry.Happened.TerminalStarted.Conversation"
+                        .into()
                 }
             }
         }
@@ -1273,7 +1301,17 @@ pub mod history_entry {
             "/yori.files.m1.HistoryEntry.Happened".into()
         }
     }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Role {
         Unspecified = 0,
@@ -1477,10 +1515,12 @@ pub mod restart_file {
                     const NAME: &'static str = "Snapshot";
                     const PACKAGE: &'static str = "yori.files.m1";
                     fn full_name() -> ::prost::alloc::string::String {
-                        "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.Image.Snapshot".into()
+                        "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.Image.Snapshot"
+                            .into()
                     }
                     fn type_url() -> ::prost::alloc::string::String {
-                        "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.Image.Snapshot".into()
+                        "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.Image.Snapshot"
+                            .into()
                     }
                 }
                 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
@@ -1499,7 +1539,8 @@ pub mod restart_file {
                     "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.Image".into()
                 }
                 fn type_url() -> ::prost::alloc::string::String {
-                    "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.Image".into()
+                    "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.Image"
+                        .into()
                 }
             }
             /// A terminal's program's status records and turns.
@@ -1531,7 +1572,11 @@ pub mod restart_file {
                     pub id: ::prost::alloc::string::String,
                     #[prost(enumeration = "agent_record::AgentState", tag = "2")]
                     pub state: i32,
-                    #[prost(enumeration = "agent_record::AgentNeeds", optional, tag = "3")]
+                    #[prost(
+                        enumeration = "agent_record::AgentNeeds",
+                        optional,
+                        tag = "3"
+                    )]
                     pub needs: ::core::option::Option<i32>,
                     #[prost(string, optional, tag = "4")]
                     pub app: ::core::option::Option<::prost::alloc::string::String>,
@@ -1545,7 +1590,17 @@ pub mod restart_file {
                 /// Nested message and enum types in `AgentRecord`.
                 pub mod agent_record {
                     /// What an agent says it is doing.
-                    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+                    #[derive(
+                        Clone,
+                        Copy,
+                        Debug,
+                        PartialEq,
+                        Eq,
+                        Hash,
+                        PartialOrd,
+                        Ord,
+                        ::prost::Enumeration
+                    )]
                     #[repr(i32)]
                     pub enum AgentState {
                         Unspecified = 0,
@@ -1571,7 +1626,9 @@ pub mod restart_file {
                             }
                         }
                         /// Creates an enum from field names used in the ProtoBuf definition.
-                        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+                        pub fn from_str_name(
+                            value: &str,
+                        ) -> ::core::option::Option<Self> {
                             match value {
                                 "AGENT_STATE_UNSPECIFIED" => Some(Self::Unspecified),
                                 "AGENT_STATE_IDLE" => Some(Self::Idle),
@@ -1584,7 +1641,17 @@ pub mod restart_file {
                         }
                     }
                     /// What a blocked agent needs from a person.
-                    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+                    #[derive(
+                        Clone,
+                        Copy,
+                        Debug,
+                        PartialEq,
+                        Eq,
+                        Hash,
+                        PartialOrd,
+                        Ord,
+                        ::prost::Enumeration
+                    )]
                     #[repr(i32)]
                     pub enum AgentNeeds {
                         Unspecified = 0,
@@ -1606,7 +1673,9 @@ pub mod restart_file {
                             }
                         }
                         /// Creates an enum from field names used in the ProtoBuf definition.
-                        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+                        pub fn from_str_name(
+                            value: &str,
+                        ) -> ::core::option::Option<Self> {
                             match value {
                                 "AGENT_NEEDS_UNSPECIFIED" => Some(Self::Unspecified),
                                 "AGENT_NEEDS_PERMISSION" => Some(Self::Permission),
@@ -1621,10 +1690,12 @@ pub mod restart_file {
                     const NAME: &'static str = "AgentRecord";
                     const PACKAGE: &'static str = "yori.files.m1";
                     fn full_name() -> ::prost::alloc::string::String {
-                        "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.AgentRecord".into()
+                        "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.AgentRecord"
+                            .into()
                     }
                     fn type_url() -> ::prost::alloc::string::String {
-                        "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.AgentRecord".into()
+                        "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.AgentRecord"
+                            .into()
                     }
                 }
                 /// The process that wrote the own record: its pid, and when it
@@ -1640,10 +1711,12 @@ pub mod restart_file {
                     const NAME: &'static str = "Writer";
                     const PACKAGE: &'static str = "yori.files.m1";
                     fn full_name() -> ::prost::alloc::string::String {
-                        "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.Writer".into()
+                        "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.Writer"
+                            .into()
                     }
                     fn type_url() -> ::prost::alloc::string::String {
-                        "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.Writer".into()
+                        "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords.Writer"
+                            .into()
                     }
                 }
             }
@@ -1651,10 +1724,12 @@ pub mod restart_file {
                 const NAME: &'static str = "AgentRecords";
                 const PACKAGE: &'static str = "yori.files.m1";
                 fn full_name() -> ::prost::alloc::string::String {
-                    "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords".into()
+                    "yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords"
+                        .into()
                 }
                 fn type_url() -> ::prost::alloc::string::String {
-                    "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords".into()
+                    "/yori.files.m1.RestartFile.HolderScreens.TerminalScreen.AgentRecords"
+                        .into()
                 }
             }
         }
@@ -1793,10 +1868,12 @@ pub mod sessions_file {
                 const NAME: &'static str = "ExitedEntry";
                 const PACKAGE: &'static str = "yori.files.m1";
                 fn full_name() -> ::prost::alloc::string::String {
-                    "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.ExitedEntry".into()
+                    "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.ExitedEntry"
+                        .into()
                 }
                 fn type_url() -> ::prost::alloc::string::String {
-                    "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.ExitedEntry".into()
+                    "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.ExitedEntry"
+                        .into()
                 }
             }
             /// Who started a terminal.
@@ -1814,10 +1891,12 @@ pub mod sessions_file {
                     const NAME: &'static str = "ThisMachine";
                     const PACKAGE: &'static str = "yori.files.m1";
                     fn full_name() -> ::prost::alloc::string::String {
-                        "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.ThisMachine".into()
+                        "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.ThisMachine"
+                            .into()
                     }
                     fn type_url() -> ::prost::alloc::string::String {
-                        "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.ThisMachine".into()
+                        "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.ThisMachine"
+                            .into()
                     }
                 }
                 /// Nobody this daemon can name.
@@ -1827,10 +1906,12 @@ pub mod sessions_file {
                     const NAME: &'static str = "Unknown";
                     const PACKAGE: &'static str = "yori.files.m1";
                     fn full_name() -> ::prost::alloc::string::String {
-                        "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.Unknown".into()
+                        "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.Unknown"
+                            .into()
                     }
                     fn type_url() -> ::prost::alloc::string::String {
-                        "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.Unknown".into()
+                        "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter.Unknown"
+                            .into()
                     }
                 }
                 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
@@ -1851,10 +1932,12 @@ pub mod sessions_file {
                 const NAME: &'static str = "Starter";
                 const PACKAGE: &'static str = "yori.files.m1";
                 fn full_name() -> ::prost::alloc::string::String {
-                    "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter".into()
+                    "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter"
+                        .into()
                 }
                 fn type_url() -> ::prost::alloc::string::String {
-                    "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter".into()
+                    "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Starter"
+                        .into()
                 }
             }
             /// The agent's conversation its program runs: its catalog id and the
@@ -1870,10 +1953,12 @@ pub mod sessions_file {
                 const NAME: &'static str = "Conversation";
                 const PACKAGE: &'static str = "yori.files.m1";
                 fn full_name() -> ::prost::alloc::string::String {
-                    "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Conversation".into()
+                    "yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Conversation"
+                        .into()
                 }
                 fn type_url() -> ::prost::alloc::string::String {
-                    "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Conversation".into()
+                    "/yori.files.m1.SessionsFile.SessionRecord.TerminalEntry.Conversation"
+                        .into()
                 }
             }
         }
@@ -2140,7 +2225,17 @@ pub mod structure_file {
         }
     }
     /// Which way a split puts its two parts.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
     #[repr(i32)]
     pub enum Axis {
         Unspecified = 0,
@@ -2363,10 +2458,12 @@ pub mod terminals_file {
                 const NAME: &'static str = "ThisMachine";
                 const PACKAGE: &'static str = "yori.files.m1";
                 fn full_name() -> ::prost::alloc::string::String {
-                    "yori.files.m1.TerminalsFile.TerminalRecord.Starter.ThisMachine".into()
+                    "yori.files.m1.TerminalsFile.TerminalRecord.Starter.ThisMachine"
+                        .into()
                 }
                 fn type_url() -> ::prost::alloc::string::String {
-                    "/yori.files.m1.TerminalsFile.TerminalRecord.Starter.ThisMachine".into()
+                    "/yori.files.m1.TerminalsFile.TerminalRecord.Starter.ThisMachine"
+                        .into()
                 }
             }
             /// Nobody this daemon can name.
