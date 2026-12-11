@@ -1701,23 +1701,34 @@ forward is the daemon's, so it outlives the client that asked for it.
   `Forward { machine, port, local }`, `StopForward { machine, port }` and
   `Forwards {}` (`yori.client.m1`, numbers 360 to 362). A connection
   from the network is refused (`forwards are opened by an owner of this
-  machine, on it, never over the network`), as is a member.
+  machine, on it, never over the network`), as is a member. While the
+  daemon hands over, `Forward` and `StopForward` are refused (`the daemon
+  is restarting; try again in a moment`), as every request that changes
+  what it holds is.
 - **`Forward`**: `machine` is a name or fingerprint as `yori machines`
   takes it; `port` 1 to 65535. The daemon binds `127.0.0.1` and `::1`
   here (each it can; never another address): at `local` when given
   (taken there is refused: `port 8080 is taken here: <what the system
   said>`), else at `port` when free here, else at a port the system
-  picks. It then tries the machine's port once over the forward
+  picks. A port another program listens at on any address of this
+  device, the wildcard address too, is taken. It then tries the machine's port once over the forward
   connection, and serves what arrives only once that answered. Answered
-  `Forwarded { forward }`. A forward held already is given as it is
-  (`build:3000 is forwarded at port 3001 here already` if `local` names
-  another).
+  `Forwarded { forward, elsewhere }`, `elsewhere` saying why it listens
+  at another port than the machine's when no `local` was asked for. A
+  forward held already, or opened by another request meanwhile, is given
+  as it is, with no `elsewhere` (`build:3000 is forwarded at port 3001
+  here already` if `local` names another).
 - **Refusals**, each in the daemon's words: `no machine is called
   "build"`, `nothing listens on build:3000`, `build:3000 can't be
   reached: …`, `build refused the forward: only an owner of this machine
   can open its ports`, `build isn't answering: …`, and the local port's.
-- **`StopForward`**: it stops listening and ends its TCP connections;
+- **`StopForward`**: `machine` as the forward's list names it, or as
+  `Forward` takes it. It stops listening and resets its TCP connections
+  at both ends, so a transfer it cuts short never looks finished;
   answered `Done`, or refused `build:3000 isn't forwarded here`.
+- **A machine this home dials no more** (`MachineRemove`): its forwards
+  are stopped, as `StopForward` stops them, before the removal is
+  answered.
 - **`Forwards`**: answered `ForwardList { forwards }`, each a
   `ForwardInfo { machine, key, port, local, listening }`: the machine's
   name in this home (its short fingerprint when it has none), its key,
@@ -4736,10 +4747,13 @@ never waits behind a terminal's bytes, or theirs behind it.
 - **Who is let in**: the key the handshake proved, as on `yori`, and then
   only an Owner of the machine; any other is closed with code 1 and
   `only an owner of this machine can open its ports`. One whose
-  ownership is taken away while connected is closed the same way.
-- **Its transport**: its own loss recovery and congestion controller
-  (`yori_net::quic::forward::congestion`, the one place it is chosen,
-  at both ends), receive windows of 16 MiB a stream and 64 MiB the
+  ownership is taken away while connected is closed the same way, at
+  once, before the change that took it is answered.
+- **Its transport**: its own loss recovery and congestion window, its
+  controller chosen in one place at both ends
+  (`yori_net::quic::forward::congestion`): CUBIC, as every QUIC
+  connection of Yori's, until the controller that yields to the other
+  connections on the path (the gate's Q4) is chosen there; receive windows of 16 MiB a stream and 64 MiB the
   connection, and at most 1024 streams open at once. A listener can't
   tell a forward connection from another before its handshake, so every
   connection it accepts allows 16 MiB a stream; those on `yori` open
@@ -4752,7 +4766,9 @@ never waits behind a terminal's bytes, or theirs behind it.
   answers `Opened {}` in a frame of the same shape; then each side's
   stream carries the TCP connection's bytes as they are. A TCP
   half-close is the stream's finish, and a TCP reset the stream's reset,
-  each way.
+  each way. A TCP connection given up before both ways finished (its
+  forward stopped, the forward connection ended or closed) is reset at
+  both ends, never finished, whatever it was waiting on.
 - **A port refused**: the machine resets the stream at once, before any
   answer, with code 1 (nothing listens there: both addresses refused),
   2 (it couldn't be reached otherwise) or 3 (the frame couldn't be

@@ -2303,9 +2303,11 @@ daemon's words when refused, exit 1.
   and each connection to it is refused at once until something listens
   again), or `no forwards`. With `--json`, an array of `{ machine, port,
   local, listening }`.
-- `yori forward --stop <machine>:<port>`: it listens here no more, and
-  its TCP connections end: `build:3000 is forwarded no more`; refused
-  `build:3000 isn't forwarded here`.
+- `yori forward --stop <machine>:<port>`: `machine` as `--list` names
+  it. It listens here no more, and its TCP connections are reset, so a
+  download it cuts short fails rather than looking complete: `build:3000
+  is forwarded no more`; refused `build:3000 isn't forwarded here`.
+  `yori machines remove` stops the machine's forwards too.
 
 What the port here opens to is said in sharing-and-security.md (A
 forwarded port).

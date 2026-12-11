@@ -601,7 +601,9 @@ A forward (`yori forward build:3000`, protocol.md, Forwards) opens a port
 on one of this home's machines on this device. Who may: an Owner of the
 machine alone, decided by the machine's daemon from the key the forward
 connection proved (a member is refused: `only an owner of this machine
-can open its ports`), and asked of this device's daemon on its own
+can open its ports`; a key that stops being an Owner has its forward
+connection closed and every TCP connection on it reset, before the
+change is answered), and asked of this device's daemon on its own
 socket alone, never over the network. It gives an Owner nothing new: a
 command run there reaches the same port. What it reaches: the machine's
 own loopback, `127.0.0.1` then `::1`, at the port named, never another

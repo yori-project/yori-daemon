@@ -988,9 +988,10 @@ with `person/forwards.rs` in the harness's core; tagged `network` and
 a machine's servers (`WebServer`, served by the harness at `127.0.0.1`
 or `::1` on a port the system picks) are reached at the host's loopback,
 which every machine shares, and a run's daemons listen for their
-forwards at `127.0.0.2` (`forwards_listen_at`, set with
-`YORI_TEST_FORWARD_ADDRESS`: Linux only; elsewhere at `127.0.0.1`), so a
-machine's port is free here as it is on a device of its own. A browser
+forwards at one address alone (`forwards_listen_at`, set with
+`YORI_TEST_FORWARD_ADDRESS`): `127.0.0.2` on Linux, so a machine's port
+is free here as it is on a device of its own; elsewhere `127.0.0.1`,
+where a server at `::1` leaves its port free (S-145 and S-148 use those). A browser
 is a TCP connection to that address: a request, half-closed, and the
 page read to its end. Studio and the laptop pair on the run's LAN
 (S-144: through the run's relay alone), Bob at studio's command line,
@@ -1005,10 +1006,14 @@ Alice at the laptop's.
 - **S-144.** Through the relay, the page is opened; studio's daemon
   restarts in place, which closes every connection to it, the forward's
   too; once it is at its relay again, the next page is served on a new
-  forward connection. Neither daemon's log holds the forward's machine
-  and port, where it listens here, or the page.
+  forward connection. Each page goes through the relay: it passes packets
+  between the two as it is opened, the forward connection being all that
+  goes between them. Neither daemon's log holds the forward's machine
+  and port, where it listens here, or the page, nor a line about
+  forwards that holds either port, even bare.
 - **S-145.** A free port is forwarded at the same port here; another
-  program here holds the next server's port, so its forward listens at
+  program here holds the next server's port on every IPv4 address (the
+  wildcard address, as many a dev server listens), so its forward listens at
   one the system picks and `yori forward` says that port is taken. Every
   socket listening at either port here is on loopback, as the system
   says (`/proc/net/tcp`, `tcp6`; Linux only).
@@ -1023,7 +1028,8 @@ Alice at the laptop's.
   there, and none is listed.
 - **S-148.** Each refused in the daemon's words, none held after:
   `nothing listens on studio:<port>` (the server stopped), `port <port>
-  is taken here` (`--local` at a port another program holds), `no
+  is taken here` (`--local` at a port another program holds on every
+  IPv4 address), `no
   machine is called "nowhere"`, and `studio isn't answering` once
   studio's daemon has crashed. A member's refusal is S-141's.
 
