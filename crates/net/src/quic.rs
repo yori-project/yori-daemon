@@ -60,6 +60,7 @@ mod dial_error;
 mod dial_on;
 mod dialer;
 pub(crate) mod ended;
+pub mod forward;
 pub(crate) mod going_direct;
 mod hearing;
 mod listen;
@@ -82,7 +83,8 @@ mod via;
 
 use accepting::{Counts, accept};
 pub use alpn::{
-    ALPN, ALPN_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR, ALPN_PAIR_1, Alpn,
+    ALPN, ALPN_1, ALPN_FORWARD_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR,
+    ALPN_PAIR_1, Alpn,
 };
 use alpn::{agreed_to_move, alpn_of};
 pub use connection::{Closer, Connection};
@@ -133,6 +135,8 @@ pub const MAJORS_CONNECTIONS: usize = 8;
 /// The most of those from one address, so one stranger can't take them all.
 pub const MAJORS_PER_ADDRESS: usize = 2;
 /// Receive windows: per stream, and per connection; and the send window.
+/// A dialer's on the client protocol; a forward connection's are
+/// [`forward`]'s, and so is every accepting end's per stream.
 pub const STREAM_WINDOW: u32 = 4 << 20;
 pub const CONNECTION_WINDOW: u32 = 8 << 20;
 pub const SEND_WINDOW: u64 = 8 << 20;
@@ -184,23 +188,28 @@ impl Default for Timers {
 /// The transport both ends use: one bidirectional stream (the dialer's),
 /// on the dialer's end one unidirectional stream too (the listener's
 /// majors frame, on a connection settled on `yori-majors`, which no other
-/// connection opens), nothing else, and bounded windows.
+/// connection opens), nothing else, and bounded windows. A forward
+/// connection widens it ([`forward`]).
 ///
-/// `asks` is what the accepting end's controllers ask for a probe through
-/// ([`Asks`]): one for each connection, so its transport is made for each
-/// too.
-fn transport(timers: Timers, accepting: bool, asks: Option<Asks>) -> Result<quinn::TransportConfig> {
+/// `reopens` builds its controllers: on the accepting end, with what they
+/// ask for a probe through ([`Asks`]), one for each connection, so its
+/// transport is made for each too. An accepting end's window for each
+/// stream is set before its handshake names what the connection carries,
+/// so it is the forward connection's for every connection: the client
+/// protocol's one stream is still held to [`CONNECTION_WINDOW`].
+fn transport(timers: Timers, accepting: bool, reopens: Reopens) -> Result<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
     let idle = quinn::IdleTimeout::try_from(timers.idle_timeout).context("the idle timeout is too long")?;
+    let stream_window = if accepting { forward::STREAM_WINDOW } else { STREAM_WINDOW };
     t.max_idle_timeout(Some(idle))
         .keep_alive_interval(Some(timers.keepalive))
         .max_concurrent_bidi_streams(quinn::VarInt::from_u32(u32::from(accepting)))
         .max_concurrent_uni_streams(quinn::VarInt::from_u32(u32::from(!accepting)))
-        .stream_receive_window(quinn::VarInt::from_u32(STREAM_WINDOW))
+        .stream_receive_window(quinn::VarInt::from_u32(stream_window))
         .receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW))
         .send_window(SEND_WINDOW)
         .datagram_receive_buffer_size(None)
-        .congestion_controller_factory(Arc::new(Reopens { asks }));
+        .congestion_controller_factory(Arc::new(reopens));
     Ok(t)
 }
 

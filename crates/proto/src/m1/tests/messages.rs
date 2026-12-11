@@ -19,7 +19,8 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 3] = [("FilesNotRead", "0.1.3"), ("Ports", "0.1.4"), ("PortList", "0.1.4")];
+const ADDED: [(&str, &str); 4] =
+    [("FilesNotRead", "0.1.3"), ("Forwarding", "0.1.4"), ("Ports", "0.1.4"), ("PortList", "0.1.4")];
 
 /// Each change an event tells that was added to the major after its first
 /// release, and the release that added it.

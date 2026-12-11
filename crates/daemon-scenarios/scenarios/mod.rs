@@ -10,6 +10,7 @@ mod chat_kept;
 mod chat_writers;
 mod control;
 mod events;
+mod forwards;
 mod going_direct;
 mod invites;
 mod legacy_connect;
@@ -36,7 +37,23 @@ mod update;
 mod worktrees;
 
 pub(crate) fn all() -> Vec<&'static Scenario> {
-    vec![
+    on_one_machine()
+        .into_iter()
+        .chain(between_machines())
+        .chain(agents_updates_and_worktrees())
+        .chain(through_a_relay())
+        .chain(restarting_and_stopping())
+        .chain(session_chat())
+        .chain(forwards())
+        .chain(beside_a_release())
+        .chain(beside_legacy())
+        .collect()
+}
+
+/// Sessions on one machine: sharing, control, events, what persists and
+/// limits.
+fn on_one_machine() -> [&'static Scenario; 15] {
+    [
         &sharing::FIRST_OWNER_DRIVES_AND_A_LATE_JOINER_SEES_THE_SCREEN,
         &control::A_VIEWER_ONLY_WATCHES,
         &control::AN_OWNER_TAKES_CONTROL_WITHOUT_ASKING,
@@ -52,6 +69,13 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         &persist::STATE_SURVIVES_A_DAEMON_RESTART,
         &persist::A_KEPT_TERMINAL_RETURNS_AS_A_SHELL_AFTER_A_SIMULATED_REBOOT,
         &limits::A_TERMINAL_STOPS_AT_ITS_PROCESS_CAP,
+    ]
+}
+
+/// Machines reaching each other directly: remote work, pairing, invites,
+/// SSH, the shared layout and private terminals.
+fn between_machines() -> [&'static Scenario; 15] {
+    [
         &remote::EXEC_ON_A_MACHINE,
         &remote::FILE_EDIT_ON_A_MACHINE,
         &remote::PUT_ON_A_MACHINE,
@@ -67,6 +91,12 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         &ssh::SSH_BOOTSTRAP_INSTALLS_AND_PAIRS_A_SERVER,
         &structure::THE_SAME_WORKSPACE_ON_A_SECOND_DEVICE_BY_PROTOCOL,
         &private::AN_OWNER_MOVES_A_TERMINAL_OF_A_SHARED_SESSION_TO_A_PRIVATE_ONE,
+    ]
+}
+
+/// Agents, updates and worktrees.
+fn agents_updates_and_worktrees() -> [&'static Scenario; 12] {
+    [
         &agents::THE_DAEMON_KEEPS_AN_AGENTS_STATUS,
         &agents::AN_AGENTS_HELPERS_BELONG_TO_IT_AND_END_WITH_IT,
         &agents::YORI_WAIT_RETURNS_WHEN_THE_TURN_OWED_HAS_ENDED,
@@ -79,6 +109,12 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         &worktrees::THE_DAEMON_REMOVES_A_LINKED_WORKTREE_AND_NEVER_A_MAIN_CHECKOUT,
         &worktrees::A_MEMBER_OF_A_SHARED_SESSION_IS_REFUSED_THE_WORKTREES,
         &worktrees::THE_DAEMON_TELLS_EACH_WORKTREES_SIZE_ONCE_IT_HAS_MEASURED_IT,
+    ]
+}
+
+/// Through a relay, and going direct.
+fn through_a_relay() -> [&'static Scenario; 10] {
+    [
         &relay::A_RELAY_PASSES_A_SESSION_BETWEEN_TWO_MACHINES_WHOSE_NETWORK_IS_CUT,
         &relay::A_RELAY_THAT_MEDDLES_IS_NEVER_LET_IN_AND_ONE_WHOSE_CERTIFICATE_FAILS_IS_REFUSED,
         &going_direct::MACHINES_DIALED_THROUGH_THE_RELAY_GO_DIRECT_AND_BACK,
@@ -89,14 +125,7 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         &relay::THE_RELAY_ISNT_TURNED_OFF_FROM_A_DEVICE_THAT_REACHES_ITS_MACHINE_ONLY_THROUGH_IT,
         &going_direct::A_MACHINE_REACHED_BY_ITS_Y1_ADDRESS_IS_REACHED_DIRECTLY_WHILE_ITS_RELAY_IS_DOWN,
         &new_network::A_MACHINE_THAT_MOVES_TO_ANOTHER_NETWORK_KEEPS_WHAT_IS_TYPED_THROUGH_ITS_RELAY,
-        &ports::A_TERMINALS_PORTS_ARE_TOLD_TO_THE_MACHINES_OWNERS,
     ]
-    .into_iter()
-    .chain(restarting_and_stopping())
-    .chain(session_chat())
-    .chain(beside_a_release())
-    .chain(beside_legacy())
-    .collect()
 }
 
 /// The daemon restarted, crashing or stopped: its terminals keep running.
@@ -116,6 +145,19 @@ fn session_chat() -> [&'static Scenario; 5] {
         &chat::A_NEWCOMER_SEES_THE_WHOLE_CHAT_ONE_REMOVED_READS_NOTHING_AFTER_AND_ONE_LET_IN_OTHERWISE_WAITS,
         &chat_writers::ONLY_THOSE_IN_THE_CHAT_WRITE_TO_IT_VIEWERS_TOO,
         &chat::A_MACHINE_PAIRED_AT_THE_COMMAND_LINE_IS_LET_INTO_THE_CHAT_BY_THE_CLIENT_IT_PAIRED_THROUGH,
+    ]
+}
+
+/// A terminal's ports, and a machine's ports forwarded to this device.
+fn forwards() -> [&'static Scenario; 7] {
+    [
+        &forwards::AN_OWNERS_DEVICE_FORWARDS_A_MACHINES_PORT_AND_A_MEMBERS_IS_REFUSED,
+        &forwards::A_SERVER_AT_EITHER_LOOPBACK_ADDRESS_IS_REACHED,
+        &forwards::A_FORWARD_GOES_THROUGH_A_RELAY_AND_DIALS_AGAIN_ONCE_ITS_CONNECTION_ENDED,
+        &forwards::A_FORWARD_LISTENS_AT_THE_MACHINES_PORT_WHEN_FREE_AND_SAYS_WHEN_IT_ISNT,
+        &forwards::A_FORWARD_OUTLIVES_ITS_SERVERS_RESTART_AND_ITS_DAEMONS_UNTIL_STOPPED,
+        &ports::A_TERMINALS_PORTS_ARE_TOLD_TO_THE_MACHINES_OWNERS,
+        &forwards::EACH_FORWARD_REFUSAL_IS_IN_THE_DAEMONS_WORDS,
     ]
 }
 

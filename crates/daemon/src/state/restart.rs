@@ -1,6 +1,6 @@
 //! `restart.state`: every terminal's screen as a daemon
-//! handed over, and its event epoch and `seq`, saved for the next daemon
-//! and read back, legacy's formats included.
+//! handed over, its event epoch and `seq`, and the forwards it held,
+//! saved for the next daemon and read back, legacy's formats included.
 
 mod body;
 mod v1;
@@ -33,6 +33,20 @@ pub struct Restart {
     /// file over and keeps only the screens of unreachable terminals in it: a
     /// daemon that then starts after a crash starts a new epoch.
     pub events: Option<Carried>,
+    /// The forwards it held, for the next daemon to listen for again:
+    /// none once a daemon has taken the file over, as after a crash.
+    pub forwards: Vec<SavedForward>,
+}
+
+/// A forward a daemon held as it handed over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedForward {
+    /// The machine's key.
+    pub key: [u8; 32],
+    /// The port on the machine.
+    pub port: u16,
+    /// The port here it listened at.
+    pub local: u16,
 }
 
 /// The build that saved the file, for people reading it.

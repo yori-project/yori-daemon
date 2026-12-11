@@ -1130,17 +1130,7 @@ pub struct ChatCannotFollow {
 }
 /// Nested message and enum types in `ChatCannotFollow`.
 pub mod chat_cannot_follow {
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Why {
         Unspecified = 0,
@@ -1331,17 +1321,7 @@ pub struct ChatEnded {
 }
 /// Nested message and enum types in `ChatEnded`.
 pub mod chat_ended {
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum End {
         Unspecified = 0,
@@ -1433,17 +1413,7 @@ pub struct ChatAgain {
 }
 /// Nested message and enum types in `ChatAgain`.
 pub mod chat_again {
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Again {
         Unspecified = 0,
@@ -2801,17 +2771,7 @@ pub struct FolderEntry {
 /// Nested message and enum types in `FolderEntry`.
 pub mod folder_entry {
     /// What it is, symlinks followed.
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Kind {
         Unspecified = 0,
@@ -2907,17 +2867,7 @@ pub struct ExecOutput {
 }
 /// Nested message and enum types in `ExecOutput`.
 pub mod exec_output {
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Stream {
         Unspecified = 0,
@@ -3063,6 +3013,132 @@ impl ::prost::Name for TransferFailed {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.TransferFailed".into()
+    }
+}
+/// Forward `port` on `machine` (a name, key or fingerprint prefix, as
+/// `MachineRemove`), listening here at `local`, else at the same port when
+/// it is free here, else at one the system picks. Answered `Forwarded`
+/// once it listens; one held already is answered as it is.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Forward {
+    #[prost(string, tag = "1")]
+    pub machine: ::prost::alloc::string::String,
+    /// 1 to 65535.
+    #[prost(uint32, tag = "2")]
+    pub port: u32,
+    /// 1 to 65535.
+    #[prost(uint32, optional, tag = "3")]
+    pub local: ::core::option::Option<u32>,
+}
+impl ::prost::Name for Forward {
+    const NAME: &'static str = "Forward";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Forward".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Forward".into()
+    }
+}
+/// Stop forwarding `port` on `machine`: it listens here no more, and its
+/// TCP connections end. Answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StopForward {
+    #[prost(string, tag = "1")]
+    pub machine: ::prost::alloc::string::String,
+    #[prost(uint32, tag = "2")]
+    pub port: u32,
+}
+impl ::prost::Name for StopForward {
+    const NAME: &'static str = "StopForward";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.StopForward".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.StopForward".into()
+    }
+}
+/// Every forward this daemon holds: answered `ForwardList`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Forwards {}
+impl ::prost::Name for Forwards {
+    const NAME: &'static str = "Forwards";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Forwards".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Forwards".into()
+    }
+}
+/// One forward this daemon holds.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForwardInfo {
+    /// The machine's name, as this home lists it.
+    #[prost(string, tag = "1")]
+    pub machine: ::prost::alloc::string::String,
+    /// The machine's key, 32 bytes.
+    #[prost(bytes = "vec", tag = "2")]
+    pub key: ::prost::alloc::vec::Vec<u8>,
+    /// The port on the machine's loopback, 1 to 65535.
+    #[prost(uint32, tag = "3")]
+    pub port: u32,
+    /// The port here it listens at, on `127.0.0.1` and `::1`, 1 to 65535.
+    #[prost(uint32, tag = "4")]
+    pub local: u32,
+    /// Whether something listened at `port` on the machine when a TCP
+    /// connection last tried it.
+    #[prost(bool, tag = "5")]
+    pub listening: bool,
+}
+impl ::prost::Name for ForwardInfo {
+    const NAME: &'static str = "ForwardInfo";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ForwardInfo".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ForwardInfo".into()
+    }
+}
+/// The answer to `Forward`: the forward, listening.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Forwarded {
+    #[prost(message, optional, tag = "1")]
+    pub forward: ::core::option::Option<ForwardInfo>,
+    /// Set when it listens at another port than the machine's, though no
+    /// `local` was asked for: why, in the system's words (`port 3000 is
+    /// taken here: …`). Unset for one held already.
+    #[prost(string, optional, tag = "2")]
+    pub elsewhere: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for Forwarded {
+    const NAME: &'static str = "Forwarded";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Forwarded".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Forwarded".into()
+    }
+}
+/// Every forward this daemon holds: the answer to `Forwards`, and with no
+/// id, news to each Owner of the machine on its own socket whose hello
+/// lists `forward`, right after its welcome and whenever one changes.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ForwardList {
+    #[prost(message, repeated, tag = "1")]
+    pub forwards: ::prost::alloc::vec::Vec<ForwardInfo>,
+}
+impl ::prost::Name for ForwardList {
+    const NAME: &'static str = "ForwardList";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ForwardList".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ForwardList".into()
     }
 }
 /// Hand over to `successor` and exit once this connection closes:
@@ -3669,10 +3745,7 @@ impl ::prost::Name for HistoryEntry {
 /// them then, `you` for the machine's owners.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Happened {
-    #[prost(
-        oneof = "happened::What",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18"
-    )]
+    #[prost(oneof = "happened::What", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18")]
     pub what: ::core::option::Option<happened::What>,
 }
 /// Nested message and enum types in `Happened`.
@@ -4196,17 +4269,7 @@ pub struct TrustedDevice {
 /// Nested message and enum types in `TrustedDevice`.
 pub mod trusted_device {
     /// How it came to be trusted.
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Added {
         Unspecified = 0,
@@ -5251,17 +5314,7 @@ pub struct NamedKey {
 }
 /// Nested message and enum types in `NamedKey`.
 pub mod named_key {
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Named {
         Unspecified = 0,
@@ -5828,17 +5881,7 @@ pub mod relay_ask {
     }
     /// Where a join reached the machine, and so how it is dialed from then
     /// on.
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum JoinedAt {
         Unspecified = 0,
@@ -6046,17 +6089,7 @@ pub mod structure {
         }
     }
     /// Which way a split puts its two parts.
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
     pub enum Axis {
         Unspecified = 0,
@@ -6835,10 +6868,7 @@ impl ::prost::Name for Joined {
 /// One change to the sessions a subscription sees.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Change {
-    #[prost(
-        oneof = "change::Change",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 60, 160, 161, 162, 410"
-    )]
+    #[prost(oneof = "change::Change", tags = "1, 2, 3, 4, 5, 6, 7, 8, 60, 160, 161, 162, 410")]
     pub change: ::core::option::Option<change::Change>,
 }
 /// Nested message and enum types in `Change`.
@@ -7906,7 +7936,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 410"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 360, 361, 362, 410"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8096,6 +8126,13 @@ pub mod to_daemon {
         /// Leaving a session for good: a request on channel 0.
         #[prost(message, tag = "326")]
         LeaveForGood(super::LeaveForGood),
+        /// Forwards: requests on channel 0.
+        #[prost(message, tag = "360")]
+        Forward(super::Forward),
+        #[prost(message, tag = "361")]
+        StopForward(super::StopForward),
+        #[prost(message, tag = "362")]
+        Forwards(super::Forwards),
         /// Ports: a request on channel 0.
         #[prost(message, tag = "410")]
         Ports(super::Ports),
@@ -8121,7 +8158,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 410"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 360, 361, 362, 410"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -8337,6 +8374,14 @@ pub mod from_daemon {
         LastUpdate(super::LastUpdateReport),
         #[prost(message, tag = "328")]
         Release(super::LatestRelease),
+        /// Forwards: channel 0; `forwards_changed` with no id, news to an Owner
+        /// of the machine on its own socket.
+        #[prost(message, tag = "360")]
+        Forwarded(super::Forwarded),
+        #[prost(message, tag = "361")]
+        ForwardList(super::ForwardList),
+        #[prost(message, tag = "362")]
+        ForwardsChanged(super::ForwardList),
         /// Ports: channel 0.
         #[prost(message, tag = "410")]
         PortList(super::PortList),

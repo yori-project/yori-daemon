@@ -89,14 +89,36 @@ impl Daemon {
     async fn hand_over_checked(
         &self,
         home: PathBuf,
-        mut restart: state::Restart,
+        restart: state::Restart,
         successor: &Successor,
         in_place: bool,
     ) -> Result<u32> {
         let terminals = screens_in(&restart);
-        // The next daemon carries the events on from here:
-        // sealed, so this one numbers and sends no event past it (they
-        // would be numbered again by the next), unless the handover fails.
+        self.save_for_the_successor(home, restart).await?;
+        // And the terminals' records, as they are now, for the next daemon:
+        // the last write of each file here.
+        self.seal_state_files().await;
+        // Nor records anything more in a session's history, once what
+        // happens to its terminals is the next daemon's (an exit from here
+        // on is listed by it): what it has is on disk, whole, before the
+        // next daemon may read it.
+        self.history.seal().await;
+        // Nor relays a chat: what it holds is the next daemon's, whole on
+        // disk (each change was written before it was answered).
+        let chat_relays = self.chat_relays.clone();
+        let _ = tokio::task::spawn_blocking(move || chat_relays.seal()).await;
+        self.stops.after_sealing();
+        self.let_go_for_the_successor(in_place).await;
+        let how = if in_place { " in place" } else { "" };
+        log!(self.config.log, "yori: handed {terminals} terminal(s) over to {successor}{how}");
+        Ok(terminals)
+    }
+
+    /// The restart file, written for the next daemon with the events
+    /// sealed where it carries them on: this one numbers and sends no
+    /// event past them (they would be numbered again by the next), unless
+    /// the handover fails, which unseals them and gives the handover up.
+    async fn save_for_the_successor(&self, home: PathBuf, mut restart: state::Restart) -> Result<()> {
         let (epoch, seq) = self.events.seal();
         restart.events = Some(state::Carried { epoch, seq });
         let Some(me) = self.me.upgrade() else {
@@ -128,19 +150,13 @@ impl Daemon {
             self.handing_over.store(false, Ordering::SeqCst);
             return Err(e.context("saving the screens"));
         }
-        // And the terminals' records, as they are now, for the next daemon:
-        // the last write of each file here.
-        self.seal_state_files().await;
-        // Nor records anything more in a session's history, once what
-        // happens to its terminals is the next daemon's (an exit from here
-        // on is listed by it): what it has is on disk, whole, before the
-        // next daemon may read it.
-        self.history.seal().await;
-        // Nor relays a chat: what it holds is the next daemon's, whole on
-        // disk (each change was written before it was answered).
-        let chat_relays = self.chat_relays.clone();
-        let _ = tokio::task::spawn_blocking(move || chat_relays.seal()).await;
-        self.stops.after_sealing();
+        Ok(())
+    }
+
+    /// Everything the next daemon takes on, let go of: the holders, the
+    /// network and the forwards, and the socket, which crosses the exec
+    /// `in_place` and is removed otherwise.
+    async fn let_go_for_the_successor(&self, in_place: bool) {
         // Stop trying unanswered holders: the next daemon does that, with
         // the screens of their terminals (unreachable ones are saved too).
         self.reaching.lock().unwrap().clear();
@@ -152,6 +168,8 @@ impl Daemon {
         // machine is told this one is restarting, before it execs or
         // exits, so none says it is offline meanwhile.
         self.let_go_of_the_network_to_restart().await;
+        // And its forwards: the next daemon listens at their ports.
+        self.forwards.let_go();
         if in_place {
             // The socket crosses the exec: nobody new is taken here, and
             // whoever connects waits for the next image.
@@ -162,9 +180,6 @@ impl Daemon {
             // must not be reachable (or remove it) after this point.
             let _ = std::fs::remove_file(socket);
         }
-        let how = if in_place { " in place" } else { "" };
-        log!(self.config.log, "yori: handed {terminals} terminal(s) over to {successor}{how}");
-        Ok(terminals)
     }
 
     /// Write the terminals' records, the sessions file and the structure
@@ -316,6 +331,7 @@ impl Daemon {
             self.start_reaching(path, FIRST_RETRY, true);
         }
         self.listen_again();
+        self.reopen_forwards(self.forwards.taken_back());
         self.accepting.send_replace(true);
         log!(self.config.log, "yori: carrying on as {}, with every terminal", self.config.build);
     }

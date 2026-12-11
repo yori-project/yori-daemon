@@ -61,6 +61,7 @@ mod story;
 mod transcript;
 mod wait;
 mod watchdog;
+mod web_server;
 mod world;
 
 pub use across::TRANSPORT;
@@ -73,7 +74,7 @@ pub use extension::Extension;
 pub use machine::builds::{Preparing, builds_dir, next_build_of, remove_builds, write_executable};
 pub use machine::runtime::{AddedHolders, AddedKind, AddedStart, DaemonRuntime, Grants, StartAdded};
 pub use machine::starting::tmp_dir;
-pub use machine::{Machine, MachineBuilder, Mode, Said, a_client_on_loopback, has_exited};
+pub use machine::{Machine, MachineBuilder, Mode, Said, a_client_on_loopback, forwards_listen_at, has_exited};
 pub use middle::Mallory;
 pub use net::{
     Counts, FLOWS, LINKS, LOWEST_PORT, Link, LinkEnd, LinkRecord, MAX_DELAY, MAX_PARTITION, Net, NetRecord,
@@ -85,8 +86,8 @@ pub use paths::{
 pub use pending::Waiting;
 pub use person::added_client::{AddedClient, PinDrag};
 pub use person::{
-    BuilderParts, ChatRead, FileRead, Invite, Pane, Person, PersonBuilder, Program, Removal, Run, Shows, StartedServer,
-    Terminal, typing,
+    BuilderParts, ChatRead, FileRead, Forward, Invite, Pane, Person, PersonBuilder, Program, Removal, Run, Shows,
+    StartedServer, Terminal, typing,
 };
 pub use release_host::ReleaseHost;
 pub use report::{PASS_SUMMARY, PASSES_KEPT, REPORT_SCHEMA, REPORTS_KEPT};
@@ -103,6 +104,7 @@ pub use transcript::{
 };
 pub use wait::{CHECK_TIMEOUT, Expect, PROCESS_TIMEOUT, PROMISE_HEADROOM, poll, promised};
 pub use watchdog::Tracker;
+pub use web_server::WebServer;
 pub use world::World;
 pub use yori_proto::Role;
 pub use yori_scenario_macros::scenario;
@@ -110,8 +112,8 @@ pub use yori_scenario_macros::scenario;
 /// What a scenario file needs: `use yori_scenario::prelude::*;`.
 pub mod prelude {
     pub use crate::{
-        Answering, CHECK_TIMEOUT, Link, Machine, Person, Program, Removal, Role, Server, Shows, Terminal, World,
-        promised, scenario,
+        Answering, CHECK_TIMEOUT, Forward, Link, Machine, Person, Program, Removal, Role, Server, Shows, Terminal,
+        WebServer, World, promised, scenario,
     };
     pub use anyhow::Result;
     pub use std::time::Duration;

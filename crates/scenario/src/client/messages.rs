@@ -370,6 +370,9 @@ impl View {
             // a client whose hello lists them, which this one's doesn't
             // (`speech::reads`).
             ServerMsg::DirectPaths { .. } | ServerMsg::FilesNotRead(_) => {}
+            // People forward at the command line (`yori forward`), never
+            // through this client, whose hello lists no forwards either.
+            ServerMsg::Forwarding(_) => {}
         }
         back
     }

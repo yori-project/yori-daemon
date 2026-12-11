@@ -595,6 +595,38 @@ Typing entries are bounded on their own, the newest 500 a session, and
 go first for the machine's bound: an agent typing all day can't push
 out who came in, roles and invites (sessions.md, The session history).
 
+## A forwarded port
+
+A forward (`yori forward build:3000`, protocol.md, Forwards) opens a port
+on one of this home's machines on this device. Who may: an Owner of the
+machine alone, decided by the machine's daemon from the key the forward
+connection proved (a member is refused: `only an owner of this machine
+can open its ports`; a key that stops being an Owner has its forward
+connection closed and every TCP connection on it reset, before the
+change is answered), and asked of this device's daemon on its own
+socket alone, never over the network. It gives an Owner nothing new: a
+command run there reaches the same port. What it reaches: the machine's
+own loopback, `127.0.0.1` then `::1`, at the port named, never another
+address, so a machine never becomes a way into its network.
+
+What the port here opens to is what matters:
+
+- **Every program on this device** reaches it: this device's daemon
+  listens on loopback (`127.0.0.1` and `::1`, never another address),
+  where any process of any user here may connect, as to a server of
+  their own on that port. Forward to a device whose other users you
+  trust, and stop a forward you no longer need (`yori forward --stop`).
+- **A browser shares cookies across ports**: cookies are kept by host,
+  not port, so a page at `localhost:3000` here reads and sets the cookies
+  of every other `localhost` page in that browser, and the forwarded
+  server is sent them. A forwarded app's session shares a jar with your
+  other local servers.
+- **Recorded**: nothing in any session's history (a forward belongs to
+  the machine's owner, not to a session); each daemon's log counts
+  forwards opened and stopped, forward connections, the TCP connections
+  each carried and their bytes, never an address, a port or what was
+  carried.
+
 ## Threat model (summary)
 
 | Threat | Mitigation |
@@ -629,6 +661,8 @@ out who came in, roles and invites (sessions.md, The session history).
 | An agent's output tries to instruct another agent | The daemon never types into a terminal on its own: no report reaches a parent agent as input. An agent learns about its helpers from `yori wait`'s output, as data; one agent's words become another's input only when an agent sends them (`yori send`), as its starter, under the same rules as that person's keys. |
 | An agent in a member's terminal reaches for more | A call from inside a terminal acts as its starter, found from the calling process: Kai's agent can do what Kai may, no more (his sessions, his own terminals), and never takes control from a person (D26). **The honest limit:** Kai's programs run as this machine's user. One that clears its environment, or carries another terminal's token (any process of the user may read another's environment), or reads `~/.yori`, reaches the socket as the machine's owner (or as that other terminal's starter). A process left over from an ended terminal (one the sweep didn't end; one that left its Unix session and cleared its token is outside already) acts as its starter while the daemon keeps its token among the newest 4,096 ended ones (a start its holder refused keeps none), across restarts and hand-overs; past that, or with the terminals file lost, its token is still the daemon's own, signed with the home's token key, so its calls are refused, never taken as the machine's owner's. The exception is a token made under a key the daemon no longer has: `terminal-tokens.key` deleted or replaced, or one that couldn't be read, so that the daemon signed with a key of its own until it stopped. Such a token, once it is past the ended list or its record is lost, is outside, and acts as the machine's owner. The terminals file keeps the key's fingerprint (a hash, never the key), and a daemon that finds another key in the home says so in the log as it starts. The key tells this home's tokens from others; it is no secret from a process of this user, who can read it, as they can any terminal's token. A running terminal's starter is carried across a restart by its record and by its entry in the sessions file: if `state/terminals.state` is lost, damaged (set aside) or left alone because a later release wrote it, or a record in it is one this release can't hold (kept whole, never acted on), the terminal's holder says its token as the next daemon takes it over, and its record is made again with the starter its sessions entry names; with no entry there either, calls from inside it are refused. An entry found by the terminal's address alone counts only if it carries the hash of that token; one that doesn't (another terminal's, or one of a build before that kept no hash) names nobody the daemon can know. A holder of legacy says no token, so a terminal of one with no record has it made again from the token its running program carries: its environment, read again while it shows none (a program in the middle of an exec), else the one token the other processes of its Unix session carry; with none to be had, every call from its program's Unix session is refused while it lasts. That is the window of an upgrade from 0.1.1: a start the hand-over overtook has no record, and 0.1.1's sessions entries keep no hash, so such a terminal is started by nobody known (refused, never the owner's) and its member can't end it; a process of it that both left its program's Unix session and carries no token is outside every terminal, as the sweep's accepted escape is. 0.1.1 signed no token and kept no ended ones, and a token it made stays unsigned for as long as its terminal runs. So a process left over from a 0.1.1 terminal that ended before the upgrade carries a token nothing names, and reaches the socket as the machine's owner; and a 0.1.1 terminal still running at the upgrade keeps its unsigned token, which acts as its starter only while a record or the ended list names it: once it has ended and its token has fallen off the newest 4,096 ended ones, or the terminals file is lost, damaged or left as it is, a process left over from it is outside, the machine's owner, not refused. Nothing tells such a process from a process of another home (it was handed to the user's service manager when its program ended, so its ancestry names no holder; `yori.slice` holds every home's holders, and the terminal's own cgroup ended with it; nothing in its environment names a home). A process that left the program's Unix session carrying the unsigned token of a 0.1.1 terminal that no record names, and whose Unix session showed no token, is outside too, the machine's owner: nothing ties it to that terminal. Tokens of 0.1.1 that a record or the next daemon's ended list names are known as any. Restarting the machine after the update ends every 0.1.1 terminal and every process left over from one, which closes both these windows; only a token key deleted, replaced or unreadable opens one again. What is still open there: a sessions entry that names nobody is taken as a terminal of a build before M4, which only the owner could start. A terminal nobody can be known to have started is kept so in both files, so later restarts, a lost records file or a kept one coming back after a reboot refuse its calls still; the machine's owners, and Owners of its session, may still end, keep or remove it, and no member counts as its starter. This keeps agents to their starter's rights; it is no wall against a hostile member, who already has a shell as this machine's user. Give members you don't trust no terminals on a machine that matters. |
 | Another local user reads the socket | Socket 0600 inside a 0700 home. |
+| A member, or a stranger, opens a machine's ports | The machine's daemon lets a forward connection in only from a key it trusts as an Owner of the machine, and closes it the moment that changes; a forward reaches only the machine's loopback. Forwards are asked of a device's own daemon on its socket, never over the network. |
+| Another program on this device uses a forwarded port | It can: a forward listens on this device's loopback, open to every local process and user, as a local server is. Nothing listens on another address. A browser sends a forwarded page the cookies of every `localhost` page (A forwarded port, above). |
 | A client claims to be someone else | Identity is the connection's verified key; display names are labels, never trusted. |
 
 The threats to a relay itself, what it sees, a relay that misbehaves and

@@ -11,6 +11,7 @@
 mod answering;
 mod checked;
 mod cut;
+mod dialed;
 mod dials;
 mod events;
 mod first;
@@ -22,6 +23,7 @@ mod task;
 mod tcp;
 mod udp;
 
+pub use dialed::Dialed;
 pub use events::{Event, Events};
 pub use open::{RelayAt, Transport, UDP_PATIENCE};
 pub use take_over::NotTakenOver;

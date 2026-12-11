@@ -262,7 +262,12 @@ a daemon so marked takes the settings for tests: `YORI_TEST_ANY_PORT`,
 `YORI_TEST_LAN`, `YORI_TEST_TIMERS=short`, `YORI_TEST_CHAT_BOUNDS`,
 `YORI_TEST_ADDRESSES` (the addresses it tells the machines that reach it
 through a relay; a daemon a person started tells the addresses it finds,
-`yori_net::relay::tell_found_addresses`), and
+`yori_net::relay::tell_found_addresses`),
+`YORI_TEST_FORWARD_ADDRESS` (`yori_proto::test_started::FORWARD_ADDRESS_VAR`:
+the one loopback address its forwards listen at, in place of `127.0.0.1`
+and `::1`, so the machines of one host each have their own ports; the
+scenario harness gives `127.0.0.2` on Linux, `forwards_listen_at`; an
+address that isn't loopback stops the daemon at start), and
 `YORI_TEST_HOLDS` (`yori_daemon::HOLDS_VAR`: it holds before it says it
 listens, and before it restarts in place, each time until a line comes
 on its stdin or it ends, so `yori`'s tests signal a daemon in those
@@ -341,7 +346,7 @@ makes it a contract:
   base32, the relay `host:port#<pin>`).
 - **The settings for tests** (testing.md, "Settings for tests"): `YORI_TEST_STARTED`,
   `YORI_TEST_ANY_PORT`, `YORI_TEST_TIMERS`, `YORI_PUT_BASE`, `YORI_SLICE`,
-  `YORI_TEST_ADDRESSES`, `YORI_TEST_LAN` and the LAN's messages it names
+  `YORI_TEST_ADDRESSES`, `YORI_TEST_FORWARD_ADDRESS`, `YORI_TEST_LAN` and the LAN's messages it names
   (`yori_net::nearby`), `YORI_SSH`, `YORI_RELEASES` and `YORI_BIN`.
 - **An install's steps:** `yori check-install [--real] -- <install
   folder>`, then `yori restart --check`, then `yori restart`

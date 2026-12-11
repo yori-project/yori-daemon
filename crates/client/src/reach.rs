@@ -11,7 +11,6 @@
 //! answer however the client ends (a crash, a machine put to sleep), never
 //! once per keepalive.
 
-pub mod dial;
 pub mod joining;
 
 use std::path::PathBuf;
@@ -134,7 +133,7 @@ impl Reaches {
 /// up to an hour), less what only a client that stays can do: one that
 /// reaches a daemon started since isn't put in the connection's place,
 /// whose idle timeout ends it.
-pub async fn end_if_not_listening(path: Path, dialer: yori_net::quic::Dialer, machine: crate::reach::dial::Dialed) {
+pub async fn end_if_not_listening(path: Path, dialer: yori_net::quic::Dialer, machine: yori_relay_client::Dialed) {
     loop {
         tokio::select! {
             _ = path.closed() => return,
@@ -212,10 +211,27 @@ pub async fn keep_home_told(home: PathBuf, name: String, key: [u8; 32], path: Pa
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fake::in_major_one::{self, Greeted};
     use yori_proto::{ClientMsg, ReachKind, ServerMsg};
+
+    /// A machine as a home's daemon lists it, with no home relay.
+    pub(crate) fn listed() -> yori_proto::MachineInfo {
+        yori_proto::MachineInfo {
+            name: "studio".into(),
+            fingerprint: yori_proto::Fingerprint([1; 8]),
+            key: *yori_net::DeviceKey::generate().unwrap().public().as_bytes(),
+            addresses: vec!["studio.example".into()],
+            gives: yori_proto::Gives::Owner,
+            since: 1,
+            refused: None,
+            ssh: None,
+            seen_ago: None,
+            relay: None,
+            let_in: Vec::new(),
+        }
+    }
 
     /// What a stand-in home daemon of this flow, in a scratch folder, is
     /// told in major 1 when `told` is told to it.

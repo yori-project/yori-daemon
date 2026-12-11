@@ -2,10 +2,10 @@
 //! each handshake within its time.
 
 use super::alpn::{Alpn, alpn_of};
-use super::arriving::{Accepting, Arriving};
+use super::arriving::{Accepting, Arriving, Controllers};
 use super::majors;
 use super::{
-    Asks, Connection, HANDSHAKES, HANDSHAKES_PER_ADDRESS, RETRY_PAST, Remote, Said, Source, handshake_time, peer_key,
+    Connection, HANDSHAKES, HANDSHAKES_PER_ADDRESS, RETRY_PAST, Remote, Said, Source, handshake_time, peer_key,
 };
 use crate::key::PublicKey;
 use std::collections::BTreeMap;
@@ -107,9 +107,9 @@ pub(super) async fn accept(arriving: Arriving, tx: mpsc::Sender<Connection>, sai
         }
         let guard = Handshake { counts: counts.clone(), from: came.remote() };
         let (tx, said, counts) = (tx.clone(), said.clone(), counts.clone());
-        let asks = Asks::default();
-        let config = arriving.config_for(came, asks.clone());
-        let accepting = arriving.accepting(came, asks);
+        let controllers = Controllers::default();
+        let config = arriving.config_for(came, &controllers);
+        let accepting = arriving.accepting(came, controllers);
         tokio::spawn(async move {
             let Some(conn) = handshake(incoming, config, guard, &said).await else { return };
             hand_over(conn, accepting, &counts, &tx, &said).await;

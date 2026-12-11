@@ -131,6 +131,7 @@ impl Daemon {
         if let Some(c) = r.events {
             self.events.carry_on(c.epoch, c.seq);
         }
+        self.reopen_forwards(r.forwards);
         Ok((true, r.screens.into_iter().map(|s| ((s.instance, s.terminal), s)).collect()))
     }
 
@@ -282,7 +283,7 @@ impl Daemon {
             let screens = unreachable.iter().map(|s| s.saved()).collect();
             // Not the events: a daemon that starts after this one crashed
             // starts a new epoch.
-            me.save_restart(&home, &state::Restart { saved_by, screens, events: None })
+            me.save_restart(&home, &state::Restart { saved_by, screens, events: None, forwards: Vec::new() })
         })
         .await;
         if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {

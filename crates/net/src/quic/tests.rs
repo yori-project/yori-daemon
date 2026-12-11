@@ -500,7 +500,7 @@ async fn a_loss_probe_in_an_outage_asks_for_one_probe_at_most() {
     // nothing has been acknowledged for that long all through.
     let asks = Asks::default();
     let began = Instant::now().checked_sub(not_answering()).expect("up longer than not answering");
-    let mut c = Arc::new(Reopens { asks: Some(asks.clone()) }).build(began, 1200);
+    let mut c = Arc::new(Reopens { asks: Some(asks.clone()), ..Reopens::default() }).build(began, 1200);
     let reopening = c.clone_box().into_any().downcast::<Reopening>().unwrap_or_else(|_| panic!("not a Reopening"));
     let r = &reopening.reopen;
     // Its output: the time taken, then the window asked for.
@@ -528,7 +528,7 @@ async fn a_connection_s_next_controller_asks_the_same_watcher() {
     // one for each connection accepted, so the new one asks whoever
     // watches that connection, as the first did.
     let asks = Asks::default();
-    let factory = Arc::new(Reopens { asks: Some(asks.clone()) });
+    let factory = Arc::new(Reopens { asks: Some(asks.clone()), ..Reopens::default() });
     let began = Instant::now().checked_sub(not_answering()).expect("up longer than not answering");
     for path in 0..2 {
         let mut c = factory.clone().build(began, 1200);
@@ -581,4 +581,46 @@ fn every_connection_has_a_controller_that_reopens() {
     let Ok(reopening) = c.clone_box().into_any().downcast::<Reopening>() else { panic!("not a Reopening") };
     reopening.reopen.grant(REOPEN_BYTES, Instant::now() + REOPEN_FOR);
     assert_eq!(c.window(), window + REOPEN_BYTES, "a clone shares the grant, as `congestion_state` gives one");
+}
+
+/// A controller whose window says it is this one.
+#[derive(Clone)]
+struct Marked;
+
+impl quinn::congestion::Controller for Marked {
+    fn on_congestion_event(&mut self, _: Instant, _: Instant, _: bool, _: u64) {}
+    fn on_mtu_update(&mut self, _: u16) {}
+    fn window(&self) -> u64 {
+        12_345
+    }
+    fn clone_box(&self) -> Box<dyn quinn::congestion::Controller> {
+        Box::new(self.clone())
+    }
+    fn initial_window(&self) -> u64 {
+        12_345
+    }
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
+    }
+}
+
+impl quinn::congestion::ControllerFactory for Marked {
+    fn build(self: Arc<Self>, _: Instant, _: u16) -> Box<dyn quinn::congestion::Controller> {
+        Box::new(Marked)
+    }
+}
+
+#[test]
+fn an_accepted_connection_s_controller_follows_the_one_chosen_once_its_handshake_names_it() {
+    use quinn::congestion::ControllerFactory as _;
+    // quinn builds an accepted connection's controller before its
+    // handshake names the protocol: CUBIC until another is chosen, and the
+    // chosen one from its next event, and for every path after.
+    let factory = Arc::new(Reopens::default());
+    let mut c = factory.clone().build(Instant::now(), 1200);
+    assert_ne!(c.window(), 12_345, "CUBIC before anything is chosen");
+    factory.inner.choose(Arc::new(Marked));
+    c.on_sent(Instant::now(), 1200, 1);
+    assert_eq!(c.window(), 12_345, "the chosen one once it is");
+    assert_eq!(factory.clone().build(Instant::now(), 1200).window(), 12_345, "a new path's");
 }

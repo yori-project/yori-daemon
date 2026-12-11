@@ -1,17 +1,18 @@
 //! Dialing a machine this home dials: at
 //! its addresses, and through its home relay as well when this home
 //! dials it through one. The one rule for everything that dials a
-//! machine with the home's key: the app's clients ([`crate::Client`]) and
-//! the command line's own connections.
+//! machine with the home's key: the app's clients and the command line's
+//! own connections (`yori-client`), and the home's daemon's forward
+//! connections.
 
-use crate::Error;
+use crate::RelayAt;
+use anyhow::{Context as _, Result};
 use std::sync::Arc;
 use yori_net::PublicKey;
 use yori_net::quic::{Connection, DialError, Dialer, Through};
 use yori_net::relay::RelayAddress;
 use yori_net::tls::Expect;
 use yori_proto::MachineInfo;
-use yori_relay_client::RelayAt;
 
 /// Where a machine is dialed, and the key it must prove there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,14 +30,11 @@ pub struct Dialed {
 
 impl Dialed {
     /// Where `machine` is dialed, as this home's daemon lists it.
-    pub fn of(machine: &MachineInfo) -> Result<Dialed, Error> {
-        let unreadable =
-            |what: &str, why: String| Error::NoDaemon(format!("{}'s {what} can't be read: {why}", machine.name));
-        let key = PublicKey::from_bytes(machine.key).map_err(|e| unreadable("key", format!("{e:#}")))?;
+    pub fn of(machine: &MachineInfo) -> Result<Dialed> {
+        let unreadable = |what: &str| format!("{}'s {what} can't be read", machine.name);
+        let key = PublicKey::from_bytes(machine.key).with_context(|| unreadable("key"))?;
         let relay = match machine.relay_at().filter(|relay| relay.on) {
-            Some(listed) => {
-                Some(RelayAddress::parse(&listed.relay).map_err(|e| unreadable("relay", format!("{e:#}")))?)
-            }
+            Some(listed) => Some(RelayAddress::parse(&listed.relay).with_context(|| unreadable("relay"))?),
             None => None,
         };
         Ok(Dialed { name: machine.name.clone(), key, addresses: machine.addresses.clone(), relay })
@@ -57,12 +55,12 @@ impl Dialed {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use yori_proto::relay::MachineRelay;
 
     /// A machine as a home's daemon lists it, with `relay`.
-    pub(crate) fn listed(relay: Option<Result<MachineRelay, yori_proto::relay::NoRelay>>) -> MachineInfo {
+    fn listed(relay: Option<Result<MachineRelay, yori_proto::relay::NoRelay>>) -> MachineInfo {
         MachineInfo {
             name: "studio".into(),
             fingerprint: yori_proto::Fingerprint([1; 8]),
@@ -92,7 +90,7 @@ pub(crate) mod tests {
     fn a_relay_that_cant_be_read_is_said_and_never_dialed_around() {
         let bad =
             listed(Some(Ok(MachineRelay { relay: "https://relay.example.org".into(), on: true, relay_only: false })));
-        let Err(Error::NoDaemon(why)) = Dialed::of(&bad) else { panic!("read as a relay") };
-        assert!(why.starts_with("studio's relay can't be read"), "{why}");
+        let why = format!("{:#}", Dialed::of(&bad).expect_err("read as a relay"));
+        assert!(why.starts_with("studio's relay can't be read: "), "{why}");
     }
 }

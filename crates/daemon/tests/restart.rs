@@ -603,6 +603,7 @@ async fn saved_screens_whose_holder_is_gone_are_lost_terminals() {
     let home = Scratch::new();
     let saved = state::Restart {
         events: None,
+        forwards: Vec::new(),
         saved_by: (&build("aaaaaaaaaaaa")).into(),
         screens: vec![state::SavedScreen {
             holder: "aaaaaaaaaaaa".into(),
@@ -1522,6 +1523,7 @@ async fn a_saved_screen_that_cant_be_restored_is_rebuilt_never_ended() {
     let ours = yori_vt::snapshot_format(&good.snapshot().unwrap()).unwrap();
     let saved = state::Restart {
         events: None,
+        forwards: Vec::new(),
         saved_by: (&build("aaaaaaaaaaaa")).into(),
         screens: vec![
             screen("damaged", h1.instance(), snapshot(ours, b"GHOSTSNP\x01\x00 not records")),

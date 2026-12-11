@@ -3172,6 +3172,7 @@ dependencies = [
  "yori-install-folders",
  "yori-net",
  "yori-proto",
+ "yori-relay-client",
  "yori-release",
  "yori-version",
  "yori-vt",

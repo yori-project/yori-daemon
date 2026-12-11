@@ -20,7 +20,7 @@ const ASKED: u64 = 1;
 
 /// Another machine as this home's daemon lists it, for dialing it.
 pub(super) struct Listed {
-    pub(super) reach: crate::reach::dial::Dialed,
+    pub(super) reach: yori_relay_client::Dialed,
     /// Its home relay, or why it has none, as it last told this home;
     /// `None` while it told nothing.
     pub(super) home_relay: Option<Result<String, NoRelay>>,
@@ -32,7 +32,7 @@ pub(super) struct Listed {
 
 impl Listed {
     pub(super) fn of(machine: &MachineInfo) -> Result<Listed, Error> {
-        let reach = crate::reach::dial::Dialed::of(machine)?;
+        let reach = yori_relay_client::Dialed::of(machine).map_err(|e| Error::NoDaemon(format!("{e:#}")))?;
         let home_relay =
             machine.relay.as_ref().map(|told| told.as_ref().map(|listed| listed.relay.clone()).map_err(|why| *why));
         Ok(Listed { reach, home_relay, letters: machine.let_in.clone() })
@@ -191,7 +191,7 @@ mod tests {
     async fn a_home_daemon_of_an_older_version_is_read_in_its_own_shape() {
         // #240: every field after a hello was read at this client's own
         // version, so a home daemon of 37 had its `Machines` misread.
-        let studio = MachineInfo { relay: None, let_in: Vec::new(), ..crate::reach::dial::tests::listed(None) };
+        let studio = crate::reach::tests::listed();
         let key = PublicKey::from_bytes(studio.key).unwrap();
         let (home, serving) = a_home_of_37(vec![studio.clone()]).await;
         let socket = home.join("daemon.sock");

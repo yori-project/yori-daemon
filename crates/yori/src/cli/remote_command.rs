@@ -1,7 +1,9 @@
-//! Working on a machine without a terminal: `yori exec`, `file` and `put`.
+//! Working on a machine without a terminal: `yori exec`, `file`, `put`
+//! and `forward`.
 
 use super::On;
 use super::file_command::FileCommand;
+use super::forward_command::ForwardArgs;
 use crate::machines::{self, Target};
 use crate::remote;
 use anyhow::Result;
@@ -61,6 +63,12 @@ pub(crate) enum RemoteCommand {
         #[command(flatten)]
         on: On,
     },
+    /// Open a machine's port on this device: `yori forward build:3000`,
+    /// and localhost:3000 here reaches what listens at port 3000 on
+    /// build's loopback (at another port here when 3000 is taken, said).
+    /// This device's daemon holds it until --stop, or it stops; it prints
+    /// where it listens and returns. An owner of that machine only.
+    Forward(ForwardArgs),
 }
 
 impl RemoteCommand {
@@ -75,6 +83,7 @@ impl RemoteCommand {
                 std::process::exit(code);
             }
             RemoteCommand::File { command, on } => file(command, on, dials).await,
+            RemoteCommand::Forward(args) => args.run().await,
             RemoteCommand::Put { file, to, name, on } => {
                 let conn = Target::of(on.on.as_deref()).await?.connect(dials).await?;
                 remote::put(conn, file, to, name).await

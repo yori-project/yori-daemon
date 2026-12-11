@@ -1,6 +1,6 @@
 //! A listener's places for the connections it keeps open:
 //! one for each, counted against its key and the machine's total until
-//! it is dropped. `yori-pair` has places of its own, which any key may
+//! it is dropped (a forward connection as one on the client protocol). `yori-pair` has places of its own, which any key may
 //! take, so strangers never take one a trusted key needs. So has
 //! `yori-majors`, counted by address too, since any key may ask for it
 //! and its key proves nothing: strangers asking never take pairing's.
@@ -43,7 +43,7 @@ impl Slot {
     pub(super) fn take(counts: &Arc<Mutex<Counts>>, peer: PublicKey, from: Source, alpn: Alpn) -> Result<Slot, String> {
         let pool = match alpn {
             Alpn::Pair(_) => Pool::Pair,
-            Alpn::Yori(_) => Pool::Key(peer),
+            Alpn::Yori(_) | Alpn::Forward(_) => Pool::Key(peer),
             Alpn::Move(_) => Pool::Move(peer),
             Alpn::Majors => Pool::Majors(from),
         };

@@ -1,0 +1,61 @@
+// Forwards: a machine's port opened on this device's loopback by this
+// device's daemon, which carries each TCP connection to it over a forward
+// connection of its own (docs/protocol.md, "Forwards"). Each is asked of
+// a client's own daemon, by an Owner of the machine on its own socket,
+// on channel 0.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Forward `port` on `machine` (a name, key or fingerprint prefix, as
+// `MachineRemove`), listening here at `local`, else at the same port when
+// it is free here, else at one the system picks. Answered `Forwarded`
+// once it listens; one held already is answered as it is.
+message Forward {
+  string machine = 1;
+  // 1 to 65535.
+  uint32 port = 2;
+  // 1 to 65535.
+  optional uint32 local = 3;
+}
+
+// Stop forwarding `port` on `machine`: it listens here no more, and its
+// TCP connections end. Answered `Done`.
+message StopForward {
+  string machine = 1;
+  uint32 port = 2;
+}
+
+// Every forward this daemon holds: answered `ForwardList`.
+message Forwards {}
+
+// One forward this daemon holds.
+message ForwardInfo {
+  // The machine's name, as this home lists it.
+  string machine = 1;
+  // The machine's key, 32 bytes.
+  bytes key = 2;
+  // The port on the machine's loopback, 1 to 65535.
+  uint32 port = 3;
+  // The port here it listens at, on `127.0.0.1` and `::1`, 1 to 65535.
+  uint32 local = 4;
+  // Whether something listened at `port` on the machine when a TCP
+  // connection last tried it.
+  bool listening = 5;
+}
+
+// The answer to `Forward`: the forward, listening.
+message Forwarded {
+  ForwardInfo forward = 1;
+  // Set when it listens at another port than the machine's, though no
+  // `local` was asked for: why, in the system's words (`port 3000 is
+  // taken here: …`). Unset for one held already.
+  optional string elsewhere = 2;
+}
+
+// Every forward this daemon holds: the answer to `Forwards`, and with no
+// id, news to each Owner of the machine on its own socket whose hello
+// lists `forward`, right after its welcome and whenever one changes.
+message ForwardList {
+  repeated ForwardInfo forwards = 1;
+}

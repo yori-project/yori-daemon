@@ -10,6 +10,7 @@ mod at_relay;
 mod dialing;
 mod direct;
 mod direct_pair;
+mod forward;
 mod heal;
 mod heard;
 mod host;

@@ -39,6 +39,7 @@ const AREAS: &[Area] = &[
     super::files::AREA,
     super::updates::AREA,
     super::leaving::AREA,
+    super::forwards::AREA,
     super::ports::AREA,
 ];
 

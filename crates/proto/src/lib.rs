@@ -56,6 +56,7 @@ pub mod capability;
 pub mod chat;
 pub mod chat_id;
 pub mod conversation;
+pub mod forwards;
 pub mod holder;
 pub mod keeping;
 pub mod legacy;

@@ -104,9 +104,15 @@ fn reads_restart_state_of_0_1_2() {
 }
 
 /// This release's samples of a restart file: legacy's, as this release
-/// reads them.
+/// reads them, and the last again with the forwards a daemon held, which
+/// legacy never kept.
 fn restart_samples() -> Vec<Restart> {
-    samples::<v15::Restart>().into_iter().map(Restart::from).collect()
+    let mut samples: Vec<Restart> = samples::<v15::Restart>().into_iter().map(Restart::from).collect();
+    let forward = |key, port, local| SavedForward { key: [key; 32], port, local };
+    let forwards = vec![forward(0xa5, 3000, 3000), forward(0x5a, 65535, 49152)];
+    let last = samples.last().cloned().expect("a sample");
+    samples.push(Restart { forwards, ..last });
+    samples
 }
 
 #[test]

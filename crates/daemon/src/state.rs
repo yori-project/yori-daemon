@@ -13,8 +13,8 @@ mod terminals;
 use anyhow::{Context as _, Result, bail};
 pub use file::{FILE_MAJOR, Loaded};
 pub use restart::{
-    Carried, LoadedRestart, Restart, RestartKept, SavedBy, SavedImage, SavedScreen, consumed_restart, load_restart,
-    restart_file, restart_on_disk, save_restart,
+    Carried, LoadedRestart, Restart, RestartKept, SavedBy, SavedForward, SavedImage, SavedScreen, consumed_restart,
+    load_restart, restart_file, restart_on_disk, save_restart,
 };
 pub use screens::{
     MAX_SAVED_SCREEN, ScreenLeft, load_screen, prune_screens, remove_screen, save_screen, screens_dir,

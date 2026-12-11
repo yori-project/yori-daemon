@@ -66,6 +66,7 @@ mod file_body;
 mod files;
 mod files_not_read;
 mod forward;
+mod forwards;
 #[cfg(test)]
 mod golden;
 mod grant;
@@ -210,6 +211,8 @@ pub struct Daemon {
     listened_as_of: watch::Sender<u64>,
     /// Whether, and where, it listens on the network now.
     listening: Mutex<network::Listening>,
+    /// The forwards it holds, each listening here for a machine's port.
+    forwards: forwards::Forwards,
     /// The pairing window, if one is open, and the pairing limits' counts.
     /// Never held across an `.await`.
     pairings: Mutex<pairing::Pairings>,
