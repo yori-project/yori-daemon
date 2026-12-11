@@ -3799,10 +3799,11 @@ relay", "Who is at a relay, and who is dialed through one").
     Against a bulk flow under the usual controller on a shaped link
     (20 Mbit/s, 60 ms round trip, a 200 ms buffer), a keystroke waits a
     median 6 ms and at most some 30 ms behind a forward rather than 160
-    and 200 ms, and a lone forward carries about nine tenths of what the
-    usual controller does (the measurements: gate M8f, Open during build
-    row 1; the tests: `yori-net`'s `yielding` tests, in `just
-    slow-tests`). An older peer needs nothing new: it acknowledges as
+    and 200 ms, and a lone forward carries over nine tenths of the link on
+    a simulated bottleneck of the same rate and round trip (the
+    measurements: gate M8f, Open during build row 1; the tests:
+    `yori-net`'s `yielding` tests, in `just slow-tests`, and the
+    controller's own). An older peer needs nothing new: it acknowledges as
     asked, and a forward connection is new in itself.
   - **Where it listens**: one UDP port, `network.port` (4710), on
     `[::]` dual-stack (or `0.0.0.0` where IPv6 isn't there), or only on

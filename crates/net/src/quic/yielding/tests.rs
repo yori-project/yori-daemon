@@ -224,6 +224,12 @@ fn simulated(seconds: u64) -> (f64, Duration) {
     (carried, queued[queued.len() * 99 / 100])
 }
 
+/// Gate M8f, Q5's floor: a lone forward on a clean link carries at least
+/// nine tenths of it. Judged here, on the shaped link's rate and round
+/// trip, rather than across the link `yori-net`'s `yielding` tests shape
+/// in the test process, where a busy machine's scheduling reads as a
+/// queue and a forward yields to it as it should (there it carried 70%
+/// to 92% of what the usual congestion control did at load 22 to 37).
 #[test]
 fn on_a_simulated_bottleneck_it_carries_nine_tenths_of_the_link_and_holds_the_queue_near_the_target() {
     let (carried, queued) = simulated(30);
