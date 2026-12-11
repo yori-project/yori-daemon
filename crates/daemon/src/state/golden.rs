@@ -89,7 +89,7 @@ fn release_writes_restart_state_in_its_file_major() {
         golden().check(&name, &std::fs::read(restart_file(home.path())).unwrap());
         let (read_back, _) = read(load_restart(home.path()).unwrap(), &name);
         assert_eq!(read_back, sample, "{name}: read back otherwise");
-        golden().check(&shown_file("restart", number), shown_as_0_1_2(&read_back).as_bytes());
+        golden().check(&shown_file("restart", number), format!("{read_back:#?}\n").as_bytes());
     }
 }
 
@@ -99,21 +99,20 @@ fn reads_restart_state_of_0_1_2() {
         let home = home();
         std::fs::write(restart_file(home.path()), golden().read(&file("restart", number))).unwrap();
         let (read_now, _) = read(load_restart(home.path()).unwrap(), &file("restart", number));
-        golden().check(&shown_file("restart", number), shown_as_0_1_2(&read_now).as_bytes());
+        golden().check(&shown_file("restart", number), format!("{read_now:#?}\n").as_bytes());
     }
 }
 
-/// A restart file's value as 0.1.2 showed it: without the forwards, which
-/// came later and none of its files holds.
-fn shown_as_0_1_2(restart: &Restart) -> String {
-    assert!(restart.forwards.is_empty(), "a file of 0.1.2 holds no forwards");
-    format!("{restart:#?}\n").replace("    forwards: [],\n", "")
-}
-
 /// This release's samples of a restart file: legacy's, as this release
-/// reads them.
+/// reads them, and the last again with the forwards a daemon held, which
+/// legacy never kept.
 fn restart_samples() -> Vec<Restart> {
-    samples::<v15::Restart>().into_iter().map(Restart::from).collect()
+    let mut samples: Vec<Restart> = samples::<v15::Restart>().into_iter().map(Restart::from).collect();
+    let forward = |key, port, local| SavedForward { key: [key; 32], port, local };
+    let forwards = vec![forward(0xa5, 3000, 3000), forward(0x5a, 65535, 49152)];
+    let last = samples.last().cloned().expect("a sample");
+    samples.push(Restart { forwards, ..last });
+    samples
 }
 
 #[test]
