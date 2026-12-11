@@ -6,6 +6,7 @@ use super::personal::{Told, is_you, personal_session, personal_terminal};
 use super::{QUEUED_BYTES, Shape, weight};
 use crate::grant::Grant;
 use crate::terminal::Person;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use tokio::sync::{Notify, watch};
@@ -105,50 +106,56 @@ impl Sub {
         if self.missed || matches!(change, Change::Role { .. }) {
             return;
         }
-        let ports_told;
         let change = match change {
             Change::Ports { .. } => match self.ports_told(change, shown) {
-                Some(told) => {
-                    ports_told = told;
-                    &ports_told
-                }
+                Some(told) => Cow::Owned(told),
                 None => return,
             },
-            _ => change,
+            _ => Cow::Borrowed(change),
         };
         let Some(id) = change.session() else {
-            // The machines this home dials changed: to an Owner of the
-            // machine, the grant `Machines` answers.
-            let sees = match change {
-                Change::Machines => self.grant.owns_machine(),
-                _ => self.sees_pins(),
-            };
-            if sees {
-                self.queue_up(seq, change.clone());
-            }
+            self.offer_machine_wide(seq, &change);
             return;
         };
-        if !self.sees(id) {
-            return;
+        if let Some(change) = self.session_change(id, &change, shown) {
+            self.queue_up(seq, change);
         }
-        let change = if self.known.contains(&id) {
+    }
+
+    /// Queue `change`, about no session, if its grant may be told it: the
+    /// machines this home dials to an Owner of the machine (the grant
+    /// `Machines` answers), the machine's pins to a subscription its
+    /// snapshot sent them to.
+    fn offer_machine_wide(&mut self, seq: u64, change: &Change) {
+        let sees = match change {
+            Change::Machines => self.grant.owns_machine(),
+            _ => self.sees_pins(),
+        };
+        if sees {
+            self.queue_up(seq, change.clone());
+        }
+    }
+
+    /// `change`, about session `id`, as it is told to it: not at all if it
+    /// may not see the session; as the session whole, first, if it may
+    /// but hasn't been sent it.
+    fn session_change(&mut self, id: u64, change: &Change, shown: &BTreeMap<u64, SessionInfo>) -> Option<Change> {
+        if !self.sees(id) {
+            return None;
+        }
+        if self.known.contains(&id) {
             if let Change::SessionRemoved { .. } = change {
                 self.known.remove(&id);
             }
-            change.clone()
-        } else {
-            let change = match change {
-                Change::SessionRemoved { .. } => return,
-                Change::SessionAdded(_) => change.clone(),
-                _ => match shown.get(&id) {
-                    Some(listing) => Change::SessionAdded(listing.clone()),
-                    None => return,
-                },
-            };
-            self.known.insert(id);
-            change
+            return Some(change.clone());
+        }
+        let change = match change {
+            Change::SessionRemoved { .. } => return None,
+            Change::SessionAdded(_) => change.clone(),
+            _ => Change::SessionAdded(shown.get(&id)?.clone()),
         };
-        self.queue_up(seq, change);
+        self.known.insert(id);
+        Some(change)
     }
 
     /// How a terminal's ports changing (`change`, a [`Change::Ports`]) is

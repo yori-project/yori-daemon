@@ -2,6 +2,7 @@
 //! screen, placed where the sessions file kept it, and saved again when
 //! what it keeps changes.
 
+use crate::grant::RecordedStarter;
 use crate::link::Link;
 use crate::log::log;
 use crate::state::{SavedScreen, TerminalEntry};
@@ -69,20 +70,10 @@ impl Daemon {
             return;
         }
         let restored = restored.filter(|_| !test_hooks::settings::no_screens(&self.config));
-        if let Some(code) = h.exited {
-            let said = code.map_or_else(|| "with no exit code".to_string(), |c| format!("with exit code {c}"));
-            // Its address as its record has it, else as its holder knew it.
-            let recorded = self.records.lock().unwrap().get(&(link.hello.instance, h.id)).map(|r| r.name.clone());
-            let name = recorded.unwrap_or_else(|| h.name.clone());
-            log!(self.config.log, "yori: terminal {name} ended while no daemon was running, {said}");
-            self.ended.lock().unwrap().push(EndedTerminal { name, code });
-            // Shown as it ended, then listed as exited until removed: its
-            // holder sends its last output, then the exit.
-            if restored.is_none() {
-                self.unrecord(link.hello.instance, h.id);
-                link.forget(h.id);
-                return;
-            }
+        if let Some(code) = h.exited
+            && self.ended_unshown(link, &h, code, restored.is_some())
+        {
+            return;
         }
         let Some((screen, from, approximate, agent)) = restored else {
             // Not even a blank screen could be made: leave the program
@@ -102,15 +93,8 @@ impl Daemon {
         // Who started it (nobody named, from builds before M4).
         let starter = self.adopted_starter(link, &h, kept.as_ref(), program_token);
         let t = Terminal::new(place, starter, h.command.clone(), link.clone(), h.id, screen, from, approximate);
-        t.set_token_hash(self.adopted_token_hash((link.hello.instance, h.id), kept.as_ref()));
-        if let Some(e) = &kept {
-            t.set_parent(e.parent, e.outlive);
-        }
-        t.show_starter(self.starter_shown(starter, kept.as_ref().and_then(|e| e.started_name.clone())));
-        self.knows_program_of(&t, link.hello.instance, h.id);
         t.restore_agent(agent);
-        self.restore_seen_of(&t, link.hello.instance, h.id);
-        self.restore_conversation_of(&t, link.hello.instance, h.id, kept.as_ref());
+        self.restore_kept(&t, (link.hello.instance, h.id), kept.as_ref(), starter);
         let pending = kept.as_ref().is_some_and(|e| e.pending);
         self.record_adopted_start(&t, pending, link.started_folder(h.id));
         t.answers_from(h.end);
@@ -130,6 +114,50 @@ impl Daemon {
         if nudge {
             self.nudge(&t);
         }
+    }
+
+    /// Adopted terminal `h` of `link`'s holder ended (with `code`) while no
+    /// daemon was running: said, and kept to tell. Whether that is all
+    /// there is to it: without a screen to show it on (`shown`), it is
+    /// forgotten at once; with one, it is shown as it ended, then listed
+    /// as exited until removed (its holder sends its last output, then
+    /// the exit).
+    fn ended_unshown(&self, link: &Link, h: &Held, code: Option<u32>, shown: bool) -> bool {
+        let said = code.map_or_else(|| "with no exit code".to_string(), |c| format!("with exit code {c}"));
+        // Its address as its record has it, else as its holder knew it.
+        let recorded = self.records.lock().unwrap().get(&(link.hello.instance, h.id)).map(|r| r.name.clone());
+        let name = recorded.unwrap_or_else(|| h.name.clone());
+        log!(self.config.log, "yori: terminal {name} ended while no daemon was running, {said}");
+        self.ended.lock().unwrap().push(EndedTerminal { name, code });
+        if shown {
+            return false;
+        }
+        self.unrecord(link.hello.instance, h.id);
+        link.forget(h.id);
+        true
+    }
+
+    /// What is kept of terminal `t`, taken over as `key` (its holder's
+    /// instance, and its id there), put back: its token's hash, its parent,
+    /// who started it (`starter`, as the sessions entry `kept` names
+    /// them), its program, the turns of its agent seen, and its
+    /// conversation.
+    pub(crate) fn restore_kept(
+        &self,
+        t: &Terminal,
+        key: (u64, u64),
+        kept: Option<&TerminalEntry>,
+        starter: RecordedStarter,
+    ) {
+        let (instance, id) = key;
+        t.set_token_hash(self.adopted_token_hash(key, kept));
+        if let Some(e) = kept {
+            t.set_parent(e.parent, e.outlive);
+        }
+        t.show_starter(self.starter_shown(starter, kept.and_then(|e| e.started_name.clone())));
+        self.knows_program_of(t, instance, id);
+        self.restore_seen_of(t, instance, id);
+        self.restore_conversation_of(t, instance, id, kept);
     }
 
     /// Whether terminal `id` of holder `instance` is one whose entry in the

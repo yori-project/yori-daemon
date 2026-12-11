@@ -196,26 +196,15 @@ impl Daemon {
             // Its status records go with the screen they were saved with.
             let agent = if image.is_ok() { s.agent.clone() } else { Default::default() };
             let Some((screen, from, approximate)) = self.unreachable_screen(&s, image) else { continue };
-            let link = links.entry(path.clone()).or_insert_with(|| {
-                let pid = path.file_stem().and_then(|p| p.to_string_lossy().parse().ok()).unwrap_or(0);
-                let hello = Hello { pid, instance: s.instance, ..Hello::new("?", &s.holder) };
-                Link::unanswered(hello, path.clone())
-            });
+            let link = links.entry(path.clone()).or_insert_with(|| unanswered_link(&path, &s));
             let (place, kept) = self.adopted_place(s.instance, s.terminal, &s.name);
             // Until its holder answers, as the sessions file says, or nobody
             // known with no entry; then its holder's word on its token
             // checks it ([`Daemon::adopted_starter`]).
             let starter = kept.as_ref().map_or(RecordedStarter::Unknown, |e| e.started_by);
             let t = Terminal::new(place, starter, s.command, link.clone(), s.terminal, screen, from, approximate);
-            t.set_token_hash(self.adopted_token_hash((s.instance, s.terminal), kept.as_ref()));
-            if let Some(e) = &kept {
-                t.set_parent(e.parent, e.outlive);
-            }
-            t.show_starter(self.starter_shown(starter, kept.as_ref().and_then(|e| e.started_name.clone())));
-            self.knows_program_of(&t, s.instance, s.terminal);
             t.restore_agent(agent);
-            self.restore_seen_of(&t, s.instance, s.terminal);
-            self.restore_conversation_of(&t, s.instance, s.terminal, kept.as_ref());
+            self.restore_kept(&t, (s.instance, s.terminal), kept.as_ref(), starter);
             self.as_kept(&t, kept);
             t.unreachable();
             log!(
@@ -226,12 +215,19 @@ impl Daemon {
             self.sessions.lock().unwrap().started(t.clone());
             self.watch_ports_of(&t, (s.instance, s.terminal));
             self.rerecord(std::slice::from_ref(&t));
-            if let Some(u) = self.unanswered.lock().unwrap().get_mut(&path) {
-                u.terminals.push(t);
-                u.instance = Some(s.instance);
-                if u.info.build == "?" {
-                    u.info.build = s.holder.clone();
-                }
+            self.waits_for_its_holder(&path, t, (s.instance, &s.holder));
+        }
+    }
+
+    /// Unreachable terminal `t` waits for its holder on `path` to answer,
+    /// which then says what it is: the holder its saved screen names (its
+    /// instance, and its build).
+    fn waits_for_its_holder(&self, path: &Path, t: Arc<Terminal>, (instance, build): (u64, &str)) {
+        if let Some(u) = self.unanswered.lock().unwrap().get_mut(path) {
+            u.terminals.push(t);
+            u.instance = Some(instance);
+            if u.info.build == "?" {
+                u.info.build = build.to_string();
             }
         }
     }
@@ -315,6 +311,14 @@ pub(crate) struct Unanswered {
     /// (`Handshake::Unspoken`'s `never`): it can't be the one that has a
     /// terminal no record names.
     pub(crate) never: bool,
+}
+
+/// The link to a holder on `path` that isn't answering, as saved screen
+/// `s` knew it, its pid from its socket's name.
+fn unanswered_link(path: &Path, s: &SavedScreen) -> Arc<Link> {
+    let pid = path.file_stem().and_then(|p| p.to_string_lossy().parse().ok()).unwrap_or(0);
+    let hello = Hello { pid, instance: s.instance, ..Hello::new("?", &s.holder) };
+    Link::unanswered(hello, path.to_path_buf())
 }
 
 /// The holder sockets in `dir`, in order. A major file with no socket

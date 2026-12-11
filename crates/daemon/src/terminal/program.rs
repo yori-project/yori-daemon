@@ -97,18 +97,38 @@ impl Terminal {
         if told.iter().any(|e| matches!(e, yori_vt::Event::Title(_) | yori_vt::Event::Cwd(_))) {
             self.relist(&mut state);
         }
-        // Every change, in order: one output can carry several reports
-        // (working, then blocked), and a client sounds on each step.
+        let reported = Terminal::agent_reports(&mut state, &told);
+        // Its words may have changed with no change of its status: the
+        // listing looks.
+        if !reported.is_empty() || told.iter().any(|e| matches!(e, yori_vt::Event::Status(_))) {
+            self.relist(&mut state);
+        }
+        self.answer_status_query(&mut state, at);
+        let sent = state.clipboard.filter(fresh);
+        if !sent.is_empty() {
+            let _ = self.events.send(Event::Output(Bytes::from(sent)));
+        }
+        // After the output that carried the reports.
+        for status in reported {
+            let _ = self.events.send(Event::Agent(status));
+        }
+    }
+
+    /// The agent's status after each report in `told`, one output's
+    /// events, and after its writer is found gone: every change, in order,
+    /// since one output can carry several reports (working, then blocked),
+    /// and a client sounds on each step.
+    fn agent_reports(state: &mut State, told: &[yori_vt::Event]) -> Vec<yori_proto::AgentStatus> {
         let mut reported = Vec::new();
         let now = crate::identity::now();
         let mut foreground = None;
-        for event in &told {
+        for event in told {
             let yori_vt::Event::Status(report) = event else { continue };
             // Which program wrote it: what leads the
             // foreground as it is read, once per output.
             let own = report.id.is_empty() && report.state != yori_vt::ReportState::Clear;
             let fg = match own {
-                true => *foreground.get_or_insert_with(|| Terminal::foreground(&state)),
+                true => *foreground.get_or_insert_with(|| Terminal::foreground(state)),
                 false => crate::agent::Foreground::Unknown,
             };
             if state.agent.report(report, now, fg, crate::holder::program::still_runs) {
@@ -123,25 +143,16 @@ impl Terminal {
         if state.agent.writer_gone(now, crate::holder::program::still_there) {
             reported.push(state.agent.status(true));
         }
-        // Its words may have changed with no change of its status: the
-        // listing looks.
-        if !reported.is_empty() || told.iter().any(|e| matches!(e, yori_vt::Event::Status(_))) {
-            self.relist(&mut state);
-        }
-        // The only answer a daemon's screen gives: to the status query, as the
-        // program's input, from no member. One refused (the program isn't
-        // reading its input) is dropped.
+        reported
+    }
+
+    /// The only answer a daemon's screen gives: to the status query, as the
+    /// program's input, from no member, for output from offset `at`. One
+    /// refused (the program isn't reading its input) is dropped.
+    fn answer_status_query(&self, state: &mut State, at: u64) {
         let (answer, _) = state.screen.take_replies();
         if !answer.is_empty() && at >= state.answers_from && state.ended.is_none() && !state.unreachable {
             let _ = self.link().input(self.holder_id, 0, &answer);
-        }
-        let sent = state.clipboard.filter(fresh);
-        if !sent.is_empty() {
-            let _ = self.events.send(Event::Output(Bytes::from(sent)));
-        }
-        // After the output that carried the reports.
-        for status in reported {
-            let _ = self.events.send(Event::Agent(status));
         }
     }
 
