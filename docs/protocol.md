@@ -1690,7 +1690,56 @@ them on a timer (D27).
 - **A lost connection.** What it said goes with it: not told until the
   next connection's daemon says them again.
 
+### Forwards
+
+A **forward** opens a port of one of this home's machines on this
+device: this device's daemon listens on its own loopback and carries each
+TCP connection to the machine's (The forward connection, below). A
+forward is the daemon's, so it outlives the client that asked for it.
+
+- **Asked on this machine's socket, by an Owner**: in major 1 only,
+  `Forward { machine, port, local }`, `StopForward { machine, port }` and
+  `Forwards {}` (`yori.client.m1`, numbers 360 to 362). A connection
+  from the network is refused (`forwards are opened by an owner of this
+  machine, on it, never over the network`), as is a member.
+- **`Forward`**: `machine` is a name or fingerprint as `yori machines`
+  takes it; `port` 1 to 65535. The daemon binds `127.0.0.1` and `::1`
+  here (each it can; never another address): at `local` when given
+  (taken there is refused: `port 8080 is taken here: <what the system
+  said>`), else at `port` when free here, else at a port the system
+  picks. It then tries the machine's port once over the forward
+  connection, and serves what arrives only once that answered. Answered
+  `Forwarded { forward }`. A forward held already is given as it is
+  (`build:3000 is forwarded at port 3001 here already` if `local` names
+  another).
+- **Refusals**, each in the daemon's words: `no machine is called
+  "build"`, `nothing listens on build:3000`, `build:3000 can't be
+  reached: …`, `build refused the forward: only an owner of this machine
+  can open its ports`, `build isn't answering: …`, and the local port's.
+- **`StopForward`**: it stops listening and ends its TCP connections;
+  answered `Done`, or refused `build:3000 isn't forwarded here`.
+- **`Forwards`**: answered `ForwardList { forwards }`, each a
+  `ForwardInfo { machine, key, port, local, listening }`: the machine's
+  name in this home (its short fingerprint when it has none), its key,
+  the port there and here, and whether the port listened when a TCP
+  connection last tried it. A forward whose port doesn't listen stays,
+  and each TCP connection to it is reset at once, so a server that
+  restarts is reached at the same address.
+- **Told**: `forwards_changed` (a `ForwardList`, no id) to every
+  connection of an Owner on this socket whose hello listed `forward`,
+  once after its `Welcome`, then each time the list differs from the
+  last one told: a forward opened or stopped, or its port found
+  listening or not.
+- **Restart in place**: the forwards are saved in the restart state
+  (`restart.state`'s `forwards`), and the next daemon listens at the
+  same ports again (one taken by then at a port the system picks, said
+  in its log). A daemon that stops ends them.
+- **Capability**: `forward` (release 0.1.4), registered for the client
+  protocol.
+
 ### Capabilities
+
+`Welcome` lists### Capabilities
 
 `Welcome` lists **capabilities**, feature strings a client checks for
 instead of comparing version numbers. A daemon lists only
@@ -1765,7 +1814,9 @@ answers and a chat's watch; version 39: a daemon without it is taken to
 speak 38, and is never asked for chat). From major 1 on a capability is
 registered with the release that added it, and a client lists those it
 reads in its hello: `"files-not-read-news"` (0.1.3: `FilesNotRead`, The
-files a daemon didn't read, above), told only to a client that lists it.
+files a daemon didn't read, above), told only to a client that lists it,
+and `"forward"` (0.1.4: the forward requests and their news, Forwards,
+above).
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate
@@ -3494,11 +3545,12 @@ relay", "Who is at a relay, and who is dialed through one").
     and takes no early data, so every connection is a full handshake.
   - **ALPN**: `yori` for the client protocol, `yori-pair` for
     pairing and joining (The pairing exchange, below), `yori-move` for a
-    move (Direct paths, below). The major is in each name: `yori/1`,
+    move (Direct paths, below), `yori-forward/1` for a forward connection
+    (The forward connection, below; major 1 alone). The major is in each name: `yori/1`,
     `yori-movable/1`, `yori-pair/1` and `yori-move/1` are major 1's,
     `yori`, `yori-movable`, `yori-pair` and `yori-move` legacy's. A
     listener lists `yori-movable/1, yori/1, yori-movable, yori,
-    yori-pair/1, yori-pair, yori-move/1, yori-move, yori-majors`, and its
+    yori-pair/1, yori-pair, yori-move/1, yori-move, yori-forward/1, yori-majors`, and its
     order decides (the first of its names the dialer offered), so the
     newest major both speak wins with no retry. A dialer offers one
     purpose's names, newest first, then `yori-majors`, settled on only
@@ -4668,6 +4720,52 @@ relay", "Who is at a relay, and who is dialed through one").
     is the LAN when `config.toml` itself can't be read or its `network`
     isn't a table (fail closed, as `listen`).
 
+### The forward connection (`yori-forward/1`)
+
+A forward (Forwards, above) is carried daemon to daemon on a QUIC
+connection of its own, from the device that holds it to the machine:
+never inside a connection on the client protocol, so what it carries
+never waits behind a terminal's bytes, or theirs behind it.
+
+- **Dialed as any dial to that machine**: at its addresses, raced with
+  its home relay while this home has the relay on for it, offering
+  `yori-forward/1` alone. One per machine, shared by every forward to
+  it, dialed when a forward is opened or a TCP connection arrives and
+  none is up. It never moves: when it ends (its network went, the
+  machine's daemon restarted), its TCP connections end with it, and the
+  next TCP connection dials a new one. The relay passes its packets as it
+  passes every connection's.
+- **Who is let in**: the key the handshake proved, as on `yori`, and then
+  only an Owner of the machine; any other is closed with code 1 and
+  `only an owner of this machine can open its ports`. One whose
+  ownership is taken away while connected is closed the same way.
+- **Its transport**: its own loss recovery and congestion controller
+  (`yori_net::quic::forward::congestion`, the one place it is chosen,
+  at both ends), receive windows of 16 MiB a stream and 64 MiB the
+  connection, and at most 1024 streams open at once. A listener can't
+  tell a forward connection from another before its handshake, so every
+  connection it accepts allows 16 MiB a stream; those on `yori` open
+  one stream, and their connection window is unchanged.
+- **One bidirectional stream per TCP connection**, opened by the
+  dialer. It starts with a frame, a 4-byte big-endian length and a
+  `yori.forward.m1.Open { port }` (at most 64 bytes), naming a port from
+  1 to 65535 on the machine's loopback. The machine connects to
+  `127.0.0.1` and then `::1` at that port, never another address, and
+  answers `Opened {}` in a frame of the same shape; then each side's
+  stream carries the TCP connection's bytes as they are. A TCP
+  half-close is the stream's finish, and a TCP reset the stream's reset,
+  each way.
+- **A port refused**: the machine resets the stream at once, before any
+  answer, with code 1 (nothing listens there: both addresses refused),
+  2 (it couldn't be reached otherwise) or 3 (the frame couldn't be
+  read, or named port 0); 0 is a TCP connection reset. The device then
+  resets its TCP connection, so the program that opened it is refused at
+  once.
+- **What is recorded**: each end's log counts forward connections, the
+  TCP connections each carried and their bytes, never an address, a
+  port or what was carried.
+
+## The pairing exchange (`yori-pair`)
 ## The pairing exchange (`yori-pair`)
 
 Built (`crates/net`'s `pair`). Pairing and

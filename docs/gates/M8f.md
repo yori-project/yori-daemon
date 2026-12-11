@@ -323,6 +323,7 @@ looks like"); what was built while waiting goes in its own column.
 | # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
 |---|---|---|---|---|---|
 | 1 | Q4's number: how much longer an echo may take while a forward downloads | The smallest target the controller holds while still carrying a forward on the shaped link, set in T8f.1's design from the baseline | - | gate, 2026-12-11 | "as small as possible"; the measured number to be recorded here |
+| 2 | Q5's 16 MiB stream window at the machine's end: a listener sets its transport before the handshake names the ALPN, so it can't give forward connections alone a bigger window per stream | A) every connection a daemon accepts allows 16 MiB per stream (a `yori` connection opens one stream, and its connection window stays as it is, so it can't hold more than before). B) keep 4 MiB for every accepted connection: what a forward uploads to the machine is held to 4 MiB a round trip per TCP connection (about 160 Mbit/s at 200 ms). C) a listener endpoint of its own for forwards (a second port to tell, reach and relay). **Recommend A**: Q5's number both ways, nothing more held, no new port | A | T8f.1, 2026-12-11 | |
 
 ## Changes to locked answers
 
