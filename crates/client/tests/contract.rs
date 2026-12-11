@@ -2663,12 +2663,12 @@ async fn the_changes_view_reads_stages_a_hunk_commits_and_switches_branch_on_ano
     assert_eq!(read, Ok(ChangesRead::NotARepository));
     let read = within("a read", remote.git_changes(&repo, Compare::Uncommitted)).await.unwrap();
     let ChangesRead::Repository(c) = read else { panic!("{read:?}") };
-    assert_eq!(c.status.branch.as_deref(), Some("main"));
-    assert_eq!(c.staged.len(), 1);
-    assert_eq!((c.staged[0].path.as_str(), c.staged[0].change), ("renamed.txt", diff::Change::Renamed));
-    let notes = c.unstaged.iter().find(|f| f.path == "notes.txt").expect("notes.txt not staged");
+    assert_eq!(c.status().branch.as_deref(), Some("main"));
+    assert_eq!(c.staged().len(), 1);
+    assert_eq!((c.staged()[0].path.as_str(), c.staged()[0].change), ("renamed.txt", diff::Change::Renamed));
+    let notes = c.unstaged().iter().find(|f| f.path == "notes.txt").expect("notes.txt not staged");
     assert_eq!(notes.hunks.len(), 2, "two hunks, far apart");
-    let new = c.unstaged.iter().find(|f| f.path == "new.txt").expect("new.txt");
+    let new = c.unstaged().iter().find(|f| f.path == "new.txt").expect("new.txt");
     assert_eq!((new.change, new.hunks.len()), (diff::Change::New, 1));
 
     // Stage the first hunk alone: the index has it, the work tree the second.
@@ -2714,7 +2714,7 @@ async fn the_changes_view_reads_stages_a_hunk_commits_and_switches_branch_on_ano
     // Branch vs main: what the branch has since its merge base (nothing yet).
     let read = within("branch vs main", remote.git_changes(&repo, Compare::Branch)).await.unwrap();
     let ChangesRead::Repository(c) = read else { panic!("{read:?}") };
-    assert_eq!((c.base.as_deref(), c.branch.len()), (Some("main"), 0));
+    assert_eq!((c.base(), c.branch().len()), (Some("main"), 0));
 }
 
 #[tokio::test]

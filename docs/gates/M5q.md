@@ -158,13 +158,18 @@ keep: the content outliving the app, the same for every device.
 
 - **Proposal:** the git the changes view's reads use, run the way `Exec` runs it (through the
   login shell, with the same prelude), so the ids the view was given and the script's check
-  come from one git and one config, clean and smudge filters and line endings included: a
-  discarded hunk in a filtered file is written back in its work-tree form.
+  come from one git and one config, clean and smudge filters and line endings included. Git's
+  apply cleans, patches and smudges the whole file, so a hunk is discarded only from a file
+  those give back byte for byte (its clean, then smudge, is the file); any other is refused,
+  nothing written: its line endings or filter don't give its bytes back, and the whole file
+  can be discarded instead.
 - **Alternatives:** A) The `git` on the daemon's own `PATH`: where the login shell finds another
   git, the view's ids and the check can disagree.
 - **Owner's answer:** as proposed (owner, 2026-12-11: the rest as drafted).
 - **Proven by:** a client crate test with a clean/smudge filter and `core.autocrlf`, where
-  discarding one hunk leaves the others byte-identical.
+  discarding one hunk leaves the others byte-identical; and one each for `text=auto` on a CRLF
+  file, `core.autocrlf` on an LF file and a clean filter that loses bytes, where the hunk's
+  discard is refused and the file is unchanged.
 
 ### Q10. Who may discard, and what happens with an older daemon or a dropped connection?
 
@@ -230,8 +235,15 @@ looks like"); what was built while waiting goes in its own column.
 
 | # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
 |---|---|---|---|---|---|
+| T5q.2-1 | A discard's work-tree id: the file's bytes as they are, or as git would store them (Q8's words)? | **The bytes as they are** (no filters): the id is only compared with itself; a filter run by every read is a cost and a side effect; a change only in line endings is caught. A) As git would store it: every changed file's clean filter runs again on each read. | Nothing | T5q.2 builder, 2026-12-11 | As recommended (coordinator, on the owner's "we discussed enough", 2026-12-11) |
+| T5q.2-2 | Stage all with a listed file gone since the read? | **Pass it over, stage the rest, say how many** (the app gate's answer). A) Refuse the whole list: the input would hold it twice, halving the 1 MiB bound. B) Let git refuse: that batch stages nothing, the others do. | Nothing | T5q.2 builder, 2026-12-11 | As recommended (coordinator, on the owner's "we discussed enough", 2026-12-11) |
+| T5q.2-3 | An intent-to-add file (`git add -N`) in Not staged: Discard? | **Not offered**: not one of Q7's kinds; unstaged, it becomes a new file, which is. A) Delete it and leave the index's entry. | Nothing | T5q.2 builder, 2026-12-11 | As recommended (coordinator, on the owner's "we discussed enough", 2026-12-11) |
+| T5q.2-4 | Reading large files for the ids: a read can pass its 10 s hashing big new files. | **A) Content ids with a per-file limit (64 MiB, well under git's 512 MiB big-file threshold) and a budget per read (1 GiB, by measurement); over either, no id and no Discard, with its reason; sizes read cheaply in the script.** No stat-based id; no hashing at click time. | Nothing | Design review, 2026-12-11 | A (coordinator, on the owner's "we discussed enough", 2026-12-11) |
 
 ## Changes to locked answers
 
 | Q | Was | Now | Date | Why |
 |---|---|---|---|---|
+| Q8 | A file whose content the read didn't carry (a new file past the first 200, or a file past a cut read) has no ids and is discarded as it is. | The read gives every listed file its work-tree hash (no content), so every discard is checked against what was listed; a file whose hash the read didn't get (past a cut read) is not offered Discard. | 2026-12-11 | Answered when an undo kept what a discard threw away; with no undo (Q6) an unchecked discard could throw away work nobody saw. The owner took the recommendation ("you may work on implementation, we discussed enough"). |
+| Q9 | A discarded hunk in a filtered file is written back in its work-tree form. | A hunk is discarded only from a file git's filters give back byte for byte (its clean, then smudge, is the file); any other hunk discard is refused, nothing written ("its line endings or filter don't give its bytes back: discard the whole file"). | 2026-12-11 | Git's apply rewrites the whole file through the filters: `text=auto` or `core.autocrlf` on a file with other line endings, or a clean filter that loses bytes, would change lines outside the hunk that the person never saw. Found in the branch review (coordinator). |
+| Q10 | A dropped connection ends the exec as any exec ends; the script is one git command, so the file is either as it was or discarded. | A discard keeps a set-aside copy or a hard link of the file, and writes the index's copy in a folder beside it first, while it works: an exec stopped midway can leave them (`.yori-discard-…`, in the file's folder), and the next read lists them as new files; nothing of the file is lost. A write that fails after the set-aside, its copy unable to go back, says so and names the copy. | 2026-12-11 | Checking the file the moment before it is written (Q8) needs it set aside or linked; one git command can't do that. Found in the branch review (coordinator). |

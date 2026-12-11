@@ -2,6 +2,7 @@
 //! switcher: staging and unstaging a file or a hunk, committing, switching
 //! branch, or a git menu action, and how its exec ended.
 
+use super::work_ids::{self, WORK_FACTS};
 use super::{COMMIT_TIMEOUT, MAX_INPUT, PRELUDE, SWITCH_TIMEOUT, reason, sh};
 use crate::git::READ_TIMEOUT;
 use crate::git::diff;
@@ -63,20 +64,32 @@ pub fn bad_branch_name(name: &str) -> Option<String> {
 }
 
 /// The exit code a write's shell line uses for a file changed since it was read.
-const CHANGED: u32 = 5;
+pub(super) const CHANGED: u32 = 5;
 /// The exit code for a branch name git doesn't take.
 const BAD_NAME: u32 = 6;
 
-const HUNK: &str = r#"p=$2; want_index=$3; want_work=$4; how=$5; reverse=$6
-have=$(g rev-parse -q --verify ":0:$p" 2>/dev/null) || have=
-case $want_index in *[!0]*) [ "$have" = "$want_index" ] || exit 5;; *) [ -z "$have" ] || exit 5;; esac
-case $want_work in
-  "") ;;
-  *[!0]*) if [ "$how" = raw ]; then work=$(g hash-object --no-filters -- "$p" 2>/dev/null); else work=$(g hash-object -- "$p" 2>/dev/null); fi
-    [ "$work" = "$want_work" ] || exit 5;;
-  *) [ -e "$p" ] && exit 5;;
-esac
-if [ "$reverse" = yes ]; then g apply --cached -R --whitespace=nowarn -; else g apply --cached --whitespace=nowarn -; fi"#;
+/// The shell function `diff_ids FILE PATH INDEX WORK HOW`: whether the
+/// index's blob for `PATH` is `INDEX` (all zeroes: it has none; empty: not
+/// asked) and `FILE` hashes, as git would store it at `PATH` (`HOW` `raw`:
+/// as it is), to `WORK` (all zeroes: nothing is there; empty: not asked):
+/// the ids a diff gave. A symlink hashes as its target.
+pub(super) const DIFF_IDS: &str = r#"diff_ids() {
+  have=$(g rev-parse -q --verify ":0:$2" 2>/dev/null) || have=
+  case $3 in '') ;; *[!0]*) [ "$have" = "$3" ] || return 1;; *) [ -z "$have" ] || return 1;; esac
+  case $4 in
+    '') ;;
+    *[!0]*) if [ -L "$1" ]; then work=$(link_id "$1")
+      elif [ "$5" = raw ]; then work=$(g hash-object --no-filters -- "./$1" 2>/dev/null)
+      else work=$(g hash-object --path="$2" -- "./$1" 2>/dev/null); fi
+      [ "$work" = "$4" ] || return 1;;
+    *) [ ! -e "$1" ] && [ ! -L "$1" ] || return 1;;
+  esac
+}
+"#;
+
+const HUNK: &str = r#"p=$2
+diff_ids "$p" "$p" "$3" "$4" "$5" || exit 5
+if [ "$6" = yes ]; then g apply --cached -R --whitespace=nowarn -; else g apply --cached --whitespace=nowarn -; fi"#;
 
 /// The paths a file's change names: at least one, none empty.
 fn named(paths: &[String]) -> Result<Vec<String>, String> {
@@ -105,7 +118,8 @@ impl Write {
                     if *raw { "raw".into() } else { "filtered".into() },
                     reverse.into(),
                 ];
-                Ok(sh(format!("{PRELUDE}{HUNK}"), args, Some(Bytes::from(patch.clone())), READ_TIMEOUT))
+                let script = format!("{PRELUDE}{}{WORK_FACTS}{DIFF_IDS}{HUNK}", work_ids::tools());
+                Ok(sh(script, args, Some(Bytes::from(patch.clone())), READ_TIMEOUT))
             }
             Write::StageFile(ps) => files_exec("g add -- \"$@\"", root, ps),
             Write::UnstageFile(ps) => files_exec("g reset -q -- \"$@\"", root, ps),

@@ -43,6 +43,29 @@ impl Client {
         write.parse(&out).map_err(Error::Refused)
     }
 
+    /// Stage or unstage, in the repository at `root` (its top folder),
+    /// every path `write` lists, in one exec there: what it passed over,
+    /// or `Err(Refused)` with git's reason. An Owner of the machine only.
+    pub async fn git_write_list(&self, root: &std::path::Path, write: &git::ListWrite) -> Result<git::Listed, Error> {
+        let exec = write.exec(root).map_err(Error::Refused)?;
+        let out = self.exec(exec).await?;
+        write.parse(&out).map_err(Error::Refused)
+    }
+
+    /// Discard, in the repository at `root` (its top folder), what
+    /// `discard` says, as the read it came from showed it: `Ok(Err(_))`
+    /// when it wasn't done ([`git::NotDiscarded`]: the file changed since,
+    /// a hunk its filters don't give back, or a copy kept); `Err(Refused)`
+    /// with git's reason. An Owner of the machine only.
+    pub async fn git_discard(
+        &self,
+        root: &std::path::Path,
+        discard: &git::Discard,
+    ) -> Result<Result<(), git::NotDiscarded>, Error> {
+        let out = self.exec(discard.exec(root)).await?;
+        discard.parse(&out).map_err(Error::Refused)
+    }
+
     /// The branches of the repository `folder` is in, for the branch
     /// switcher: local ones by most recent commit, then remote-only
     /// ones, at most 200 of each; `None` when it isn't in one.

@@ -59,6 +59,7 @@ pub(super) fn split(mut changes: Changes) -> Changes {
             mode: None,
             binary: false,
             hunks: Vec::new(),
+            whole: false,
         }));
     }
     changes
@@ -87,11 +88,12 @@ mod tests {
             mode: None,
             binary: false,
             hunks: Vec::new(),
+            whole: true,
         }
     }
 
     fn file(path: &str, kind: FileKind) -> File {
-        File { path: path.into(), from: None, staged: 'U', unstaged: 'U', kind }
+        File { path: path.into(), from: None, staged: 'U', unstaged: 'U', kind, index: None }
     }
 
     #[test]
