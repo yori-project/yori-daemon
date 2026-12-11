@@ -3759,6 +3759,51 @@ relay", "Who is at a relay, and who is dialed through one").
       once it has, or at quinn's own loss probe, not yet backed off, if that
       is sooner (1.2 s after the client heard the daemon again, written 1 s
       before the heal).
+  - **A forward connection yields** (gate M8f, Q4): its congestion
+    control is the daemon's own, `yori_net::quic::Yields`, delay-based
+    in the shape of the IETF's LEDBAT++, so a forward uses what the path
+    has spare and leaves no queue at the bottleneck for a keystroke to
+    wait in. It keeps the queueing delay it adds near a 5 ms target
+    (`YIELDING_TARGET`):
+    - **What it measures.** Each acknowledgement's round trip. The
+      *base* is the least of the current slowdown cycle and the one
+      before it; the round trip *now* is the least of the last quarter
+      round trip, or of the last 32 samples when they span longer.
+      Noise only adds to a round trip, so the least of enough samples is
+      what the queue adds; a busy machine's scheduling (a median 4.5 ms
+      a sample at load 24 on 12 CPUs, 1.4 ms the least of 32) passes for
+      little queue.
+    - **Once a round trip** it steps toward the target: above it, the
+      window loses the excess queue's share of it (at most half); below
+      it and full, it gains half the room left's share (at least a
+      packet).
+    - **Slow start** grows by half of what is acknowledged, and ends
+      once the queue passes three quarters of the target.
+    - **Slowdowns**: two round trips after the first slow start ends,
+      the window drops to two packets for two round trips, emptying its
+      own queue so the base is measured again (it never creeps up on its
+      own queue, and a longer path is learned within two cycles), then
+      doubles back to the window that queued nothing. The next comes 19
+      times as long after the last one ended as it lasted (LEDBAT++ waits
+      9: 19 keeps a lone forward over nine tenths of the link).
+    - **Loss** halves the window, once for what was in flight;
+      persistent congestion takes it to two packets.
+    - **Every packet acknowledged at once.** By default an end waits up
+      to 25 ms to acknowledge a lone packet, and once the window is small
+      every round trip measured would be that much longer. So a forward
+      connection's transport asks the other end, with QUIC's
+      acknowledgement frequency extension (which quinn speaks, and
+      advertises, at both ends), to acknowledge every packet as it
+      comes; `Yields::onto` sets both on a transport.
+
+    Against a bulk flow under the usual controller on a shaped link
+    (20 Mbit/s, 60 ms round trip, a 200 ms buffer), a keystroke waits a
+    median 6 ms and at most some 30 ms behind a forward rather than 160
+    and 200 ms, and a lone forward carries about nine tenths of what the
+    usual controller does (the measurements: gate M8f, Open during build
+    row 1; the tests: `yori-net`'s `yielding` tests, in `just
+    slow-tests`). An older peer needs nothing new: it acknowledges as
+    asked, and a forward connection is new in itself.
   - **Where it listens**: one UDP port, `network.port` (4710), on
     `[::]` dual-stack (or `0.0.0.0` where IPv6 isn't there), or only on
     `network.listen`'s addresses; only while someone may be let in (a
