@@ -12,6 +12,7 @@ mod conn;
 mod connect;
 mod direct_paths;
 mod failed_why;
+mod forward;
 #[cfg(test)]
 mod golden;
 mod history;
