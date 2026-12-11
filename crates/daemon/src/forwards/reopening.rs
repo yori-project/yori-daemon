@@ -31,7 +31,7 @@ impl Daemon {
         }
         let listening = Listening::new();
         let serving = self.serving((key, saved.port), bound.listeners, listening.clone());
-        self.forwards.hold((key, saved.port), Held { local: bound.port, listening, _serving: serving });
-        Ok(())
+        let held = self.forwards.hold((key, saved.port), Held { local: bound.port, listening, _serving: serving });
+        held.map(drop).map_err(|_| anyhow::anyhow!("it is held already"))
     }
 }

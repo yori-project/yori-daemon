@@ -219,6 +219,9 @@ impl Daemon {
         for note in self.identity.notes() {
             log!(self.config.log, "yori: {note}");
         }
+        // Nothing more of this machine's ports is reached by a key that is
+        // an owner no more, nor a machine's by this home once it is gone.
+        self.forwards_follow_trust();
         // The machines this home dials, as `Machines` answers: every
         // client of an Owner of the machine is told when they change, and
         // asks again.

@@ -8,11 +8,13 @@
 
 mod asks;
 mod bound;
+mod following_trust;
 mod held;
 mod machine_end;
 mod news;
 mod opening;
 mod reopening;
+mod served;
 mod serving;
 mod to_machine;
 

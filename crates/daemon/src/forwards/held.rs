@@ -1,6 +1,8 @@
 //! The forwards a daemon holds, each listening here for one port of one
-//! machine, and the one forward connection each machine is reached on.
+//! machine, the one forward connection each machine is reached on, and
+//! the forward connections it serves as a machine.
 
+use super::served::ServedForwards;
 use super::to_machine::ToMachine;
 use crate::TaskGuard;
 use crate::state::SavedForward;
@@ -14,7 +16,8 @@ use yori_net::PublicKey;
 /// Where a forward is held: a machine, by its key, and its port.
 pub(super) type At = (PublicKey, u16);
 
-/// Every forward this daemon holds.
+/// Every forward this daemon holds, and every forward connection it
+/// serves.
 pub(crate) struct Forwards {
     /// Where each listens here: this device's loopback.
     addresses: Vec<IpAddr>,
@@ -24,6 +27,7 @@ pub(crate) struct Forwards {
     let_go: Mutex<Vec<SavedForward>>,
     /// Bumped at every change to what [`Forwards::held`] gives.
     changed: watch::Sender<u64>,
+    served: ServedForwards,
 }
 
 /// One forward held: where it listens here, whether its port listened on
@@ -71,7 +75,12 @@ impl Forwards {
             machines: Mutex::default(),
             let_go: Mutex::default(),
             changed: watch::channel(0).0,
+            served: ServedForwards::default(),
         }
+    }
+
+    pub(super) fn served(&self) -> &ServedForwards {
+        &self.served
     }
 
     pub(super) fn addresses(&self) -> &[IpAddr] {
@@ -89,17 +98,18 @@ impl Forwards {
         self.held.lock().unwrap().get(&at).map(|h| holding(&at, h))
     }
 
-    /// Hold `new` at `at`, unless one is held there already: that one,
-    /// and `new` is dropped (it stops listening).
-    pub(super) fn hold(&self, at: At, new: Held) -> Holding {
+    /// Hold `new` at `at`: it, held; or, where one is held there already
+    /// (another request opened it meanwhile), that one as an error, and
+    /// `new` is dropped (it stops listening).
+    pub(super) fn hold(&self, at: At, new: Held) -> Result<Holding, Holding> {
         let mut held = self.held.lock().unwrap();
         if let Some(already) = held.get(&at) {
-            return holding(&at, already);
+            return Err(holding(&at, already));
         }
         let now = holding(&at, &new);
         held.insert(at, new);
         self.changed.send_modify(|n| *n += 1);
-        now
+        Ok(now)
     }
 
     /// Stop the forward at `at`: whether one was held. The last of a
@@ -166,4 +176,23 @@ impl Forwards {
 
 fn holding(at: &At, held: &Held) -> Holding {
     Holding { key: at.0, port: at.1, local: held.local, listening: held.listening.get() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held_at(local: u16) -> Held {
+        Held { local, listening: Listening::new(), _serving: TaskGuard::spawn(std::future::pending()) }
+    }
+
+    #[tokio::test]
+    async fn a_forward_opened_meanwhile_by_another_request_is_the_one_held() {
+        let forwards = Forwards::new(Vec::new());
+        let at = (yori_net::DeviceKey::generate().unwrap().public(), 3000);
+        let first = forwards.hold(at, held_at(3000)).unwrap();
+        let Err(already) = forwards.hold(at, held_at(49152)) else { panic!("held twice") };
+        assert_eq!(already, first);
+        assert_eq!(forwards.held(), vec![first]);
+    }
 }

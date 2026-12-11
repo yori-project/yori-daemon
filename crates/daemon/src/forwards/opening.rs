@@ -25,12 +25,7 @@ impl Daemon {
     ) -> Result<(Holding, Option<String>)> {
         let (key, name) = self.forwarded_machine(who)?;
         if let Some(held) = self.forwards.find((key, port)) {
-            return match local {
-                Some(asked) if asked != held.local => {
-                    bail!("{name}:{port} is forwarded at port {} here already", held.local)
-                }
-                _ => Ok((held, None)),
-            };
+            return held_already(held, &name, local);
         }
         let bound = bind(self.forwards.addresses(), local.map_or(Wanted::Preferably(port), Wanted::Exactly))?;
         if let Err(why) = self.try_port(key, &name, port).await {
@@ -40,6 +35,13 @@ impl Daemon {
         let listening = Listening::new();
         let serving = self.serving((key, port), bound.listeners, listening.clone());
         let held = self.forwards.hold((key, port), Held { local: bound.port, listening, _serving: serving });
+        let held = match held {
+            Ok(held) => held,
+            // Opened by another request meanwhile: answered as one held
+            // already is, never with why this one would have listened
+            // elsewhere (its port taken by that one).
+            Err(already) => return held_already(already, &name, local),
+        };
         log!(self.config.log, "yori: a forward opened, {} held", self.forwards.held().len());
         Ok((held, bound.elsewhere))
     }
@@ -75,6 +77,17 @@ impl Daemon {
     }
 }
 
+/// The answer to a `Forward` of one held already: it as it is, unless
+/// `local` names another port.
+fn held_already(held: Holding, name: &str, local: Option<u16>) -> Result<(Holding, Option<String>)> {
+    match local {
+        Some(asked) if asked != held.local => {
+            bail!("{name}:{} is forwarded at port {} here already", held.port, held.local)
+        }
+        _ => Ok((held, None)),
+    }
+}
+
 /// Why a TCP connection to `name:port` wasn't carried, as a person is
 /// told.
 fn not_opened(name: &str, port: u16, why: NotOpened) -> anyhow::Error {
@@ -83,5 +96,23 @@ fn not_opened(name: &str, port: u16, why: NotOpened) -> anyhow::Error {
         NotOpened::Refused(refusal) => anyhow!("{name}:{port} can't be reached: {}", NotOpened::Refused(refusal)),
         NotOpened::Ended(Ended::Refused(why)) => anyhow!("{name} refused the forward: {why}"),
         NotOpened::Ended(ended) => anyhow!("{name} isn't answering: {ended}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(local: u16) -> Holding {
+        Holding { key: yori_net::DeviceKey::generate().unwrap().public(), port: 3000, local, listening: true }
+    }
+
+    #[test]
+    fn one_held_already_is_answered_as_it_is_never_with_why_it_listens_elsewhere() {
+        let at_3000 = held(3000);
+        assert_eq!(held_already(at_3000, "build", None).unwrap(), (at_3000, None));
+        assert_eq!(held_already(at_3000, "build", Some(3000)).unwrap(), (at_3000, None));
+        let refused = held_already(at_3000, "build", Some(8080)).unwrap_err().to_string();
+        assert_eq!(refused, "build:3000 is forwarded at port 3000 here already");
     }
 }

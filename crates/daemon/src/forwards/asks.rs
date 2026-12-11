@@ -6,6 +6,7 @@ use super::held::Holding;
 use crate::conn::Conn;
 use crate::{Daemon, log};
 use anyhow::{Result, bail};
+use yori_net::PublicKey;
 use yori_proto::ServerMsg;
 use yori_proto::forwards::{ForwardAsk, ForwardInfo, ForwardTold};
 
@@ -17,10 +18,14 @@ impl Daemon {
         }
         let answer = match ask {
             ForwardAsk::Forward { id, machine, port, local } => {
+                // What the next daemon holds was saved as the hand-over
+                // began: one opened now would listen here for neither.
+                self.not_handing_over()?;
                 let (held, elsewhere) = self.open_forward(&machine, port, local).await?;
                 ForwardTold::Forwarded { id, forward: self.forward_info(held), elsewhere }
             }
             ForwardAsk::StopForward { id, machine, port } => {
+                self.not_handing_over()?;
                 self.stop_forward(&machine, port)?;
                 return Ok(conn.out.send((0, ServerMsg::Done { id })).await?);
             }
@@ -29,11 +34,17 @@ impl Daemon {
         Ok(conn.out.send((0, ServerMsg::Forwarding(answer))).await?)
     }
 
-    /// `StopForward`: refused if no such forward is held.
+    /// `StopForward`: the forward at `port` of the machine `who` names as
+    /// the forwards' list names it, or as this home names it; refused if
+    /// no such forward is held.
     fn stop_forward(&self, who: &str, port: u16) -> Result<()> {
-        let (key, name) = self.forwarded_machine(who)?;
+        let listed = self.forwards_now().into_iter().find(|f| f.machine == who && f.port == port);
+        let key = match listed {
+            Some(forward) => PublicKey::from_bytes(forward.key)?,
+            None => self.forwarded_machine(who)?.0,
+        };
         if !self.forwards.stop((key, port)) {
-            bail!("{name}:{port} isn't forwarded here");
+            bail!("{who}:{port} isn't forwarded here");
         }
         log!(self.config.log, "yori: a forward stopped, {} held", self.forwards.held().len());
         Ok(())
