@@ -122,6 +122,14 @@ impl Connection {
         self.current().rtt()
     }
 
+    /// Tests: whether this end's congestion control yields, as a forward
+    /// connection's does at both ends ([`super::forward::congestion`]).
+    #[cfg(feature = "test-hooks")]
+    pub fn yields(&self) -> bool {
+        let controller = self.inner.congestion_state().into_any();
+        controller.downcast::<super::Reopening>().is_ok_and(|reopening| reopening.yields())
+    }
+
     /// [`crate::pair::EXPORTED`] bytes exported from its TLS session under
     /// `label` (RFC 8446, 7.5): the same at both ends of this session, and
     /// different for any other.

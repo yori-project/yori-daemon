@@ -3,8 +3,10 @@
 //! connection both ways, each half-close as it came; a port nothing
 //! listens on is refused at once, so the dialer's TCP connection is reset;
 //! a reset at either end resets the other; the machine takes more than
-//! one stream only once it lets the forwards in; and a forward connection
-//! goes through a relay as any connection does.
+//! one stream only once it lets the forwards in; a forward connection
+//! goes through a relay as any connection does; and its congestion
+//! control yields at both ends, where a terminal's connection's never does,
+//! each end of either asking the other for each packet acknowledged at once.
 
 use crate::dialing::{Dialed, dialed_and_accepted};
 use crate::relay_support::TestRelayExt as _;
@@ -16,7 +18,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use yori_net::DeviceKey;
 use yori_net::quic::forward::{NotOpened, Refusal, carry};
-use yori_net::quic::{ALPN_FORWARD_1, Alpn, Connection, Dialer, Listener, Timers};
+use yori_net::quic::{ALPN, ALPN_FORWARD_1, Alpn, Connection, Dialer, Listener, Timers};
 use yori_net::tls::Expect;
 use yori_test_relay::TestRelay;
 
@@ -225,4 +227,57 @@ async fn a_forward_connection_goes_through_a_relay() {
     let port = shouting_server("127.0.0.1:0".parse().unwrap()).await;
     let answer = asks(program_reaching(&device, port).await, b"relayed").await;
     assert_eq!(answer, b"RELAYED");
+}
+
+/// A download's sender is the machine's end, whose controller is chosen
+/// only once its handshake names the protocol; an upload's is the
+/// device's. A terminal's connection to the same listener keeps the usual
+/// one.
+#[tokio::test]
+async fn both_ends_of_a_forward_connection_yield_and_a_terminals_connection_never_does() {
+    let ((device, machine), (typing, echoing), _listener) = forward_and_terminal().await;
+    assert!(device.yields(), "the device's end, which sends an upload");
+    assert!(machine.yields(), "the machine's end, which sends a download");
+    assert!(!typing.yields() && !echoing.yields(), "a terminal's connection yields at neither end");
+}
+
+/// Each end of every connection asks the other to acknowledge each packet
+/// at once (QUIC's acknowledgement frequency extension), which a forward
+/// connection's controller needs, and a listener can't ask of forward
+/// connections alone.
+#[tokio::test]
+async fn every_connection_asks_at_both_ends_for_each_packet_acknowledged_at_once() {
+    let ((device, machine), (typing, echoing), _listener) = forward_and_terminal().await;
+    for (end, connection) in [("device", &device), ("machine", &machine), ("typing", &typing), ("echoing", &echoing)] {
+        let asked = connection.path().stats().frame_rx.ack_frequency;
+        assert!(asked > 0, "the {end}'s end was asked to acknowledge each packet at once");
+    }
+}
+
+/// A forward connection and a terminal's to one machine's listener, the
+/// device's end of each first, each having carried a byte each way.
+async fn forward_and_terminal() -> ((Connection, Connection), (Connection, Connection), Listener) {
+    let key = DeviceKey::generate().unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut listener = Listener::on(socket, &key, Timers::default(), Arc::new(|_| {}), None).unwrap();
+    let dialer = Dialer::new(DeviceKey::generate().unwrap(), Timers::default());
+    let addresses = vec![listener.local_addr().to_string()];
+    let dialed = |alpn| Dialed { name: "studio", addresses: &addresses, expect: Expect::Key(key.public()), alpn };
+    let forward = dialed_and_accepted(&dialer, &mut listener, dialed(ALPN_FORWARD_1)).await;
+    a_byte_each_way(&forward.0, &forward.1).await;
+    let terminal = dialed_and_accepted(&dialer, &mut listener, dialed(ALPN)).await;
+    a_byte_each_way(&terminal.0, &terminal.1).await;
+    (forward, terminal, listener)
+}
+
+/// A byte each way on a stream the dialing end opens: each end has sent
+/// something and had it acknowledged.
+async fn a_byte_each_way(dialing: &Connection, accepting: &Connection) {
+    let (mut send, mut recv) = dialing.open_stream().await.unwrap();
+    send.write_all(b"?").await.unwrap();
+    let (mut back, mut read) = accepting.accept_stream(WAIT).await.unwrap();
+    let mut byte = [0; 1];
+    read.read_exact(&mut byte).await.unwrap();
+    back.write_all(b"!").await.unwrap();
+    recv.read_exact(&mut byte).await.unwrap();
 }

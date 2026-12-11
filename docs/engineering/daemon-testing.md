@@ -541,12 +541,14 @@ check`: every scenario (`just scenarios`) and the tests too slow for
 three sweeps. So far the slow tests are the put folders' swap
 races in `yori-daemon`'s `files` tests (2000 tries each, about 6
 minutes on the Mac, where they were 390 s of the 663 s the tests
-took), and `yori-net`'s `yielding` tests (about four minutes): typing
-beside a forward, direct and through a relay, clean and with 1% loss,
+took), and `yori-net`'s `yielding` tests (about eight minutes): typing
+beside the forward connection itself, uploading and then downloading,
+direct and through a relay, clean and with 1% loss,
 and direct on round trips of 1, 2 and 5 ms, across a link shaped in the
 test process (`tests/shaped_link.rs`: 20 Mbit/s, a 60 ms round trip, a
-200 ms buffer; loopback only). They judge what a keystroke waits in the
-link's queue, which the link counts exactly however busy the machine
+200 ms buffer; loopback only). They judge what a keystroke or its echo
+waits in the link's queue the forward sends into, which the link counts
+exactly however busy the machine
 is, and through a relay what waits on the device's own connection to
 the relay too (QUIC's datagrams waiting there, counted by
 `RelayPlaces::datagram_room`); the echo's round trip with room for a

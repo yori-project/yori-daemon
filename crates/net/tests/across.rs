@@ -1,6 +1,7 @@
 //! Two connections from one device to a machine across one shaped link: a
 //! terminal's, with the daemon's usual congestion control, and a
-//! forward's, with the controller a test chooses. Direct, the link stands
+//! forward's, the forward connection itself or a plain connection with the
+//! controller a test chooses, sending either way. Direct, the link stands
 //! in front of the machine; through a relay, in front of the relay, as
 //! the device's own uplink to it, and the two connections share the
 //! device's one connection to the relay, as a daemon's do.
@@ -14,8 +15,9 @@ use crate::shaped_link::{Shape, ShapedLink};
 use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt as _;
 use yori_net::DeviceKey;
-use yori_net::quic::{ALPN, Connection, Dialer, Listener, Through, Timers, Yields};
+use yori_net::quic::{ALPN, ALPN_FORWARD_1, Connection, Dialer, Listener, Through, Timers, Yields};
 use yori_net::relay::RelayPlaces;
 use yori_net::tls::Expect;
 use yori_relay_client::RelayAt;
@@ -28,13 +30,28 @@ pub enum Route {
     Relayed,
 }
 
-/// The congestion control a forward's connection sends under.
+/// The connection a forward goes on, and the congestion control it sends
+/// under.
 #[derive(Clone, Copy, Debug)]
 pub enum Control {
-    /// The daemon's usual, every connection's but a forward's.
+    /// A plain connection, with the daemon's usual congestion control,
+    /// every connection's but a forward's.
     Usual,
-    /// The forward connection's, holding the queue at a target.
+    /// A plain connection whose dialing end yields, holding the queue at a
+    /// target: what each target costs, sending from the device.
     Yielding(Duration),
+    /// The forward connection itself (`yori-forward/1`), dialed and
+    /// accepted as daemons do: it yields at both ends.
+    Forward,
+}
+
+/// Which end of the forward sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// The device sends to the machine.
+    Upload,
+    /// The machine sends to the device.
+    Download,
 }
 
 /// A device's two connections to a machine across a shaped link, each end
@@ -59,9 +76,10 @@ impl Across {
         let device = DeviceKey::generate().unwrap();
         let places = RelayPlaces::default();
         let dialer = || Dialer::new(device.clone(), Timers::default()).telling(on_loopback()).placed(places.clone());
-        let forwarding = match control {
-            Control::Usual => dialer(),
-            Control::Yielding(target) => dialer().yielding(Yields::aiming_at(target)),
+        let (forwarding, alpn) = match control {
+            Control::Usual => (dialer(), ALPN),
+            Control::Yielding(target) => (dialer().yielding(Yields::aiming_at(target)), ALPN),
+            Control::Forward => (dialer(), ALPN_FORWARD_1),
         };
         let (link, relay, way) = match route {
             Route::Direct => {
@@ -77,8 +95,11 @@ impl Across {
                 (link, Some(relay), Way::Relayed(Through { relay: Arc::new(at), key: machine.public() }))
             }
         };
-        let terminal = way.dial(&dialer(), &mut listener, &machine).await;
-        let forward = way.dial(&forwarding, &mut listener, &machine).await;
+        let terminal = way.dial(&dialer(), &mut listener, &machine, ALPN).await;
+        let forward = way.dial(&forwarding, &mut listener, &machine, alpn).await;
+        if alpn == ALPN_FORWARD_1 {
+            forward.1.let_forwards_in();
+        }
         Across { link, terminal, forward, places, _listener: listener, _relay: relay }
     }
 
@@ -98,11 +119,21 @@ impl Across {
         (keystrokes, echo(back, read))
     }
 
-    /// Start the forward sending `bytes` from the device to the machine.
-    pub async fn forwarding(&self, bytes: u64) -> Bulk {
-        let (send, _) = self.forward.0.open_stream().await.unwrap();
-        let mut bulk = Bulk::start(send, bytes);
-        let (_, recv) = self.forward.1.accept_stream(WAIT).await.unwrap();
+    /// Start the forward sending `bytes` the way `direction` says.
+    pub async fn forwarding(&self, bytes: u64, direction: Direction) -> Bulk {
+        let (device, machine) = &self.forward;
+        let (mut send, recv) = device.open_stream().await.unwrap();
+        if direction == Direction::Upload {
+            let mut bulk = Bulk::start(send, bytes);
+            let (_, recv) = machine.accept_stream(WAIT).await.unwrap();
+            bulk.counting(recv);
+            return bulk;
+        }
+        // The machine is told of the stream by what comes on it.
+        send.write_all(b"?").await.unwrap();
+        send.shutdown().await.unwrap();
+        let (back, _) = machine.accept_stream(WAIT).await.unwrap();
+        let mut bulk = Bulk::start(back, bytes);
         bulk.counting(recv);
         bulk
     }
@@ -115,16 +146,22 @@ enum Way {
 }
 
 impl Way {
-    /// `dialer`'s connection to `machine` by this way, accepted by
-    /// `listener`: the device's end, then the machine's.
-    async fn dial(&self, dialer: &Dialer, listener: &mut Listener, machine: &DeviceKey) -> (Connection, Connection) {
+    /// `dialer`'s connection to `machine` for `alpn` by this way, accepted
+    /// by `listener`: the device's end, then the machine's.
+    async fn dial(
+        &self,
+        dialer: &Dialer,
+        listener: &mut Listener,
+        machine: &DeviceKey,
+        alpn: &'static [u8],
+    ) -> (Connection, Connection) {
         match self {
             Way::Direct(addresses) => {
-                let to = Dialed { name: "machine", addresses, expect: Expect::Key(machine.public()), alpn: ALPN };
+                let to = Dialed { name: "machine", addresses, expect: Expect::Key(machine.public()), alpn };
                 dialed_and_accepted(dialer, listener, to).await
             }
             Way::Relayed(through) => {
-                let dialed = dialer.dial_through("machine", &[], through, ALPN).await.unwrap();
+                let dialed = dialer.dial_through("machine", &[], through, alpn).await.unwrap();
                 let arrived = tokio::time::timeout(WAIT, listener.accept()).await.unwrap().unwrap();
                 (dialed, arrived)
             }

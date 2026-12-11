@@ -25,7 +25,7 @@ mod stream;
 pub use carry::{Carried, carry};
 pub use stream::{ForwardStream, NotOpened, Opening, Refusal};
 
-use super::{Connection, Ended, Reopens};
+use super::{Connection, Ended, Reopens, Yields};
 use std::sync::Arc;
 
 /// The receive window of each stream of a forward connection, at each end:
@@ -40,10 +40,11 @@ pub const CONNECTION_WINDOW: u32 = 64 << 20;
 pub const STREAMS: u32 = 1024;
 
 /// The congestion controller of every forward connection, at both ends:
-/// the one place it is chosen. quinn's CUBIC until the controller that
-/// yields to everything else on the path takes its place here.
+/// the one place it is chosen. It yields ([`Yields`]): whichever end
+/// sends, a download from the machine or an upload to it, the queue it
+/// adds at the path's bottleneck stays near [`super::YIELDING_TARGET`].
 pub fn congestion() -> Arc<dyn quinn::congestion::ControllerFactory + Send + Sync> {
-    Arc::new(quinn::congestion::CubicConfig::default())
+    Arc::new(Yields::default())
 }
 
 /// What a dialed connection carries, which shapes its transport.

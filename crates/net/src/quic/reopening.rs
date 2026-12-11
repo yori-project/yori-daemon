@@ -171,6 +171,12 @@ pub(super) struct Reopening {
 }
 
 impl Reopening {
+    /// Tests: whether the controller it wraps yields.
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn yields(&self) -> bool {
+        super::yielding::is_yielding(self.inner.clone_box())
+    }
+
     /// Once another controller is chosen for the connection, it takes
     /// `inner`'s place, starting afresh: only the handshake went before it.
     fn follow(&mut self, now: Instant) {

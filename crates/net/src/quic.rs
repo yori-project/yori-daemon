@@ -201,7 +201,10 @@ impl Default for Timers {
 /// transport is made for each too. An accepting end's window for each
 /// stream is set before its handshake names what the connection carries,
 /// so it is the forward connection's for every connection: the client
-/// protocol's one stream is still held to [`CONNECTION_WINDOW`].
+/// protocol's one stream is still held to [`CONNECTION_WINDOW`]. For the
+/// same reason every connection asks the other end to acknowledge each
+/// packet at once ([`acknowledging_at_once`]), which a forward
+/// connection's controller needs.
 fn transport(timers: Timers, accepting: bool, reopens: Reopens) -> Result<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
     let idle = quinn::IdleTimeout::try_from(timers.idle_timeout).context("the idle timeout is too long")?;
@@ -214,8 +217,25 @@ fn transport(timers: Timers, accepting: bool, reopens: Reopens) -> Result<quinn:
         .receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW))
         .send_window(SEND_WINDOW)
         .datagram_receive_buffer_size(None)
-        .congestion_controller_factory(Arc::new(reopens));
+        .congestion_controller_factory(Arc::new(reopens))
+        .ack_frequency_config(Some(acknowledging_at_once()));
     Ok(t)
+}
+
+/// Asking the other end, with QUIC's acknowledgement frequency extension
+/// (which quinn speaks, and advertises, at both ends), to acknowledge every
+/// packet as it comes. By default an end waits up to 25 ms for a second
+/// packet before it acknowledges the first; a forward connection's
+/// controller ([`Yields`]) reads the round trips that wait lengthens as a
+/// queue, and through a relay carried less, and less evenly, without it
+/// (gate M8f, Open during build row 2). It costs the other way an
+/// acknowledgement for each packet rather than each second one: some 2% of
+/// the bytes that come during bulk output. An older peer acknowledges as
+/// asked.
+fn acknowledging_at_once() -> quinn::AckFrequencyConfig {
+    let mut acknowledging = quinn::AckFrequencyConfig::default();
+    acknowledging.ack_eliciting_threshold(quinn::VarInt::from_u32(0));
+    acknowledging
 }
 
 /// After an outage, how many bytes past its congestion window a

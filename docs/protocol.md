@@ -3933,11 +3933,16 @@ relay", "Who is at a relay, and who is dialed through one").
       packets.
     - **Every packet acknowledged at once.** By default an end waits up
       to 25 ms to acknowledge a lone packet, and once the window is small
-      every round trip measured would be that much longer. So a forward
-      connection's transport asks the other end, with QUIC's
-      acknowledgement frequency extension (which quinn speaks, and
-      advertises, at both ends), to acknowledge every packet as it
-      comes; `Yields::onto` sets both on a transport.
+      every round trip measured would be that much longer; through a
+      relay a forward carried less, and less evenly, without it (gate
+      M8f, Open during build row 2). So each end asks the other, with
+      QUIC's acknowledgement frequency extension (which quinn speaks,
+      and advertises, at both ends), to acknowledge every packet as it
+      comes. A listener chooses its transport before the handshake names
+      the protocol, so every connection of Yori's asks, at both ends: a
+      session's connection then acknowledges each packet rather than
+      each second one, some 2% more bytes the other way during bulk
+      output.
 
     Against a bulk flow under the usual controller on a shaped link
     (20 Mbit/s, a 200 ms buffer), a keystroke waits a median 2 to 6 ms
@@ -4882,9 +4887,10 @@ never waits behind a terminal's bytes, or theirs behind it.
   once, before the change that took it is answered.
 - **Its transport**: its own loss recovery and congestion window, its
   controller chosen in one place at both ends
-  (`yori_net::quic::forward::congestion`): CUBIC, as every QUIC
-  connection of Yori's, until the controller that yields to the other
-  connections on the path (the gate's Q4) is chosen there; receive windows of 16 MiB a stream and 64 MiB the
+  (`yori_net::quic::forward::congestion`): the one that yields to the
+  other connections on the path (A forward connection yields, above),
+  whichever end sends, a download from the machine or an upload to it;
+  receive windows of 16 MiB a stream and 64 MiB the
   connection, and at most 1024 streams open at once. A listener can't
   tell a forward connection from another before its handshake, so every
   connection it accepts allows 16 MiB a stream; those on `yori` open

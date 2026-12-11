@@ -1,7 +1,8 @@
 //! A forward beside a terminal (gate M8f, Q4 and Q5): a keystroke's echo
-//! with a forward sending as fast as the path allows the way the
-//! keystrokes go, against the same echo over the same path idle, and how fast the forward goes; over a
-//! shaped link, direct and through a relay.
+//! with a forward sending as fast as the path allows, uploading the way
+//! the keystrokes go or downloading the way their echoes come back,
+//! against the same echo over the same path idle, and how fast the
+//! forward goes; over a shaped link, direct and through a relay.
 //!
 //! Every test here takes minutes, so all are ignored by plain runs. The
 //! ones that judge run in `just slow-tests`; the `measure_` ones are the
@@ -21,11 +22,10 @@
 //! and gate M8f's 90% (Q5) is judged on a simulated bottleneck, in the
 //! controller's own tests.
 
-use crate::across::{Across, Control, Route};
+use crate::across::{Across, Control, Direction, Route};
 use crate::keystrokes::{KEYSTROKE_EVERY, Keystrokes, percentile};
 use crate::shaped_link::{Counts, Shape};
 use std::time::Duration;
-use yori_net::quic::YIELDING_TARGET;
 
 /// How long typing is timed with the path idle.
 const IDLE: Duration = Duration::from_secs(10);
@@ -42,9 +42,11 @@ const FORWARDED: u64 = 128 << 20;
 struct Typed {
     /// Each echo's round trip.
     echoes: Vec<Duration>,
-    /// What a keystroke typed then met in the link's queue toward the
-    /// machine, looked at as often as keys are typed: the link's own
-    /// count, exact however busy the machine running the test is.
+    /// What a keystroke typed then met in the link's queue the forward
+    /// sends into (toward the machine for an upload, toward the device,
+    /// where its echo comes back, for a download), looked at as often as
+    /// keys are typed: the link's own count, exact however busy the
+    /// machine running the test is.
     queued: Vec<Duration>,
     /// Through a relay, the room left on the device's connection to the
     /// relay for what waits to go, looked at with each of `queued`.
@@ -54,6 +56,7 @@ struct Typed {
 /// One measurement: typing idle, then beside a forward.
 struct Measured {
     shape: Shape,
+    direction: Direction,
     idle: Typed,
     beside: Typed,
     /// What the forward carried while typing was timed beside it.
@@ -79,30 +82,42 @@ impl Measured {
     }
 }
 
+/// What a forward on `control` sending the way `direction` says is
+/// measured beside.
+#[derive(Clone, Copy)]
+struct Forwarding {
+    control: Control,
+    direction: Direction,
+}
+
 /// Type in a terminal across a link shaped as `shape`, reached by
-/// `route`, first with the path idle, then beside a forward under
-/// `control`.
-async fn measured(route: Route, shape: Shape, control: Control) -> Measured {
+/// `route`, first with the path idle, then beside a forward.
+async fn measured(route: Route, shape: Shape, forwarding: Forwarding) -> Measured {
+    let Forwarding { control, direction } = forwarding;
     let across = Across::connect(route, shape, control).await;
     let (keystrokes, _echoing) = across.typing().await;
-    typed_for(&across, &keystrokes, Duration::from_secs(1)).await;
-    let idle = typed_for(&across, &keystrokes, IDLE).await;
-    let forward = across.forwarding(FORWARDED).await;
-    let beside = typed_for(&across, &keystrokes, BESIDE).await;
+    typed_for(&across, &keystrokes, direction, Duration::from_secs(1)).await;
+    let idle = typed_for(&across, &keystrokes, direction, IDLE).await;
+    let forward = across.forwarding(FORWARDED, direction).await;
+    let beside = typed_for(&across, &keystrokes, direction, BESIDE).await;
     let forwarded = forward.received();
-    Measured { shape, idle, beside, forwarded, toward: across.link.counts().0 }
+    let counts = across.link.counts();
+    let toward = if direction == Direction::Upload { counts.0 } else { counts.1 };
+    Measured { shape, direction, idle, beside, forwarded, toward }
 }
 
 /// Typing for `span`: the echoes that came meanwhile, and what waited
-/// ahead of a keystroke, looked at once a keystroke.
-async fn typed_for(across: &Across, keystrokes: &Keystrokes, span: Duration) -> Typed {
+/// ahead of a keystroke or its echo in the queue a forward sending the
+/// way `direction` says fills, looked at once a keystroke.
+async fn typed_for(across: &Across, keystrokes: &Keystrokes, direction: Direction, span: Duration) -> Typed {
     keystrokes.echoes();
     let end = tokio::time::Instant::now() + span;
     let (mut queued, mut rooms) = (Vec::new(), Vec::new());
     let mut every = tokio::time::interval(KEYSTROKE_EVERY);
     while tokio::time::Instant::now() < end {
         every.tick().await;
-        queued.push(across.link.queued().0);
+        let (toward, back) = across.link.queued();
+        queued.push(if direction == Direction::Upload { toward } else { back });
         rooms.extend(across.room_toward_relay().await);
     }
     Typed { echoes: keystrokes.echoes(), queued, rooms }
@@ -122,8 +137,9 @@ fn line(name: &str, measured: &Measured) -> String {
         ),
     };
     format!(
-        "{name:<34} echo idle p50 {:6.1} p99 {:6.1} | beside p50 {:6.1} p99 {:6.1} (+{:6.1}) | \
+        "{name:<34} {:?} echo idle p50 {:6.1} p99 {:6.1} | beside p50 {:6.1} p99 {:6.1} (+{:6.1}) | \
          queue p50 {:6.1} p99 {:6.1}{relay} | forward {:5.2} Mbit/s | {} keys | {:?}",
+        measured.direction,
         ms(percentile(idle, 50)),
         ms(percentile(idle, 99)),
         ms(percentile(beside, 50)),
@@ -138,9 +154,9 @@ fn line(name: &str, measured: &Measured) -> String {
 }
 
 /// Measure each of `runs`, printing each as it is done.
-async fn measure(runs: &[(&str, Route, Shape, Control)]) {
+async fn measure(runs: &[(&str, Route, Shape, Control)], direction: Direction) {
     for &(name, route, shape, control) in runs {
-        let measured = measured(route, shape, control).await;
+        let measured = measured(route, shape, Forwarding { control, direction }).await;
         println!("{}", line(name, &measured));
     }
 }
@@ -151,13 +167,27 @@ const LOSSY: Shape = Shape::HOTEL.lossy();
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "a measurement, printed: run by hand"]
 async fn measure_the_baseline_a_forward_with_the_usual_congestion_control() {
-    measure(&[
+    let runs = &[
         ("usual, direct, clean", Route::Direct, CLEAN, Control::Usual),
         ("usual, direct, 1% loss", Route::Direct, LOSSY, Control::Usual),
         ("usual, relayed, clean", Route::Relayed, CLEAN, Control::Usual),
         ("usual, relayed, 1% loss", Route::Relayed, LOSSY, Control::Usual),
-    ])
-    .await;
+    ];
+    measure(runs, Direction::Upload).await;
+    measure(runs, Direction::Download).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "a measurement, printed: run by hand"]
+async fn measure_the_forward_connection_each_way() {
+    let runs = &[
+        ("forward, direct, clean", Route::Direct, CLEAN, Control::Forward),
+        ("forward, relayed, clean", Route::Relayed, CLEAN, Control::Forward),
+        ("forward, direct, 1 ms", Route::Direct, CLEAN.with_round_trip(Duration::from_millis(1)), Control::Forward),
+        ("forward, direct, 2 ms", Route::Direct, CLEAN.with_round_trip(Duration::from_millis(2)), Control::Forward),
+    ];
+    measure(runs, Direction::Upload).await;
+    measure(runs, Direction::Download).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
@@ -165,7 +195,8 @@ async fn measure_the_baseline_a_forward_with_the_usual_congestion_control() {
 async fn measure_each_target_direct_on_the_clean_link() {
     for target in [2, 3, 5, 8, 12].map(Duration::from_millis) {
         let name = format!("yielding at {target:?}, direct, clean");
-        let measured = measured(Route::Direct, CLEAN, Control::Yielding(target)).await;
+        let forwarding = Forwarding { control: Control::Yielding(target), direction: Direction::Upload };
+        let measured = measured(Route::Direct, CLEAN, forwarding).await;
         println!("{}", line(&name, &measured));
     }
 }
@@ -174,7 +205,7 @@ async fn measure_each_target_direct_on_the_clean_link() {
 #[ignore = "a measurement, printed: run by hand"]
 async fn measure_a_lone_forward_against_the_usual_congestion_control() {
     let usual = lone_forward(Control::Usual).await;
-    let yielding = lone_forward(Control::Yielding(YIELDING_TARGET)).await;
+    let yielding = lone_forward(Control::Forward).await;
     let share = yielding as f64 / usual as f64 * 100.0;
     println!("a lone forward, direct, clean: {yielding} bytes yielding, {usual} usual: {share:.0}%");
 }
@@ -245,11 +276,18 @@ async fn a_forward_beside_a_terminal_hardly_delays_its_keystrokes_on_short_round
     }
 }
 
-/// Type beside a yielding forward reached by `route` on a link shaped as
-/// `shape`, and judge it against [`QUEUED_MOST`] and [`ECHO_RISES_MOST`],
-/// the forward carrying at least `least` bits a second.
+/// Type beside the forward connection reached by `route` on a link shaped
+/// as `shape`, uploading and then downloading, and judge each against
+/// [`QUEUED_MOST`] and [`ECHO_RISES_MOST`], the forward carrying at least
+/// `least` bits a second.
 async fn hardly_delays(route: Route, shape: Shape, least: f64) {
-    let measured = measured(route, shape, Control::Yielding(YIELDING_TARGET)).await;
+    for direction in [Direction::Upload, Direction::Download] {
+        hardly_delays_one_way(route, shape, least, direction).await;
+    }
+}
+
+async fn hardly_delays_one_way(route: Route, shape: Shape, least: f64, direction: Direction) {
+    let measured = measured(route, shape, Forwarding { control: Control::Forward, direction }).await;
     let name = format!("{route:?}, {:?}, {}/M lost", shape.round_trip, shape.lost_per_million);
     println!("{}", line(&name, &measured));
     let queued = percentile(&measured.beside.queued, 99);
@@ -273,7 +311,7 @@ const LONE: Duration = Duration::from_secs(20);
 /// [`LONE`].
 async fn lone_forward(control: Control) -> u64 {
     let across = Across::connect(Route::Direct, CLEAN, control).await;
-    let forward = across.forwarding(FORWARDED).await;
+    let forward = across.forwarding(FORWARDED, Direction::Upload).await;
     tokio::time::sleep(LONE).await;
     forward.received()
 }

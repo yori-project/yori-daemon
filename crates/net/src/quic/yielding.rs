@@ -69,9 +69,10 @@ use window::{Acks, Window};
 pub const YIELDING_TARGET: Duration = Duration::from_millis(5);
 
 /// Builds a forward connection's congestion controller: the one that
-/// yields ([`YIELDING_TARGET`]). A forward connection's transport takes
-/// it at both ends through [`Yields::onto`], which also asks the other end
-/// for what it needs: an acknowledgement of every packet at once.
+/// yields ([`YIELDING_TARGET`]). A forward connection takes it at both
+/// ends ([`super::forward::congestion`]); what it needs of the other end,
+/// an acknowledgement of every packet at once, every connection's
+/// transport asks for.
 #[derive(Clone, Copy, Debug)]
 pub struct Yields {
     target: Duration,
@@ -91,20 +92,10 @@ impl Yields {
         Yields { target }
     }
 
-    /// Make `transport` yield: its congestion controllers this one's, and
-    /// the other end asked (QUIC's acknowledgement frequency, which quinn
-    /// speaks at both ends) to acknowledge every packet as it comes. By
-    /// default an end waits up to 25 ms for a second packet before it
-    /// acknowledges the first, which a round trip measured then counts.
-    /// Whether that still needs asking is open (gate M8f, Open during
-    /// build row 2): a measurement's least sample passes over it. It
-    /// costs the other way an acknowledgement for each packet rather than
-    /// each second one: some 2% of the bytes that come. Both ends of a
-    /// forward connection send, so both take it.
+    /// Make `transport` yield: its congestion controllers this one's, in
+    /// place of the connection's own ([`Dialer::yielding`](super::Dialer)).
     pub fn onto(self, transport: &mut quinn::TransportConfig) {
-        let mut acknowledging = quinn::AckFrequencyConfig::default();
-        acknowledging.ack_eliciting_threshold(quinn::VarInt::from_u32(0));
-        transport.congestion_controller_factory(Arc::new(self)).ack_frequency_config(Some(acknowledging));
+        transport.congestion_controller_factory(Arc::new(self));
     }
 }
 
@@ -112,6 +103,12 @@ impl quinn::congestion::ControllerFactory for Yields {
     fn build(self: Arc<Self>, now: Instant, current_mtu: u16) -> Box<dyn quinn::congestion::Controller> {
         Box::new(Yielding::new(self.target, now, current_mtu))
     }
+}
+
+/// Tests: whether `controller` is one that yields.
+#[cfg(feature = "test-hooks")]
+pub(super) fn is_yielding(controller: Box<dyn quinn::congestion::Controller>) -> bool {
+    controller.into_any().is::<Yielding>()
 }
 
 /// A connection's yielding congestion controller ([`Yields`]).
