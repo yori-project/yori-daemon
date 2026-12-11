@@ -171,6 +171,7 @@ impl Dialer {
         let socket = socket?;
         let (stable, place, dial) = (socket.stable(), socket.place(), socket.heard());
         let transport = relayed_transport(self.timers, false, None).map_err(|e| Unreached::failed(format!("{e:#}")))?;
+        let transport = self.controlled(transport);
         let endpoint = super::going_direct::endpoint_config();
         let alpns = self.offers(&alpn);
         let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpns, transport, endpoint, by };
