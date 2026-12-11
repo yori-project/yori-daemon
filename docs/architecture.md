@@ -234,7 +234,7 @@ invite links, machine directory, relay
     the processes carrying its terminal token (`holder::sweep`); a lookup
     fails past 4096. A lookup by the tree walk costs under half a
     millisecond where reading every process of the user's costs from ten
-    to over a hundred (gates/M8f.md, open row 5), so a terminal writing
+    to over a hundred (gates/M8f.md, open row 8), so a terminal writing
     output keeps the machine idle.
   - **The lookup** (`ports::os`, one interface, one file for each system):
     on Linux the user's listening TCP sockets from netlink `sock_diag`
