@@ -52,7 +52,8 @@ pub(super) async fn check(dialer: Dialer, m: MachineInfo, within: Duration) -> C
     let started = tokio::time::Instant::now();
     let dialed = match Dialed::of(&m) {
         Ok(dialed) => dialed,
-        Err(e) => return Check::Offline(format!("{e:#}")),
+        // Said as the client crate says a daemon it can't reach.
+        Err(e) => return Check::Offline(yori_client::Error::NoDaemon(format!("{e:#}")).to_string()),
     };
     let link = match tokio::time::timeout(within, dialed.dial(&dialer, ALPN)).await {
         Ok(Ok(link)) => link,
