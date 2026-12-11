@@ -75,6 +75,11 @@ impl Shape {
         Shape { lost_per_million: 10_000, ..self }
     }
 
+    /// This shape, its round trip `round_trip`.
+    pub const fn with_round_trip(self, round_trip: Duration) -> Shape {
+        Shape { round_trip, ..self }
+    }
+
     /// How long `bytes` take to leave the bottleneck.
     fn sending(&self, bytes: u64) -> Duration {
         Duration::from_nanos(bytes * 8 * 1_000_000_000 / self.rate)
@@ -97,8 +102,10 @@ impl ShapedLink {
     pub fn to(machine: SocketAddr, shape: Shape) -> ShapedLink {
         let front = bound();
         let at = front.local_addr().unwrap();
-        // Seeded apart, so the two ways lose different datagrams, the same
-        // ones every run.
+        // Seeded apart, so the two ways lose apart. Each way draws the same
+        // numbers every run, but which datagram meets which draw follows
+        // the order they come in, which timing varies: the share lost is
+        // fixed, not which ones.
         let toward = Arc::new(Bottleneck::new(shape, 0x9e37_79b9_7f4a_7c15));
         let back = Arc::new(Bottleneck::new(shape, 0xd1b5_4a32_d192_ed03));
         let (stop, stopped) = tokio::sync::oneshot::channel();
@@ -188,11 +195,12 @@ impl Bottleneck {
             self.overflowed.fetch_add(1, Ordering::Relaxed);
             return None;
         }
+        // A datagram lost on the way took its time at the bottleneck first.
+        backlog.free_at = backlog.free_at.max(now) + self.shape.sending(len as u64 + HEADERS);
         if backlog.lost() < u64::from(self.shape.lost_per_million) {
             self.lost.fetch_add(1, Ordering::Relaxed);
             return None;
         }
-        backlog.free_at = backlog.free_at.max(now) + self.shape.sending(len as u64 + HEADERS);
         self.passed.fetch_add(1, Ordering::Relaxed);
         Some(backlog.free_at + self.shape.round_trip / 2)
     }
@@ -214,7 +222,7 @@ impl Bottleneck {
 
 impl Backlog {
     /// The next of a fixed sequence of numbers below a million
-    /// (xorshift64*): which datagrams are lost is the same every run.
+    /// (xorshift64*).
     fn lost(&mut self) -> u64 {
         let mut x = self.random;
         x ^= x >> 12;

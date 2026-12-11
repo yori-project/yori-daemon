@@ -43,6 +43,7 @@ pub struct Across {
     pub link: ShapedLink,
     terminal: (Connection, Connection),
     forward: (Connection, Connection),
+    places: RelayPlaces,
     _listener: Listener,
     _relay: Option<TestRelay>,
 }
@@ -78,7 +79,15 @@ impl Across {
         };
         let terminal = way.dial(&dialer(), &mut listener, &machine).await;
         let forward = way.dial(&forwarding, &mut listener, &machine).await;
-        Across { link, terminal, forward, _listener: listener, _relay: relay }
+        Across { link, terminal, forward, places, _listener: listener, _relay: relay }
+    }
+
+    /// Through a relay, the room left for packets waiting on the device
+    /// to go out on its connection to the relay, which both connections
+    /// share: less than with nothing waiting is a queue the link never
+    /// sees. `None` direct.
+    pub async fn room_toward_relay(&self) -> Option<usize> {
+        self.places.datagram_room().await
     }
 
     /// Start typing in the terminal: its keystrokes, echoed by the machine.
