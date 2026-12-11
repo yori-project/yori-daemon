@@ -43,7 +43,7 @@ set up and paired for them, at a small premium. Its gate settles what we,
 running the host, could see; staying up versus sleeping when idle; and
 limits against abuse.
 
-### M8f: Forwards ([gate](gates/M8f.md), preparing)
+### M8f: Forwards ([gate](gates/M8f.md), locked 2026-12-11)
 
 A machine's port opened in the person's own browser, from anywhere,
 through the path that reaches the machine, without slowing any terminal.

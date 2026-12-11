@@ -1,7 +1,7 @@
 # Gate M8f: Forwards
 
-Status: **Preparing**
-Owner sign-off: _(none yet)_
+Status: **Locked** (2026-12-11)
+Owner sign-off: Matthew Hammond, 2026-12-11 (locked)
 
 See [../stage-gates.md](../stage-gates.md) for how gates work.
 
@@ -23,7 +23,8 @@ exactly as it did before, however much the forward carries.
   to everything else on the path), and this device's daemon's local end;
   **T8f.2**, the ports a terminal's programs listen on, told by the
   daemon; **T8f.3**, `yori forward` and `yori ports`. The app's part
-  (T8f.4) is in the app's own gate; the relay's (T8f.5) in the relay's.
+  (T8f.4) is in the app's own gate; the relay builds nothing (its own
+  gate).
 
 ## Explicitly out
 
@@ -59,7 +60,8 @@ Number every question. Don't delete answered ones.
 - **Alternatives:** A) "Tunnel" (says how, not what; and suggests the
   relay carries it apart, which it doesn't). B) "Preview" (only fits web
   pages; an API or a database is forwarded the same way).
-- **Owner's answer:**
+- **Owner's answer:** "forward" and "port", as proposed: the owner left
+  the names to whatever an agent reads the same way (2026-12-11).
 - **Proven by:** the glossary entries in the lock commit.
 
 ### Q2. Who may open a forward?
@@ -75,8 +77,8 @@ Number every question. Don't delete answered ones.
   Explicitly out).
 - **Owner's answer:** as proposed: "for now keep it local across
   machines", the person's own machines only (2026-12-11).
-- **Proven by:** scenarios (numbered at lock): an Owner's device forwards;
-  a member's forward and its port listing are refused.
+- **Proven by:** S-141: an Owner's device forwards; a member's forward and
+  its port listing are refused.
 
 ### Q3. What may a forward reach?
 
@@ -89,8 +91,8 @@ Number every question. Don't delete answered ones.
   model; a later question if wanted.
 - **Owner's answer:** as proposed: the machine's loopback only
   ("keep it local", 2026-12-11).
-- **Proven by:** scenario: a forward to a server on `127.0.0.1` and one
-  on `::1`; a request naming another host doesn't exist in the protocol.
+- **Proven by:** S-142: a forward to a server on `127.0.0.1` and one on
+  `::1`; a request naming another host doesn't exist in the protocol.
 
 ### Q4. How is a forward kept from slowing typing?
 
@@ -104,7 +106,7 @@ What a forward could slow, and what keeps each apart:
 | The connection's one stream (everything on it is delivered in order) | Every channel shares it, behind a writer queue of 256 messages; a forward on a channel would put up to 1 MiB per browser connection ahead of a keystroke's echo | Forwards never ride the session's connection: a **forward connection** of their own, between the same two device keys |
 | Loss recovery and the congestion window | One per QUIC connection | The forward connection's own, so a lost forward packet never holds up a terminal's |
 | The bottleneck on the path (the hotel's Wi-Fi, a phone's uplink, a relay's link) | Any bulk flow fills its buffer, and every packet behind it waits: hundreds of milliseconds | The forward connection's congestion control **yields**: it measures the queueing delay it adds and backs off once that passes a small target, so it uses what the path has spare and leaves no queue for a keystroke to wait in (a scavenger controller, delay-based, in the shape of the IETF's LEDBAT++; built on quinn's congestion-controller interface, beside the daemon's own) |
-| A relay's byte rate for a key, where its operator sets one | Every connection of the key waits on one bucket | The relay's own gate for this milestone: a connection that sends less than its share of the key's rate never waits on the key's others |
+| A relay's byte rate for a key, where its operator sets one | Every connection of the key waits on one bucket | Not built: the owner's relay sets no rate (the relay's gate, Q2) |
 | Each daemon's own work | - | The forward connection's bytes are copied on tasks of their own, with buffers bounded by its flow control; nothing a terminal waits on ever waits on them |
 
 - **Proposal:** all five rows, and a measured promise: **with a forward
@@ -127,14 +129,15 @@ What a forward could slow, and what keeps each apart:
   packets in flight). C) a connection of its own with ordinary congestion
   control (no head-of-line blocking, but it fills the bottleneck's buffer,
   and the echo waits in it).
-- **Owner's answer:** all five rows; the number "as small as possible"
+- **Owner's answer:** every row but the relay's (no relay sets a rate,
+  2026-12-11); the number "as small as possible"
   (2026-12-11): typing comes first, and a forward is slower on a noisy
   network rather than ever adding to an echo. T8f.1's design sets the
   controller's target as the smallest that still carries a forward on
   the shaped link, from the baseline measured first, and the number it
   holds is recorded here for the owner (Open during build, row 1).
-- **Proven by:** the echo test above, with its baseline; a scenario with
-  a terminal driven while a forward downloads.
+- **Proven by:** the echo test above, with its baseline; S-143: a terminal
+  driven while a forward downloads.
 
 ### Q5. Does anything cap how fast a forward goes?
 
@@ -181,7 +184,7 @@ What a forward could slow, and what keeps each apart:
   a relay's bytes for nothing).
 - **Owner's answer:** "keep it a simple port forward over the relay,
   daemon to daemon" (2026-12-11): as answered instead, above.
-- **Proven by:** scenarios: a forward through a relay; a forward whose
+- **Proven by:** S-144: a forward through a relay; a forward whose
   connection ended serves the next request on a new one.
 
 ### Q7. Where does the forward listen on this device?
@@ -198,8 +201,8 @@ What a forward could slow, and what keeps each apart:
 - **Alternatives:** A) always a port the OS picks (absolute links and
   host checks break). B) a LAN address too, with a flag (anyone on the
   café's network reaches the machine; out).
-- **Owner's answer:**
-- **Proven by:** scenarios: the same port when free; the next when taken;
+- **Owner's answer:** as proposed (2026-12-11).
+- **Proven by:** S-145: the same port when free; another when taken, said;
   nothing listens on a non-loopback address.
 
 ### Q8. How long does a forward last?
@@ -209,17 +212,19 @@ What a forward could slow, and what keeps each apart:
   (`yori forward --stop build:3000`, the app's Stop) or this daemon
   stops; a restart in place keeps it (the daemon's restart state). Every
   client of this home sees the same forwards (`yori forward --list`, the
-  app's machine card) and is told when they change. A forward whose port nobody
-  listens on any more stays open, shown as not listening, and a
+  app's machine card) and is told when they change. A forward whose port
+  nobody listens on any more stays open, shown as not listening, and a
   connection to it is refused at once (the browser says it can't
   connect), so a server restarting comes back at the same address.
   Ending it stops listening here and ends its TCP connections.
 - **Alternatives:** A) ended when the port stops listening (a server's
   restart loses the address). B) held by the app or the command (ends with
   it; each client keeps its own).
-- **Owner's answer:**
-- **Proven by:** scenarios: a forward survives its server's restart, the
-  app's quitting and a restart in place; `--stop` ends it.
+- **Owner's answer:** as proposed, following from Q6's answer, daemon to
+  daemon (2026-12-11): the forward is held by this device's daemon, so it
+  outlives the app.
+- **Proven by:** S-146: a forward survives its server's restart, its
+  client's quitting and a restart in place; `--stop` ends it.
 
 ### Q9. How does the daemon know a terminal's ports?
 
@@ -239,10 +244,10 @@ What a forward could slow, and what keeps each apart:
   forever, against the product's "an idle app uses no CPU"). B) no
   discovery: the person types the port (the agent's server is then one
   click and a number away, not one click).
-- **Owner's answer:**
-- **Proven by:** scenarios: a server started in a terminal is told within
-  a second; one that stops is told gone; a member's listing has no ports;
-  no lookup runs while the machine is idle (counted).
+- **Owner's answer:** as proposed (2026-12-11).
+- **Proven by:** S-147: a server started in a terminal is told within a
+  second; one that stops is told gone; a member's listing has no ports; no
+  lookup runs while the machine is idle (counted).
 
 ### Q10. How do older peers fare?
 
@@ -256,9 +261,13 @@ What a forward could slow, and what keeps each apart:
   never reads the field. Nothing changes for relays.
 - **Alternatives:** none that keeps the promise that any release of a
   major works with any other.
-- **Owner's answer:**
-- **Proven by:** the schema check; the release-compatibility tests with a
-  daemon of the last release.
+- **Owner's answer:** no compatibility work: the owner is the only user
+  and runs every daemon, each updated together (2026-12-11). The new
+  messages are still additions, which the schema check holds every change
+  to, but nothing is built or tested for a peer without them: a client
+  doesn't check for the capability first, and an older daemon refuses what
+  it doesn't know in its own words.
+- **Proven by:** the schema check.
 
 ### Q11. What does a person see when a forward can't work?
 
@@ -269,8 +278,8 @@ What a forward could slow, and what keeps each apart:
   too, at once, so the browser shows its own error rather than waiting.
 - **Alternatives:** A) a page of Yori's own in the browser saying why
   (Yori would have to speak HTTP, for one protocol among many).
-- **Owner's answer:**
-- **Proven by:** a scenario for each refusal.
+- **Owner's answer:** as proposed (2026-12-11).
+- **Proven by:** S-148: each refusal, in the daemon's words.
 
 ### Q12. What is recorded?
 
@@ -280,7 +289,7 @@ What a forward could slow, and what keeps each apart:
 - **Alternatives:** A) a line in the history of the session whose
   terminal's port was forwarded (owner-only reading anyway; adds an entry
   kind).
-- **Owner's answer:**
+- **Owner's answer:** as proposed (2026-12-11).
 - **Proven by:** the log test: no address in it.
 
 ## Acceptance
@@ -291,8 +300,7 @@ The stage is done when all of these hold:
 - [ ] The echo test of Q4 meets its number, with its baseline recorded
       first, direct and through a relay; the throughput test of Q5 meets
       its
-- [ ] Scenarios of Q2, Q3, Q6 to Q9 and Q11 pass (`--json` report
-      attached)
+- [ ] Scenarios S-141 to S-148 pass (`--json` report attached)
 - [ ] Docs updated: the glossary (Q1), protocol.md (the forward
       connection, `ports`, the capability), command-line.md (`yori
       forward`, `yori ports`), sharing-and-security.md (forwards in the
