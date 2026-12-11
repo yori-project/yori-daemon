@@ -44,20 +44,33 @@ pub fn set_by_cargo_for_its_package() -> Vec<std::ffi::OsString> {
         .collect()
 }
 
-/// `CARGO_TARGET_DIR` when set, otherwise the cargo target directory the
-/// running runner or test binary was built in, otherwise `target` in the
-/// current folder; always absolute, since links into it are made from
-/// other folders and a relative one would point elsewhere.
+/// The cargo target directory the running runner or test binary was built
+/// in, otherwise `CARGO_TARGET_DIR`, otherwise `target`, the last two
+/// from the current folder; always absolute, since links into it are made
+/// from other folders and a relative one would point elsewhere.
+///
+/// Where the binary was built wins even over a variable that names
+/// another folder: cargo runs a test binary from its package's folder, not
+/// from where cargo itself ran, so a relative value would land in a stray
+/// folder there; cargo's `--target-dir` beats the variable, so the binary
+/// may not be where the variable says; and [`crate::runner::build_program`]
+/// builds into the binary's own target directory, which this must agree
+/// with. The variable still places a runner installed outside any target
+/// directory.
 pub fn target_dir() -> PathBuf {
-    let dir = match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => std::env::current_exe()
-            .ok()
-            .and_then(|exe| crate::runner::cargo_target_dir_of(&exe))
-            .unwrap_or_else(|| PathBuf::from("target")),
-    };
+    let built_in = std::env::current_exe().ok().and_then(|exe| crate::runner::cargo_target_dir_of(&exe));
+    let dir = chosen_target_dir(built_in, std::env::var_os("CARGO_TARGET_DIR"));
     std::path::absolute(&dir)
         .unwrap_or_else(|why| panic!("the target directory {} can't be made absolute: {why}", dir.display()))
+}
+
+/// Cargo's own name for the target directory when nothing names another.
+const DEFAULT_TARGET_DIR: &str = "target";
+
+/// Which target directory [`target_dir`] takes, from the one the running
+/// binary was built in (`built_in`) and `CARGO_TARGET_DIR` (`named`).
+fn chosen_target_dir(built_in: Option<PathBuf>, named: Option<std::ffi::OsString>) -> PathBuf {
+    built_in.or_else(|| named.map(PathBuf::from)).unwrap_or_else(|| PathBuf::from(DEFAULT_TARGET_DIR))
 }
 
 pub(crate) fn profile() -> &'static str {
@@ -183,5 +196,18 @@ mod tests {
         }
         assert_eq!(held("an unknown version"), None);
         assert_eq!(held("0.4.11 (0ae30c8"), None);
+    }
+
+    /// Where the running binary was built beats `CARGO_TARGET_DIR`, which
+    /// a test binary, run from its package's folder, would resolve
+    /// somewhere cargo never built; the variable, then `target`, only
+    /// place a binary that sits in no target directory.
+    #[test]
+    fn the_target_dir_a_binary_was_built_in_beats_the_variable() {
+        let built_in = PathBuf::from("/work/target");
+        assert_eq!(chosen_target_dir(Some(built_in.clone()), Some("target".into())), built_in);
+        assert_eq!(chosen_target_dir(Some(built_in.clone()), Some("/elsewhere".into())), built_in);
+        assert_eq!(chosen_target_dir(None, Some("/elsewhere".into())), PathBuf::from("/elsewhere"));
+        assert_eq!(chosen_target_dir(None, None), PathBuf::from(DEFAULT_TARGET_DIR));
     }
 }

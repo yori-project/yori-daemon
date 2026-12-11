@@ -173,16 +173,24 @@ fn the_build_goes_to_the_target_dir_the_runner_sits_in() {
     let root = std::env::temp_dir().join(format!("yori-runner-test-{}", std::process::id()));
     let target = root.join("elsewhere");
     std::fs::create_dir_all(target.join("debug/deps")).unwrap();
-    std::fs::write(target.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+    // Tagged as cargo tags it: the root, and each triple's own folder.
+    let triple = target.join("x86_64-unknown-linux-gnu");
+    std::fs::create_dir_all(triple.join("debug/deps")).unwrap();
+    for tagged in [&target, &triple] {
+        std::fs::write(tagged.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+    }
 
     let found = (
         cargo_target_dir_of(&target.join("debug/yori-scenario")),
         cargo_target_dir_of(&target.join("debug/deps/yori_scenario-0123")),
         cargo_target_dir_of(&target.join("x86_64-unknown-linux-gnu/debug/yori-scenario")),
-        cargo_target_dir_of(&root.join("bin/yori-scenario")),
+        cargo_target_dir_of(&target.join("x86_64-unknown-linux-gnu/debug/deps/yori_scenario-0123")),
+        // Deep enough that every folder searched is inside `root`, which
+        // holds no target directory's files.
+        cargo_target_dir_of(&root.join("opt/tools/bin/yori-scenario")),
     );
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(found, (Some(target.clone()), Some(target.clone()), Some(target), None));
+    assert_eq!(found, (Some(target.clone()), Some(target.clone()), Some(target.clone()), Some(target), None));
 }
 
 #[test]
@@ -191,10 +199,17 @@ fn a_target_dir_made_before_cargo_wrote_its_tag_is_found_by_its_compiler_cache()
     let target = root.join("target");
     std::fs::create_dir_all(target.join("debug/deps")).unwrap();
     std::fs::write(target.join(".rustc_info.json"), "{}").unwrap();
+    // A triple's folder still gets its tag when its build makes it.
+    let triple = target.join("x86_64-unknown-linux-gnu");
+    std::fs::create_dir_all(triple.join("debug/deps")).unwrap();
+    std::fs::write(triple.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
 
-    let found = cargo_target_dir_of(&target.join("debug/deps/yori_scenario-0123"));
+    let found = (
+        cargo_target_dir_of(&target.join("debug/deps/yori_scenario-0123")),
+        cargo_target_dir_of(&triple.join("debug/deps/yori_scenario-0123")),
+    );
     std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(found, Some(target));
+    assert_eq!(found, (Some(target.clone()), Some(target)));
 }
 
 #[test]

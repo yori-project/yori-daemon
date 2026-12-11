@@ -55,21 +55,28 @@ pub fn build_program(workspace: &Path, bin: &str, features: &[&str], named_by: &
         .with_context(|| format!("`cargo build --workspace --bin {bin}` didn't report a {bin} binary; nothing ran"))
 }
 
-/// The cargo target directory a binary sits in: the nearest of its
-/// parents that holds a file cargo writes at a target directory's root
-/// (`<dir>/debug/x`, `<dir>/debug/deps/x`, `<dir>/<triple>/debug/x`).
+/// The cargo target directory a binary sits in (`<dir>/debug/x`,
+/// `<dir>/debug/deps/x`, `<dir>/<triple>/debug/x`,
+/// `<dir>/<triple>/debug/deps/x`): the nearest parent holding cargo's
+/// compiler cache, which cargo writes on every build and only at a target
+/// directory's root. Without one, the farthest parent holding cargo's tag:
+/// cargo writes the tag in each `<triple>/` folder too, and not at all
+/// where `cargo nextest` made the directory first.
 pub fn cargo_target_dir_of(exe: &Path) -> Option<PathBuf> {
-    exe.ancestors()
-        .skip(1)
-        .take(3)
-        .find(|d| TARGET_ROOT_FILES.iter().any(|file| d.join(file).is_file()))
-        .map(Path::to_path_buf)
+    let parents = || exe.ancestors().skip(1).take(TARGET_DIR_DEPTH);
+    let holding = |file: &'static str| move |dir: &&Path| dir.join(file).is_file();
+    parents().find(holding(COMPILER_CACHE)).or_else(|| parents().filter(holding(TAG)).last()).map(Path::to_path_buf)
 }
 
-/// What cargo writes at a target directory's root: the tag only when cargo
-/// itself made the directory (not when `cargo nextest` made it first), its
-/// compiler cache on every build.
-const TARGET_ROOT_FILES: [&str; 2] = ["CACHEDIR.TAG", ".rustc_info.json"];
+/// How many parents up a binary's target directory can be: the deepest
+/// layout cargo builds into, `<dir>/<triple>/debug/deps/x`.
+const TARGET_DIR_DEPTH: usize = 4;
+
+/// Cargo's compiler cache, at a target directory's root alone.
+const COMPILER_CACHE: &str = ".rustc_info.json";
+
+/// Cargo's tag, at a target directory's root and in each `<triple>/` folder.
+const TAG: &str = "CACHEDIR.TAG";
 
 /// The executable called `name` in cargo's JSON messages, the last one
 /// reported.
