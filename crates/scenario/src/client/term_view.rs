@@ -108,4 +108,63 @@ impl TermView {
         self.log.extend_from_slice(bytes);
         self.stretches.push(Stretch { size: (cols, rows), redraw: bytes.to_vec(), live: Vec::new() });
     }
+
+    /// Attached again: a fresh screen, keeping what was seen before.
+    pub(super) fn attached_again(&mut self, fresh: TermView) {
+        self.screen = fresh.screen;
+        self.presence = None;
+        self.ended = None;
+        self.approximate = false;
+        self.lost = false;
+    }
+
+    /// `Attached`'s redraw, at `size`: fed now, or held until the history
+    /// asked for with it has come first.
+    pub(super) fn shown_on_attach(&mut self, size: (u16, u16), redraw: Bytes, with_history: bool) {
+        if with_history {
+            self.held = Some(redraw);
+            return;
+        }
+        self.screen.feed(&redraw);
+        self.log.extend_from_slice(&redraw);
+        self.stretches.push(Stretch { size, redraw: redraw.to_vec(), live: Vec::new() });
+    }
+
+    /// Output, at `at`: fed to the screen and its stretch, and its title
+    /// kept when it changed.
+    pub(super) fn output(&mut self, bytes: &[u8], at: Duration) {
+        self.screen.feed(bytes);
+        self.log.extend_from_slice(bytes);
+        if let Some(stretch) = self.stretches.last_mut() {
+            stretch.live.extend_from_slice(bytes);
+        }
+        if let Some(title) = self.screen.title()
+            && self.titles.last().map(|(_, s)| s) != Some(&title)
+        {
+            self.titles.push((at, title));
+        }
+    }
+
+    /// A piece of the history asked for on attaching: after the `last`
+    /// one, the redraw held for it.
+    pub(super) fn history(&mut self, bytes: &[u8], last: bool) {
+        self.screen.feed(bytes);
+        self.log.extend_from_slice(bytes);
+        if last && let Some(screen) = self.held.take() {
+            self.screen.end_history();
+            self.screen.feed(&screen);
+            self.log.extend_from_slice(&screen);
+            let size = self.screen.size();
+            self.stretches.push(Stretch { size, redraw: screen.to_vec(), live: Vec::new() });
+        }
+    }
+
+    /// Who is here, at `at`: the screen takes the size they agree on.
+    pub(super) fn present(&mut self, presence: Presence, at: Duration) {
+        if self.screen.size() != (presence.cols, presence.rows) {
+            let _ = self.screen.resize(presence.cols, presence.rows);
+        }
+        self.presence_history.push((at, presence.clone()));
+        self.presence = Some(presence);
+    }
 }
