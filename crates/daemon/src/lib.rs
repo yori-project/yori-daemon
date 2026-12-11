@@ -88,6 +88,7 @@ mod orchestrate;
 pub mod pairing;
 mod peer_relay;
 pub mod platform;
+mod ports;
 mod private;
 mod reaching;
 mod records;
@@ -264,6 +265,8 @@ pub struct Daemon {
     /// The running terminals' records (their tokens), by holder instance
     /// and terminal id, kept in `state/terminals.state`.
     records: Mutex<BTreeMap<(u64, u64), TerminalRecord>>,
+    /// The lookups of the ports terminals' processes listen on.
+    port_lookups: Arc<ports::Lookups>,
     /// One write of `terminals.state` at a time, each of the newest records.
     writing_records: Mutex<()>,
     /// What each person has seen changed since the records were last

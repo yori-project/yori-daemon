@@ -411,6 +411,8 @@ fn state() -> State {
         outlive: false,
         conversation: None,
         typed_at: None,
+        ports: Vec::new(),
+        ports_watch: None,
     }
 }
 

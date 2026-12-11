@@ -1685,6 +1685,15 @@ falls back to the current thing: each refusal says why and changes nothing.
   it reports (`agent Working (working, turn 3)`, `agent Needs you
   (blocked (permission), turn 2)`, `agent Finished (done, turn 4)`), and
   `helper of api/1` for a helper, its id).
+- `yori ports [machine]`: the TCP ports each terminal's programs listen
+  on, one a line: the terminal's address, a tab, and the address and port
+  (`127.0.0.1:5173`, `[::]:8080`), as the daemon tells an owner of the machine
+  (protocol.md, A terminal's ports); on another machine this home dials
+  when `machine` names it (as `--on` does elsewhere). With none it says so,
+  and that only an owner of the machine is told them: a member is told
+  none. `--all`: every TCP port your programs there listen on, in a
+  terminal or not, one a line (`0.0.0.0:5432`), looked up when asked;
+  refused to a member.
 - `yori kill <session>/<terminal>`: end one; `yori kill <session>` when it
   has one. With several it is refused, listing them; `yori kill <session>
   --all` ends every running one and says how many (`ended 3 terminals in

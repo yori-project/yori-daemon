@@ -179,6 +179,7 @@ impl Daemon {
             lost: Mutex::new(Vec::new()),
             ended: Mutex::new(Vec::new()),
             records: Mutex::new(BTreeMap::new()),
+            port_lookups: Arc::new(crate::ports::Lookups::new(config.log.clone())),
             writing_records: Mutex::new(()),
             seen_owed: AtomicBool::new(false),
             seen_writing: AtomicBool::new(false),

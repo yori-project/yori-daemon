@@ -207,6 +207,7 @@ fn terminal(state: yori_proto::TerminalState) -> yori_proto::TerminalInfo {
         }),
         parent: Some(8),
         conversation: Some(yori_proto::Conversation { program: "an-agent".into(), id: "0f3a".into() }),
+        ports: Vec::new(),
     }
 }
 
@@ -1149,6 +1150,7 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::ChatRead { .. } => 83,
         ClientMsg::Handover { .. } => 84,
         ClientMsg::HandoverInPlace { .. } => 85,
+        ClientMsg::Ports { .. } => unreachable!("major 1's alone: no legacy frame carries it"),
     }
 }
 
@@ -1242,7 +1244,9 @@ fn server_variant(m: &ServerMsg) -> usize {
         ServerMsg::LetInNoMore { .. } => 84,
         ServerMsg::ChatAgain(_) => 85,
         ServerMsg::DirectPaths { .. } => 86,
-        ServerMsg::FilesNotRead(_) => unreachable!("major 1's alone: no legacy frame carries it"),
+        ServerMsg::FilesNotRead(_) | ServerMsg::PortList { .. } => {
+            unreachable!("major 1's alone: no legacy frame carries it")
+        }
     }
 }
 
@@ -1261,6 +1265,7 @@ fn change_variant(c: &Change) -> usize {
         Change::Role { .. } => 9,
         Change::Shared { .. } => 10,
         Change::TakenPrivate { .. } => 11,
+        Change::Ports { .. } => unreachable!("major 1's alone: no legacy frame carries it"),
     }
 }
 

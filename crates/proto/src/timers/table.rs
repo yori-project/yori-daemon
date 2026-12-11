@@ -226,6 +226,13 @@ table! {
     /// networks, however often the system speaks.
     network_look_least,
 
+    // A terminal's ports (the daemon's).
+    /// How long after a terminal's program writes output its machine's
+    /// daemon looks up the ports its programs listen on (a server says it
+    /// is ready as it starts listening), and the least time between two
+    /// looks at one terminal.
+    ports_look_after,
+
     // A session's chat (the client crate's chat runner, the daemon's chat
     // relay).
     /// A chat runner's first wait, after the session's machine says what

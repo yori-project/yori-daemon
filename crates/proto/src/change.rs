@@ -1,7 +1,8 @@
 //! The changes to a snapshot's sessions that events carry.
 
 use crate::{
-    MemberInfo, PRIVATE_MOVE_SINCE, Person, Pins, Role, SHARED_SINCE, SessionInfo, Structure, TELLS_SINCE, TerminalInfo,
+    MemberInfo, PRIVATE_MOVE_SINCE, Person, Pins, Port, Role, SHARED_SINCE, SessionInfo, Structure, TELLS_SINCE,
+    TerminalInfo,
 };
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +76,12 @@ pub enum Change {
     /// `TerminalRemoved`, nobody named (`None` is read from a daemon built
     /// before that).
     TakenPrivate { session: u64, terminal: u64, by: Person, to: Option<u64> },
+    /// The TCP ports terminal `terminal`'s programs listen on are `ports`
+    /// now, whole ([`TerminalInfo::ports`]): only to a subscription of an
+    /// Owner of the machine, numbered by the daemon's own seq, as
+    /// [`Change::Machines`] is. Major 1's alone: legacy can't say it.
+    #[serde(skip_serializing)]
+    Ports { session: u64, terminal: u64, ports: Vec<Port> },
 }
 
 impl Change {
@@ -91,7 +98,8 @@ impl Change {
             | Change::Structure { session, .. }
             | Change::Role { session, .. }
             | Change::Shared { session, .. }
-            | Change::TakenPrivate { session, .. } => Some(*session),
+            | Change::TakenPrivate { session, .. }
+            | Change::Ports { session, .. } => Some(*session),
             Change::Pins(_) | Change::Machines => None,
         }
     }
@@ -118,51 +126,61 @@ impl Change {
     /// daemon's own listing changed. Applying a change twice changes
     /// nothing more.
     pub fn apply(&self, sessions: &mut Vec<SessionInfo>) {
-        let find = |sessions: &[SessionInfo], id: u64| sessions.iter().position(|s| s.id == id);
         match self {
-            Change::SessionAdded(s) => match find(sessions, s.id) {
+            Change::SessionAdded(s) => match sessions.iter().position(|had| had.id == s.id) {
                 Some(i) => sessions[i] = s.clone(),
                 None => sessions.push(s.clone()),
             },
             Change::SessionRemoved { session } => sessions.retain(|s| s.id != *session),
-            Change::Member { session, member } => {
-                if let Some(i) = find(sessions, *session) {
-                    put_member(&mut sessions[i].members, member);
+            _ => {
+                let listed = self.session().and_then(|id| sessions.iter_mut().find(|s| s.id == id));
+                if let Some(session) = listed {
+                    self.apply_to(session);
                 }
             }
-            Change::MemberLeft { session, member } => {
-                if let Some(i) = find(sessions, *session) {
-                    sessions[i].members.retain(|m| m.id != *member);
+        }
+    }
+
+    /// Apply it to `session`, the one it is about, which is listed.
+    fn apply_to(&self, session: &mut SessionInfo) {
+        match self {
+            Change::Member { .. } | Change::MemberLeft { .. } => self.apply_to_members(&mut session.members),
+            Change::Terminal { .. }
+            | Change::TerminalRemoved { .. }
+            | Change::TakenPrivate { .. }
+            | Change::Ports { .. } => self.apply_to_terminals(&mut session.terminals),
+            Change::Structure { structure, .. } => session.structure = structure.clone(),
+            Change::Role { role, .. } => session.role = Some(*role),
+            Change::Shared { shared, .. } => session.shared = *shared,
+            // Whole sessions: [`Change::apply`]. Not a session's:
+            // [`Change::apply_pins`]; the machines, and who has access,
+            // are asked for again (`Machines`, `Trust`).
+            Change::SessionAdded(_) | Change::SessionRemoved { .. } | Change::Pins(_) | Change::Machines => {}
+        }
+    }
+
+    /// Apply a change of a member to a session's `members`.
+    fn apply_to_members(&self, members: &mut Vec<MemberInfo>) {
+        match self {
+            Change::Member { member, .. } => put_member(members, member),
+            Change::MemberLeft { member, .. } => members.retain(|m| m.id != *member),
+            _ => {}
+        }
+    }
+
+    /// Apply a change of a terminal to a session's `terminals`.
+    fn apply_to_terminals(&self, terminals: &mut Vec<TerminalInfo>) {
+        match self {
+            Change::Terminal { terminal, .. } => put_terminal(terminals, terminal),
+            Change::TerminalRemoved { terminal, .. } | Change::TakenPrivate { terminal, .. } => {
+                terminals.retain(|t| t.id != *terminal);
+            }
+            Change::Ports { terminal, ports, .. } => {
+                if let Some(t) = terminals.iter_mut().find(|t| t.id == *terminal) {
+                    t.ports.clone_from(ports);
                 }
             }
-            Change::Terminal { session, terminal } => {
-                if let Some(i) = find(sessions, *session) {
-                    put_terminal(&mut sessions[i].terminals, terminal);
-                }
-            }
-            Change::TerminalRemoved { session, terminal } | Change::TakenPrivate { session, terminal, .. } => {
-                if let Some(i) = find(sessions, *session) {
-                    sessions[i].terminals.retain(|t| t.id != *terminal);
-                }
-            }
-            Change::Structure { session, structure } => {
-                if let Some(i) = find(sessions, *session) {
-                    sessions[i].structure = structure.clone();
-                }
-            }
-            Change::Role { session, role } => {
-                if let Some(i) = find(sessions, *session) {
-                    sessions[i].role = Some(*role);
-                }
-            }
-            Change::Shared { session, shared } => {
-                if let Some(i) = find(sessions, *session) {
-                    sessions[i].shared = *shared;
-                }
-            }
-            // Not a session's: [`Change::apply_pins`]; the machines, and
-            // who has access, are asked for again (`Machines`, `Trust`).
-            Change::Pins(_) | Change::Machines => {}
+            _ => {}
         }
     }
 }

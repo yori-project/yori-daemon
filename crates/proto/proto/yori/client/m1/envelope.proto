@@ -9,9 +9,9 @@
 // number: the first frames 3 to 9, sessions and terminals 10 to 59,
 // machines, trust and invites 60 to 109, and each next area the next 50.
 // Taken: chat 110 to 159, structure 160 to 209, the hand-over 210 to 259,
-// history 260 to 309, and orchestration, worktrees, files, updates and
-// leaving a session for good 310 to 359. An area's messages are in its own
-// files.
+// history 260 to 309, orchestration, worktrees, files, updates and
+// leaving a session for good 310 to 359, and ports 410 to 459; 360 to
+// 409 are held for forwards. An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -31,6 +31,7 @@ import "yori/client/m1/nearby.proto";
 import "yori/client/m1/net.proto";
 import "yori/client/m1/orchestration.proto";
 import "yori/client/m1/pairing.proto";
+import "yori/client/m1/ports.proto";
 import "yori/client/m1/relays.proto";
 import "yori/client/m1/sessions.proto";
 import "yori/client/m1/status.proto";
@@ -152,6 +153,9 @@ message ToDaemon {
     LastUpdate last_update = 325;
     // Leaving a session for good: a request on channel 0.
     LeaveForGood leave_for_good = 326;
+
+    // Ports: a request on channel 0.
+    Ports ports = 410;
   }
 }
 
@@ -285,5 +289,8 @@ message FromDaemon {
     // the machine.
     LastUpdateReport last_update = 327;
     LatestRelease release = 328;
+
+    // Ports: channel 0.
+    PortList port_list = 410;
   }
 }

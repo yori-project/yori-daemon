@@ -40,6 +40,7 @@ impl ServerMsg {
             ServerMsg::Ran { id, .. } | ServerMsg::Text { id, .. } | ServerMsg::Caller { id, .. } => Some(*id),
             ServerMsg::MovedPrivate { id, .. } | ServerMsg::WatchingNearby { id } => Some(*id),
             ServerMsg::WorktreeList { id, .. } | ServerMsg::WorktreeRemoved { id, .. } => Some(*id),
+            ServerMsg::PortList { id, .. } => Some(*id),
             ServerMsg::ChatWatching { id, .. }
             | ServerMsg::ChatPosted { id, .. }
             | ServerMsg::ChatKeyPackage { id, .. }

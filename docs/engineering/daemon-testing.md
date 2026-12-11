@@ -230,6 +230,7 @@ short in tests (testing.md, "Timers in tests") by one mechanism:
 | `blink_for` (the app's cursor) | 30 s | 2.5 s |
 | `release_check` (between a daemon's checks for a new release) | 5 min | 1 s |
 | `worktree_search_age` (how old the daemon's last search of the home may be before an ask for the worktrees starts another, and how old a worktree's size on disk may be before an ask has it measured again) | 5 min | 1 s |
+| `ports_look_after` (how long after a terminal's program writes output the daemon looks up its ports, and the least time between two lookups of one terminal) | 250 ms | 250 ms |
 | `relay_retry_first` (how long after its relay is lost, or can't be listened at, a listener tries it again the first time; twice as long each time after) | 1 s | 100 ms |
 | `relay_retry_most` (the longest a listener waits between two tries of its relay) | 60 s | 800 ms |
 | `relay_stable` (a connection to a relay that lasted this long was working: after it is lost the waits start again from the first) | 30 s | 3 s |

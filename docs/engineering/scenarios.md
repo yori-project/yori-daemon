@@ -912,6 +912,20 @@ Tagged `restart`, `released`, `protocol`; milestone M9d.
     holds, kept across the crossing, joins this story in the round that
     finishes it, with the structure and pins task.
 
+**S-147 notes.** In `scenarios/ports.rs`, tagged `fast`, `ports` and
+`protocol`. Alice owns the in-process studio and starts `dev`, a shell;
+Kai joins it as an editor; both attach. Neither is told a port. Alice
+starts `yori-fake-server` in the shell: its port is told to her within a
+second (the promise; the story waits five times it), in her
+subscription's listing. Then nothing happens for two seconds, and the
+daemon's count of lookups (`Daemon::port_lookups`, for tests only, in no
+protocol) stays put, though the server's end is watched; the count is
+read after two lookups' delay, for the lookups the server's output began.
+Kai is told no ports, in his listing or a fresh one, and his `Ports` is
+refused in the daemon's words; Alice's `Ports` lists the server's port.
+She ends it from a second terminal (`kill <pid>`, so nothing is typed
+into `dev`'s shell): it is told gone within a second.
+
 **S-140 notes.** In `scenarios/legacy_together.rs` and
 `scenarios/legacy_connect.rs`, tagged `released` and `cli` (skipped where
 no release runs, as S-137), and each run as its parts need: `network`,
@@ -2180,6 +2194,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-138 | Stopping this machine's daemon keeps its terminals running | cli | M9c |
 | S-139 | A machine on release 0.1.1 takes this build as an update and keeps every session, member, history, invite and running terminal | protocol | M9d |
 | S-140 | Release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs | cli | M9d |
+| S-147 | A server started in a terminal is told to the machine's owner within a second, and told gone when it stops; a member is told no ports and refused the list of them; no lookup runs while the terminal is idle | protocol | M8f |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.
@@ -2246,6 +2261,11 @@ Scenarios don't depend on real agents or the user's shell config:
   line each time, in `<home>/editor.opened` (`EDITOR_OPENED`), and ends.
   Every app person's `settings.toml` names it as the `editor`, and the test
   catalog lists it; nothing starts a real editor.
+- `yori-fake-server`: a server that listens, beside the agent in
+  `<home>/.bin/`: Perl's own `IO::Socket::INET` listening on a TCP port
+  of `127.0.0.1` the system picks, printing "fake server <pid> listening
+  on 127.0.0.1:<port>", then closing each connection made to it,
+  until it is ended. S-147 runs it.
 - `node`: the stand-in for Node.js, a tool with a packaged mark, beside the
   agent in `<home>/.bin/` and made as it is: `node <secs>` runs that long,
   `sleep` its child, or until Ctrl-C. S-132 runs it; nothing runs a real

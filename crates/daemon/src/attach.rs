@@ -37,7 +37,8 @@ impl Daemon {
         if let Some(mut before) = before {
             before.stop().await;
         }
-        let who = events::Subscriber { id: conn.id, grant: conn.grant.clone(), person: conn.person() };
+        let reads_ports = conn.listed(proto::capability::PORTS);
+        let who = events::Subscriber { id: conn.id, grant: conn.grant.clone(), person: conn.person(), reads_ports };
         let (wake, begun) = self.events.subscribe_as(who, only, after);
         let answer = match begun {
             Begun::Resumed { seq } => vec![ServerMsg::Resumed { id, seq }],

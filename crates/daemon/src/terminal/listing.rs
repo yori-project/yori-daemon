@@ -51,6 +51,9 @@ impl Terminal {
             agent: state.listed_agent.clone(),
             parent: state.parent,
             conversation: state.running_conversation(),
+            // The machine's Owners' alone: each subscriber's as it is sent
+            // (`events`), from `TerminalFacts::ports`.
+            ports: Vec::new(),
         };
         TerminalFacts {
             info,
@@ -58,6 +61,7 @@ impl Terminal {
             driving: state.drivers(),
             starter: starter.map(|s| s.person),
             seen: state.seen_told(),
+            ports: state.ports.clone(),
         }
     }
 

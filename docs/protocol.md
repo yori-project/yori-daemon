@@ -396,7 +396,9 @@ else; **updates** (`updates`): `Update`, how the last update went
 (`LastUpdateReport`, when it started in milliseconds since 1970)
 and the newest signed release the daemon knows of (`LatestRelease`); and
 leaving a session for good (`leaving`). These take the envelope's fields
-310 to 359. Every request, answer and event of this release is carried
+310 to 359, and **ports** (`ports`, 0.1.4): `Ports`, its answer
+`PortList` and the change `TerminalPorts`, 410 to 459. Every request,
+answer and event of this release is carried
 then, but what is legacy's alone, which no client or daemon of this
 flow says: the hand-over in 0.1.1's words, which client a connection is
 (`Instance`), the daemon's words for an invite's end (`InviteEnded`) and
@@ -1243,6 +1245,7 @@ Pairing (The pairing exchange, below):
 | `WatchNearby { id }` | Owner of the machine only (version 30, `"nearby-pushed"`). Watches the machines announcing on the LAN, on a channel of its own: `WatchingNearby { id }` first, once the daemon looks, then a `NearbyFound` for each machine as it is found (those the daemon knows of already at once) and a `NearbyGone` as each goes (A watch of the machines nearby, below). The daemon looks for as long as some watch lasts and no longer: a watch ends when its channel is closed (`Close`, answered `Closed`) or its connection ends. A connection may watch more than once (one ended and another begun needn't wait for the first one's `Closed`); every watch shares the one looking. At most 64 machines at once, this machine's own key left out. Refused on channel 0, as `Nearby` is: by a daemon whose `lan` is off (`lan = false` in config.toml), and by one running inside another program. Sent only to a daemon that says `"nearby-pushed"`. |
 | `Worktrees { id }` | Owner of the machine only (version 34, `"worktrees"`; A machine's worktrees, below). Reply `WorktreeList { id, searched_at, cut, now, generation, repositories }` (`"worktree-sizes"`): the linked worktrees of the repositories the daemon found under its home, each one's facts read with git as it answers and its size on disk where measured, and once more under the same `id` when any size was lacking. |
 | `RemoveWorktree { id, path, force, delete_branch }` | Owner of the machine only (version 34, `"worktrees"`). Removes the linked worktree at `path`, one the daemon lists, never a main checkout; `force` is git's `--force`, once; with `delete_branch` its branch is then deleted if git finds it merged. Reply `WorktreeRemoved { id, branch, generation }`, or an `Error` in git's words with nothing changed. |
+| `Ports { id }` | Owner of the machine only (0.1.4, `"ports"`, major 1 alone; A terminal's ports, above). Every TCP port this user's processes on the machine listen on, looked up now: reply `PortList { id, ports }`. A member is refused: `only an owner of this machine is told the ports its programs listen on`. |
 | `ChatWatch { id, session }` | Anyone with a role in `session` (version 39, `"chat"`; Chat in a session, below). Watches the session's chat as this connection's device, on a channel of its own: `ChatWatching { id, status, session, held }` there, then `ChatItem`, `ChatNews` and, as its last, `ChatEnded`. One asked for as its session ends is refused `NoSession` or ends `ChatEnded(SessionEnded)`, never left waiting. Refused on channel 0. |
 | `ChatOpen { id, session, public_state }` | Anyone with a role (version 39). Opens the session's chat with the public state of a chat this device made, naming this machine's relay identity: `Done`, or `ChatRefused` (`AlreadyOpen`, `Invalid`, `TooBig`, `OwnersOnly`, `NotNext` for an id not beginning with the session's `next`, `NotKept`, `Waits`). |
 | `ChatPost { id, session, post }` | A device in the session's chat (version 39): `ChatPost::ToChat(bytes)`, `Add { commit, welcome }` or `History { to, piece }`. `ChatPosted { id, order, at }` once it is held for every device it is for, or `ChatRefused` with nothing passed on: a message while the relay's request to remove a device waits for its commit `CommitFirst { epoch }`, a commit that adds, removes and carries nothing `EmptyCommit`, a message or piece of history the machine has no room for `MachineFull { most }` (Held and kept, below). |
@@ -1315,6 +1318,7 @@ Invites (Joining with a key code, below):
 | `NearbyEnded { why }` | Version 30, on a watch's channel, its last message but `Closed`: the daemon's looking ended by itself, and why in its words (what looks on the network for it stopped: the mDNS responder went, or stopped telling a looking that fell too far behind). None of the machines it told is known any more. The client closes the channel (`Close`, answered `Closed`), and may watch again: the daemon then looks afresh, with a fresh responder if the old one went. |
 | `WorktreeList { id, searched_at, cut, now, generation, repositories }` | Version 34, `"worktrees"`: the answer to `Worktrees` (A machine's worktrees, below). From version 35 (`"worktree-sizes"`) it holds linked worktrees only, each with its `size`, and is sent a second time with the same `id`, unasked, when the first lacked a size. |
 | `WorktreeRemoved { id, branch, generation }` | Version 34, `"worktrees"`: the answer to `RemoveWorktree`: the worktree is removed, and `branch` (`BranchOutcome`) says what became of its branch: `NotAsked`, `Deleted { branch }` or `Kept { branch, reason }`. `generation` places it among the daemon's lists (A machine's worktrees, "Lists and removals in order"). |
+| `PortList { id, ports }` | 0.1.4, `"ports"`, major 1 alone: the answer to `Ports`, every port as `Port { port, address }`, by port then address, at most 256. |
 | `ChatWatching { id, status, session, held }` | Version 39, `"chat"`: the answer to `ChatWatch`, on the watch's new channel: `ChatStatus { chat }`, `chat` a `ChatNow`: `Open { relay, info }`, `None { relay, next }` or `Waits { why, waited }` (Chat in a session, below), the session's id however the request named it (what a client keeps the chat by), and `held`, the order of the newest item held for this device that it hasn't taken (0 for none). |
 | `ChatItem(ChatItem { order, at, what })` | Version 39, on a chat's watch: something held for this device: `ChatPassed::ToChat`, `Welcome` or `History`. It comes again on the device's next watch until said taken (`ChatTaken`). |
 | `ChatNews(status)` | Version 39, on a chat's watch: the chat's status for this device changed. |
@@ -1690,6 +1694,54 @@ them on a timer (D27).
 - **A lost connection.** What it said goes with it: not told until the
   next connection's daemon says them again.
 
+### A terminal's ports
+
+The daemon tells an Owner of the machine the TCP ports each terminal's
+programs listen on, so a client offers them without asking on a timer
+(D27). Nothing of them is told to a member, nor looked up for one.
+
+- **What is told.** Each listed terminal's `ports`: every TCP port a
+  process of the terminal listens on, IPv4 or IPv6, with the address it
+  listens at (`Port { port, address }`, the address 4 or 16 bytes, all
+  zeros for every address), by port then address, at most 256. A
+  terminal's processes are those in its cgroup (at most 4096, its cap),
+  else its program and every process descended from it, its program as
+  the daemon started it or its holder says it; else, while neither says
+  it, those carrying its terminal token (sessions.md, Lifetime); none
+  once its program has ended. A lookup that finds more than 4096 fails
+  rather than tell part. Never told: a server run under `sudo` (another
+  user's process), a port Docker publishes (its daemon's), a process
+  that leaves the program's tree without a cgroup (its parent ended, as
+  `(server &)` and `setsid` leave it), and one moved out of the
+  terminal's cgroup (`systemd-run --scope`). In each snapshot and
+  listing to an Owner of the machine;
+  when they change, as `TerminalPorts` to an Owner's subscription whose
+  hello listed `"ports"` (another Owner's client is sent the terminal's
+  listing in its place, below).
+- **When it looks.** A quarter of a second after its program starts or
+  writes output (a server says it is ready as it starts listening); at
+  once as the daemon takes a running one over (adopted across a restart,
+  or its holder reached again); and at once when a process holding
+  one of its ports ends; at most once a quarter second for each terminal (`timers`'
+  `ports_look_after`). Never on a timer: an idle machine looks nothing
+  up. On Linux it reads the listening sockets through the kernel's socket
+  diagnostics (netlink `sock_diag`) and matches their inodes to the
+  terminal's processes' open descriptors (`/proc/<pid>/fd`); on macOS it
+  reads each process's sockets through libproc. Every descriptor of the
+  terminal's processes is read. A lookup that fails tells nothing: the
+  ports told stand, the processes holding them stay watched, and the
+  next look tries again. Failures are said in the daemon's log, a
+  different one at once, the same one again at most once a minute.
+- **`Ports { id }`.** An Owner of the machine only (a member is refused:
+  `only an owner of this machine is told the ports its programs listen
+  on`): every TCP port this user's processes on the machine listen on,
+  in a terminal or not, looked up as it is asked: `PortList { id, ports }`.
+- **A peer that doesn't know them.** A client that doesn't list `"ports"`
+  is never sent `TerminalPorts`. An Owner's is sent, under its `seq`, the
+  terminal's `Terminal` change in its place (its listing as it is then),
+  so its numbering has no gap: a client of 0.1.3 skips the listing's
+  `ports`, and legacy carries none.
+
 ### Capabilities
 
 `Welcome` lists **capabilities**, feature strings a client checks for
@@ -1765,7 +1817,10 @@ answers and a chat's watch; version 39: a daemon without it is taken to
 speak 38, and is never asked for chat). From major 1 on a capability is
 registered with the release that added it, and a client lists those it
 reads in its hello: `"files-not-read-news"` (0.1.3: `FilesNotRead`, The
-files a daemon didn't read, above), told only to a client that lists it.
+files a daemon didn't read, above), told only to a client that lists it,
+and `"ports"` (0.1.4: `TerminalInfo::ports`, the change `TerminalPorts`,
+and `Ports`; A terminal's ports, above), whose change is told only to a
+client that lists it.
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate
@@ -2890,7 +2945,7 @@ on, in order, instead of asking again and again.
   (Structure, below), kept current by `Change::Shared`, and `terminals:
   [TerminalInfo]` in start order: `{ id, number, name?, command, folder?,
   title?, cols, rows, state, approximate, cap_hit, keep, program?,
-  started_by?, agent?, parent?, conversation? }`. `folder` is the one
+  started_by?, agent?, parent?, conversation?, ports }`. `folder` is the one
   the program last reported (OSC 7), else the one its foreground process
   is in as the system says (`/proc/<pid>/cwd` on Linux, `proc_pidinfo`'s
   `PROC_PIDVNODEPATHINFO` on macOS; read by its holder with its
@@ -2922,7 +2977,10 @@ on, in order, instead of asking again and again.
   once it has ended or was lost. The daemon keeps it with the terminal's
   record across a planned restart; a kept terminal that comes back as a
   shell comes back without it. A client tells from it, never by itself,
-  whether a conversation runs on the machine. `agent` (version 23) is its
+  whether a conversation runs on the machine. `ports` (0.1.4, major 1
+  alone) are the TCP ports its processes listen on, to an Owner of the
+  machine only, and empty to anyone else (A terminal's ports, above).
+  `agent` (version 23) is its
   program's own status record, as `AgentStatus` has it and more, for
   everyone who may see the terminal, attached or not: `AgentInfo { state,
   needs?, app?, title?, msg?, progress?, turn, since, seen, asked_at?,
@@ -2988,7 +3046,11 @@ on, in order, instead of asking again and again.
   only when what `Machines` answers changed (a store written with the
   same machines sends none; nor does one in which only when a machine
   was last reached moved, `seen_ago`, version 28). It takes a `seq` and is kept for resuming
-  like any other change. That who has access to this machine changed
+  like any other change. `TerminalPorts { session, terminal, ports }`
+  (0.1.4, `"ports"`, major 1 alone): a listed terminal's ports changed,
+  whole; only to a subscription of an Owner of the machine whose hello
+  listed `"ports"`, taking a `seq` like `Machines` (A terminal's ports,
+  above). That who has access to this machine changed
   is no change and takes no `seq` (version 20, `"access-news"`):
   `AccessChanged`, sent on channel 0 by the subscription's sender, as
   `Trust` and `Invites` would answer it (a device or member added, removed

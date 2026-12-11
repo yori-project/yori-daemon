@@ -20,6 +20,7 @@ mod network;
 mod new_network;
 mod pairing;
 mod persist;
+mod ports;
 mod printed_pid;
 mod private;
 mod relay;
@@ -88,6 +89,7 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         &relay::THE_RELAY_ISNT_TURNED_OFF_FROM_A_DEVICE_THAT_REACHES_ITS_MACHINE_ONLY_THROUGH_IT,
         &going_direct::A_MACHINE_REACHED_BY_ITS_Y1_ADDRESS_IS_REACHED_DIRECTLY_WHILE_ITS_RELAY_IS_DOWN,
         &new_network::A_MACHINE_THAT_MOVES_TO_ANOTHER_NETWORK_KEEPS_WHAT_IS_TYPED_THROUGH_ITS_RELAY,
+        &ports::A_TERMINALS_PORTS_ARE_TOLD_TO_THE_MACHINES_OWNERS,
     ]
     .into_iter()
     .chain(restarting_and_stopping())

@@ -7,6 +7,7 @@ package yori.client.m1;
 
 import "yori/client/m1/machines.proto";
 import "yori/client/m1/people.proto";
+import "yori/client/m1/ports.proto";
 import "yori/client/m1/structure.proto";
 import "yori/client/m1/terminals.proto";
 
@@ -121,6 +122,10 @@ message Change {
     // was sent them in its snapshot.
     Pins pins = 161;
     TakenPrivate taken_private = 162;
+
+    // A terminal's ports changed: only to a subscription of an Owner of the
+    // machine.
+    TerminalPorts ports = 410;
   }
 
   message Member {

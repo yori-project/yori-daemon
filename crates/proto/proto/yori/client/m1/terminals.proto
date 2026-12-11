@@ -6,6 +6,7 @@ package yori.client.m1;
 
 import "yori/client/m1/answers.proto";
 import "yori/client/m1/people.proto";
+import "yori/client/m1/ports.proto";
 
 // Start another terminal in `session` (its Owners and Editors): answered
 // `Created`.
@@ -99,6 +100,9 @@ message TerminalInfo {
   // The terminal whose helper it is.
   optional uint64 parent = 16;
   Conversation conversation = 17;
+  // The TCP ports its programs listen on: told to an Owner of the machine
+  // alone, none to anyone else.
+  repeated Port ports = 18;
 }
 
 // Where a terminal is in its life.

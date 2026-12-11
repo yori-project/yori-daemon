@@ -6,6 +6,7 @@ use crate::conn::Conn;
 use crate::conversation;
 use crate::grant::RecordedStarter;
 use crate::link::{self, Link};
+use crate::ports::Taken;
 use crate::session::Sessions;
 use crate::starts_in_flight::StartInFlight;
 use crate::terminal::{Place, Terminal, new_screen};
@@ -232,6 +233,7 @@ impl Daemon {
             self.unstarted(t);
             return Err(e);
         }
+        self.watch_ports_of(t, (link.hello.instance, id), Taken::Started);
         Ok(())
     }
 

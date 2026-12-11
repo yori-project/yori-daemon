@@ -199,7 +199,8 @@ impl View {
             | ServerMsg::Caller { .. }
             | ServerMsg::MovedPrivate { .. }
             | ServerMsg::WorktreeList { .. }
-            | ServerMsg::WorktreeRemoved { .. }) => self.reply(answer.id(), Reply::Answer(Box::new(answer))),
+            | ServerMsg::WorktreeRemoved { .. }
+            | ServerMsg::PortList { .. }) => self.reply(answer.id(), Reply::Answer(Box::new(answer))),
             ServerMsg::Exited { code } => {
                 if let Some(t) = address.as_deref().and_then(|a| self.terminal_mut(a)) {
                     t.ended = Some(code);
