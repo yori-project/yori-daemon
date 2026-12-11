@@ -1,0 +1,298 @@
+# Gate M8f: Forwards
+
+Status: **Preparing**
+Owner sign-off: _(none yet)_
+
+See [../stage-gates.md](../stage-gates.md) for how gates work.
+
+## Goal
+
+A person away from their own network (no VPN, no port opened anywhere)
+talks to an agent on one of their machines, and the agent starts a server
+there: a web app, an API. One click on the pane opens it in their own
+browser, on their own device, through whatever path reaches the machine:
+direct, or through its relay, which passes the packets without reading
+them, as it passes every connection's. Typing in every terminal feels
+exactly as it did before, however much the forward carries.
+
+## In scope
+
+- Roadmap tasks: **T8f.1**, the forward connection (a connection of its
+  own between a device and a machine, beside the session's, carrying one
+  stream per TCP connection, yielding to everything else on the path);
+  **T8f.2**, the ports a terminal's programs listen on, told by the
+  daemon; **T8f.3**, `yori forward` and `yori ports`, and the client
+  crate's local end the app shares. The app's part (T8f.4) is in the
+  app's own gate; the relay's (T8f.5) in the relay's.
+
+## Explicitly out
+
+- **Public addresses.** A URL on the relay's name that anyone can open:
+  the relay would have to read the traffic and decide who may open it,
+  which it never does (the relay's rule that it passes what it can't read
+  and decides nothing about who may connect). Its own gate, in the cloud
+  tier, if ever.
+- **Members.** Only an Owner of the machine opens a forward (Q2). Sharing
+  a port with a session's members is its own question for a later gate.
+- **The other way round** (a port of this device opened on the machine),
+  and UDP.
+- **A relay anyone outside the tailnet can reach.** The journey in the
+  goal needs one (Yori's hosted relay, M8c, or the owner's own on a
+  public server); this gate builds nothing for it.
+- Mobile and web clients (product scope); the protocol doesn't rule them
+  out.
+
+## Questions
+
+Number every question. Don't delete answered ones.
+
+### Q1. What is it called?
+
+- **Proposal:** two new words for the glossary of every repository.
+  **Forward**: one of a machine's ports opened on this device's loopback,
+  so a program here (a browser) reaches what listens there
+  (`build:3000 → localhost:3000`); to forward, the verb. **Port** (of a
+  terminal): a TCP port a terminal's programs listen on, as its machine's
+  daemon tells it. Never "tunnel", "proxy", "port mapping" or "expose".
+- **Alternatives:** A) "Tunnel" (says how, not what; and suggests the
+  relay carries it apart, which it doesn't). B) "Preview" (only fits web
+  pages; an API or a database is forwarded the same way).
+- **Owner's answer:**
+- **Proven by:** the glossary entries in the lock commit.
+
+### Q2. Who may open a forward?
+
+- **Proposal:** an Owner of the machine only (the local socket, and the
+  devices it trusts), decided by the daemon from the connection's grant,
+  as `Exec` is: a forward reaches what a command run there reaches, so it
+  gives an Owner nothing new. A member is refused (`only an owner of this
+  machine can open its ports`), and is never told a terminal's ports.
+- **Alternatives:** A) Owners and a session's Editors, for the ports of
+  that session's terminals (a member then reaches a server on the
+  owner's machine; its own threat-model rows and UI; the later gate in
+  Explicitly out).
+- **Owner's answer:**
+- **Proven by:** scenarios (numbered at lock): an Owner's device forwards;
+  a member's forward and its port listing are refused.
+
+### Q3. What may a forward reach?
+
+- **Proposal:** the machine's own loopback (`127.0.0.1`, then `::1`), any
+  port from 1 to 65535. A server listening on every address (`0.0.0.0`)
+  is reached at its loopback.
+- **Alternatives:** A) any address the machine reaches (its LAN, other
+  hosts): the machine becomes a way into its network. No more power than
+  an Owner's exec, but a different promise, said in the UI and the threat
+  model; a later question if wanted.
+- **Owner's answer:**
+- **Proven by:** scenario: a forward to a server on `127.0.0.1` and one
+  on `::1`; a request naming another host doesn't exist in the protocol.
+
+### Q4. How is a forward kept from slowing typing?
+
+The owner's direction (2026-12-11): a forward must never affect a
+terminal's traffic; avoid it at all cost.
+
+What a forward could slow, and what keeps each apart:
+
+| Shared with the terminals | Today | Proposal |
+|---|---|---|
+| The connection's one stream (everything on it is delivered in order) | Every channel shares it, behind a writer queue of 256 messages; a forward on a channel would put up to 1 MiB per browser connection ahead of a keystroke's echo | Forwards never ride the session's connection: a **forward connection** of their own, between the same two device keys |
+| Loss recovery and the congestion window | One per QUIC connection | The forward connection's own, so a lost forward packet never holds up a terminal's |
+| The bottleneck on the path (the hotel's Wi-Fi, a phone's uplink, a relay's link) | Any bulk flow fills its buffer, and every packet behind it waits: hundreds of milliseconds | The forward connection's congestion control **yields**: it measures the queueing delay it adds and backs off once that passes a small target, so it uses what the path has spare and leaves no queue for a keystroke to wait in (a scavenger controller, delay-based, in the shape of the IETF's LEDBAT++; built on quinn's congestion-controller interface, beside the daemon's own) |
+| A relay's byte rate for a key, where its operator sets one | Every connection of the key waits on one bucket | The relay's own gate for this milestone: a connection that sends less than its share of the key's rate never waits on the key's others |
+| The daemon's and client's own work | - | The forward connection's bytes are copied on tasks of their own, with buffers bounded by its flow control; nothing a terminal waits on ever waits on them |
+
+- **Proposal:** all five rows, and a measured promise: **with a forward
+  downloading as fast as the path allows, a keystroke's echo takes at
+  most 10 ms longer at the 99th percentile than over the same path idle**,
+  checked over a shaped link (20 Mbit/s, 60 ms round trip, a 1% loss
+  run too), direct and through a relay, in the daemon's tests. The
+  baseline is recorded first: the same echo beside an ordinary bulk flow
+  (a plain QUIC connection with the daemon's usual congestion control),
+  which is what the yielding controller has to beat. The number is the
+  owner's: a smaller target keeps typing quicker still, and costs the
+  forward speed on a noisy network, where the controller takes jitter for
+  a queue and backs off.
+- **Alternatives:** A) channels on the session's stream, sent after
+  terminals' (no: whatever is already in the stream is delivered first,
+  and one lost packet holds everything behind it). B) streams of their own
+  in the session's connection, at a lower priority (no: one congestion
+  window and one bottleneck queue, so the echo still waits behind forward
+  packets in flight). C) a connection of its own with ordinary congestion
+  control (no head-of-line blocking, but it fills the bottleneck's buffer,
+  and the echo waits in it).
+- **Owner's answer:** direction given 2026-12-11 (above); the proposal
+  and the number await the owner.
+- **Proven by:** the echo test above, with its baseline; a scenario with
+  a terminal driven while a forward downloads.
+
+### Q5. Does anything cap how fast a forward goes?
+
+- **Proposal:** nothing but the path. Each TCP connection a forward
+  carries is a stream of its own on the forward connection (no
+  head-of-line blocking between them, no Yori credit, no 256-channel
+  bound), with QUIC's flow control windows sized for a long fat path
+  (16 MiB a stream, 64 MiB the connection), so a 200 ms round trip still
+  carries over 300 Mbit/s a stream; the yielding controller (Q4) takes
+  all the path has spare. The only bounds are against memory, never
+  speed: at most 1024 TCP connections open on one forward connection, and
+  what each end buffers is what its flow control allows.
+- **Alternatives:** A) a per-device byte rate set by the daemon (no:
+  nothing to protect that the yielding controller doesn't already).
+- **Owner's answer:** direction given 2026-12-11: "let the data flow";
+  the numbers await the owner.
+- **Proven by:** a throughput test over the shaped link: a forward reaches
+  at least 90% of what a plain QUIC connection does on the same path when
+  nothing else runs (with no loss; with the 1% loss run, what it reaches
+  is recorded).
+
+### Q6. Which path does a forward take, and what happens when it changes?
+
+- **Proposal:** the forward connection is dialed along the path the
+  device's session connection to that machine uses now: straight to the
+  address it went direct on, else through the machine's home relay, as
+  any dial (the relay passes its packets as it passes every connection's,
+  and needs no change). It doesn't move: when the session connection
+  moves (the network changed, or it went direct), the next TCP
+  connection opens on a new forward connection on the new path, and the
+  ones under way finish on the old one while it lives; those whose path
+  died end, as any TCP connection does when its network goes, and a
+  browser opens them again.
+- **Alternatives:** A) a forward connection that moves and resumes as the
+  session's does (every stream's unacknowledged bytes kept and sent
+  again: up to the flow control's 64 MiB held per device, and the move
+  layer taught many streams; keeps a long download or a websocket alive
+  across a change of network). B) always through the relay (slower, and
+  a relay's bytes for nothing).
+- **Owner's answer:**
+- **Proven by:** scenarios: a forward opened through a relay goes direct
+  for its next TCP connection once the session has; a forward whose
+  network went away serves the next request on the new one.
+
+### Q7. Where does the forward listen on this device?
+
+- **Proposal:** on this device's loopback only (`127.0.0.1` and `::1`),
+  never another address. At the machine's port number when it is free
+  here (so `localhost:3000` there is `localhost:3000` here: a dev server's
+  host check, its own absolute links and an OAuth redirect all keep
+  working), else at a port the OS picks, said where it is shown.
+  `yori forward build:3000 --local 8080` picks one; a port taken there is
+  refused, saying by what when the OS says.
+- **Alternatives:** A) always a port the OS picks (absolute links and
+  host checks break). B) a LAN address too, with a flag (anyone on the
+  café's network reaches the machine; out).
+- **Owner's answer:**
+- **Proven by:** scenarios: the same port when free; the next when taken;
+  nothing listens on a non-loopback address.
+
+### Q8. How long does a forward last?
+
+- **Proposal:** `yori forward` lasts while it runs, in the foreground
+  (Ctrl-C ends it). The app's forwards are this device's own, kept in
+  `layout.json` with the machine and port, and opened again when the app
+  starts (at the same local port when free). A forward whose port nobody
+  listens on any more stays open, shown as not listening, and a
+  connection to it is refused at once (the browser says it can't
+  connect), so a server restarting comes back at the same address.
+  Ending it stops listening here and ends its TCP connections.
+- **Alternatives:** A) ended when the port stops listening (a server's
+  restart loses the address). B) never kept across the app's restart.
+- **Owner's answer:**
+- **Proven by:** scenarios: a forward survives its server's restart; the
+  CLI's ends with it.
+
+### Q9. How does the daemon know a terminal's ports?
+
+- **Proposal:** the daemon tells, as part of each terminal's listing for
+  an Owner of the machine (`TerminalInfo::ports`) and as a change event
+  when they change: every TCP port a process of the terminal (its cgroup,
+  or its terminal token without cgroups) listens on, with the address it
+  listens at. It looks again a quarter of a second after the terminal's
+  program writes output (a server says it is ready as it starts
+  listening) and when one of its processes ends, at most once in that
+  quarter: never on a timer, so an idle machine does nothing. On Linux it
+  reads the listening sockets through the kernel's socket diagnostics and
+  matches them to the terminal's processes; on macOS through libproc.
+  `yori ports [machine]` lists them, and with `--all` every port the
+  user's processes listen on there (looked up when asked).
+- **Alternatives:** A) a timer, every few seconds (an idle machine works
+  forever, against the product's "an idle app uses no CPU"). B) no
+  discovery: the person types the port (the agent's server is then one
+  click and a number away, not one click).
+- **Owner's answer:**
+- **Proven by:** scenarios: a server started in a terminal is told within
+  a second; one that stops is told gone; a member's listing has no ports;
+  no lookup runs while the machine is idle (counted).
+
+### Q10. How do older peers fare?
+
+- **Proposal:** within protocol major 1, by addition: a `forward`
+  capability in `Welcome`, the forward connection's own ALPN name
+  (`yori-forward/1`) listed by a daemon that has it, `ports` a new field
+  of the listing, its event a new kind. A client sees no `forward`
+  capability and offers nothing (the app shows no chip); an older client
+  never reads the field. Nothing changes for relays.
+- **Alternatives:** none that keeps the promise that any release of a
+  major works with any other.
+- **Owner's answer:**
+- **Proven by:** the schema check; the release-compatibility tests with a
+  daemon of the last release.
+
+### Q11. What does a person see when a forward can't work?
+
+- **Proposal:** each in the daemon's words, said by the CLI and the app:
+  nothing listens there (`nothing listens on build:3000`), the machine
+  isn't answering, the person isn't an Owner (Q2), the local port is
+  taken (Q7). A TCP connection the machine's port refuses is refused here
+  too, at once, so the browser shows its own error rather than waiting.
+- **Alternatives:** A) a page of Yori's own in the browser saying why
+  (Yori would have to speak HTTP, for one protocol among many).
+- **Owner's answer:**
+- **Proven by:** a scenario for each refusal.
+
+### Q12. What is recorded?
+
+- **Proposal:** nothing in session history (a forward belongs to the
+  machine's owner, not to a session); the daemon's log counts forwards
+  opened and bytes carried, never an address or a port's traffic.
+- **Alternatives:** A) a line in the history of the session whose
+  terminal's port was forwarded (owner-only reading anyway; adds an entry
+  kind).
+- **Owner's answer:**
+- **Proven by:** the log test: no address in it.
+
+## Acceptance
+
+The stage is done when all of these hold:
+
+- [ ] Each task's design in `docs/designs/` reviewed before it was built
+- [ ] The echo test of Q4 meets its number, with its baseline recorded
+      first, direct and through a relay; the throughput test of Q5 meets
+      its
+- [ ] Scenarios of Q2, Q3, Q6 to Q9 and Q11 pass (`--json` report
+      attached)
+- [ ] Docs updated: the glossary (Q1), protocol.md (the forward
+      connection, `ports`, the capability), command-line.md (`yori
+      forward`, `yori ports`), sharing-and-security.md (forwards in the
+      threat model: the local port is open to every program on the
+      device, and browsers share `localhost` cookies across ports)
+- [ ] Owner demo: from a laptop off the tailnet, an agent on a server
+      starts a dev server; one click opens it in the laptop's browser
+      through the relay, while typing in another pane stays as quick as
+      before
+
+## Open during build
+
+Questions found while building. Each one blocks the work that depends on it.
+The recommendation is the right option, never the built one
+([../stage-gates.md](../stage-gates.md), "What a good recommendation
+looks like"); what was built while waiting goes in its own column.
+
+| # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
+|---|---|---|---|---|---|
+
+## Changes to locked answers
+
+| Q | Was | Now | Date | Why |
+|---|---|---|---|---|
