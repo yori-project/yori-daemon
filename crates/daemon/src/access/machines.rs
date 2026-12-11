@@ -78,7 +78,7 @@ impl Daemon {
             bail!("{why}");
         }
         let ssh = ssh.map(|s| yori_net::trust::Ssh { address: s.address, port: s.port, other: Default::default() });
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         let (name, changes) = self.store(|t| {
             let name = t.machine(&key).map(|m| m.name.clone()).unwrap_or_default();
@@ -114,7 +114,7 @@ impl Daemon {
             bail!("what a machine said is kept only on this machine, never over the network");
         }
         let key = PublicKey::from_bytes(key)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let now = identity::now();
         // Written only when it changes what is kept: a client tells this
         // at every dial that ends so, and as it keeps a machine that
@@ -171,7 +171,7 @@ impl Daemon {
             bail!("what a machine said is kept only on this machine, never over the network");
         }
         let key = PublicKey::from_bytes(key)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let now = identity::now();
         let seen = self.store(|t| match t.machine(&key) {
             None => Err(anyhow::anyhow!("this home doesn't dial {}", key.fingerprint().short())),
@@ -193,7 +193,7 @@ impl Daemon {
     /// store as it starts, and is told the next reach). The caller holds
     /// `changing_trust`.
     async fn note_machine_seen(&self, key: PublicKey, now: u64) -> Result<()> {
-        if self.handing_over.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.handover.under_way.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(());
         }
         let identity = self.identity.clone();
@@ -209,7 +209,7 @@ impl Daemon {
         if !conn.grant.owns_machine() {
             bail!("only an owner of this machine can change the machines it dials");
         }
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         let gone = self.write_trust(move |t| t.remove_machine(&key)).await?;
         log!(self.config.log, "yori: this home no longer dials {} ({})", gone.name, key.fingerprint().short());
@@ -221,7 +221,7 @@ impl Daemon {
         if !conn.grant.owns_machine() {
             bail!("only an owner of this machine can change the machines it dials");
         }
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         let name = name.to_string();
         self.write_trust(move |t| t.rename_machine(&key, &name)).await

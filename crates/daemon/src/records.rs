@@ -28,12 +28,12 @@ impl Daemon {
                 for why in kept.skipped() {
                     log!(self.config.log, "yori: a terminal's record this release can't hold is kept as it is: {why}");
                 }
-                *self.records_kept.lock().unwrap() = kept;
+                *self.state_files.records.kept.lock().unwrap() = kept;
                 // A legacy format 4 file held the sessions themselves.
                 migrated = sessions;
             }
             Ok(state::Loaded::LeftAlone(file)) => {
-                self.records_left_alone.store(true, Ordering::SeqCst);
+                self.state_files.records.left_alone.store(true, Ordering::SeqCst);
                 let why = self.note_left_alone(file);
                 log!(
                     self.config.log,
@@ -56,7 +56,7 @@ impl Daemon {
                 }
                 Err(moving) => {
                     self.note_set_aside(&state::terminals_kind().kind, None);
-                    self.records_left_alone.store(true, Ordering::SeqCst);
+                    self.state_files.records.left_alone.store(true, Ordering::SeqCst);
                     log!(
                         self.config.log,
                         "yori: the terminals' records can't be read ({e:#}) nor moved aside ({moving:#}); they \
@@ -110,8 +110,8 @@ impl Daemon {
     pub(crate) fn reconcile_records(&self, home: &Path, holding: &BTreeSet<(u64, u64)>) {
         let all = self.sessions.lock().unwrap().running();
         let live: BTreeSet<(u64, u64)> = all.iter().map(|t| (t.link().hello.instance, t.holder_id())).collect();
-        let answered: BTreeSet<u64> = self.holders.lock().unwrap().iter().map(|l| l.hello.instance).collect();
-        let waiting: BTreeSet<PathBuf> = self.unanswered.lock().unwrap().keys().cloned().collect();
+        let answered: BTreeSet<u64> = self.holders.links.lock().unwrap().iter().map(|l| l.hello.instance).collect();
+        let waiting: BTreeSet<PathBuf> = self.holders.unanswered.lock().unwrap().keys().cloned().collect();
         let dir = holder::dir(home);
         let waits = |r: &TerminalRecord| r.socket.as_ref().is_some_and(|n| waiting.contains(&dir.join(n)));
         let kept = |key: &(u64, u64), r: &TerminalRecord| live.contains(key) || holding.contains(key) || waits(r);
@@ -254,8 +254,8 @@ impl Daemon {
         if swept.is_empty() {
             return;
         }
-        let mut spare: Vec<u32> = self.holders.lock().unwrap().iter().map(|l| l.hello.pid).collect();
-        spare.extend(self.unanswered.lock().unwrap().values().filter_map(|u| u.info.pid));
+        let mut spare: Vec<u32> = self.holders.links.lock().unwrap().iter().map(|l| l.hello.pid).collect();
+        spare.extend(self.holders.unanswered.lock().unwrap().values().filter_map(|u| u.info.pid));
         let (me, log) = (self.me.clone(), self.config.log.clone());
         tokio::task::spawn_blocking(move || {
             for r in &swept {
@@ -299,7 +299,7 @@ impl Daemon {
     /// daemon has no home or the file is a later release's.
     pub(crate) fn save_records(&self) {
         if self.config.home.is_none()
-            || self.records_left_alone.load(Ordering::SeqCst)
+            || self.state_files.records.left_alone.load(Ordering::SeqCst)
             || !test_hooks::settings::background_writes(&self.config)
         {
             return;
@@ -328,12 +328,12 @@ impl Daemon {
     /// [`Daemon::save_records_now`], saying why it couldn't write them.
     /// Refused once this daemon has handed over.
     fn write_records(&self) -> Result<()> {
-        if self.config.home.is_none() || self.records_left_alone.load(Ordering::SeqCst) {
+        if self.config.home.is_none() || self.state_files.records.left_alone.load(Ordering::SeqCst) {
             return Ok(());
         }
         let _writing = self.writes.begin().context("the daemon has stopped writing its state")?;
-        let _one = self.writing_records.lock().unwrap();
-        if self.records_sealed.load(Ordering::SeqCst) {
+        let _one = self.state_files.records.writing.lock().unwrap();
+        if self.state_files.records.sealed.load(Ordering::SeqCst) {
             bail!("this daemon has handed over to the next one, which keeps the terminals' records now");
         }
         self.write_records_locked()
@@ -346,11 +346,11 @@ impl Daemon {
     /// before this writes on.
     pub(crate) fn seal_records(&self) {
         let Some(_writing) = self.writes.begin() else { return };
-        let _one = self.writing_records.lock().unwrap();
-        if !self.records_left_alone.load(Ordering::SeqCst) {
+        let _one = self.state_files.records.writing.lock().unwrap();
+        if !self.state_files.records.left_alone.load(Ordering::SeqCst) {
             let _ = self.write_records_locked();
         }
-        self.records_sealed.store(true, Ordering::SeqCst);
+        self.state_files.records.sealed.store(true, Ordering::SeqCst);
     }
 
     /// The newest records written; the caller holds the write lock.
@@ -362,7 +362,7 @@ impl Daemon {
             ended: self.ended_tokens.lock().unwrap().iter().cloned().collect(),
             token_key_fingerprint: Some(self.token_key.fingerprint()),
         };
-        let saved = state::save_terminals(home, &records, &mut self.records_kept.lock().unwrap());
+        let saved = state::save_terminals(home, &records, &mut self.state_files.records.kept.lock().unwrap());
         match saved {
             Ok(replaced) => {
                 say_replaced(&self.config.log, "the terminals' records", &replaced);

@@ -54,7 +54,7 @@ impl Daemon {
         link.start(rd, self.me.clone());
         let current = link.build() == self.config.build.build;
         if link.terminal_count() > 0 || (current && link.is_open()) {
-            self.holders.lock().unwrap().push(link);
+            self.holders.links.lock().unwrap().push(link);
         } else if link.is_open() {
             // An older version's holder with nothing left to drain.
             link.retire();
@@ -169,7 +169,7 @@ impl Daemon {
     pub(crate) fn left_to_a_later_release(&self, instance: u64, id: u64, name: &str) -> bool {
         let entry = self.records.lock().unwrap().get(&(instance, id)).and_then(|r| r.session.as_ref().map(|s| s.id));
         let Some(entry) = entry else { return false };
-        if !self.sessions_kept.lock().unwrap().terminals_kept_whole().contains(&entry) {
+        if !self.state_files.sessions.kept.lock().unwrap().terminals_kept_whole().contains(&entry) {
             return false;
         }
         log!(

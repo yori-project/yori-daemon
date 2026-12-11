@@ -47,22 +47,24 @@ impl Daemon {
         // A daemon that handed over leaves the file to the next one, which
         // may have read it already: what was seen meanwhile is told again by
         // the clients that saw it, once they are its.
-        let handed_over = self.records_sealed.load(Ordering::SeqCst);
-        if self.config.home.is_none() || self.records_left_alone.load(Ordering::SeqCst) || handed_over {
+        let handed_over = self.state_files.records.sealed.load(Ordering::SeqCst);
+        if self.config.home.is_none() || self.state_files.records.left_alone.load(Ordering::SeqCst) || handed_over {
             return;
         }
-        self.seen_owed.store(true, Ordering::SeqCst);
-        if self.seen_writing.swap(true, Ordering::SeqCst) {
+        self.state_files.records.seen_owed.store(true, Ordering::SeqCst);
+        if self.state_files.records.seen_writing.swap(true, Ordering::SeqCst) {
             return;
         }
         let me = self.me.clone();
         tokio::task::spawn_blocking(move || {
             let Some(d) = me.upgrade() else { return };
             loop {
-                d.seen_owed.store(false, Ordering::SeqCst);
+                d.state_files.records.seen_owed.store(false, Ordering::SeqCst);
                 d.save_records_now();
-                d.seen_writing.store(false, Ordering::SeqCst);
-                if !d.seen_owed.load(Ordering::SeqCst) || d.seen_writing.swap(true, Ordering::SeqCst) {
+                d.state_files.records.seen_writing.store(false, Ordering::SeqCst);
+                if !d.state_files.records.seen_owed.load(Ordering::SeqCst)
+                    || d.state_files.records.seen_writing.swap(true, Ordering::SeqCst)
+                {
                     return;
                 }
             }

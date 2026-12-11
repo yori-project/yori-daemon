@@ -223,7 +223,7 @@ impl Daemon {
             bail!("how a machine is dialed is set by an owner of this machine, on it, never over the network");
         }
         let change = Change::read(change)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         if self.store(|t| change.clone().apply(&mut t.clone(), &key))?? {
             self.write_trust(move |t| change.apply(t, &key).map(drop)).await?;
@@ -255,7 +255,7 @@ impl Daemon {
                  way here: turn it off from a network this machine can be reached on at its addresses"
             );
         }
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         if self.store(|t| t.clone().reach_through_relay(&key, on))?? {
             self.write_trust(move |t| t.reach_through_relay(&key, on).map(drop)).await?;
         }
@@ -266,7 +266,7 @@ impl Daemon {
     /// through it, and needs it even while its packets go direct, since its
     /// direct path is found through the relay and ends with it.
     fn reaches_through_relay(&self, conn: &Conn) -> bool {
-        let trusted = self.trusted.lock().unwrap();
+        let trusted = self.trust.let_in.lock().unwrap();
         let path = trusted.get(&conn.id).and_then(|trusted| trusted.path.as_ref());
         path.is_some_and(|path| matches!(path.remote(), Remote::Relayed { .. }))
     }

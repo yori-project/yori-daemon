@@ -34,7 +34,7 @@ impl Daemon {
     /// of this machine: keep the socket private.
     #[cfg(unix)]
     pub async fn serve_unix(self: Arc<Self>, listener: tokio::net::UnixListener) -> Result<()> {
-        let mut accepting = self.accepting.subscribe();
+        let mut accepting = self.handover.accepting.subscribe();
         loop {
             // Not while handing over in place: those who connect wait in
             // the backlog for whichever image takes them.
@@ -151,7 +151,7 @@ impl Daemon {
                     let grant = if trusted.owner { Grant::Machine } else { Grant::sessions(trusted.sessions) };
                     return in_it(grant, peer, Some(trusted.name), true);
                 }
-                let keyed = self.keyed.lock().unwrap().get(&bytes).cloned();
+                let keyed = self.trust.keyed.lock().unwrap().get(&bytes).cloned();
                 match keyed {
                     Some(grant) => in_it(grant, peer, None, false),
                     None => Caller::no_longer_allowed(&shown),
@@ -210,7 +210,7 @@ impl Daemon {
     fn note_seen(&self, key: PublicKey) {
         let (Some(me), Ok(runtime)) = (self.me.upgrade(), tokio::runtime::Handle::try_current()) else { return };
         runtime.spawn(async move {
-            let _one = me.changing_trust.lock().await;
+            let _one = me.trust.changing.lock().await;
             let identity = me.identity.clone();
             let now = identity::now();
             let written = tokio::task::spawn_blocking(move || {
@@ -287,7 +287,7 @@ impl Daemon {
         let (rd, wr, speech, capabilities) = opened.into_parts();
         let (at, said) = ((path, caller), (name, capabilities));
         let served = self.clone().serve_as(rd, wr, id, said, speech, grant, peer, at, registering).await;
-        self.member_ids.lock().unwrap().remove(&id);
+        self.trust.member_ids.lock().unwrap().remove(&id);
         Ok(served)
     }
 
@@ -296,7 +296,7 @@ impl Daemon {
     fn keep_chosen_grant(&self, by_trust: bool, peer: Peer, grant: &Grant) {
         let (false, Peer::Key { key, network: false }) = (by_trust, peer) else { return };
         {
-            let mut keyed = self.keyed.lock().unwrap();
+            let mut keyed = self.trust.keyed.lock().unwrap();
             if keyed.len() < MAX_KEYED || keyed.contains_key(key.as_bytes()) {
                 keyed.insert(*key.as_bytes(), grant.clone());
             }
@@ -318,7 +318,7 @@ impl Daemon {
         name: String,
     ) -> std::result::Result<(Grant, String, Option<tokio::sync::MutexGuard<'_, ()>>), String> {
         let (true, Peer::Key { key, .. }) = (by_trust, peer) else { return Ok((grant, name, None)) };
-        let guard = self.changing_trust.lock().await;
+        let guard = self.trust.changing.lock().await;
         match self.identity.admit(&key) {
             Ok(t) => {
                 let grant = if t.owner { Grant::Machine } else { Grant::sessions(t.sessions) };
@@ -345,7 +345,7 @@ impl Daemon {
 
     /// A member id no open connection has: random, never 0.
     fn new_member_id(&self) -> u64 {
-        let mut ids = self.member_ids.lock().unwrap();
+        let mut ids = self.trust.member_ids.lock().unwrap();
         loop {
             let id = session::random_id();
             if id != 0 && ids.insert(id) {

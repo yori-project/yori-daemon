@@ -4,11 +4,11 @@
 //! handover that failed. Each runs off the async threads: the relay reads and
 //! writes files.
 
-use super::{Bounds, ChatBounds, ChatRelays, Roles, SessionNow, Setup, WallClock};
-use crate::log::{Log, log};
+use super::{Bounds, ChatRelays, Roles, SessionNow, Setup, WallClock};
+use crate::config::Config;
+use crate::log::log;
 use crate::{Daemon, TaskGuard};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use yori_net::DeviceKey;
@@ -19,23 +19,19 @@ const TEND_EVERY: Duration = Duration::from_secs(60 * 60);
 
 impl ChatRelays {
     /// The relays of `daemon`, whose trust store says who has a role,
-    /// keeping chats in `home` and holding as much as `bounds` says.
-    pub(crate) fn of(
-        daemon: Weak<Daemon>,
-        home: Option<&Path>,
-        bounds: ChatBounds,
-        device_key: Result<DeviceKey, String>,
-        log: Log,
-    ) -> Arc<ChatRelays> {
+    /// keeping chats in `config`'s home and holding as much as its chat
+    /// bounds say.
+    pub(crate) fn of(daemon: Weak<Daemon>, config: &Config, device_key: Result<DeviceKey, String>) -> Arc<ChatRelays> {
         let of = daemon.clone();
         let roles = Arc::new(move |session| of.upgrade().and_then(|daemon| daemon.chat_roles(session)));
         let session_now = Arc::new(move |session| match daemon.upgrade() {
             Some(daemon) => daemon.chat_session_now(session),
             None => SessionNow::Ended,
         });
-        let bounds = Bounds::of(bounds);
+        let (bounds, log) = (Bounds::of(config.chat_bounds), config.log.clone());
         let disk = Arc::new(super::disk::OnDisk);
-        ChatRelays::new(home, device_key, Setup { clock: Arc::new(WallClock), bounds, roles, session_now, log, disk })
+        let setup = Setup { clock: Arc::new(WallClock), bounds, roles, session_now, log, disk };
+        ChatRelays::new(config.home.as_deref(), device_key, setup)
     }
 }
 
@@ -70,7 +66,7 @@ impl Daemon {
         owners.extend(self.identity.device_key().ok().map(|own| key(&own.public())));
         let owned = owners.iter().map(|owner| (*owner, Role::Owner));
         let mut with_a_role: BTreeMap<ChatDevice, Role> = members.chain(owned).collect();
-        for (keyed, grant) in self.keyed.lock().unwrap().iter() {
+        for (keyed, grant) in self.trust.keyed.lock().unwrap().iter() {
             let Some(role) = grant.role_in(session) else { continue };
             if grant.owns_machine() {
                 owners.insert(*keyed);

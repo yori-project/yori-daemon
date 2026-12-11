@@ -131,7 +131,7 @@ impl Daemon {
         for why in &read.unseen {
             log!(self.config.log, "yori: {}: {why}", file(home).display());
         }
-        *self.writing_structure.lock().unwrap() = Some(read.kept);
+        *self.state_files.structure.writing.lock().unwrap() = Some(read.kept);
         self.sessions.lock().unwrap().kept_structure(read.file);
     }
 
@@ -156,7 +156,7 @@ impl Daemon {
     /// The structure file is left as it is, for `why`: never written, and
     /// every edit refused, saying so.
     fn leave_structure_alone(&self, home: &Path, why: LeftAlone) {
-        self.structure_left_alone.store(true, Ordering::SeqCst);
+        self.state_files.structure.left_alone.store(true, Ordering::SeqCst);
         let why = match self.note_left_alone(FileLeftAlone { kind: body::kind(), why }) {
             LeftAlone::NewerMajor(format) => {
                 format!("is a later release's (file major {format}; this release reads {FORMAT})")
@@ -187,7 +187,7 @@ impl Daemon {
             }
             Err(moving) => {
                 self.note_set_aside(&body::kind(), None);
-                self.structure_left_alone.store(true, Ordering::SeqCst);
+                self.state_files.structure.left_alone.store(true, Ordering::SeqCst);
                 let why = "this machine's structure file can't be read, nor moved aside".to_string();
                 log!(
                     self.config.log,
@@ -204,10 +204,10 @@ impl Daemon {
     /// that come while a write is waiting to start need none of their own:
     /// it writes the newest.
     pub(crate) fn save_structure(&self) {
-        if self.config.home.is_none() || self.structure_left_alone.load(Ordering::SeqCst) {
+        if self.config.home.is_none() || self.state_files.structure.left_alone.load(Ordering::SeqCst) {
             return;
         }
-        if self.structure_due.swap(true, Ordering::SeqCst) {
+        if self.state_files.structure.due.swap(true, Ordering::SeqCst) {
             return;
         }
         let me = self.me.clone();
@@ -216,24 +216,26 @@ impl Daemon {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn_blocking(move || {
                 if let Some(d) = me.upgrade() {
-                    d.structure_due.store(false, Ordering::SeqCst);
+                    d.state_files.structure.due.store(false, Ordering::SeqCst);
                     d.save_structure_now();
                 }
             });
         } else {
-            self.structure_due.store(false, Ordering::SeqCst);
+            self.state_files.structure.due.store(false, Ordering::SeqCst);
         }
     }
 
     /// [`Daemon::save_structure`], now: one write at a time, of the newest.
     pub(crate) fn save_structure_now(&self) {
         let Some(home) = &self.config.home else { return };
-        if self.structure_left_alone.load(Ordering::SeqCst) || self.structure_sealed.load(Ordering::SeqCst) {
+        if self.state_files.structure.left_alone.load(Ordering::SeqCst)
+            || self.state_files.structure.sealed.load(Ordering::SeqCst)
+        {
             return;
         }
         let Some(_writing) = self.writes.begin() else { return };
-        let mut carried = self.writing_structure.lock().unwrap();
-        if self.structure_sealed.load(Ordering::SeqCst) {
+        let mut carried = self.state_files.structure.writing.lock().unwrap();
+        if self.state_files.structure.sealed.load(Ordering::SeqCst) {
             return;
         }
         let (kept, mark) = self.sessions.lock().unwrap().structure_file();
@@ -261,23 +263,24 @@ impl Daemon {
     /// lost).
     pub(crate) fn seal_structure(&self) {
         let writing = self.writes.begin();
-        let mut carried = self.writing_structure.lock().unwrap();
+        let mut carried = self.state_files.structure.writing.lock().unwrap();
         let (kept, mark) = {
             let mut sessions = self.sessions.lock().unwrap();
             sessions.seal_structure();
             sessions.structure_file()
         };
-        let writes = !self.structure_left_alone.load(Ordering::SeqCst) && !self.structure_sealed.load(Ordering::SeqCst);
+        let writes = !self.state_files.structure.left_alone.load(Ordering::SeqCst)
+            && !self.state_files.structure.sealed.load(Ordering::SeqCst);
         if let (Some(home), true, Some(_)) = (&self.config.home, writes, &writing) {
             self.write_structure(home, &kept, mark, &mut carried);
         }
-        self.structure_sealed.store(true, Ordering::SeqCst);
+        self.state_files.structure.sealed.store(true, Ordering::SeqCst);
     }
 
     /// A handover that failed: this daemon takes edits and writes the
     /// structure again.
     pub(crate) fn unseal_structure(&self) {
-        self.structure_sealed.store(false, Ordering::SeqCst);
+        self.state_files.structure.sealed.store(false, Ordering::SeqCst);
         self.sessions.lock().unwrap().unseal_structure();
         self.save_structure();
     }

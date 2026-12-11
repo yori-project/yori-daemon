@@ -251,7 +251,7 @@ impl Daemon {
         // Those expired go first, each one's waiter told, so they leave
         // room and none is taken away unsaid.
         self.take_expired_away().await?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let until = identity::now() + u64::from(expires);
         let (invite, code) = self
             .write_trust(move |t| {
@@ -333,7 +333,7 @@ impl Daemon {
     /// is refused.
     pub(crate) async fn invite_remove(&self, conn: &Conn, invite: u64) -> Result<()> {
         self.invites_owner_only(conn)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let gone = self.write_trust(move |t| t.remove_invite(invite)).await?;
         drop(_one);
         log!(self.config.log, "yori: invite {} was taken away", show_id(gone.id));

@@ -223,7 +223,7 @@ impl Daemon {
             let sessions = self.sessions.lock().unwrap();
             (sessions.terminals(), sessions.held().into_iter().map(|(.., entry)| entry.id).collect::<Vec<u64>>())
         };
-        let kept_whole = self.sessions_kept.lock().unwrap().terminals_kept_whole().clone();
+        let kept_whole = self.state_files.sessions.kept.lock().unwrap().terminals_kept_whole().clone();
         let running = |id: u64| all.iter().any(|t| t.id() == id && t.is_running());
         let may_run = |id: u64| held.contains(&id) || kept_whole.contains(&id) || running(id);
         for h in &all {

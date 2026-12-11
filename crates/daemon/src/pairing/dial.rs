@@ -188,7 +188,7 @@ impl Daemon {
         let addresses: Vec<String> = address.address().into_iter().map(str::to_string).chain(told.cloned()).collect();
         let called = name.unwrap_or_else(|| theirs.clone());
         let machine = {
-            let _one = self.changing_trust.lock().await;
+            let _one = self.trust.changing.lock().await;
             let now = crate::identity::now();
             self.write_trust(move |t| {
                 let new = NewMachine { key: peer, name: &called, addresses: &addresses, gives: Gives::Owner };

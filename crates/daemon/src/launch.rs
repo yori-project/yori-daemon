@@ -30,13 +30,13 @@ const HOLDER_START_WAIT: Duration = Duration::from_secs(60);
 impl Daemon {
     /// The holder new terminals start in: this build's, started if needed.
     pub(crate) async fn current_holder(&self) -> Result<Arc<Link>> {
-        let _one = self.launching.lock().await;
+        let _one = self.holders.launching.lock().await;
         let mine = &self.config.build.build;
-        if let Some(link) = self.holders.lock().unwrap().iter().find(|l| l.build() == mine && l.is_open()) {
+        if let Some(link) = self.holders.links.lock().unwrap().iter().find(|l| l.build() == mine && l.is_open()) {
             return Ok(link.clone());
         }
         let link = self.launch().await.context("starting a holder")?;
-        self.holders.lock().unwrap().push(link.clone());
+        self.holders.links.lock().unwrap().push(link.clone());
         Ok(link)
     }
 
@@ -60,7 +60,7 @@ impl Daemon {
                 let serving = tokio::spawn(async move {
                     let _ = held.serve(r, w).await;
                 });
-                self.in_process_holders.lock().unwrap().push(serving);
+                self.holders.in_process.lock().unwrap().push(serving);
                 let (r, w) = tokio::io::split(ours);
                 self.connect_new(r, w, None).await
             }
@@ -79,7 +79,7 @@ impl Daemon {
                     let _ = std::fs::remove_file(&socket);
                     let _ = std::fs::remove_file(holder::major_file(&socket));
                 });
-                self.in_process_holders.lock().unwrap().push(serving);
+                self.holders.in_process.lock().unwrap().push(serving);
                 let (r, w) = tokio::net::UnixStream::connect(&path).await?.into_split();
                 self.connect_new(r, w, Some(path)).await
             }
@@ -193,7 +193,7 @@ impl Daemon {
             let _ = child.start_kill();
         }
         // Reap it whenever it exits; this daemon is its parent.
-        self.reapers.lock().unwrap().push(TaskGuard::spawn(async move {
+        self.holders.reapers.lock().unwrap().push(TaskGuard::spawn(async move {
             let _ = child.wait().await;
         }));
         if !ready {
@@ -258,13 +258,13 @@ impl Daemon {
     /// [`Daemon::prune_builds`], here and now (off the async threads).
     fn prune_builds_now(&self) {
         let (Launch::Process { .. }, Some(home)) = (&self.config.launch, &self.config.home) else { return };
-        let _one = self.pruning.lock().unwrap();
+        let _one = self.handover.pruning.lock().unwrap();
         let mut keep = BTreeSet::from([self.config.build.build.clone()]);
-        keep.extend(self.holders.lock().unwrap().iter().map(|l| l.build().to_string()));
+        keep.extend(self.holders.links.lock().unwrap().iter().map(|l| l.build().to_string()));
         // The build a restart in place is about to exec.
-        keep.extend(self.in_place.lock().unwrap().iter().map(|p| p.successor.build.clone()));
-        keep.extend(self.released.lock().unwrap().iter().map(|l| l.build().to_string()));
-        for u in self.unanswered.lock().unwrap().values() {
+        keep.extend(self.handover.in_place.lock().unwrap().iter().map(|p| p.successor.build.clone()));
+        keep.extend(self.handover.released.lock().unwrap().iter().map(|l| l.build().to_string()));
+        for u in self.holders.unanswered.lock().unwrap().values() {
             if u.info.build == "?" {
                 return;
             }

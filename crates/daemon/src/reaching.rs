@@ -43,7 +43,7 @@ impl Daemon {
     /// are unreachable and that has been said.
     pub(crate) fn start_reaching(&self, path: PathBuf, wait: Duration, failed: bool) {
         let daemon = self.me.clone();
-        let mut reaching = self.reaching.lock().unwrap();
+        let mut reaching = self.holders.reaching.lock().unwrap();
         reaching.retain(|_, t| !t.is_finished());
         let task = TaskGuard::spawn(Self::reach(daemon, path.clone(), wait, failed));
         // Never two at one holder: a task still there is finishing (its
@@ -59,7 +59,7 @@ impl Daemon {
                 tokio::time::sleep(wait).await;
             }
             let Some(d) = daemon.upgrade() else { return };
-            if !d.handing_over.load(Ordering::SeqCst) {
+            if !d.handover.under_way.load(Ordering::SeqCst) {
                 let (introduced, why, never) = match tokio::net::UnixStream::connect(&path).await {
                     Err(e)
                         if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) =>
@@ -109,7 +109,7 @@ impl Daemon {
         never: bool,
         first: bool,
     ) -> bool {
-        let mut unanswered = self.unanswered.lock().unwrap();
+        let mut unanswered = self.holders.unanswered.lock().unwrap();
         let Some(u) = unanswered.get_mut(path) else { return false };
         let now_never = never && !u.never;
         u.never = never;
@@ -143,7 +143,7 @@ impl Daemon {
     /// that lock, until its terminals (those no record names among them)
     /// are back, so none of them is let go here.
     async fn never_answers(&self) {
-        let _one = self.adopting.lock().await;
+        let _one = self.holders.adopting.lock().await;
         self.release_held(None, "no holder that may have it is left");
     }
 
@@ -160,12 +160,12 @@ impl Daemon {
         rd: yori_proto::holder::Reader<R>,
         failed: bool,
     ) -> bool {
-        let _one = self.adopting.lock().await;
-        if self.handing_over.load(Ordering::SeqCst) {
+        let _one = self.holders.adopting.lock().await;
+        if self.handover.under_way.load(Ordering::SeqCst) {
             link.release();
             return false;
         }
-        let Some(u) = self.unanswered.lock().unwrap().remove(path) else {
+        let Some(u) = self.holders.unanswered.lock().unwrap().remove(path) else {
             link.release();
             return true;
         };
@@ -202,8 +202,8 @@ impl Daemon {
     /// The holder on `path` no longer accepts connections: it died, and its
     /// terminals (with it) are lost.
     async fn holder_died(&self, path: &Path, why: &str) {
-        let _one = self.adopting.lock().await;
-        let Some(u) = self.unanswered.lock().unwrap().remove(path) else { return };
+        let _one = self.holders.adopting.lock().await;
+        let Some(u) = self.holders.unanswered.lock().unwrap().remove(path) else { return };
         crate::holder::remove_dead(path);
         for s in &u.terminals {
             log!(self.config.log, "yori: terminal {} was lost: its holder is gone ({why})", s.address());
@@ -228,7 +228,7 @@ impl Daemon {
         let terminals = link.gone();
         // So the holder sees this connection end and takes the next one.
         link.close_writer();
-        self.holders.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
+        self.holders.links.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
         if terminals.is_empty() {
             return;
         }
@@ -270,7 +270,7 @@ impl Daemon {
         problem: String,
     ) {
         let info = HolderInfo { terminals: 0, problem: Some(problem), ..link.holder_info() };
-        let mut unanswered = self.unanswered.lock().unwrap();
+        let mut unanswered = self.holders.unanswered.lock().unwrap();
         let u = unanswered.entry(path.clone()).or_insert(Unanswered {
             info,
             terminals: Vec::new(),
@@ -332,7 +332,7 @@ impl Daemon {
         link.start(rd, self.me.clone());
         let current = link.build() == self.config.build.build;
         if link.terminal_count() > 0 || (current && link.is_open()) {
-            self.holders.lock().unwrap().push(link);
+            self.holders.links.lock().unwrap().push(link);
         } else if link.is_open() {
             link.retire();
         }

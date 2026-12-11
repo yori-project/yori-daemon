@@ -66,7 +66,12 @@ impl Daemon {
         for s in saved.into_values() {
             let path = s.socket.as_ref().map(|name| holder::dir(home).join(name));
             let waiting = path.filter(|p| {
-                self.unanswered.lock().unwrap().get(p).is_some_and(|u| u.instance.is_none_or(|i| i == s.instance))
+                self.holders
+                    .unanswered
+                    .lock()
+                    .unwrap()
+                    .get(p)
+                    .is_some_and(|u| u.instance.is_none_or(|i| i == s.instance))
             });
             match waiting {
                 Some(path) => kept.push((path, s)),
@@ -88,7 +93,7 @@ impl Daemon {
             let s = self.sessions.lock().unwrap();
             (s.iter().count(), s.terminals().len())
         };
-        let holders = self.holders.lock().unwrap().len();
+        let holders = self.holders.links.lock().unwrap().len();
         if terminals > 0 || holders > 0 {
             log!(
                 self.config.log,
@@ -110,11 +115,11 @@ impl Daemon {
             Ok(state::Loaded::None) => return Ok((false, BTreeMap::new())),
             Ok(state::Loaded::Read { value, kept, .. }) => {
                 self.say_not_understood(&state::restart_file(home), kept.not_understood());
-                *self.restart_kept.lock().unwrap() = kept;
+                *self.state_files.restart.kept.lock().unwrap() = kept;
                 value
             }
             Ok(state::Loaded::LeftAlone(file)) => {
-                self.restart_left_alone.store(true, Ordering::SeqCst);
+                self.state_files.restart.left_alone.store(true, Ordering::SeqCst);
                 let why = self.note_left_alone(file);
                 let path = state::restart_file(home);
                 let rebuilt = "screens are rebuilt from the holders' output";
@@ -163,7 +168,8 @@ impl Daemon {
             problem: Some(why),
         };
         let instance = introduced.map(|h| h.hello.instance);
-        self.unanswered
+        self.holders
+            .unanswered
             .lock()
             .unwrap()
             .insert(path.to_path_buf(), Unanswered { info, terminals: Vec::new(), instance, never });
@@ -225,7 +231,7 @@ impl Daemon {
     /// which then says what it is: the holder its saved screen names (its
     /// instance, and its build).
     fn waits_for_its_holder(&self, path: &Path, t: Arc<Terminal>, (instance, build): (u64, &str)) {
-        if let Some(u) = self.unanswered.lock().unwrap().get_mut(path) {
+        if let Some(u) = self.holders.unanswered.lock().unwrap().get_mut(path) {
             u.terminals.push(t);
             u.instance = Some(instance);
             if u.info.build == "?" {
@@ -264,7 +270,8 @@ impl Daemon {
     /// understand: its screens are the ones read.
     pub(crate) async fn write_unreachable_screens(&self, reached: &[Arc<Terminal>]) {
         let Some(home) = self.config.home.clone() else { return };
-        if self.handing_over.load(Ordering::SeqCst) || self.restart_left_alone.load(Ordering::SeqCst) {
+        if self.handover.under_way.load(Ordering::SeqCst) || self.state_files.restart.left_alone.load(Ordering::SeqCst)
+        {
             return;
         }
         let all = self.sessions.lock().unwrap().terminals();
@@ -277,7 +284,7 @@ impl Daemon {
             if unreachable.is_empty() {
                 state::consumed_restart(&home);
                 // Gone with the file: the next one is a new file.
-                *me.restart_kept.lock().unwrap() = state::RestartKept::default();
+                *me.state_files.restart.kept.lock().unwrap() = state::RestartKept::default();
                 return Ok(());
             }
             let screens = unreachable.iter().map(|s| s.saved()).collect();
@@ -294,7 +301,7 @@ impl Daemon {
     /// Save `restart` in `home`, carrying what the file read held, and say
     /// each item kept whole that one of this release's replaced.
     fn save_restart(&self, home: &Path, restart: &state::Restart) -> Result<()> {
-        let replaced = state::save_restart(home, restart, &mut self.restart_kept.lock().unwrap())?;
+        let replaced = state::save_restart(home, restart, &mut self.state_files.restart.kept.lock().unwrap())?;
         say_replaced(&self.config.log, "the restart file", &replaced);
         Ok(())
     }

@@ -23,7 +23,7 @@ impl Daemon {
     /// other is gone.
     pub(crate) async fn bring_back(&self) {
         let left = std::mem::take(&mut *self.kept_terminals.lock().unwrap());
-        let waiting: BTreeSet<PathBuf> = self.unanswered.lock().unwrap().keys().cloned().collect();
+        let waiting: BTreeSet<PathBuf> = self.holders.unanswered.lock().unwrap().keys().cloned().collect();
         let maybe = self.may_have_unrecorded();
         let home = self.config.home.clone().unwrap_or_default();
         for (session, entry) in left.into_values() {
@@ -94,7 +94,7 @@ impl Daemon {
             // the screens are written: one that exited meanwhile keeps its.
             let _ = tokio::task::spawn_blocking(move || {
                 let Some(_writing) = me.writes.begin() else { return };
-                let _one = me.writing_sessions.lock().unwrap();
+                let _one = me.state_files.sessions.writing.lock().unwrap();
                 let mut listed: BTreeSet<u64> = me
                     .sessions
                     .lock()
@@ -106,7 +106,7 @@ impl Daemon {
                     .collect();
                 // A later release's entries this one keeps whole may be of
                 // exited terminals: their screens are that release's.
-                listed.extend(me.sessions_kept.lock().unwrap().terminals_kept_whole());
+                listed.extend(me.state_files.sessions.kept.lock().unwrap().terminals_kept_whole());
                 state::prune_screens(&home, &listed);
             })
             .await;

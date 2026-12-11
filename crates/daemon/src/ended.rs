@@ -80,7 +80,7 @@ impl Daemon {
     /// answered as no holder this daemon can speak to (another protocol
     /// generation, or a hang-up with no hello).
     pub(crate) fn may_have_unrecorded(&self) -> bool {
-        self.unanswered.lock().unwrap().values().any(|u| !u.never)
+        self.holders.unanswered.lock().unwrap().values().any(|u| !u.never)
     }
 
     /// The kept terminal `k` its session held is lost (no holder that may
@@ -128,7 +128,7 @@ impl Daemon {
         // holder isn't told to forget it, so the holder keeps how it ended,
         // and the next daemon lists it exited as one that ended while no
         // daemon ran.
-        if self.sessions_sealed.load(Ordering::SeqCst) {
+        if self.state_files.sessions.sealed.load(Ordering::SeqCst) {
             log!(self.config.log, "yori: a terminal ended as this daemon handed over: the next daemon lists it");
             return;
         }
@@ -141,7 +141,7 @@ impl Daemon {
         if link.forget(id) {
             // Its last terminal: the holder exits now, and once no holder
             // of its build is left, the build's copy goes.
-            self.holders.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
+            self.holders.links.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
             self.prune_builds();
         }
         // Last, so its session has it as exited only once all that is done.
@@ -186,7 +186,7 @@ impl Daemon {
                 // listed: a `Remove` (made in memory under this lock) that
                 // came first leaves no screen behind, and a start's pruning
                 // (under it too) sees this one listed.
-                let _one = d.writing_sessions.lock().unwrap();
+                let _one = d.state_files.sessions.writing.lock().unwrap();
                 if d.is_listed(&t) {
                     match t.last_screen() {
                         Some(redraw) => {
@@ -248,7 +248,7 @@ impl Daemon {
     /// terminal, no exec) exits, as after its last terminal.
     pub(crate) fn exec_ended(&self, link: &Arc<Link>) {
         if link.retire_if_idle() {
-            self.holders.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
+            self.holders.links.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
             self.prune_builds();
         }
     }

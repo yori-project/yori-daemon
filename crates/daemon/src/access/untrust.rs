@@ -39,7 +39,7 @@ impl Daemon {
         check: bool,
     ) -> Result<Untrusted> {
         self.machine_owner_only(conn)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find(who))??;
         let session = match session {
             Some(s) => Some(self.session_named(s)?),
@@ -118,7 +118,7 @@ impl Daemon {
                 bail!("a member is a viewer or an editor: an owner of this machine is a device paired with it")
             }
         };
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find(who))??;
         let session = self.session_named(session)?;
         let label = self.session_label(session);
@@ -149,7 +149,8 @@ impl Daemon {
         };
         log!(self.config.log, "yori: {name} ({}) is {word} of {label} now", key.fingerprint().short());
         let now = self.identity.trusted(&key);
-        let live: Vec<TrustedConn> = self.trusted.lock().unwrap().values().filter(|c| c.key == key).cloned().collect();
+        let live: Vec<TrustedConn> =
+            self.trust.let_in.lock().unwrap().values().filter(|c| c.key == key).cloned().collect();
         // Who lowered them, for what control news says.
         let by = conn.who(Role::Owner);
         futures_util::future::join_all(live.into_iter().map(|c| self.apply_trust_by(c, now.as_ref(), Some(&by)))).await;
@@ -183,7 +184,7 @@ impl Daemon {
         if !conn.grant.roles().unwrap_or_default().contains_key(&session) {
             bail!("you have no role in {label} to give up");
         }
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let (name, effect) = self.untrust_effect(&key, Some(session))?;
         let _changing = self.changing_key(&key);
         // It goes on listening until those cut off have been told why.
@@ -242,7 +243,7 @@ impl Daemon {
         let taken = copy.untrust(key, session)?;
         let trusted = trusted_in(&copy, key);
         let (mut disconnected, mut kept) = (Vec::new(), Vec::new());
-        for c in self.trusted.lock().unwrap().values().filter(|c| c.key == *key) {
+        for c in self.trust.let_in.lock().unwrap().values().filter(|c| c.key == *key) {
             if loses_everything(&c.conn.grant, trusted.as_ref()) {
                 disconnected.push(c.clone());
             } else {
@@ -337,7 +338,7 @@ impl Closing {
     pub(crate) async fn end(self) {
         let Some(d) = self.daemon.upgrade() else { return };
         drop(self);
-        let n = *d.trust_changed.borrow();
+        let n = *d.trust.changed.borrow();
         d.until_listening_decided(n).await;
     }
 }

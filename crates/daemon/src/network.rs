@@ -108,7 +108,7 @@ impl Daemon {
     /// keeps it; in-process daemons don't call this, and never listen).
     pub fn listen_on_the_network(self: &Arc<Self>) -> OnTheNetwork {
         let me = Arc::downgrade(self);
-        let mut changed = self.trust_changed.subscribe();
+        let mut changed = self.trust.changed.subscribe();
         self.listening.lock().unwrap().supervised = true;
         let task = TaskGuard::spawn(async move {
             let mut bound: Vec<Bound> = Vec::new();
@@ -117,7 +117,7 @@ impl Daemon {
                 let seen = *changed.borrow_and_update();
                 let retry = daemon.listen_as_wanted(&mut bound);
                 // Whoever changed the trust store waits for this.
-                daemon.listened_as_of.send_replace(seen);
+                daemon.trust.listened_as_of.send_replace(seen);
                 drop(daemon);
                 if retry {
                     tokio::select! {
@@ -310,7 +310,7 @@ impl Daemon {
     /// for it: the number of the change, for [`Daemon::until_listening_decided`].
     pub(crate) fn decide_listening_again(&self) -> u64 {
         let mut n = 0;
-        self.trust_changed.send_modify(|g| {
+        self.trust.changed.send_modify(|g| {
             *g += 1;
             n = *g;
         });
@@ -322,7 +322,7 @@ impl Daemon {
         if !self.listening.lock().unwrap().supervised {
             return;
         }
-        let mut applied = self.listened_as_of.subscribe();
+        let mut applied = self.trust.listened_as_of.subscribe();
         let _ = tokio::time::timeout(SETTLE_WAIT, applied.wait_for(|a| *a >= n)).await;
     }
 }

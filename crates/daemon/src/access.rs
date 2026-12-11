@@ -54,7 +54,7 @@ impl Daemon {
         if conn.peer.is_network() {
             bail!("a new key is made only on this machine, never over the network");
         }
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let identity = self.identity.clone();
         let key = tokio::task::spawn_blocking(move || identity.new_key()).await??;
         let info = self.identity.info(&key.public());
@@ -85,7 +85,8 @@ impl Daemon {
             (false, None) => None,
         };
         let connections = self
-            .trusted
+            .trust
+            .let_in
             .lock()
             .unwrap()
             .values()
@@ -171,7 +172,7 @@ impl Daemon {
             bail!("trust is added only on this machine, never over the network");
         }
         let key = PublicKey::from_bytes(key)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let name = name.to_string();
         let device =
             self.write_trust(move |t| Ok(t.add_device(key, &name, Added::Ssh, identity::now())?.clone())).await?;
@@ -182,7 +183,7 @@ impl Daemon {
     /// `TrustName`: call a device or member something else here.
     pub(crate) async fn trust_name(&self, conn: &Conn, who: &str, name: &str) -> Result<()> {
         self.machine_owner_only(conn)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find(who))??;
         let name = name.to_string();
         self.write_trust(move |t| t.rename(&key, &name)).await
@@ -257,7 +258,7 @@ impl Daemon {
     /// shared isn't known, and nothing is told.
     pub(crate) fn reshare(&self) {
         let Some(mut shared) = self.identity.read(Trust::sessions_with_members) else { return };
-        for grant in self.keyed.lock().unwrap().values() {
+        for grant in self.trust.keyed.lock().unwrap().values() {
             shared.extend(grant.roles().unwrap_or_default().into_keys());
         }
         self.sessions.lock().unwrap().set_shared(shared);
@@ -294,12 +295,13 @@ impl Daemon {
             Role::Editor => TrustRole::Editor,
             Role::Owner => bail!("a member is a viewer or an editor"),
         };
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let _changing = self.changing_key(key);
         let (key, name) = (*key, name.to_string());
         self.write_trust(move |t| t.give(key, &name, session, role, None, identity::now())).await?;
         let now = self.identity.trusted(&key);
-        let live: Vec<TrustedConn> = self.trusted.lock().unwrap().values().filter(|c| c.key == key).cloned().collect();
+        let live: Vec<TrustedConn> =
+            self.trust.let_in.lock().unwrap().values().filter(|c| c.key == key).cloned().collect();
         futures_util::future::join_all(live.into_iter().map(|c| self.apply_trust(c, now.as_ref()))).await;
         Ok(())
     }

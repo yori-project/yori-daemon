@@ -4,18 +4,20 @@
 
 use crate::config::{self, Config, Launch};
 use crate::events::Events;
+use crate::handover::handover_state::HandoverState;
+use crate::holder_links::HolderLinks;
 use crate::identity::Identity;
-use crate::key_changing::ChangingKeys;
 use crate::log::log;
 use crate::session::Sessions;
+use crate::state_files::StateFiles;
 use crate::state_writes::Writes;
 use crate::terminal_token::TokenKey;
+use crate::trust_state::TrustState;
 use crate::{
     Daemon, chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees,
 };
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::watch;
 use yori_proto::MemoryGuard;
@@ -87,58 +89,24 @@ impl Daemon {
         Ok(daemon)
     }
 
+    /// A daemon made from `config`, holding nothing yet.
     pub(crate) fn with(config: Config) -> Arc<Self> {
         let events = Events::new();
         let history =
             history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
-        // Said once the daemon listens ([`Daemon::limits_said`]).
-        let (identity, mut said) = Identity::load(config.home.as_deref().or(config.identity.as_deref()));
-        said.extend(config::for_tests_said(&config));
-        let (token_key, token_said) = TokenKey::of_home(config.home.as_deref());
-        said.extend(token_said);
+        let (identity, said, token_key) = Self::identity_and_notes(&config);
         // A later release's trust store, left as it is from the start.
         let left_alone = identity.left_alone().into_iter().collect();
         let join_log = config.log.clone();
         let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
-        let repositories = worktrees::Repositories::new(
-            config.places.home.clone(),
-            config.home.clone(),
-            worktrees::Bounds::REAL,
-            config.log.clone(),
-        );
-        let worktree_generations = worktrees::Generations::new(config.home.clone(), config.log.clone());
-        let worktree_sizes = worktrees::Sizes::new(config.home.clone(), config.log.clone());
         let relay_device_key = identity.device_key();
         Arc::new_cyclic(|me: &Weak<Daemon>| Daemon {
             me: me.clone(),
-            sessions: Mutex::new(
-                Sessions::with_events(events.clone())
-                    .with_history(history.clone())
-                    .on_removed({
-                        // Whether it ended is decided off the sessions'
-                        // lock, and what it had goes with it only then.
-                        let me = me.clone();
-                        Arc::new(move |id| {
-                            if let (Some(d), Ok(runtime)) = (me.upgrade(), tokio::runtime::Handle::try_current()) {
-                                runtime.spawn(async move { d.session_removed(id).await });
-                            }
-                        })
-                    })
-                    .on_structure({
-                        // Written off the sessions' lock, the newest each time.
-                        let me = me.clone();
-                        Arc::new(move || {
-                            if let Some(d) = me.upgrade() {
-                                d.save_structure();
-                            }
-                        })
-                    }),
-            ),
+            sessions: Mutex::new(Self::sessions_telling(me, &events, &history)),
             events,
             history,
             identity: Arc::new(identity),
-            trusted: Mutex::new(BTreeMap::new()),
-            keyed: Mutex::new(BTreeMap::new()),
+            trust: TrustState::new(),
             helpers_starting: tokio::sync::Mutex::new(()),
             ended_tokens: Mutex::new(std::collections::VecDeque::new()),
             unknown_programs: Mutex::new(BTreeMap::new()),
@@ -146,11 +114,6 @@ impl Daemon {
             starts_in_flight: Default::default(),
             conns: Mutex::new(BTreeMap::new()),
             moving: tokio::sync::Mutex::new(()),
-            member_ids: Mutex::new(BTreeSet::new()),
-            changing_keys: ChangingKeys::default(),
-            changing_trust: tokio::sync::Mutex::new(()),
-            trust_changed: watch::channel(0).0,
-            listened_as_of: watch::channel(0).0,
             listening: Mutex::new(network::Listening::default()),
             forwards: crate::forwards::Forwards::new(config.forward_addresses.clone()),
             pairings: Mutex::new(pairing::Pairings::default()),
@@ -158,57 +121,20 @@ impl Daemon {
             join_refusals,
             member_starts: Mutex::new(BTreeMap::new()),
             conversation_starts: Default::default(),
-            holders: Mutex::new(Vec::new()),
-            unanswered: Mutex::new(BTreeMap::new()),
-            reaching: Mutex::new(BTreeMap::new()),
-            adopting: tokio::sync::Mutex::new(()),
-            chat_relays: chat_relay::ChatRelays::of(
-                me.clone(),
-                config.home.as_deref(),
-                config.chat_bounds,
-                relay_device_key,
-                config.log.clone(),
-            ),
+            holders: HolderLinks::default(),
+            chat_relays: chat_relay::ChatRelays::of(me.clone(), &config, relay_device_key),
             chat_tending: Mutex::new(None),
-            repositories,
-            worktree_generations,
-            worktree_sizes,
+            worktrees_kept: worktrees::Kept::of(&config),
             left_alone: Mutex::new(left_alone),
             set_aside: Mutex::new(Vec::new()),
-            restart_left_alone: AtomicBool::new(false),
-            restart_kept: Mutex::new(state::RestartKept::default()),
             lost: Mutex::new(Vec::new()),
             ended: Mutex::new(Vec::new()),
             records: Mutex::new(BTreeMap::new()),
             port_lookups: Arc::new(crate::ports::Lookups::new(config.log.clone())),
-            writing_records: Mutex::new(()),
-            seen_owed: AtomicBool::new(false),
-            seen_writing: AtomicBool::new(false),
-            records_left_alone: AtomicBool::new(false),
-            records_kept: Mutex::new(state::TerminalsKept::default()),
-            records_sealed: AtomicBool::new(false),
+            state_files: StateFiles::default(),
             kept_sessions: Mutex::new(BTreeMap::new()),
             kept_terminals: Mutex::new(BTreeMap::new()),
-            writing_sessions: Mutex::new(()),
-            sessions_due: AtomicBool::new(false),
-            sessions_sealed: AtomicBool::new(false),
-            sessions_left_alone: AtomicBool::new(false),
-            sessions_kept: Mutex::new(state::SessionsKept::default()),
-            sessions_of_a_later_release: AtomicBool::new(false),
-            writing_structure: Mutex::new(None),
-            structure_due: AtomicBool::new(false),
-            structure_sealed: AtomicBool::new(false),
-            structure_left_alone: AtomicBool::new(false),
-            in_process_holders: Mutex::new(Vec::new()),
-            launching: tokio::sync::Mutex::new(()),
-            reapers: Mutex::new(Vec::new()),
-            handing_over: AtomicBool::new(false),
-            handed_over: watch::channel(false).0,
-            in_place: Mutex::new(None),
-            in_place_round: AtomicU64::new(0),
-            pruning: Mutex::new(()),
-            released: Mutex::new(Vec::new()),
-            accepting: watch::channel(true).0,
+            handover: HandoverState::new(),
             memory_set: Mutex::new(Ok(())),
             said: Mutex::new(said),
             latest_release: release_check::Latest::default(),
@@ -219,9 +145,37 @@ impl Daemon {
         })
     }
 
-    /// Give the slice its memory guard (unless it has one) and say which
-    /// limits are in force. Moves this daemon out of a terminal's cgroup
-    /// first, if it was started in one, so ending that terminal never ends it.
+    /// This machine's identity, what is said of it and of `config`'s
+    /// settings for tests once the daemon listens ([`Daemon::limits_said`]),
+    /// and the key its terminals' tokens are signed with.
+    fn identity_and_notes(config: &Config) -> (Identity, Vec<String>, TokenKey) {
+        let (identity, mut said) = Identity::load(config.home.as_deref().or(config.identity.as_deref()));
+        said.extend(config::for_tests_said(config));
+        let (token_key, token_said) = TokenKey::of_home(config.home.as_deref());
+        said.extend(token_said);
+        (identity, said, token_key)
+    }
+
+    /// The daemon's sessions, telling `events` and `history`: what a
+    /// removed session had goes once whether it ended is decided, and its
+    /// structure is written, each off the sessions' lock.
+    fn sessions_telling(me: &Weak<Daemon>, events: &Arc<Events>, history: &Arc<history::History>) -> Sessions {
+        let removed = me.clone();
+        let structure = me.clone();
+        Sessions::with_events(events.clone())
+            .with_history(history.clone())
+            .on_removed(Arc::new(move |id| {
+                if let (Some(d), Ok(runtime)) = (removed.upgrade(), tokio::runtime::Handle::try_current()) {
+                    runtime.spawn(async move { d.session_removed(id).await });
+                }
+            }))
+            .on_structure(Arc::new(move || {
+                if let Some(d) = structure.upgrade() {
+                    d.save_structure();
+                }
+            }))
+    }
+
     /// Say each last screen left as it was at start: one a later release
     /// wrote is noted for the status, too.
     fn say_screens_left(&self, left: Vec<state::ScreenLeft>) {
@@ -236,6 +190,9 @@ impl Daemon {
         }
     }
 
+    /// Give the slice its memory guard (unless it has one) and say which
+    /// limits are in force. Moves this daemon out of a terminal's cgroup
+    /// first, if it was started in one, so ending that terminal never ends it.
     async fn guard_memory(&self) {
         match platform::limits::leave_terminal_cgroup() {
             Ok(None) => {}

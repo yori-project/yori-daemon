@@ -129,7 +129,7 @@ impl Daemon {
             hello.addresses.clone()
         };
         let device = {
-            let _one = self.changing_trust.lock().await;
+            let _one = self.trust.changing.lock().await;
             let now = crate::identity::now();
             self.write_trust(move |t| {
                 let dialer = PairedDialer { key: peer, name: &offered, addresses: &addresses, both };

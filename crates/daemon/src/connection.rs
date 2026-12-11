@@ -81,7 +81,7 @@ impl Daemon {
         let (hangup_tx, mut hangup) = watch::channel(None);
         let conn = Conn {
             id,
-            changing_keys: self.changing_keys.clone(),
+            changing_keys: self.trust.changing_keys.clone(),
             name,
             capabilities: capabilities.into(),
             grant,
@@ -101,7 +101,7 @@ impl Daemon {
         let ended = watch::channel(false);
         if let (Some(_), Peer::Key { key, .. }) = (&registering, peer) {
             let trusted = TrustedConn { key, conn: conn.clone(), ended: ended.1.clone(), path };
-            self.trusted.lock().unwrap().insert(id, trusted);
+            self.trust.let_in.lock().unwrap().insert(id, trusted);
         }
         drop(registering);
         self.stops.before_welcome().await;
@@ -121,7 +121,7 @@ impl Daemon {
             _ = hung_up_and_waited => Err(anyhow::anyhow!("closed before it was welcomed: it was hung up on")),
         };
         if let Err(e) = welcomed {
-            self.trusted.lock().unwrap().remove(&id);
+            self.trust.let_in.lock().unwrap().remove(&id);
             self.conns.lock().unwrap().remove(&id);
             let cut_off = served::cut_off(&self, conn.hangup.borrow().clone(), network, false);
             ended.0.send_replace(true);
@@ -212,7 +212,7 @@ impl Daemon {
             // a reader handling them itself would have.
             worker.wait().await;
         }
-        self.trusted.lock().unwrap().remove(&id);
+        self.trust.let_in.lock().unwrap().remove(&id);
         // Its way to its writer goes with it, so the writer can finish.
         self.conns.lock().unwrap().remove(&id);
         // Hanging up leaves every session it is in, closing all its
@@ -236,7 +236,7 @@ impl Daemon {
         // progress: once its exec failed and this daemon carried on (or a
         // later one began), its asker hanging up changes nothing, and the
         // log says so (a test waits for that rather than watching a while).
-        let now = self.in_place.lock().unwrap().as_ref().map(|p| p.round);
+        let now = self.handover.in_place.lock().unwrap().as_ref().map(|p| p.round);
         let handed_over = ends_the_daemon(asked, now);
         if asked != ASKED_NOTHING && !handed_over {
             log!(self.config.log, "yori: the asker of a restart in place no longer under way hung up; carrying on");
@@ -255,7 +255,7 @@ impl Daemon {
         let cut_off = served::cut_off(&self, hangup, network, handed_on);
         ended.0.send_replace(true);
         if handed_over {
-            self.handed_over.send_replace(true);
+            self.handover.handed_over.send_replace(true);
         }
         Served { ended: result, cut_off, reader: Some(rd) }
     }

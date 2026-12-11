@@ -33,7 +33,7 @@ impl Daemon {
         let (key, gives) = self.may_add(conn, asked.key, asked.gives)?;
         needs_an_address(&asked.addresses)?;
         let letters = letters_of(asked.let_in_by, &gives)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let Asked { name, addresses, .. } = asked;
         let machine = self
             .write_trust(move |t| {
@@ -57,7 +57,7 @@ impl Daemon {
         let relay = RelayAddress::parse(relay)?;
         let (key, gives) = self.may_add(conn, asked.key, asked.gives)?;
         let letters = letters_of(asked.let_in_by, &gives)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let Asked { name, addresses, .. } = asked;
         let machine = self
             .write_trust(move |t| {
