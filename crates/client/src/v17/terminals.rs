@@ -19,8 +19,9 @@ pub(super) const LISTED_WAIT: Duration = Duration::from_secs(10);
 /// one: the app never asks it.
 const CONVERSATION_TOO_OLD: &str = "that machine's yori is older: it can't keep an agent's conversation (update it)";
 
-/// How long [`Core::end`] waits for the program to end: longer than its
-/// holder's hangup, terminate, kill sequence (as `yori kill`).
+/// How long an end ([`Core::until_ended`]) waits for the program to end:
+/// longer than its holder's hangup, terminate, kill sequence (as `yori
+/// kill`).
 const END_WAIT: Duration = Duration::from_secs(10);
 
 impl Core {
@@ -98,6 +99,14 @@ impl Core {
     /// End `terminal`'s program; once the list says it ended.
     pub async fn end(&self, terminal: &str) -> Result<(), Error> {
         self.ask(|id| ClientMsg::Kill { id, terminal: terminal.into() }).await?;
+        self.until_ended(terminal).await
+    }
+
+    /// Once the list says `terminal`'s program ended (exited, lost, or gone
+    /// from the list), after its daemon took an end: so what follows, a
+    /// `Remove` say, finds it ended. Refused if it still runs [`END_WAIT`]
+    /// after.
+    pub(super) async fn until_ended(&self, terminal: &str) -> Result<(), Error> {
         let ended = self
             .until_listed(END_WAIT, |s| {
                 find(s, terminal).is_none_or(|t| {

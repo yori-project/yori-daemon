@@ -9,9 +9,9 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 impl Core {
     /// `EndChecked` of `terminal`, naming `others`. Never sent to a daemon
     /// without the capability (`NotChecked`, nothing sent, never a plain
-    /// end instead). `Ended` on the daemon's `Done`; `Watched` once the
-    /// list has the listing it was decided on, which the daemon sends
-    /// first.
+    /// end instead). `Ended` once the list says its program ended, as a
+    /// plain end waits ([`Core::until_ended`]); `Watched` once the list has
+    /// the listing it was decided on, which the daemon sends first.
     pub async fn end_checked(&self, terminal: &str, others: &[PersonId]) -> Result<CheckedEnd, Error> {
         if !self.can(Feature::CheckedEnd) {
             return Ok(CheckedEnd::NotChecked);
@@ -19,7 +19,10 @@ impl Core {
         let others = others.iter().map(wire_person_id).collect();
         let answer = self.ask(|id| ClientMsg::EndChecked { id, terminal: terminal.into(), others }).await?;
         Ok(match answer {
-            ServerMsg::Done { .. } => CheckedEnd::Ended,
+            ServerMsg::Done { .. } => {
+                self.until_ended(terminal).await?;
+                CheckedEnd::Ended
+            }
             ServerMsg::Refused { refusal: proto::Refusal::Watched { people }, .. } => {
                 CheckedEnd::Watched(people.into_iter().map(watcher).collect())
             }

@@ -99,7 +99,10 @@ impl Client {
     /// watching meanwhile is named in [`CheckedEnd::Watched`] and nothing
     /// ends. Each outcome is the daemon's, as a value; to a daemon without
     /// [`crate::Feature::CheckedEnd`] nothing is sent ([`CheckedEnd::NotChecked`]).
-    /// `Err` only when there was no answer (no connection, closed).
+    /// [`CheckedEnd::Ended`] returns once it has ended, as [`Client::end`]
+    /// does, so a [`Client::remove`] after finds it ended. `Err` when there
+    /// was no answer (no connection, closed), or, as for [`Client::end`],
+    /// when it still runs long after it was ended.
     pub async fn end_checked(&self, terminal: &TerminalId, others: &[PersonId]) -> Result<CheckedEnd, Error> {
         let (core, terminal, others) = (self.core.clone(), terminal.as_str().to_string(), others.to_vec());
         self.runtime.run(async move { core.end_checked(&terminal, &others).await }).await?

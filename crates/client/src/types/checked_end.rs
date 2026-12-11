@@ -33,7 +33,8 @@ pub struct Watcher {
 /// it, none in words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckedEnd {
-    /// Its program was asked to end: it is listed exited once it has.
+    /// Its program ended: the session list already says so (exited, lost
+    /// or gone), as after [`crate::Client::end`].
     Ended,
     /// Someone on it wasn't named, so nothing ended: everyone on it, as
     /// [`Terminal::others`](crate::Terminal::others) names them. The session

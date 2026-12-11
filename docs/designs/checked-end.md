@@ -215,8 +215,11 @@ are.
 - `Client::end_checked(&self, terminal: &TerminalId, others: &[PersonId])
   -> Result<CheckedEnd, Error>`, with `enum CheckedEnd { Ended,
   Watched(Vec<Watcher>), AlreadyEnded, NotFound, NotAllowed, Unreachable,
-  NotChecked }`. `Error` only for what isn't the daemon's answer
-  (`Disconnected`, `Closed`, …).
+  NotChecked }`. `Ended` once the list says the program ended (exited,
+  lost or gone), the same wait as `Client::end`, so a `Remove` right
+  after finds it ended. `Error` for what isn't the daemon's answer
+  (`Disconnected`, `Closed`, …), and, as for `Client::end`, a program the
+  list still says runs 10 s after it was ended.
 - `Person::is_this_device: bool`, said only of `ended_by` and a removal's `by`
   (false everywhere else).
 - `TerminalState::Exited { code, ended_by: Option<Person> }` (it stops
@@ -284,7 +287,9 @@ daemon's own removals carry none; a lost kept terminal no longer kept
 names who took the keep away.
 
 **The client crate:** `end_checked` checks `Feature::CheckedEnd` first;
-maps `Done` to `Ended`, the refusals to their outcomes. A `TerminalRemoved`
+maps `Done` to `Ended` once the list says the program ended, by the one
+wait a plain end has (`Core::until_ended`), and the refusals to their
+outcomes. A `TerminalRemoved`
 is sent as removal news with the terminal's last `ended_by`, before the
 list without it is published; a session whose last terminal goes leaves
 the list at once (`Change::apply`).
@@ -358,7 +363,8 @@ session empty for that moment.
   view (owner, member, this device) with a member subscriber;
   `EndChecked` heard in legacy refused.
 - **Client crate:** never sent to a daemon without `checked-end`
-  (`NotChecked`); each outcome; `Watched` only after its listing; a
+  (`NotChecked`); each outcome; `Ended` only once the list says it
+  ended; `Watched` only after its listing; a
   contract test that `Terminal::others()` equals what the daemon's
   `Watched` names, in order; removal news before the list without it.
 
