@@ -92,11 +92,12 @@ impl Person {
         self.step(what, server.start_again()).await
     }
 
-    /// Another program at their machine listens at `port` here, until the
-    /// listener given is dropped.
+    /// Another program at their machine listens at `port` on every IPv4
+    /// address here, as many a dev server does, until the listener given
+    /// is dropped: the port is taken for a forward too.
     pub async fn has_a_program_listen_here(&self, port: u16) -> Result<std::net::TcpListener> {
-        let what = format!("has another program listen at localhost:{port}");
-        self.step(what, async { Ok(std::net::TcpListener::bind((forwards_listen_at(), port))?) }).await
+        let what = format!("has another program listen at port {port} on every address here");
+        self.step(what, async { Ok(std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port))?) }).await
     }
 
     /// `yori forward <machine>:<port>` at their machine: the forward, where
@@ -280,7 +281,8 @@ impl Person {
 
 impl Person {
     /// No daemon of `machines` logged where `forward` reaches or listens,
-    /// or anything `server` sent through it.
+    /// or anything `server` sent through it: no address, and no line about
+    /// forwards with either port in it, even bare.
     pub async fn sees_nothing_of_the_forward_logged(
         &self,
         forward: &Forward,
@@ -300,11 +302,22 @@ impl Person {
                 if let Some(found) = said.iter().find(|s| log.contains(s.as_str())) {
                     bail!("{}'s log holds {found:?}", machine.name());
                 }
+                if let Some(line) = log.lines().find(|line| says_a_port_of(line, forward)) {
+                    bail!("{}'s log holds a port of {}: {line:?}", machine.name(), forward.named());
+                }
             }
             Ok(())
         })
         .await
     }
+}
+
+/// Whether `line` is about forwards and holds `forward`'s port or its
+/// port here as a number of its own: never part of a longer one.
+fn says_a_port_of(line: &str, forward: &Forward) -> bool {
+    let ports = [forward.port.to_string(), forward.local.to_string()];
+    line.contains("forward")
+        && line.split(|c: char| !c.is_ascii_digit()).any(|number| ports.iter().any(|p| p == number))
 }
 
 /// A forward as `yori forward --list --json` lists it.
@@ -329,4 +342,18 @@ async fn fetched(at: SocketAddr) -> Result<String> {
 
 fn is_reset(e: &anyhow::Error) -> bool {
     e.downcast_ref::<std::io::Error>().map(std::io::Error::kind) == Some(std::io::ErrorKind::ConnectionReset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forwards_port_is_found_in_a_line_about_forwards_even_bare_and_never_inside_another_number() {
+        let forward = Forward { machine: "studio".into(), port: 3000, local: 49152, said: String::new() };
+        assert!(says_a_port_of("yori: a forward opened at 3000", &forward));
+        assert!(says_a_port_of("yori: a forward listens at 49152 now", &forward));
+        assert!(!says_a_port_of("yori: a forward connection carried 13000 bytes", &forward));
+        assert!(!says_a_port_of("yori: holder 3000 ended", &forward), "a line about something else");
+    }
 }

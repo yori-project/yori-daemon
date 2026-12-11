@@ -68,14 +68,20 @@ async fn a_forward_goes_through_a_relay_and_dials_again_once_its_connection_ende
     let relay = w.relay().await?;
     let studio = w.machine("studio").await?;
     let (laptop, bob, alice) = paired_through_the_relay(w, &relay, &studio).await?;
+    // Nothing else goes between the two meanwhile: what the relay passes
+    // is the forward's.
+    let before = relay.passed().await;
     let (server, forward) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
+    relay.passes_again_since(before).await?;
 
     // Studio's daemon restarts in place, closing every connection to it,
     // the forward's too: the next request dials a new one, through the
     // relay studio is at again.
     studio.restarts_onto_a_new_build().await?;
     relay.is_listened_at_by(&[&studio]).await?;
+    let before = relay.passed().await;
     alice.opens_through(&forward, &server).await?;
+    relay.passes_again_since(before).await?;
     // Neither daemon logged where the forward reaches or what it carried.
     alice.sees_nothing_of_the_forward_logged(&forward, &server, &[&studio, &laptop]).await?;
     Ok(())
@@ -86,13 +92,15 @@ async fn a_forward_goes_through_a_relay_and_dials_again_once_its_connection_ende
 #[scenario(id = "S-145", tags = ["network", "cli"])]
 async fn a_forward_listens_at_the_machines_port_when_free_and_says_when_it_isnt(w: &mut World) -> Result<()> {
     let (studio, _laptop, bob, alice) = paired_on_the_lan(w).await?;
-    let (_free, same) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
+    // Servers at `::1`: where a run's forwards listen at `127.0.0.1`, their
+    // ports are free here all the same.
+    let (_free, same) = forwards_a_web_server(&studio, V6, &bob, &alice).await?;
     alice.sees_it_listen_at_the_machines_port(&same).await?;
     alice.sees_it_listen_on_loopback_alone(&same).await?;
 
     // Another program here holds the next server's port: the forward
     // listens at one the system picks, and says why.
-    let taken = bob.starts_a_web_server(&studio, V4).await?;
+    let taken = bob.starts_a_web_server(&studio, V6).await?;
     let _program = alice.has_a_program_listen_here(taken.port()).await?;
     let other = alice.forwards(&studio, taken.port()).await?;
     alice.is_told_it_listens_elsewhere_as_that_port_is_taken(&other).await?;
@@ -124,7 +132,7 @@ async fn a_forward_outlives_its_servers_restart_and_its_daemons_until_stopped(w:
 #[scenario(id = "S-148", tags = ["network", "cli"])]
 async fn each_forward_refusal_is_in_the_daemons_words(w: &mut World) -> Result<()> {
     let (studio, _laptop, bob, alice) = paired_on_the_lan(w).await?;
-    let server = bob.starts_a_web_server(&studio, V4).await?;
+    let server = bob.starts_a_web_server(&studio, V6).await?;
     is_refused_for_either_port(&bob, &alice, &server).await?;
     let port = server.port();
     alice.is_refused_forwarding("nowhere", port, None, "no machine is called \"nowhere\"").await?;
