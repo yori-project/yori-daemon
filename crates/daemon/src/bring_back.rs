@@ -12,6 +12,14 @@ use std::sync::Arc;
 use yori_proto::holder::ToHolder;
 use yori_vt::{MAX_COLS, MAX_ROWS};
 
+/// The holders not answering yet as terminals are brought back: their
+/// addresses, and whether one of them may have terminals with no record
+/// ([`Daemon::may_have_unrecorded`]).
+struct Waiting {
+    holders: BTreeSet<PathBuf>,
+    unrecorded: bool,
+}
+
 impl Daemon {
     /// On start, once every holder has been tried: the exited terminals
     /// the sessions file kept are listed again with their last screens, and
@@ -23,11 +31,11 @@ impl Daemon {
     /// other is gone.
     pub(crate) async fn bring_back(&self) {
         let left = std::mem::take(&mut *self.kept_terminals.lock().unwrap());
-        let waiting: BTreeSet<PathBuf> = self.holders.unanswered.lock().unwrap().keys().cloned().collect();
-        let maybe = self.may_have_unrecorded();
+        let holders = self.holders.unanswered.lock().unwrap().keys().cloned().collect();
+        let waiting = Waiting { holders, unrecorded: self.may_have_unrecorded() };
         let home = self.config.home.clone().unwrap_or_default();
         for (session, entry) in left.into_values() {
-            self.bring_back_one(session, entry, (&waiting, maybe), &home).await;
+            self.bring_back_one(session, entry, &waiting, &home).await;
         }
         self.trim_exited();
         test_hooks::settings::before_pruning(&self.config);
@@ -36,15 +44,8 @@ impl Daemon {
     }
 
     /// [`Daemon::bring_back`] for terminal `entry` the sessions file kept
-    /// in `session`, while the holders at `waiting` aren't answering yet
-    /// (and, if `maybe`, one may yet that has terminals with no record).
-    async fn bring_back_one(
-        &self,
-        session: u64,
-        entry: TerminalEntry,
-        (waiting, maybe): (&BTreeSet<PathBuf>, bool),
-        home: &Path,
-    ) {
+    /// in `session`, while `waiting` for holders to answer.
+    async fn bring_back_one(&self, session: u64, entry: TerminalEntry, waiting: &Waiting, home: &Path) {
         let Some((rank, session_name)) = self.kept_sessions.lock().unwrap().get(&session).cloned() else {
             return;
         };
@@ -63,8 +64,9 @@ impl Daemon {
             .values()
             .find(|r| r.session.as_ref().is_some_and(|s| s.id == entry.id))
             .map(|r| r.socket.clone());
-        let waits =
-            |socket: &Option<PathBuf>| socket.as_ref().is_some_and(|s| waiting.contains(&holder::dir(home).join(s)));
+        let waits = |socket: &Option<PathBuf>| {
+            socket.as_ref().is_some_and(|s| waiting.holders.contains(&holder::dir(home).join(s)))
+        };
         // One that may be in a holder that isn't answering yet (its
         // record names that holder, or it has no record while one that
         // may yet answer isn't: [`Daemon::may_have_unrecorded`]) is held
@@ -74,7 +76,7 @@ impl Daemon {
         // [`Daemon::written_down_at`]). Once no holder may have it, one
         // that isn't kept, or is still pending, goes, and a kept one is
         // listed `lost (kept)` ([`Daemon::release_held`]).
-        if record.as_ref().map_or(maybe, waits) {
+        if record.as_ref().map_or(waiting.unrecorded, waits) {
             self.sessions.lock().unwrap().hold(&kept, entry);
             return;
         }
