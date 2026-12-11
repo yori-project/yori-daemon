@@ -32,14 +32,13 @@ impl Daemon {
     pub(super) async fn accept_attempt(
         &self,
         conn: &Connection,
-        read: Option<(Wire, Hello)>,
-        since: Instant,
+        arrived: Arrived,
         telling: &Telling,
         answers: &mut mpsc::Receiver<(u64, bool)>,
     ) -> std::result::Result<(yori_net::trust::Device, Option<PublicKey>), (Reached, anyhow::Error)> {
         let mut reached = Reached::Nothing;
         let asking = Asking { telling, answers };
-        self.accepted(conn, Arrived { read, since }, asking, &mut reached).await.map_err(|e| (reached, e))
+        self.accepted(conn, arrived, asking, &mut reached).await.map_err(|e| (reached, e))
     }
 
     /// A `yori-pair` connection's steps before its code: its stream, the
@@ -171,7 +170,7 @@ impl Daemon {
 
 /// A connection to the pairing window, as it arrived: what was already
 /// read from it, if anything, and when.
-struct Arrived {
-    read: Option<(Wire, Hello)>,
-    since: Instant,
+pub(super) struct Arrived {
+    pub(super) read: Option<(Wire, Hello)>,
+    pub(super) since: Instant,
 }
