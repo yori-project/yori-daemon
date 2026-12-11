@@ -20,48 +20,93 @@ use std::sync::atomic::Ordering;
 use yori_proto::HolderInfo;
 use yori_proto::holder::Hello;
 
+/// What became of a holder found on start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Adopted,
+    /// Nothing listens: it is gone, and so are its programs.
+    Gone,
+    /// It listens but doesn't answer: tried again once all are seen.
+    NotAnswering,
+}
+
 impl Daemon {
     /// On start: adopt every holder in `home/holders/` and restore its
     /// terminals' screens.
     pub(crate) async fn adopt_all(&self, home: &Path) -> Result<()> {
         self.load_records(home).await;
         let (had_file, mut saved) = self.load_saved_screens(home).await?;
-        let sockets = holder_sockets(&holder::dir(home))?;
         // Those that listen but don't answer: tried again once all are seen.
         let mut waiting = Vec::new();
         // The running terminals of the holders that answered.
         let mut holding: BTreeSet<(u64, u64)> = BTreeSet::new();
-        for path in sockets {
-            let stream = match tokio::net::UnixStream::connect(&path).await {
-                Ok(s) => s,
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
-                    // Nobody listens: its holder is gone (and so are its programs).
-                    holder::remove_dead(&path);
-                    continue;
-                }
-                Err(e) => {
-                    self.not_answering(&path, None, format!("it can't be reached: {e}"), false);
-                    waiting.push(path);
-                    continue;
-                }
-            };
-            match self.connect_holder(&path, stream).await {
-                Handshake::Unspoken(Unspoken { introduced, why, never }) => {
-                    self.not_answering(&path, introduced, why, never);
-                    waiting.push(path);
-                }
-                Handshake::Spoken(Spoken { link, held, rd }) => {
-                    link.delay_watches(self.config.watch_delay);
-                    // Its running terminals, shown or not: their records stay.
-                    let running = held.iter().filter(|h| h.exited.is_none());
-                    holding.extend(running.map(|h| (link.hello.instance, h.id)));
-                    self.adopt(link, held, rd, &mut saved).await
-                }
+        for path in holder_sockets(&holder::dir(home))? {
+            if self.adopt_at(&path, &mut saved, &mut holding).await == Found::NotAnswering {
+                waiting.push(path);
             }
         }
-        // A saved screen whose holder listens but isn't answering is kept,
-        // and its terminal listed as unreachable until the holder answers;
-        // one whose holder is gone is a lost terminal.
+        let kept = self.kept_for_unanswered(home, saved);
+        self.keep_unreachable(kept).await;
+        if had_file {
+            self.write_unreachable_screens(&[]).await;
+        }
+        self.bring_back().await;
+        self.reconcile_records(home, &holding);
+        self.state_written_at_start().await;
+        self.prune_builds();
+        self.log_adopted();
+        for path in waiting {
+            self.start_reaching(path, FIRST_RETRY, true);
+        }
+        Ok(())
+    }
+
+    /// Adopt the holder listening at `path`, its terminals' screens taken
+    /// from `saved` and its running terminals added to `holding`. One that
+    /// listens but doesn't answer is said to.
+    async fn adopt_at(
+        &self,
+        path: &Path,
+        saved: &mut BTreeMap<(u64, u64), SavedScreen>,
+        holding: &mut BTreeSet<(u64, u64)>,
+    ) -> Found {
+        let stream = match tokio::net::UnixStream::connect(path).await {
+            Ok(s) => s,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
+                // Nobody listens: its holder is gone (and so are its programs).
+                holder::remove_dead(path);
+                return Found::Gone;
+            }
+            Err(e) => {
+                self.not_answering(path, None, format!("it can't be reached: {e}"), false);
+                return Found::NotAnswering;
+            }
+        };
+        match self.connect_holder(path, stream).await {
+            Handshake::Unspoken(Unspoken { introduced, why, never }) => {
+                self.not_answering(path, introduced, why, never);
+                Found::NotAnswering
+            }
+            Handshake::Spoken(Spoken { link, held, rd }) => {
+                link.delay_watches(self.config.watch_delay);
+                // Its running terminals, shown or not: their records stay.
+                let running = held.iter().filter(|h| h.exited.is_none());
+                holding.extend(running.map(|h| (link.hello.instance, h.id)));
+                self.adopt(link, held, rd, saved).await;
+                Found::Adopted
+            }
+        }
+    }
+
+    /// Of the screens `saved` that no holder took: one whose holder in
+    /// `home` listens but isn't answering is kept, with that holder's
+    /// socket, and its terminal listed as unreachable until the holder
+    /// answers; one whose holder is gone is a lost terminal.
+    fn kept_for_unanswered(
+        &self,
+        home: &Path,
+        saved: BTreeMap<(u64, u64), SavedScreen>,
+    ) -> Vec<(PathBuf, SavedScreen)> {
         let mut kept = Vec::new();
         for s in saved.into_values() {
             let path = s.socket.as_ref().map(|name| holder::dir(home).join(name));
@@ -81,14 +126,10 @@ impl Daemon {
                 }
             }
         }
-        self.keep_unreachable(kept).await;
-        if had_file {
-            self.write_unreachable_screens(&[]).await;
-        }
-        self.bring_back().await;
-        self.reconcile_records(home, &holding);
-        self.state_written_at_start().await;
-        self.prune_builds();
+        kept
+    }
+
+    fn log_adopted(&self) {
         let (sessions, terminals) = {
             let s = self.sessions.lock().unwrap();
             (s.iter().count(), s.terminals().len())
@@ -100,10 +141,6 @@ impl Daemon {
                 "yori: adopted {holders} holder(s) with {terminals} terminal(s) in {sessions} session(s)"
             );
         }
-        for path in waiting {
-            self.start_reaching(path, FIRST_RETRY, true);
-        }
-        Ok(())
     }
 
     /// On start: the screens the last daemon saved, by holder instance and
