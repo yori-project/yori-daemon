@@ -140,3 +140,15 @@ fn a_batch_git_refuses_says_git_s_reason() {
     assert_eq!(stage.parse(&output(0, &marked, "")), Ok(Listed { gone: 2, unnamed: 0 }));
     assert_eq!(stage.parse(&output(0, "\n\n", "")), Err("the staging said nothing: read again".into()));
 }
+
+#[test]
+fn a_list_write_says_which_list_it_is_and_the_paths_it_sends() {
+    let repo = committed();
+    repo.write("a.txt", b"a\n");
+    let raw = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"caf\xe9.txt");
+    std::fs::write(repo.path().join(raw), b"latin-1\n").unwrap();
+    let changes = read(&repo, Compare::Uncommitted);
+    let stage = changes.stage_list(vec!["caf\u{fffd}.txt".into(), "a.txt".into()]);
+    assert_eq!((stage.list(), stage.paths()), (List::Stage, &["a.txt".to_string()][..]), "never the unnamed one");
+    assert_eq!(changes.unstage_list(vec!["a.txt".into()]).list(), List::Unstage);
+}

@@ -173,7 +173,9 @@ per new file (each path is still in the output once).
 also at `yori_client::git`):
 
 - `Changes::stage_list(Vec<String>) -> ListWrite`,
-  `Changes::unstage_list(Vec<String>) -> ListWrite`, `list_fits(&[String])
+  `Changes::unstage_list(Vec<String>) -> ListWrite`; `ListWrite::list() ->
+  List` (`Stage`, `Unstage`) and `ListWrite::paths() -> &[String]` (the
+  paths it sends: those the read named exactly); `list_fits(&[String])
   -> bool`, `Listed { gone: usize, unnamed: usize }`;
   `Client::git_write_list(root, &ListWrite) -> Result<Listed, Error>`.
   Stage all sends the Not staged list's paths (conflicts are already
@@ -198,7 +200,13 @@ also at `yori_client::git`):
   (`status()`, `compare()`, `staged()`, `unstaged()`, `base()`,
   `branch()`, `facts()`, `conflicts()`, `cut()`). Code that builds a
   `File` or `FileDiff` field by field, or reads `Changes`' fields, changes
-  with the release that carries these.
+  with the release that carries these. A test builds a read from
+  `Changes::default()` with setters behind the `test-hooks` feature only:
+  `status_mut()`, `compare_mut()`, `staged_mut()`, `unstaged_mut()`,
+  `base_mut()`, `branch_mut()`, `facts_mut()`, `conflicts_mut()`,
+  `set_cut(bool)`, `work_ids_mut()`. Such a read takes every name as
+  exact and holds together only what its test sets; a discard or list
+  write made from it is the test's responsibility.
 
 **An older peer.** Nothing to negotiate: an older daemon of major 1 runs
 these execs. A server needs `checkout-index`, `apply -R`, `hash-object

@@ -192,9 +192,11 @@ interface.
   switches branch (`Write::Switch`, never forced), returning what git
   made or `Error::Refused` with git's own reason.
   A `Changes` is read through its accessors (`status()`, `unstaged()`,
-  …), so nothing outside the crate builds or changes one.
+  …), so nothing outside the crate builds or changes one, but a test, with
+  the `test-hooks` feature (`status_mut()`, `set_cut()`, …).
   `client.git_write_list(root, &ListWrite)` stages (`Changes::stage_list`)
-  or unstages (`Changes::unstage_list`) any number of paths in one exec, the
+  or unstages (`Changes::unstage_list`; `ListWrite::list()` and
+  `ListWrite::paths()` say which and what) any number of paths in one exec, the
   paths on its input (`list_fits` says whether they fit its 1 MiB) and
   `xargs -0` handing them to `git add --` or `git reset -q --`, never
   with none; staging passes over a path gone since the read (or a file

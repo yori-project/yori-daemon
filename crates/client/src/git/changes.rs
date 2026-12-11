@@ -22,12 +22,14 @@ mod discard;
 mod list_write;
 mod read;
 mod sides;
+#[cfg(feature = "test-hooks")]
+mod test_hooks;
 pub mod work_ids;
 mod write;
 
 pub use branches::{Branch, Branches, branches_exec, parse_branches};
 pub use discard::{Discard, DiscardKind, NotDiscarded, NotOffered};
-pub use list_write::{ListWrite, Listed, list_fits};
+pub use list_write::{List, ListWrite, Listed, list_fits};
 pub use read::{changes_exec, parse_changes};
 pub use sides::{Side, blob_exec, parse_sizes, sizes_exec};
 pub use work_ids::WorkTree;
