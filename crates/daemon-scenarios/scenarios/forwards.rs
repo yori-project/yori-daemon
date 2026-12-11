@@ -38,17 +38,12 @@ async fn paired_with(w: &mut World, laptop: Machine) -> Result<(Machine, Machine
 #[scenario(id = "S-141", tags = ["network", "cli"])]
 async fn an_owners_device_forwards_a_machines_port_and_a_members_is_refused(w: &mut World) -> Result<()> {
     let (studio, _laptop, bob, alice) = paired_on_the_lan(w).await?;
-    let server = bob.starts_a_web_server(&studio, V4).await?;
-    let forward = alice.forwards(&studio, server.port()).await?;
-    alice.opens_through(&forward, &server).await?;
+    let (server, forward) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
     alice.sees_forwards(&[(&forward, true)]).await?;
 
-    // Kai joins a session on studio with a key code from the desk: a
-    // member there, which forwards nothing, in studio's own words.
-    let desk = w.machine("desk").await?;
-    let t = bob.start(&studio, "pair", Program::Shell).await?;
-    let invite = bob.invites(&t, Role::Editor).await?;
-    let kai = w.person("kai").cli().on(&desk).joins_with(&invite, &t).await?;
+    // Kai, a member of a session on studio, forwards nothing: refused in
+    // studio's own words.
+    let kai = a_member_at_the_desk(w, &studio, &bob).await?;
     let only_owners = "only an owner of this machine can open its ports";
     kai.is_refused_forwarding("studio", server.port(), None, only_owners).await?;
     kai.sees_forwards(&[]).await?;
@@ -60,12 +55,8 @@ async fn an_owners_device_forwards_a_machines_port_and_a_members_is_refused(w: &
 #[scenario(id = "S-142", tags = ["network", "cli"])]
 async fn a_server_at_either_loopback_address_is_reached(w: &mut World) -> Result<()> {
     let (studio, _laptop, bob, alice) = paired_on_the_lan(w).await?;
-    let v4 = bob.starts_a_web_server(&studio, V4).await?;
-    let v6 = bob.starts_a_web_server(&studio, V6).await?;
-    let to_v4 = alice.forwards(&studio, v4.port()).await?;
-    let to_v6 = alice.forwards(&studio, v6.port()).await?;
-    alice.opens_through(&to_v4, &v4).await?;
-    alice.opens_through(&to_v6, &v6).await?;
+    let (_v4, to_v4) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
+    let (_v6, to_v6) = forwards_a_web_server(&studio, V6, &bob, &alice).await?;
     alice.sees_forwards(&[(&to_v4, true), (&to_v6, true)]).await?;
     Ok(())
 }
@@ -77,9 +68,7 @@ async fn a_forward_goes_through_a_relay_and_dials_again_once_its_connection_ende
     let relay = w.relay().await?;
     let studio = w.machine("studio").await?;
     let (laptop, bob, alice) = paired_through_the_relay(w, &relay, &studio).await?;
-    let server = bob.starts_a_web_server(&studio, V4).await?;
-    let forward = alice.forwards(&studio, server.port()).await?;
-    alice.opens_through(&forward, &server).await?;
+    let (server, forward) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
 
     // Studio's daemon restarts in place, closing every connection to it,
     // the forward's too: the next request dials a new one, through the
@@ -97,19 +86,16 @@ async fn a_forward_goes_through_a_relay_and_dials_again_once_its_connection_ende
 #[scenario(id = "S-145", tags = ["network", "cli"])]
 async fn a_forward_listens_at_the_machines_port_when_free_and_says_when_it_isnt(w: &mut World) -> Result<()> {
     let (studio, _laptop, bob, alice) = paired_on_the_lan(w).await?;
-    let free = bob.starts_a_web_server(&studio, V4).await?;
-    let same = alice.forwards(&studio, free.port()).await?;
-    assert_eq!(same.local(), free.port(), "{}", same.said());
+    let (_free, same) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
+    alice.sees_it_listen_at_the_machines_port(&same).await?;
     alice.sees_it_listen_on_loopback_alone(&same).await?;
-    alice.opens_through(&same, &free).await?;
 
     // Another program here holds the next server's port: the forward
     // listens at one the system picks, and says why.
     let taken = bob.starts_a_web_server(&studio, V4).await?;
     let _program = alice.has_a_program_listen_here(taken.port()).await?;
     let other = alice.forwards(&studio, taken.port()).await?;
-    assert_ne!(other.local(), taken.port(), "{}", other.said());
-    assert!(other.said().contains(&format!("port {} is taken here", taken.port())), "{}", other.said());
+    alice.is_told_it_listens_elsewhere_as_that_port_is_taken(&other).await?;
     alice.sees_it_listen_on_loopback_alone(&other).await?;
     alice.opens_through(&other, &taken).await?;
     alice.sees_forwards(&[(&same, true), (&other, true)]).await?;
@@ -120,30 +106,12 @@ async fn a_forward_listens_at_the_machines_port_when_free_and_says_when_it_isnt(
 /// it and its daemon's restart in place; `--stop` ends it.
 #[scenario(id = "S-146", tags = ["network", "cli", "restart"])]
 async fn a_forward_outlives_its_servers_restart_and_its_daemons_until_stopped(w: &mut World) -> Result<()> {
-    // The laptop's daemon is its service manager's, running the `yori`
-    // installed there, so it restarts in place, keeping its pid.
-    let yori = yori_scenario::yori_binary().await?;
-    let laptop = w.machine("laptop").running(&yori).started_by_its_service_manager().await?;
+    let laptop = a_laptop_that_restarts_in_place(w).await?;
     let (studio, laptop, bob, alice) = paired_with(w, laptop).await?;
-    let server = bob.starts_a_web_server(&studio, V4).await?;
     // `yori forward` has returned: the forward is the laptop daemon's.
-    let forward = alice.forwards(&studio, server.port()).await?;
-    alice.opens_through(&forward, &server).await?;
-
-    // The server stops: the forward stays, refusing at once, shown as not
-    // listening; the server starts again and is reached at the same port.
-    bob.stops_the_web_server(&server).await?;
-    alice.is_refused_at_once_opening(&forward).await?;
-    alice.sees_forwards(&[(&forward, false)]).await?;
-    bob.starts_the_web_server_again(&server).await?;
-    alice.opens_through(&forward, &server).await?;
-    alice.sees_forwards(&[(&forward, true)]).await?;
-
-    // Another build is installed at the laptop, whose daemon restarts in
-    // place onto it: the forward is held again, at the same port here.
-    laptop.installs_as_an_update(&laptop.new_build().await?).await?;
-    alice.sees_forwards(&[(&forward, true)]).await?;
-    alice.opens_through(&forward, &server).await?;
+    let (server, forward) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
+    outlives_its_servers_restart(&bob, &alice, &server, &forward).await?;
+    outlives_its_daemons_restart_in_place(&laptop, &alice, &server, &forward).await?;
 
     alice.stops_forwarding(&forward).await?;
     alice.finds_nothing_listening_at(&forward).await?;
@@ -157,17 +125,84 @@ async fn a_forward_outlives_its_servers_restart_and_its_daemons_until_stopped(w:
 async fn each_forward_refusal_is_in_the_daemons_words(w: &mut World) -> Result<()> {
     let (studio, _laptop, bob, alice) = paired_on_the_lan(w).await?;
     let server = bob.starts_a_web_server(&studio, V4).await?;
+    is_refused_for_either_port(&bob, &alice, &server).await?;
     let port = server.port();
-    bob.stops_the_web_server(&server).await?;
-    alice.is_refused_forwarding("studio", port, None, &format!("nothing listens on studio:{port}")).await?;
-
-    bob.starts_the_web_server_again(&server).await?;
-    let _program = alice.has_a_program_listen_here(port).await?;
-    alice.is_refused_forwarding("studio", port, Some(port), &format!("port {port} is taken here")).await?;
     alice.is_refused_forwarding("nowhere", port, None, "no machine is called \"nowhere\"").await?;
 
     studio.daemon_crashes().await?;
     alice.is_refused_forwarding("studio", port, None, "studio isn't answering").await?;
     alice.sees_forwards(&[]).await?;
     Ok(())
+}
+
+/// Bob's agent starts a web server on `studio` at `ip`, and Alice forwards
+/// its port and opens its page here.
+async fn forwards_a_web_server(
+    studio: &Machine,
+    ip: IpAddr,
+    bob: &Person,
+    alice: &Person,
+) -> Result<(WebServer, Forward)> {
+    let server = bob.starts_a_web_server(studio, ip).await?;
+    let forward = alice.forwards(studio, server.port()).await?;
+    alice.opens_through(&forward, &server).await?;
+    Ok((server, forward))
+}
+
+/// Kai, at the desk, joins a session Bob starts on `studio` with a key
+/// code, as an editor: a member there, never an owner.
+async fn a_member_at_the_desk(w: &mut World, studio: &Machine, bob: &Person) -> Result<Person> {
+    let desk = w.machine("desk").await?;
+    let t = bob.start(studio, "pair", Program::Shell).await?;
+    let invite = bob.invites(&t, Role::Editor).await?;
+    w.person("kai").cli().on(&desk).joins_with(&invite, &t).await
+}
+
+/// The laptop, its daemon its service manager's, running the `yori`
+/// installed there: asked to restart, it restarts in place, keeping its
+/// pid.
+async fn a_laptop_that_restarts_in_place(w: &mut World) -> Result<Machine> {
+    let yori = yori_scenario::yori_binary().await?;
+    w.machine("laptop").running(&yori).started_by_its_service_manager().await
+}
+
+/// The server stops: the forward stays, refusing at once, shown as not
+/// listening; the server starts again and is reached at the same port.
+async fn outlives_its_servers_restart(
+    bob: &Person,
+    alice: &Person,
+    server: &WebServer,
+    forward: &Forward,
+) -> Result<()> {
+    bob.stops_the_web_server(server).await?;
+    alice.is_refused_at_once_opening(forward).await?;
+    alice.sees_forwards(&[(forward, false)]).await?;
+    bob.starts_the_web_server_again(server).await?;
+    alice.opens_through(forward, server).await?;
+    alice.sees_forwards(&[(forward, true)]).await
+}
+
+/// Another build is installed at the laptop, whose daemon restarts in
+/// place onto it: the forward is held again, at the same port here.
+async fn outlives_its_daemons_restart_in_place(
+    laptop: &Machine,
+    alice: &Person,
+    server: &WebServer,
+    forward: &Forward,
+) -> Result<()> {
+    laptop.installs_as_an_update(&laptop.new_build().await?).await?;
+    alice.sees_forwards(&[(forward, true)]).await?;
+    alice.opens_through(forward, server).await
+}
+
+/// With `server` stopped, forwarding its port is refused as nothing
+/// listens there; started again, forwarding it at that very port here,
+/// which another program holds, is refused as taken.
+async fn is_refused_for_either_port(bob: &Person, alice: &Person, server: &WebServer) -> Result<()> {
+    let port = server.port();
+    bob.stops_the_web_server(server).await?;
+    alice.is_refused_forwarding("studio", port, None, &format!("nothing listens on studio:{port}")).await?;
+    bob.starts_the_web_server_again(server).await?;
+    let _program = alice.has_a_program_listen_here(port).await?;
+    alice.is_refused_forwarding("studio", port, Some(port), &format!("port {port} is taken here")).await
 }

@@ -163,8 +163,9 @@ impl Person {
 
 // Expectations.
 impl Person {
-    /// `yori forward --list --json` lists exactly `forwards`, each with
-    /// whether its port listened on its machine when last tried.
+    /// `yori forward --list --json` lists exactly `forwards`, in any order
+    /// (the daemon's is by machine key), each with whether its port
+    /// listened on its machine when last tried.
     pub async fn sees_forwards(&self, forwards: &[(&Forward, bool)]) -> Result<()> {
         let named: Vec<String> = forwards.iter().map(|(f, _)| f.named()).collect();
         let what = format!(
@@ -176,14 +177,43 @@ impl Person {
             cli.begin_step();
             let args = ["forward", "--list", "--json"].map(str::to_string);
             let printed = cli.run(&args, PROCESS_TIMEOUT).await?;
-            let listed: serde_json::Value = serde_json::from_str(printed.trim())
+            let mut listed: Vec<serde_json::Value> = serde_json::from_str(printed.trim())
                 .with_context(|| format!("`yori forward --list --json` printed:\n{printed}"))?;
-            let wanted: Vec<serde_json::Value> =
+            let mut wanted: Vec<serde_json::Value> =
                 forwards.iter().map(|(f, listening)| as_listed(f, *listening)).collect();
-            if listed != serde_json::Value::Array(wanted.clone()) {
-                bail!("`yori forward --list --json` listed {listed}, not {}", serde_json::Value::Array(wanted));
+            listed.sort_by_key(serde_json::Value::to_string);
+            wanted.sort_by_key(serde_json::Value::to_string);
+            if listed != wanted {
+                bail!("`yori forward --list --json` listed {listed:?}, not {wanted:?}");
             }
             Ok(())
+        })
+        .await
+    }
+
+    /// `forward` listens here at its machine's port, as `yori forward`
+    /// said.
+    pub async fn sees_it_listen_at_the_machines_port(&self, forward: &Forward) -> Result<()> {
+        let what = format!("sees {} forwarded at the same port here", forward.named());
+        self.step(what, async {
+            match forward.local == forward.port {
+                true => Ok(()),
+                false => bail!("`yori forward` said:\n{}", forward.said),
+            }
+        })
+        .await
+    }
+
+    /// `forward` listens here at another port than its machine's, and
+    /// `yori forward` said that one is taken here.
+    pub async fn is_told_it_listens_elsewhere_as_that_port_is_taken(&self, forward: &Forward) -> Result<()> {
+        let what = format!("is told {} listens at another port here, as {} is taken", forward.named(), forward.port);
+        self.step(what, async {
+            let taken = format!("port {} is taken here", forward.port);
+            match forward.local != forward.port && forward.said.contains(&taken) {
+                true => Ok(()),
+                false => bail!("`yori forward` said:\n{}", forward.said),
+            }
         })
         .await
     }
