@@ -266,10 +266,13 @@ impl Core {
         }
         self.publish();
         self.installed_what_it_said(&link);
+        self.now_serving();
         if link.is_gone() {
             // It ended meanwhile, before it was the connection: the reader
-            // found none to take down.
+            // found none to take down. Not serving, even if a close took it
+            // first and `lost` finds it no longer the connection.
             self.lost(&link);
+            self.connection_lost();
         }
     }
 

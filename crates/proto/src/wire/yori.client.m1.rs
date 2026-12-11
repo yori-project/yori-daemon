@@ -90,7 +90,7 @@ impl ::prost::Name for Error {
 /// words (D27).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Refusal {
-    #[prost(oneof = "refusal::Why", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
+    #[prost(oneof = "refusal::Why", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 11")]
     pub why: ::core::option::Option<refusal::Why>,
 }
 /// Nested message and enum types in `Refusal`.
@@ -142,6 +142,23 @@ pub mod refusal {
             "/yori.client.m1.Refusal.TooManyHelpers".into()
         }
     }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct NotThere {
+        /// Where the daemon found nothing: absolute, a relative path joined to
+        /// home.
+        #[prost(bytes = "vec", tag = "1")]
+        pub path: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for NotThere {
+        const NAME: &'static str = "NotThere";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Refusal.NotThere".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Refusal.NotThere".into()
+        }
+    }
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Why {
         /// "Not now" still holds: `by` turned this person's ask down, and asking
@@ -173,6 +190,12 @@ pub mod refusal {
         /// The terminal, or its session, runs as many helpers as it may.
         #[prost(message, tag = "9")]
         TooManyHelpers(TooManyHelpers),
+        /// Nothing is at the path a `ListFolder` or `ReadFile` named: the
+        /// system found no file or folder there. Not `not_found`, which is no
+        /// terminal or session by a name. Only to a client whose hello listed
+        /// `not-there`; any other is told the same in the daemon's words.
+        #[prost(message, tag = "11")]
+        NotThere(NotThere),
     }
 }
 impl ::prost::Name for Refusal {

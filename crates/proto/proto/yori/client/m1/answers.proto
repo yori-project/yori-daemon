@@ -41,6 +41,11 @@ message Refusal {
     Nothing not_in_terminal = 8;
     // The terminal, or its session, runs as many helpers as it may.
     TooManyHelpers too_many_helpers = 9;
+    // Nothing is at the path a `ListFolder` or `ReadFile` named: the
+    // system found no file or folder there. Not `not_found`, which is no
+    // terminal or session by a name. Only to a client whose hello listed
+    // `not-there`; any other is told the same in the daemon's words.
+    NotThere not_there = 11;
   }
 
   message NotNow {
@@ -54,6 +59,12 @@ message Refusal {
 
   message TooManyHelpers {
     uint32 most = 1;
+  }
+
+  message NotThere {
+    // Where the daemon found nothing: absolute, a relative path joined to
+    // home.
+    bytes path = 1;
   }
 }
 

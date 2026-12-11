@@ -15,18 +15,19 @@ use crate::{Scenario, Waiting};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Milestones whose catalog rows must all be built (except [`PENDING`]).
+/// Milestones whose catalog rows must all be built (except an end's
+/// [`EndCatalog::pending`]).
 const BUILT: &[&str] = &[
-    "M2", "M3", "M4", "M5b", "M5c", "M5d", "M5e", "M5f", "M5h", "M5i", "M5j", "M5k", "M5l", "M5o", "M5p", "M6", "M7a",
-    "M7b", "M7c", "M7d", "M7", "M8a", "M8b", "M9a", "M9b", "M9c", "M9d",
+    "M2", "M3", "M4", "M5b", "M5c", "M5d", "M5e", "M5f", "M5h", "M5i", "M5j", "M5k", "M5l", "M5o", "M5p", "M5q", "M6",
+    "M7a", "M7b", "M7c", "M7d", "M7", "M8a", "M8b", "M9a", "M9b", "M9c", "M9d",
 ];
 
-/// Rows of a built milestone that later tasks of that milestone add, as
-/// (id, client kind, task). Each task removes its entries when it lands;
-/// the check fails if an entry stays after its scenario exists. (A scenario
-/// that exists but can't run yet is pending at run time instead:
-/// [`Waiting::may_pend`], `World::needs`.)
-const PENDING: &[(&str, &str, &str)] = &[];
+/// Whether `milestone` is one being built, so every catalog row of it
+/// must have its scenario: an end's check that each gate it has locked
+/// is one asks this.
+pub fn is_being_built(milestone: &str) -> bool {
+    BUILT.contains(&milestone)
+}
 
 /// How an end's roadmap marks a task built.
 const BUILT_MARKS: &[&str] = &["**Built", "**Done", "Built (", "Built:"];
@@ -60,6 +61,12 @@ pub struct EndCatalog<'a> {
     pub holds: Holds<'a>,
     /// Which of its scenarios may wait for a later task.
     pub waiting: Waiting,
+    /// Rows of a built milestone that later tasks of that milestone add,
+    /// as (id, client kind, task). Each task removes its entries when it
+    /// lands; the check fails if an entry stays after its scenario exists.
+    /// (A scenario that exists but can't run yet is pending at run time
+    /// instead: [`Waiting::may_pend`], `World::needs`.)
+    pub pending: &'a [(&'a str, &'a str, &'a str)],
 }
 
 /// Which scenarios belong in an end, by a tag (`app`, a client kind): a
@@ -93,7 +100,7 @@ pub fn disagreements(docs: &Docs, end: &EndCatalog) -> Vec<String> {
     };
     let mut problems: Vec<String> = end.scenarios.iter().flat_map(|s| scenario_problems(s, &own, end)).collect();
     problems.extend(unbuilt_rows(&own, end));
-    problems.extend(pending_problems(&own));
+    problems.extend(pending_problems(&own, end.pending));
     problems.extend(unbuilt_task_problems(docs.roadmap_md, end));
     problems.extend(may_pend_problems(&own, end.scenarios, end.waiting));
     problems.extend(name_problems(end.scenarios));
@@ -129,7 +136,7 @@ impl Row {
     }
 
     fn is_built(&self) -> bool {
-        BUILT.contains(&self.milestone.as_str())
+        is_being_built(&self.milestone)
     }
 }
 
@@ -212,8 +219,8 @@ fn scenario_problems(s: &Scenario, rows: &[Row], end: &EndCatalog) -> Vec<String
 }
 
 /// Each id and kind a built milestone's row lists with no scenario of
-/// `end` (and not in [`PENDING`]), and each [`PENDING`] entry whose
-/// scenario exists.
+/// `end` (and not in its [`EndCatalog::pending`]), and each pending entry
+/// whose scenario exists.
 fn unbuilt_rows(rows: &[Row], end: &EndCatalog) -> Vec<String> {
     let built: BTreeSet<(String, &str)> =
         end.scenarios.iter().flat_map(|s| client_kinds(s, end.kinds).map(|k| (s.id.to_string(), k))).collect();
@@ -222,28 +229,28 @@ fn unbuilt_rows(rows: &[Row], end: &EndCatalog) -> Vec<String> {
         for id in (row.first..=row.last).map(|n| format!("S-{n:03}")) {
             let kinds = row.kinds.iter().map(String::as_str);
             let has = |k: &str| built.contains(&(id.clone(), k));
-            problems.extend(kinds.filter_map(|k| kind_problem(&id, k, has(k), row, end.catalog)));
+            problems.extend(kinds.filter_map(|k| kind_problem(&id, k, has(k), row, end)));
         }
     }
     problems
 }
 
-/// Whether `id` as `kind`, in `row` of the catalog in `catalog`, disagrees
-/// with whether it `has` a scenario.
-fn kind_problem(id: &str, kind: &str, has: bool, row: &Row, catalog: &str) -> Option<String> {
-    let pending = PENDING.iter().find(|(pid, pk, _)| *pid == id && *pk == kind);
+/// Whether `id` as `kind`, in `row` of `end`'s catalog, disagrees with
+/// whether it `has` a scenario.
+fn kind_problem(id: &str, kind: &str, has: bool, row: &Row, end: &EndCatalog) -> Option<String> {
+    let pending = end.pending.iter().find(|(pid, pk, _)| *pid == id && *pk == kind);
     match (has, pending) {
-        (false, None) => Some(format!("{id} ({kind}, {}) is in {catalog} but has no scenario", row.milestone)),
+        (false, None) => Some(format!("{id} ({kind}, {}) is in {} but has no scenario", row.milestone, end.catalog)),
         (true, Some((_, _, task))) => Some(format!("{id} ({kind}) exists now: remove it from PENDING ({task})")),
         _ => None,
     }
 }
 
-/// Each [`PENDING`] entry no built milestone's row lists.
-fn pending_problems(rows: &[Row]) -> Vec<String> {
+/// Each of an end's `pending` entries no built milestone's row lists.
+fn pending_problems(rows: &[Row], pending: &[(&str, &str, &str)]) -> Vec<String> {
     let listed =
         |id: &str, k: &str| rows.iter().any(|r| r.is_built() && r.covers(id) && r.kinds.iter().any(|rk| rk == k));
-    PENDING
+    pending
         .iter()
         .filter(|(id, k, _)| !listed(id, k))
         .map(|(id, k, task)| format!("PENDING lists {id} ({k}, {task}), but no built milestone's row has it"))

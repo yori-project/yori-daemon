@@ -33,6 +33,13 @@ pub enum Refusal {
     /// The parent has [`MAX_HELPERS`](crate::MAX_HELPERS) running helpers already, or its
     /// session [`MAX_SESSION_HELPERS`](crate::MAX_SESSION_HELPERS): `most` is the bound reached.
     TooManyHelpers { most: u32 },
+    /// Nothing is at the path a `ListFolder` or `ReadFile` named: the
+    /// system found no file or folder at `path` (absolute, a relative one
+    /// joined to home). Not [`Refusal::NotFound`], which is no terminal or
+    /// session by a name. Major 1's alone, to a client whose hello listed
+    /// `not-there`: legacy can't say it.
+    #[serde(skip_serializing)]
+    NotThere { path: String },
 }
 
 impl Refusal {

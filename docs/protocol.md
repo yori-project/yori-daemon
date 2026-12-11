@@ -1148,7 +1148,11 @@ unchanged), and so did 17 to 39, 0.1.1's; everything below is version
 Every message with an `id` is answered **exactly once, on the channel it
 came on** (a successful `Attach` on the channel it opens): by its reply (`Done` if it has none of its own), or by `Error {
 id: Some(id), message }` (from version 20, `Refused` where the daemon
-says why as a value), and a refused request changes nothing. An
+says why as a value; in major 1 its cases are `NotNow`, the
+orchestration requests' (Version 25, above) and `NotThere`, nothing at a
+listing's or a read's path, told only to a client that lists
+`not-there`: Exec, files and put, below), and a refused request changes
+nothing. An
 `Error` without an id is a notice: a terminal is unreachable, or a message
 couldn't be sent (too big for a frame). Errors never end the connection,
 except a failed handshake. A connection's requests on channel 0 are
@@ -1765,7 +1769,10 @@ answers and a chat's watch; version 39: a daemon without it is taken to
 speak 38, and is never asked for chat). From major 1 on a capability is
 registered with the release that added it, and a client lists those it
 reads in its hello: `"files-not-read-news"` (0.1.3: `FilesNotRead`, The
-files a daemon didn't read, above), told only to a client that lists it.
+files a daemon didn't read, above), told only to a client that lists it,
+and `"not-there"` (0.1.4: `Refusal { not_there }`, nothing at a listing's
+or a read's path, Exec, files and put, below), sent only to a client that
+lists it; any other is told the same in words.
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate
@@ -2041,6 +2048,28 @@ does, so one outside the grant is refused as one that doesn't exist. A
 refusal is an `Error` with the request's id on channel 0, with nothing
 opened and nothing changed.
 
+**Nothing there, as a value.** A `ListFolder` or `ReadFile` that finds
+nothing at its path is refused `Refusal { not_there { path } }` (major
+1's case 11) on channel 0, to a client whose hello listed `not-there`:
+the system said there is no such file or folder (`ENOENT`) as the daemon
+resolved the path, symlinks followed, or opened, read or listed what it
+resolved to. So a path that never was, one removed, one under a removed
+folder and a symlink that leads nowhere. `path` is where the daemon found
+nothing: absolute, a relative path joined to home (or, when it went
+between being resolved and being read, the path it had resolved to). The
+owner check comes first, so a member is refused as a member whatever the
+path and never learns whether something is there. Anything else that
+stops a listing or a read (a file listed or a folder read, a file on the
+way, a symlink loop, no permission, a path refused before it is looked
+for, a daemon handing over) is the `Error` in words, and so is every
+other request that finds nothing at its path (`WriteFile`, `EditFile`,
+`Exec`'s `cwd`, `Put`, `EditPins`). A client that doesn't list
+`not-there` (one of 0.1.3 or before, legacy, `yori`'s own connection,
+the harness's) is told the same in words, `there is nothing at <path>`;
+a daemon without the capability (0.1.3 and before) says only that, and
+the client crate gives it as the daemon's words, never reading them as
+nothing there.
+
 **Transfers.** `Exec`, `ReadFile`, `WriteFile` and `Put` each open a
 channel of their own (the lowest free number, as `Attach`; at most 256
 channels of either kind on a connection), whose first message answers the
@@ -2101,7 +2130,7 @@ refused at once (`isn't a regular file`), never waited on.
 - `ReadFile`: `Reading { id, file }`, then `Data` (at most 8 MiB,
   `MAX_READ`, in pieces of at most 64 KiB, `DATA_CHUNK`), then `ReadEnded
   { cut }` (`cut`: the file had more). A folder is refused (`list it
-  instead`).
+  instead`); nothing there is `not_there` (above).
 - `WriteFile`: at most 8 MiB (`MAX_WRITE`). The bytes go to a temporary
   file in the same folder, flushed to disk, given the mode (an existing
   file's, or 0644) and renamed over the file, then the folder is flushed:
@@ -2121,7 +2150,8 @@ refused at once (`isn't a regular file`), never waited on.
 - `ListFolder`: `Listing { id, folder, entries, cut }`, every entry, hidden
   ones too, by name: `Entry { name, kind, size, link }` (`kind` of what a
   symlink leads to: `File`, `Folder`, or `Other`), at most 10 000
-  (`MAX_LISTED`), `cut` if there were more.
+  (`MAX_LISTED`), `cut` if there were more. A file is refused (`isn't a
+  folder`); nothing there is `not_there` (above).
 
 **Put.** `Put { id, terminal, name, size }` (at most 64 MiB, `MAX_PUT`)
 writes into `<base>/yori-<uid>/put/<terminal id>/` (`base`:

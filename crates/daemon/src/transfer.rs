@@ -5,6 +5,8 @@
 //! anything the client says. A refusal is an `Error` with the request's id
 //! on channel 0 that changes nothing, and one about a session or terminal
 //! the grant doesn't show says only what it says of one that doesn't exist.
+//! A listing or a read that finds nothing at its path says so as a value
+//! (`Refusal::NotThere`) to a client that lists `not-there`.
 //!
 //! An exec, a read, a write and a put each run on a **channel of their
 //! own** (D19), opened as `Attach` opens one: its first message answers the
@@ -25,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::mpsc;
-use yori_proto::{self as proto, DATA_CHUNK, MAX_PUT, MAX_READ, Replace, ServerMsg, Stamp};
+use yori_proto::{self as proto, DATA_CHUNK, MAX_PUT, MAX_READ, Refusal, Replace, ServerMsg, Stamp, capability};
 
 /// What reaches an upload's task from the connection's reader.
 pub(crate) enum Upload {
@@ -110,7 +112,14 @@ impl Daemon {
         self.owner_only(conn, "read files")?;
         self.not_handing_over()?;
         let home = self.files_home();
-        let (file, info) = tokio::task::spawn_blocking(move || files::open_read(&path, &home)).await??;
+        let opened = tokio::task::spawn_blocking(move || files::open_read(&path, &home)).await?;
+        let (file, info) = match opened {
+            Ok(opened) => opened,
+            Err(e) => {
+                let _ = conn.out.send((0, told_not_there(conn, id, e)?)).await;
+                return Ok(());
+            }
+        };
         let credit = Credit::new();
         let (out, sending) = (conn.out.clone(), credit.clone());
         let task = move |channel| -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
@@ -156,7 +165,11 @@ impl Daemon {
         self.owner_only(conn, "list folders")?;
         self.not_handing_over()?;
         let home = self.files_home();
-        let (folder, entries, cut) = tokio::task::spawn_blocking(move || files::list(&path, &home)).await??;
+        let listed = tokio::task::spawn_blocking(move || files::list(&path, &home)).await?;
+        let (folder, entries, cut) = match listed {
+            Ok(listed) => listed,
+            Err(e) => return told_not_there(conn, id, e),
+        };
         Ok(ServerMsg::Listing { id, folder, entries, cut })
     }
 
@@ -209,6 +222,20 @@ impl Daemon {
             Box::pin(run_upload(rx, inbound, out, channel, size, upload, put_for))
         };
         self.open_transfer(conn, Credit::new(), Some(uploading), ServerMsg::Ready { id }, task).await.map(|_| ())
+    }
+}
+
+/// A listing's or a read's error `e`, answering request `id`: nothing at
+/// its path, as a value, where `conn`'s client reads one (its hello listed
+/// `not-there`); anything else, or to any other client, `e` itself, said in
+/// words. Only a listing and a read make this value: every other request
+/// says nothing there in words alone. A path that isn't UTF-8 is words
+/// too, so the value's path is always exactly where nothing was.
+fn told_not_there(conn: &Conn, id: u64, e: anyhow::Error) -> Result<ServerMsg> {
+    let nothing = e.downcast_ref::<files::NotThere>().filter(|_| conn.listed(capability::NOT_THERE));
+    match nothing.and_then(|n| n.path.to_str()).map(str::to_owned) {
+        Some(path) => Ok(ServerMsg::Refused { id, refusal: Refusal::NotThere { path } }),
+        None => Err(e),
     }
 }
 

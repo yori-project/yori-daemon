@@ -230,6 +230,9 @@ looks like"); what was built while waiting goes in its own column.
 
 | # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
 |---|---|---|---|---|---|
+| T5q.3-1 | Is a file where the folder was, or a file on the way (`ENOTDIR`), "not there"? | Only `ENOENT` is "not there"; the rest stays the daemon's words, so such a pin isn't marked missing. | nothing | T5q.3's design review, 2026-12-11 | Words, not "missing": `ENOENT` only (coordinator, on the owner's "we discussed enough", 2026-12-11). |
+| T5q.3-2 | `yori-proto`'s `Refusal` and `yori-client`'s `Error` each gain a case ("not there"; T5q.1's `Watched` too), which breaks a caller that matches every case: which version do the crates go out as? | Recommended: 0.2.0, what semver promises anyone taking the published crates by range. Or: the next patch, 0.1.4, as for 0.1.2 and 0.1.3 (M9d rows 4 and 30). | the capability registered with 0.1.4. If the version is 0.2.0, these move together: `crates/proto/golden/0.1.4/` (its `client-m1/daemon/Refused.bin`), `capabilities.toml`'s release for `not-there` (then `just protos`, for the generated doc comment), the test's `NOT_THERE_ADDED` (`m1/tests/messages.rs`) and `docs/protocol.md`'s capability line | T5q.3's design, 2026-12-11 | The owner's, at tagging. |
+| T5q.3-3 | The app's pin task must learn, as a fact, when a client's connection to its machine's daemon is lost and made again, this machine's own included (whose state stays local). | The client crate tells it for every client, from its own reconnects (`Client::connection()`); no protocol change. | nothing | the coordinator, for T5q.8, 2026-12-11 | As proposed (coordinator, on the owner's "we discussed enough", 2026-12-11). |
 
 ## Changes to locked answers
 

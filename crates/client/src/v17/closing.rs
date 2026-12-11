@@ -20,6 +20,7 @@ impl Core {
         });
         if was {
             self.forget_what_it_said();
+            self.connection_lost();
         }
         if was && !self.closed.load(Ordering::Acquire) {
             *self.why.lock().unwrap() = Error::Disconnected;
@@ -78,6 +79,7 @@ impl Core {
         // said goes here.
         self.link.send_replace(None);
         self.forget_what_it_said();
+        self.connection_lost();
         closer
     }
 

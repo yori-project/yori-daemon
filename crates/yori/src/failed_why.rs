@@ -11,7 +11,7 @@ pub fn failed_why(e: &Error) -> &'static str {
         Error::NotInstalled | Error::NoDaemon(_) | Error::NoAnswer(_) | Error::Disconnected | Error::Closed => {
             "no_daemon"
         }
-        Error::Refused(_) | Error::NotAnswered(_) | Error::Busy | Error::KeysNotSent => "refused",
+        Error::Refused(_) | Error::NotThere(_) | Error::NotAnswered(_) | Error::Busy | Error::KeysNotSent => "refused",
     }
 }
 
@@ -24,5 +24,6 @@ mod tests {
         assert_eq!(failed_why(&Error::NotTrusted("your access to studio was removed".into())), "not_trusted");
         assert_eq!(failed_why(&Error::NoAnswer("no answer".into())), "no_daemon");
         assert_eq!(failed_why(&Error::Refused("no session called \"pair\"".into())), "refused");
+        assert_eq!(failed_why(&Error::NotThere("/home/kai/gone".into())), "refused");
     }
 }

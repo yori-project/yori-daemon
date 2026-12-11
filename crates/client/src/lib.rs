@@ -114,6 +114,7 @@ pub use types::{
     Started, Terminal, TerminalId, TerminalState, ThisMachine, seen_changes, seen_words,
 };
 pub use v17::build_told::BuildTold;
+pub use v17::connection_told::{Connection, ConnectionTold};
 pub use v17::direct_paths::DirectPathsTold;
 pub use v17::files_not_read::FilesNotReadTold;
 pub use v17::release::LatestRelease;

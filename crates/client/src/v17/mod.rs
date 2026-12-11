@@ -27,6 +27,7 @@ pub(crate) mod chat;
 mod chat_wire;
 mod closing;
 mod connect;
+pub(crate) mod connection_told;
 pub(crate) mod direct_paths;
 mod doubt;
 pub(crate) mod exec;
@@ -167,6 +168,8 @@ pub(crate) struct Core {
     name: String,
     /// The connection now, while there is one.
     link: watch::Sender<Option<Arc<Link>>>,
+    /// Its connections made, and whether one serves now ([`connection_told`]).
+    connection: watch::Sender<connection_told::Connections>,
     /// Why there is none, for requests made meanwhile.
     why: Mutex<Error>,
     /// What the last daemon offered.
@@ -256,6 +259,7 @@ impl Core {
             way,
             name: options.name.unwrap_or_else(default_name),
             link: watch::channel(None).0,
+            connection: watch::channel(connection_told::Connections::default()).0,
             why: Mutex::new(Error::Disconnected),
             capabilities: Mutex::new(Vec::new()),
             listing: Mutex::new(None),

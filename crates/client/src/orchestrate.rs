@@ -107,7 +107,7 @@ impl Refusal {
             proto::Refusal::InputStopped => Refusal::InputStopped,
             proto::Refusal::NotInTerminal => Refusal::NotInTerminal,
             proto::Refusal::TooManyHelpers { most } => Refusal::TooManyHelpers(most),
-            proto::Refusal::NotNow { .. } => return None,
+            proto::Refusal::NotNow { .. } | proto::Refusal::NotThere { .. } => return None,
         })
     }
 }

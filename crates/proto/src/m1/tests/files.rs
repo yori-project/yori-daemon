@@ -144,3 +144,22 @@ fn when_an_update_started_is_said_in_milliseconds_and_read_in_seconds() {
     let unset = FromDaemon::LastUpdate(wire::LastUpdateReport { update: Some(ended) });
     assert_eq!(unreadable(unset), "how the update ended is missing");
 }
+
+/// A refusal of a listing or a read for nothing at its path goes each way
+/// with the path; a path that isn't UTF-8 refuses
+/// that message alone, naming it.
+#[test]
+fn nothing_at_a_path_goes_each_way_and_a_path_that_isnt_utf8_is_unreadable() {
+    let msg = ServerMsg::Refused { id: 8, refusal: crate::Refusal::NotThere { path: "/home/kai/gone".into() } };
+    let frame = encode_server(0, &msg).expect("major 1 carries it");
+    let wire::FromDaemon { message: Some(FromDaemon::Refusal(said)), .. } =
+        wire::FromDaemon::decode(&frame[..]).unwrap()
+    else {
+        panic!("not a refusal")
+    };
+    let not_there = wire::refusal::NotThere { path: b"/home/kai/gone".to_vec() };
+    assert_eq!(said.why, Some(wire::refusal::Why::NotThere(not_there)));
+    assert_eq!(decode_told(&frame).unwrap(), Told::Message { channel: 0, msg });
+    let why = Some(wire::refusal::Why::NotThere(wire::refusal::NotThere { path: vec![b'/', 0xff] }));
+    assert_eq!(unreadable(FromDaemon::Refusal(wire::Refusal { why })), "the path not there isn't UTF-8");
+}
