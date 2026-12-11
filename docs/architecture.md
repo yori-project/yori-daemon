@@ -224,6 +224,31 @@ invite links, machine directory, relay
     only when it lists nothing there, its folder gone). It runs on a task of its own with no time limit, which nothing
     ends but git's own end: not the request's connection going, since a
     removal stopped halfway leaves a worktree half removed.
+- **A terminal's ports, Built:** `yori_daemon::ports` finds the TCP
+  ports each terminal's processes listen on and tells them to an Owner of
+  the machine (protocol.md, A terminal's ports).
+  - **Which processes** (`ports::Processes`): the terminal's cgroup's
+    `cgroup.procs`, else the processes carrying its terminal token or in
+    its program's Unix session (`holder::sweep`'s marks), at most 4096.
+  - **The lookup** (`ports::os`, one interface, one file for each system):
+    on Linux the user's listening TCP sockets from netlink `sock_diag`
+    (`ports::sock_diag` parses its answers) matched by inode to the
+    processes' `/proc/<pid>/fd` links (`ports::inodes`); on macOS libproc's
+    descriptors and socket facts (`ports::socket_info` parses them).
+    `ports::listening` turns what was found into the ports told, and which
+    processes to watch. Each lookup runs off the async threads, and is
+    counted (`Lookups`).
+  - **When** (`ports::watch`, `ports::due`): a task for each running
+    terminal, which the terminal ends with its program. It waits, with no
+    timer, on its output (a lookup a quarter second after it), on the end
+    of a process holding one of its ports (a pidfd in an epoll set on
+    Linux, a kqueue on macOS: `ports::exits`) and on a lookup that is due,
+    and looks at most once a quarter second.
+  - **Who is told** (`events`): the terminal's facts carry its ports;
+    `events::personal` fills them into an Owner of the machine's listing
+    alone, and `Change::Ports` goes only to an Owner's subscription whose
+    client listed `"ports"`; another Owner's is sent the terminal's
+    listing under that seq instead, so its numbering has no gap.
 - **The chat relay, Built:** `yori_daemon::chat_relay`
   relays each session's chat (protocol.md, Chat in a session; never the
   network relay). It links `crates/chat` for the relay's

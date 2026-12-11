@@ -117,6 +117,16 @@ Settled on 2026-11-04. Each stays **Draft** here until built.
   a member's terminal count is, so of two starts at once
   one starts. An agent run by hand outside Yori with the same id is a
   known limit: the daemon can't know of it.
+- Its **ports** (Built, M8f): the TCP ports its processes listen on,
+  with the address each listens at, told to an Owner of the machine
+  only, never to a member (protocol.md, A terminal's ports). Its
+  processes are those in its cgroup (Limits, below), or, without one,
+  those carrying its terminal token or in its program's Unix session, as
+  the sweep finds them (Lifetime and recovery), at most 4096. The daemon
+  looks them up a quarter second after its program writes output, and
+  when a process holding one of them ends, at most once a quarter
+  second, never on a timer: an idle terminal costs nothing. They are
+  listed while its program runs, and gone once it has ended.
 - Its **address** is `<session>/<terminal>`, the terminal by name or by
   number (`pair/build`, `pair/2`), or `<session>` alone when the session
   has exactly one terminal. An address naming one of several is refused,
