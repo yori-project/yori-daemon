@@ -46,13 +46,18 @@ pub fn set_by_cargo_for_its_package() -> Vec<std::ffi::OsString> {
 
 /// `CARGO_TARGET_DIR` when set, otherwise the cargo target directory the
 /// running runner or test binary was built in, otherwise `target` in the
-/// current folder.
+/// current folder; always absolute, since links into it are made from
+/// other folders and a relative one would point elsewhere.
 pub fn target_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
-        return PathBuf::from(dir);
-    }
-    let built_in = std::env::current_exe().ok().and_then(|exe| crate::runner::cargo_target_dir_of(&exe));
-    built_in.unwrap_or_else(|| PathBuf::from("target"))
+    let dir = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::current_exe()
+            .ok()
+            .and_then(|exe| crate::runner::cargo_target_dir_of(&exe))
+            .unwrap_or_else(|| PathBuf::from("target")),
+    };
+    std::path::absolute(&dir)
+        .unwrap_or_else(|why| panic!("the target directory {} can't be made absolute: {why}", dir.display()))
 }
 
 pub(crate) fn profile() -> &'static str {

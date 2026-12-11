@@ -68,7 +68,7 @@ fn build_yori() -> Result<PathBuf, String> {
         build.arg("--release");
     }
     let exe = std::env::current_exe().map_err(|e| format!("finding this test binary: {e}"))?;
-    if let Some(target) = exe.ancestors().skip(1).take(3).find(|d| d.join("CACHEDIR.TAG").is_file()) {
+    if let Some(target) = yori_scenario::runner::cargo_target_dir_of(&exe) {
         build.arg("--target-dir").arg(target);
     }
     // Without the variables cargo set for this test (its package's name,
