@@ -22,16 +22,7 @@ impl Terminal {
         first: FirstScreen,
     ) -> Arc<Self> {
         let InHolder { link, id: holder_id } = in_holder;
-        let FirstScreen { screen, applied, approximate } = first;
         let (events, _) = broadcast::channel(1024);
-        // The daemon's screens take programs' status reports and answer
-        // their query. A screen the library lost can't, and
-        // then the terminal is a plain one.
-        let mut screen = screen;
-        let _ = screen.set_status_reports(true);
-        // A restored screen may have stopped in the middle of a read.
-        let clipboard = clipboard::Reads::after(&screen.continuation().unwrap_or_default());
-        let (title, folder) = (screen.title(), screen.cwd());
         Arc::new_cyclic(|me| Terminal {
             me: me.clone(),
             id: place.id,
@@ -44,56 +35,7 @@ impl Terminal {
             link: Mutex::new(link),
             holder_id,
             events,
-            state: Mutex::new(State {
-                screen,
-                applied,
-                approximate,
-                unreachable: false,
-                watchers: BTreeMap::new(),
-                driver: None,
-                roster: BTreeMap::new(),
-                resizes: 0,
-                size_owed: false,
-                redraw: None,
-                redraws_built: 0,
-                histories: Vec::new(),
-                histories_built: Arc::default(),
-                clipboard,
-                ended: None,
-                log: None,
-                history: None,
-                title,
-                folder,
-                folder_read: None,
-                started_in: None,
-                titled_at: None,
-                title_due: false,
-                title_timer: None,
-                ended_at: None,
-                cap_hit: false,
-                program: None,
-                keep: false,
-                agent: Default::default(),
-                listed_agent: None,
-                program_pid: None,
-                token_hash: None,
-                answers_from: 0,
-                exiting: false,
-                exit_order: None,
-                asks: Vec::new(),
-                not_now: Vec::new(),
-                ask_timer: None,
-                looking: Default::default(),
-                drove_before: None,
-                nowhere: Default::default(),
-                seen: BTreeMap::new(),
-                parent: None,
-                outlive: false,
-                conversation: None,
-                typed_at: None,
-                ports: Vec::new(),
-                ports_watch: None,
-            }),
+            state: Mutex::new(State::showing(first)),
             saver: Mutex::new(None),
         })
     }
@@ -148,5 +90,69 @@ impl Terminal {
             state.ended = Some(Ending::Lost);
         }
         t
+    }
+}
+
+impl State {
+    /// A new terminal's state, showing `first`.
+    fn showing(first: FirstScreen) -> State {
+        let FirstScreen { mut screen, applied, approximate } = first;
+        // The daemon's screens take programs' status reports and answer
+        // their query. A screen the library lost can't, and
+        // then the terminal is a plain one.
+        let _ = screen.set_status_reports(true);
+        // A restored screen may have stopped in the middle of a read.
+        let clipboard = clipboard::Reads::after(&screen.continuation().unwrap_or_default());
+        let (title, folder) = (screen.title(), screen.cwd());
+        State {
+            screen,
+            applied,
+            approximate,
+            unreachable: false,
+            watchers: BTreeMap::new(),
+            driver: None,
+            roster: BTreeMap::new(),
+            resizes: 0,
+            size_owed: false,
+            redraw: None,
+            redraws_built: 0,
+            histories: Vec::new(),
+            histories_built: Arc::default(),
+            clipboard,
+            ended: None,
+            log: None,
+            history: None,
+            title,
+            folder,
+            folder_read: None,
+            started_in: None,
+            titled_at: None,
+            title_due: false,
+            title_timer: None,
+            ended_at: None,
+            cap_hit: false,
+            program: None,
+            keep: false,
+            agent: Default::default(),
+            listed_agent: None,
+            program_pid: None,
+            token_hash: None,
+            answers_from: 0,
+            exiting: false,
+            exit_order: None,
+            asks: Vec::new(),
+            not_now: Vec::new(),
+            ask_timer: None,
+            looking: Default::default(),
+            drove_before: None,
+            nowhere: Default::default(),
+            seen: BTreeMap::new(),
+            parent: None,
+            outlive: false,
+            conversation: None,
+            typed_at: None,
+            ports: Vec::new(),
+            ports_watch: None,
+        }
     }
 }
