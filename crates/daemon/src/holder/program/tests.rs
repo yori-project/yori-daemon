@@ -278,20 +278,46 @@ impl Drop for Scratch {
 struct Child(std::process::Child);
 
 impl Child {
-    /// Starts `program`, trying again for a moment while it is busy
-    /// (`ETXTBSY`): a file just copied for a test can still be held
-    /// open for writing by a child another test forked meanwhile,
-    /// until that child's own exec closes it.
+    /// Starts `program` with `args` in `folder`.
     fn start(program: &std::path::Path, args: &[&str], folder: &std::path::Path) -> Child {
+        Child::spawned(std::process::Command::new(program).args(args).current_dir(folder))
+    }
+
+    /// bash, reached through `program` (a copy of it, or a link to one),
+    /// in `folder`, once it has run a line it was given: its exec is over
+    /// by then, and it stays until it is killed. `spawn` comes back as soon
+    /// as the exec has replaced the child's memory, and the kernel names
+    /// the process after the file it runs only later in the exec: read
+    /// sooner, it may still have this test's name. bash runs under any
+    /// name, where a multicall build's `sleep` or `cat` (as some systems
+    /// ship) refuses a name not its own and exits at once.
+    fn answering(program: &std::path::Path, folder: &std::path::Path) -> Child {
+        use std::io::{Read as _, Write as _};
+        use std::process::Stdio;
+        let mut child = Child::spawned(
+            std::process::Command::new(program).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()),
+        );
+        child.0.stdin.as_mut().unwrap().write_all(b"echo here\n").unwrap();
+        let mut said = [0; 5];
+        child.0.stdout.as_mut().unwrap().read_exact(&mut said).unwrap();
+        assert_eq!(&said, b"here\n", "bash runs the line it reads");
+        child
+    }
+
+    /// Starts `command`, trying again for a moment while its program is
+    /// busy (`ETXTBSY`): a file just copied for a test can still be held
+    /// open for writing by a child another test forked meanwhile, until
+    /// that child's own exec closes it.
+    fn spawned(command: &mut std::process::Command) -> Child {
         let mut tries = 0;
         loop {
-            match std::process::Command::new(program).args(args).current_dir(folder).spawn() {
+            match command.spawn() {
                 Ok(child) => return Child(child),
                 Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
                     tries += 1;
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                Err(e) => panic!("couldn't start {}: {e}", program.display()),
+                Err(e) => panic!("couldn't start {:?}: {e}", command.get_program()),
             }
         }
     }
@@ -323,10 +349,10 @@ fn a_program_reached_through_a_link_is_named_after_the_link() {
     let versions = scratch.0.join("versions");
     std::fs::create_dir(&versions).unwrap();
     let target = versions.join("2.1.319");
-    std::fs::copy("/bin/sleep", &target).unwrap();
+    std::fs::copy("/bin/bash", &target).unwrap();
     let link = scratch.0.join("claude");
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    let child = Child::start(&link, &["30"], &scratch.0);
+    let child = Child::answering(&link, &scratch.0);
     let slow = Slow::waiting(COMES_BACK);
     let seen = read(this_session(), child.pid(), &slow, None).expect("the child, in this session");
     assert_eq!(seen.program, Program { name: "claude".into(), script: None });
