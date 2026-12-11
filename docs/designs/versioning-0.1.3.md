@@ -1,6 +1,6 @@
 # Design T9d.2: 0.1.3, what 0.1.2 left out
 
-Gate: [M9d](../gates/M9d.md) (Open during build 27 to 31) · Status: **Reviewed** (2026-12-11)
+Gate: [M9d](../gates/M9d.md) (Open during build 27 to 31) · Status: **Built** (released as 0.1.3, 2026-12-11)
 
 Part of [versioning.md](versioning.md). 0.1.2 shipped protocol major 1 and
 the file rules; building the app on its crates showed what they didn't
