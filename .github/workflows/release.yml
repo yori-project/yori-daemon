@@ -154,6 +154,8 @@ jobs:
           # version and this commit.
           said="$(YORI_HOME="$RUNNER_TEMP/home" out/yori-linux-x86_64 --version)"
           echo "$said"
+          # The version is its first line; the binary's build id follows.
+          said="${said%%$'\n'*}"
           if [ -n "$YORI_RELEASE" ] && [ "$said" != "yori ${YORI_RELEASE#v} (${YORI_COMMIT:0:7})" ]; then
             echo "::error::the build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
             exit 1
@@ -228,6 +230,8 @@ jobs:
           cp target/release/yori out/yori-macos-aarch64
           said="$(YORI_HOME="$RUNNER_TEMP/home" out/yori-macos-aarch64 --version)"
           echo "$said"
+          # The version is its first line; the binary's build id follows.
+          said="${said%%$'\n'*}"
           if [ -n "$YORI_RELEASE" ] && [ "$said" != "yori ${YORI_RELEASE#v} (${YORI_COMMIT:0:7})" ]; then
             echo "::error::the build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
             exit 1
