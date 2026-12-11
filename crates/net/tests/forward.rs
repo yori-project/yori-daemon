@@ -144,6 +144,54 @@ async fn a_server_that_resets_its_connection_resets_the_programs() {
 }
 
 #[tokio::test]
+async fn a_tcp_connection_whose_server_neither_reads_nor_writes_ends_with_its_forward_connection() {
+    let (device, machine, _listener) = forward_connection().await;
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let mut program = program_reaching(&device, port).await;
+    let opening = tokio::time::timeout(WAIT, machine.accept_forward()).await.unwrap().unwrap();
+    let (tcp, stream) = opening.connect().await.unwrap();
+    let machines_end = tokio::spawn(carry(tcp, stream));
+    // The server takes the connection and reads nothing: what the program
+    // sends fills every window and buffer on the way, until the machine's
+    // end waits to write to the server, and nothing comes the other way.
+    let (_stalled, _) = tokio::time::timeout(WAIT, server.accept()).await.unwrap().unwrap();
+    tokio::spawn(async move {
+        let chunk = vec![0; 1 << 20];
+        while program.write_all(&chunk).await.is_ok() {}
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Closed at the machine, as its daemon closes one whose key is an
+    // owner no more.
+    machine.close();
+    let ended = tokio::time::timeout(WAIT, machines_end).await;
+    assert!(ended.is_ok(), "the machine's end still carries a TCP connection on a forward connection that ended");
+}
+
+#[tokio::test]
+async fn a_tcp_connection_given_up_midway_is_reset_at_both_ends_never_finished() {
+    let (device, machine, _listener) = forward_connection().await;
+    let _serving = serve(machine);
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let here = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut program = TcpStream::connect(here.local_addr().unwrap()).await.unwrap();
+    let (tcp, _) = here.accept().await.unwrap();
+    let carrying = tokio::spawn(carry(tcp, device.open_forward(port).await.unwrap()));
+    program.write_all(b"x").await.unwrap();
+    let (mut at_server, _) = tokio::time::timeout(WAIT, server.accept()).await.unwrap().unwrap();
+    let mut got = [0; 1];
+    at_server.read_exact(&mut got).await.unwrap();
+    // The device gives it up (its forward stopped): a download cut short
+    // must never look complete, at either end.
+    carrying.abort();
+    let read = tokio::time::timeout(WAIT, program.read(&mut got)).await.expect("the program was told nothing");
+    assert_eq!(read.map_err(|e| e.kind()), Err(std::io::ErrorKind::ConnectionReset), "the program's end");
+    let read = tokio::time::timeout(WAIT, at_server.read(&mut got)).await.expect("the server was told nothing");
+    assert_eq!(read.map_err(|e| e.kind()), Err(std::io::ErrorKind::ConnectionReset), "the server's end");
+}
+
+#[tokio::test]
 async fn many_tcp_connections_go_at_once_only_once_the_machine_lets_the_forwards_in() {
     let key = DeviceKey::generate().unwrap();
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();

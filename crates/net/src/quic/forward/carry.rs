@@ -5,6 +5,7 @@
 //! refused or cut here at once.
 
 use super::stream::{Answer, ForwardStream, NotOpened, RESET, not_written, read_frame};
+use crate::quic::Ended;
 use crate::wire::yori::forward::m1 as wire;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -34,31 +35,61 @@ enum Cut {
     Writing(NotOpened),
     /// Either end was reset or lost once carrying.
     Carrying,
+    /// The forward connection ended.
+    Lost(Ended),
 }
 
 /// Copy `tcp` and `stream` into each other until both ways have finished,
-/// or either end is reset or lost, which resets the other: the TCP
-/// connection with no lingering, so its program is told at once. On the
-/// dialer's end the machine's answer is read first, while the TCP
-/// connection's own bytes already go: a refusal resets the TCP connection
-/// before any byte reaches it, and is what this returns.
-pub async fn carry(mut tcp: TcpStream, stream: ForwardStream) -> Result<Carried, NotOpened> {
-    let ForwardStream { mut send, mut recv, mut answer } = stream;
+/// or either end is reset or lost, or the forward connection ends, which
+/// resets the other: the TCP connection with no lingering, so its program
+/// is told at once. On the dialer's end the machine's answer is read
+/// first, while the TCP connection's own bytes already go: a refusal resets
+/// the TCP connection before any byte reaches it, and is what this
+/// returns. Dropped before it returns (its forward stopped), it resets
+/// both too: a TCP connection cut short never looks finished.
+pub async fn carry(tcp: TcpStream, stream: ForwardStream) -> Result<Carried, NotOpened> {
+    let ForwardStream { send, recv, mut answer, connection } = stream;
+    let mut ends = Ends { tcp, send, recv, whole: false };
     let mut carried = Carried::default();
     let ended = {
+        let Ends { tcp, send, recv, .. } = &mut ends;
         let (mut from_tcp, mut to_tcp) = tcp.split();
-        let up = up(&mut from_tcp, &mut send, &mut carried.sent);
-        let down = down(&mut recv, &mut answer, &mut to_tcp, &mut carried.received);
-        tokio::try_join!(up, down)
+        let up = up(&mut from_tcp, send, &mut carried.sent);
+        let down = down(recv, &mut answer, &mut to_tcp, &mut carried.received);
+        tokio::select! {
+            both = async { tokio::try_join!(up, down) } => both.map(|_| ()),
+            lost = connection.closed() => Err(Cut::Lost(Ended::of(&lost, false))),
+        }
     };
-    let Err(cut) = ended else { return Ok(carried) };
-    let _ = send.reset(quinn::VarInt::from_u32(RESET));
-    let _ = recv.stop(quinn::VarInt::from_u32(RESET));
-    let _ = tcp.set_zero_linger();
+    let Err(cut) = ended else {
+        ends.whole = true;
+        return Ok(carried);
+    };
     match cut {
         Cut::NotOpened(why) => Err(why),
         Cut::Writing(why) if answer == Answer::Awaited => Err(why),
-        Cut::Writing(_) | Cut::Carrying => Ok(carried),
+        Cut::Lost(ended) if answer == Answer::Awaited => Err(NotOpened::Ended(ended)),
+        Cut::Writing(_) | Cut::Lost(_) | Cut::Carrying => Ok(carried),
+    }
+}
+
+/// The two ends of one TCP connection's carrying: reset as they are
+/// dropped, unless both ways finished whole.
+struct Ends {
+    tcp: TcpStream,
+    send: quinn::SendStream,
+    recv: quinn::RecvStream,
+    whole: bool,
+}
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        if self.whole {
+            return;
+        }
+        let _ = self.send.reset(quinn::VarInt::from_u32(RESET));
+        let _ = self.recv.stop(quinn::VarInt::from_u32(RESET));
+        let _ = self.tcp.set_zero_linger();
     }
 }
 

@@ -102,7 +102,7 @@ impl Connection {
     /// connection, or how the connection ended.
     pub async fn accept_forward(&self) -> Result<Opening, Ended> {
         let (send, recv) = self.inner.accept_bi().await.map_err(|e| self.ended_as(&e))?;
-        Ok(Opening::new(send, recv))
+        Ok(Opening::new(send, recv, self.inner.clone()))
     }
 
     /// The dialer's end: a stream for one TCP connection to `port` on the
@@ -111,7 +111,7 @@ impl Connection {
     /// ([`ForwardStream::answered`]), which [`carry`] reads before the
     /// machine's bytes, so the TCP connection's own go meanwhile.
     pub async fn open_forward(&self, port: u16) -> Result<ForwardStream, NotOpened> {
-        let (send, recv) = self.inner.open_bi().await.map_err(|e| NotOpened::Ended(self.ended_as(&e)))?;
-        ForwardStream::asking(send, recv, port).await
+        let opened = self.inner.open_bi().await.map_err(|e| NotOpened::Ended(self.ended_as(&e)))?;
+        ForwardStream::asking(opened, &self.inner, port).await
     }
 }

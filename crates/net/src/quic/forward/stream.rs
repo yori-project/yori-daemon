@@ -72,11 +72,13 @@ impl std::fmt::Display for NotOpened {
     }
 }
 
-/// A stream that carries, or is to carry, one TCP connection.
+/// A stream that carries, or is to carry, one TCP connection, and the
+/// forward connection it is on, whose end ends it.
 pub struct ForwardStream {
     pub(super) send: quinn::SendStream,
     pub(super) recv: quinn::RecvStream,
     pub(super) answer: Answer,
+    pub(super) connection: quinn::Connection,
 }
 
 /// Whether the machine's first frame is still to be read off the stream.
@@ -91,13 +93,13 @@ pub(super) enum Answer {
 impl ForwardStream {
     /// The dialer's end: ask for `port` on the machine's loopback.
     pub(super) async fn asking(
-        mut send: quinn::SendStream,
-        recv: quinn::RecvStream,
+        (mut send, recv): (quinn::SendStream, quinn::RecvStream),
+        connection: &quinn::Connection,
         port: u16,
     ) -> Result<ForwardStream, NotOpened> {
         let open = framed(&wire::Open { port: port.into() });
         send.write_all(&open).await.map_err(not_written)?;
-        Ok(ForwardStream { send, recv, answer: Answer::Awaited })
+        Ok(ForwardStream { send, recv, answer: Answer::Awaited, connection: connection.clone() })
     }
 
     /// Whether the machine took the TCP connection: read off the stream
@@ -122,11 +124,12 @@ impl ForwardStream {
 pub struct Opening {
     send: quinn::SendStream,
     recv: quinn::RecvStream,
+    connection: quinn::Connection,
 }
 
 impl Opening {
-    pub(super) fn new(send: quinn::SendStream, recv: quinn::RecvStream) -> Opening {
-        Opening { send, recv }
+    pub(super) fn new(send: quinn::SendStream, recv: quinn::RecvStream, connection: quinn::Connection) -> Opening {
+        Opening { send, recv, connection }
     }
 
     /// Read the port it is for and connect to it on this machine's
@@ -150,7 +153,8 @@ impl Opening {
         if self.send.write_all(&framed(&wire::Opened {})).await.is_err() {
             return Err(self.refuse(Refusal::Reset));
         }
-        Ok((tcp, ForwardStream { send: self.send, recv: self.recv, answer: Answer::Given }))
+        let Opening { send, recv, connection } = self;
+        Ok((tcp, ForwardStream { send, recv, answer: Answer::Given, connection }))
     }
 
     fn refuse(mut self, refusal: Refusal) -> Refusal {
