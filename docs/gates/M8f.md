@@ -17,13 +17,13 @@ exactly as it did before, however much the forward carries.
 
 ## In scope
 
-- Roadmap tasks: **T8f.1**, the forward connection (a connection of its
-  own between a device and a machine, beside the session's, carrying one
-  stream per TCP connection, yielding to everything else on the path);
+- Roadmap tasks: **T8f.1**, the forward connection, daemon to daemon (a
+  connection of its own between this device's daemon and the machine's,
+  beside the session's, carrying one stream per TCP connection, yielding
+  to everything else on the path), and this device's daemon's local end;
   **T8f.2**, the ports a terminal's programs listen on, told by the
-  daemon; **T8f.3**, `yori forward` and `yori ports`, and the client
-  crate's local end the app shares. The app's part (T8f.4) is in the
-  app's own gate; the relay's (T8f.5) in the relay's.
+  daemon; **T8f.3**, `yori forward` and `yori ports`. The app's part
+  (T8f.4) is in the app's own gate; the relay's (T8f.5) in the relay's.
 
 ## Explicitly out
 
@@ -36,9 +36,11 @@ exactly as it did before, however much the forward carries.
   a port with a session's members is its own question for a later gate.
 - **The other way round** (a port of this device opened on the machine),
   and UDP.
-- **A relay anyone outside the tailnet can reach.** The journey in the
-  goal needs one (Yori's hosted relay, M8c, or the owner's own on a
-  public server); this gate builds nothing for it.
+- **Deploying a relay.** The journey in the goal needs a relay anyone
+  outside the person's networks can reach (Yori's hosted relay, M8c, or
+  their own on a public server). Everything here is built and tested as
+  if it ran through one on the internet (the owner, 2026-12-11: the test
+  relay is on the tailnet only while there is no server yet).
 - Mobile and web clients (product scope); the protocol doesn't rule them
   out.
 
@@ -71,7 +73,8 @@ Number every question. Don't delete answered ones.
   that session's terminals (a member then reaches a server on the
   owner's machine; its own threat-model rows and UI; the later gate in
   Explicitly out).
-- **Owner's answer:**
+- **Owner's answer:** as proposed: "for now keep it local across
+  machines", the person's own machines only (2026-12-11).
 - **Proven by:** scenarios (numbered at lock): an Owner's device forwards;
   a member's forward and its port listing are refused.
 
@@ -84,7 +87,8 @@ Number every question. Don't delete answered ones.
   hosts): the machine becomes a way into its network. No more power than
   an Owner's exec, but a different promise, said in the UI and the threat
   model; a later question if wanted.
-- **Owner's answer:**
+- **Owner's answer:** as proposed: the machine's loopback only
+  ("keep it local", 2026-12-11).
 - **Proven by:** scenario: a forward to a server on `127.0.0.1` and one
   on `::1`; a request naming another host doesn't exist in the protocol.
 
@@ -101,11 +105,12 @@ What a forward could slow, and what keeps each apart:
 | Loss recovery and the congestion window | One per QUIC connection | The forward connection's own, so a lost forward packet never holds up a terminal's |
 | The bottleneck on the path (the hotel's Wi-Fi, a phone's uplink, a relay's link) | Any bulk flow fills its buffer, and every packet behind it waits: hundreds of milliseconds | The forward connection's congestion control **yields**: it measures the queueing delay it adds and backs off once that passes a small target, so it uses what the path has spare and leaves no queue for a keystroke to wait in (a scavenger controller, delay-based, in the shape of the IETF's LEDBAT++; built on quinn's congestion-controller interface, beside the daemon's own) |
 | A relay's byte rate for a key, where its operator sets one | Every connection of the key waits on one bucket | The relay's own gate for this milestone: a connection that sends less than its share of the key's rate never waits on the key's others |
-| The daemon's and client's own work | - | The forward connection's bytes are copied on tasks of their own, with buffers bounded by its flow control; nothing a terminal waits on ever waits on them |
+| Each daemon's own work | - | The forward connection's bytes are copied on tasks of their own, with buffers bounded by its flow control; nothing a terminal waits on ever waits on them |
 
 - **Proposal:** all five rows, and a measured promise: **with a forward
-  downloading as fast as the path allows, a keystroke's echo takes at
-  most 10 ms longer at the 99th percentile than over the same path idle**,
+  downloading as fast as the path allows, a keystroke's echo takes as
+  little longer at the 99th percentile than over the same path idle as
+  the controller can hold** (proposed first: 10 ms),
   checked over a shaped link (20 Mbit/s, 60 ms round trip, a 1% loss
   run too), direct and through a relay, in the daemon's tests. The
   baseline is recorded first: the same echo beside an ordinary bulk flow
@@ -122,8 +127,12 @@ What a forward could slow, and what keeps each apart:
   packets in flight). C) a connection of its own with ordinary congestion
   control (no head-of-line blocking, but it fills the bottleneck's buffer,
   and the echo waits in it).
-- **Owner's answer:** direction given 2026-12-11 (above); the proposal
-  and the number await the owner.
+- **Owner's answer:** all five rows; the number "as small as possible"
+  (2026-12-11): typing comes first, and a forward is slower on a noisy
+  network rather than ever adding to an echo. T8f.1's design sets the
+  controller's target as the smallest that still carries a forward on
+  the shaped link, from the baseline measured first, and the number it
+  holds is recorded here for the owner (Open during build, row 1).
 - **Proven by:** the echo test above, with its baseline; a scenario with
   a terminal driven while a forward downloads.
 
@@ -140,8 +149,7 @@ What a forward could slow, and what keeps each apart:
   what each end buffers is what its flow control allows.
 - **Alternatives:** A) a per-device byte rate set by the daemon (no:
   nothing to protect that the yielding controller doesn't already).
-- **Owner's answer:** direction given 2026-12-11: "let the data flow";
-  the numbers await the owner.
+- **Owner's answer:** as proposed: "let the data flow" (2026-12-11).
 - **Proven by:** a throughput test over the shaped link: a forward reaches
   at least 90% of what a plain QUIC connection does on the same path when
   nothing else runs (with no loss; with the 1% loss run, what it reaches
@@ -159,21 +167,29 @@ What a forward could slow, and what keeps each apart:
   ones under way finish on the old one while it lives; those whose path
   died end, as any TCP connection does when its network goes, and a
   browser opens them again.
+- **Answered instead:** a plain port forward, daemon to daemon. The
+  forward connection is dialed as any dial to that machine is (its
+  addresses raced with its relay) and never moves or follows the
+  session's path. When it ends (its network went, the machine
+  restarted), its TCP connections end with it, and the next TCP
+  connection dials a new one.
 - **Alternatives:** A) a forward connection that moves and resumes as the
   session's does (every stream's unacknowledged bytes kept and sent
   again: up to the flow control's 64 MiB held per device, and the move
   layer taught many streams; keeps a long download or a websocket alive
   across a change of network). B) always through the relay (slower, and
   a relay's bytes for nothing).
-- **Owner's answer:**
-- **Proven by:** scenarios: a forward opened through a relay goes direct
-  for its next TCP connection once the session has; a forward whose
-  network went away serves the next request on the new one.
+- **Owner's answer:** "keep it a simple port forward over the relay,
+  daemon to daemon" (2026-12-11): as answered instead, above.
+- **Proven by:** scenarios: a forward through a relay; a forward whose
+  connection ended serves the next request on a new one.
 
 ### Q7. Where does the forward listen on this device?
 
-- **Proposal:** on this device's loopback only (`127.0.0.1` and `::1`),
-  never another address. At the machine's port number when it is free
+- **Proposal:** this device's daemon listens, on this device's loopback
+  only (`127.0.0.1` and `::1`), never another address (Q6: daemon to
+  daemon; the app and `yori` ask it, over its socket, as Owners of this
+  machine). At the machine's port number when it is free
   here (so `localhost:3000` there is `localhost:3000` here: a dev server's
   host check, its own absolute links and an OAuth redirect all keep
   working), else at a port the OS picks, said where it is shown.
@@ -188,19 +204,22 @@ What a forward could slow, and what keeps each apart:
 
 ### Q8. How long does a forward last?
 
-- **Proposal:** `yori forward` lasts while it runs, in the foreground
-  (Ctrl-C ends it). The app's forwards are this device's own, kept in
-  `layout.json` with the machine and port, and opened again when the app
-  starts (at the same local port when free). A forward whose port nobody
+- **Proposal:** a forward is this device's daemon's, so it outlives the
+  app and the command that opened it: it lasts until it is stopped
+  (`yori forward --stop build:3000`, the app's Stop) or this daemon
+  stops; a restart in place keeps it (the daemon's restart state). Every
+  client of this home sees the same forwards (`yori forward --list`, the
+  app's machine card) and is told when they change. A forward whose port nobody
   listens on any more stays open, shown as not listening, and a
   connection to it is refused at once (the browser says it can't
   connect), so a server restarting comes back at the same address.
   Ending it stops listening here and ends its TCP connections.
 - **Alternatives:** A) ended when the port stops listening (a server's
-  restart loses the address). B) never kept across the app's restart.
+  restart loses the address). B) held by the app or the command (ends with
+  it; each client keeps its own).
 - **Owner's answer:**
-- **Proven by:** scenarios: a forward survives its server's restart; the
-  CLI's ends with it.
+- **Proven by:** scenarios: a forward survives its server's restart, the
+  app's quitting and a restart in place; `--stop` ends it.
 
 ### Q9. How does the daemon know a terminal's ports?
 
@@ -230,7 +249,9 @@ What a forward could slow, and what keeps each apart:
 - **Proposal:** within protocol major 1, by addition: a `forward`
   capability in `Welcome`, the forward connection's own ALPN name
   (`yori-forward/1`) listed by a daemon that has it, `ports` a new field
-  of the listing, its event a new kind. A client sees no `forward`
+  of the listing, its event a new kind, and the requests a client of this
+  home asks its own daemon with (`Forward`, `StopForward`, `Forwards` and
+  their change event) new kinds. A client sees no `forward`
   capability and offers nothing (the app shows no chip); an older client
   never reads the field. Nothing changes for relays.
 - **Alternatives:** none that keeps the promise that any release of a
@@ -291,6 +312,7 @@ looks like"); what was built while waiting goes in its own column.
 
 | # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
 |---|---|---|---|---|---|
+| 1 | Q4's number: how much longer an echo may take while a forward downloads | The smallest target the controller holds while still carrying a forward on the shaped link, set in T8f.1's design from the baseline | - | gate, 2026-12-11 | "as small as possible"; the measured number to be recorded here |
 
 ## Changes to locked answers
 

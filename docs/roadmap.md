@@ -49,13 +49,13 @@ A machine's port opened in the person's own browser, from anywhere,
 through the path that reaches the machine, without slowing any terminal.
 The app's part and the relay's are in their own roadmaps.
 
-- **T8f.1:** the forward connection: a connection of its own beside the
-  session's, one stream per TCP connection, with congestion control that
-  yields to everything else on the path.
+- **T8f.1:** the forward connection, daemon to daemon: a connection of
+  its own beside the session's, one stream per TCP connection, with
+  congestion control that yields to everything else on the path; and
+  this device's daemon listening on its loopback.
 - **T8f.2:** the ports a terminal's programs listen on, told by the
   daemon to an Owner of the machine.
-- **T8f.3:** `yori forward` and `yori ports`, and the client crate's
-  local end, which the app shares.
+- **T8f.3:** `yori forward` and `yori ports`.
 
 ## M9: Release
 
