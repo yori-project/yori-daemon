@@ -46,7 +46,7 @@ pub(super) async fn read(mut rd: proto::Reader<Rd>, link: Arc<Link>, core: Arc<C
             }
         };
         if channel == 0 {
-            core.told_as_an_owner(&msg);
+            core.told_as_an_owner(&link, &msg);
             on_channel_0(&link, &core, msg);
         } else {
             on_channel(&link, channel, msg);

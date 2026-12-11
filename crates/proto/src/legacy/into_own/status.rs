@@ -34,15 +34,17 @@ impl From<crate::DaemonStatus> for DaemonStatus {
     }
 }
 
-/// A build as legacy says it in a status, by its release: the version
-/// that says the release and its commit (`0.1.2+a1b2c3d`) says it alone.
+/// A build as legacy says it in a status: its version says the release,
+/// and the commit and whether the release pipeline built it when it says
+/// them (`0.1.1+a1b2c3d`), as 0.1.1's daemons do.
 fn build_of(b: BuildInfo) -> crate::Build {
-    crate::Build { release: yori_version::Version::parse(&b.version).release.to_string(), build: b.build }
+    let version = yori_version::Version::parse(&b.version);
+    crate::Build { release: version.release.to_string(), build: b.build, made: version.made() }
 }
 
-/// `b` as legacy says it, with the numbers 0.1.1 reads in a status:
-/// this build speaks 0.1.1's holder generation and revision, and reads its
-/// state format.
+/// `b` as legacy says it, by its release alone, with the numbers 0.1.1
+/// reads in a status: this build speaks 0.1.1's holder generation and
+/// revision, and reads its state format.
 fn legacy_build(b: crate::Build) -> BuildInfo {
     BuildInfo {
         version: b.release,

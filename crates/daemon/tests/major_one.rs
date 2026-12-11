@@ -1,14 +1,15 @@
 //! Sessions and terminals in protocol major 1, served by the one loop
 //! legacy is served by: a client starts, lists, attaches, types and asks
-//! the daemon's status; a value out of range refuses that message alone;
-//! a key removed from the trust store loses its grant at once and is told
-//! why, as in legacy; a client that closes its side gets every answer;
-//! and members are refused as in legacy (`roles`); a session's layout,
+//! the daemon's status and its build (`build`); a value out of range
+//! refuses that message alone; a key removed from the trust store loses
+//! its grant at once and is told why, as in legacy; a client that closes
+//! its side gets every answer; and members are refused as in legacy
+//! (`roles`); a session's layout,
 //! the pins and the private move (`structure`); a terminal's history
 //! before attaching (`history`) and each session's history
-//! (`session_history`); exec, files and put (`files`); and what an agent
-//! asks, updates and leaving a session for good (`orchestration`). Every
-//! home a scratch one.
+//! (`session_history`); exec, files and put (`files`); what an agent
+//! asks, updates and leaving a session for good (`orchestration`); and who
+//! is told the files not read (`files_not_read`). Every home a scratch one.
 
 use bytes::Bytes;
 use std::sync::Arc;
@@ -23,12 +24,14 @@ use yori_proto::settle::answer::{Answer, Heard, read_answer};
 use yori_proto::settle::preamble::encode_preamble;
 use yori_proto::{
     self as proto, ClientMsg, FileLeftAlone, FileSetAside, Greeting, Hello, LeftAlone, PROTOCOL_VERSION, Role,
-    ServerMsg,
+    ServerMsg, capability,
 };
 
 mod access;
 mod access_members;
+mod build;
 mod files;
+mod files_not_read;
 mod history;
 mod orchestration;
 mod pairing;
@@ -101,6 +104,11 @@ impl One {
     /// most `buffer` bytes in flight from the daemon while this client
     /// isn't reading.
     async fn let_in(daemon: &Arc<Daemon>, let_in: LetIn, buffer: usize) -> One {
+        One::let_in_listing(daemon, let_in, buffer, &[capability::SESSIONS]).await
+    }
+
+    /// As [`One::let_in`], its hello listing `capabilities`.
+    async fn let_in_listing(daemon: &Arc<Daemon>, let_in: LetIn, buffer: usize, capabilities: &[&str]) -> One {
         let (ours, theirs) = tokio::io::duplex(buffer);
         let (r, w) = tokio::io::split(theirs);
         match let_in {
@@ -112,7 +120,8 @@ impl One {
         let heard = timeout(WAIT, read_answer(&mut r)).await.unwrap().unwrap();
         assert_eq!(heard, Heard::Answer(Answer::Chosen(1)));
         let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-        let hello = m1::Hello { name: "kai".into(), capabilities: vec!["sessions".into()] };
+        let capabilities = capabilities.iter().map(|c| c.to_string()).collect();
+        let hello = m1::Hello { name: "kai".into(), capabilities };
         proto::send_frame(&mut wr, Bytes::from(m1::encode_hello(&hello))).await.unwrap();
         let frame = timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap().unwrap().expect("a greeting");
         let m1::Greeting::Welcome(welcome) = m1::decode_greeting(&frame).unwrap() else { panic!("not welcomed") };

@@ -98,13 +98,14 @@ fn release_agrees_on_every_daemon_message_but_status_and_the_structures() {
     );
 }
 
-/// This build's status says only its release and build; said in legacy,
-/// the build carries the numbers 0.1.1 reads (this build speaks 0.1.1's
-/// holder generation and revision and reads its state format), never 0,
-/// and read back from legacy it is the same release and build.
+/// This build's status said in legacy says its release and build, with
+/// the numbers 0.1.1 reads (this build speaks 0.1.1's holder generation
+/// and revision and reads its state format), never 0, and read back from
+/// legacy it is the same release and build. 0.1.1's own, whose version
+/// says its commit, is read with that commit.
 #[test]
 fn a_status_said_in_legacy_carries_0_1_1s_build_numbers() {
-    let build = crate::Build { release: "0.1.2".into(), build: "0123456789ab".into() };
+    let build = crate::Build { release: "0.1.2".into(), build: "0123456789ab".into(), made: crate::Made::Unsaid };
     let status = crate::DaemonStatus {
         build: build.clone(),
         pid: 1,
@@ -128,7 +129,8 @@ fn a_status_said_in_legacy_carries_0_1_1s_build_numbers() {
     assert_eq!(read.build, build);
     let with_commit = legacy::BuildInfo { version: "0.1.1+a1b2c3d".into(), ..expected };
     let from_0_1_1 = legacy::DaemonStatus { build: with_commit, ..legacy::DaemonStatus::from(read) };
-    assert_eq!(crate::DaemonStatus::from(from_0_1_1).build.release, "0.1.1", "the release alone");
+    let build = crate::DaemonStatus::from(from_0_1_1).build;
+    assert_eq!((build.release.as_str(), build.made), ("0.1.1", crate::Made::Released { commit: "a1b2c3d".into() }));
 }
 
 /// What a daemon keeps unseen, which legacy has no place for, leaves the
@@ -195,7 +197,7 @@ async fn this_builds_hello_and_greetings_convert_to_legacys_and_back() {
     crate::send_hello(&mut sent, &own).await.expect("the hello");
     let kept = legacy::frame(&legacy::encode_hello(&hello).expect("the hello")).expect("its frame");
     assert_eq!(sent.get_ref(), &kept, "this build says hello otherwise");
-    assert_eq!(crate::CAPABILITIES, legacy::CAPABILITIES, "this build lists its capabilities otherwise");
+    assert!(crate::CAPABILITIES.starts_with(legacy::CAPABILITIES), "legacy's are registered first, in its order");
     for (file, greetings) in greetings() {
         for greeting in greetings {
             let own: crate::Greeting = greeting.clone().into();

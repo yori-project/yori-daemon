@@ -56,6 +56,7 @@ mod error;
 pub mod fake;
 mod file_body;
 pub mod files;
+mod files_not_read_lines;
 pub mod find;
 pub mod git;
 pub mod history;
@@ -89,6 +90,7 @@ pub use control_news::{ControlNews, not_now_words};
 pub use dials::Dials;
 pub use error::Error;
 pub use file_body::declared_file_kinds;
+pub use files_not_read_lines::files_not_read_lines;
 pub use git::GitRead;
 pub use history::{EndedSession, Happened, HistoryEntry, HistoryNews, HistoryPage};
 pub use key_address::read_key_address;
@@ -111,11 +113,16 @@ pub use types::{
     PairPeer, PairWith, PairingEvent, Path, Person, Program, Role, Session, SessionId, Size, SshAddress, StartTerminal,
     Started, Terminal, TerminalId, TerminalState, ThisMachine, seen_changes, seen_words,
 };
+pub use v17::build_told::BuildTold;
 pub use v17::direct_paths::DirectPathsTold;
+pub use v17::files_not_read::FilesNotReadTold;
 pub use v17::release::LatestRelease;
 pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktrees};
 pub use yori_proto::relay::NoRelay;
-pub use yori_proto::{AgentNeeds, AgentState, AgentStatus, Build, Conversation, UpdateEnd, UpdateReport};
+pub use yori_proto::{
+    AgentNeeds, AgentState, AgentStatus, Build, Conversation, FileLeftAlone, FileSetAside, FilesNotRead, LeftAlone,
+    Made, UpdateEnd, UpdateReport,
+};
 // How a program's own text is cleaned and bounded, the same for a status
 // report's (the daemon's) and a notification sequence's (the app's).
 pub use yori_proto::letter::{Covers, Letter};

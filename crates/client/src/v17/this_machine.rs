@@ -56,9 +56,9 @@ impl Core {
         }
     }
 
-    /// Its daemon's build, from `Status`: its release (`0.2.0`) and the
-    /// hash of its binary, the same whichever major the connection speaks.
-    /// An Owner of the machine only.
+    /// Its daemon's build, from `Status`: its release (`0.2.0`), the hash
+    /// of its binary and how it was made, the same whichever major the
+    /// connection speaks. An Owner of the machine only.
     pub async fn version(&self) -> Result<proto::Build, Error> {
         match self.ask(|id| ClientMsg::Status { id }).await? {
             ServerMsg::Status { status, .. } => Ok(status.build),

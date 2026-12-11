@@ -7,7 +7,7 @@ use yori_proto::HolderInfo;
 #[test]
 fn the_summary_says_what_happened() {
     let me = build_info("0.1.2+d4e5f6a", 1, 9, 15);
-    let build = yori_proto::Build { release: "0.1.2".into(), build: me.build.clone() };
+    let build = yori_proto::Build { release: "0.1.2".into(), build: me.build.clone(), made: yori_proto::Made::Unsaid };
     let holder = |b: &str, current: bool| HolderInfo {
         build: b.into(),
         version: "0.1.0".into(),
@@ -84,7 +84,8 @@ fn release_prints_its_holders() {
 fn release_says_whether_it_can_restart() {
     let running = build_info("0.1.1+a1b2c3d", 1, 9, 15);
     let me = build_info("0.1.2+d4e5f6a", 1, 9, 15);
-    let said = yori_proto::Build { release: "0.1.1".into(), build: running.build.clone() };
+    let said =
+        yori_proto::Build { release: "0.1.1".into(), build: running.build.clone(), made: yori_proto::Made::Unsaid };
     let lines = [2, 1].map(|terminals| format!("exit 0: {}", can_hand_over(&said, terminals, &me)));
     let golden = String::from_utf8(crate::golden::folder().read("cli/restart-check.txt")).unwrap();
     let golden: Vec<&str> = golden.lines().collect();

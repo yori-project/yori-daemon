@@ -215,7 +215,7 @@ fn listing(id: u64, state: proto::TerminalState) -> Vec<proto::SessionInfo> {
         members: Vec::new(),
         terminals: vec![build],
         structure: Default::default(),
-        role: None,
+        role: Some(proto::Role::Owner),
         shared: false,
     }]
 }

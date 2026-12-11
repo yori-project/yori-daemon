@@ -202,6 +202,8 @@ message FromDaemon {
     AgentStatus agent_status = 34;
     // Channel 0, the last message before the daemon hangs up.
     LetInNoMore let_in_no_more = 35;
+    // Channel 0, no id: news to an Owner of the machine that asked for it.
+    FilesNotRead files_not_read = 36;
 
     // Machines, trust and invites: channel 0.
     KeyInfo key = 60;

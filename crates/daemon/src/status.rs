@@ -6,8 +6,8 @@ use crate::{Daemon, settings};
 use std::path::Path;
 use std::sync::Arc;
 use yori_proto::{
-    Build, BuildInfo, DaemonStatus, FileLeftAlone, FileSetAside, HolderInfo, HolderLimits, LeftAlone, LimitsStatus,
-    TerminalLimit,
+    Build, BuildInfo, DaemonStatus, FileLeftAlone, FileSetAside, FilesNotRead, HolderInfo, HolderLimits, LeftAlone,
+    LimitsStatus, TerminalLimit,
 };
 
 impl Daemon {
@@ -27,10 +27,13 @@ impl Daemon {
         &self.config.build
     }
 
-    /// This daemon's build, as major 1 says it.
+    /// This daemon's build, as major 1 says it: its release and build id,
+    /// and the commit and whether the release pipeline built it, as its
+    /// stamped version says them.
     pub(crate) fn build_said(&self) -> Build {
         let build = self.build();
-        Build { release: crate::version::release_of(&build.version).into(), build: build.build.clone() }
+        let version = yori_version::Version::parse(&build.version);
+        Build { release: version.release.into(), build: build.build.clone(), made: version.made() }
     }
 
     /// Note that `file` is left alone, for its status to say: why, for
@@ -109,6 +112,7 @@ impl Daemon {
             problem: u.info.problem.as_ref().map(|why| format!("it isn't answering ({why}); the daemon keeps trying")),
             ..u.info.clone()
         }));
+        let FilesNotRead { left_alone, set_aside } = self.files_not_read();
         DaemonStatus {
             build: self.build_said(),
             pid: std::process::id(),
@@ -116,29 +120,9 @@ impl Daemon {
             terminals: self.sessions.lock().unwrap().running().iter().map(|t| t.status()).collect(),
             lost: self.lost.lock().unwrap().clone(),
             ended: self.ended.lock().unwrap().clone(),
-            left_alone: self.left_alone(),
-            set_aside: self.set_aside(),
+            left_alone,
+            set_aside,
         }
-    }
-
-    /// Each kind of file it left alone, and why, its histories' and its
-    /// chats' included.
-    fn left_alone(&self) -> Vec<FileLeftAlone> {
-        let mut left = self.left_alone.lock().unwrap().clone();
-        left.extend(self.history.left_alone());
-        left.extend(self.chat_relays.left_alone());
-        left.into_iter().collect()
-    }
-
-    /// Each file it found damaged and set aside, of every kind it reads,
-    /// and where its copy went: its own state files', its trust store's,
-    /// its histories' and its chats'.
-    fn set_aside(&self) -> Vec<FileSetAside> {
-        let mut aside: Vec<FileSetAside> = self.identity.set_aside().into_iter().collect();
-        aside.extend(self.set_aside.lock().unwrap().iter().cloned());
-        aside.extend(self.history.set_aside());
-        aside.extend(self.chat_relays.set_aside());
-        aside
     }
 
     /// The limits in force (protocol 3, after `Status`): the memory guard,

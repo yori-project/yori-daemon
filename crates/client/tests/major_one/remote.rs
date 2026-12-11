@@ -22,7 +22,7 @@ async fn an_editor_of_another_machine_reaches_it_in_major_one_and_drives_a_termi
     assert_eq!(bob.major_for_tests(), Some(Major::One), "settled on major 1 by its protocol name");
     let mut list = bob.sessions().await.unwrap();
     until_listed(&mut list, "the session, with bob an Editor there", |s| {
-        s.iter().any(|x| x.id == started.session && x.role == Some(Role::Editor))
+        s.iter().any(|x| x.id == started.session && x.role == Role::Editor)
     })
     .await;
     assert!(!list.now().iter().any(|x| x.id != started.session), "a member sees only the sessions given to them");

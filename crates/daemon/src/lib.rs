@@ -64,6 +64,7 @@ mod ended;
 pub mod events;
 mod file_body;
 mod files;
+mod files_not_read;
 mod forward;
 #[cfg(test)]
 mod golden;

@@ -112,8 +112,15 @@ message ProcessCap {
   }
 }
 
-// A file the daemon left as it was, never written: of a newer file major,
-// or needing features this release lacks.
+// The files the daemon didn't read: told an Owner of the machine whose
+// hello listed `files-not-read-news`, right after its `Welcome`, and again
+// whenever they differ from the ones it last told that connection. The
+// same lists `DaemonStatus` says.
+message FilesNotRead {
+  repeated FileLeftAlone left_alone = 1;
+  repeated FileSetAside set_aside = 2;
+}
+
 // A file found damaged as the daemon started (it couldn't be decoded):
 // moved aside, its copy kept, and what it held lost to this daemon. A
 // damaged sessions file's sessions have ended, but those whose terminals
@@ -126,6 +133,8 @@ message FileSetAside {
   optional bytes copy = 2;
 }
 
+// A file the daemon left as it was, never written: of a newer file major,
+// or needing features this release lacks.
 message FileLeftAlone {
   // Its kind, as the file's schema names it (`sessions`, `history`, …).
   string kind = 1;

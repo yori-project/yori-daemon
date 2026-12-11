@@ -107,10 +107,12 @@ where
 }
 
 /// What the harness's client says it reads in major 1's hello: every
-/// capability of the client protocol, as it takes in every message a
-/// daemon sends it.
+/// capability 0.1.1 had, whose messages a daemon sends by the version it
+/// speaks whatever a hello lists, and which this client takes in; and none
+/// registered since, which a daemon uses only where a hello lists them:
+/// this client reads none of what they bring (the files not read).
 fn reads() -> Vec<String> {
-    proto::capability::CLIENT_PROTOCOL.iter().map(|c| c.to_string()).collect()
+    proto::legacy::CAPABILITIES.iter().map(|c| c.to_string()).collect()
 }
 
 /// `msg` on `channel`, as a connection in `major` says it.
@@ -141,5 +143,21 @@ pub(super) fn read(major: Major, frame: &[u8]) -> Result<(u16, ServerMsg)> {
             Ok((0, ServerMsg::Error { id: Some(u.id), message }))
         }
         other => bail!("the daemon said what this client can't read: {other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reads;
+    use yori_proto::capability;
+
+    /// The harness's client lists no capability whose messages it doesn't
+    /// read, so its daemon never tells it the files not read; and every
+    /// one it lists is registered for the client protocol.
+    #[test]
+    fn the_harness_client_lists_only_what_it_reads() {
+        let listed = reads();
+        assert!(!listed.iter().any(|c| c == capability::FILES_NOT_READ_NEWS), "it never reads the files not read");
+        assert!(listed.iter().all(|c| capability::CLIENT_PROTOCOL.contains(&c.as_str())), "{listed:?}");
     }
 }

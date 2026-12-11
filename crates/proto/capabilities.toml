@@ -46,4 +46,5 @@ capability = [
     { name = "conversation", protocol = "client", release = "0.1.1" },
     { name = "relay", protocol = "client", release = "0.1.1" },
     { name = "chat", protocol = "client", release = "0.1.1" },
+    { name = "files-not-read-news", protocol = "client", release = "0.1.3" },
 ]

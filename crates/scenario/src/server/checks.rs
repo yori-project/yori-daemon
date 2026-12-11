@@ -5,6 +5,7 @@
 use super::builds::sent_server_build;
 use super::{Server, hex};
 use crate::Machine;
+use crate::builds_said::{Checked, daemon_runs_the_build};
 use anyhow::{Context as _, Result, anyhow, bail};
 use sha2::{Digest as _, Sha256};
 
@@ -24,10 +25,10 @@ impl Server {
 
     /// `~/.local/bin/yori` there is exactly the static build `laptop` sends
     /// it (its SHA-256: its servers folder's under a local `yori`, its
-    /// release's under a released one), and, where the end knows the daemon's name for
-    /// a build, its daemon runs that build. An end that doesn't checks what
-    /// the server's daemon says of its version in a step of its own,
-    /// against [`super::server_build_version`].
+    /// release's under a released one), and its daemon runs that build:
+    /// the build its `--version` says is the one the daemon line of `yori
+    /// holders` there names. A build that says none (0.1.2 and earlier) is
+    /// checked by its SHA-256 alone, and the step says so.
     pub async fn runs_the_build_from(&self, laptop: &Machine) -> Result<()> {
         let result = async {
             let ours = sent_server_build(laptop).await?;
@@ -38,26 +39,17 @@ impl Server {
             if have != want {
                 bail!("{}'s ~/.local/bin/yori has SHA-256 {have}, not the build's {want}", self.0.name);
             }
-            match laptop.daemon_checks() {
-                Some(checks) => self.runs_build(&checks.build_name(&ours)?).await,
-                None => Ok(()),
-            }
+            let (version, holders) =
+                (self.sh(".local/bin/yori --version").await?, self.sh(".local/bin/yori holders").await?);
+            daemon_runs_the_build(&version, &holders).with_context(|| format!("on {}", self.0.name))
         }
         .await;
-        self.record_now(
-            format!("runs the static build {} has for it (~/.local/bin/yori, its daemon)", laptop.name()),
-            result,
-        )
-    }
-
-    /// Its daemon runs the build the daemon names `build`, as `yori
-    /// holders` there says.
-    async fn runs_build(&self, build: &str) -> Result<()> {
-        let holders = self.sh(".local/bin/yori holders").await?;
-        if !holders.contains(&format!("(build {build})")) {
-            bail!("{}'s daemon isn't running build {build}: `yori holders` says\n{holders}", self.0.name);
-        }
-        Ok(())
+        let checked = match &result {
+            Ok(Checked::BySha256Alone) => "~/.local/bin/yori by its SHA-256 alone: it says no build",
+            _ => "~/.local/bin/yori, and its daemon",
+        };
+        let what = format!("runs the static build {} has for it ({checked})", laptop.name());
+        self.record_now(what, result.map(|_| ()))
     }
 
     /// Its `trust.json` lets in exactly `laptop`, as an owner added by SSH,

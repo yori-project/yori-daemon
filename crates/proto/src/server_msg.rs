@@ -1,13 +1,15 @@
-//! What the daemon sends after the greeting.
+//! What the daemon sends after the greeting. One file, past the usual
+//! length, because it is one type: the protocol's list of what a daemon
+//! sends, an enum Rust can't split across files.
 
 mod facts;
 
 use crate::{
     Again, AgentStatus, AskOutcome, BranchOutcome, Change, ChatEnd, ChatItem, ChatRefusal, ChatStatus, ControlMove,
-    DaemonStatus, DirectPaths, EndedSession, Entry, ExecEnd, FileInfo, Fingerprint, HistoryEntry, InviteEnd,
-    InviteInfo, JoinOutcome, KeyInfo, LimitsStatus, MachineInfo, NearbyMachine, NetStatus, Notice, PairCode, PairEnd,
-    PairingInfo, Person, Pins, Placed, Presence, Refusal, Repository, ScreenText, SessionInfo, Stream, TrustInfo,
-    TrustedDevice, Untrusted, UpdateReport, relay,
+    DaemonStatus, DirectPaths, EndedSession, Entry, ExecEnd, FileInfo, FilesNotRead, Fingerprint, HistoryEntry,
+    InviteEnd, InviteInfo, JoinOutcome, KeyInfo, LimitsStatus, MachineInfo, NearbyMachine, NetStatus, Notice, PairCode,
+    PairEnd, PairingInfo, Person, Pins, Placed, Presence, Refusal, Repository, ScreenText, SessionInfo, Stream,
+    TrustInfo, TrustedDevice, Untrusted, UpdateReport, relay,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -416,4 +418,8 @@ pub enum ServerMsg {
     /// shows). Version 39 ([`CHAT_SINCE`](crate::CHAT_SINCE)), in place, never
     /// to an older client.
     DirectPaths { direct_paths: DirectPaths },
+    /// On channel 0, with no id: the files the daemon didn't read, as
+    /// [`FilesNotRead`] says. Major 1's alone: legacy can't say it.
+    #[serde(skip_serializing)]
+    FilesNotRead(FilesNotRead),
 }

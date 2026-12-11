@@ -2,6 +2,7 @@
 //! this machine's socket, by its protocol name over the network) and the
 //! hello it says in it; and refusing it, in that major.
 
+use crate::speech::Speech;
 use anyhow::{Context as _, Result, bail};
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
@@ -108,6 +109,15 @@ impl<R, W: AsyncWrite + Unpin> Opened<R, W> {
         match self {
             Opened::Legacy { hello, .. } => &hello.name,
             Opened::One { hello, .. } => &hello.name,
+        }
+    }
+
+    /// Its reader and writer, how it is spoken to, and the capabilities its
+    /// hello listed: none in legacy, whose hello lists none.
+    pub(crate) fn into_parts(self) -> (proto::Reader<R>, proto::Writer<W>, Speech, Vec<String>) {
+        match self {
+            Opened::Legacy { rd, wr, .. } => (rd, wr, Speech::Legacy, Vec::new()),
+            Opened::One { rd, wr, hello } => (rd, wr, Speech::One, hello.capabilities),
         }
     }
 

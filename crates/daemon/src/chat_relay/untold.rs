@@ -1,7 +1,7 @@
-//! What a change to the relays tells their watches, and whoever waits
-//! for the next re-add hold to end: noted under the relays' one lock
-//! ([`Untold`]), told once it is let go, so no watch is woken while the
-//! lock is held.
+//! What a change to the relays tells their watches, whoever waits for
+//! the next re-add hold to end, and whoever tells the files not read:
+//! noted under the relays' one lock ([`Untold`]), told once it is let go,
+//! so no watch is woken while the lock is held.
 
 use super::{ChatRelays, Inner};
 use crate::log::Log;
@@ -20,6 +20,9 @@ pub(super) struct Untold {
     /// A chat was had back whose holds nothing waits on yet: whoever
     /// waits for the next hold to end looks again.
     pub(super) holds_back: bool,
+    /// A chat turned out a later release's or damaged, or one left alone
+    /// went with its session: the files not read may differ.
+    pub(super) files: bool,
 }
 
 impl ChatRelays {
@@ -44,6 +47,16 @@ impl ChatRelays {
         if untold.holds_back {
             self.hold_news.notify_one();
         }
+        if untold.files {
+            self.files_news.send_modify(|changes| *changes = changes.wrapping_add(1));
+        }
+    }
+
+    /// Told each time the chats left alone or set aside
+    /// ([`ChatRelays::left_alone`], [`ChatRelays::set_aside`]) may have
+    /// changed, after the change: whoever tells them looks again.
+    pub fn files_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.files_news.subscribe()
     }
 
     /// `session`'s watches tell their devices they may ask again what was

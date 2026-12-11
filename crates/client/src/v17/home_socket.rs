@@ -114,8 +114,10 @@ async fn greeted(socket: &std::path::Path, name: &str) -> Result<Home, Error> {
     let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
     greeting::send_hello(&mut wr, major, name).await.map_err(lost)?;
     match greeting::recv_greeting(&mut rd, major).await {
-        Ok(Some(Greeting::Welcome(_))) => Ok(Home { rd, wr, speech: greeting::speech_of(major) }),
-        Ok(Some(Greeting::Refused(why))) => Err(Error::NoDaemon(why)),
+        Ok(Some(greeted)) => match greeted.greeting {
+            Greeting::Welcome(_) => Ok(Home { rd, wr, speech: greeting::speech_of(major) }),
+            Greeting::Refused(why) => Err(Error::NoDaemon(why)),
+        },
         Ok(None) | Err(_) => Err(Error::Disconnected),
     }
 }

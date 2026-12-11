@@ -34,7 +34,7 @@ fn orchestrated(agent: Option<proto::AgentInfo>, state: proto::TerminalState) ->
         members: vec![],
         terminals: vec![terminal],
         structure: proto::Structure::default(),
-        role: None,
+        role: Some(proto::Role::Owner),
         shared: false,
     }
 }

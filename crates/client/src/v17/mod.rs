@@ -22,6 +22,7 @@
 
 pub(crate) mod attachment;
 pub(crate) mod blind;
+pub(crate) mod build_told;
 pub(crate) mod chat;
 mod chat_wire;
 mod closing;
@@ -32,6 +33,7 @@ pub(crate) mod exec;
 #[cfg(test)]
 mod fake;
 pub(crate) mod files;
+pub(crate) mod files_not_read;
 mod greeting;
 mod hearing;
 mod here;
@@ -39,6 +41,8 @@ pub(crate) mod history;
 pub(crate) mod home_relay;
 pub(crate) mod home_socket;
 mod joined;
+#[cfg(test)]
+mod levels_logged;
 pub(crate) mod link;
 mod listing;
 pub(crate) mod machines;
@@ -48,6 +52,7 @@ mod owner_news;
 mod path;
 mod reader;
 pub(crate) mod release;
+mod said;
 pub(crate) mod sessions;
 pub(crate) mod sharing;
 mod speech;
@@ -182,8 +187,10 @@ pub(crate) struct Core {
     /// while this client wasn't told (a fresh snapshot, or a resume):
     /// [`crate::Client::access_changes`].
     access: watch::Sender<u64>,
-    /// The latest release its daemon told last ([`release`]).
+    /// What its daemon told an owner by itself ([`owner_news`]).
     news: owner_news::OwnerNews,
+    /// What the connection now said of its daemon ([`said`]).
+    said: said::Said,
     /// Each session history's new entries, as its daemon tells them, and a
     /// fresh snapshot (entries may have been missed):
     /// [`crate::Client::history_news`].
@@ -257,6 +264,7 @@ impl Core {
             machines: watch::channel(None).0,
             access: watch::channel(0).0,
             news: owner_news::OwnerNews::default(),
+            said: said::Said::default(),
             history: tokio::sync::broadcast::channel(HISTORY_NEWS).0,
             reread: Arc::new(tokio::sync::Notify::new()),
             reading: std::sync::atomic::AtomicBool::new(false),

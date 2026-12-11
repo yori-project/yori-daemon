@@ -365,8 +365,10 @@ impl View {
             | ServerMsg::ChatKeyPackage { .. }
             | ServerMsg::ChatRefused { .. }
             | ServerMsg::LetInNoMore { .. } => {}
-            // Shown by the app alone.
-            ServerMsg::DirectPaths { .. } => {}
+            // Shown by the app alone; the files not read are told only to
+            // a client whose hello lists them, which this one's doesn't
+            // (`speech::reads`).
+            ServerMsg::DirectPaths { .. } | ServerMsg::FilesNotRead(_) => {}
         }
         back
     }

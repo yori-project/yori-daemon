@@ -13,7 +13,7 @@ use std::path::Path;
 use tokio::net::UnixStream;
 use yori_proto::major::{Major, SPOKEN_AFTER_LEGACY};
 use yori_proto::settle::dial::{Settled, settle_on_socket};
-use yori_proto::{self as proto, Greeting, Hello, Welcome, m1};
+use yori_proto::{self as proto, Build, Greeting, Hello, Welcome, m1};
 
 /// A connection to a daemon, its major settled and nothing said on it yet.
 pub(super) struct Opened {
@@ -67,19 +67,26 @@ pub(super) async fn send_hello(wr: &mut proto::Writer<Wr>, major: Major, name: &
     said.map_err(|_| Error::Disconnected)
 }
 
-/// The daemon's greeting on `rd`, said in `major`, as legacy's for the
-/// rest of the client: `None` if it closed first. One that can't be read
-/// is no daemon for this client.
-pub(super) async fn recv_greeting(rd: &mut proto::Reader<Rd>, major: Major) -> Result<Option<Greeting>, Error> {
+/// A daemon's greeting: as legacy's for the rest of the client, and the
+/// build a welcome in major 1 says (legacy's says none).
+pub(super) struct Greeted {
+    pub(super) greeting: Greeting,
+    pub(super) build: Option<Build>,
+}
+
+/// The daemon's greeting on `rd`, said in `major`: `None` if it closed
+/// first. One that can't be read is no daemon for this client.
+pub(super) async fn recv_greeting(rd: &mut proto::Reader<Rd>, major: Major) -> Result<Option<Greeted>, Error> {
     if major == Major::Legacy {
-        return proto::recv_greeting(rd).await.map_err(unread);
+        let greeting = proto::recv_greeting(rd).await.map_err(unread)?;
+        return Ok(greeting.map(|greeting| Greeted { greeting, build: None }));
     }
     let Some(frame) = proto::recv_frame(rd).await.map_err(unread)? else { return Ok(None) };
     Ok(Some(match m1::decode_greeting(&frame).map_err(unread)? {
-        m1::Greeting::Welcome(m1::Welcome { client_id, role, capabilities, .. }) => {
-            Greeting::Welcome(Welcome { client_id, role, capabilities })
+        m1::Greeting::Welcome(m1::Welcome { client_id, role, capabilities, build }) => {
+            Greeted { greeting: Greeting::Welcome(Welcome { client_id, role, capabilities }), build: Some(build) }
         }
-        m1::Greeting::Refused(why) => Greeting::Refused(why),
+        m1::Greeting::Refused(why) => Greeted { greeting: Greeting::Refused(why), build: None },
     }))
 }
 

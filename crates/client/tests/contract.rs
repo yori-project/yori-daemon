@@ -2128,10 +2128,7 @@ async fn a_sessions_tabs_and_splits_and_the_machines_pins_are_kept_by_the_daemon
     // Only a shared session's tabs are its machine's: Kai
     // joins it.
     let (_kai_home, _kai) = member(&m, &laptop, &first.session, "kai").await;
-    until_listed(&mut list, "the session to be shared", |s| {
-        s.iter().any(|x| x.id == first.session && x.shared == Some(true))
-    })
-    .await;
+    until_listed(&mut list, "the session to be shared", |s| s.iter().any(|x| x.id == first.session && x.shared)).await;
     // Its first tab, then a split with a second terminal: each call
     // returns once the list shows it.
     let (tab, pane) = (TabId::fresh(), PaneId::fresh());
@@ -2383,7 +2380,7 @@ async fn a_machine_sending_a_big_snapshot_slowly_but_steadily_is_waited_for() {
             members: Vec::new(),
             terminals: Vec::new(),
             structure: Default::default(),
-            role: None,
+            role: Some(yori_proto::Role::Owner),
             shared: false,
         })
         .collect();
@@ -3212,7 +3209,7 @@ async fn whether_a_session_is_shared_is_its_daemons_word_and_only_a_shared_one_k
     let mut list = laptop.sessions().await.unwrap();
     let shared = |want: bool| {
         let id = first.session.clone();
-        move |s: &[yori_client::Session]| s.iter().any(|x| x.id == id && x.shared == Some(want))
+        move |s: &[yori_client::Session]| s.iter().any(|x| x.id == id && x.shared == want)
     };
     until_listed(&mut list, "the session to be solo", shared(false)).await;
     let one = |tab| {
@@ -3246,7 +3243,7 @@ async fn whether_a_session_is_shared_is_its_daemons_word_and_only_a_shared_one_k
     within("leaving for good", kai.leave_for_good(&first.session)).await.unwrap();
     let id = first.session.clone();
     until_listed(&mut list, "the session to be solo again, with no tabs", move |s| {
-        s.iter().any(|x| x.id == id && x.shared == Some(false) && x.structure.tabs.is_empty())
+        s.iter().any(|x| x.id == id && !x.shared && x.structure.tabs.is_empty())
     })
     .await;
     within("ending", laptop.end(&first.terminal)).await.unwrap();

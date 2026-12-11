@@ -32,6 +32,12 @@ message Build {
   string release = 1;
   // The hash of its binary.
   string build = 2;
+  // The commit it was built from, empty when the build doesn't say (0.1.2
+  // and earlier say none).
+  string commit = 3;
+  // The release pipeline built it. Said only with a commit: one said
+  // without is read as a build that doesn't say.
+  bool released = 4;
 }
 
 // Why the connection is refused, in words for a person.

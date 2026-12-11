@@ -46,7 +46,8 @@ fn ends_the_daemon(asked: u64, now: Option<u64>) -> bool {
 impl Daemon {
     /// Serve connection `id` once it has said hello, in the major it
     /// speaks (`speech`): legacy and major 1 alike, but for how each
-    /// message is read and said. `registering`: it was
+    /// message is read and said. `said`: the name its hello says its person
+    /// goes by, and the capabilities it listed. `registering`: it was
     /// let in by the trust store, which may not change until it is
     /// registered for changes (this holds the lock that keeps it so).
     #[allow(clippy::too_many_arguments)] // One call, from serve_admitted.
@@ -55,7 +56,7 @@ impl Daemon {
         rd: proto::Reader<R>,
         mut wr: proto::Writer<W>,
         id: u64,
-        name: String,
+        (name, capabilities): (String, Vec<String>),
         speech: Speech,
         grant: Grant,
         peer: Peer,
@@ -67,8 +68,7 @@ impl Daemon {
         W: AsyncWrite + Unpin + Send + 'static,
     {
         let network = path.is_some();
-        let capabilities = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-        let welcome = Welcome { client_id: id, role: grant.most(), capabilities };
+        let welcome = Welcome { client_id: id, role: grant.most(), capabilities: speech.capabilities() };
 
         // Everything this connection sends goes through one queue, so the
         // channels' forwarders and the answers to requests never interleave
@@ -83,6 +83,7 @@ impl Daemon {
             id,
             changing_keys: self.changing_keys.clone(),
             name,
+            capabilities: capabilities.into(),
             grant,
             peer,
             out,
@@ -132,8 +133,9 @@ impl Daemon {
         let (answers, answers_rx) = mpsc::channel::<Bytes>(OUT_QUEUE);
         let queues = Queues { out: out_rx, answers: answers_rx, flushes };
         let mut writer = tokio::spawn(write_out(wr, queues, speech, (self.config.log.clone(), id)));
-        // An owner is told the latest release before anything it asks is
-        // answered, and as it changes.
+        // An owner is told what owners are told (the files not read, when
+        // its client asked, then the latest release) before anything it
+        // asks is answered, and as it changes.
         let telling_release = self.tell_what_owners_are_told(&conn).await;
 
         // Requests run one at a time, in the order they came, on a task of

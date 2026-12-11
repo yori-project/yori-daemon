@@ -96,6 +96,7 @@ pub(super) fn skip_change(listing: &mut Option<Listing>, seq: u64) -> Took {
 pub(super) fn take(listing: &mut Option<Listing>, msg: &ServerMsg, sees_all: bool) -> Took {
     match msg {
         ServerMsg::Snapshot { epoch, seq, sessions, pins, .. } => {
+            arrived(sessions);
             let began = listing.take().map(|l| l.began).unwrap_or_default();
             let mut fresh = Listing {
                 epoch: *epoch,
@@ -131,7 +132,10 @@ pub(super) fn take(listing: &mut Option<Listing>, msg: &ServerMsg, sees_all: boo
             let now = std::time::Instant::now();
             match change {
                 proto::Change::Terminal { terminal, .. } => listing.heard(&[terminal], now),
-                proto::Change::SessionAdded(s) => listing.heard(&s.terminals.iter().collect::<Vec<_>>(), now),
+                proto::Change::SessionAdded(s) => {
+                    arrived(std::slice::from_ref(s));
+                    listing.heard(&s.terminals.iter().collect::<Vec<_>>(), now);
+                }
                 proto::Change::TerminalRemoved { .. }
                 | proto::Change::SessionRemoved { .. }
                 | proto::Change::TakenPrivate { .. } => listing.prune(),
@@ -140,5 +144,14 @@ pub(super) fn take(listing: &mut Option<Listing>, msg: &ServerMsg, sees_all: boo
             Took::Changed
         }
         _ => Took::Same,
+    }
+}
+
+/// `sessions` just arrived whole: each sent without this client's role in
+/// it, which every daemon able to connect says, is logged now, once, and
+/// left out of the app's sessions ([`super::sessions::sessions`]).
+fn arrived(sessions: &[SessionInfo]) {
+    for s in sessions.iter().filter(|s| s.role.is_none()) {
+        tracing::warn!("the daemon sent session {:016x} without this client's role in it: left out", s.id);
     }
 }

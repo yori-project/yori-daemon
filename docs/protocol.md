@@ -309,12 +309,31 @@ limit, then one Protocol Buffers message, the envelope (`yori.client.m1`
 in `crates/proto/proto`): `ToDaemon { channel = 1, id = 2, oneof message
 }` and `FromDaemon` alike. The first frames are `Hello { name,
 capabilities }` (no version: the major is settled) and `Welcome {
-client_id, role, capabilities, build { release, build } }` or `Refused {
-why }`; at most 256 capabilities of at most 64 bytes each. The hello's
-`capabilities` are what the client reads (the client crate's own list,
-with `in-place` added by `yori`'s connection, which alone asks to
-restart in place), never the daemon's list; the daemon doesn't act on
-them yet. The welcome's are what the daemon can do. The hello's
+client_id, role, capabilities, build { release, build, commit, released
+} }` or `Refused { why }`; at most 256 capabilities of at most 64 bytes
+each. The build is the daemon's release, the hash of its binary, the
+commit it was built from (empty when it doesn't say) and whether the
+release pipeline built it, as its stamped version says them (`yori
+--version`); a daemon of 0.1.2 says neither of the last two, and a
+client shows its build by its release alone. A build said released
+without a commit is read as one that doesn't say, and logged: a released
+build always says its commit. A restart in place records its successor's
+build before the successor runs, so with no commit. No connection
+outlives its daemon's build: a hand-over's daemon exits, and a restart in
+place closes every connection at its exec (only the home's lock and the
+listening socket cross it), so a client learns a new build from the next
+welcome, and nothing else tells it. The hello's
+`capabilities` are what the client reads, never the daemon's list: the
+client crate's own list; and for `yori`'s own connection and the
+harness's client, the capabilities 0.1.1 had (`in-place` among them,
+which only `yori`'s connection asks of) and none registered since, as
+they read none of what those bring. The daemon keeps them for
+the connection and uses a later release's behaviour only where they list
+the capability it came with (`files-not-read-news`, below, the first
+registered after major 1 began). The welcome's are what the daemon can
+do. Legacy's hello lists none, and its welcome lists 0.1.1's own
+capabilities, frozen, so a client of 0.1.1 is never sent a name
+registered after it. The hello's
 frame is held to 64 KiB, before anything in it is decoded: a longer one
 is answered `Refused` (`a hello is at most 65536 bytes`) and the
 connection ends. Since the
@@ -451,8 +470,8 @@ The daemon's last message to a key it lets in no more is `LetInNoMore {
 why }` on channel 0, as in legacy, and nothing follows it; a client that
 closed its side still gets every answer to what it sent before the
 connection ends. Status says the daemon's build as `Build { release,
-build }`, with no holder generation, revision or state format, and
-holders with none either; and each file it left alone (`FileLeftAlone {
+build, commit, released }`, as the welcome does, with no holder
+generation, revision or state format, and holders with none either; and each file it left alone (`FileLeftAlone {
 kind, why }`: `sessions`, `structure`, `screen`, `trust`,
 `chat-relay-hot` and the rest, by the kind its schema names), why as a
 structured value: `newer_major`, the file major it is in, or `lacks`, the
@@ -910,8 +929,9 @@ proto test
 literal bytes both ways), and still reads every structure as before: a
 solo session's is empty, and its edits are refused saying why (an older
 app shows the refusal). From an older daemon, which keeps every
-session's structure, the client crate says nothing of sharing
-(`Session::shared` is `None`) and the app keeps using that structure.
+session's structure, the client crate said nothing of sharing and the
+app kept using that structure; no daemon a client reaches now is one, so
+`Session::shared` is a plain `bool`.
 
 ## Version 25 (built)
 
@@ -1639,6 +1659,37 @@ asks the releases' host or guesses (D27).
   update), and a client older than 33. A daemon older than 33 tells
   nothing, and a client shows nothing of a new release for it.
 
+### The files a daemon didn't read
+
+A daemon tells its owners the files it left alone and set aside, the
+lists `Status` says (`left_alone`, `set_aside`), so no client asks for
+them on a timer (D27).
+
+- **What is told.** `FilesNotRead { left_alone, set_aside }` on channel 0,
+  with no id, in major 1 only, to every connection of an Owner of the
+  machine whose hello listed `files-not-read-news`: once right after its
+  `Welcome`, before the latest release (`Release`) and before any answer
+  (the daemon reads nothing the connection asks until it is queued),
+  then each time the lists it would answer in
+  `Status` differ from the ones it last told that connection. An
+  unchanged list tells nothing.
+- **What changes them.** Only the chat relay's lists change while a
+  daemon runs: a chat found at a later read to be a later release's
+  (left alone) or damaged (set aside), and one left alone dropped when
+  its session ends. Every other kind's is fixed before the first
+  connection.
+- **Who isn't told.** A member, whatever its client listed (and `Status`
+  is refused to it), and a connection whose hello didn't list the
+  capability, legacy's among them.
+- **A daemon that doesn't tell them.** The client crate asks a daemon of
+  major 1 without the capability (0.1.2) for `Status` once on each
+  connection, an owner's alone, and keeps its lists; a change while it
+  runs is seen at the next connect. A daemon of 0.1.1, whose status
+  carries no lists, leaves them not told: a client says it doesn't know,
+  never that there are none.
+- **A lost connection.** What it said goes with it: not told until the
+  next connection's daemon says them again.
+
 ### Capabilities
 
 `Welcome` lists **capabilities**, feature strings a client checks for
@@ -1711,7 +1762,10 @@ starts nothing with a conversation there) and `"relay"` (what relays
 need, `ClientMsg::Relay` and `ServerMsg::HomeRelay`; version 38: a daemon
 without it is taken to speak 37) and `"chat"` (the chat requests, their
 answers and a chat's watch; version 39: a daemon without it is taken to
-speak 38, and is never asked for chat).
+speak 38, and is never asked for chat). From major 1 on a capability is
+registered with the release that added it, and a client lists those it
+reads in its hello: `"files-not-read-news"` (0.1.3: `FilesNotRead`, The
+files a daemon didn't read, above), told only to a client that lists it.
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate

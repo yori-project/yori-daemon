@@ -17,6 +17,7 @@ use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 pub use yori_proto as proto;
 use yori_proto::{ClientMsg, Greeting, ServerMsg, Welcome};
 
+pub mod as_0_1_1;
 pub mod control_script;
 pub mod in_major_one;
 
@@ -41,22 +42,26 @@ impl FakeDaemon {
     }
 
     /// The client's next message and its channel. Panics if none comes
-    /// within 10 s, or the client hung up.
+    /// within 10 s, or the client hung up. The `Status` an Owner's client
+    /// asks once on each connection, for the build 0.1.1's welcome doesn't
+    /// say, is answered as 0.1.1 does ([`as_0_1_1`]) and passed over.
     pub async fn next(&mut self) -> (u16, ClientMsg) {
-        let frame = tokio::time::timeout(WAIT, proto::recv_frame(&mut self.rd))
-            .await
-            .expect("the client sent nothing for 10 s")
-            .expect("reading the client")
-            .expect("the client hung up");
-        proto::decode_on::<ClientMsg>(&frame).expect("a message the daemon can read")
+        self.next_within(WAIT).await.expect("the client sent nothing for 10 s")
     }
 
     /// The client's next message and its channel, if one comes within
-    /// `wait`: `None` once that long passed with nothing.
+    /// `wait`: `None` once that long passed with nothing. A `Status` is
+    /// answered and passed over, as by [`FakeDaemon::next`].
     pub async fn next_within(&mut self, wait: Duration) -> Option<(u16, ClientMsg)> {
-        let frame = tokio::time::timeout(wait, proto::recv_frame(&mut self.rd)).await.ok()?;
-        let frame = frame.expect("reading the client").expect("the client hung up");
-        Some(proto::decode_on(&frame).expect("a message the daemon can read"))
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let frame = tokio::time::timeout_at(deadline, proto::recv_frame(&mut self.rd)).await.ok()?;
+            let frame = frame.expect("reading the client").expect("the client hung up");
+            match proto::decode_on(&frame).expect("a message the daemon can read") {
+                (0, ClientMsg::Status { id }) => self.send_as_said(0, &as_0_1_1::status(id)).await,
+                msg => return Some(msg),
+            }
+        }
     }
 
     /// The client's next message on `channel` that isn't credit, passing
@@ -73,6 +78,10 @@ impl FakeDaemon {
 
     /// Send `msg` on `channel`.
     pub async fn send(&mut self, channel: u16, msg: &ServerMsg) {
+        self.send_as_said(channel, msg).await;
+    }
+
+    async fn send_as_said(&mut self, channel: u16, msg: &impl serde::Serialize) {
         let frame = proto::encode_on(channel, msg).expect("a message this version can send");
         proto::send_frame(&mut self.wr, Bytes::from(frame)).await.expect("the client hung up");
     }

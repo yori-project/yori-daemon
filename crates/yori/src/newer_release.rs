@@ -1,8 +1,10 @@
-//! The line `yori --version` adds when a newer release is out: `Yori 0.4.18 is
-//! out (this machine runs
-//! 0.4.17): yori update`.
+//! What `yori --version` says after the version: this binary's build
+//! (`build 1a2b3c4d5e6f`), and, when a newer release is out, `Yori 0.4.18
+//! is out (this machine runs 0.4.17): yori update`.
 //!
-//! clap prints the version, as ever; this only adds to it what this
+//! clap prints the version, as ever: every release reads only that first
+//! line. The build is worked out here, only when the version is asked for
+//! (it hashes the whole binary); the release line is only what this
 //! machine's daemon told. The daemon checks for releases and tells its
 //! owners the newest signed one (`Release`, right after `Welcome`), so
 //! nothing here asks the releases' host. A daemon is never started for
@@ -13,25 +15,36 @@ use crate::{Conn, home};
 use anyhow::{Result, bail};
 use std::io::Write;
 use std::time::Duration;
-use yori_proto::{ClientMsg, DaemonStatus, ServerMsg};
+use yori_proto::{BuildInfo, ClientMsg, DaemonStatus, ServerMsg};
 
 /// How long `yori --version` waits for a running daemon to answer.
 const ASK_WAIT: Duration = Duration::from_secs(1);
 
 /// End as clap would for `said`, which it made of the arguments in place
 /// of a command (help, the version, or what is wrong with them); after
-/// the version, the line for a newer release, if one is out.
+/// the version, this binary's build, then the line for a newer release,
+/// if one is out.
 pub fn exit_saying(said: clap::Error) -> ! {
     if said.kind() != clap::error::ErrorKind::DisplayVersion {
         said.exit();
     }
     let _ = said.print();
-    if let Some(line) = told_by_the_running_daemon() {
+    let lines = std::iter::once(build_line(home::build())).chain(told_by_the_running_daemon());
+    for line in lines {
         // Whoever reads may have taken the version's line and gone (`yori
         // --version | head -n 1`): a line nobody reads isn't a failure.
         let _ = writeln!(std::io::stdout(), "{line}");
     }
     std::process::exit(0)
+}
+
+/// The line after the version: this binary's build id, as `yori holders`
+/// says a running daemon's, or why it couldn't be worked out.
+fn build_line(build: Result<BuildInfo>) -> String {
+    match build {
+        Ok(build) => format!("build {}", build.build),
+        Err(e) => format!("build unknown: {e:#}"),
+    }
 }
 
 /// The line, if this machine's daemon runs, answers in time and has told
@@ -77,6 +90,20 @@ fn newer_release(latest: &str, runs: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_build_line_says_the_build_id_or_why_it_is_unknown() {
+        let build = BuildInfo {
+            version: "0.1.3+a1b2c3d".into(),
+            build: "1a2b3c4d5e6f".into(),
+            generation: 1,
+            holder_revision: 9,
+            state_format: 15,
+        };
+        assert_eq!(build_line(Ok(build)), "build 1a2b3c4d5e6f");
+        let unreadable = Err(anyhow::anyhow!("permission denied").context("reading /usr/bin/yori"));
+        assert_eq!(build_line(unreadable), "build unknown: reading /usr/bin/yori: permission denied");
+    }
 
     #[test]
     fn only_a_newer_release_is_said_to_be_out() {

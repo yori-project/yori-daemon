@@ -1,8 +1,8 @@
 //! What an end checks of a daemon's own files: its lock after a restart or a
-//! stop, its record of an update, and its own name for a build. The daemon's
-//! end knows those files and checks them at each of those points; a run of
-//! an end that doesn't checks only what the daemon says (the core's checks
-//! beside each call).
+//! stop, and its record of an update. The daemon's end knows those files and
+//! checks them at each of those points; a run of an end that doesn't checks
+//! only what the daemon says (the core's checks beside each call). Which
+//! build a daemon runs is the core's own check, the same for every end.
 
 use anyhow::Result;
 use std::path::Path;
@@ -22,8 +22,4 @@ pub trait DaemonChecks: Send + Sync {
 
     /// What the update wrote to its log in `home`, for a failure to say.
     fn update_log(&self, home: &Path) -> String;
-
-    /// The daemon's own name for the build at `path`, as `yori holders`
-    /// says the build it runs.
-    fn build_name(&self, path: &Path) -> Result<String>;
 }

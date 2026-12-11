@@ -211,7 +211,9 @@ impl Daemon {
             // The round goes in with the copy, under one lock: an asker of
             // an earlier round never matches this one, even meanwhile.
             let round = self.in_place_round.fetch_add(1, Ordering::SeqCst) + 1;
-            let build = Build { release: successor.release.clone(), build: successor.build.clone() };
+            // Recorded before the successor runs: no commit, which only its own stamp says.
+            let (release, build) = (successor.release.clone(), successor.build.clone());
+            let build = Build { release, build, made: yori_proto::Made::Unsaid };
             *self.in_place.lock().unwrap() = Some(InPlace { copy: copy.clone(), successor: build, round });
             round
         };

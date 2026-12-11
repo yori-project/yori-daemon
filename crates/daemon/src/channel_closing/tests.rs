@@ -21,6 +21,7 @@ fn conn() -> (Conn, mpsc::Receiver<(u16, ServerMsg)>) {
         id: 1,
         changing_keys: Arc::default(),
         name: "a test's".into(),
+        capabilities: Arc::new([]),
         grant: Grant::sessions([]),
         peer: Peer::ThisMachine,
         out,

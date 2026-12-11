@@ -220,13 +220,6 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Machine {
-    /// What its end checks of its daemon's own files, if its end knows them.
-    pub(crate) fn daemon_checks(&self) -> Option<Arc<dyn DaemonChecks>> {
-        self.0.checks.clone()
-    }
-}
-
-impl Machine {
     /// Its name, as people and the story call it.
     pub fn name(&self) -> &str {
         &self.0.name

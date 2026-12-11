@@ -61,12 +61,15 @@ pub(super) async fn greeted(r: Rd, w: Wr) -> Result<Conn> {
     }
 }
 
-/// What `yori`'s own connection reads, as its hello lists it: what the
-/// client crate reads, and a daemon's answer to restarting in place,
-/// which only `yori restart` asks for. Never the daemon's list.
+/// What `yori`'s own connection reads, as its hello lists it: every
+/// capability 0.1.1 had, `in-place` among them (`yori restart` alone asks
+/// to restart in place), whose messages a daemon sends by the version it
+/// speaks whatever a hello lists; and none registered since, which a
+/// daemon uses only where a hello lists them: this connection reads none
+/// of what they bring (the files not read are news the client crate
+/// keeps). Never the daemon's list.
 fn capabilities_read() -> Vec<String> {
-    let in_place = std::iter::once(&yori_proto::capability::IN_PLACE);
-    yori_client::CAPABILITIES_READ.iter().chain(in_place).map(|c| c.to_string()).collect()
+    yori_proto::legacy::CAPABILITIES.iter().map(|c| c.to_string()).collect()
 }
 
 #[cfg(test)]
@@ -74,12 +77,12 @@ mod tests {
     use super::*;
     use yori_client::fake::in_major_one;
 
-    /// `yori`'s hello in major 1 lists what the client crate reads, then
-    /// `in-place`, in that order: never the daemon's list, which has
-    /// `in-place` among the rest. The daemon doesn't act on a hello's list
-    /// yet: this holds what `yori` says it reads for when it does.
+    /// `yori`'s hello in major 1 lists the capabilities 0.1.1 had,
+    /// `in-place` among them, and none registered since, so its daemon
+    /// never tells it what it doesn't read (the files not read): never the
+    /// daemon's list.
     #[tokio::test]
-    async fn yoris_hello_lists_what_the_client_crate_reads_and_in_place() {
+    async fn yoris_hello_lists_in_place_and_nothing_it_doesnt_read() {
         let (client, daemon) = UnixStream::pair().unwrap();
         let (cr, cw) = client.into_split();
         let (dr, dw) = daemon.into_split();
@@ -91,8 +94,9 @@ mod tests {
         };
         let (greeted, hello) = tokio::join!(greeted(Box::new(cr), Box::new(cw)), playing);
         greeted.expect("greeted");
-        let mut read: Vec<&str> = yori_client::CAPABILITIES_READ.to_vec();
-        read.push(yori_proto::capability::IN_PLACE);
-        assert_eq!(hello.capabilities, read);
+        assert_eq!(hello.capabilities, yori_proto::legacy::CAPABILITIES);
+        assert!(hello.capabilities.iter().any(|c| c == yori_proto::capability::IN_PLACE));
+        let news = yori_proto::capability::FILES_NOT_READ_NEWS;
+        assert!(!hello.capabilities.iter().any(|c| c == news), "it never reads the files not read");
     }
 }

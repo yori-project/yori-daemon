@@ -19,7 +19,7 @@ mod remote;
 mod worktrees;
 
 use support::{Machine, Pane, find, until_listed, within};
-use yori_client::{Client, Event, Size, StartTerminal, Started, TerminalId, TerminalState};
+use yori_client::{Build, Client, Event, FilesNotRead, Made, Size, StartTerminal, Started, TerminalId, TerminalState};
 use yori_proto::major::Major;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -83,6 +83,10 @@ async fn a_client_in_major_one_starts_lists_drives_and_ends_terminals_beside_a_l
     watching.until("the exit", |e| matches!(e, Event::Exited(_))).await;
 }
 
+/// The daemon's build is the same release and build id in either major;
+/// major 1 says how it was made too, in its welcome as in its status, and
+/// legacy, which can't, says the release alone, in its status: an Owner's
+/// client in legacy, whose welcome says no build, asks it of its status.
 #[tokio::test]
 async fn the_daemons_build_is_the_same_in_either_major() {
     let m = Machine::new();
@@ -90,8 +94,37 @@ async fn the_daemons_build_is_the_same_in_either_major() {
     let one = in_major_one(&m, "alice").await;
     let in_legacy = within("the build in legacy", legacy.version()).await.unwrap();
     let in_one = within("the build in major 1", one.version()).await.unwrap();
-    assert_eq!(in_legacy, in_one, "legacy and major 1 say it alike");
+    assert_eq!(in_legacy, Build { made: Made::Unsaid, ..in_one.clone() }, "legacy says the release alone");
     assert!(!in_one.release.contains('+'), "{in_one}: the release alone");
+    assert_eq!(one.build().now(), Some(in_one), "its welcome says it as its status does");
+    let mut asked = legacy.build();
+    let asked = within("the build an owner's client asks in legacy", async {
+        loop {
+            if let Some(build) = asked.now() {
+                return build;
+            }
+            asked.next().await.expect("the client shut down");
+        }
+    });
+    assert_eq!(asked.await, in_legacy, "as legacy's status says it");
+}
+
+/// The daemon tells an owner's client the files it didn't read, as its
+/// status says them: here none.
+#[tokio::test]
+async fn an_owners_client_is_told_the_files_its_daemon_didnt_read() {
+    let m = Machine::new();
+    let one = in_major_one(&m, "alice").await;
+    let mut told = one.files_not_read();
+    let said = within("the files not read", async {
+        loop {
+            if let Some(files) = told.now() {
+                return files;
+            }
+            told.next().await.expect("the client shut down");
+        }
+    });
+    assert_eq!(said.await, FilesNotRead { left_alone: Vec::new(), set_aside: Vec::new() });
 }
 
 #[tokio::test]
@@ -119,7 +152,7 @@ async fn shared_with_two(m: &Machine, legacy: &Client) -> (Started, (Machine, St
     within("starting another", legacy.start(beside)).await.expect("started");
     let mut list = legacy.sessions().await.unwrap();
     until_listed(&mut list, "the session to be shared", |s| {
-        s.iter().any(|x| x.id == started.session && x.shared == Some(true) && x.terminals.len() == 2)
+        s.iter().any(|x| x.id == started.session && x.shared && x.terminals.len() == 2)
     })
     .await;
     (started, bob)

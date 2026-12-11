@@ -224,7 +224,8 @@ the installed one is asked `yori restart --check`, then renamed over it,
 and the installed `yori restart` run, both of which must succeed; the
 harness then takes on the daemon, the same process restarted in place
 where its service manager started it, else the one the restart started,
-and checks that it runs the build installed.
+and checks that it runs the build installed: the build id the copy's
+`yori --version` says.
 Before `yori restart --check`, the copy's `yori --version` must read as every
 release's `yori update` reads it: `yori <release> (<commit>)`, or
 `(<commit>, local build)`. Every restart the harness runs or is told of
@@ -293,7 +294,9 @@ run's network reach it where it listens now. A protocol person
 `is_told_the_latest_release(Some(&version))` (or `None`: told that none
 is known), `still_knows_the_latest_release_as(&version)?` and
 `was_told_of_no_release()?`; a command-line person
-`sees_yori_version_say(text)` and `sees_yori_version_say_no_release_is_out()`.
+`sees_yori_version_say(text)` and `sees_yori_version_say_no_release_is_out()`
+(no line says a release is out, whatever else `yori --version` says of
+itself, its build among it).
 
 **Programs.** `Program::Shell` is `/bin/sh` with `env -i`, `PS1='$ '` and
 `HOME` and `YORI_HOME` set to the machine's scratch home; `Program::Cat` is
@@ -654,7 +657,11 @@ question she answered), `is_told_it_installed_and_connected_to(&studio)`
 named after her home there) and `attaches_on_the_server(&studio, &t)`.
 Studio's checks read the container itself (`docker exec`):
 `has_no_yori`, `runs_the_build_from(&laptop)` (the binary's SHA-256, and
-the build its daemon runs), `lets_in_exactly(&laptop)` (added by SSH, no
+that its daemon runs it: the build id its `yori --version` says is the one
+the daemon line of `yori holders` names, the harness's core's check for
+every end; a build that says none, 0.1.2 and earlier under a released
+`yori`, is checked by its SHA-256 alone, and the step says so),
+`lets_in_exactly(&laptop)` (added by SSH, no
 member, no machine), `is_as_it_was` (alice's home as it was before Yori,
 her shell's history aside; nothing of hers running; nothing of hers
 outside her home); the laptop's `dials_exactly_the_server(&studio)`.

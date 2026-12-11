@@ -191,19 +191,17 @@ pub struct Session {
     /// Its tabs and splits, as its machine's daemon keeps them: none yet for
     /// one no app has opened. Empty, too, from a daemon without
     /// [`Feature::Structure`], and for a solo session (`shared` is
-    /// `Some(false)`), whose tabs are each device's own.
+    /// `false`), whose tabs are each device's own.
     pub structure: crate::Structure,
     /// The role this client's grant gives it here now, as its daemon says
-    /// and keeps current: `None` from a daemon before
-    /// protocol 20.
-    pub role: Option<Role>,
-    /// Whether it is **shared**, as its daemon says
-    /// and keeps current: a person other than its machine's owners has a
-    /// role in it. Shared, its tabs and splits are its machine's
-    /// (`structure`); solo, its machine keeps none, and each device keeps
-    /// its own. `None` from a daemon without [`Feature::Shared`], which
-    /// keeps every session's structure, solo or not.
-    pub shared: Option<bool>,
+    /// and keeps current. Every daemon able to connect says it; a session
+    /// sent without one is left out of the listing, and logged.
+    pub role: Role,
+    /// Whether it is **shared**, as its daemon says and keeps current: a
+    /// person other than its machine's owners has a role in it. Shared, its
+    /// tabs and splits are its machine's (`structure`); solo, its machine
+    /// keeps none, and each device keeps its own.
+    pub shared: bool,
 }
 
 /// What [`crate::Client::start`] starts.

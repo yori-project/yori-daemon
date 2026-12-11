@@ -6,6 +6,7 @@ use super::Machine;
 use super::builds::{copy_build, write_executable};
 use super::starting::INSTALL_DIR;
 use super::taking_on::RestartedFrom;
+use crate::builds_said::{BuildLine, build_line};
 use crate::daemon_checks::DaemonChecks;
 use crate::paths;
 use anyhow::{Context as _, Result, bail};
@@ -132,17 +133,17 @@ impl Machine {
         let fetched_dir = installed.with_file_name(format!(".yori-update-{n}"));
         let fetched = fetched_dir.join("yori");
         copy_build(yori, &fetched).await?;
-        says_its_version_as_a_release_reads_it(&fetched).await?;
+        let version = version_said_as_a_release_reads_it(&fetched).await?;
         self.runs_yori_restart(&fetched, &["--check"], &[]).await?;
         std::fs::rename(&fetched, &installed).with_context(|| format!("putting {} in place", yori.display()))?;
         std::fs::remove_dir(&fetched_dir)?;
         self.runs_yori_restart(&installed, &[], &[]).await?;
         let now = self.take_on_restarted_daemon(RestartedFrom::status(&before), Some(&installed)).await?;
-        if let Some(checks) = &self.0.checks {
-            let build = checks.build_name(&installed)?;
-            if now.build.build != build {
-                bail!("{}'s daemon runs build {}, not the build installed ({build})", self.0.name, now.build.build);
-            }
+        let BuildLine::Said(build) = build_line(&version) else {
+            bail!("{} --version says no build:\n{version}", installed.display());
+        };
+        if now.build.build != build {
+            bail!("{}'s daemon runs build {}, not the build installed ({build})", self.0.name, now.build.build);
         }
         Ok(())
     }
@@ -252,10 +253,10 @@ fn stand_in_files(at: &Path, build: &Path, version: &str) -> Result<String> {
     Ok(sums)
 }
 
-/// `bin --version`'s first line is `yori <release> (<commit>)`, or
-/// `(<commit>, local build)`: what every release's `yori update` reads of
-/// a build it fetched, so the form is an interface between releases.
-async fn says_its_version_as_a_release_reads_it(bin: &Path) -> Result<()> {
+/// What `bin --version` says, its first line `yori <release> (<commit>)`,
+/// or `(<commit>, local build)`: what every release's `yori update` reads
+/// of a build it fetched, so the form is an interface between releases.
+async fn version_said_as_a_release_reads_it(bin: &Path) -> Result<String> {
     let out = tokio::process::Command::new(bin)
         .arg("--version")
         // A home that can't be: it asks no daemon whether a release is out.
@@ -265,12 +266,12 @@ async fn says_its_version_as_a_release_reads_it(bin: &Path) -> Result<()> {
         .output()
         .await
         .with_context(|| format!("running {} --version", bin.display()))?;
-    let said = String::from_utf8_lossy(&out.stdout);
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
     let first = said.lines().next().unwrap_or_default();
     if !out.status.success() || !reads_as_a_release_version(first) {
         bail!("{} --version said {first:?} ({}), not `yori <release> (<commit>)`", bin.display(), out.status);
     }
-    Ok(())
+    Ok(said)
 }
 
 /// Whether `line` is `yori <release> (<commit>)` or `yori <release>

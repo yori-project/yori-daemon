@@ -90,16 +90,23 @@ impl ServerMsg {
             | ServerMsg::ChatEnded(_)
             | ServerMsg::ChatAgain(_)
             | ServerMsg::LetInNoMore { .. }
-            | ServerMsg::DirectPaths { .. } => None,
+            | ServerMsg::DirectPaths { .. }
+            | ServerMsg::FilesNotRead(_) => None,
         }
     }
 
     /// Something the daemon tells an Owner of the machine by itself, right
     /// after its `Welcome` and as it changes, never an answer to anything
-    /// asked: the latest release, its home relay, and on its own socket
-    /// whether it goes direct.
+    /// asked: the latest release, its home relay, on its own socket
+    /// whether it goes direct, and the files it didn't read.
     pub fn is_owners_news(&self) -> bool {
-        matches!(self, ServerMsg::Release { .. } | ServerMsg::HomeRelay { .. } | ServerMsg::DirectPaths { .. })
+        matches!(
+            self,
+            ServerMsg::Release { .. }
+                | ServerMsg::HomeRelay { .. }
+                | ServerMsg::DirectPaths { .. }
+                | ServerMsg::FilesNotRead(_)
+        )
     }
 
     /// The legacy version that added it, as the tests of legacy's shapes

@@ -12,7 +12,7 @@ use crate::worktrees::scratch::Scratch;
 use bytes::Bytes;
 use std::sync::Arc;
 use yori_chat::Text;
-use yori_proto::{ChatNow, ChatPost, ChatRefusal, ChatStanding, WhyWaits};
+use yori_proto::{ChatNow, ChatPost, ChatRefusal, ChatStanding, FileLeftAlone, LeftAlone, WhyWaits};
 
 /// A chat Ana opened and said something in, on the fake disk, all of it
 /// lasting.
@@ -174,4 +174,41 @@ fn a_chat_had_back_with_a_device_held_back_wakes_whoever_waits_for_the_next_hold
     disk.unreadable(&cold, false);
     assert_eq!(machine.standing(SESSION, &ben.key), Some(ChatStanding::Behind));
     assert!(news.notified().now_or_never().is_some(), "whoever waits for the next hold to end wasn't told");
+}
+
+/// A chat left alone at start that a later read finds a later release's
+/// changes the files not read, and so does its session ending; a read
+/// that finds it as it was, and the end of a session whose chat was had
+/// back, change nothing.
+#[test]
+fn the_files_not_read_change_only_as_a_chat_turns_out_a_later_releases_or_goes() {
+    let (machine, disk, ana) = chatting();
+    let (hot, cold) = (machine.folder(SESSION).join("hot"), machine.folder(SESSION).join("cold-0000000000000001"));
+    let other = SESSION + 1;
+    Device::opening(&machine, other);
+    disk.settle();
+    disk.unreadable(&cold, true);
+    let machine = machine.restarted(ROOMY);
+    let mut changes = machine.relays.files_changes();
+    machine.look(SESSION, &ana.key);
+    assert!(!changes.has_changed().unwrap(), "read again as it was");
+    assert_eq!(machine.relays.left_alone(), []);
+
+    let crate::chat_relay::disk::Read::Bytes(mut newer) = disk.read(&hot, 1 << 20) else { panic!("no hot file") };
+    newer[8..12].copy_from_slice(&3u32.to_be_bytes());
+    disk.put(&hot, &newer);
+    disk.unreadable(&cold, false);
+    machine.look(SESSION, &ana.key);
+    assert!(changes.has_changed().unwrap(), "a later release's at a later read");
+    changes.borrow_and_update();
+    let later = FileLeftAlone { kind: "chat-relay-hot".into(), why: LeftAlone::NewerMajor(3) };
+    assert_eq!(machine.relays.left_alone(), [later]);
+
+    machine.session_ends(SESSION);
+    assert!(changes.has_changed().unwrap(), "gone with its session");
+    changes.borrow_and_update();
+    assert_eq!(machine.relays.left_alone(), []);
+
+    machine.session_ends(other);
+    assert!(!changes.has_changed().unwrap(), "a chat had back goes without changing them");
 }
