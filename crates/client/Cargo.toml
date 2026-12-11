@@ -59,7 +59,8 @@ socket2.workspace = true
 # for the test with a certificate made for it.
 yori-test-relay = { path = "../test-relay" }
 rustls.workspace = true
-# The harness's network shim, for a link with latency.
+# The harness's network shim, for a link with latency, and its build of
+# `yori`, the one every test build makes.
 yori-scenario = { path = "../scenario" }
 # A machine the cut-off tests play stops reading its stream (#231).
 yori-net = { path = "../net", features = ["test-hooks"] }

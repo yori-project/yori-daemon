@@ -598,8 +598,8 @@ harness's own doc.
 
 The variables cargo set for its own package, which a test or the runner
 starting `cargo build` leaves out (testing.md, "Running"), are listed
-once, `paths::set_by_cargo_for_its_package` in the harness, and the same
-list in the client's test support.
+once, `paths::set_by_cargo_for_its_package` in the harness; the client's
+contract tests build `yori` through the harness's `runner::build_yori`.
 
 ## One build
 

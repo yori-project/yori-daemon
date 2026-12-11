@@ -30,86 +30,20 @@ pub mod member;
 /// condition met sooner is never waited on longer.
 pub const WAIT: Duration = Duration::from_secs(90);
 
-/// The `yori` the daemon runs: `YORI_BIN`, or this workspace's, built now.
+/// The `yori` the daemon runs: `YORI_BIN`, or this workspace's, built now
+/// as every test build asks for it ([`yori_scenario::runner::build_yori`]).
 /// Built once per test binary.
 fn yori() -> PathBuf {
     static YORI: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    YORI.get_or_init(|| match std::env::var_os("YORI_BIN") {
+    YORI.get_or_init(|| match std::env::var_os(yori_scenario::YORI_BIN) {
         Some(bin) => Ok(PathBuf::from(bin)),
-        None => build_yori(),
+        None => {
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            yori_scenario::runner::build_yori(&workspace).map_err(|e| format!("{e:#}"))
+        }
     })
     .clone()
     .unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// `cargo build --workspace --bin yori` into the target directory this
-/// test binary was built in (so it shares the cache), and the binary
-/// cargo says it made.
-fn build_yori() -> Result<PathBuf, String> {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut build = std::process::Command::new(&cargo);
-    // As every test build asks for it, the whole workspace's features with
-    // only `yori` built: the one `just check`'s test build made, so this
-    // builds nothing unless the code changed since (docs/engineering/testing.md,
-    // "One build").
-    build
-        .args([
-            "build",
-            "--quiet",
-            "--locked",
-            "--workspace",
-            "--bin",
-            "yori",
-            "--message-format=json-render-diagnostics",
-        ])
-        .current_dir(workspace);
-    if !cfg!(debug_assertions) {
-        build.arg("--release");
-    }
-    let exe = std::env::current_exe().map_err(|e| format!("finding this test binary: {e}"))?;
-    if let Some(target) = yori_scenario::runner::cargo_target_dir_of(&exe) {
-        build.arg("--target-dir").arg(target);
-    }
-    // Without the variables cargo set for this test (its package's name,
-    // folder and the like): a build script that watches them (ring's
-    // watches `CARGO_MANIFEST_DIR`) would otherwise see them differ from a
-    // plain `cargo build`'s, and this build, then the next one after it,
-    // would rebuild ring and everything on it.
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy();
-        let set_by_cargo = name.starts_with("CARGO_PKG_")
-            || name.starts_with("CARGO_BIN_EXE_")
-            || [
-                "CARGO_MANIFEST_DIR",
-                "CARGO_MANIFEST_PATH",
-                "CARGO_MANIFEST_LINKS",
-                "CARGO_CRATE_NAME",
-                "CARGO_BIN_NAME",
-                "CARGO_PRIMARY_PACKAGE",
-                "CARGO_TARGET_TMPDIR",
-                "CARGO_RUSTC_CURRENT_DIR",
-            ]
-            .contains(&name.as_ref());
-        if set_by_cargo {
-            build.env_remove(name.as_ref());
-        }
-    }
-    build.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::inherit());
-    let out = build.output().map_err(|e| format!("running {cargo:?} to build yori (or set YORI_BIN): {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "`cargo build --workspace --bin yori` failed ({}); set YORI_BIN to test another",
-            out.status
-        ));
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|m| m["reason"] == "compiler-artifact")
-        .filter_map(|m| m["executable"].as_str().map(PathBuf::from))
-        .rfind(|p| p.file_stem().is_some_and(|s| s == "yori"))
-        .ok_or_else(|| "`cargo build --workspace --bin yori` didn't report a yori binary".to_string())
 }
 
 pub struct Machine {
