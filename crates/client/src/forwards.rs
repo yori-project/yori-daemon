@@ -70,8 +70,9 @@ impl Client {
     /// current: it tells every Owner's client of its own socket right after
     /// its `Welcome` and each time they change (one opened or stopped, by
     /// any client of this home, or its port found listening or not).
-    /// Nothing is asked or polled. What was told is kept through a
-    /// reconnect, until the daemon tells again.
+    /// Nothing is asked or polled. Its forwards end with the daemon, so
+    /// none is told while there is no connection (`None`, as
+    /// [`Client::build`]); a daemon that answers again tells its own.
     pub fn forward_list(&self) -> ForwardList {
         ForwardList { list: self.core.forwards_told(), _runtime: self.runtime.clone() }
     }
@@ -86,13 +87,15 @@ pub struct ForwardList {
 
 impl ForwardList {
     /// The forwards told last; `None` until the daemon tells them (it tells
-    /// an Owner of the machine only, on its own socket).
+    /// an Owner of the machine only, on its own socket), and while there is
+    /// no connection.
     pub fn now(&self) -> Option<Vec<Forward>> {
         self.list.borrow().clone()
     }
 
     /// What is told once it has changed (the latest, if it changed several
-    /// times meanwhile); `None` once the client has shut down.
+    /// times meanwhile; `None` while there is no connection); `None` once
+    /// the client has shut down.
     pub async fn next(&mut self) -> Option<Option<Vec<Forward>>> {
         self.list.changed().await.ok()?;
         Some(self.list.borrow_and_update().clone())

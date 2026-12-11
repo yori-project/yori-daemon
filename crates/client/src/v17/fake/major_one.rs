@@ -83,9 +83,15 @@ async fn the_hello_lists_what_this_client_reads() {
 /// subscription with id `id` answered with the frame `answer(id)`: the
 /// client, what establishing the connection gave, and the daemon.
 async fn establishing(answer: impl FnOnce(u64) -> Vec<u8>) -> (Arc<Core>, Result<(), Error>, OneDaemon) {
+    establishing_welcomed(welcomed_as_an_owner(), answer).await
+}
+
+/// How a daemon of this release welcomes an Owner's client on its own
+/// socket: every capability, and a build of its release.
+pub(super) fn welcomed_as_an_owner() -> Welcomed {
     let capabilities = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
     let build = proto::Build { release: in_major_one::RELEASE.into(), build: "played".into(), made: Made::Unsaid };
-    establishing_welcomed(Welcomed { transport: LOCAL, capabilities, build }, answer).await
+    Welcomed { transport: LOCAL, capabilities, build }
 }
 
 /// How a daemon the test plays welcomes a client in major 1: over a
