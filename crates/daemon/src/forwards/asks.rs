@@ -17,13 +17,7 @@ impl Daemon {
             bail!("forwards are opened by an owner of this machine, on it, never over the network");
         }
         let answer = match ask {
-            ForwardAsk::Forward { id, machine, port, local } => {
-                // What the next daemon holds was saved as the hand-over
-                // began: one opened now would listen here for neither.
-                self.not_handing_over()?;
-                let (held, elsewhere) = self.open_forward(&machine, port, local).await?;
-                ForwardTold::Forwarded { id, forward: self.forward_info(held), elsewhere }
-            }
+            ForwardAsk::Forward { id, machine, port, local } => self.forwarded(id, &machine, port, local).await?,
             ForwardAsk::StopForward { id, machine, port } => {
                 self.not_handing_over()?;
                 self.stop_forward(&machine, port)?;
@@ -32,6 +26,16 @@ impl Daemon {
             ForwardAsk::Forwards { id } => ForwardTold::Forwards { id, forwards: self.forwards_now() },
         };
         Ok(conn.out.send((0, ServerMsg::Forwarding(answer))).await?)
+    }
+
+    /// `Forward`: `port` of the machine `who` names, forwarded to this
+    /// device (at `local`, if given).
+    async fn forwarded(&self, id: u64, who: &str, port: u16, local: Option<u16>) -> Result<ForwardTold> {
+        // What the next daemon holds was saved as the hand-over began: one
+        // opened now would listen here for neither.
+        self.not_handing_over()?;
+        let (held, elsewhere) = self.open_forward(who, port, local).await?;
+        Ok(ForwardTold::Forwarded { id, forward: self.forward_info(held), elsewhere })
     }
 
     /// `StopForward`: the forward at `port` of the machine `who` names as
