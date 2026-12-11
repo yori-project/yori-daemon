@@ -27,6 +27,25 @@ struct Effect {
     kept: Vec<TrustedConn>,
 }
 
+impl Effect {
+    /// The terminals its connections leave, by address: those watched,
+    /// and those driven.
+    fn terminals_left(&self) -> (BTreeSet<String>, BTreeSet<String>) {
+        let (mut watching, mut driving) = (BTreeSet::new(), BTreeSet::new());
+        let gone = |t: &Terminal, disconnected: bool| disconnected || self.lost.contains(&t.session());
+        let all = self.disconnected.iter().map(|c| (c, true)).chain(self.kept.iter().map(|c| (c, false)));
+        for (c, disconnected) in all {
+            for t in c.conn.attached().iter().filter(|t| gone(t, disconnected)) {
+                watching.insert(t.address());
+                if t.is_driven_by(c.conn.id) {
+                    driving.insert(t.address());
+                }
+            }
+        }
+        (watching, driving)
+    }
+}
+
 impl Daemon {
     /// `Untrust`: what ending `who`'s trust (in `session`, or entirely)
     /// takes, and, unless `check`, take it: written down, then applied to
@@ -46,30 +65,7 @@ impl Daemon {
             None => None,
         };
         let (name, effect) = self.untrust_effect(&key, session)?;
-        let mut sessions: Vec<String> = effect.lost.iter().map(|s| self.session_label(*s)).collect();
-        sessions.sort();
-        let (mut watching, mut driving) = (BTreeSet::new(), BTreeSet::new());
-        let gone = |t: &Terminal, disconnected: bool| disconnected || effect.lost.contains(&t.session());
-        for (c, disconnected) in
-            effect.disconnected.iter().map(|c| (c, true)).chain(effect.kept.iter().map(|c| (c, false)))
-        {
-            for t in c.conn.attached().iter().filter(|t| gone(t, disconnected)) {
-                watching.insert(t.address());
-                if t.is_driven_by(c.conn.id) {
-                    driving.insert(t.address());
-                }
-            }
-        }
-        let answer = Untrusted {
-            name,
-            fingerprint: key.fingerprint(),
-            key: *key.as_bytes(),
-            entirely: effect.trusted.is_none(),
-            sessions,
-            disconnected: u32::try_from(effect.disconnected.len()).unwrap_or(u32::MAX),
-            watching: watching.into_iter().collect(),
-            driving: driving.into_iter().collect(),
-        };
+        let answer = self.untrust_answer(&key, name, &effect);
         if check {
             return Ok(answer);
         }
@@ -85,23 +81,39 @@ impl Daemon {
             return Err(e);
         }
         self.roles_taken(&key, &answer.name, &was, &effect.lost, Some(conn.told()));
-        log!(
-            self.config.log,
-            "yori: {} ({}) {}",
-            answer.name,
-            key.fingerprint().short(),
-            if answer.entirely {
-                "is no longer trusted".to_string()
-            } else {
-                format!("lost {}", answer.sessions.join(", "))
-            }
-        );
+        self.log_untrusted(&key, &answer);
         let Effect { trusted, disconnected, kept, .. } = effect;
         self.close_untrusted(disconnected).await;
         // All at once, so the bound on connections that stop reading holds for the change, not per connection.
         futures_util::future::join_all(kept.into_iter().map(|c| self.apply_trust(c, trusted.as_ref()))).await;
         closing.end().await;
         Ok(answer)
+    }
+
+    /// What taking `key`'s trust away, `effect`, tells the asker: `name`
+    /// is what this machine calls it.
+    fn untrust_answer(&self, key: &PublicKey, name: String, effect: &Effect) -> Untrusted {
+        let mut sessions: Vec<String> = effect.lost.iter().map(|s| self.session_label(*s)).collect();
+        sessions.sort();
+        let (watching, driving) = effect.terminals_left();
+        Untrusted {
+            name,
+            fingerprint: key.fingerprint(),
+            key: *key.as_bytes(),
+            entirely: effect.trusted.is_none(),
+            sessions,
+            disconnected: u32::try_from(effect.disconnected.len()).unwrap_or(u32::MAX),
+            watching: watching.into_iter().collect(),
+            driving: driving.into_iter().collect(),
+        }
+    }
+
+    fn log_untrusted(&self, key: &PublicKey, answer: &Untrusted) {
+        let what = match answer.entirely {
+            true => "is no longer trusted".to_string(),
+            false => format!("lost {}", answer.sessions.join(", ")),
+        };
+        log!(self.config.log, "yori: {} ({}) {what}", answer.name, key.fingerprint().short());
     }
 
     /// `MemberRole`: member `who` has `role` in `session` from now on, where
@@ -111,25 +123,13 @@ impl Daemon {
     /// only, over the network too; never an Owner.
     pub(crate) async fn member_role(&self, conn: &Conn, who: &str, session: &str, role: Role) -> Result<()> {
         self.machine_owner_only(conn)?;
-        let role = match role {
-            Role::Viewer => TrustRole::Viewer,
-            Role::Editor => TrustRole::Editor,
-            Role::Owner => {
-                bail!("a member is a viewer or an editor: an owner of this machine is a device paired with it")
-            }
-        };
+        let role = member_role_of(role)?;
         let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find(who))??;
         let session = self.session_named(session)?;
         let label = self.session_label(session);
         // Refused here, saying so, with nothing written.
-        let changes = self.store(|t| t.clone().set_role(&key, session, role))?.map_err(|e| {
-            let text = e.to_string();
-            match text.strip_suffix("has no role in that session") {
-                Some(name) => anyhow::anyhow!("{name}has no role in {label}"),
-                None => e,
-            }
-        })?;
+        let changes = self.store(|t| t.clone().set_role(&key, session, role))?.map_err(|e| in_session(e, &label))?;
         if !changes {
             return Ok(());
         }
@@ -143,10 +143,7 @@ impl Daemon {
         let who = proto::Person { name: name.clone(), fingerprint: Some(key.fingerprint()), you: false };
         let changed = proto::Happened::Role { who, was, now: Some(role.into()), by: Some(conn.told()) };
         self.record_in(session, changed);
-        let word = match role {
-            TrustRole::Viewer => "a viewer",
-            TrustRole::Editor => "an editor",
-        };
+        let word = crate::invites::role_word(role);
         log!(self.config.log, "yori: {name} ({}) is {word} of {label} now", key.fingerprint().short());
         let now = self.identity.trusted(&key);
         let live: Vec<TrustedConn> =
@@ -354,5 +351,23 @@ impl Drop for Closing {
             }
         }
         d.decide_listening_again();
+    }
+}
+
+/// The role a member is given as the trust store keeps it: never an
+/// Owner.
+fn member_role_of(role: Role) -> Result<TrustRole> {
+    match role {
+        Role::Viewer => Ok(TrustRole::Viewer),
+        Role::Editor => Ok(TrustRole::Editor),
+        Role::Owner => bail!("a member is a viewer or an editor: an owner of this machine is a device paired with it"),
+    }
+}
+
+/// Refusal `e` of a change in a session, naming the session as `label`.
+fn in_session(e: anyhow::Error, label: &str) -> anyhow::Error {
+    match e.to_string().strip_suffix("has no role in that session") {
+        Some(name) => anyhow::anyhow!("{name}has no role in {label}"),
+        None => e,
     }
 }
