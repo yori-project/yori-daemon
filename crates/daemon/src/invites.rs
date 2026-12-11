@@ -231,14 +231,7 @@ impl Daemon {
     pub(crate) async fn invite(&self, conn: &Conn, id: u64, invited: Invited<'_>) -> Result<()> {
         let Invited { session, role, expires, anywhere } = invited;
         self.invites_owner_only(conn)?;
-        let role = match role {
-            Role::Viewer => TrustRole::Viewer,
-            Role::Editor => TrustRole::Editor,
-            Role::Owner => bail!("an invite makes a viewer or an editor, never an owner"),
-        };
-        if expires == 0 || expires > MAX_INVITE_SECONDS {
-            bail!("an invite works for 1 s to {} minutes, not {expires} s", MAX_INVITE_SECONDS / 60);
-        }
+        let role = invite_terms(role, expires)?;
         let (session, label) = {
             let sessions = self.sessions.lock().unwrap();
             let s = sessions.find(session, |_| true)?;
@@ -382,7 +375,21 @@ async fn tell(w: &Waiter, msg: ServerMsg) -> bool {
     matches!(tokio::time::timeout(flush_wait(), w.out.send((w.channel, msg))).await, Ok(Ok(())))
 }
 
-fn role_word(r: TrustRole) -> &'static str {
+/// The role an invite as `role` for `expires` seconds makes, or why it
+/// can't be made.
+fn invite_terms(role: Role, expires: u32) -> Result<TrustRole> {
+    let role = match role {
+        Role::Viewer => TrustRole::Viewer,
+        Role::Editor => TrustRole::Editor,
+        Role::Owner => bail!("an invite makes a viewer or an editor, never an owner"),
+    };
+    if expires == 0 || expires > MAX_INVITE_SECONDS {
+        bail!("an invite works for 1 s to {} minutes, not {expires} s", MAX_INVITE_SECONDS / 60);
+    }
+    Ok(role)
+}
+
+pub(crate) fn role_word(r: TrustRole) -> &'static str {
     match r {
         TrustRole::Viewer => "a viewer",
         TrustRole::Editor => "an editor",
