@@ -19,6 +19,7 @@ use yori_proto::{
 use crate::support;
 
 mod bring_back;
+mod ended_by;
 mod holder_majors;
 mod legacy_unrecorded;
 mod state_files;
@@ -801,7 +802,7 @@ async fn a_program_that_ends_during_a_handover_is_reported_as_ended_not_lost() {
     assert_eq!(status.ended, [yori_proto::EndedTerminal { name: "quitter/1".into(), code: Some(7) }]);
     assert_eq!(status.terminals.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["stays/1"]);
     // It is listed as exited, drawn as it ended.
-    let quit = yori_proto::TerminalState::Exited { code: Some(7) };
+    let quit = yori_proto::TerminalState::Exited { code: Some(7), ended_by: None };
     while !listed(&mut bob).await.iter().any(|(s, _, st, _)| s == "quitter" && *st == quit) {}
     bob.attach("quitter").await;
     assert!(bob.screen.text().contains("quitter-here"), "{}", bob.screen.text());
@@ -2132,7 +2133,7 @@ async fn a_program_that_exits_just_after_the_last_handover_write_is_listed_exite
     eventually(WAIT, async || {
         let now = listed(&mut bob).await;
         let exited = |(s, n, st, _): &(String, u32, yori_proto::TerminalState, bool)| {
-            s == "pair" && *n == 1 && *st == yori_proto::TerminalState::Exited { code: Some(7) }
+            s == "pair" && *n == 1 && *st == yori_proto::TerminalState::Exited { code: Some(7), ended_by: None }
         };
         if now.iter().any(exited) { Ok(()) } else { Err(now) }
     })
@@ -2308,7 +2309,11 @@ async fn a_program_that_exits_as_a_daemon_starts_keeps_its_screen() {
     assert!(screen.exists(), "the start's pruning deleted the screen of a terminal that exited meanwhile");
     let mut bob = Client::connect(&next).await;
     let now = listed(&mut bob).await;
-    assert!(now.iter().any(|(s, _, st, _)| s == "pair" && *st == yori_proto::TerminalState::Exited { code: Some(3) }));
+    assert!(
+        now.iter()
+            .any(|(s, _, st, _)| s == "pair"
+                && *st == yori_proto::TerminalState::Exited { code: Some(3), ended_by: None })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2635,7 +2640,11 @@ async fn a_terminal_whose_record_never_landed_before_a_crash_comes_back_with_its
     let running = yori_proto::TerminalState::Running;
     assert_eq!(
         listed(&mut bob).await,
-        [("pair".into(), 1, running, false), ("pair".into(), 2, running, false), ("solo".into(), 1, running, true)]
+        [
+            ("pair".into(), 1, running.clone(), false),
+            ("pair".into(), 2, running.clone(), false),
+            ("solo".into(), 1, running, true)
+        ]
     );
     // By id, as a client reattaching after the crash asks for it.
     bob.attach(&yori_proto::id_address(late[0])).await;
@@ -2963,7 +2972,7 @@ async fn terminals_with_no_record_wait_for_a_holder_that_accepts_but_never_answe
     .await
     .expect("they never came back");
     let running = yori_proto::TerminalState::Running;
-    assert_eq!(both, [("work".into(), 1, running, true), ("other".into(), 1, running, false)]);
+    assert_eq!(both, [("work".into(), 1, running.clone(), true), ("other".into(), 1, running, false)]);
     assert_eq!(kept(&mut bob).await, before);
     bob.end("work").await;
     bob.end("other").await;

@@ -8,6 +8,7 @@ mod agents;
 mod chat;
 mod chat_kept;
 mod chat_writers;
+mod checked_end;
 mod control;
 mod events;
 mod going_direct;
@@ -66,6 +67,7 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         &ssh::SSH_BOOTSTRAP_INSTALLS_AND_PAIRS_A_SERVER,
         &structure::THE_SAME_WORKSPACE_ON_A_SECOND_DEVICE_BY_PROTOCOL,
         &private::AN_OWNER_MOVES_A_TERMINAL_OF_A_SHARED_SESSION_TO_A_PRIVATE_ONE,
+        &checked_end::A_CHECKED_END_NAMES_WHO_IS_ON_IT_AND_ENDS_IT_ONCE_THEY_ARE_NAMED,
         &agents::THE_DAEMON_KEEPS_AN_AGENTS_STATUS,
         &agents::AN_AGENTS_HELPERS_BELONG_TO_IT_AND_END_WITH_IT,
         &agents::YORI_WAIT_RETURNS_WHEN_THE_TURN_OWED_HAS_ENDED,

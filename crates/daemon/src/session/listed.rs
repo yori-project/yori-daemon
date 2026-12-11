@@ -126,6 +126,17 @@ impl Sessions {
     /// The terminal is gone (it exited, or was lost). Its session is
     /// removed once it has no terminals left. Returns whether it was here.
     pub fn remove(&mut self, terminal: &Arc<Terminal>) -> bool {
+        self.remove_noting(terminal, None)
+    }
+
+    /// As [`Sessions::remove`], `by` (as the event log keeps people)
+    /// having removed it: its removal names them. Noted only if it is here
+    /// to remove, so a removal that lost a race leaves nothing behind.
+    pub fn remove_by(&mut self, terminal: &Arc<Terminal>, by: yori_proto::Person) -> bool {
+        self.remove_noting(terminal, Some(by))
+    }
+
+    fn remove_noting(&mut self, terminal: &Arc<Terminal>, by: Option<yori_proto::Person>) -> bool {
         let id = terminal.session();
         let Some(s) = self.by_id.get_mut(&id) else { return false };
         let before = s.terminals.len();
@@ -141,6 +152,9 @@ impl Sessions {
                 _ => format!("its terminal {} was lost", terminal.address()),
             };
             let gone = terminal.id();
+            if let Some(by) = by {
+                self.events.removing(gone, by);
+            }
             if let Some(tabs) = structure::prune(&s.tabs, |t| t != gone, &mut s.gone, |_| why.clone()) {
                 s.tabs = tabs;
                 pruned = true;

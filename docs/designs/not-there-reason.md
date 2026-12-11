@@ -281,9 +281,9 @@ In the gate's Open during build:
   as for 0.1.2 and 0.1.3, or 0.2.0. Recommended 0.2.0 (what semver
   promises anyone taking the published crates by range). The owner
   decides at tagging; the capability is registered with 0.1.4 meanwhile.
-  At 0.2.0 the golden folder `0.1.4/`, the registry's release, the
-  generated doc comment and the test's `NOT_THERE_ADDED` move together
-  (the gate's row says how).
+  At 0.2.0 the golden folder `0.1.4/`, the registry's release (and the
+  generated constants that carry it) and the golden test's list of the
+  major's releases move together (the gate's row says how).
 - **T5q.3-3**, decided: the client crate tells, for every client, its
   own machine's included, when its connection is lost and made again
   (section above), with no protocol change (the coordinator, on the

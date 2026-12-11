@@ -53,7 +53,7 @@ fn a_change_a_role_or_a_fingerprint_that_isnt_one_refuses_the_message() {
     let why = change_unread(&told(FromDaemon::Event(event)));
     assert!(why.contains("role 9"), "{why}");
 
-    let short = wire::Person { name: "alice".into(), fingerprint: Some(vec![1, 2, 3]), you: false };
+    let short = wire::Person { name: "alice".into(), fingerprint: Some(vec![1, 2, 3]), you: false, this_device: false };
     let requested = wire::ControlRequested { by: 7 };
     assert!(decode_told(&told(FromDaemon::ControlRequested(requested))).is_ok());
     let moved = wire::ControlMoved {

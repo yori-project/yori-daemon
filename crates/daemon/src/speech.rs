@@ -108,15 +108,21 @@ fn going_back_refused() -> String {
     )
 }
 
+/// Why a checked end heard in legacy is refused: legacy has no way to say
+/// who is on a terminal, so nothing is ended. It names the release that
+/// brought the checked end, as the capability registry gives it.
+fn checked_end_refused() -> String {
+    let since = yori_proto::capability::CHECKED_END_SINCE;
+    format!("a checked end needs a client of Yori {since} or later: nothing was ended")
+}
+
 /// A legacy frame: one this build can't read is answered with an error on
-/// its channel, and so is every hand-over, refused; the rest go on.
+/// its channel, and so is every hand-over and checked end, refused; the
+/// rest go on.
 fn heard_in_legacy(frame: &[u8]) -> Heard {
     match proto::decode_on(frame) {
-        Ok((channel, msg)) => match hand_over_id(&msg) {
-            Some(id) => {
-                let refused = ServerMsg::Error { id: Some(id), message: going_back_refused() };
-                Heard::Refused(channel, Box::new(refused))
-            }
+        Ok((channel, msg)) => match refused_in_legacy(&msg) {
+            Some((id, message)) => Heard::Refused(channel, Box::new(ServerMsg::Error { id: Some(id), message })),
             None => Heard::Message(channel, msg),
         },
         Err(e) => {
@@ -128,6 +134,15 @@ fn heard_in_legacy(frame: &[u8]) -> Heard {
             Heard::Unreadable(channel, Box::new(ServerMsg::Error { id: None, message }))
         }
     }
+}
+
+/// The id of `msg`, and why, if legacy refuses it: a hand-over in any
+/// shape, or a checked end.
+fn refused_in_legacy(msg: &ClientMsg) -> Option<(u64, String)> {
+    if let ClientMsg::EndChecked { id, .. } = msg {
+        return Some((*id, checked_end_refused()));
+    }
+    hand_over_id(msg).map(|id| (id, going_back_refused()))
 }
 
 /// The id of `msg` if it asks for a hand-over, in any shape.

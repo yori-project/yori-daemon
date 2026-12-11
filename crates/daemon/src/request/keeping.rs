@@ -59,6 +59,6 @@ impl Daemon {
         self.not_handing_over()?;
         let what =
             proto::Happened::TerminalKept { terminal: t.id(), address: t.address(), keep: false, by: conn.told() };
-        self.remove_lost_kept(t, what).await.context("it is still kept")
+        self.remove_lost_kept(t, what, conn.told()).await.context("it is still kept")
     }
 }

@@ -76,6 +76,7 @@ message ToDaemon {
     AskControl ask_control = 31;
     HandBack hand_back = 32;
     Seen seen = 33;
+    EndChecked end_checked = 34;
 
     // Machines, trust and invites: requests on channel 0.
     Key key = 60;

@@ -95,4 +95,8 @@ pub enum Feature {
     /// Chat in each session, relayed by its machine
     /// ([`crate::Client::watch_chat`] and the other chat calls).
     Chat,
+    /// An end its daemon checks: only if nobody else is on the terminal
+    /// but those named ([`crate::Client::end_checked`]), and who ended or
+    /// removed each terminal. Without it a checked end is never sent.
+    CheckedEnd,
 }

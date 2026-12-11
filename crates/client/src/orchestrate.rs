@@ -107,7 +107,11 @@ impl Refusal {
             proto::Refusal::InputStopped => Refusal::InputStopped,
             proto::Refusal::NotInTerminal => Refusal::NotInTerminal,
             proto::Refusal::TooManyHelpers { most } => Refusal::TooManyHelpers(most),
-            proto::Refusal::NotNow { .. } | proto::Refusal::NotThere { .. } => return None,
+            // A refusal of what this module never asks.
+            proto::Refusal::NotNow { .. }
+            | proto::Refusal::Watched { .. }
+            | proto::Refusal::NotThere { .. }
+            | proto::Refusal::Unreachable => return None,
         })
     }
 }
@@ -301,8 +305,8 @@ impl Waited {
 /// `None` while it isn't. A program that doesn't report is waited on until
 /// it ends.
 pub fn settled(t: &Terminal) -> Option<Waited> {
-    match t.state {
-        TerminalState::Exited { code } => return Some(Waited::Exited(code)),
+    match &t.state {
+        TerminalState::Exited { code, .. } => return Some(Waited::Exited(*code)),
         TerminalState::Lost | TerminalState::LostKept => return Some(Waited::Exited(None)),
         TerminalState::Running | TerminalState::Unreachable => {}
     }

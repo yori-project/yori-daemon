@@ -4,8 +4,8 @@
 //! ([`HistoryNewsList`]).
 
 use crate::{
-    Arrange, Client, EndedSession, Error, HistoryNews, HistoryPage, PinEdit, Pins, Runtime, Session, SessionId,
-    StartTerminal, Started, Terminal, TerminalId, v17,
+    Arrange, CheckedEnd, Client, EndedSession, Error, HistoryNews, HistoryPage, PersonId, PinEdit, Pins, Runtime,
+    Session, SessionId, StartTerminal, Started, Terminal, TerminalId, v17,
 };
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -91,6 +91,18 @@ impl Client {
     pub async fn end(&self, terminal: &TerminalId) -> Result<(), Error> {
         let (core, terminal) = (self.core.clone(), terminal.as_str().to_string());
         self.runtime.run(async move { core.end(&terminal).await }).await?
+    }
+
+    /// End a terminal's program only if nobody is on it but this
+    /// connection and `others` (take them from [`Terminal::others`]):
+    /// its daemon decides at the moment of ending, so someone who started
+    /// watching meanwhile is named in [`CheckedEnd::Watched`] and nothing
+    /// ends. Each outcome is the daemon's, as a value; to a daemon without
+    /// [`crate::Feature::CheckedEnd`] nothing is sent ([`CheckedEnd::NotChecked`]).
+    /// `Err` only when there was no answer (no connection, closed).
+    pub async fn end_checked(&self, terminal: &TerminalId, others: &[PersonId]) -> Result<CheckedEnd, Error> {
+        let (core, terminal, others) = (self.core.clone(), terminal.as_str().to_string(), others.to_vec());
+        self.runtime.run(async move { core.end_checked(&terminal, &others).await }).await?
     }
 
     /// Remove a terminal that has exited from the list: an

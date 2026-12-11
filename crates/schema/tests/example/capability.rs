@@ -4,9 +4,13 @@
 
 /// `notes`: the notes protocol's, since 1.0.0.
 pub const NOTES: &str = "notes";
+/// The release [`NOTES`] came in.
+pub const NOTES_SINCE: &str = "1.0.0";
 
 /// `note-colours`: the notes protocol's, since 1.1.0.
 pub const NOTE_COLOURS: &str = "note-colours";
+/// The release [`NOTE_COLOURS`] came in.
+pub const NOTE_COLOURS_SINCE: &str = "1.1.0";
 
 /// The notes protocol's capabilities, in the registry's order.
 pub const NOTES_PROTOCOL: &[&str] = &[

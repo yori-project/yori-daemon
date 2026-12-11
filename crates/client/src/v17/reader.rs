@@ -5,7 +5,7 @@ use super::link::{Link, Opened, Opening, Route, Waiter};
 use super::listing::{Took, skip_change, take};
 use super::speech::Read;
 use super::unread::{Unread, UnreadKind, UnreadLog};
-use super::{Core, Rd, chat, exec, files, history, sharing};
+use super::{Core, Rd, chat, exec, files, history, removals, sharing};
 use crate::{Error, SessionId};
 use std::sync::Arc;
 use std::time::Duration;
@@ -82,8 +82,13 @@ fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
     if let ServerMsg::LetInNoMore { why } = &msg {
         *link.cut_off.lock().unwrap() = Some(crate::peer_text(why));
     }
-    let took = take(&mut core.listing.lock().unwrap(), &msg, link.sees_all);
+    let (removal, took) = {
+        let mut listing = core.listing.lock().unwrap();
+        (removals::removal_in(&listing, &msg), take(&mut listing, &msg, link.sees_all))
+    };
     tell_news(core, &msg, &took);
+    // Before the list that no longer has it.
+    removals::tell(core, removal, &took);
     match took {
         Took::Changed => core.publish(),
         Took::Same => {}

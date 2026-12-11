@@ -317,3 +317,17 @@ fn while_which_sessions_are_shared_isnt_known_no_sessions_tabs_are_dropped() {
     s.set_shared([7].into());
     assert_eq!(s.waiting_tabs.keys().copied().collect::<Vec<_>>(), [7]);
 }
+
+/// A removal names who removed it only when it removes something: a
+/// second `Remove` of the same terminal, which lost the race, leaves no
+/// remover behind.
+#[test]
+fn a_removal_that_finds_nothing_to_remove_keeps_no_remover() {
+    let mut s = Sessions::with_events(crate::events::Events::new());
+    let a = start_new(&mut s, "api", None);
+    start_in(&mut s, a.session(), None);
+    let alice = yori_proto::Person { name: "alice".into(), fingerprint: None, you: true, this_device: false };
+    assert!(s.remove_by(&a, alice.clone()));
+    assert!(!s.remove_by(&a, alice), "already removed");
+    assert_eq!(s.events().removers_held(), 0);
+}

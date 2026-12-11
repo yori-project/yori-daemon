@@ -75,6 +75,7 @@ impl From<TerminalRecord> for super::TerminalRecord {
             holder_major: super::LEGACY_MAJOR,
             // Legacy kept none: given as its terminal is adopted.
             starter: crate::grant::RecordedStarter::Unnamed,
+            ending_by: None,
         }
     }
 }

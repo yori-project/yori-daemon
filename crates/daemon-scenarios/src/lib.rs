@@ -60,7 +60,7 @@ pub const MAY_PEND: &[(&str, &[&str])] = &[];
 /// its entry out when it lands.
 ///
 /// [`EndCatalog::pending`]: yori_scenario::crate_checks::catalog::EndCatalog::pending
-pub const PENDING: &[(&str, &str, &str)] = &[("S-141", "protocol", "T5q.1")];
+pub const PENDING: &[(&str, &str, &str)] = &[];
 
 /// Which scenarios here may wait for a later task, as this end's catalog
 /// gives them to its worlds and its catalog check.

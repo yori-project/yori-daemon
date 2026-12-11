@@ -146,7 +146,7 @@ async fn an_owner_moves_a_terminal_private_in_major_1_and_who_may_see_where_is_t
     assert_eq!((session, terminal, told_to), (api.id, first, Some(to)));
     // Bob can't see kai's private session: to him it is a terminal removed.
     let gone = until_change(&mut bob, |c| matches!(c, Change::TerminalRemoved { .. } | Change::TakenPrivate { .. }));
-    assert_eq!(gone.await, Change::TerminalRemoved { session: api.id, terminal: first });
+    assert_eq!(gone.await, Change::TerminalRemoved { session: api.id, terminal: first, by: None });
 
     // A member who owns the session moves one too, and is told it went to
     // her own private session.

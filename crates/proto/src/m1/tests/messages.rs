@@ -3,14 +3,14 @@
 //! major 1 says of it, and holds its golden bytes (`client/<message>.bin`
 //! and `daemon/<message>.bin`, its frames one after another, each its
 //! length first), which every later release of the major must read alike:
-//! in the folder of the release that added it ([`ADDED`]), or that added
-//! a case inside it ([`case_added`]), else of the major's first.
+//! in the folder of the release that added it ([`ADDED`]), else of the
+//! major's first, and the samples a later release added inside it (a new
+//! case of an enum it holds) in that release's folder ([`kept`]).
 
 use super::{FIRST, golden_of};
 use crate::m1::areas;
 use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
-use crate::{ClientMsg, DaemonStatus, Refusal, ServerMsg};
-use std::collections::BTreeMap;
+use crate::{ClientMsg, DaemonStatus, ServerMsg};
 use yori_golden::{samples_of_variant, variant_names};
 
 /// The channel a terminal's messages go on in these samples.
@@ -18,31 +18,31 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 1] = [("FilesNotRead", "0.1.3")];
+const ADDED: [(&str, &str); 2] = [("FilesNotRead", "0.1.3"), ("EndChecked", "0.1.4")];
 
-/// The release that added `Refusal::NotThere`: the one the capability
-/// registry gives `not-there`, whose golden folder holds its samples.
-const NOT_THERE_ADDED: &str = "0.1.4";
+/// The major's releases, oldest first, the one being built last.
+const RELEASES: [&str; 3] = [FIRST, "0.1.3", "0.1.4"];
 
-/// The golden bytes of the release that added the message `name`.
-fn golden_for(name: &str) -> yori_golden::GoldenFolder {
-    golden_of(release_of(name))
-}
-
-/// The release that added the message `name`.
-fn release_of(name: &str) -> &'static str {
-    ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release)
-}
-
-/// The release that added a case inside a message to a client after its
-/// message came, if `msg` is one: its samples hold that release's golden
-/// bytes, in a file of the message's name there, so a release's never
-/// change.
-fn case_added(msg: &ServerMsg) -> Option<&'static str> {
-    match msg {
-        ServerMsg::Refused { refusal: Refusal::NotThere { .. }, .. } => Some(NOT_THERE_ADDED),
-        _ => None,
+/// `frames`, a message's samples, held to the golden file `file` of each
+/// release from the one that added the message on: each holds the samples
+/// that release added (the message's own, then those of each case a later
+/// release added inside it), after the earlier ones, which never change.
+/// The frames they hold, one after another.
+fn kept(name: &str, file: &str, frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let added = ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release);
+    let from = RELEASES.iter().position(|r| *r == added).expect("a release of the major");
+    let (earlier, building) = RELEASES[from..].split_at(RELEASES.len() - from - 1);
+    let mut held: Vec<Vec<u8>> = Vec::new();
+    for release in earlier.iter().map(|r| golden_of(r)).filter(|g| g.has(file)) {
+        held.extend(apart(&release.read(file)).into_iter().map(<[u8]>::to_vec));
     }
+    assert!(frames.starts_with(&held), "{file}: a release's samples changed");
+    if frames.len() > held.len() || held.is_empty() {
+        let building = golden_of(building[0]);
+        building.check(file, &in_a_row(&frames[held.len()..]));
+        held.extend(apart(&building.read(file)).into_iter().map(<[u8]>::to_vec));
+    }
+    held
 }
 
 #[test]
@@ -58,9 +58,7 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
         }
         assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
         let file = format!("client/{name}.bin");
-        golden_for(name).check(&file, &in_a_row(&frames));
-        let read: Vec<ClientMsg> =
-            apart(&golden_for(name).read(&file)).into_iter().map(|frame| asked(&file, frame)).collect();
+        let read: Vec<ClientMsg> = kept(name, &file, &frames).iter().map(|frame| asked(&file, frame)).collect();
         assert_eq!(read, samples, "{file}: read otherwise");
         carried.push(*name);
     }
@@ -79,27 +77,13 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
             continue;
         }
         assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
-        let mut by_release: BTreeMap<&str, Vec<ServerMsg>> = BTreeMap::new();
-        for msg in samples {
-            by_release.entry(case_added(&msg).unwrap_or(release_of(name))).or_default().push(msg);
-        }
-        for (release, samples) in by_release {
-            holds_its_golden_bytes(&golden_of(release), &format!("daemon/{name}.bin"), samples);
-        }
+        let file = format!("daemon/{name}.bin");
+        let read: Vec<ServerMsg> = kept(name, &file, &frames).iter().map(|frame| told(&file, frame)).collect();
+        let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
+        assert_eq!(read, said, "{file}: read otherwise");
         carried.push(*name);
     }
     assert_eq!(sorted(carried), sorted(areas::carried().1));
-}
-
-/// `samples` go each way through `golden`'s `file` and read back as major 1
-/// says them.
-fn holds_its_golden_bytes(golden: &yori_golden::GoldenFolder, file: &str, samples: Vec<ServerMsg>) {
-    let frames: Vec<Vec<u8>> =
-        samples.iter().filter_map(|msg| encode_server(channel(msg.id().is_some()), msg)).collect();
-    golden.check(file, &in_a_row(&frames));
-    let read: Vec<ServerMsg> = apart(&golden.read(file)).into_iter().map(|frame| told(file, frame)).collect();
-    let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
-    assert_eq!(read, said, "{file}: read otherwise");
 }
 
 /// An event whose change is a case this release doesn't know (a later
@@ -159,7 +143,7 @@ fn as_status_says(status: DaemonStatus) -> DaemonStatus {
 
 /// `frames` one after another, each its length (four bytes, big-endian)
 /// first.
-fn in_a_row(frames: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn in_a_row(frames: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for frame in frames {
         bytes.extend(u32::try_from(frame.len()).unwrap().to_be_bytes());
@@ -169,7 +153,7 @@ fn in_a_row(frames: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// The frames of `in_a_row`'s bytes.
-fn apart(mut bytes: &[u8]) -> Vec<&[u8]> {
+pub(super) fn apart(mut bytes: &[u8]) -> Vec<&[u8]> {
     let mut frames = Vec::new();
     while let Some((length, rest)) = bytes.split_first_chunk::<4>() {
         let (frame, after) = rest.split_at(u32::from_be_bytes(*length) as usize);

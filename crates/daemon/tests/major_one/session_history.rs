@@ -168,7 +168,21 @@ async fn a_session_removed_is_listed_in_major_1_with_its_history_kept() {
     let by_id = entries(kai.ask(page_of(&yori_proto::id_address(api.id))).await);
     assert_eq!((gone.id, gone.name.as_str(), gone.entries), (api.id, "api", by_id.len() as u64));
     assert_eq!(by_id.last().map(|e| &e.what), Some(&Happened::SessionEnded));
-    assert_eq!(by_id, entries(alice.ask(page_of(&yori_proto::id_address(api.id))).await), "as legacy reads it");
+    assert_eq!(
+        without_enders(by_id),
+        entries(alice.ask(page_of(&yori_proto::id_address(api.id))).await),
+        "as legacy reads it"
+    );
+}
+
+/// `entries` as legacy carries them: who ended a terminal isn't said there.
+fn without_enders(mut entries: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
+    for entry in &mut entries {
+        if let Happened::TerminalEnded { by, .. } = &mut entry.what {
+            *by = None;
+        }
+    }
+    entries
 }
 
 #[tokio::test]

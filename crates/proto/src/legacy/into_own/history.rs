@@ -72,7 +72,7 @@ fn terminals(what: Happened) -> crate::Happened {
             }
         }
         Happened::TerminalEnded { terminal, address, code } => {
-            crate::Happened::TerminalEnded { terminal, address, code }
+            crate::Happened::TerminalEnded { terminal, address, code, by: None }
         }
         Happened::TerminalLost { terminal, address } => crate::Happened::TerminalLost { terminal, address },
         Happened::TerminalRemoved { terminal, address, by } => {

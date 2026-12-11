@@ -118,6 +118,7 @@ Terminals {
             ),
             holder_major: 1,
             starter: Unknown,
+            ending_by: None,
         },
         TerminalRecord {
             socket: Some(
@@ -237,6 +238,7 @@ Terminals {
             ),
             holder_major: 1,
             starter: Unnamed,
+            ending_by: None,
         },
     ],
     ended: [

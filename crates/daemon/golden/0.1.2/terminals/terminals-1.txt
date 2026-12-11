@@ -81,6 +81,7 @@ Terminals {
                     ],
                 ),
             ),
+            ending_by: None,
         },
         TerminalRecord {
             socket: Some(
@@ -128,6 +129,7 @@ Terminals {
             starter: Named(
                 ThisMachine,
             ),
+            ending_by: None,
         },
     ],
     ended: [],

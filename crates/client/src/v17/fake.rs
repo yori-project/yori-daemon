@@ -15,6 +15,7 @@ mod nearby;
 mod not_there;
 mod orchestration;
 mod reattaching;
+mod removals;
 mod sharing;
 mod starting;
 mod versions;

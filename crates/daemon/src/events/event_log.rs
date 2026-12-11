@@ -36,16 +36,22 @@ pub(super) struct Log {
     pub(super) pins: Pins,
     /// By connection: one subscription each.
     pub(super) subs: BTreeMap<u64, Sub>,
+    /// This machine's name: how a member is told of its owners.
+    pub(super) machine: String,
+    /// Who is removing each terminal about to leave its session's listing
+    /// (by id), as the log keeps people: its removal names them
+    /// ([`Events::removing`](super::Events::removing)).
+    pub(super) removers: BTreeMap<u64, yori_proto::Person>,
 }
 
 impl Log {
     /// What a listing sent now is personalised from.
     pub(super) fn told(&self) -> Told<'_> {
-        Told { shapes: &self.shapes, facts: &self.facts, now: crate::identity::now() }
+        Told { shapes: &self.shapes, facts: &self.facts, machine: &self.machine, now: crate::identity::now() }
     }
 
     /// Session `id`'s listing may have changed: an event for each change
-    /// (held, while sealed).
+    /// (held, while sealed), a terminal's removal naming who removed it.
     pub(super) fn update(&mut self, id: u64) {
         let after = self.shapes.get(&id).and_then(|s| listing(s, &self.facts));
         let before = match &after {
@@ -53,6 +59,12 @@ impl Log {
             None => self.shown.remove(&id),
         };
         for change in diff(id, before.as_ref(), after.as_ref()) {
+            let change = match change {
+                Change::TerminalRemoved { session, terminal, .. } => {
+                    Change::TerminalRemoved { session, terminal, by: self.removers.remove(&terminal) }
+                }
+                other => other,
+            };
             self.emit(change);
         }
     }

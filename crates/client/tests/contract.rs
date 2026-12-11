@@ -332,7 +332,7 @@ async fn a_program_that_exits_says_its_exit_code_and_can_be_removed() {
     // exited with its code, or gone where the daemon drops exited ones.
     let mut list = client.sessions().await.unwrap();
     let exited = |s: &[yori_client::Session]| match find(s, &started.terminal) {
-        Some(t) => t.state == TerminalState::Exited { code: Some(7) },
+        Some(t) => t.state == TerminalState::Exited { code: Some(7), ended_by: None },
         None => true,
     };
     assert!(exited(&list.now()), "{:?}", list.now());
@@ -566,7 +566,7 @@ async fn an_exited_terminal_stays_listed_with_its_last_screen_until_it_is_remove
     pane.until("exit code 4", |e| *e == Event::Exited(Some(4))).await;
     // The list said so first: it is never behind the pane.
     let exited = |s: &[yori_client::Session]| {
-        find(s, &started.terminal).is_some_and(|t| t.state == TerminalState::Exited { code: Some(4) })
+        find(s, &started.terminal).is_some_and(|t| t.state == TerminalState::Exited { code: Some(4), ended_by: None })
     };
     assert!(exited(&list.now()), "{:?}", list.now());
     pane.until_ended().await;
@@ -753,7 +753,8 @@ async fn a_client_away_while_things_change_comes_back_to_the_list_a_fresh_snapsh
     until_listed(&mut list, "the three terminals", |s| {
         find(s, &staying.terminal).is_some()
             && find(s, &ending.terminal).is_some()
-            && find(s, &removed.terminal).is_some_and(|t| t.state == TerminalState::Exited { code: Some(5) })
+            && find(s, &removed.terminal)
+                .is_some_and(|t| t.state == TerminalState::Exited { code: Some(5), ended_by: None })
     })
     .await;
 

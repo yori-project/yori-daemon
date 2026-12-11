@@ -25,6 +25,7 @@ pub(crate) mod blind;
 pub(crate) mod build_told;
 pub(crate) mod chat;
 mod chat_wire;
+mod checked_end;
 mod closing;
 mod connect;
 pub(crate) mod connection_told;
@@ -33,6 +34,7 @@ mod doubt;
 pub(crate) mod exec;
 #[cfg(test)]
 mod fake;
+mod features;
 pub(crate) mod files;
 pub(crate) mod files_not_read;
 mod greeting;
@@ -53,6 +55,7 @@ mod owner_news;
 mod path;
 mod reader;
 pub(crate) mod release;
+mod removals;
 mod said;
 pub(crate) mod sessions;
 pub(crate) mod sharing;
@@ -68,7 +71,7 @@ mod unread;
 pub(crate) mod worktrees;
 
 use crate::daemon::Daemon;
-use crate::{Error, Feature, Options, Role, Session};
+use crate::{Error, Options, Role, Session};
 use doubt::Doubts;
 use link::Link;
 use listing::Listing;
@@ -198,6 +201,8 @@ pub(crate) struct Core {
     /// fresh snapshot (entries may have been missed):
     /// [`crate::Client::history_news`].
     history: tokio::sync::broadcast::Sender<crate::HistoryNews>,
+    /// Each terminal taken off the list: [`crate::Client::removals`].
+    removals: removals::Removals,
     /// [`machines::keep_machines`] has been started.
     reading: std::sync::atomic::AtomicBool,
     /// Closed for good ([`Core::close_now`]): never reached again, and
@@ -270,6 +275,7 @@ impl Core {
             news: owner_news::OwnerNews::default(),
             said: said::Said::default(),
             history: tokio::sync::broadcast::channel(HISTORY_NEWS).0,
+            removals: removals::Removals::default(),
             reread: Arc::new(tokio::sync::Notify::new()),
             reading: std::sync::atomic::AtomicBool::new(false),
             closed: std::sync::atomic::AtomicBool::new(false),
@@ -329,38 +335,6 @@ impl Core {
         let link = self.current()?;
         let id = self.id();
         link.ask(id, msg(id)).await.map_err(|e| self.after_close(e))
-    }
-
-    pub fn can(&self, feature: Feature) -> bool {
-        let has = |name: &str| self.capabilities.lock().unwrap().iter().any(|c| c == name);
-        match feature {
-            Feature::Sessions => has("sessions"),
-            Feature::Keep => has("keep"),
-            Feature::Pairing => has("pairing"),
-            Feature::Structure => has("structure"),
-            Feature::Program => has("program"),
-            Feature::LeaveForGood => has("leave-for-good"),
-            Feature::History => has("history"),
-            Feature::Exec => has("exec"),
-            Feature::Update => has("update"),
-            Feature::Asks => has("asks"),
-            Feature::Roles => has("roles"),
-            Feature::ControlNews => has("control-news"),
-            Feature::AccessNews => has("access-news"),
-            Feature::SessionHistory => has("session-history"),
-            Feature::AgentList => has("agent-list"),
-            Feature::Seen => has("seen"),
-            Feature::Orchestrate => has("orchestrate"),
-            Feature::Shared => has("shared"),
-            Feature::PrivateMove => has("private-move"),
-            Feature::MachineSeen => has("machine-seen"),
-            Feature::NearbyPushed => has("nearby-pushed"),
-            Feature::Release => has("release"),
-            Feature::Worktrees => has("worktree-sizes"),
-            Feature::Conversation => has("conversation"),
-            Feature::Relays => has("relay"),
-            Feature::Chat => has("chat"),
-        }
     }
 
     /// Session histories' news ([`Core::history`]).

@@ -85,6 +85,7 @@ async fn crash(home: &Path, c: &mut Client, known: Known) {
                 conversation: None,
                 holder_major: state::LEGACY_MAJOR,
                 starter: yori_daemon::RecordedStarter::Unnamed,
+                ending_by: None,
             };
             let records = state::Terminals { records: vec![older], ..Default::default() };
             state::save_terminals(home, &records, &mut Default::default()).unwrap();
@@ -172,7 +173,7 @@ fn holder_majors(home: &Path) -> Vec<u32> {
 
 /// Until session `session`'s terminal is listed exited with `code`.
 async fn until_exited(c: &mut Client, session: &str, code: Option<u32>) {
-    let exited = yori_proto::TerminalState::Exited { code };
+    let exited = yori_proto::TerminalState::Exited { code, ended_by: None };
     eventually(WAIT, async || {
         let now = listed(c).await;
         if now.iter().any(|(s, _, state, _)| s == session && *state == exited) { Ok(()) } else { Err(now) }

@@ -12,6 +12,11 @@ pub struct Person {
     pub fingerprint: Option<Fingerprint>,
     /// It is this client's own person, as the daemon decides it.
     pub is_you: bool,
+    /// It is this client's own device (this machine's own socket, or the
+    /// same key), as the daemon decides it: said only of who ended or
+    /// removed a terminal ([`Feature::CheckedEnd`](crate::Feature::CheckedEnd)), and only
+    /// to this machine's owners and to a member about themselves.
+    pub is_this_device: bool,
 }
 
 /// How control of a terminal moved, as its daemon tells

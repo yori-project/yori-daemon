@@ -3,7 +3,7 @@
 
 use super::areas::{Area, Taken};
 use super::checked::required;
-use super::people::{person_of, wire_person};
+use super::people::{person_of, watcher_of, wire_person, wire_watcher};
 use crate::utf8_bytes::text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Refusal, ServerMsg};
@@ -51,7 +51,9 @@ fn refusal_of(refusal: wire::Refusal) -> Result<Refusal> {
         Why::InputStopped(_) => Refusal::InputStopped,
         Why::NotInTerminal(_) => Refusal::NotInTerminal,
         Why::TooManyHelpers(t) => Refusal::TooManyHelpers { most: t.most },
+        Why::Watched(w) => Refusal::Watched { people: w.people.into_iter().map(watcher_of).collect::<Result<_>>()? },
         Why::NotThere(n) => Refusal::NotThere { path: text_of_bytes("the path not there", n.path)? },
+        Why::Unreachable(_) => Refusal::Unreachable,
     })
 }
 
@@ -69,7 +71,11 @@ fn wire_refusal(refusal: &Refusal) -> wire::Refusal {
         Refusal::InputStopped => Why::InputStopped(nothing),
         Refusal::NotInTerminal => Why::NotInTerminal(nothing),
         Refusal::TooManyHelpers { most } => Why::TooManyHelpers(wire::refusal::TooManyHelpers { most: *most }),
+        Refusal::Watched { people } => {
+            Why::Watched(wire::refusal::Watched { people: people.iter().map(wire_watcher).collect() })
+        }
         Refusal::NotThere { path } => Why::NotThere(wire::refusal::NotThere { path: path.as_bytes().to_vec() }),
+        Refusal::Unreachable => Why::Unreachable(nothing),
     };
     wire::Refusal { why: Some(why) }
 }

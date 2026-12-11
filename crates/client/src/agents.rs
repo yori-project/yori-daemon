@@ -277,7 +277,12 @@ mod tests {
             watchers: vec![],
             keep: false,
             program: None,
-            started_by: Some(Person { name: "alice".into(), fingerprint: None, is_you: n % 2 == 1 }),
+            started_by: Some(Person {
+                name: "alice".into(),
+                fingerprint: None,
+                is_you: n % 2 == 1,
+                is_this_device: false,
+            }),
             agent: Some(Agent {
                 msg: Some(format!("msg {n}")),
                 held_when_heard: Duration::from_secs(held),

@@ -54,6 +54,11 @@ impl GoldenFolder {
         std::fs::rename(&written, &path).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
     }
 
+    /// Whether the golden file `name` is there.
+    pub fn has(&self, name: &str) -> bool {
+        self.dir.join(name).exists()
+    }
+
     /// The bytes of the golden file `name`.
     pub fn read(&self, name: &str) -> Vec<u8> {
         let path = self.dir.join(name);

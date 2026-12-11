@@ -1,6 +1,6 @@
 //! Sessions, members and terminals as a snapshot lists them.
 
-use crate::{AgentInfo, Conversation, Fingerprint, Person, Program, Role, Structure};
+use crate::{AgentInfo, Conversation, Fingerprint, Person, Program, Role, Structure, Watcher};
 use serde::{Deserialize, Serialize};
 
 /// One session in a `Snapshot` (and `Joined`): its members, by id, and its
@@ -67,6 +67,14 @@ pub struct MemberInfo {
     /// owners to an Owner of the machine, else the same key), as the
     /// daemon decides it.
     pub you: bool,
+    /// Whom a checked end from the receiving connection counts this
+    /// member as, and what it calls them: `None` from a daemon before
+    /// that, and never in legacy.
+    #[serde(skip)]
+    pub counted_as: Option<Watcher>,
+    /// It is the receiving connection itself.
+    #[serde(skip)]
+    pub this_connection: bool,
 }
 
 /// One terminal in a [`SessionInfo`].
@@ -133,12 +141,16 @@ impl TerminalInfo {
 }
 
 /// What a listed terminal is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TerminalState {
     Running,
-    /// Its program ended, with this exit code if it had one.
+    /// Its program ended, with this exit code if it had one; `ended_by`
+    /// the person whose end ended it, none when it ended by itself (never
+    /// said in legacy).
     Exited {
         code: Option<u32>,
+        #[serde(skip)]
+        ended_by: Option<Person>,
     },
     /// Its holder still runs but isn't answering (sessions.md, Lifetime
     /// and recovery): nobody can drive or end it until it answers.

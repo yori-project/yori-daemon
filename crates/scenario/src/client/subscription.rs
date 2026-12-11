@@ -15,6 +15,14 @@ pub(crate) enum Begun {
     Resumed { epoch: u64, seq: u64 },
 }
 
+/// A terminal a subscription was told was removed.
+#[derive(Debug, Clone)]
+pub(crate) struct Removed {
+    pub address: String,
+    pub by: Option<proto::Person>,
+    pub ended_by: Option<proto::Person>,
+}
+
 /// The sessions a subscribed client was told about.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Subscription {
@@ -40,6 +48,10 @@ pub(crate) struct Subscription {
     /// address as its listing had it then: who took it, and the session it went
     /// to, where it was told that.
     pub taken_private: Vec<(String, proto::Person, Option<u64>)>,
+    /// Every terminal it was told was removed, by its address as its
+    /// listing had it then: who removed it, and who its listing said had
+    /// ended it.
+    pub removed: Vec<Removed>,
     /// `Missed` came: the next snapshot replaces everything.
     missed: bool,
 }
@@ -92,20 +104,45 @@ impl Subscription {
                     self.problems.push(format!("events {} to {} never came", at.seq + 1, seq - 1));
                 }
                 at.seq = *seq;
-                if let yori_proto::Change::TakenPrivate { session, terminal, by, to } = change {
-                    let address = self
-                        .sessions
-                        .iter()
-                        .find(|s| s.id == *session)
-                        .and_then(|s| s.terminals.iter().find(|t| t.id == *terminal).map(|t| (s, t)))
-                        .map(|(s, t)| format!("{}/{}", s.name, t.name.clone().unwrap_or_else(|| t.number.to_string())));
-                    self.taken_private.push((address.unwrap_or_else(|| proto::id_address(*terminal)), by.clone(), *to));
-                }
+                self.note(change);
                 change.apply(&mut self.sessions);
                 change.apply_pins(&mut self.pins);
                 self.events += 1;
             }
             _ => {}
         }
+    }
+
+    /// What `change` says of a terminal leaving, before it is applied: who
+    /// took it private, or who removed it.
+    fn note(&mut self, change: &proto::Change) {
+        match change {
+            proto::Change::TakenPrivate { session, terminal, by, to } => {
+                let address = self.address_of(*session, *terminal);
+                self.taken_private.push((address, by.clone(), *to));
+            }
+            proto::Change::TerminalRemoved { session, terminal, by } => {
+                let ended_by = match self.listed(*session, *terminal).map(|(_, t)| &t.state) {
+                    Some(proto::TerminalState::Exited { ended_by, .. }) => ended_by.clone(),
+                    _ => None,
+                };
+                let address = self.address_of(*session, *terminal);
+                self.removed.push(Removed { address, by: by.clone(), ended_by });
+            }
+            _ => {}
+        }
+    }
+
+    fn listed(&self, session: u64, terminal: u64) -> Option<(&SessionInfo, &proto::TerminalInfo)> {
+        let s = self.sessions.iter().find(|s| s.id == session)?;
+        s.terminals.iter().find(|t| t.id == terminal).map(|t| (s, t))
+    }
+
+    /// A terminal's address as the listing has it (`session/name`, else
+    /// `session/number`), else its id's.
+    fn address_of(&self, session: u64, terminal: u64) -> String {
+        self.listed(session, terminal)
+            .map(|(s, t)| format!("{}/{}", s.name, t.name.clone().unwrap_or_else(|| t.number.to_string())))
+            .unwrap_or_else(|| proto::id_address(terminal))
     }
 }

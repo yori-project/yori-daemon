@@ -121,6 +121,9 @@ pub enum Happened {
         address: String,
         /// Its exit code.
         code: Option<u32>,
+        /// Who ended it, when a person's end did (`None`: it ended by
+        /// itself, or its daemon didn't say).
+        by: Option<Person>,
     },
     /// A terminal was lost: its holder stopped without saying how.
     TerminalLost {

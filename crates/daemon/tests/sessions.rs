@@ -265,7 +265,7 @@ fn running(list: &[SessionInfo], address: &str) -> bool {
 /// How `address` is listed, if it is.
 fn state_of(list: &[SessionInfo], address: &str) -> Option<(TerminalState, bool)> {
     list.iter().find_map(|s| {
-        s.terminals.iter().find(|t| format!("{}/{}", s.name, t.number) == address).map(|t| (t.state, t.keep))
+        s.terminals.iter().find(|t| format!("{}/{}", s.name, t.number) == address).map(|t| (t.state.clone(), t.keep))
     })
 }
 
