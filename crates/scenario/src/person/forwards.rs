@@ -92,12 +92,21 @@ impl Person {
         self.step(what, server.start_again()).await
     }
 
-    /// Another program at their machine listens at `port` on every IPv4
-    /// address here, as many a dev server does, until the listener given
-    /// is dropped: the port is taken for a forward too.
-    pub async fn has_a_program_listen_here(&self, port: u16) -> Result<std::net::TcpListener> {
-        let what = format!("has another program listen at port {port} on every address here");
-        self.step(what, async { Ok(std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port))?) }).await
+    /// Another program at their machine holds `port` on every IPv4 address
+    /// here (the wildcard address, as many a dev server binds), until the
+    /// socket given is dropped: the port is taken for a forward too. It
+    /// binds the port without listening, so a machine of the run, on this
+    /// host too, finds nothing at `127.0.0.1` there and reaches its own
+    /// server at `::1`.
+    pub async fn has_a_program_listen_here(&self, port: u16) -> Result<tokio::net::TcpSocket> {
+        let what = format!("has another program hold port {port} on every IPv4 address here");
+        self.step(what, async {
+            let program = tokio::net::TcpSocket::new_v4()?;
+            program.set_reuseaddr(false)?;
+            program.bind((std::net::Ipv4Addr::UNSPECIFIED, port).into())?;
+            Ok(program)
+        })
+        .await
     }
 
     /// `yori forward <machine>:<port>` at their machine: the forward, where

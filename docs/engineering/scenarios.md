@@ -1013,7 +1013,9 @@ Alice at the laptop's.
   forwards that holds either port, even bare.
 - **S-145.** A free port is forwarded at the same port here; another
   program here holds the next server's port on every IPv4 address (the
-  wildcard address, as many a dev server listens), so its forward listens at
+  wildcard address, as many a dev server binds; bound without listening,
+  so studio, on this host too, finds nothing at `127.0.0.1` there and
+  reaches its server at `::1`), so its forward listens at
   one the system picks and `yori forward` says that port is taken. Every
   socket listening at either port here is on loopback, as the system
   says (`/proc/net/tcp`, `tcp6`; Linux only).
