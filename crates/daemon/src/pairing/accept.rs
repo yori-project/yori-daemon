@@ -13,7 +13,7 @@ use yori_net::PublicKey;
 use yori_net::pair::{self, Hello, Msg, Purpose, Session, Side, Wire};
 use yori_net::quic::Connection;
 use yori_proto::letter::Covers;
-use yori_proto::{PairCode, PairPeer, ServerMsg};
+use yori_proto::{Code, PairCode, PairPeer, ServerMsg};
 
 /// How far a window's attempt got.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,8 @@ impl Daemon {
         answers: &mut mpsc::Receiver<(u64, bool)>,
     ) -> std::result::Result<(yori_net::trust::Device, Option<PublicKey>), (Reached, anyhow::Error)> {
         let mut reached = Reached::Nothing;
-        self.accepted(conn, read, since, telling, answers, &mut reached).await.map_err(|e| (reached, e))
+        let asking = Asking { telling, answers };
+        self.accepted(conn, Arrived { read, since }, asking, &mut reached).await.map_err(|e| (reached, e))
     }
 
     /// A `yori-pair` connection's steps before its code: its stream, the
@@ -79,68 +80,58 @@ impl Daemon {
     async fn accepted(
         &self,
         conn: &Connection,
-        read: Option<(Wire, Hello)>,
-        since: Instant,
-        telling: &Telling,
-        answers: &mut mpsc::Receiver<(u64, bool)>,
+        arrived: Arrived,
+        asking: Asking<'_>,
         reached: &mut Reached,
     ) -> Result<(yori_net::trust::Device, Option<PublicKey>)> {
         let me = self.pairing_key()?.public();
         let opened_by = self.window_opener()?;
-        // Everything before the code, from the stream opening to the
-        // exchange, in one budget: a stranger who stalls holds the window's
-        // one slot for at most this, never a budget per step.
-        // What is left of it, from when the connection arrived.
-        let left = pair::message_time().saturating_sub(since.elapsed());
-        let before = tokio::time::timeout(left, self.before_the_code(conn, read, me, reached));
-        let (mut wire, hello, Heard { came, letter }, code) = match before.await {
-            Ok(r) => r?,
-            Err(_) => bail!("it didn't reach a code within {} s", pair::message_time().as_secs()),
-        };
+        let (mut wire, hello, heard, code) = self.code_in_time(conn, arrived, me, reached).await?;
         let Purpose::Pair { both } = hello.purpose else { bail!("only a pairing reaches a pairing window") };
         let peer = conn.peer();
         let offered = yori_net::name::usable_name(&hello.name).unwrap_or_else(|| "unnamed".into());
         let attempt = attempt_id()?;
-        telling
-            .tell_soon(ServerMsg::PairCode(PairCode {
-                attempt,
-                peer: PairPeer {
-                    name: offered.clone(),
-                    user: yori_net::name::clean_name(&hello.user).unwrap_or_default(),
-                    fingerprint: peer.fingerprint(),
-                    key: *peer.as_bytes(),
-                    address: conn.remote().address_text(),
-                },
-                both,
-                code: yori_proto::Code(code.digits()),
-            }))
-            .await?;
+        let shown = PairCode { attempt, peer: pair_peer(conn, &hello, &offered), both, code: Code(code.digits()) };
+        asking.telling.tell_soon(ServerMsg::PairCode(shown)).await?;
         // The people's time runs from now, when the code is shown.
         *reached = Reached::Code;
-        let answer = answer_to(answers, attempt);
-        let confirmed = telling.clone();
+        let answer = answer_to(asking.answers, attempt);
+        let confirmed = asking.telling.clone();
         let within = self.config.pair_answer_time;
         pair::confirm(Side::Accepter, &mut wire, answer, within, || confirmed.tell_now(ServerMsg::PairConfirmed))
             .await?;
         // Both said yes: written down, then told.
-        let addresses = if hello.addresses.is_empty() && !self.config.lan.is_test() && !self.config.any_port {
-            conn.remote().address().map(|at| at.ip().to_string()).into_iter().collect()
-        } else {
-            hello.addresses.clone()
-        };
-        let device = {
-            let _one = self.trust.changing.lock().await;
-            let now = crate::identity::now();
-            self.write_trust(move |t| {
-                let dialer = PairedDialer { key: peer, name: &offered, addresses: &addresses, both };
-                let device = came.record_at_the_window(t, dialer, now)?;
-                if let Some(by) = letter {
-                    t.keep_letter(&peer, by, Covers::Every)?;
-                }
-                Ok(device)
-            })
-            .await?
-        };
+        let addresses = self.dialer_addresses(conn, &hello);
+        let letter = heard.letter;
+        let dialer = PairedDialer { key: peer, name: &offered, addresses: &addresses, both };
+        let device = self.record_dialer(dialer, heard).await?;
+        self.tell_paired(&mut wire, &device, opened_by, both).await;
+        Ok((device, letter))
+    }
+
+    /// The `dialer` both people said yes to, which said it was `heard`:
+    /// recorded as a device, with the letter it named kept.
+    async fn record_dialer(&self, dialer: PairedDialer<'_>, heard: Heard) -> Result<yori_net::trust::Device> {
+        let (key, name, addresses, both) =
+            (dialer.key, dialer.name.to_string(), dialer.addresses.to_vec(), dialer.both);
+        let Heard { came, letter } = heard;
+        let _one = self.trust.changing.lock().await;
+        let now = crate::identity::now();
+        self.write_trust(move |t| {
+            let dialer = PairedDialer { key, name: &name, addresses: &addresses, both };
+            let device = came.record_at_the_window(t, dialer, now)?;
+            if let Some(by) = letter {
+                t.keep_letter(&key, by, Covers::Every)?;
+            }
+            Ok(device)
+        })
+        .await
+    }
+
+    /// Tell the dialer on `wire` it was paired, let in by `opened_by`, and
+    /// log that `device` was: a dialer that doesn't hear it is paired all
+    /// the same.
+    async fn tell_paired(&self, wire: &mut Wire, device: &yori_net::trust::Device, opened_by: PublicKey, both: bool) {
         if let Err(e) = wire.send(&Msg::Paired { let_in_by: *opened_by.as_bytes() }).await {
             log!(self.config.log, "yori: {} may not have heard it was paired: {e:#}", device.name);
         }
@@ -148,9 +139,64 @@ impl Daemon {
             self.config.log,
             "yori: paired with {} ({}): it is an owner of this machine{}",
             device.name,
-            peer.fingerprint().short(),
+            device.key.fingerprint().short(),
             if both { ", and this machine of it" } else { "" }
         );
-        Ok((device, letter))
+    }
+
+    /// The steps before the code, as [`Daemon::before_the_code`], within
+    /// one budget: a stranger who stalls holds the window's one slot for at
+    /// most this, never a budget per step. What is left of it runs from
+    /// when the connection `arrived`.
+    async fn code_in_time(
+        &self,
+        conn: &Connection,
+        arrived: Arrived,
+        me: PublicKey,
+        reached: &mut Reached,
+    ) -> Result<(Wire, Hello, Heard, pair::Code)> {
+        let left = pair::message_time().saturating_sub(arrived.since.elapsed());
+        let before = tokio::time::timeout(left, self.before_the_code(conn, arrived.read, me, reached));
+        match before.await {
+            Ok(r) => r,
+            Err(_) => bail!("it didn't reach a code within {} s", pair::message_time().as_secs()),
+        }
+    }
+
+    /// The addresses the dialer on `conn` is recorded at: those its
+    /// `hello` gave, else the one it came from (never in a test's own
+    /// network, nor on any port).
+    fn dialer_addresses(&self, conn: &Connection, hello: &Hello) -> Vec<String> {
+        if hello.addresses.is_empty() && !self.config.lan.is_test() && !self.config.any_port {
+            return conn.remote().address().map(|at| at.ip().to_string()).into_iter().collect();
+        }
+        hello.addresses.clone()
+    }
+}
+
+/// A connection to the pairing window, as it arrived: what was already
+/// read from it, if anything, and when.
+struct Arrived {
+    read: Option<(Wire, Hello)>,
+    since: Instant,
+}
+
+/// The window's client, through which the people are asked: told the
+/// code, and their answers heard.
+struct Asking<'a> {
+    telling: &'a Telling,
+    answers: &'a mut mpsc::Receiver<(u64, bool)>,
+}
+
+/// The dialer on `conn`, which said `hello` and is `offered` that name,
+/// as the window's client is shown it.
+fn pair_peer(conn: &Connection, hello: &Hello, offered: &str) -> PairPeer {
+    let peer = conn.peer();
+    PairPeer {
+        name: offered.to_string(),
+        user: yori_net::name::clean_name(&hello.user).unwrap_or_default(),
+        fingerprint: peer.fingerprint(),
+        key: *peer.as_bytes(),
+        address: conn.remote().address_text(),
     }
 }
