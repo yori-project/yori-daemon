@@ -1,7 +1,8 @@
 //! Forwards and ports through the client crate, against a real daemon in
 //! a scratch home: an Owner's client is told the forwards its daemon holds
-//! as it is welcomed, a forward the daemon can't open is refused in its
-//! words with nothing told changed, and the ports a terminal's server
+//! as it is welcomed, none while no daemon answers, and the next daemon's
+//! once it does; a forward the daemon can't open is refused in its
+//! words with nothing told changed; and the ports a terminal's server
 //! listens on, and every port of the user's programs, are told.
 
 use crate::support::{Machine, find, until_listed, within};
@@ -34,6 +35,24 @@ async fn an_owner_is_told_the_forwards_and_a_forward_refused_is_in_the_daemons_w
     assert!(matches!(&stopped, Err(Error::Refused(why)) if why.contains(words)), "{stopped:?}");
     assert_eq!(within("listing", alice.forwards()).await, Ok(Vec::new()));
     assert_eq!(told.now(), Some(Vec::new()), "nothing was opened");
+}
+
+/// The forwards an Owner's daemon tells end with it: none is told while
+/// it is gone, and the daemon that answers next tells its own.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_daemon_stopping_leaves_no_forwards_told_and_the_next_tells_its_own() {
+    let m = Machine::new();
+    let alice = m.connect("alice").await;
+    let mut told = alice.forward_list();
+    if told.now().is_none() {
+        within("the forwards told", told.next()).await.expect("the client is running");
+    }
+    assert_eq!(told.now(), Some(Vec::new()), "a fresh daemon holds none");
+    let stopped = m.stop_daemon();
+    assert_eq!(within("the daemon gone", told.next()).await, Some(None), "none told while no daemon answers");
+    assert_eq!(within("the next daemon's", told.next()).await, Some(Some(Vec::new())), "the next daemon's own");
+    assert_ne!(m.daemon(), Some(stopped), "told by another daemon");
 }
 
 #[tokio::test]

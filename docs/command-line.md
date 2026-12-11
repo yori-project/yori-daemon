@@ -873,7 +873,9 @@ the machine's when no `local` was asked for. `client.stop_forward(machine,
 port)` stops one, `client.forwards()` asks for every one held, and
 `client.forward_list()` gives `ForwardList`, the list the daemon tells
 its owners after its welcome and each time it changes (`now()`, `None`
-until told; `next()`), kept through a reconnect until told again;
+until told; `next()`). The forwards end with the daemon that holds
+them, so the list is `None` while there is no connection, as
+`client.build()` is, and the next daemon's own once one answers again;
 nothing is polled. `yori forward` asks through these, as the app does.
 Each listed `Terminal` has `ports`, the TCP ports its programs listen on
 (`Port { port, address }`), kept current from the daemon's events and

@@ -1,10 +1,11 @@
 //! Forwards and ports against a daemon the test plays in major 1: each
 //! request goes out as the daemon reads it and its answer comes back as
 //! this crate's types, a refusal in the daemon's words; the forwards it
-//! tells are kept as told, a list told again unchanged being no news; and
-//! a terminal's ports come with its listing and change with its event.
+//! tells are kept as told, a list told again unchanged being no news, and
+//! only while the connection that told them is the client's; and a
+//! terminal's ports come with its listing and change with its event.
 
-use super::major_one::{OneDaemon, connected_in_major_one};
+use super::major_one::{OneDaemon, connected_in_major_one, establishing_on, welcomed_as_an_owner};
 use super::*;
 use crate::forwards::{Forward, Forwarded};
 use proto::forwards::{ForwardAsk, ForwardInfo, ForwardTold};
@@ -101,6 +102,70 @@ async fn the_forwards_told_are_kept_as_told_and_the_same_list_again_is_no_news()
     d.send(0, &tell(Vec::new())).await;
     tokio::time::timeout(WAIT, told.changed()).await.unwrap().unwrap();
     assert_eq!(*told.borrow_and_update(), Some(Vec::new()));
+}
+
+/// The answer to subscription `id`: no sessions.
+fn empty(id: u64) -> ServerMsg {
+    ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 0, sessions: Vec::new(), pins: None }
+}
+
+/// The forwards a daemon tells by itself: `forwards`.
+fn changed(forwards: Vec<ForwardInfo>) -> ServerMsg {
+    ServerMsg::Forwarding(ForwardTold::Changed { forwards })
+}
+
+/// The forwards as told, once they change from what `told` saw.
+async fn next_told(told: &mut tokio::sync::watch::Receiver<Option<Vec<Forward>>>) -> Option<Vec<Forward>> {
+    tokio::time::timeout(WAIT, told.changed()).await.expect("nothing told").expect("shut down");
+    told.borrow_and_update().clone()
+}
+
+#[tokio::test]
+async fn a_daemon_gone_leaves_no_forwards_told_and_one_answering_again_tells_its_own() {
+    let (core, mut d) = connected_in_major_one().await;
+    let mut told = core.forwards_told();
+    d.send(0, &changed(vec![studio_3000(3000)])).await;
+    assert_eq!(next_told(&mut told).await, Some(vec![as_given(3000)]));
+    // Its forwards end with it (the gate's Q8): none is told while no
+    // daemon answers.
+    drop(d);
+    assert_eq!(next_told(&mut told).await, None, "not told once the connection is lost");
+    let telling = |mut d: OneDaemon, id| async move {
+        d.send(0, &changed(vec![studio_3000(8080)])).await;
+        d.send(0, &empty(id)).await;
+        d
+    };
+    let (established, _d) = establishing_on(&core, welcomed_as_an_owner(), telling).await;
+    established.unwrap();
+    assert_eq!(*told.borrow(), Some(vec![as_given(8080)]), "what the daemon answering now told");
+}
+
+/// What a connection tells is the client's once that connection is: a
+/// fresh one tells its list before it is installed, and the old one is
+/// lost meanwhile, which clears what the old one told, never the fresh
+/// one's.
+#[tokio::test]
+async fn a_fresh_connection_beside_a_lost_one_keeps_the_forwards_it_told_before_it_was_installed() {
+    let (core, mut old) = connected_in_major_one().await;
+    let mut told = core.forwards_told();
+    old.send(0, &changed(Vec::new())).await;
+    assert_eq!(next_told(&mut told).await, Some(Vec::new()));
+    let mut connection = core.link.subscribe();
+    let mut latest = core.news.latest_release.subscribe();
+    let telling_then_lost = |mut d: OneDaemon, id| async move {
+        d.send(0, &changed(vec![studio_3000(3000)])).await;
+        // Read after the telling, so once it is kept the telling was read:
+        // a release is kept whichever connection tells it.
+        d.send(0, &ServerMsg::Release { latest: Some("0.1.9".into()) }).await;
+        latest.wait_for(|l| l.is_some()).await.unwrap();
+        drop(old);
+        connection.wait_for(|l| l.is_none()).await.unwrap();
+        d.send(0, &empty(id)).await;
+        d
+    };
+    let (established, _new) = establishing_on(&core, welcomed_as_an_owner(), telling_then_lost).await;
+    established.unwrap();
+    assert_eq!(*core.forwards_told().borrow(), Some(vec![as_given(3000)]), "what the new connection told");
 }
 
 #[tokio::test]

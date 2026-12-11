@@ -1,10 +1,13 @@
 //! Forwards, asked of this machine's daemon on channel 0 (`Forward`,
 //! `StopForward`, `Forwards`), and the list it tells its owners by itself
-//! (`forwards_changed`), kept as it was told.
+//! (`forwards_changed`), kept as the connection now told it
+//! ([`super::said`]).
 
 use super::Core;
+use super::link::Link;
 use crate::forwards::{Forward, Forwarded};
 use crate::{Error, Fingerprint};
+use std::sync::Arc;
 use tokio::sync::watch;
 use yori_proto::forwards::{ForwardAsk, ForwardInfo, ForwardTold};
 use yori_proto::{ClientMsg, ServerMsg};
@@ -33,22 +36,16 @@ impl Core {
         }
     }
 
-    /// The forwards as the daemon told them last, kept current.
+    /// The forwards as the connection now told them, kept current.
     pub fn forwards_told(&self) -> watch::Receiver<Option<Vec<Forward>>> {
-        self.news.forwards.subscribe()
+        self.said.forwards.subscribe()
     }
 
-    /// Keep what `msg` tells of the forwards, if it tells of them.
-    pub(super) fn told_of_forwards(&self, msg: &ServerMsg) {
+    /// Keep what `msg`, from `link`, tells of the forwards, if it tells of
+    /// them.
+    pub(super) fn told_of_forwards(&self, link: &Arc<Link>, msg: &ServerMsg) {
         let ServerMsg::Forwarding(ForwardTold::Changed { forwards }) = msg else { return };
-        let told = Some(forwards.iter().map(forward).collect());
-        self.news.forwards.send_if_modified(|kept| {
-            let news = *kept != told;
-            if news {
-                *kept = told;
-            }
-            news
-        });
+        self.link_told_forwards(link, forwards.iter().map(forward).collect());
     }
 }
 

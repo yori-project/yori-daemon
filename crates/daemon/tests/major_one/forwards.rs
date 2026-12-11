@@ -1,6 +1,9 @@
 //! Forwards between two daemons in this process, a laptop's home dialing
 //! the studio as an owner of it: a forward listens at both of the
 //! laptop's loopback addresses and nowhere else, as every daemon's does;
+//! the TCP connection it tries its port with as it opens ends as a client
+//! with nothing to say ends one, never with a reset, whether or not its
+//! server greets it;
 //! a forward stopped resets its TCP connections at both ends, so a cut
 //! download never looks complete; a machine removed from the home ends its
 //! forwards; a forward is never opened or stopped while the daemon hands
@@ -169,6 +172,30 @@ async fn a_forward_listens_at_both_loopback_addresses_here_and_reaches_the_machi
         let mut program = program_at(ip, forward.local).await;
         assert_eq!(read_to_end(&mut program).await.unwrap(), PAGE, "at {ip}");
     }
+}
+
+/// The TCP connection a forward tries the machine's port with, as its
+/// server sees it: `greeting` written as it is taken (as a mail or SSH
+/// server greets), then read until it ends, or how it ended.
+async fn the_try_as_its_server_sees_it(greeting: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut home = a_laptop_and_its_studio().await;
+    let (server, port) = a_server_taking_connections().await;
+    let (_forward, tried) = tokio::join!(forwarded(&mut home.at_laptop, port), timeout(WAIT, server.accept()));
+    let (mut tried, _) = tried.unwrap().unwrap();
+    tried.write_all(greeting).await?;
+    read_to_end(&mut tried).await
+}
+
+#[tokio::test]
+async fn the_try_a_forward_opens_with_ends_as_a_client_with_nothing_to_say_never_with_a_reset() {
+    let seen = the_try_as_its_server_sees_it(b"").await;
+    assert_eq!(seen.map_err(|e| e.kind()), Ok(Vec::new()), "ended, having sent nothing");
+}
+
+#[tokio::test]
+async fn the_try_a_forward_opens_hears_its_servers_greeting_out_and_ends_without_a_reset() {
+    let seen = the_try_as_its_server_sees_it(b"220 studio ready\r\n").await;
+    assert_eq!(seen.map_err(|e| e.kind()), Ok(Vec::new()), "ended, having sent nothing");
 }
 
 #[tokio::test]
