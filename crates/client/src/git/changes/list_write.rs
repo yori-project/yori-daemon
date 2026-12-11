@@ -14,7 +14,7 @@ use std::path::Path;
 /// [`Changes::unstage_list`]), which knows which names it holds exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListWrite {
-    how: How,
+    list: List,
     /// The paths the read named exactly: the ones sent.
     paths: Vec<String>,
     /// How many it couldn't name.
@@ -23,10 +23,12 @@ pub struct ListWrite {
     nonce: String,
 }
 
-/// What a list's write does with each path.
+/// Which list a list's write is: what it does with each path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum How {
+pub enum List {
+    /// Stage all: `git add --` each path of the Not staged list.
     Stage,
+    /// Unstage all: `git reset -q --` each path of the Staged list.
     Unstage,
 }
 
@@ -48,19 +50,19 @@ impl Changes {
     /// nested repository (`dir/`) that is no longer one, is passed over
     /// and counted.
     pub fn stage_list(&self, paths: Vec<String>) -> ListWrite {
-        self.list(How::Stage, paths)
+        self.list(List::Stage, paths)
     }
 
     /// `git reset -q --` each of `paths` (the Staged list's, a rename's
     /// both names), as this read names them. Git passes over a path it no
     /// longer has, and nothing is counted gone.
     pub fn unstage_list(&self, paths: Vec<String>) -> ListWrite {
-        self.list(How::Unstage, paths)
+        self.list(List::Unstage, paths)
     }
 
-    fn list(&self, how: How, paths: Vec<String>) -> ListWrite {
+    fn list(&self, list: List, paths: Vec<String>) -> ListWrite {
         let (paths, unnamed): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| self.names_exactly(p));
-        ListWrite { how, paths, unnamed: unnamed.len(), nonce: nonce() }
+        ListWrite { list, paths, unnamed: unnamed.len(), nonce: nonce() }
     }
 }
 
@@ -110,13 +112,24 @@ const UNSTAGE: &str = r#"export G
 xargs -0 sh -c '[ $# -gt 0 ] || exit 0; $G reset -q -- "$@" || exit 255' sh"#;
 
 impl ListWrite {
+    /// Which list it is.
+    pub fn list(&self) -> List {
+        self.list
+    }
+
+    /// The paths it sends, from the repository's top: those of the list
+    /// the read named exactly, in the list's order.
+    pub fn paths(&self) -> &[String] {
+        &self.paths
+    }
+
     /// Its exec in the repository at `root` (absolute, on that machine),
     /// or why it can't be run: an empty list, a path that is empty or
     /// holds a NUL, or a list past what one exec takes ([`list_fits`]).
     pub fn exec(&self, root: &Path) -> Result<Exec, String> {
-        let word = match self.how {
-            How::Stage => "stage",
-            How::Unstage => "unstage",
+        let word = match self.list {
+            List::Stage => "stage",
+            List::Unstage => "unstage",
         };
         let paths = &self.paths;
         if (paths.is_empty() && self.unnamed == 0) || paths.iter().any(|p| p.is_empty() || p.contains('\0')) {
@@ -127,12 +140,12 @@ impl ListWrite {
         }
         let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
         let (root, stdin) = (root.display().to_string(), Some(Bytes::from(input)));
-        Ok(match self.how {
-            How::Stage => {
+        Ok(match self.list {
+            List::Stage => {
                 let args = vec![root, KEEP.into(), INDEXED.into(), self.nonce.clone()];
                 sh(format!("{PRELUDE}{STAGE}"), args, stdin, WRITE_TIMEOUT)
             }
-            How::Unstage => sh(format!("{PRELUDE}{UNSTAGE}"), vec![root], stdin, WRITE_TIMEOUT),
+            List::Unstage => sh(format!("{PRELUDE}{UNSTAGE}"), vec![root], stdin, WRITE_TIMEOUT),
         })
     }
 
@@ -150,7 +163,7 @@ impl ListWrite {
 
     /// The gone paths' newlines after the marker; none for an unstaging.
     fn gone(&self, out: &ExecOutput) -> Result<usize, String> {
-        if self.how == How::Unstage {
+        if self.list == List::Unstage {
             return Ok(0);
         }
         let marker = format!("\0@{}-gone\0", self.nonce);

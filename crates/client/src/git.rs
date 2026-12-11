@@ -27,8 +27,8 @@ pub mod stash;
 
 pub use action::Action;
 pub use changes::{
-    Branch, Branches, Changes, ChangesRead, Compare, Discard, DiscardKind, ListWrite, Listed, NotDiscarded, NotOffered,
-    WorkTree, Write, list_fits,
+    Branch, Branches, Changes, ChangesRead, Compare, Discard, DiscardKind, List, ListWrite, Listed, NotDiscarded,
+    NotOffered, WorkTree, Write, list_fits,
 };
 
 use crate::{Exec, ExecOutput};
