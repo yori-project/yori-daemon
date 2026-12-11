@@ -31,7 +31,9 @@ impl FlowWindow {
 
     pub(super) fn acknowledged(&mut self, now: Instant, sent: Instant, smoothed: Duration) {
         match self {
-            FlowWindow::Yielding(yielding) => yielding.acknowledged(now, sent, PACKET, false, smoothed),
+            FlowWindow::Yielding(yielding) => {
+                yielding.acknowledged(now.saturating_duration_since(sent), PACKET, false, smoothed)
+            }
             FlowWindow::Reno { bytes, threshold, .. } if *bytes < *threshold => *bytes += PACKET,
             FlowWindow::Reno { bytes, .. } => *bytes += PACKET * PACKET / *bytes,
         }
