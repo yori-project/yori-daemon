@@ -1336,7 +1336,8 @@ the same id finishing in the same microsecond gets `-1`, then `-2`. The
 daemons have stopped by then; each machine's home is copied in, and then
 the scratch root is deleted as on every run. The run's `Outcome.report_dir`
 is the folder. The root is `RunOptions::report_root` (default
-`target/scenarios`, inside `CARGO_TARGET_DIR` when that is set; `None`
+`target/scenarios`, inside the target directory the runner was built
+in, else `CARGO_TARGET_DIR` when that is set; `None`
 writes no folders, so no `story.md` either). There is no recording of every
 byte a person was shown (it would be large).
 
