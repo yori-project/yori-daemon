@@ -374,6 +374,38 @@ interface.
   as, what the machine runs (`client.version()`): compare the two as
   versions (`yori_proto::release::is_newer`). Nothing is asked or
   polled, and the crate never contacts the releases' host.
+  **The daemon's build**: `client.build()` gives `BuildTold`, whose
+  `now()` is the build the daemon's welcome said on the connection now,
+  `Build { release, build, made }`,
+  `made` one of `Made::Unsaid`, `Made::Released { commit }` and
+  `Made::Local { commit }` (`build.shown()`: `0.1.3 (a1b2c3d)`, `0.1.3
+  (a1b2c3d, local build)`, or the release alone for a daemon of 0.1.2,
+  which doesn't say), nothing asked, and whose `next()` comes once that
+  differs from the build it last gave (`None` once the client has shut
+  down). Every change of build reconnects: a hand-over's daemon exits, a
+  restart in place closes its clients' connections at the exec, and a
+  stopped daemon's go with it; the next welcome says the new build. A
+  daemon of 0.1.1's welcome says none: an Owner's client asks its
+  `Status` once on each connection and gives the build it says (the
+  commit read from its version's stamp) while that connection is the
+  client's. It is `None` while there is no connection, and on a member's
+  client of 0.1.1, which is refused `Status`; `client.version()` asks
+  `Status` for the same.
+  **The files not read** (on a client of an Owner of the machine):
+  `client.files_not_read()` gives `FilesNotReadTold`, whose `now()` is
+  what that machine's daemon said last on this connection,
+  `FilesNotRead { left_alone, set_aside }` (each `FileLeftAlone { kind,
+  why }` and `FileSetAside { kind, copy }`, as `Status` says them), and
+  whose `next()` comes once that has changed (`None` once the client has
+  shut down). A daemon of 0.1.3 or later tells them as they change
+  (`files-not-read-news`, which this crate's hello lists); one of 0.1.2
+  is asked `Status` once on each connection, so a change while it runs is
+  seen at the next connect. It is `None`, not told, while there is no
+  connection (what a lost one said goes with it), before the daemon has
+  said them, from a daemon of 0.1.1, which can't, and for a member: never
+  an empty list when it doesn't know. `yori_client::files_not_read_lines`
+  says them, one line each, in the words `yori holders` and `yori
+  restart` use, for every client to show alike.
   **The session history** (protocol 22,
   `Feature::SessionHistory`, on a client of an Owner of the machine):
   `client.session_history(&session, before, limit)` gives a
@@ -417,7 +449,8 @@ interface.
   stays listed, exited, until it is removed; who drives and who watches is
   listed for every terminal. Each `Session` has `role`, the role this
   client's grant gives it there now, as its daemon says and keeps
-  current (protocol 20; `None` from an older daemon), and
+  current (every daemon able to connect says it: a session sent without
+  one is left out of the list and logged, never the whole list), and
   each `Member` `is_you`.
 - **`client.machine_list()`** (on a client of this
   machine's daemon, an Owner of it) gives a `MachineList`: the machines
@@ -512,11 +545,11 @@ interface.
   `share()`; kept in ten-thousandths so every device draws the same
   split), with `pane_of(terminal)` and `tab_of(pane)`. Since two homes
   (`Feature::Shared`) only a shared session has one:
-  `Session::shared` is `Some(true)` while a person other than its
-  machine's owners has a role in it, `Some(false)` while solo (no tabs
+  `Session::shared` is `true` while a person other than its
+  machine's owners has a role in it, `false` while solo (no tabs
   there, and an edit refused: `api isn't shared: its tabs are each
-  device's own`), and `None` from a daemon before two homes, which keeps
-  every session's. A shared session's first tabs come from an Owner's
+  device's own`); every daemon able to connect says it. A shared
+  session's first tabs come from an Owner's
   device (an Editor's edit is refused until then: `api's tabs come from
   its owner's device first`). A
   session no app has opened has no tabs: the app gives it its first with
@@ -665,8 +698,10 @@ interface.
   17 to this build's (it says that version's capabilities, each known by
   the version it came with), and `fake::attach` attaches it; the test reads what the
   client sends (`next`, `next_on`) and sends what it likes
-  (`yori_client::fake::proto`'s messages). `yori attach`'s tests hear one
-  such daemon as the app's pane does.
+  (`yori_client::fake::proto`'s messages). The `Status` an Owner's client
+  asks once on each connection is answered as 0.1.1 does
+  (`fake::as_0_1_1`) and passed over, never handed to the test. `yori
+  attach`'s tests hear one such daemon as the app's pane does.
 - It runs on a tokio runtime of its own, on its own thread. Its futures
   and channels need no runtime of the caller's, so the app awaits them on
   its own executor.
@@ -905,9 +940,10 @@ away).
   the key of one a later release of the file major wrote, which this
   release kept whole without understanding it (`Items { file, items }`:
   the kind of file of the chat folder and each item, by its list and
-  keys, told once the step is done; `More { count }` for writes past the
-  first 16 a caller left unread; what it says to a person isn't decided,
-  and `yori chat` prints nothing of it yet),
+  keys, told once the step is done; `More { writes, items }` for writes
+  past the first 16 a caller left unread: how many writes, and how many
+  items they replaced together, so one line says them all; what it says
+  to a person isn't decided, and `yori chat` prints nothing of it yet),
   `Away` while the machine isn't answering, and last `Ended(End)` (the
   session ended, this home lost its role there, the machine refused) or
   `Failed(Failure)` (the home's chat folder, or the cryptography, in
@@ -919,7 +955,8 @@ away).
   holds what it has to say as little as it can: what was kept stays in
   the kept chat and is told from there as the caller reads, a few files
   at a time; only the latest `Status`; the first 16 refusals, then how
-  many more; the first 16 writes' replacements, then how many more; each
+  many more; the first 16 writes' replacements, then how many more
+  writes and the items they replaced; each
   `AddGivenUp` once; `UpToDate` and `Away` while they
   hold; the end last, after everything before it. So a caller that only
   sends is answered whatever it leaves unread. An `Entry` is `placed`
@@ -2444,12 +2481,20 @@ in place of itself, and `yori --version` says when a newer one is out.
   version (`0.2.0+a1b2c3d`, `0.2.0+a1b2c3d.local`: semver build
   metadata, which a hand-over compares without, so builds before M9a
   read it as they read `0.1.0`); `yori holders` and `yori restart` say it.
+  **Its build:** the second line (from 0.1.3) says which build this binary
+  is, its build id, as `yori holders` says a running daemon's (`daemon
+  0.1.3 (build 1a2b3c4d5e6f) (pid 7)`), so a binary and the daemon running
+  it can be told to be the same build: `build 1a2b3c4d5e6f`. When the
+  binary can't be read to work it out, the line says why: `build unknown:
+  <why>`. It is worked out only when the version is asked for (it reads
+  the whole binary), never for any other command.
   **When a newer release is out**
-  `yori --version` (and `-V`) adds a line, as this machine's daemon told
-  it (`Release`):
+  `yori --version` (and `-V`) adds a line after it, as this machine's
+  daemon told it (`Release`):
 
   ```
   yori 0.4.17 (a1b2c3d)
+  build 1a2b3c4d5e6f
   Yori 0.4.18 is out (this machine runs 0.4.17): yori update
   ```
 
@@ -2460,9 +2505,9 @@ in place of itself, and `yori --version` says when a newer one is out.
   asks the releases' host itself: with no daemon running, one that
   doesn't answer within a second, `check_for_updates = false`
   (sessions.md, Settings), a daemon whose first check hasn't succeeded,
-  or one from before protocol 33, it prints the version only, as ever.
-  The version is always the first line, which is all a script should
-  read (`yori --version | head -n 1`).
+  or one from before protocol 33, it prints the version and the build
+  only. The version is always the first line, which is all a script
+  should read for it (`yori --version | head -n 1`).
 - `yori update --on <machine> [<version>]`: that machine's daemon is asked
   to update it (`Update`), then how it went (`LastUpdate`) until it has
   ended, through the restart it makes: "studio is updating to release

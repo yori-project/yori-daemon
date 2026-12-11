@@ -55,11 +55,22 @@ pub async fn hello<R: AsyncRead + Unpin>(rd: &mut proto::Reader<R>) -> Option<m1
     Some(m1::decode_hello(&frame).expect("a hello in major 1"))
 }
 
-/// Welcome the client on `wr` as an owner, saying every capability, as
-/// a daemon of [`RELEASE`].
+/// Welcome the client on `wr` as an owner, saying every capability
+/// registered, as a daemon of [`RELEASE`] whose build doesn't say how it
+/// was made.
 pub async fn welcome<W: AsyncWrite + Unpin>(wr: &mut proto::Writer<W>) -> Option<()> {
     let capabilities = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
-    let build = proto::Build { release: RELEASE.into(), build: "played".into() };
+    let build = proto::Build { release: RELEASE.into(), build: "played".into(), made: proto::Made::Unsaid };
+    welcome_as(wr, capabilities, build).await
+}
+
+/// Welcome the client on `wr` as an owner, saying `capabilities` and
+/// `build`.
+pub async fn welcome_as<W: AsyncWrite + Unpin>(
+    wr: &mut proto::Writer<W>,
+    capabilities: Vec<String>,
+    build: proto::Build,
+) -> Option<()> {
     let welcome = m1::Welcome { client_id: 1, role: proto::Role::Owner, capabilities, build };
     let greeting = m1::encode_greeting(&m1::Greeting::Welcome(welcome));
     proto::send_frame(wr, greeting.into()).await.ok()

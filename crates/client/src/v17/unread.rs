@@ -59,35 +59,13 @@ impl UnreadLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
-    use tracing::span::{Attributes, Id, Record};
-    use tracing::{Event, Level, Metadata};
-
-    /// The level of each event logged while it is the default.
-    #[derive(Clone, Default)]
-    struct Levels(Arc<Mutex<Vec<Level>>>);
-
-    impl tracing::Subscriber for Levels {
-        fn enabled(&self, _: &Metadata<'_>) -> bool {
-            true
-        }
-        fn new_span(&self, _: &Attributes<'_>) -> Id {
-            Id::from_u64(1)
-        }
-        fn record(&self, _: &Id, _: &Record<'_>) {}
-        fn record_follows_from(&self, _: &Id, _: &Id) {}
-        fn event(&self, event: &Event<'_>) {
-            self.0.lock().unwrap().push(*event.metadata().level());
-        }
-        fn enter(&self, _: &Id) {}
-        fn exit(&self, _: &Id) {}
-    }
+    use crate::v17::levels_logged::levels_logged;
+    use tracing::Level;
 
     #[test]
     fn each_kind_is_warned_of_once_on_a_connection_and_traced_after() {
-        let levels = Levels::default();
         let message = |field| Unread { kind: UnreadKind::Message { field }, why: "a role of 9".into() };
-        tracing::subscriber::with_default(levels.clone(), || {
+        let said = levels_logged(|| {
             let mut log = UnreadLog::default();
             for unread in [message(61), message(61), message(66), message(61)] {
                 log.log(&unread, "passed over");
@@ -95,7 +73,6 @@ mod tests {
             // Another connection warns of it again.
             UnreadLog::default().log(&message(61), "passed over");
         });
-        let said = levels.0.lock().unwrap().clone();
         assert_eq!(said, [Level::WARN, Level::TRACE, Level::WARN, Level::TRACE, Level::WARN]);
     }
 }

@@ -9,6 +9,7 @@ use super::*;
 use crate::chat::{End, Event};
 use crate::fake::in_major_one;
 use crate::v17::greeting::Opened;
+use proto::Made;
 use proto::m1::{self, Request};
 use proto::major::Major;
 
@@ -16,7 +17,7 @@ use proto::major::Major;
 const OPENED: u16 = 5;
 
 /// The daemon's end of a connection in major 1, and the hello it heard.
-struct OneDaemon {
+pub(super) struct OneDaemon {
     rd: proto::Reader<ReadHalf<DuplexStream>>,
     wr: proto::Writer<WriteHalf<DuplexStream>>,
     hello: m1::Hello,
@@ -24,7 +25,7 @@ struct OneDaemon {
 
 impl OneDaemon {
     /// The client's next message, and its channel, passing over credit.
-    async fn next(&mut self) -> (u16, ClientMsg) {
+    pub(super) async fn next(&mut self) -> (u16, ClientMsg) {
         loop {
             let frame = tokio::time::timeout(Duration::from_secs(10), proto::recv_frame(&mut self.rd))
                 .await
@@ -39,7 +40,7 @@ impl OneDaemon {
         }
     }
 
-    async fn send(&mut self, channel: u16, msg: &ServerMsg) {
+    pub(super) async fn send(&mut self, channel: u16, msg: &ServerMsg) {
         self.send_frame(m1::encode_server(channel, msg).expect("major 1 carries it")).await;
     }
 
@@ -62,8 +63,8 @@ async fn connected_in_major_one() -> (Arc<Core>, OneDaemon) {
 /// The hello in major 1 lists the capabilities this client reads, each
 /// once and registered for the client protocol: never the daemon's list,
 /// which holds `in-place`, an answer only `yori restart` asks for. The
-/// daemon doesn't act on a hello's list yet: this holds what the client
-/// says it reads for when it does.
+/// daemon uses a later release's behaviour only where the hello listed the
+/// capability it came with.
 #[tokio::test]
 async fn the_hello_lists_what_this_client_reads() {
     let (_core, d) = connected_in_major_one().await;
@@ -74,28 +75,65 @@ async fn the_hello_lists_what_this_client_reads() {
         assert!(!d.hello.capabilities[..i].contains(c), "{c} said twice");
     }
     assert!(!d.hello.capabilities.iter().any(|c| c == proto::capability::IN_PLACE), "this client never reads it");
+    let told = proto::capability::FILES_NOT_READ_NEWS;
+    assert!(d.hello.capabilities.iter().any(|c| c == told), "it reads the files not read as its daemon tells them");
 }
 
 /// A client greeted in major 1 by a daemon the test plays, its
 /// subscription with id `id` answered with the frame `answer(id)`: the
 /// client, what establishing the connection gave, and the daemon.
 async fn establishing(answer: impl FnOnce(u64) -> Vec<u8>) -> (Arc<Core>, Result<(), Error>, OneDaemon) {
+    let capabilities = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
+    let build = proto::Build { release: in_major_one::RELEASE.into(), build: "played".into(), made: Made::Unsaid };
+    establishing_welcomed(Welcomed { transport: LOCAL, capabilities, build }, answer).await
+}
+
+/// How a daemon the test plays welcomes a client in major 1: over a
+/// transport that says what it may see, saying `capabilities` and `build`.
+pub(super) struct Welcomed {
+    pub(super) transport: super::super::Transport,
+    pub(super) capabilities: Vec<String>,
+    pub(super) build: proto::Build,
+}
+
+/// As [`establishing`], welcomed as `welcomed` says.
+pub(super) async fn establishing_welcomed(
+    welcomed: Welcomed,
+    answer: impl FnOnce(u64) -> Vec<u8>,
+) -> (Arc<Core>, Result<(), Error>, OneDaemon) {
     let core = new_core();
-    let (client, daemon) = tokio::io::duplex(64 << 10);
-    let (cr, cw) = tokio::io::split(client);
-    let (dr, dw) = tokio::io::split(daemon);
-    let serve = async {
-        let mut rd = proto::reader(dr);
-        let hello = in_major_one::hello(&mut rd).await.expect("a hello");
-        let mut d = OneDaemon { rd, wr: proto::writer(dw), hello };
-        in_major_one::welcome(&mut d.wr).await.expect("welcomed");
-        let (0, ClientMsg::Subscribe { id, .. }) = d.next().await else { panic!("no subscription") };
+    let answering = |mut d: OneDaemon, id| async move {
         d.send_frame(answer(id)).await;
         d
     };
+    let (established, d) = establishing_on(&core, welcomed, answering).await;
+    (core, established, d)
+}
+
+/// `core` establishing a connection to a daemon the test plays, welcomed
+/// as `welcomed` says, which `serve` plays from the subscription on (its
+/// id given): what establishing gave, and the daemon. `core` may have a
+/// connection already: this one is then dialed beside it.
+pub(super) async fn establishing_on<F: Future<Output = OneDaemon>>(
+    core: &Arc<Core>,
+    welcomed: Welcomed,
+    serve: impl FnOnce(OneDaemon, u64) -> F,
+) -> (Result<(), Error>, OneDaemon) {
+    let Welcomed { transport, capabilities, build } = welcomed;
+    let (client, daemon) = tokio::io::duplex(64 << 10);
+    let (cr, cw) = tokio::io::split(client);
+    let (dr, dw) = tokio::io::split(daemon);
+    let playing = async {
+        let mut rd = proto::reader(dr);
+        let hello = in_major_one::hello(&mut rd).await.expect("a hello");
+        let mut d = OneDaemon { rd, wr: proto::writer(dw), hello };
+        in_major_one::welcome_as(&mut d.wr, capabilities, build).await.expect("welcomed");
+        let (0, ClientMsg::Subscribe { id, .. }) = d.next().await else { panic!("no subscription") };
+        serve(d, id).await
+    };
     let opened = Opened { halves: (Box::new(cr), Box::new(cw)), major: Major::One };
-    let (established, d) = tokio::join!(core.establish(opened, LOCAL, None), serve);
-    (core, established.map(|_| ()), d)
+    let (established, d) = tokio::join!(core.establish(opened, transport, None), playing);
+    (established.map(|_| ()), d)
 }
 
 /// A watch of the chat of session `api`, as the client's task runs it.
@@ -287,7 +325,7 @@ async fn an_event_whose_change_it_cant_read_has_it_subscribe_again_and_list_the_
         members: Vec::new(),
         terminals: Vec::new(),
         structure: Default::default(),
-        role: None,
+        role: Some(proto::Role::Owner),
         shared: false,
     };
     d.send(0, &ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 1, sessions: vec![api], pins: None }).await;

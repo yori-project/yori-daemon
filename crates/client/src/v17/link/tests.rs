@@ -16,6 +16,8 @@ async fn a_failed_write_leaves_the_link_to_its_reader_for_the_close_reason_wait_
         me: 1,
         sees_all: false,
         capabilities: Vec::new(),
+        build: std::sync::Mutex::new(None),
+        files_not_read: std::sync::Mutex::new(None),
         speech: Speech::Legacy,
         out,
         waiting: std::sync::Mutex::new(std::collections::HashMap::new()),

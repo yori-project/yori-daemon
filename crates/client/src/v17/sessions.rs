@@ -38,7 +38,9 @@ impl Core {
 }
 
 /// The daemon's listing as the app's types, as this connection is told
-/// it: who is "you" as its daemon decides it.
+/// it: who is "you" as its daemon decides it. A session sent without its
+/// role, which every daemon able to connect says, is left out (logged as
+/// it arrived: [`super::listing`]), never the whole listing.
 pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec<Session> {
     let member = |m: &MemberInfo| Member {
         id: MemberId(m.id),
@@ -48,7 +50,8 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
         is_you: m.you,
     };
     list.iter()
-        .map(|s| {
+        .filter_map(|s| {
+            let role_here = s.role?;
             let session = SessionId::new(proto::id_address(s.id));
             let terminals = s
                 .terminals
@@ -72,14 +75,14 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
                     conversation: t.conversation.clone(),
                 })
                 .collect();
-            Session {
+            Some(Session {
                 id: session,
                 name: s.name.clone(),
                 terminals,
                 structure: structure::structure(&s.structure),
-                role: s.role.map(role),
-                shared: Some(s.shared),
-            }
+                role: role(role_here),
+                shared: s.shared,
+            })
         })
         .collect()
 }

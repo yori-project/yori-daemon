@@ -36,6 +36,9 @@ pub(crate) struct Conn {
     /// The keys whose trust is being changed now ([`Daemon::changing_key`]).
     pub(crate) changing_keys: ChangingKeys,
     pub(crate) name: String,
+    /// The capabilities its client's hello listed (none in legacy): new
+    /// behaviour is used only where it listed the capability it came with.
+    pub(crate) capabilities: Arc<[String]>,
     /// What its transport granted it: every request is decided by this.
     pub(crate) grant: Grant,
     /// Who it is, as its transport proved it.
@@ -148,6 +151,11 @@ impl Channel {
 }
 
 impl Conn {
+    /// Its client's hello listed `capability`.
+    pub(crate) fn listed(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|listed| listed == capability)
+    }
+
     /// Its role in `t`'s session. Only ever asked of a terminal it was
     /// let see, so never refused in practice; the grant still decides.
     pub(crate) fn role_in(&self, t: &Terminal) -> Result<Role> {

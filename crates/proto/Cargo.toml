@@ -26,6 +26,9 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+# What a daemon said that is read as something else (a build said released
+# without its commit), logged as a client's crate logs what it can't read.
+tracing.workspace = true
 # A build's release, from its version, as major 1 says it.
 yori-version.workspace = true
 

@@ -309,8 +309,8 @@ mod tests {
                 Terminal { agent: None, ..t(7, AgentState::Idle, 0, 0) },
             ],
             structure: Default::default(),
-            role: None,
-            shared: None,
+            role: crate::Role::Owner,
+            shared: false,
         };
         let mut rows = rows(std::slice::from_ref(&session), Some("studio"));
         by_urgency(&mut rows);

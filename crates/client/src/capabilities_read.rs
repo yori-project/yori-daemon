@@ -46,4 +46,5 @@ pub const CAPABILITIES_READ: &[&str] = &[
     CONVERSATION,
     RELAY,
     CHAT,
+    FILES_NOT_READ_NEWS,
 ];

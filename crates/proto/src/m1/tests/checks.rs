@@ -71,7 +71,7 @@ fn a_change_a_role_or_a_fingerprint_that_isnt_one_refuses_the_message() {
 #[test]
 fn an_answer_that_cant_be_read_keeps_the_id_it_answers() {
     let status = wire::DaemonStatus {
-        build: Some(wire::Build { release: "0.1.2".into(), build: "b".into() }),
+        build: Some(wire::Build { release: "0.1.2".into(), build: "b".into(), ..Default::default() }),
         limits: Some(wire::Limits {
             memory: Some(wire::MemoryGuard { guard: Some(wire::memory_guard::Guard::None("none".into())) }),
             ..Default::default()

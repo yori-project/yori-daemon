@@ -41,6 +41,17 @@ pub(crate) enum Said {
 }
 
 impl Speech {
+    /// What a daemon's welcome lists it can do: in legacy, 0.1.1's frozen
+    /// list, so a client of 0.1.1 is never sent a name from after it; in
+    /// major 1, every capability registered.
+    pub(crate) fn capabilities(self) -> Vec<String> {
+        let listed = match self {
+            Speech::Legacy => proto::legacy::CAPABILITIES,
+            Speech::One => proto::CAPABILITIES,
+        };
+        listed.iter().map(|c| c.to_string()).collect()
+    }
+
     /// The frame that welcomes a connection: in major 1 with `build`.
     pub(crate) fn welcome(self, welcome: Welcome, build: Build) -> Result<Bytes> {
         let frame = match self {
@@ -127,5 +138,23 @@ fn hand_over_id(msg: &ClientMsg) -> Option<u64> {
         | ClientMsg::Handover { id, .. }
         | ClientMsg::HandoverInPlace { id, .. } => Some(*id),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yori_proto::capability::FILES_NOT_READ_NEWS;
+
+    /// A client of 0.1.1 is welcomed with 0.1.1's own list, frozen, so it
+    /// is never sent a name registered after it; one of major 1 with every
+    /// capability registered.
+    #[test]
+    fn legacy_is_welcomed_with_its_frozen_capabilities_and_major_1_with_every_one() {
+        let legacy = Speech::Legacy.capabilities();
+        assert_eq!(legacy, proto::legacy::CAPABILITIES, "legacy's frozen list");
+        assert!(!legacy.iter().any(|c| c == FILES_NOT_READ_NEWS));
+        assert_eq!(Speech::One.capabilities(), proto::CAPABILITIES);
+        assert!(Speech::One.capabilities().iter().any(|c| c == FILES_NOT_READ_NEWS));
     }
 }

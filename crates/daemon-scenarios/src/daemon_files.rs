@@ -31,8 +31,4 @@ impl DaemonChecks for DaemonFiles {
     fn update_log(&self, home: &Path) -> String {
         std::fs::read_to_string(home.join(yori_daemon::update::LOG)).unwrap_or_default()
     }
-
-    fn build_name(&self, path: &Path) -> Result<String> {
-        Ok(yori_daemon::version::build_of(path)?.build)
-    }
 }

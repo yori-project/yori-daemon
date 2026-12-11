@@ -1,14 +1,16 @@
-//! The daemon's status, each way: its build (its release and hash, without
-//! legacy's numbers), holders, terminals, limits, and the files it left
-//! alone or set aside.
+//! The daemon's status, each way: its build (its release, hash and how it
+//! was made, without legacy's numbers), holders, terminals, limits, and the
+//! files it left alone or set aside, which it also tells by itself
+//! (`FilesNotRead`).
 
 use super::areas::{Area, Taken};
 use super::checked::required;
+use super::first::{build_of, wire_build};
 use crate::utf8_bytes::maybe_text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{
-    Build, ClientMsg, DaemonStatus, EndedTerminal, FileLeftAlone, FileSetAside, HolderInfo, HolderLimits, LeftAlone,
-    LimitsStatus, MemoryGuard, ProcessCap, ServerMsg, TerminalLimit, TerminalStatus,
+    ClientMsg, DaemonStatus, EndedTerminal, FileLeftAlone, FileSetAside, FilesNotRead, HolderInfo, HolderLimits,
+    LeftAlone, LimitsStatus, MemoryGuard, ProcessCap, ServerMsg, TerminalLimit, TerminalStatus,
 };
 use anyhow::Result;
 use wire::file_left_alone::Why;
@@ -23,7 +25,7 @@ pub(super) const AREA: Area = Area {
     told,
     tell,
     #[cfg(test)]
-    carries: super::areas::Carries { requests: &["Status"], to_clients: &["Status"] },
+    carries: super::areas::Carries { requests: &["Status"], to_clients: &["Status", "FilesNotRead"] },
     ..Area::BARE
 };
 
@@ -43,19 +45,32 @@ fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
         FromDaemon::Status(s) => {
             Taken::Mine(status_of(s).map(|(status, limits)| ServerMsg::Status { id, status, limits }))
         }
+        FromDaemon::FilesNotRead(f) => Taken::Mine(files_not_read_of(f).map(ServerMsg::FilesNotRead)),
         other => Taken::Not(other),
     }
 }
 
 fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
-    let ServerMsg::Status { status, limits, .. } = msg else { return None };
-    Some(FromDaemon::Status(wire_status(status, limits)))
+    match msg {
+        ServerMsg::Status { status, limits, .. } => Some(FromDaemon::Status(wire_status(status, limits))),
+        ServerMsg::FilesNotRead(files) => Some(FromDaemon::FilesNotRead(wire::FilesNotRead {
+            left_alone: files.left_alone.iter().map(wire_left_alone).collect(),
+            set_aside: files.set_aside.iter().map(wire_set_aside).collect(),
+        })),
+        _ => None,
+    }
+}
+
+fn files_not_read_of(f: wire::FilesNotRead) -> Result<FilesNotRead> {
+    Ok(FilesNotRead {
+        left_alone: f.left_alone.into_iter().map(left_alone_of).collect::<Result<_>>()?,
+        set_aside: f.set_aside.into_iter().map(set_aside_of).collect::<Result<_>>()?,
+    })
 }
 
 fn status_of(s: wire::DaemonStatus) -> Result<(DaemonStatus, LimitsStatus)> {
-    let build = required("the daemon's build", s.build)?;
     let status = DaemonStatus {
-        build: Build { release: build.release, build: build.build },
+        build: build_of(required("the daemon's build", s.build)?),
         pid: s.pid,
         holders: s.holders.into_iter().map(holder_of).collect(),
         terminals: s.terminals.into_iter().map(terminal_of).collect(),
@@ -124,7 +139,7 @@ fn cap_of(cap: wire::ProcessCap) -> Result<ProcessCap> {
 
 fn wire_status(s: &DaemonStatus, l: &LimitsStatus) -> wire::DaemonStatus {
     wire::DaemonStatus {
-        build: Some(wire::Build { release: s.build.release.clone(), build: s.build.build.clone() }),
+        build: Some(wire_build(&s.build)),
         pid: s.pid,
         holders: s.holders.iter().map(wire_holder).collect(),
         terminals: s.terminals.iter().map(wire_terminal).collect(),
@@ -132,12 +147,12 @@ fn wire_status(s: &DaemonStatus, l: &LimitsStatus) -> wire::DaemonStatus {
         ended: s.ended.iter().map(|e| wire::EndedTerminal { name: e.name.clone(), code: e.code }).collect(),
         limits: Some(wire_limits(l)),
         left_alone: s.left_alone.iter().map(wire_left_alone).collect(),
-        set_aside: s
-            .set_aside
-            .iter()
-            .map(|f| wire::FileSetAside { kind: f.kind.clone(), copy: f.copy.clone().map(String::into_bytes) })
-            .collect(),
+        set_aside: s.set_aside.iter().map(wire_set_aside).collect(),
     }
+}
+
+fn wire_set_aside(f: &FileSetAside) -> wire::FileSetAside {
+    wire::FileSetAside { kind: f.kind.clone(), copy: f.copy.clone().map(String::into_bytes) }
 }
 
 fn wire_holder(h: &HolderInfo) -> wire::Holder {

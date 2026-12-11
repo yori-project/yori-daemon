@@ -49,11 +49,26 @@ pub(super) struct Untold {
     more_refused: u64,
     replaced: VecDeque<Replaced>,
     /// Writes' replacements past the first few, counted.
-    more_replaced: u64,
+    more_replaced: MoreReplaced,
     given_up: Vec<DeviceKey>,
     up_to_date: bool,
     away: bool,
     ending: Ending,
+}
+
+/// Writes' replacements counted rather than held: how many writes, and
+/// the items they replaced together.
+#[derive(Default)]
+struct MoreReplaced {
+    writes: u64,
+    items: u64,
+}
+
+impl MoreReplaced {
+    fn add(&mut self, writes: u64, items: u64) {
+        self.writes += writes;
+        self.items += items;
+    }
 }
 
 /// How far the chat's end is told: what is still to tell of it, and what
@@ -134,12 +149,15 @@ impl Untold {
         }
     }
 
-    /// One by one up to a few, then counted.
+    /// One by one up to a few, then counted: the writes, and the items
+    /// they replaced.
     fn replaced(&mut self, replaced: Replaced) {
         match (replaced, self.replaced.len() < MOST_REPLACED) {
-            (Replaced::More { count }, _) => self.more_replaced += count,
-            (items, true) => self.replaced.push_back(items),
-            (Replaced::Items { .. }, false) => self.more_replaced += 1,
+            (Replaced::More { writes, items }, _) => self.more_replaced.add(writes, items),
+            (one, true) => self.replaced.push_back(one),
+            (Replaced::Items { items, .. }, false) => {
+                self.more_replaced.add(1, u64::try_from(items.len()).unwrap_or(u64::MAX));
+            }
         }
     }
 
@@ -186,7 +204,7 @@ impl Untold {
             && self.refused.is_empty()
             && self.more_refused == 0
             && self.replaced.is_empty()
-            && self.more_replaced == 0
+            && self.more_replaced.writes == 0
             && self.given_up.is_empty()
             && !self.up_to_date
             && !self.away
@@ -211,8 +229,9 @@ impl Untold {
         if let Some(replaced) = self.replaced.pop_front() {
             return Some(ChatEvent::Replaced(replaced));
         }
-        if self.more_replaced > 0 {
-            return Some(ChatEvent::Replaced(Replaced::More { count: std::mem::take(&mut self.more_replaced) }));
+        if self.more_replaced.writes > 0 {
+            let MoreReplaced { writes, items } = std::mem::take(&mut self.more_replaced);
+            return Some(ChatEvent::Replaced(Replaced::More { writes, items }));
         }
         if !self.given_up.is_empty() {
             return Some(ChatEvent::AddGivenUp { device: self.given_up.remove(0) });
@@ -228,151 +247,4 @@ impl Untold {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MOST_REFUSALS, MOST_REPLACED, Untold};
-    use crate::chat::End;
-    use crate::session_chat::events::{
-        ChatEvent, ChatFileKind, Entry, Failure, Happened, MessageNumber, Placed, Refused, Replaced,
-    };
-    use crate::session_chat::status::{ChatStatus, Standing};
-    use yori_proto::keeping::{ItemKey, NotUnderstood};
-
-    fn status(waiting: u8) -> ChatStatus {
-        ChatStatus {
-            standing: Standing::Inside,
-            devices: vec![[1; 32]],
-            waiting: vec![[waiting; 32]],
-            held_back: vec![],
-            restarted: None,
-            roles: vec![],
-            unread: 0,
-            adding: vec![],
-        }
-    }
-
-    fn entry(order: u64) -> Entry {
-        let number = MessageNumber { chat: vec![1], sender: [2; 32], counter: order };
-        let what = Happened::Message { number, sent_at: order, text: format!("{order}"), terminal: None };
-        Entry { placed: Placed::Ordered { order, at: order }, what }
-    }
-
-    /// How many events `untold` holds, an entry each.
-    fn held(untold: &Untold) -> usize {
-        let one = |held: bool| usize::from(held);
-        untold.entries.len()
-            + one(untold.status.is_some())
-            + untold.refused.len()
-            + one(untold.more_refused > 0)
-            + untold.replaced.len()
-            + one(untold.more_replaced > 0)
-            + untold.given_up.len()
-            + one(untold.up_to_date)
-            + one(untold.away)
-            + one(!untold.ending.is_told())
-    }
-
-    /// A write's replacement of the later release's item at `key`.
-    fn replaced(key: u64) -> Replaced {
-        let items = vec![NotUnderstood { list: "chat.items".into(), key: ItemKey::Unsigned(key), inside: vec![] }];
-        Replaced::Items { file: ChatFileKind::Chats, items }
-    }
-
-    fn told(untold: &mut Untold) -> Vec<ChatEvent> {
-        std::iter::from_fn(|| untold.next()).collect()
-    }
-
-    #[test]
-    fn a_caller_that_never_reads_makes_it_hold_a_few_events_however_much_happens() {
-        let mut untold = Untold::default();
-        for n in 0..100_000u64 {
-            untold.tell(ChatEvent::Status(status(u8::try_from(n % 200).unwrap())));
-            untold.tell(ChatEvent::Refused(Refused::Item { order: n, why: "not signed".into() }));
-            untold.tell(ChatEvent::Replaced(replaced(n)));
-            untold.tell(ChatEvent::AddGivenUp { device: [7; 32] });
-            untold.tell(ChatEvent::UpToDate);
-            untold.tell(ChatEvent::Away);
-            untold.back();
-            untold.kept();
-        }
-        // One of each kind, the refusals and replacements told one by one
-        // up to a few.
-        assert!(held(&untold) <= MOST_REFUSALS + MOST_REPLACED + 6, "it holds {}", held(&untold));
-        let told = told(&mut untold);
-        assert_eq!(told.first(), Some(&ChatEvent::Status(status(199))), "the latest status");
-        let refused = told.iter().filter(|event| matches!(event, ChatEvent::Refused(Refused::Item { .. }))).count();
-        assert_eq!(refused, MOST_REFUSALS);
-        let more = u64::try_from(100_000 - MOST_REFUSALS).unwrap();
-        assert!(told.contains(&ChatEvent::Refused(Refused::More { count: more })), "{told:?}");
-        let replaced = told.iter().filter(|event| matches!(event, ChatEvent::Replaced(Replaced::Items { .. })));
-        assert_eq!(replaced.count(), MOST_REPLACED);
-        let more = u64::try_from(100_000 - MOST_REPLACED).unwrap();
-        assert!(told.contains(&ChatEvent::Replaced(Replaced::More { count: more })), "{told:?}");
-        assert!(!told.contains(&ChatEvent::Away), "the machine is back: an away nobody read is over");
-    }
-
-    #[test]
-    fn what_was_kept_is_told_first_and_up_to_date_only_once_the_kept_chat_was_read() {
-        let mut untold = Untold::default();
-        untold.tell(ChatEvent::UpToDate);
-        untold.tell(ChatEvent::Status(status(1)));
-        untold.kept();
-        assert!(untold.wants_entries());
-        untold.read(vec![entry(1), entry(2)], true);
-        assert_eq!(untold.next(), Some(ChatEvent::Kept(entry(1))));
-        assert_eq!(untold.next(), Some(ChatEvent::Kept(entry(2))));
-        assert!(untold.wants_entries(), "the kept chat may hold more: read before anything else is told");
-        untold.read(vec![entry(3)], false);
-        let rest = told(&mut untold);
-        assert_eq!(rest, [ChatEvent::Kept(entry(3)), ChatEvent::Status(status(1)), ChatEvent::UpToDate]);
-        assert!(untold.is_empty());
-    }
-
-    #[test]
-    fn the_end_is_told_last_and_the_machine_away_while_it_is() {
-        let mut untold = Untold::default();
-        untold.tell(ChatEvent::Away);
-        untold.tell(ChatEvent::Ended(End::SessionEnded));
-        untold.tell(ChatEvent::AddGivenUp { device: [3; 32] });
-        untold.tell(ChatEvent::AddGivenUp { device: [3; 32] });
-        let told = told(&mut untold);
-        assert_eq!(
-            told,
-            [ChatEvent::AddGivenUp { device: [3; 32] }, ChatEvent::Away, ChatEvent::Ended(End::SessionEnded)]
-        );
-    }
-
-    #[test]
-    fn a_failure_after_the_end_is_told_after_it_and_never_in_its_place() {
-        let mut untold = Untold::default();
-        untold.tell(ChatEvent::Ended(End::SessionEnded));
-        // Reading the kept chat to tell the rest failed.
-        untold.tell(ChatEvent::Failed(Failure::Folder("the disk is gone".into())));
-        untold.tell(ChatEvent::Failed(Failure::Folder("and again".into())));
-        let told = told(&mut untold);
-        assert_eq!(
-            told,
-            [ChatEvent::Ended(End::SessionEnded), ChatEvent::Failed(Failure::Folder("the disk is gone".into()))]
-        );
-    }
-
-    #[test]
-    fn nothing_follows_a_failure_nor_a_second_end_even_once_the_first_was_told() {
-        let disk = |why: &str| ChatEvent::Failed(Failure::Folder(why.into()));
-        let mut untold = Untold::default();
-        untold.tell(disk("the disk is gone"));
-        untold.tell(disk("and again"));
-        assert_eq!(told(&mut untold), [disk("the disk is gone")]);
-        untold.tell(disk("once more"));
-        untold.tell(ChatEvent::Ended(End::SessionEnded));
-        assert_eq!(told(&mut untold), []);
-
-        let mut untold = Untold::default();
-        untold.tell(ChatEvent::Ended(End::SessionEnded));
-        assert_eq!(told(&mut untold), [ChatEvent::Ended(End::SessionEnded)]);
-        untold.tell(ChatEvent::Ended(End::SessionEnded));
-        untold.tell(disk("reading the rest"));
-        assert_eq!(told(&mut untold), [disk("reading the rest")], "a failure after the end, once");
-        untold.tell(disk("and again"));
-        assert_eq!(told(&mut untold), []);
-    }
-}
+mod tests;

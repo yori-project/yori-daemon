@@ -100,6 +100,13 @@ pub(crate) struct Link {
     /// the grant gives anywhere (an Owner of one session says Owner too).
     pub(super) sees_all: bool,
     pub(super) capabilities: Vec<String>,
+    /// The daemon's build, as its welcome said it (in legacy, none), or
+    /// its status, asked once ([`super::said`]).
+    pub(super) build: Mutex<Option<yori_proto::Build>>,
+    /// The files the daemon didn't read, as it said them on this
+    /// connection. Each is published only while this is the client's
+    /// connection.
+    pub(super) files_not_read: Mutex<Option<yori_proto::FilesNotRead>>,
     /// How its frames are said and read.
     pub(super) speech: Speech,
     pub(super) out: mpsc::Sender<Bytes>,

@@ -518,7 +518,11 @@ fn every_server_msg() -> Vec<ServerMsg> {
         ProcessCap, Role, TerminalLimit, TerminalStatus,
     };
     let status = DaemonStatus {
-        build: yori_proto::Build { release: "0.1.0".into(), build: "0123456789ab".into() },
+        build: yori_proto::Build {
+            release: "0.1.0".into(),
+            build: "0123456789ab".into(),
+            made: yori_proto::Made::Unsaid,
+        },
         pid: 42,
         holders: vec![HolderInfo {
             build: "ab".into(),
@@ -1238,6 +1242,7 @@ fn server_variant(m: &ServerMsg) -> usize {
         ServerMsg::LetInNoMore { .. } => 84,
         ServerMsg::ChatAgain(_) => 85,
         ServerMsg::DirectPaths { .. } => 86,
+        ServerMsg::FilesNotRead(_) => unreachable!("major 1's alone: no legacy frame carries it"),
     }
 }
 

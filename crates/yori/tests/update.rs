@@ -303,19 +303,22 @@ fn check_prints_only_the_latest_signed_version_and_installs_nothing() {
     assert!(s.untouched());
 }
 
-/// `yori --version`: with no daemon
-/// running it says the version alone, as ever, and neither starts a
-/// daemon nor makes a home to ask one; `-V` is the same.
+/// `yori --version`: with no daemon running it says the version, as
+/// every release reads it (`Version::shown`), then this binary's build id,
+/// as `yori holders` says a daemon's, and nothing of a release; it neither
+/// starts a daemon nor makes a home to ask one; `-V` is the same.
 #[test]
-fn version_is_all_that_is_said_with_no_daemon_and_no_home_is_made() {
+fn version_and_build_are_all_that_is_said_with_no_daemon_and_no_home_is_made() {
     let s = stand("version", "yori 9.9.9 abcdef1", None);
     let home = s.root.join("home/.yori");
+    let version = format!("yori {}", yori_version::Version::parse(yori_version::stamped!()).shown());
+    let build = format!("build {}", yori_daemon::version::build_of(&s.bin).unwrap().build);
     for flag in ["--version", "-V"] {
         let out = Command::new(&s.bin).arg(flag).env("YORI_HOME", &home).env("HOME", s.root.join("home")).output();
         let out = out.unwrap();
         assert!(out.status.success(), "{}", said(&out));
         let printed = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(printed.starts_with("yori ") && printed.trim_end().lines().count() == 1, "{flag}: {printed:?}");
+        assert_eq!(printed.lines().collect::<Vec<_>>(), [version.as_str(), build.as_str()], "{flag}");
         assert!(out.stderr.is_empty(), "{}", said(&out));
     }
     assert!(!home.exists(), "a home was made for `yori --version`");

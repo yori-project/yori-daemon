@@ -154,7 +154,7 @@ fn every_change() -> Vec<Change> {
 fn status() -> (DaemonStatus, LimitsStatus) {
     let build = build();
     let status = DaemonStatus {
-        build: crate::Build { release: build.version.clone(), build: build.build.clone() },
+        build: crate::Build { release: build.version.clone(), build: build.build.clone(), made: crate::Made::Unsaid },
         pid: 42,
         holders: vec![HolderInfo {
             build: build.build.clone(),

@@ -309,11 +309,14 @@ pub enum Replaced {
         items: Vec<NotUnderstood>,
     },
     /// More writes replaced items, as those told before, while the caller
-    /// didn't read: how many. Counted rather than told one by one, so what
-    /// waits for a caller that doesn't read stays a few events.
+    /// didn't read: how many writes, and how many items they replaced in
+    /// all. Counted rather than told one by one, so what waits for a
+    /// caller that doesn't read stays a few events.
     More {
         /// How many writes.
-        count: u64,
+        writes: u64,
+        /// How many items those writes replaced, together.
+        items: u64,
     },
 }
 

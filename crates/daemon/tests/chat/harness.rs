@@ -75,6 +75,17 @@ impl Link {
 
     /// As [`Link::connect`], speaking `major`.
     pub async fn connect_in(d: &Arc<Daemon>, name: &str, admission: Option<Admission>, major: Major) -> Link {
+        Link::connect_listing(d, name, admission, major, &[capability::SESSIONS, capability::CHAT]).await
+    }
+
+    /// As [`Link::connect_in`], its hello in major 1 listing `capabilities`.
+    pub async fn connect_listing(
+        d: &Arc<Daemon>,
+        name: &str,
+        admission: Option<Admission>,
+        major: Major,
+        capabilities: &[&str],
+    ) -> Link {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (r, w) = tokio::io::split(theirs);
         match admission {
@@ -88,7 +99,7 @@ impl Link {
         let mut link = Link { rd: proto::reader(r), wr: proto::writer(w), next_id: 1, told: VecDeque::new(), major };
         match major {
             Major::Legacy => link.greeted_in_legacy(name).await,
-            Major::One => link.greeted_in_major_one(name).await,
+            Major::One => link.greeted_in_major_one(name, capabilities).await,
         }
         link
     }
@@ -98,9 +109,9 @@ impl Link {
         assert!(matches!(proto::recv_greeting(&mut self.rd).await.unwrap(), Some(Greeting::Welcome(_))));
     }
 
-    async fn greeted_in_major_one(&mut self, name: &str) {
-        let hello =
-            m1::Hello { name: name.into(), capabilities: vec![capability::SESSIONS.into(), capability::CHAT.into()] };
+    async fn greeted_in_major_one(&mut self, name: &str, capabilities: &[&str]) {
+        let capabilities = capabilities.iter().map(|c| c.to_string()).collect();
+        let hello = m1::Hello { name: name.into(), capabilities };
         proto::send_frame(&mut self.wr, Bytes::from(m1::encode_hello(&hello))).await.unwrap();
         let frame = timeout(WAIT, proto::recv_frame(&mut self.rd)).await.unwrap().unwrap().expect("a greeting");
         assert!(matches!(m1::decode_greeting(&frame).unwrap(), m1::Greeting::Welcome(_)));

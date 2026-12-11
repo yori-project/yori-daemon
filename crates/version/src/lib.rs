@@ -11,8 +11,10 @@
 //! is told its version by the binary that starts it
 //! (`yori_daemon::version::set`).
 
+mod made;
 mod stamp;
 
+pub use made::Made;
 pub use stamp::stamp;
 
 /// The version the calling package's build script stamped ([`stamp`]),
@@ -52,15 +54,21 @@ impl<'a> Version<'a> {
         Version { release, commit, released: commit.is_some() && !local }
     }
 
-    /// As people read it: `0.2.0 (a1b2c3d)`, `0.2.0 (a1b2c3d, local
-    /// build)`, or `0.1.0` for an older build that doesn't say.
-    pub fn shown(&self) -> String {
+    /// How it was made: the commit it says and whether the release
+    /// pipeline built it.
+    pub fn made(&self) -> Made {
         match (self.commit, self.released) {
-            (Some(c), true) => format!("{} ({c})", self.release),
-            (Some(c), false) => format!("{} ({c}, local build)", self.release),
-            (None, _) if self.release.is_empty() => "an unknown version".into(),
-            (None, _) => self.release.to_string(),
+            (Some(commit), true) => Made::Released { commit: commit.into() },
+            (Some(commit), false) => Made::Local { commit: commit.into() },
+            (None, _) => Made::Unsaid,
         }
+    }
+
+    /// As people read it ([`Made::shown`]): `0.2.0 (a1b2c3d)`, `0.2.0
+    /// (a1b2c3d, local build)`, or `0.1.0` for an older build that doesn't
+    /// say.
+    pub fn shown(&self) -> String {
+        self.made().shown(self.release)
     }
 }
 
@@ -80,5 +88,8 @@ mod tests {
         assert_eq!(v, Version { release: "0.1.0", commit: None, released: false });
         assert_eq!(v.shown(), "0.1.0");
         assert_eq!(Version::parse("0.2.0+unknown.local").shown(), "0.2.0");
+        assert_eq!(Version::parse("0.2.0+a1b2c3d").made(), Made::Released { commit: "a1b2c3d".into() });
+        assert_eq!(Version::parse("0.2.0+a1b2c3d.local").made(), Made::Local { commit: "a1b2c3d".into() });
+        assert_eq!(Version::parse("0.2.0+unknown.local").made(), Made::Unsaid);
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::ProcessCap;
 use serde::{Deserialize, Serialize};
+use yori_version::Made;
 
 /// What a build of Yori is, for handing over between builds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,17 +26,33 @@ impl std::fmt::Display for BuildInfo {
     }
 }
 
-/// Which build a daemon is: its release and the hash of its binary. The
-/// same in every major; legacy's numbers beside it (holder generation and
-/// revision, state format) are filled where legacy is said, and only there.
+/// Which build a daemon is: its release, the hash of its binary, and how
+/// it was made. The same in every major; legacy's numbers beside it
+/// (holder generation and revision, state format) are filled where legacy
+/// is said, and only there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Build {
     /// Its release, `0.1.2`.
     pub release: String,
     /// A hash of its binary, which tells two builds of one release apart.
     pub build: String,
+    /// The commit it was built from and whether the release pipeline built
+    /// it; [`Made::Unsaid`] from a daemon of 0.1.2, which says neither.
+    pub made: Made,
 }
 
+impl Build {
+    /// As people read it, by the one rule every build is shown by
+    /// ([`Made::shown`]): `0.1.3 (a1b2c3d)`, `0.1.3 (a1b2c3d, local
+    /// build)`, or the release alone when the build doesn't say.
+    pub fn shown(&self) -> String {
+        self.made.shown(&self.release)
+    }
+}
+
+/// Its release and build id, `0.1.2 (build 0123456789ab)`: what `yori
+/// holders` says of a running daemon, which `yori connect`'s probe reads
+/// on another machine, so it never changes.
 impl std::fmt::Display for Build {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} (build {})", self.release, self.build)
@@ -64,11 +81,28 @@ pub struct DaemonStatus {
     pub set_aside: Vec<FileSetAside>,
 }
 
+impl DaemonStatus {
+    /// The files it says it didn't read, as the daemon tells them.
+    pub fn files_not_read(&self) -> FilesNotRead {
+        FilesNotRead { left_alone: self.left_alone.clone(), set_aside: self.set_aside.clone() }
+    }
+}
+
+/// The files a daemon didn't read, as its status says them: told by
+/// itself to an Owner of the machine whose client lists the capability
+/// `files-not-read-news`, right after its welcome and whenever they
+/// differ from what it last told that connection.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FilesNotRead {
+    pub left_alone: Vec<FileLeftAlone>,
+    pub set_aside: Vec<FileSetAside>,
+}
+
 /// A file the daemon found damaged as it started (it couldn't be
 /// decoded): moved aside, and what it held lost to this daemon. A damaged
 /// sessions file's sessions have ended, but those whose terminals still
 /// run, which come back through their records.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileSetAside {
     /// Its kind, as the file's schema names it (`sessions`, …).
     pub kind: String,
@@ -78,7 +112,7 @@ pub struct FileSetAside {
 }
 
 /// A kind of file the daemon left as it was, never written, and why.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub struct FileLeftAlone {
     /// Its kind, as the file's schema names it (`sessions`, `history`, …).
     pub kind: String,
@@ -87,7 +121,7 @@ pub struct FileLeftAlone {
 
 /// Why a file is left as it is: never written, since what it holds would
 /// be lost.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub enum LeftAlone {
     /// It is in this file major, newer than this release reads.
     NewerMajor(u32),

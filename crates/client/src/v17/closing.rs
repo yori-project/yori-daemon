@@ -8,7 +8,8 @@ use std::sync::atomic::Ordering;
 use yori_proto as proto;
 
 impl Core {
-    /// `link` has ended: if it was the connection, there is none now.
+    /// `link` has ended: if it was the connection, there is none now, and
+    /// what only it said (its build, the files not read) goes with it.
     pub(super) fn lost(&self, link: &Arc<Link>) {
         let was = self.link.send_if_modified(|now| {
             let it = now.as_ref().is_some_and(|l| Arc::ptr_eq(l, link));
@@ -17,6 +18,9 @@ impl Core {
             }
             it
         });
+        if was {
+            self.forget_what_it_said();
+        }
         if was && !self.closed.load(Ordering::Acquire) {
             *self.why.lock().unwrap() = Error::Disconnected;
             *self.ended.lock().unwrap() = Some((link.clone(), tokio::time::Instant::now()));
@@ -59,7 +63,8 @@ impl Core {
     /// Close this client for good, now (its machine is
     /// forgotten): it is never reached again, its connection ends (every
     /// request waiting on it, and every one after, answered `Closed`), and
-    /// what closes it there is returned, for the caller to send. The task
+    /// what closes it there is returned, for the caller to send; what only
+    /// the connection said (its build, the files not read) goes with it. The task
     /// that reaches it again is the caller's to stop.
     pub fn close_now(&self) -> Option<yori_net::quic::Closer> {
         self.closed.store(true, Ordering::Release);
@@ -69,7 +74,10 @@ impl Core {
         if let Some(link) = self.link.borrow().clone() {
             link.end();
         }
+        // Its reader then finds no connection to take down: what only it
+        // said goes here.
         self.link.send_replace(None);
+        self.forget_what_it_said();
         closer
     }
 

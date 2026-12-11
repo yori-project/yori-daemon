@@ -191,7 +191,7 @@ fn listed(id: u64) -> proto::SessionInfo {
         members: Vec::new(),
         terminals: Vec::new(),
         structure: Default::default(),
-        role: None,
+        role: Some(proto::Role::Owner),
         shared: false,
     }
 }

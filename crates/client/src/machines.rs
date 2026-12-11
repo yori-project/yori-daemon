@@ -29,9 +29,9 @@ impl Client {
         self.runtime.run(async move { core.last_update().await }).await?
     }
 
-    /// The daemon's build: its release (`0.2.0`) and the hash of its
-    /// binary, the same whichever major the connection speaks. An Owner of
-    /// the machine only.
+    /// The daemon's build, as `Status` says it: its release (`0.2.0`), the
+    /// hash of its binary and how it was made, the same whichever major the
+    /// connection speaks. An Owner of the machine only.
     pub async fn version(&self) -> Result<Build, Error> {
         let core = self.core.clone();
         self.runtime.run(async move { core.version().await }).await?

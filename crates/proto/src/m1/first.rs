@@ -3,7 +3,7 @@
 
 use super::capabilities;
 use crate::wire::yori::client::m1 as wire;
-use crate::{Build, Role};
+use crate::{Build, Made, Role};
 use anyhow::{Context as _, Result, bail};
 use prost::Message as _;
 use wire::from_daemon::Message as FromDaemon;
@@ -59,7 +59,7 @@ pub fn encode_greeting(greeting: &Greeting) -> Vec<u8> {
             client_id: w.client_id,
             role: wire_role(w.role).into(),
             capabilities: w.capabilities.clone(),
-            build: Some(wire::Build { release: w.build.release.clone(), build: w.build.build.clone() }),
+            build: Some(wire_build(&w.build)),
         }),
         Greeting::Refused(why) => FromDaemon::Refused(wire::Refused { why: why.clone() }),
     };
@@ -84,9 +84,30 @@ fn welcome(w: wire::Welcome) -> Result<Welcome> {
         wire::Role::Owner => Role::Owner,
         wire::Role::Unspecified => bail!("a welcome without a role"),
     };
-    let build = w.build.context("a welcome without a build")?;
-    let build = Build { release: build.release, build: build.build };
+    let build = build_of(w.build.context("a welcome without a build")?);
     Ok(Welcome { client_id: w.client_id, role, capabilities: capabilities(w.capabilities)?, build })
+}
+
+/// A daemon's build as major 1 says it. One said released without a
+/// commit is read as a build that doesn't say, and logged: a released
+/// build always says its commit.
+pub(super) fn build_of(b: wire::Build) -> Build {
+    let made = match (b.commit.is_empty(), b.released) {
+        (false, true) => Made::Released { commit: b.commit },
+        (false, false) => Made::Local { commit: b.commit },
+        (true, false) => Made::Unsaid,
+        (true, true) => {
+            tracing::warn!(release = %b.release, build = %b.build, "a daemon said its build was released without its commit: read as a build that doesn't say");
+            Made::Unsaid
+        }
+    };
+    Build { release: b.release, build: b.build, made }
+}
+
+/// `b` as major 1 says it.
+pub(super) fn wire_build(b: &Build) -> wire::Build {
+    let commit = b.made.commit().unwrap_or_default().to_string();
+    wire::Build { release: b.release.clone(), build: b.build.clone(), commit, released: b.made.released() }
 }
 
 fn wire_role(role: Role) -> wire::Role {

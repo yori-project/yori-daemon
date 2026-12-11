@@ -167,6 +167,8 @@ pub(crate) struct ChatRelays {
     wakes: Mutex<BTreeMap<u64, told::Sender<Woken>>>,
     /// Told each time a device may have been held back.
     hold_news: Arc<tokio::sync::Notify>,
+    /// Counts the times the chats left alone or set aside may have changed.
+    files_news: told::Sender<u64>,
     log: Log,
 }
 
@@ -252,6 +254,7 @@ impl ChatRelays {
             inner: Mutex::new(inner),
             wakes: Mutex::default(),
             hold_news: Arc::default(),
+            files_news: told::channel(0).0,
             log: setup.log,
         })
     }

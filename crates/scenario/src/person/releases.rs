@@ -65,12 +65,13 @@ impl Person {
     }
 
     /// `yori --version`, on the machine they're at, says the version and
-    /// nothing of a release being out.
+    /// nothing of a release being out: whatever else it says of itself
+    /// (its build, from 0.1.3 on), no line says a release is out.
     pub async fn sees_yori_version_say_no_release_is_out(&self) -> Result<()> {
-        let what = "runs `yori --version` and sees only the version".to_string();
+        let what = "runs `yori --version` and sees no release said to be out".to_string();
         self.step(what, async {
             let printed = self.yori_version().await?;
-            if !printed.starts_with("yori ") || printed.trim().lines().count() != 1 {
+            if !printed.starts_with("yori ") || printed.lines().any(says_a_release_is_out) {
                 bail!("`yori --version` said otherwise:\n{printed}");
             }
             Ok(())
@@ -100,4 +101,10 @@ impl Person {
         cli.begin_step();
         cli.run(&["--version".to_string()], PROCESS_TIMEOUT).await
     }
+}
+
+/// `line` of `yori --version` says a newer release is out (`Yori 0.4.18 is
+/// out (this machine runs 0.4.17): yori update`).
+fn says_a_release_is_out(line: &str) -> bool {
+    line.starts_with("Yori ") && line.contains(" is out (this machine runs ")
 }

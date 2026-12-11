@@ -113,6 +113,9 @@ pub const RELAY: &str = "relay";
 /// `chat`: the client protocol's, since 0.1.1.
 pub const CHAT: &str = "chat";
 
+/// `files-not-read-news`: the client protocol's, since 0.1.3.
+pub const FILES_NOT_READ_NEWS: &str = "files-not-read-news";
+
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[
     SESSIONS,
@@ -152,4 +155,5 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     CONVERSATION,
     RELAY,
     CHAT,
+    FILES_NOT_READ_NEWS,
 ];

@@ -61,7 +61,7 @@ async fn a_listings_agent_and_starter_are_read_as_this_crates_types() {
         members: vec![],
         terminals: vec![terminal(agent.clone())],
         structure: proto::Structure::default(),
-        role: None,
+        role: Some(proto::Role::Owner),
         shared: false,
     };
     d.send(0, &ServerMsg::Event { seq: 1, change: Change::SessionAdded(session) }).await;
@@ -162,7 +162,7 @@ async fn seen_is_read_from_every_daemon_and_said_only_to_one_that_keeps_it() {
             conversation: None,
         }],
         structure: proto::Structure::default(),
-        role: None,
+        role: Some(proto::Role::Owner),
         shared: false,
     };
     for keeps in [false, true] {

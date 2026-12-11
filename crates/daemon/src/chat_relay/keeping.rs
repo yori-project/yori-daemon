@@ -126,10 +126,12 @@ impl Inner {
             Ok(Read::Newer(_, file)) => {
                 self.left_alone.remove(&session);
                 self.too_new.insert(session, file);
+                self.untold.files = true;
             }
             Err(why) => {
                 self.left_alone.remove(&session);
                 self.set_aside(session, &why, log);
+                self.untold.files = true;
             }
         }
     }
@@ -149,7 +151,7 @@ impl Inner {
     pub(super) fn forget(&mut self, session: u64, log: &Log) {
         self.chats.remove(&session);
         self.next.remove(&session);
-        self.too_new.remove(&session);
+        self.untold.files |= self.too_new.remove(&session).is_some();
         self.left_alone.remove(&session);
         self.unended.remove(&session);
         self.waiting_since.remove(&session);

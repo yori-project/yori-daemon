@@ -2,9 +2,11 @@
 //! variant of every enum inside it: each goes each way, reads back as what
 //! major 1 says of it, and holds its golden bytes (`client/<message>.bin`
 //! and `daemon/<message>.bin`, its frames one after another, each its
-//! length first), which every later release of the major must read alike.
+//! length first), which every later release of the major must read alike:
+//! in the folder of the release that added it ([`ADDED`]), else of the
+//! major's first.
 
-use super::golden;
+use super::{FIRST, golden_of};
 use crate::m1::areas;
 use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
 use crate::{ClientMsg, DaemonStatus, ServerMsg};
@@ -12,6 +14,15 @@ use yori_golden::{samples_of_variant, variant_names};
 
 /// The channel a terminal's messages go on in these samples.
 const CHANNEL: u16 = 3;
+
+/// Each message added to the major after its first release, and the
+/// release that added it.
+const ADDED: [(&str, &str); 1] = [("FilesNotRead", "0.1.3")];
+
+/// The golden bytes of the release that added the message `name`.
+fn golden_for(name: &str) -> yori_golden::GoldenFolder {
+    golden_of(ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release))
+}
 
 #[test]
 fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
@@ -26,8 +37,9 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
         }
         assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
         let file = format!("client/{name}.bin");
-        golden().check(&file, &in_a_row(&frames));
-        let read: Vec<ClientMsg> = apart(&golden().read(&file)).into_iter().map(|frame| asked(&file, frame)).collect();
+        golden_for(name).check(&file, &in_a_row(&frames));
+        let read: Vec<ClientMsg> =
+            apart(&golden_for(name).read(&file)).into_iter().map(|frame| asked(&file, frame)).collect();
         assert_eq!(read, samples, "{file}: read otherwise");
         carried.push(*name);
     }
@@ -47,8 +59,9 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
         }
         assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
         let file = format!("daemon/{name}.bin");
-        golden().check(&file, &in_a_row(&frames));
-        let read: Vec<ServerMsg> = apart(&golden().read(&file)).into_iter().map(|frame| told(&file, frame)).collect();
+        golden_for(name).check(&file, &in_a_row(&frames));
+        let read: Vec<ServerMsg> =
+            apart(&golden_for(name).read(&file)).into_iter().map(|frame| told(&file, frame)).collect();
         let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
         assert_eq!(read, said, "{file}: read otherwise");
         carried.push(*name);

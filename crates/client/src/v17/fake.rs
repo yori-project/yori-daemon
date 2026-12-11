@@ -5,7 +5,9 @@
 //! answering can be had at will.
 
 mod asks;
+mod build_told;
 mod exec;
+mod files_not_read;
 mod keys;
 mod major_one;
 mod nearby;
@@ -16,12 +18,14 @@ mod starting;
 mod versions;
 
 use super::attachment::{self, Command, MERGED_INPUT};
-use super::{Core, LOCAL};
+use super::greeting::Opened;
+use super::{Core, LOCAL, Transport};
 use crate::{Error, Exec, MachineState, Size};
 use bytes::Bytes;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
+use yori_proto::major::Major;
 use yori_proto::{self as proto, ClientMsg, ExecEnd, Greeting, ServerMsg, Stream, Welcome};
 
 /// The daemon's end of the connection.
@@ -31,6 +35,10 @@ struct Daemon {
     /// Set while the client's last write found the connection full: its
     /// writer waits on this daemon to read.
     client_stalled: Arc<std::sync::atomic::AtomicBool>,
+    /// Its client is an Owner's, which asks its `Status` once on each
+    /// connection: answered as 0.1.1 does and passed over
+    /// ([`crate::fake::as_0_1_1`]).
+    answers_status: bool,
 }
 
 /// The client's end for writing, saying when a write finds the connection
@@ -67,14 +75,22 @@ impl<W: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Stalls<W> {
 }
 
 impl Daemon {
-    /// The client's next message, and its channel.
+    /// The client's next message, and its channel; a `Status` it answers
+    /// ([`Daemon::answers_status`]) is passed over.
     async fn next(&mut self) -> (u16, ClientMsg) {
-        let frame = tokio::time::timeout(Duration::from_secs(10), proto::recv_frame(&mut self.rd))
-            .await
-            .expect("the client sent nothing for 10 s")
-            .unwrap()
-            .expect("the client hung up");
-        proto::decode_on::<ClientMsg>(&frame).unwrap()
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(10), proto::recv_frame(&mut self.rd))
+                .await
+                .expect("the client sent nothing for 10 s")
+                .unwrap()
+                .expect("the client hung up");
+            match proto::decode_on::<ClientMsg>(&frame).unwrap() {
+                (0, ClientMsg::Status { id }) if self.answers_status => {
+                    self.send(0, &crate::fake::as_0_1_1::status(id)).await;
+                }
+                msg => return msg,
+            }
+        }
     }
 
     /// The client's next message within `wait`, if it sends one.
@@ -82,7 +98,7 @@ impl Daemon {
         tokio::time::timeout(wait, self.next()).await.ok()
     }
 
-    async fn send(&mut self, channel: u16, msg: &ServerMsg) {
+    async fn send(&mut self, channel: u16, msg: &impl serde::Serialize) {
         let frame = proto::encode_on(channel, msg).unwrap();
         proto::send_frame(&mut self.wr, Bytes::from(frame)).await.unwrap();
     }
@@ -116,13 +132,25 @@ async fn dial(core: &Arc<Core>, capabilities: Option<Vec<String>>) -> (Result<()
 
 /// As [`dial`], with the version the client said hello in.
 async fn dial_saying(core: &Arc<Core>, capabilities: Option<Vec<String>>) -> ((Result<(), Error>, Daemon), u32) {
+    dial_as(core, capabilities, LOCAL).await
+}
+
+/// As [`dial_saying`], from a client that comes in as `transport` gives
+/// it: an Owner's asks the daemon's status once, which is answered as
+/// 0.1.1 does ([`Daemon::answers_status`]).
+async fn dial_as(
+    core: &Arc<Core>,
+    capabilities: Option<Vec<String>>,
+    transport: Transport,
+) -> ((Result<(), Error>, Daemon), u32) {
     // Small, so a daemon that stops reading soon holds the client up.
     let (client, daemon) = tokio::io::duplex(4 << 10);
     let (cr, cw) = tokio::io::split(client);
     let (dr, dw) = tokio::io::split(daemon);
     let stalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cw = Stalls { inner: cw, stalled: stalled.clone() };
-    let mut d = Daemon { rd: proto::reader(dr), wr: proto::writer(dw), client_stalled: stalled };
+    let answers_status = transport.owns_machine;
+    let mut d = Daemon { rd: proto::reader(dr), wr: proto::writer(dw), client_stalled: stalled, answers_status };
     let serve = async {
         let hello = proto::recv_hello(&mut d.rd).await.unwrap().unwrap();
         let Some(capabilities) = capabilities else {
@@ -137,7 +165,8 @@ async fn dial_saying(core: &Arc<Core>, capabilities: Option<Vec<String>>) -> ((R
         d.send(0, &snapshot).await;
         hello.version
     };
-    let (established, said) = tokio::join!(core.establish_for_tests(Box::new(cr), Box::new(cw)), serve);
+    let opened = Opened { halves: (Box::new(cr), Box::new(cw)), major: Major::Legacy };
+    let (established, said) = tokio::join!(core.establish(opened, transport, None), serve);
     ((established, d), said)
 }
 

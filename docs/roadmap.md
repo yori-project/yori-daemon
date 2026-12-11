@@ -62,7 +62,7 @@ limits against abuse.
   replaces: `designs/versions-reset.md`; its tasks:
   `designs/versioning-build-order.md`).
 
-  Built (tasks a to j, l and m): legacy frozen and its golden bytes;
+  Built (tasks a to n): legacy frozen and its golden bytes;
   the schemas, the schema check and the capability registry; protocol
   major 1 agreed on by a preamble on the socket and by ALPN over the
   network, legacy spoken to 0.1.1; every client message, holders,
@@ -76,14 +76,21 @@ limits against abuse.
   calls acting as its starter or refused, not taken for the machine's
   owner by accident (tokens signed with the token key, ended terminals'
   tokens kept, a holder saying its terminals' tokens at takeover; the
-  windows that stay are in `sharing-and-security.md`); and the docs'
+  windows that stay are in `sharing-and-security.md`); the app on the
+  new crates, its own layout kept by the same rules; and the docs'
   last pass.
 
+  Released as 0.1.2 (2026-12-11), with the app on its crates and the
+  relay's 0.2.0 deployed first.
+
   Left:
-  - **T9d.1k The app**: moved onto the new crates once they are
-    published, its version gates gone, its own files' rules, and the
-    kept-unseen counts shown.
-  - **T9d.1n The release**: version 0.1.2, the crates published, the
-    relay's 0.2.0 deployed first, the release made.
   - **T9d.1o Owner demo**: the owner's machines on 0.1.1 take 0.1.2 by
     Update.
+- **T9d.2 0.1.3**: what 0.1.2's crates didn't carry for the app, all
+  additions within major 1 (design: `designs/versioning-0.1.3.md`): a
+  daemon's build says its commit and whether the release pipeline built
+  it again; an owner's clients see the files a daemon left alone or set
+  aside, told when they change, and the app shows them; the client's
+  session `shared` and `role` are plain values; the app says chat items
+  a later release replaced; `yori --version` says its build id, and the
+  scenario harness checks a server's daemon runs the build it was sent.

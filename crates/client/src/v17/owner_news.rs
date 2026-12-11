@@ -1,10 +1,13 @@
 //! What a machine's daemon tells its owners by itself, right after its
-//! `Welcome` and as it changes: the latest release ([`super::release`]),
+//! `Welcome` and as it changes: the files it didn't read
+//! ([`super::files_not_read`]), the latest release ([`super::release`]),
 //! its home relay ([`super::home_relay`]) and, on this machine, whether
-//! it goes direct ([`super::direct_paths`]). Kept here as it was told;
-//! nothing is asked.
+//! it goes direct ([`super::direct_paths`]). Kept here as it was told,
+//! but the files, which go with the connection that said them
+//! ([`super::said`]).
 
 use super::Core;
+use super::link::Link;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use yori_proto::ServerMsg;
@@ -30,10 +33,12 @@ impl Default for OwnerNews {
 }
 
 impl Core {
-    /// Keep what `msg` tells this client as an owner, if it does.
-    pub(super) fn told_as_an_owner(self: &Arc<Self>, msg: &ServerMsg) {
+    /// Keep what `msg`, from `link`, tells this client as an owner, if it
+    /// does.
+    pub(super) fn told_as_an_owner(self: &Arc<Self>, link: &Arc<Link>, msg: &ServerMsg) {
         self.told_of_a_release(msg);
         self.told_its_home_relay(msg);
         self.told_its_direct_paths(msg);
+        self.told_files_not_read(link, msg);
     }
 }

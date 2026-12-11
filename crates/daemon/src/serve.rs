@@ -6,7 +6,7 @@ use crate::grant::{Admission, Grant, MadeFrom, Peer, RecordedStarter, Starter};
 use crate::log::log;
 use crate::opening::{self, Opened, Settling};
 use crate::served::{CutOff, Served};
-use crate::speech::{LEGACY_RELEASE, Speech};
+use crate::speech::LEGACY_RELEASE;
 use crate::starts_in_flight::{StillStarting, TokenOwner};
 use crate::terminal::Terminal;
 use crate::{Daemon, flush_wait, hello_wait, holder, identity, session};
@@ -284,12 +284,9 @@ impl Daemon {
             }
         };
         let id = self.new_member_id();
-        let (rd, wr, speech) = match opened {
-            Opened::Legacy { rd, wr, .. } => (rd, wr, Speech::Legacy),
-            Opened::One { rd, wr, .. } => (rd, wr, Speech::One),
-        };
-        let at = (path, caller);
-        let served = self.clone().serve_as(rd, wr, id, name, speech, grant, peer, at, registering).await;
+        let (rd, wr, speech, capabilities) = opened.into_parts();
+        let (at, said) = ((path, caller), (name, capabilities));
+        let served = self.clone().serve_as(rd, wr, id, said, speech, grant, peer, at, registering).await;
         self.member_ids.lock().unwrap().remove(&id);
         Ok(served)
     }

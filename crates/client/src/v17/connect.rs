@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::io::AsyncRead;
 use tokio::sync::{mpsc, watch};
 use yori_proto::major::Major;
-use yori_proto::{self as proto, ClientMsg, Greeting, Resume, ServerMsg, Welcome};
+use yori_proto::{self as proto, Build, ClientMsg, Greeting, Resume, ServerMsg, Welcome};
 
 /// The longest another machine has, once dialed, to greet this client, and
 /// to send the first bytes of its answer to the subscription or each next
@@ -129,7 +129,7 @@ impl Core {
         let bytes_read = Arc::new(AtomicU64::new(0));
         let r: Rd = Box::new(Counted { inner: r, read: bytes_read.clone() });
         let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-        let welcome = self.greeted(&mut rd, &mut wr, major, quic.as_ref()).await?;
+        let (welcome, build) = self.greeted(&mut rd, &mut wr, major, quic.as_ref()).await?;
         let speech = greeting::speech_of(major);
         let (out, frames) = mpsc::channel(OUT);
         let link = Arc::new(Link {
@@ -137,6 +137,8 @@ impl Core {
             sees_all: transport.owns_machine,
             speech,
             capabilities: welcome.capabilities,
+            build: Mutex::new(build),
+            files_not_read: Mutex::new(None),
             out,
             waiting: Mutex::new(HashMap::new()),
             routes: Mutex::new(HashMap::new()),
@@ -175,14 +177,14 @@ impl Core {
     }
 
     /// Say hello in `major` on `rd` and `wr` (to another machine if
-    /// `quic`): the daemon's welcome.
+    /// `quic`): the daemon's welcome, and the build it says.
     async fn greeted(
         &self,
         rd: &mut proto::Reader<Rd>,
         wr: &mut proto::Writer<Wr>,
         major: Major,
         quic: Option<&yori_net::quic::Connection>,
-    ) -> Result<Welcome, Error> {
+    ) -> Result<(Welcome, Option<Build>), Error> {
         if greeting::send_hello(wr, major, &self.name).await.is_err() {
             return Err(self.why_closed(quic).await);
         }
@@ -195,9 +197,9 @@ impl Core {
                 .map_err(|_| Error::NoDaemon(format!("it said nothing within {} s", answer_wait().as_secs())))?,
             false => greeting::recv_greeting(rd, major).await,
         };
-        match greeted {
-            Ok(Some(Greeting::Welcome(welcome))) => Ok(welcome),
-            Ok(Some(Greeting::Refused(why))) => match (proto::older_than_legacy(&why), quic) {
+        match greeted.map(|greeted| greeted.map(|g| (g.greeting, g.build))) {
+            Ok(Some((Greeting::Welcome(welcome), build))) => Ok((welcome, build)),
+            Ok(Some((Greeting::Refused(why), _))) => match (proto::older_than_legacy(&why), quic) {
                 (Some(_), None) => Err(Error::NoDaemon(OLDER_DAEMON_HERE.into())),
                 (Some(older), Some(_)) => Err(Error::NoDaemon(older)),
                 (None, _) => Err(Error::NoDaemon(format!("it refused this client: {}", crate::peer_text(&why)))),
@@ -263,6 +265,7 @@ impl Core {
             }
         }
         self.publish();
+        self.installed_what_it_said(&link);
         if link.is_gone() {
             // It ended meanwhile, before it was the connection: the reader
             // found none to take down.

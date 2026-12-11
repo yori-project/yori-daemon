@@ -1,15 +1,24 @@
 //! Major 1's first frames and requests: each way, refusals, and the
-//! golden bytes this release writes (`golden/0.1.2/client-m1/`), which
-//! every later release of the major must read alike.
+//! golden bytes each release of the major wrote (`golden/<release>/client-m1/`:
+//! 0.1.2's, the major's first, and what a later one added), which every
+//! later release of the major must read alike.
 
 use super::*;
 use crate::wire::yori::client::m1 as wire;
-use crate::{Build, Role};
+use crate::{Build, Made, Role};
 use prost::Message as _;
 use yori_golden::GoldenFolder;
 
+/// The major's first release, whose golden bytes hold every message it had.
+const FIRST: &str = "0.1.2";
+
 fn golden() -> GoldenFolder {
-    GoldenFolder::new(concat!(env!("CARGO_MANIFEST_DIR"), "/golden/0.1.2/client-m1"))
+    golden_of(FIRST)
+}
+
+/// The golden bytes `release` wrote of what it added to the major.
+fn golden_of(release: &str) -> GoldenFolder {
+    GoldenFolder::new(format!("{}/golden/{release}/client-m1", env!("CARGO_MANIFEST_DIR")))
 }
 
 fn hello() -> Hello {
@@ -17,7 +26,7 @@ fn hello() -> Hello {
 }
 
 fn welcome() -> Welcome {
-    let build = Build { release: "0.1.2".into(), build: "0123456789ab".into() };
+    let build = Build { release: "0.1.2".into(), build: "0123456789ab".into(), made: Made::Unsaid };
     Welcome { client_id: 9, role: Role::Editor, capabilities: vec!["sessions".into()], build }
 }
 
@@ -31,6 +40,29 @@ fn the_first_frames_go_each_way_and_hold_their_golden_bytes() {
         golden().check(file, &said);
         assert_eq!(decode_greeting(&golden().read(file)).unwrap(), greeting, "{file}");
     }
+}
+
+/// A welcome from 0.1.3 on, whose build says its commit and whether the
+/// release pipeline built it, holds its golden bytes; 0.1.2's, which says
+/// neither, is read as a build that doesn't say (`welcome.bin` above).
+#[test]
+fn a_welcome_whose_build_says_its_commit_holds_its_golden_bytes() {
+    let released = Made::Released { commit: "a1b2c3d".into() };
+    let local = Made::Local { commit: "a1b2c3d".into() };
+    for (file, made) in [("welcome-released.bin", released), ("welcome-local-build.bin", local)] {
+        let build = Build { release: "0.1.3".into(), build: "0123456789ab".into(), made };
+        let greeting = Greeting::Welcome(Welcome { build, ..welcome() });
+        golden_of("0.1.3").check(file, &encode_greeting(&greeting));
+        assert_eq!(decode_greeting(&golden_of("0.1.3").read(file)).unwrap(), greeting, "{file}");
+    }
+}
+
+/// A released build always says its commit: one said released without it
+/// is read as a build that doesn't say.
+#[test]
+fn a_build_said_released_without_its_commit_is_read_as_one_that_doesnt_say() {
+    let said = wire::Build { release: "0.1.3".into(), build: "b".into(), commit: String::new(), released: true };
+    assert_eq!(first::build_of(said).made, Made::Unsaid);
 }
 
 fn refused() -> Greeting {
@@ -88,7 +120,7 @@ fn a_welcome_without_a_role_or_a_build_is_refused() {
         let w = wire::Welcome { client_id: w.client_id, role, capabilities: vec![], build };
         wire::FromDaemon { channel: 0, id: 0, message: Some(wire::from_daemon::Message::Welcome(w)) }.encode_to_vec()
     };
-    let build = Some(wire::Build { release: "0.1.2".into(), build: "b".into() });
+    let build = Some(wire::Build { release: "0.1.2".into(), build: "b".into(), ..Default::default() });
     assert!(decode_greeting(&without(0, build.clone())).is_err(), "no role");
     assert!(decode_greeting(&without(17, build)).is_err(), "a role this build doesn't know");
     assert!(decode_greeting(&without(wire::Role::Owner.into(), None)).is_err(), "no build");

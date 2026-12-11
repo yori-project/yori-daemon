@@ -507,6 +507,16 @@ the reading one. A text file whose number stays (`trust.json` in
 0.1.1's are then only read (`trust.json`'s side file, still 0.1.1's
 writer's, is still compared).
 
+What a later release adds to a protocol major keeps its golden bytes in
+that release's folder, and the major's first release's files stay as they
+were, every later release reading them alike: major 1's messages and
+greetings are `golden/0.1.2/client-m1/`, and 0.1.3's additions
+`golden/0.1.3/client-m1/` (`FilesNotRead`, and welcomes whose build says
+its commit, released and local). The messages test names each message
+added after the major's first release with the release that added it, so
+its file is looked for there; a 0.1.2 welcome, whose build says no
+commit, is still read from 0.1.2's folder, as a build that doesn't say.
+
 To make 0.1.1's again: check out the commit that added them (its code is
 the tag `v0.1.1`'s but for the legacy modules and these tests, some in a
 live module's own tests where what they check is private there,

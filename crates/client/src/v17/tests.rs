@@ -2,6 +2,7 @@
 //! and as the app's sessions ([`super::sessions`]).
 
 use super::LOCAL;
+use super::levels_logged::levels_logged;
 use super::listing::{Listing, Took, skip_change, take};
 use super::reader::after_unread_change;
 use super::sessions::{find, sessions};
@@ -66,9 +67,9 @@ fn listing() -> Vec<SessionInfo> {
 fn whether_a_session_is_shared_is_the_daemons_word() {
     // As the daemon says, kept current by its events.
     let mut list = listing();
-    assert_eq!(sessions(&list, &HashMap::new())[0].shared, Some(true));
+    assert!(sessions(&list, &HashMap::new())[0].shared);
     Change::Shared { session: 0x5f, shared: false }.apply(&mut list);
-    assert_eq!(sessions(&list, &HashMap::new())[0].shared, Some(false));
+    assert!(!sessions(&list, &HashMap::new())[0].shared);
 }
 
 #[test]
@@ -79,7 +80,40 @@ fn who_is_you_and_the_sessions_role_are_the_daemons_word() {
     let watchers = &told[0].terminals[0].watchers;
     let you: Vec<(&str, bool)> = watchers.iter().map(|m| (m.name.as_str(), m.is_you)).collect();
     assert_eq!(you, [("me", true), ("kai", false)], "as the daemon said");
-    assert_eq!(told[0].role, Some(Role::Editor));
+    assert_eq!(told[0].role, Role::Editor);
+}
+
+/// Every daemon able to connect says each session's role: one sent
+/// without it is left out, never the whole listing.
+#[test]
+fn a_session_sent_without_its_role_is_left_out_and_the_rest_kept() {
+    let mut list = listing();
+    let without = SessionInfo { id: 0x60, name: "web".into(), role: None, ..list[0].clone() };
+    list.push(without);
+    let told = sessions(&list, &HashMap::new());
+    let names: Vec<&str> = told.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["api"]);
+}
+
+/// A session sent without its role is logged as it arrives, in a snapshot
+/// or added, once each: never again each time the listing is shown.
+#[test]
+fn a_session_sent_without_its_role_is_logged_once_as_it_arrives() {
+    let mut list = listing();
+    let without = SessionInfo { id: 0x60, name: "web".into(), role: None, ..list[0].clone() };
+    list.push(without.clone());
+    let snapshot = ServerMsg::Snapshot { id: None, epoch: 1, seq: 100, sessions: list, pins: None };
+    let added = ServerMsg::Event { seq: 101, change: Change::SessionAdded(SessionInfo { id: 0x61, ..without }) };
+    let logged = levels_logged(|| {
+        let mut l = None;
+        for msg in [&snapshot, &added] {
+            take(&mut l, msg, true);
+            for _ in 0..3 {
+                sessions(&l.as_ref().unwrap().sessions, &HashMap::new());
+            }
+        }
+    });
+    assert_eq!(logged, [tracing::Level::WARN, tracing::Level::WARN], "once for each session, as it came");
 }
 
 #[test]

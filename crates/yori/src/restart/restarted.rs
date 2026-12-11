@@ -2,11 +2,11 @@
 //! (or the running one's process restarted in place onto it), checked to
 //! be this build, and what happened said.
 
-use super::holders::files_lines;
 use super::{RESTARTED_ONTO, START_WAIT};
 use crate::home;
 use crate::ls::count;
 use anyhow::{Result, bail};
+use yori_client::files_not_read_lines;
 use yori_proto::{BuildInfo, ClientMsg, DaemonStatus, ServerMsg};
 
 /// The running daemon has handed `terminals` over and exits once
@@ -87,7 +87,7 @@ async fn restarted_status(me: &BuildInfo) -> Result<DaemonStatus> {
 /// holders` says them.
 fn say_restarted(me: &BuildInfo, s: &DaemonStatus, in_place: bool) {
     println!("{}", summary(me, s, in_place));
-    for line in files_lines(s) {
+    for line in files_not_read_lines(&s.files_not_read()) {
         println!("{line}");
     }
 }

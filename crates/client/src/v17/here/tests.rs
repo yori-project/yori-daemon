@@ -135,7 +135,7 @@ async fn served_in_legacy(stream: tokio::net::UnixStream, release: &str) {
 /// The status of a daemon of `release` with nothing running, answering `id`.
 fn status(id: u64, release: &str) -> ServerMsg {
     let status = proto::DaemonStatus {
-        build: proto::Build { release: release.into(), build: "played".into() },
+        build: proto::Build { release: release.into(), build: "played".into(), made: proto::Made::Unsaid },
         pid: 1,
         holders: Vec::new(),
         terminals: Vec::new(),

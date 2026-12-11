@@ -92,7 +92,9 @@ fn version_of(bin: &Path) -> String {
     let out = Command::new(bin).arg("--version").env("YORI_HOME", "/dev/null").stdin(Stdio::null()).output().unwrap();
     assert!(out.status.success(), "{} --version failed", bin.display());
     let said = String::from_utf8(out.stdout).unwrap();
-    let shown = said.trim().strip_prefix("yori ").unwrap_or_else(|| panic!("{said:?} isn't yori's version"));
+    // Its first line: its build's line follows it.
+    let first = said.lines().next().unwrap_or_default().trim();
+    let shown = first.strip_prefix("yori ").unwrap_or_else(|| panic!("{said:?} isn't yori's version"));
     match shown.split_once(" (") {
         None => format!("{shown}+unknown.local"),
         Some((release, rest)) => {
