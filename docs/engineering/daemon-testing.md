@@ -535,7 +535,16 @@ check`: every scenario (`just scenarios`) and the tests too slow for
 three sweeps. So far the slow tests are the put folders' swap
 races in `yori-daemon`'s `files` tests (2000 tries each, about 6
 minutes on the Mac, where they were 390 s of the 663 s the tests
-took). And the tests that need root (`just root-tests`, through
+took), and `yori-net`'s `yielding` tests (about 2 minutes): typing
+beside a forward, direct and through a relay, and a lone forward's
+throughput, across a link shaped in the test process
+(`tests/shaped_link.rs`: 20 Mbit/s, a 60 ms round trip, a 200 ms
+buffer, 1% loss for some runs; loopback only). They judge what a
+keystroke waits in the link's queue, which the link counts exactly
+however busy the machine is, and the echo's round trip with room for
+a busy machine; the same file's `measure_` tests print the
+measurements the forward connection's target was chosen from, and are
+run by hand. And the tests that need root (`just root-tests`, through
 passwordless sudo, which the dev server has): so far the Linux check
 of a real address that disappears while a connection is direct
 (`yori-net`'s `namespace` tests), which makes two network namespaces of

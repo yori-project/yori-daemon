@@ -46,3 +46,10 @@ threads-required = 2
 [[profile.default.overrides]]
 filter = 'package(yori-daemon-scenarios) & binary(integration) & test(/^(net)::/)'
 threads-required = 2
+
+# The yielding tests time typing beside a forward across a link shaped in
+# the test process: each runs alone, so no other test's work is taken for
+# a queue (docs/engineering/daemon-testing.md, "Where tests run").
+[[profile.default.overrides]]
+filter = 'package(yori-net) & binary(integration) & test(/^yielding::/)'
+threads-required = "num-test-threads"

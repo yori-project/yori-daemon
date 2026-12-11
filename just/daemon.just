@@ -75,9 +75,12 @@ daemon-test-builds:
 
 # The put folders' swap races, 2000 tries each (minutes on macOS, too slow
 # for `just check`): ignored tests, run in the coordinator's soak.
+# And typing beside a forward across a shaped link, and a lone forward's
+# throughput (about 2 minutes; the `measure_` ones beside them are run by
+# hand).
 # Tests too slow for `just check`, run in the soak.
 daemon-slow-tests: zig
-    scripts/capped.sh scripts/with-test-yori.sh cargo nextest run --locked --run-ignored only -E 'package(yori-daemon) & test(swapped_in_meanwhile)'
+    scripts/capped.sh scripts/with-test-yori.sh cargo nextest run --locked --run-ignored only -E '(package(yori-daemon) & test(swapped_in_meanwhile)) | (package(yori-net) & test(/^yielding::/) & !test(/::measure_/))'
 
 # The tests that need root, through passwordless sudo: each makes network
 # namespaces of its own and removes them however it ends, and fails (never

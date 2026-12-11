@@ -5,14 +5,17 @@
 //! code. A new file is a new `mod` line here; without it the file isn't
 //! built.
 
+mod across;
 mod address_gone;
 mod at_relay;
+mod bulk;
 mod dialing;
 mod direct;
 mod direct_pair;
 mod heal;
 mod heard;
 mod host;
+mod keystrokes;
 mod long_lived;
 mod majors;
 mod moves;
@@ -29,9 +32,11 @@ mod relayed;
 mod restart;
 mod resume;
 mod send_rule;
+mod shaped_link;
 mod sockets;
 mod straight_first;
 mod typing;
 mod unanswered;
 mod unreadable;
 mod wire;
+mod yielding;
