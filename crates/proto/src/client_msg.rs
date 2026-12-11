@@ -1,4 +1,7 @@
-//! What a client sends after the greeting.
+//! What a client sends after the greeting. One file, past the usual
+//! length, because it is one type: the protocol's list of what a client
+//! sends, an enum Rust can't split across files (and nesting its cases in
+//! enums of their own would change legacy's bytes, which number them).
 
 mod request;
 
