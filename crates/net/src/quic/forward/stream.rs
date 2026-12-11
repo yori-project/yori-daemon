@@ -4,10 +4,19 @@
 use crate::quic::Ended;
 use crate::wire::yori::forward::m1 as wire;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::time::Duration;
 use tokio::net::TcpStream;
 
 /// The most bytes of the frame each end says first: a port, or nothing.
 const MAX_FRAME: u32 = 64;
+
+/// How long a program on the machine has to close a TCP connection that
+/// [`ForwardStream::hang_up`] ended, as any program closes one whose
+/// client has finished: then it is reset.
+const HANG_UP_WITHIN: Duration = Duration::from_secs(10);
+
+/// The most bytes taken off the stream at once while it is hung up.
+const DRAINED_AT_ONCE: usize = 16 << 10;
 
 /// The stream's reset codes. `RESET`: its TCP connection was reset, or the
 /// stream is given up, so the other end resets its own.
@@ -111,6 +120,24 @@ impl ForwardStream {
         let _opened: wire::Opened = read_frame(&mut self.recv).await?;
         self.answer = Answer::Given;
         Ok(())
+    }
+
+    /// End it as a TCP client with nothing to say ends its connection:
+    /// this end finished, so the machine half-closes its TCP connection,
+    /// and what the machine's program sends read and let go until it
+    /// closes too. The program sees an ordinary close, never a reset (one
+    /// some programs log, or die of writing to); one that hasn't closed
+    /// within [`HANG_UP_WITHIN`] is reset then.
+    pub async fn hang_up(mut self) {
+        if self.send.finish().is_err() {
+            return self.close();
+        }
+        let drained = tokio::time::timeout(HANG_UP_WITHIN, async {
+            while let Ok(Some(_)) = self.recv.read_chunk(DRAINED_AT_ONCE, true).await {}
+        });
+        if drained.await.is_err() {
+            self.close();
+        }
     }
 
     /// Give it up, both ways: the machine ends the TCP connection it made.

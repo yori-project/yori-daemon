@@ -54,13 +54,16 @@ impl Daemon {
     }
 
     /// Whether something listens at `port` on the machine: a TCP
-    /// connection tried there and ended at once.
+    /// connection tried there, as every connection the forward carries
+    /// will be, and ended as a client with nothing to say ends one, so its
+    /// server sees an ordinary close, never a reset; the answer comes as
+    /// soon as the machine took it.
     async fn try_port(&self, key: PublicKey, name: &str, port: u16) -> Result<()> {
         let connection = self.forwards.to_machine(key).connection(|| self.dial_forward(key)).await;
         let connection = connection.map_err(|why| anyhow!("{why}"))?;
         let mut stream = connection.open_forward(port).await.map_err(|e| not_opened(name, port, e))?;
         stream.answered().await.map_err(|e| not_opened(name, port, e))?;
-        stream.close();
+        tokio::spawn(stream.hang_up());
         Ok(())
     }
 
