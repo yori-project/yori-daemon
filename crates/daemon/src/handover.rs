@@ -152,6 +152,8 @@ impl Daemon {
         // machine is told this one is restarting, before it execs or
         // exits, so none says it is offline meanwhile.
         self.let_go_of_the_network_to_restart().await;
+        // And its forwards: the next daemon listens at their ports.
+        self.forwards.let_go();
         if in_place {
             // The socket crosses the exec: nobody new is taken here, and
             // whoever connects waits for the next image.
@@ -316,6 +318,7 @@ impl Daemon {
             self.start_reaching(path, FIRST_RETRY, true);
         }
         self.listen_again();
+        self.reopen_forwards(self.forwards.taken_back());
         self.accepting.send_replace(true);
         log!(self.config.log, "yori: carrying on as {}, with every terminal", self.config.build);
     }

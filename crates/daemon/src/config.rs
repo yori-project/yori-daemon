@@ -91,6 +91,10 @@ pub struct Config {
     /// Listen on ports the OS picks ([`ANY_PORT_VAR`]): the harness and
     /// tests only.
     pub any_port: bool,
+    /// Where its forwards listen: this device's loopback, `127.0.0.1` and
+    /// `::1`; another loopback address alone for tests only
+    /// ([`yori_proto::test_started::FORWARD_ADDRESS_VAR`]).
+    pub forward_addresses: Vec<std::net::IpAddr>,
     /// How much its chat relay holds: [`ChatBounds::Small`] for tests
     /// only ([`chat_relay::CHAT_BOUNDS_VAR`]).
     pub chat_bounds: ChatBounds,
@@ -178,6 +182,10 @@ pub use yori_proto::test_started::PUT_BASE_VAR;
 
 pub use yori_proto::test_started::ANY_PORT_VAR;
 
+/// This device's loopback addresses, where forwards listen.
+pub const LOOPBACK: [std::net::IpAddr; 2] =
+    [std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)];
+
 /// What the log says of a daemon on the short timers
 /// ([`proto::timers::SWITCH_VAR`]).
 pub(crate) const SHORT_TIMERS_NOTE: &str =
@@ -203,6 +211,11 @@ pub const HOLDS_VAR: &str = "YORI_TEST_HOLDS";
 const TEST_LAN_NOTE: &str =
     "YORI_TEST_LAN is set: this daemon announces and looks for machines on the harness's LAN alone (for tests only)";
 
+/// What the log says of a daemon whose forwards listen elsewhere than this
+/// device's loopback.
+const FORWARD_ADDRESS_NOTE: &str = "YORI_TEST_FORWARD_ADDRESS is set: this daemon's forwards listen at that loopback \
+                                    address alone (for tests only)";
+
 /// What a daemon started with `config` says, once it listens, of each
 /// setting it runs on that is for tests only.
 pub(crate) fn for_tests_said(config: &Config) -> impl Iterator<Item = String> {
@@ -211,6 +224,7 @@ pub(crate) fn for_tests_said(config: &Config) -> impl Iterator<Item = String> {
         (proto::timers::get().is_short(), SHORT_TIMERS_NOTE),
         (config.chat_bounds == ChatBounds::Small, chat_relay::SMALL_CHAT_BOUNDS_NOTE),
         (config.lan.is_test(), TEST_LAN_NOTE),
+        (config.forward_addresses != LOOPBACK, FORWARD_ADDRESS_NOTE),
     ];
     settings.into_iter().filter(|(set, _)| *set).map(|(_, note)| note.to_string())
 }
@@ -300,6 +314,7 @@ impl Config {
             clients_files,
             identity: None,
             any_port: false,
+            forward_addresses: LOOPBACK.into(),
             chat_bounds: ChatBounds::Real,
             lan: yori_net::nearby::Lan::off(),
             pair_spacing: proto::timers::get().pair_spacing,

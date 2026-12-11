@@ -179,15 +179,17 @@ impl Daemon {
     /// What an Owner of the machine is told by itself as it connects,
     /// before anything it asks is answered: the files this daemon didn't
     /// read (first, when its client asked for them), the latest release
-    /// and, on this machine, whether direct paths are on, each kept current
-    /// for as long as what this returns is kept; and this machine's home
-    /// relay.
+    /// and, on this machine, whether direct paths are on and its forwards
+    /// (when its client asked for them), each kept current for as long as
+    /// what this returns is kept; and this machine's home relay.
     pub(crate) async fn tell_what_owners_are_told(self: &Arc<Self>, conn: &Conn) -> Vec<crate::TaskGuard> {
         let telling_files = self.tell_files_not_read(conn).await;
         let telling_release = crate::release_check::tell(&self.latest_release, conn).await;
         self.tell_home_relay(conn).await;
         let telling_paths = self.tell_direct_paths(conn).await;
-        telling_files.into_iter().chain(telling_release).chain(telling_paths).collect()
+        let telling_forwards = self.tell_forwards(conn).await;
+        let telling = telling_files.into_iter().chain(telling_release).chain(telling_paths);
+        telling.chain(telling_forwards).collect()
     }
 
     /// Tell `conn` this machine's home relay, before anything it asks is

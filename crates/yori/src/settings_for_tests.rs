@@ -1,7 +1,8 @@
 //! What a daemon a test started does differently. A test says it started a
 //! daemon ([`yori_daemon::TEST_STARTED_VAR`]), and only such a daemon takes the
-//! settings for tests: ports the OS picks, the harness's LAN, the short
-//! timers, a chat relay that holds little and the addresses it tells, each
+//! settings for tests: ports the OS picks, where its forwards listen, the
+//! harness's LAN, the short timers, a chat relay that holds little and the
+//! addresses it tells, each
 //! said in its log as for tests only, and holds a test asks for
 //! ([`Holds`]). A daemon a person started takes none of them, and says it
 //! ignored each one set. A daemon a test started also never asks the real
@@ -11,6 +12,7 @@
 use yori_daemon::{ChatBounds, Config};
 use yori_net::nearby::{Lan, TEST_LAN_VAR};
 use yori_net::relay::{TEST_ADDRESSES_VAR, tell_found_addresses};
+use yori_proto::test_started::FORWARD_ADDRESS_VAR;
 use yori_proto::timers;
 
 /// Who started a daemon, as its environment says.
@@ -76,6 +78,9 @@ pub fn take(config: &mut Config) -> ForTests {
     config.chat_bounds = started.takes(yori_daemon::CHAT_BOUNDS_VAR, bounds).unwrap_or(ChatBounds::Real);
     let asked_lan = std::env::var_os(TEST_LAN_VAR).map(|_| Lan::from_env());
     config.lan = lan(started, started.takes(TEST_LAN_VAR, asked_lan));
+    if let Some(at) = started.takes(FORWARD_ADDRESS_VAR, std::env::var(FORWARD_ADDRESS_VAR).ok()) {
+        config.forward_addresses = vec![forward_address(&at)];
+    }
     let listed = std::env::var_os(TEST_ADDRESSES_VAR).map(|_| ());
     if started.takes(TEST_ADDRESSES_VAR, listed).is_none() {
         tell_found_addresses();
@@ -126,6 +131,16 @@ fn read_a_line_of_stdin() -> std::io::Result<()> {
     let mut byte = [0u8];
     while (&*stdin).read(&mut byte)? == 1 && byte[0] != b'\n' {}
     Ok(())
+}
+
+/// The loopback address a test's daemon's forwards listen at alone. One
+/// that isn't a loopback address can't be: the daemon refuses to start, as
+/// a forward must never listen where another device reaches it.
+fn forward_address(at: &str) -> std::net::IpAddr {
+    match at.parse::<std::net::IpAddr>() {
+        Ok(ip) if ip.is_loopback() => ip,
+        _ => panic!("{FORWARD_ADDRESS_VAR}={at:?} isn't a loopback address"),
+    }
 }
 
 /// Where the daemon announces and looks for machines: the

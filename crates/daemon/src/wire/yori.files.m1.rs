@@ -1367,9 +1367,52 @@ pub struct RestartFile {
     /// Present when the next daemon carries the events on.
     #[prost(message, optional, tag = "4")]
     pub events: ::core::option::Option<restart_file::Carried>,
+    /// The forwards the daemon held, by machine: the next one listens for
+    /// them again.
+    #[prost(message, repeated, tag = "5")]
+    pub forwards: ::prost::alloc::vec::Vec<restart_file::ForwardedMachine>,
 }
 /// Nested message and enum types in `RestartFile`.
 pub mod restart_file {
+    /// One machine's forwards, by its key (32 bytes).
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct ForwardedMachine {
+        #[prost(bytes = "vec", tag = "1")]
+        pub key: ::prost::alloc::vec::Vec<u8>,
+        #[prost(message, repeated, tag = "2")]
+        pub ports: ::prost::alloc::vec::Vec<forwarded_machine::ForwardedPort>,
+    }
+    /// Nested message and enum types in `ForwardedMachine`.
+    pub mod forwarded_machine {
+        /// One of its ports, 1 to 65535, and the port here it listened at.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+        pub struct ForwardedPort {
+            #[prost(uint32, tag = "1")]
+            pub port: u32,
+            #[prost(uint32, tag = "2")]
+            pub local: u32,
+        }
+        impl ::prost::Name for ForwardedPort {
+            const NAME: &'static str = "ForwardedPort";
+            const PACKAGE: &'static str = "yori.files.m1";
+            fn full_name() -> ::prost::alloc::string::String {
+                "yori.files.m1.RestartFile.ForwardedMachine.ForwardedPort".into()
+            }
+            fn type_url() -> ::prost::alloc::string::String {
+                "/yori.files.m1.RestartFile.ForwardedMachine.ForwardedPort".into()
+            }
+        }
+    }
+    impl ::prost::Name for ForwardedMachine {
+        const NAME: &'static str = "ForwardedMachine";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.RestartFile.ForwardedMachine".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.RestartFile.ForwardedMachine".into()
+        }
+    }
     /// The build that saved the file.
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct Build {

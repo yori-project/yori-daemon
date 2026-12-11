@@ -116,7 +116,7 @@ impl Daemon {
         mut answers: mpsc::Receiver<(u64, bool)>,
     ) -> Result<Dialed> {
         let dialer =
-            Dialer::new(me.clone(), self.pairing_timers()).patience(pair::message_time()).placed(self.relay_places());
+            Dialer::new(me.clone(), self.dial_timers()).patience(pair::message_time()).placed(self.relay_places());
         #[cfg(feature = "test-hooks")]
         let dialer = match self.config.pairing_offers {
             Some(names) => dialer.offering(names),

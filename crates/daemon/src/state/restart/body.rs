@@ -3,7 +3,7 @@
 //! terminals together, by its instance id, so every screen has a key of
 //! its own; read back, the screens come holder by holder.
 
-use super::{Carried, Restart, SavedBy, SavedImage, SavedScreen};
+use super::{Carried, Restart, SavedBy, SavedForward, SavedImage, SavedScreen};
 use crate::agent::{Record, SavedRecords, Writer};
 use crate::file_body::{in_range, required};
 use anyhow::{Context as _, Result, bail};
@@ -26,7 +26,33 @@ pub(super) fn to_wire(restart: &Restart) -> wire::RestartFile {
         saved_by: Some(wire::Build { release, build }),
         holders,
         events: restart.events.map(|c| wire::Carried { epoch: c.epoch, seq: c.seq }),
+        forwards: forwards_to_wire(&restart.forwards),
     }
+}
+
+/// The forwards, kept together by machine as the schema has them.
+fn forwards_to_wire(forwards: &[SavedForward]) -> Vec<wire::ForwardedMachine> {
+    let mut machines: Vec<wire::ForwardedMachine> = Vec::new();
+    for f in forwards {
+        let port = wire::ForwardedPort { port: f.port.into(), local: f.local.into() };
+        match machines.iter_mut().find(|m| m.key == f.key) {
+            Some(machine) => machine.ports.push(port),
+            None => machines.push(wire::ForwardedMachine { key: f.key.to_vec(), ports: vec![port] }),
+        }
+    }
+    machines
+}
+
+fn forwards_from_wire(machines: Vec<wire::ForwardedMachine>) -> Result<Vec<SavedForward>> {
+    let mut forwards = Vec::new();
+    for machine in machines {
+        let key: [u8; 32] =
+            machine.key.try_into().map_err(|_| anyhow::anyhow!("a forwarded machine's key isn't 32 bytes"))?;
+        for p in machine.ports {
+            forwards.push(SavedForward { key, port: in_range(p.port, "port")?, local: in_range(p.local, "local")? });
+        }
+    }
+    Ok(forwards)
 }
 
 /// A restart file's body as Yori's own.
@@ -45,6 +71,7 @@ pub(super) fn from_wire(file: wire::RestartFile) -> Result<Restart> {
         saved_by: SavedBy { release: saved_by.release, build: saved_by.build },
         screens,
         events: file.events.map(|c| Carried { epoch: c.epoch, seq: c.seq }),
+        forwards: forwards_from_wire(file.forwards)?,
     })
 }
 
@@ -198,6 +225,8 @@ fn needs_from_wire(needs: i32) -> Result<AgentNeeds> {
 /// it, by their own names.
 mod wire {
     pub(super) use crate::wire::yori::files::m1::RestartFile;
+    pub(super) use crate::wire::yori::files::m1::restart_file::ForwardedMachine;
+    pub(super) use crate::wire::yori::files::m1::restart_file::forwarded_machine::ForwardedPort;
     pub(super) use crate::wire::yori::files::m1::restart_file::holder_screens::TerminalScreen;
     pub(super) use crate::wire::yori::files::m1::restart_file::holder_screens::terminal_screen::agent_records::agent_record::{
         AgentNeeds, AgentState,

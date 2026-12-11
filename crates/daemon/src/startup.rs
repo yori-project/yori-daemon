@@ -152,6 +152,7 @@ impl Daemon {
             trust_changed: watch::channel(0).0,
             listened_as_of: watch::channel(0).0,
             listening: Mutex::new(network::Listening::default()),
+            forwards: crate::forwards::Forwards::new(config.forward_addresses.clone()),
             pairings: Mutex::new(pairing::Pairings::default()),
             invites: invites::Invites::default(),
             join_refusals,

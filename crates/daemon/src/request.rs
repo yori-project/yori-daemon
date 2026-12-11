@@ -96,6 +96,7 @@ impl Daemon {
                 return self.invite(conn, id, crate::invites::Invited::nearby(&session, role, expires)).await;
             }
             ClientMsg::Relay(ask) => return self.relay_ask(conn, ask).await,
+            ClientMsg::Forwarding(ask) => return self.forward_ask(conn, ask).await,
             ClientMsg::InviteWait { id, invite } => return self.invite_wait(conn, id, invite).await,
             ClientMsg::Invites { id } => ServerMsg::Invites { id, invites: self.invites_info(conn)? },
             ClientMsg::InviteRemove { id, invite } => {

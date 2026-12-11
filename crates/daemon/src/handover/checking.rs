@@ -24,10 +24,12 @@ impl Daemon {
     pub(super) async fn checked(&self, successor: &Successor, home: &Path) -> Result<state::Restart> {
         let all = self.sessions.lock().unwrap().running();
         let saved_by = state::SavedBy::from(&self.config.build);
+        let forwards = self.forwards.saved();
         // Snapshots (whole scrollbacks), and the file they make: off the
         // async threads.
         let (restart, on_disk) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let restart = state::Restart { saved_by, screens: all.iter().map(|t| t.saved()).collect(), events: None };
+            let screens = all.iter().map(|t| t.saved()).collect();
+            let restart = state::Restart { saved_by, screens, events: None, forwards };
             let on_disk = state::restart_on_disk(&restart)?;
             Ok((restart, on_disk))
         })
