@@ -6,14 +6,11 @@ use crate::Conn;
 use crate::ls::list;
 use crate::machines::Target;
 use anyhow::{Result, bail};
-use yori_proto::{ClientMsg, Port, ServerMsg, SessionInfo, capability};
+use yori_proto::{ClientMsg, Port, ServerMsg, SessionInfo};
 
 /// `yori ports`: on this machine, or the one `machine` names.
 pub(crate) async fn ports(machine: Option<&str>, all: bool, dials: &yori_client::Dials) -> Result<()> {
     let mut conn = Target::of(machine).await?.connect(dials).await?;
-    if !conn.capabilities.iter().any(|c| c == capability::PORTS) {
-        bail!("the daemon there doesn't tell ports: it is of an older release (`yori update` updates it)");
-    }
     let lines = if all { every_port(&mut conn).await? } else { terminals_ports(&list(&mut conn).await?) };
     for line in lines {
         println!("{line}");

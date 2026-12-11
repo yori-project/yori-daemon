@@ -1693,8 +1693,7 @@ falls back to the current thing: each refusal says why and changes nothing.
   and that only an owner of the machine is told them: a member is told
   none. `--all`: every TCP port your programs there listen on, in a
   terminal or not, one a line (`0.0.0.0:5432`), looked up when asked;
-  refused to a member. A daemon of a release before 0.1.4 doesn't tell
-  ports: `yori ports` says so.
+  refused to a member.
 - `yori kill <session>/<terminal>`: end one; `yori kill <session>` when it
   has one. With several it is refused, listing them; `yori kill <session>
   --all` ends every running one and says how many (`ended 3 terminals in
