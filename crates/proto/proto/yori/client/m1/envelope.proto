@@ -9,9 +9,9 @@
 // number: the first frames 3 to 9, sessions and terminals 10 to 59,
 // machines, trust and invites 60 to 109, and each next area the next 50.
 // Taken: chat 110 to 159, structure 160 to 209, the hand-over 210 to 259,
-// history 260 to 309, and orchestration, worktrees, files, updates and
-// leaving a session for good 310 to 359. An area's messages are in its own
-// files.
+// history 260 to 309, orchestration, worktrees, files, updates and
+// leaving a session for good 310 to 359, and forwards 360 to 409. An
+// area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -22,6 +22,7 @@ import "yori/client/m1/chat.proto";
 import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
 import "yori/client/m1/files.proto";
+import "yori/client/m1/forwards.proto";
 import "yori/client/m1/handover.proto";
 import "yori/client/m1/history.proto";
 import "yori/client/m1/invites.proto";
@@ -152,6 +153,10 @@ message ToDaemon {
     LastUpdate last_update = 325;
     // Leaving a session for good: a request on channel 0.
     LeaveForGood leave_for_good = 326;
+    // Forwards: requests on channel 0.
+    Forward forward = 360;
+    StopForward stop_forward = 361;
+    Forwards forwards = 362;
   }
 }
 
@@ -285,5 +290,10 @@ message FromDaemon {
     // the machine.
     LastUpdateReport last_update = 327;
     LatestRelease release = 328;
+    // Forwards: channel 0; `forwards_changed` with no id, news to an Owner
+    // of the machine on its own socket.
+    Forwarded forwarded = 360;
+    ForwardList forward_list = 361;
+    ForwardList forwards_changed = 362;
   }
 }

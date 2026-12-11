@@ -17,7 +17,7 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 1] = [("FilesNotRead", "0.1.3")];
+const ADDED: [(&str, &str); 2] = [("FilesNotRead", "0.1.3"), ("Forwarding", "0.1.4")];
 
 /// The golden bytes of the release that added the message `name`.
 fn golden_for(name: &str) -> yori_golden::GoldenFolder {

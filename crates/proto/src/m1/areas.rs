@@ -39,6 +39,7 @@ const AREAS: &[Area] = &[
     super::files::AREA,
     super::updates::AREA,
     super::leaving::AREA,
+    super::forwards::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each
