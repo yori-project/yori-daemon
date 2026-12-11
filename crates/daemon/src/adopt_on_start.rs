@@ -322,6 +322,15 @@ pub(crate) struct Unanswered {
     pub(crate) never: bool,
 }
 
+impl Unanswered {
+    /// The holder of `link`, which ran `terminals`, saying `problem` until
+    /// it answers.
+    pub(crate) fn of(link: &Link, terminals: Vec<Arc<Terminal>>, problem: String) -> Unanswered {
+        let info = HolderInfo { terminals: 0, problem: Some(problem), ..link.holder_info() };
+        Unanswered { info, terminals, instance: Some(link.hello.instance), never: false }
+    }
+}
+
 /// The link to a holder on `path` that isn't answering, as saved screen
 /// `s` knew it, its pid from its socket's name.
 fn unanswered_link(path: &Path, s: &SavedScreen) -> Arc<Link> {

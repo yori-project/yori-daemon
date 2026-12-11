@@ -11,13 +11,14 @@ use crate::ports::Taken;
 use crate::task_guard::TaskGuard;
 use crate::terminal::Terminal;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::AsyncRead;
+use yori_proto as proto;
 use yori_proto::holder::Held;
-use yori_proto::{self as proto, HolderInfo};
 
 /// The first wait before trying a holder again; each try that fails
 /// doubles it, up to `holder_retry_most` ([`proto::timers`], 5 s).
@@ -250,29 +251,19 @@ impl Daemon {
                 proto::timers::get().holder_retry_most.as_secs_f64()
             );
         }
-        self.reach_later(link, path, terminals, wait, format!("its connection broke ({why}); reaching it again"));
+        let problem = format!("its connection broke ({why}); reaching it again");
+        self.reach_later(path, Unanswered::of(link, terminals, problem), wait);
     }
 
-    /// Reach the holder of `link` (on `path`) again after `wait`, for
-    /// `terminals`, saying `problem` until it answers.
-    pub(crate) fn reach_later(
-        &self,
-        link: &Arc<Link>,
-        path: PathBuf,
-        terminals: Vec<Arc<Terminal>>,
-        wait: Duration,
-        problem: String,
-    ) {
-        let info = HolderInfo { terminals: 0, problem: Some(problem), ..link.holder_info() };
-        let mut unanswered = self.holders.unanswered.lock().unwrap();
-        let u = unanswered.entry(path.clone()).or_insert(Unanswered {
-            info,
-            terminals: Vec::new(),
-            instance: Some(link.hello.instance),
-            never: false,
-        });
-        u.terminals.extend(terminals);
-        drop(unanswered);
+    /// Reach `holder` (on `path`) again after `wait`: its terminals join
+    /// those that wait for it already, if it is waited for.
+    pub(crate) fn reach_later(&self, path: PathBuf, holder: Unanswered, wait: Duration) {
+        match self.holders.unanswered.lock().unwrap().entry(path.clone()) {
+            Entry::Occupied(mut waited) => waited.get_mut().terminals.extend(holder.terminals),
+            Entry::Vacant(new) => {
+                new.insert(holder);
+            }
+        }
         self.start_reaching(path, wait, false);
     }
 

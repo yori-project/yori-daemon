@@ -9,6 +9,7 @@ mod files_found;
 pub(crate) mod handover_state;
 pub(crate) mod successor;
 
+use crate::adopt_on_start::Unanswered;
 use crate::config::Launch;
 use crate::link::Link;
 use crate::log::log;
@@ -320,7 +321,7 @@ impl Daemon {
                 Some(path) if !terminals.is_empty() => {
                     again.insert(path.clone());
                     let why = format!("the daemon let go of it to restart in place, which failed ({why})");
-                    self.reach_later(&link, path, terminals, Duration::ZERO, why);
+                    self.reach_later(path, Unanswered::of(&link, terminals, why), Duration::ZERO);
                 }
                 // A holder with nothing to run exits by itself; an
                 // in-process one isn't let go of in place.
