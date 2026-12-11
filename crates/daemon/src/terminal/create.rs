@@ -2,13 +2,13 @@
 //! as the sessions file kept it, and a kept one whose program is lost.
 
 use super::event::Ending;
-use super::{FirstScreen, InHolder, Place, Seat, State, Terminal};
+use super::{Exited, FirstScreen, InHolder, Place, Seat, State, Terminal};
 use crate::grant::RecordedStarter;
 use crate::link::Link;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
-use yori_vt::{Screen, clipboard};
+use yori_vt::clipboard;
 
 impl Terminal {
     /// The terminal whose program runs `in_holder`, at `place`, showing
@@ -46,22 +46,14 @@ impl Terminal {
         place: Place,
         started_by: RecordedStarter,
         command: String,
-        screen: Screen,
-        approximate: Option<String>,
-        code: Option<u32>,
-        order: u64,
+        last: FirstScreen,
+        exited: Exited,
     ) -> Arc<Self> {
-        let t = Terminal::new(
-            place,
-            started_by,
-            command,
-            InHolder { link: Link::ended(), id: 0 },
-            FirstScreen { screen, applied: 0, approximate },
-        );
+        let t = Terminal::new(place, started_by, command, InHolder { link: Link::ended(), id: 0 }, last);
         {
             let mut state = t.state.lock().unwrap();
-            state.ended = Some(Ending::Exited(code));
-            state.exit_order = Some(order);
+            state.ended = Some(Ending::Exited(exited.code));
+            state.exit_order = Some(exited.order);
         }
         t
     }
@@ -70,20 +62,8 @@ impl Terminal {
     /// listed `lost (kept)` with `screen`, as one lost while
     /// the daemon runs: it comes back as a fresh shell when the daemon
     /// next starts.
-    pub fn lost_kept_at(
-        place: Place,
-        started_by: RecordedStarter,
-        command: String,
-        screen: Screen,
-        approximate: Option<String>,
-    ) -> Arc<Self> {
-        let t = Terminal::new(
-            place,
-            started_by,
-            command,
-            InHolder { link: Link::ended(), id: 0 },
-            FirstScreen { screen, applied: 0, approximate },
-        );
+    pub fn lost_kept_at(place: Place, started_by: RecordedStarter, command: String, last: FirstScreen) -> Arc<Self> {
+        let t = Terminal::new(place, started_by, command, InHolder { link: Link::ended(), id: 0 }, last);
         {
             let mut state = t.state.lock().unwrap();
             state.keep = true;

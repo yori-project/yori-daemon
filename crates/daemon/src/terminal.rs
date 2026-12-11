@@ -314,6 +314,13 @@ pub struct FirstScreen {
     pub approximate: Option<String>,
 }
 
+/// How a terminal kept as exited ended: its program's exit code, if it
+/// had one, and its place among its session's exited terminals.
+pub struct Exited {
+    pub code: Option<u32>,
+    pub order: u64,
+}
+
 /// Where a terminal belongs: its own id, its session (id and name), its
 /// number there and its own name, if any. None of it ever changes.
 #[derive(Clone, Debug, PartialEq, Eq)]

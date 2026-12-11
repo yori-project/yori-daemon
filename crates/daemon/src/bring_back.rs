@@ -4,7 +4,7 @@
 
 use crate::log::log;
 use crate::state::TerminalEntry;
-use crate::terminal::{Terminal, new_screen};
+use crate::terminal::{Exited, FirstScreen, Terminal, new_screen};
 use crate::{Daemon, holder, session, state, test_hooks};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -169,8 +169,9 @@ impl Daemon {
             None => Some("its last screen wasn't kept across the restart (too big, or its file is gone)".to_string()),
         };
         let (place, _) = self.sessions.lock().unwrap().begin_adopted(Some(kept), "");
-        let t =
-            Terminal::exited_at(place, entry.started_by, entry.command, screen, approximate, ended.code, ended.order);
+        let last = FirstScreen { screen, applied: 0, approximate };
+        let exited = Exited { code: ended.code, order: ended.order };
+        let t = Terminal::exited_at(place, entry.started_by, entry.command, last, exited);
         t.set_parent(entry.parent, entry.outlive);
         t.show_starter(self.starter_shown(entry.started_by, entry.started_name));
         t.started_in(entry.folder);
