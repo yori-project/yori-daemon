@@ -8,7 +8,7 @@ use std::time::Duration;
 /// How long a machine with nothing happening is watched for lookups.
 const IDLE: Duration = Duration::from_secs(2);
 
-/// S-147: a server started in a terminal is told to the machine's Owner within a second, with its port, and so is its stopping, though nothing is printed; a member of the session is told no ports and refused the machine's; the daemon looks nothing up while nothing happens.
+/// S-147: A server started in a terminal is told to the machine's owner within a second, and told gone when it stops; a member is told no ports and refused the list of them; no lookup runs while the terminal is idle.
 #[scenario(id = "S-147", tags = ["fast", "ports", "protocol"])]
 async fn a_terminals_ports_are_told_to_the_machines_owners(w: &mut World) -> Result<()> {
     // An editor here, so the machine runs in-process.
