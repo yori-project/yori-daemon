@@ -7,6 +7,7 @@ use crate::file_body::say_replaced;
 use crate::grant::RecordedStarter;
 use crate::link::{Handshake, Introduced, Link, Unspoken};
 use crate::log::log;
+use crate::ports::Taken;
 use crate::reaching::FIRST_RETRY;
 use crate::state::SavedScreen;
 use crate::terminal::{self, Terminal, new_screen};
@@ -213,7 +214,7 @@ impl Daemon {
                 t.address()
             );
             self.sessions.lock().unwrap().started(t.clone());
-            self.watch_ports_of(&t, (s.instance, s.terminal));
+            self.watch_ports_of(&t, (s.instance, s.terminal), Taken::Unreachable);
             self.rerecord(std::slice::from_ref(&t));
             self.waits_for_its_holder(&path, t, (s.instance, &s.holder));
         }

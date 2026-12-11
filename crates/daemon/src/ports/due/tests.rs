@@ -9,6 +9,12 @@ fn output_is_looked_at_a_moment_later() {
 }
 
 #[test]
+fn a_start_is_looked_at_a_moment_later_as_nothing_listens_yet() {
+    let now = Instant::now();
+    assert_eq!(next_look(Why::Started, now, None, None, AFTER), now + AFTER);
+}
+
+#[test]
 fn an_end_or_a_takeover_is_looked_at_at_once() {
     let now = Instant::now();
     assert_eq!(next_look(Why::Ended, now, None, None, AFTER), now);

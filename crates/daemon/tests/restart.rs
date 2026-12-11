@@ -21,6 +21,7 @@ use crate::support;
 mod bring_back;
 mod holder_majors;
 mod legacy_unrecorded;
+mod ports;
 mod state_files;
 mod successor_check;
 use support::hand_over::{Asker, successor_of};

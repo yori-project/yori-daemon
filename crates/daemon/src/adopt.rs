@@ -5,6 +5,7 @@
 use crate::grant::RecordedStarter;
 use crate::link::Link;
 use crate::log::log;
+use crate::ports::Taken;
 use crate::state::{SavedScreen, TerminalEntry};
 use crate::terminal::{Place, Terminal, new_screen};
 use crate::{Daemon, agent, session, state, terminal, test_hooks};
@@ -108,7 +109,7 @@ impl Daemon {
             self.lost.lock().unwrap().push(t.address());
             return;
         }
-        self.watch_ports_of(&t, (link.hello.instance, h.id));
+        self.watch_ports_of(&t, (link.hello.instance, h.id), Taken::Running { program: h.pid });
         // A terminal of a build from before sessions has a session now: kept.
         self.rerecord(std::slice::from_ref(&t));
         if nudge {

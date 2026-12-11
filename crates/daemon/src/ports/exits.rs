@@ -37,14 +37,11 @@ impl Exits {
         }
     }
 
-    /// Returns once one of them has ended (at once if one had already).
-    pub(super) async fn ended(&self) {
-        let Some(queue) = &self.queue else { return };
-        // An error from the runtime is no end: waiting goes on, as for
-        // anything else, until output or the next lookup.
-        if queue.readable().await.is_err() {
-            std::future::pending::<()>().await;
-        }
+    /// Returns once one of them has ended (at once if one had already); an
+    /// error if the runtime can no longer wait on them.
+    pub(super) async fn ended(&self) -> std::io::Result<()> {
+        let Some(queue) = &self.queue else { return Ok(()) };
+        queue.readable().await.map(drop)
     }
 }
 

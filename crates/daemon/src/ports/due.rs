@@ -5,14 +5,16 @@ use std::time::{Duration, Instant};
 
 /// Why a terminal's ports may have changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Why {
+pub(crate) enum Why {
     /// Its program wrote output: a server says it is ready as it starts
     /// listening, so it is looked at a moment later.
     Output,
     /// A process holding one of its ports ended: its socket may be closed.
     Ended,
-    /// The daemon took it over (started it, or adopted it across a
-    /// restart): what it listens on is read once.
+    /// Its program started: as for output, nothing listens yet.
+    Started,
+    /// The daemon took a running one over (adopted it across a restart,
+    /// or reached its holder again): what it listens on is read at once.
     Taken,
 }
 
@@ -27,7 +29,7 @@ pub(super) fn next_look(
     after: Duration,
 ) -> Instant {
     let wanted = match why {
-        Why::Output => now + after,
+        Why::Output | Why::Started => now + after,
         Why::Ended | Why::Taken => now,
     };
     let allowed = last.map_or(wanted, |last| wanted.max(last + after));

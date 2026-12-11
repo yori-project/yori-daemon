@@ -1704,24 +1704,34 @@ programs listen on, so a client offers them without asking on a timer
   process of the terminal listens on, IPv4 or IPv6, with the address it
   listens at (`Port { port, address }`, the address 4 or 16 bytes, all
   zeros for every address), by port then address, at most 256. A
-  terminal's processes are those in its cgroup, or, with no cgroups,
-  those carrying its terminal token or in its program's Unix session
-  (sessions.md, Lifetime), at most 4096 of them; none once its program
-  has ended. In each snapshot and listing to an Owner of the machine;
+  terminal's processes are those in its cgroup (at most 4096, its cap),
+  else its program and every process descended from it, its program as
+  the daemon started it or its holder says it; else, while neither says
+  it, those carrying its terminal token (sessions.md, Lifetime); none
+  once its program has ended. A lookup that finds more than 4096 fails
+  rather than tell part. Never told: a server run under `sudo` (another
+  user's process), a port Docker publishes (its daemon's), a process
+  that leaves the program's tree without a cgroup (its parent ended, as
+  `(server &)` and `setsid` leave it), and one moved out of the
+  terminal's cgroup (`systemd-run --scope`). In each snapshot and
+  listing to an Owner of the machine;
   when they change, as `TerminalPorts` to an Owner's subscription whose
   hello listed `"ports"` (another Owner's client is sent the terminal's
   listing in its place, below).
-- **When it looks.** Once as the daemon takes the terminal over (it
-  started it, adopted it across a restart, or reached its holder again);
-  a quarter of a second after its program writes output (a server says
-  it is ready as it starts listening); and at once when a process holding
+- **When it looks.** A quarter of a second after its program starts or
+  writes output (a server says it is ready as it starts listening); at
+  once as the daemon takes a running one over (adopted across a restart,
+  or its holder reached again); and at once when a process holding
   one of its ports ends; at most once a quarter second for each terminal (`timers`'
   `ports_look_after`). Never on a timer: an idle machine looks nothing
   up. On Linux it reads the listening sockets through the kernel's socket
   diagnostics (netlink `sock_diag`) and matches their inodes to the
   terminal's processes' open descriptors (`/proc/<pid>/fd`); on macOS it
-  reads each process's sockets through libproc. A lookup that fails is
-  said once in the daemon's log, and tells no ports.
+  reads each process's sockets through libproc. Every descriptor of the
+  terminal's processes is read. A lookup that fails tells nothing: the
+  ports told stand, the processes holding them stay watched, and the
+  next look tries again. Failures are said in the daemon's log, a
+  different one at once, the same one again at most once a minute.
 - **`Ports { id }`.** An Owner of the machine only (a member is refused:
   `only an owner of this machine is told the ports its programs listen
   on`): every TCP port this user's processes on the machine listen on,
@@ -1730,8 +1740,7 @@ programs listen on, so a client offers them without asking on a timer
   is never sent `TerminalPorts`. An Owner's is sent, under its `seq`, the
   terminal's `Terminal` change in its place (its listing as it is then),
   so its numbering has no gap: a client of 0.1.3 skips the listing's
-  `ports`, and legacy carries none. `yori ports` says a daemon without
-  `"ports"` is of an older release.
+  `ports`, and legacy carries none.
 
 ### Capabilities
 

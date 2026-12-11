@@ -251,13 +251,6 @@ pub fn marked(token: Option<&str>, session: Option<Session>, spare: &[u32]) -> V
     Mark::new(token, session).map(|m| m.find(spare)).unwrap_or_default()
 }
 
-/// Those of `pids` that are this user's and carry `token` or are in
-/// `session`, as [`marked`] would find them.
-pub fn marked_among(token: Option<&str>, session: Option<Session>, pids: &[u32]) -> Vec<u32> {
-    let Some(mark) = Mark::new(token, session) else { return Vec::new() };
-    pids.iter().copied().filter(|&pid| mark.holds(pid)).collect()
-}
-
 /// Every process of this user. Bounded ([`MAX_PROCESSES`]).
 pub fn of_this_user() -> Vec<u32> {
     platform::pids().into_iter().filter(|&pid| platform::same_user(pid)).collect()
@@ -385,6 +378,8 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "sweep/platform_macos.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+pub use platform::parent_of;
 
 pub mod program_token;
 

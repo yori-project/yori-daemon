@@ -7,6 +7,7 @@ use crate::adopt::{restore, running_first};
 use crate::adopt_on_start::Unanswered;
 use crate::link::{Handshake, Introduced, Link, Unspoken};
 use crate::log::log;
+use crate::ports::Taken;
 use crate::task_guard::TaskGuard;
 use crate::terminal::Terminal;
 use std::collections::BTreeMap;
@@ -314,7 +315,7 @@ impl Daemon {
             } else {
                 s.reached();
                 // Its record may only now be made again.
-                self.watch_ports_of(&s, (link.hello.instance, h.id));
+                self.watch_ports_of(&s, (link.hello.instance, h.id), Taken::Running { program: h.pid });
             }
         }
         // Not in the holder any more: gone with no exit status.

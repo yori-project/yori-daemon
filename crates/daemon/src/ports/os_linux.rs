@@ -1,7 +1,8 @@
 //! Linux: the listening TCP sockets from the kernel's socket diagnostics
 //! (netlink `sock_diag`, IPv4 and IPv6), matched to the socket inodes in
-//! each process's `/proc/<pid>/fd`; and a process's end through a pidfd,
-//! many watched at once through one epoll descriptor.
+//! each process's `/proc/<pid>/fd`; a process's children from
+//! `/proc/<pid>/task/<tid>/children`; and a process's end through a
+//! pidfd, many watched at once through one epoll descriptor.
 
 use super::exits::ExitQueue;
 use super::inodes::{self, Listening};
@@ -11,18 +12,16 @@ use std::collections::BTreeSet;
 use std::io;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 
-/// The most of a process's descriptors looked at.
-const MAX_FDS: usize = 4096;
-/// The most descriptors looked at in one lookup, over every process.
-const MAX_FDS_IN_ALL: usize = 1 << 16;
 /// The most listening sockets read from the kernel: past this, the
 /// lookup fails rather than tell part of them.
 const MAX_LISTENING: usize = 1 << 16;
 /// The room for one datagram of the kernel's answer.
 const DATAGRAM: usize = 64 << 10;
 
-/// The ports `pids` listen on, each with a process holding it. Nothing is
-/// read of a process while this user listens on nothing.
+/// The ports `pids` listen on, each with a process holding it: every
+/// descriptor of each is looked at, as a port held past any budget would
+/// go untold. Nothing is read of a process while this user listens on
+/// nothing.
 pub(super) fn held(pids: &[u32]) -> io::Result<Vec<Held>> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
@@ -30,9 +29,22 @@ pub(super) fn held(pids: &[u32]) -> io::Result<Vec<Held>> {
     if sockets.is_empty() {
         return Ok(Vec::new());
     }
-    let mut budget = MAX_FDS_IN_ALL;
-    let holding = pids.iter().flat_map(|&pid| socket_inodes(pid, &mut budget).into_iter().map(move |i| (pid, i)));
+    let holding = pids.iter().flat_map(|&pid| socket_inodes(pid).into_iter().map(move |i| (pid, i)));
     Ok(inodes::held(&sockets, holding.collect::<Vec<_>>()))
+}
+
+/// What says each process's children: its threads' `children` lists. A
+/// process gone meanwhile has none. An error on a kernel that keeps no
+/// such lists, rather than tell a program alone.
+pub(super) fn children() -> io::Result<impl FnMut(u32) -> Vec<u32>> {
+    if !std::path::Path::new("/proc/thread-self/children").exists() {
+        return Err(io::Error::other("this kernel doesn't list a process's children (CONFIG_PROC_CHILDREN)"));
+    }
+    Ok(|pid| {
+        let Ok(threads) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
+        let lists = threads.flatten().filter_map(|t| std::fs::read_to_string(t.path().join("children")).ok());
+        lists.flat_map(|list| list.split_whitespace().filter_map(|c| c.parse().ok()).collect::<Vec<u32>>()).collect()
+    })
 }
 
 /// A queue that is readable once one of `pids` has ended: an epoll
@@ -115,20 +127,12 @@ fn read_answer(netlink: &OwnedFd, sockets: &mut Vec<Listening>) -> io::Result<()
     }
 }
 
-/// The socket inodes `pid` holds open, as far as `budget` goes (each
-/// descriptor looked at spends one). A process gone meanwhile holds none.
-fn socket_inodes(pid: u32, budget: &mut usize) -> Vec<u64> {
+/// The socket inodes `pid` holds open, every one. A process gone
+/// meanwhile, or another user's, holds none that can be read.
+fn socket_inodes(pid: u32) -> Vec<u64> {
     let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return Vec::new() };
-    let mut found = Vec::new();
-    for fd in fds.take(MAX_FDS).flatten() {
-        if *budget == 0 {
-            break;
-        }
-        *budget -= 1;
-        let Ok(link) = std::fs::read_link(fd.path()) else { continue };
-        found.extend(inodes::socket_inode(link.as_os_str().as_encoded_bytes()));
-    }
-    found
+    let links = fds.flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok());
+    links.filter_map(|link| inodes::socket_inode(link.as_os_str().as_encoded_bytes())).collect()
 }
 
 #[cfg(test)]
