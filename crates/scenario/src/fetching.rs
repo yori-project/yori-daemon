@@ -15,8 +15,11 @@
 //! - **Each file** is fetched under a temporary name in its folder and
 //!   renamed into place once it checks, so two runners at once never read
 //!   half a file, and a runner killed mid-fetch leaves no name in the cache.
+//!   Each is a build a run starts, so it is handed out executable, a kept
+//!   one too: a release's list doesn't say a file's mode.
 
 use anyhow::{Context as _, Result};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use yori_release::{Program, PublicKey, SIGNATURE, SUMS, Sums, Which};
@@ -146,17 +149,32 @@ async fn kept_list(source: &Source, program: Program, which: &Which, dir: &Path)
     yori_release::checked(&source.key, program, which, &sums, &signature).ok()
 }
 
-/// The release's file `name`, from `dir` when it is kept there and matches
-/// `sums`, else fetched under a temporary name and renamed into place.
+/// The release's file `name`, executable, from `dir` when it is kept there
+/// and matches `sums`, else fetched under a temporary name, made executable
+/// and only then renamed into place, so no runner ever finds it in place
+/// and not executable.
 async fn kept_or_fetched_file(source: &Source, sums: &Sums, name: &str, dir: &Path) -> Result<PathBuf> {
     let kept = dir.join(name);
     if tokio::fs::try_exists(&kept).await? && sums.sha(name) == Some(yori_release::sha256_of(&kept).await?.as_str()) {
+        // An earlier fetcher may have left it without the mode.
+        made_executable(&kept).await?;
         return Ok(kept);
     }
     let fetching = Fetching::in_folder(dir).await?;
-    yori_release::fetch_file_as(&source.releases, sums, name, &fetching.0.join(name)).await?;
+    let fetched = fetching.0.join(name);
+    yori_release::fetch_file_as(&source.releases, sums, name, &fetched).await?;
+    made_executable(&fetched).await?;
     fetching.renamed_into(dir, &[name]).await?;
     Ok(kept)
+}
+
+/// A fetched build's mode: anyone may run it, only its owner change it.
+const EXECUTABLE: u32 = 0o755;
+
+async fn made_executable(file: &Path) -> Result<()> {
+    tokio::fs::set_permissions(file, std::fs::Permissions::from_mode(EXECUTABLE))
+        .await
+        .with_context(|| format!("making {} executable", file.display()))
 }
 
 /// A folder of this fetch's own, beside where what it fetches goes, so a

@@ -11,7 +11,6 @@ mod relay;
 pub use relay::ReleasedRelay;
 
 use anyhow::{Context as _, Result};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use yori_relay_client::{Event, Events};
 use yori_release::{Program, Which};
@@ -64,7 +63,6 @@ impl Released {
         let cache = fetching::cache_of(Program::Yori)?;
         let fetched = fetching::fetched(&Source::published(Program::Yori)?, &cache, &wanted).await?;
         let yori = fetched.file(&name).context("the fetcher kept no file asked for")?.to_path_buf();
-        tokio::fs::set_permissions(&yori, std::fs::Permissions::from_mode(0o755)).await?;
         Ok(Released { fetched, yori })
     }
 
