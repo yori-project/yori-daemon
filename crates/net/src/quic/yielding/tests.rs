@@ -1,239 +1,331 @@
 //! The yielding controller's decisions as pure logic: the delays it
-//! measures, each phase's moves, and a bottleneck simulated packet by
-//! packet that it holds at the target while carrying the link.
+//! measures and each move of its window; then through its quinn adapter
+//! on paths simulated packet by packet ([`super::bottleneck`]), judged on
+//! what a keystroke waits at the bottleneck and what a forward carries,
+//! against a plain connection on the same path.
 
+use super::bottleneck::{Path, Run, Sender, run};
 use super::delays::Delays;
 use super::window::{Acks, Window};
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const MTU: u16 = 1200;
 const PACKET: u64 = MTU as u64;
 const TARGET: Duration = Duration::from_millis(5);
+const BASE: Duration = Duration::from_millis(60);
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// A batch of acknowledgements of `bytes` at `now`, its shortest round
-/// trip `rtt`, the window full, the smoothed round trip 60 ms.
-fn acks(now: Instant, bytes: u64, rtt: Duration) -> Acks {
-    Acks { now, bytes, rtt: Some(rtt), limited: true, smoothed: ms(60) }
+fn us(n: u64) -> Duration {
+    Duration::from_micros(n)
 }
 
 #[test]
-fn the_base_is_the_least_round_trip_and_the_queue_what_the_least_recent_one_adds() {
+fn a_measurement_is_the_least_sample_from_its_start_over_the_base() {
     let start = Instant::now();
-    let mut delays = Delays::default();
-    assert_eq!((delays.base(), delays.queueing()), (None, None));
-    delays.sample(start, ms(60), ms(60));
-    for n in 1..=40 {
-        delays.sample(start + ms(n), ms(72), ms(60));
+    let mut delays = Delays::new(start);
+    delays.sample(start, ms(60));
+    delays.measure_from(start + ms(100));
+    for n in 1..100 {
+        delays.sample(start + ms(n), ms(62));
     }
-    delays.sample(start + ms(41), ms(70), ms(60));
-    assert_eq!(delays.base(), Some(ms(60)));
-    assert_eq!(delays.queueing(), Some(ms(10)), "the least of the last 32 samples, 70 ms");
-}
-
-#[test]
-fn noise_among_clean_round_trips_is_no_queue_while_a_clean_one_is_among_the_last_32_or_the_last_quarter_round_trip() {
-    let start = Instant::now();
-    let mut delays = Delays::default();
-    delays.sample(start, ms(60), ms(60));
-    delays.sample(start + ms(30), ms(61), ms(60));
-    for n in 0..31 {
-        delays.sample(start + ms(31) + Duration::from_micros(n * 100), ms(95), ms(60));
+    assert_eq!(delays.measured(start + ms(99), ms(60)), None, "nothing from its start yet");
+    for n in 100..131 {
+        delays.sample(start + ms(n), ms(70));
     }
-    assert_eq!(delays.queueing(), Some(ms(1)), "95 ms is noise beside the 61 ms sample, among the last 32");
-    // A quarter round trip on, and 33 samples, the queue shows.
-    delays.sample(start + ms(50), ms(90), ms(60));
-    assert_eq!(delays.queueing(), Some(ms(30)));
+    assert_eq!(delays.measured(start + ms(130), ms(60)), None, "31 samples over 30 ms: neither 32 nor a round trip");
+    delays.sample(start + ms(131), ms(70));
+    assert_eq!(delays.measured(start + ms(131), ms(60)), Some(ms(10)), "the 62 ms samples came before its start");
 }
 
 #[test]
-fn a_clean_round_trip_counts_for_a_quarter_round_trip_however_many_samples_come() {
+fn with_few_samples_a_measurement_takes_a_whole_round_trip() {
     let start = Instant::now();
-    let mut delays = Delays::default();
-    delays.sample(start, ms(60), ms(60));
-    for n in 0..100 {
-        delays.sample(start + Duration::from_micros(n * 100), ms(80), ms(60));
+    let mut delays = Delays::new(start);
+    delays.sample(start, ms(60));
+    delays.measure_from(start + ms(1));
+    for n in 1..=6 {
+        delays.sample(start + ms(n * 10), ms(65));
     }
-    assert_eq!(delays.queueing(), Some(Duration::ZERO), "100 samples in 10 ms, within 15 ms of the clean one");
-    delays.sample(start + ms(16), ms(80), ms(60));
-    assert_eq!(delays.queueing(), Some(ms(20)));
+    assert_eq!(delays.measured(start + ms(60), ms(60)), None, "6 samples over 50 ms");
+    delays.sample(start + ms(70), ms(65));
+    assert_eq!(delays.measured(start + ms(70), ms(60)), Some(ms(5)));
 }
 
 #[test]
-fn a_longer_path_is_learned_within_two_slowdown_cycles_and_not_after_one() {
+fn a_longer_path_is_learned_after_two_slowdown_cycles_and_not_one() {
     let start = Instant::now();
-    let mut delays = Delays::default();
-    delays.sample(start, ms(60), ms(60));
+    let mut delays = Delays::new(start);
+    delays.sample(start, ms(60));
     delays.new_cycle();
-    delays.sample(start + ms(1000), ms(100), ms(100));
+    delays.sample(start + ms(1000), ms(100));
     assert_eq!(delays.base(), Some(ms(60)), "the cycle before still counts");
     delays.new_cycle();
-    delays.sample(start + ms(2000), ms(100), ms(100));
+    delays.sample(start + ms(2000), ms(100));
     assert_eq!(delays.base(), Some(ms(100)));
-    assert_eq!(delays.queueing(), Some(Duration::ZERO));
 }
 
-#[test]
-fn slow_start_grows_by_half_of_what_is_acknowledged_and_only_with_the_window_full() {
-    let start = Instant::now();
-    let mut window = Window::new(TARGET, start, MTU);
-    let first = window.bytes();
-    assert_eq!(first, 10 * PACKET);
-    window.acked(acks(start + ms(60), first, ms(60)));
-    assert_eq!(window.bytes(), first + first / 2);
-    window.acked(Acks { limited: false, ..acks(start + ms(61), first, ms(60)) });
-    assert_eq!(window.bytes(), first + first / 2, "a window that wasn't full doesn't grow");
+/// An acknowledgement of a packet at `now`, its round trip `rtt`, which
+/// the round trip is smoothed to as well.
+fn ack(now: Instant, rtt: Duration, limited: bool) -> Acks {
+    Acks { now, bytes: PACKET, rtt: Some(rtt), limited, smoothed: rtt }
 }
 
-#[test]
-fn slow_start_ends_as_the_queue_passes_three_quarters_of_the_target_and_the_excess_goes_at_once() {
-    let start = Instant::now();
-    let mut window = Window::new(TARGET, start, MTU);
-    window.acked(acks(start + ms(60), PACKET, ms(60)));
-    window.measured(start + ms(100), ms(63));
-    window.acked(acks(start + ms(100), PACKET, ms(63)));
-    let grown = window.bytes();
-    assert_eq!(grown, 10 * PACKET + PACKET, "3 ms is under three quarters of 5");
-    // 4 ms queued, past 3.75, under the target: started no more, and
-    // grown by the room left.
-    window.measured(start + ms(130), ms(64));
-    window.acked(acks(start + ms(130), PACKET, ms(64)));
-    assert_eq!(window.bytes(), grown + PACKET, "a packet, more than half the room of 1 ms");
-    let steady = window.bytes();
-    window.acked(acks(start + ms(140), 4 * PACKET, ms(64)));
-    assert_eq!(window.bytes(), steady, "once a round trip, not on every batch");
+/// Acknowledgements every millisecond after `from`, each of a round trip
+/// of `rtt` and the window full, until the window acts on a measurement
+/// (or turns from a slowdown): when it did.
+fn measured(window: &mut Window, from: Instant, rtt: Duration) -> Instant {
+    measured_as(window, from, rtt, true)
 }
 
-#[test]
-fn above_the_target_the_window_loses_the_excess_and_at_most_half() {
-    let start = Instant::now();
-    let mut window = steady_at(start, 100 * PACKET);
-    // 75 ms is 15 queued, 10 over: 10/75 of the window.
-    let before = window.bytes();
-    window.measured(start + ms(1000), ms(75));
-    window.acked(acks(start + ms(1000), PACKET, ms(75)));
-    assert_eq!(window.bytes(), before - before * 10 / 75);
-    // 400 ms is far over: halved, no more.
-    let before = window.bytes();
-    window.measured(start + ms(1100), ms(400));
-    window.acked(acks(start + ms(1100), PACKET, ms(400)));
-    assert_eq!(window.bytes(), before - before / 2);
-}
-
-#[test]
-fn below_the_target_the_window_grows_by_half_the_room_left_and_at_least_a_packet_while_full() {
-    let start = Instant::now();
-    let mut window = steady_at(start, 100 * PACKET);
-    let before = window.bytes();
-    // Nothing queued: 5 ms of room in a 60 ms round trip, half of it.
-    window.acked(acks(start + ms(1000), PACKET, ms(60)));
-    assert_eq!(window.bytes(), before + before * 5 / 60 / 2);
-    // Not full this round trip: no growth.
-    let before = window.bytes();
-    window.acked(Acks { limited: false, ..acks(start + ms(1100), PACKET, ms(60)) });
-    assert_eq!(window.bytes(), before);
-    // At the target: a packet.
-    window.measured(start + ms(1200), ms(65));
-    window.acked(acks(start + ms(1200), PACKET, ms(65)));
-    assert_eq!(window.bytes(), before + PACKET);
-}
-
-#[test]
-fn a_loss_halves_the_window_once_and_a_persistent_one_takes_it_to_its_least() {
-    let start = Instant::now();
-    let mut window = steady_at(start, 100 * PACKET);
-    let before = window.bytes();
-    window.lost(start + ms(1000), start + ms(950), false);
-    assert_eq!(window.bytes(), before / 2);
-    window.lost(start + ms(1001), start + ms(960), false);
-    assert_eq!(window.bytes(), before / 2, "sent before the loss already answered");
-    window.lost(start + ms(1100), start + ms(1050), true);
-    assert_eq!(window.bytes(), 2 * PACKET);
-}
-
-#[test]
-fn a_slowdown_holds_two_packets_for_two_round_trips_doubles_back_to_the_window_that_queued_nothing_and_the_next_waits_nineteen_times_as_long()
- {
-    let start = Instant::now();
-    let mut window = Window::new(TARGET, start, MTU);
-    window.acked(acks(start + ms(60), PACKET, ms(60)));
-    // The first slow start ends at 1 s; the first slowdown is two round
-    // trips later.
-    window.measured(start + ms(1000), ms(70));
-    window.acked(acks(start + ms(1000), PACKET, ms(70)));
-    window.measured(start + ms(1100), ms(65));
-    window.acked(acks(start + ms(1100), PACKET, ms(65)));
-    let before = window.bytes();
-    window.acked(acks(start + ms(1120), PACKET, ms(65)));
-    assert_eq!(window.bytes(), 2 * PACKET, "slowed at 1120 ms, two round trips after 1000");
-    window.acked(acks(start + ms(1200), 10 * PACKET, ms(60)));
-    assert_eq!(window.bytes(), 2 * PACKET, "held for 120 ms");
-    window.acked(acks(start + ms(1240), PACKET, ms(60)));
-    window.acked(acks(start + ms(1250), 2 * PACKET, ms(60)));
-    assert_eq!(window.bytes(), 4 * PACKET, "doubling: grown by all it acknowledges");
-    window.acked(acks(start + ms(1400), before, ms(60)));
-    let queued_nothing = before - before * 5 / 65;
-    assert_eq!(window.bytes(), queued_nothing, "back to the window less its 5 ms of queue, no further");
-    // It lasted 280 ms: the next is 5320 ms after it ended.
-    window.acked(acks(start + ms(6700), PACKET, ms(60)));
-    assert!(window.bytes() > 2 * PACKET);
-    window.acked(acks(start + ms(6721), PACKET, ms(60)));
-    assert_eq!(window.bytes(), 2 * PACKET);
-}
-
-/// A window of `bytes` held steady on a 60 ms path from `start`, its
-/// next slowdown far off.
-fn steady_at(start: Instant, bytes: u64) -> Window {
-    Window::held_steady(TARGET, start, MTU, bytes, ms(60))
-}
-
-/// A bottleneck simulated packet by packet: 20 Mbit/s, a 60 ms round trip,
-/// a sender that always has more to send, every packet acknowledged as it
-/// arrives. For `seconds`: how much of the link it carried, and the 99th
-/// percentile of the queue each packet met.
-fn simulated(seconds: u64) -> (f64, Duration) {
-    const RATE: u64 = 20_000_000 / 8;
-    let base = ms(60);
-    let start = Instant::now();
-    let mut window = Window::new(TARGET, start, MTU);
-    let sending = Duration::from_nanos(PACKET * 1_000_000_000 / RATE);
-    let (mut now, mut free, mut smoothed) = (start, start, base);
-    let mut in_flight: VecDeque<(Instant, Instant)> = VecDeque::new();
-    let (mut delivered, mut queued) = (0u64, Vec::new());
-    let end = start + Duration::from_secs(seconds);
-    while now < end {
-        while (in_flight.len() as u64 + 1) * PACKET <= window.bytes() {
-            let waits = free.saturating_duration_since(now);
-            queued.push(waits);
-            free = free.max(now) + sending;
-            in_flight.push_back((now, free + base));
+/// [`measured`], the window full or not as `limited` says.
+fn measured_as(window: &mut Window, from: Instant, rtt: Duration, limited: bool) -> Instant {
+    let measuring = window.measuring_from();
+    for n in 1..=5_000 {
+        let now = from + ms(n);
+        window.acked(ack(now, rtt, limited));
+        if window.measuring_from() != measuring {
+            return now;
         }
-        let (sent, acked) = in_flight.pop_front().expect("a window of at least two packets");
-        now = acked;
-        delivered += PACKET;
-        let rtt = acked - sent;
-        smoothed = (smoothed * 7 + rtt) / 8;
-        window.acked(Acks { now, bytes: PACKET, rtt: Some(rtt), limited: true, smoothed });
     }
-    queued.sort();
-    let carried = delivered as f64 / (RATE * seconds) as f64;
-    (carried, queued[queued.len() * 99 / 100])
+    panic!("nothing measured in 5 s");
 }
 
-/// Gate M8f, Q5's floor: a lone forward on a clean link carries at least
-/// nine tenths of it. Judged here, on the shaped link's rate and round
-/// trip, rather than across the link `yori-net`'s `yielding` tests shape
-/// in the test process, where a busy machine's scheduling reads as a
-/// queue and a forward yields to it as it should (there it carried 70%
-/// to 92% of what the usual congestion control did at load 22 to 37).
+/// A window probed from its first 10 packets to 40 500 bytes on a path
+/// of [`BASE`]: when it was.
+fn probed(start: Instant) -> (Window, Instant) {
+    let mut window = Window::new(TARGET, start, MTU);
+    window.acked(ack(start, BASE, true));
+    let mut now = start;
+    for bytes in [18_000, 27_000, 40_500] {
+        now = measured(&mut window, now, BASE);
+        assert_eq!(window.bytes(), bytes);
+    }
+    (window, now)
+}
+
 #[test]
-fn on_a_simulated_bottleneck_it_carries_nine_tenths_of_the_link_and_holds_the_queue_near_the_target() {
-    let (carried, queued) = simulated(30);
-    println!("carried {:.1}% of the link, the queue's 99th percentile {queued:?}", carried * 100.0);
-    assert!(carried >= 0.9, "carried {:.1}% of the link", carried * 100.0);
-    assert!(queued <= TARGET * 3, "the queue's 99th percentile was {queued:?}");
+fn probing_grows_half_the_window_each_measurement_while_it_is_full_and_the_queue_reads_empty() {
+    let start = Instant::now();
+    let (mut window, now) = probed(start);
+    measured_as(&mut window, now, BASE, false);
+    assert_eq!(window.bytes(), 40_500, "a window not full has shown nothing of the path");
+}
+
+#[test]
+fn probing_ends_once_the_queue_reads_and_what_is_over_the_target_goes() {
+    let (mut window, now) = probed(Instant::now());
+    let now = measured(&mut window, now, ms(85));
+    let cut = 40_500 - 40_500 * 20 / 85;
+    assert_eq!(window.bytes(), cut, "a 25 ms queue: 20 ms of the 85 ms round trip go");
+    measured(&mut window, now, us(62_500));
+    assert_eq!(window.bytes(), cut + cut * 2_500 / 62_500 / 2, "steady: half the room to the target");
+}
+
+#[test]
+fn steady_the_window_cuts_its_excess_over_the_target_and_grows_half_its_room_under_it() {
+    let start = Instant::now();
+    let mut window = Window::held_steady(TARGET, start, MTU, 100 * PACKET, BASE);
+    let now = measured(&mut window, start, ms(75));
+    assert_eq!(window.bytes(), 120_000 - 120_000 * 10 / 75);
+    measured(&mut window, now, us(62_500));
+    assert_eq!(window.bytes(), 104_000 + 104_000 * 2_500 / 62_500 / 2);
+}
+
+#[test]
+fn a_queue_that_reads_empty_returns_the_window_at_once_to_the_most_it_held() {
+    let start = Instant::now();
+    let mut window = Window::held_steady(TARGET, start, MTU, 100 * PACKET, BASE);
+    let now = measured(&mut window, start, ms(65));
+    let held = 120_000 - 120_000 * 5 / 65;
+    let now = measured(&mut window, now, ms(95));
+    assert_eq!(window.bytes(), 120_000 - 120_000 * 30 / 95);
+    let emptied = measured(&mut window, now, BASE);
+    let returned = measured(&mut window, emptied, BASE);
+    assert_eq!(window.bytes(), held);
+    assert!(returned - emptied <= ms(30), "a packet more for each acknowledged: {:?}", returned - emptied);
+    assert_eq!(window.measuring_from(), returned + ms(105), "measured once the queue it builds is all there");
+}
+
+#[test]
+fn two_empty_readings_with_nothing_held_bigger_probe_again() {
+    let start = Instant::now();
+    let mut window = Window::held_steady(TARGET, start, MTU, 100 * PACKET, BASE);
+    let mut now = start;
+    for bytes in [130_000, 130_000, 195_000] {
+        now = measured(&mut window, now, BASE);
+        assert_eq!(window.bytes(), bytes);
+    }
+}
+
+#[test]
+fn a_queue_a_cut_shrinks_is_the_connections_own() {
+    let start = Instant::now();
+    let mut window = Window::held_steady(TARGET, start, MTU, 100 * PACKET, BASE);
+    let now = measured(&mut window, start, ms(100));
+    assert_eq!(window.bytes(), 78_000);
+    measured(&mut window, now, ms(70));
+    assert_eq!(window.bytes(), 78_000 - 78_000 * 5 / 70, "cut again by what is over");
+}
+
+#[test]
+fn a_queue_a_cut_does_not_shrink_is_another_flows_or_a_longer_paths_and_once_learned_the_window_returns() {
+    let start = Instant::now();
+    let mut window = Window::held_steady(TARGET, start, MTU, 100 * PACKET, BASE);
+    let now = measured(&mut window, start, ms(65));
+    let held = window.bytes() - window.bytes() * 5 / 65;
+    let mut now = measured(&mut window, now, ms(100));
+    assert_eq!(window.bytes(), 78_000);
+    now = measured(&mut window, now, ms(100));
+    assert_eq!(window.bytes(), 2 * PACKET, "slowed down to measure the base again");
+    let learned = now + Duration::from_secs(2);
+    while window.bytes() != held {
+        now = measured(&mut window, now, ms(100));
+        assert!(now < learned, "the longer path not learned in 2 s");
+    }
+}
+
+#[test]
+fn a_loss_halves_the_window_once_for_what_was_sent_before_it() {
+    let start = Instant::now();
+    let mut window = Window::held_steady(TARGET, start, MTU, 100 * PACKET, BASE);
+    window.lost(start + ms(100), start + ms(50), false);
+    assert_eq!(window.bytes(), 60_000);
+    window.lost(start + ms(110), start + ms(60), false);
+    assert_eq!(window.bytes(), 60_000, "sent before the first loss was answered");
+    window.lost(start + ms(200), start + ms(150), false);
+    assert_eq!(window.bytes(), 30_000);
+    window.lost(start + ms(300), start + ms(250), true);
+    assert_eq!(window.bytes(), 2 * PACKET, "persistent congestion");
+}
+
+#[test]
+fn soon_after_probing_ends_a_slowdown_holds_the_least_window_two_round_trips_then_doubles_back() {
+    let (mut window, now) = probed(Instant::now());
+    let now = measured(&mut window, now, ms(85));
+    let cut = window.bytes();
+    let now = measured(&mut window, now, ms(65));
+    assert_eq!(window.bytes(), cut, "not due yet, and the queue at the target");
+    let slowed = measured(&mut window, now, ms(65));
+    assert_eq!(window.bytes(), 2 * PACKET);
+    let turned = measured(&mut window, slowed, ms(65));
+    assert!(turned - slowed >= ms(130), "slowed for {:?}", turned - slowed);
+    assert_eq!(window.bytes(), 2 * PACKET);
+    measured(&mut window, turned, ms(65));
+    assert_eq!(window.bytes(), cut - cut * 5 / 65, "back to what queued nothing");
+}
+
+/// What a keystroke waits at the 99th percentile on a path of a
+/// millisecond and more at 20 Mbit/s: the target, and the tail a
+/// measurement's lag lets the queue take past it.
+const WAIT_MOST: Duration = Duration::from_millis(8);
+
+/// A run on `path` under the yielding controller, printed.
+fn yielding(name: &str, path: Path) -> Run {
+    let run = run(path, Sender::Yielding(TARGET));
+    println!("{name}: {run}");
+    run
+}
+
+/// What a plain connection carries on `path`.
+fn plain(path: Path) -> f64 {
+    run(path, Sender::Ordinary).carried
+}
+
+#[test]
+fn on_paths_of_a_millisecond_to_sixty_a_keystroke_waits_about_the_target_and_the_forward_carries_the_link() {
+    for base in [ms(1), ms(2), ms(5), ms(60)] {
+        let run = yielding(&format!("base {base:?}"), Path { base, ..Path::HOTEL });
+        assert!(run.wait(99) <= WAIT_MOST, "base {base:?}: a keystroke waited {:?}", run.wait(99));
+        assert!(run.carried >= 0.9, "base {base:?}: carried {:.3} of the link", run.carried);
+    }
+}
+
+#[test]
+fn on_a_slow_link_a_keystroke_waits_the_target_and_a_few_packets_at_most() {
+    for mbit in [1, 2] {
+        let bits_per_second = mbit * 1_000_000;
+        let run = yielding(&format!("{mbit} Mbit/s"), Path { bits_per_second, ..Path::HOTEL });
+        // The window moves by whole packets, each 9.6 ms at 1 Mbit/s.
+        let packet = Duration::from_nanos(PACKET * 8 * 1_000_000_000 / bits_per_second);
+        assert!(run.wait(99) <= TARGET + packet * 3, "{mbit} Mbit/s: a keystroke waited {:?}", run.wait(99));
+        assert!(run.carried >= 0.9, "{mbit} Mbit/s: carried {:.3} of the link", run.carried);
+    }
+}
+
+#[test]
+fn a_lone_forward_carries_nine_tenths_of_what_a_plain_connection_does() {
+    let paths = [
+        ("hotel", Path::HOTEL),
+        ("acknowledged every second packet", Path { acked_every: 2, ..Path::HOTEL }),
+        ("noise of 1 ms", Path { noise: ms(1), ..Path::HOTEL }),
+        ("100 Mbit/s", Path { bits_per_second: 100_000_000, ..Path::HOTEL }),
+    ];
+    for (name, path) in paths {
+        let (run, plain) = (yielding(name, path), plain(path));
+        assert!(run.carried >= plain * 0.9, "{name}: carried {:.3}, a plain connection {plain:.3}", run.carried);
+    }
+}
+
+#[test]
+fn on_a_long_path_a_forward_carries_the_link_once_it_has_found_it() {
+    let path = Path { base: ms(200), ..Path::HOTEL };
+    let (run, plain) = (yielding("base 200ms", path), plain(path));
+    assert!(run.carried >= plain * 0.8, "carried {:.3}, a plain connection {plain:.3}", run.carried);
+    let found = &run.each_second[10..30];
+    let carried = found.iter().sum::<f64>() / found.len() as f64;
+    assert!(carried >= 0.95, "carried {carried:.3} of the link from 10 s on");
+    assert!(run.wait(95) <= WAIT_MOST, "a keystroke waited {:?} at the 95th percentile", run.wait(95));
+}
+
+#[test]
+fn with_one_packet_in_a_hundred_lost_a_forward_carries_most_of_what_a_plain_connection_does() {
+    let path = Path { lost_per_million: 10_000, ..Path::HOTEL };
+    let (run, plain) = (yielding("1% loss", path), plain(path));
+    assert!(run.carried >= plain * 0.75, "carried {:.3}, a plain connection {plain:.3}", run.carried);
+}
+
+#[test]
+fn once_the_path_grows_longer_a_forward_carries_the_link_again_within_two_seconds() {
+    let path = Path { route_change: Some((Duration::from_secs(10), ms(100))), ..Path::HOTEL };
+    let run = yielding("60 ms, then 100 ms from 10 s", path);
+    let again = &run.each_second[12..17];
+    let carried = again.iter().sum::<f64>() / again.len() as f64;
+    assert!(carried >= 0.9, "carried {carried:.3} of the link from 12 to 17 s: {again:.2?}");
+    assert!(run.wait(99) <= WAIT_MOST, "a keystroke waited {:?}", run.wait(99));
+}
+
+#[test]
+fn a_forward_yields_to_a_plain_connection_and_carries_the_link_again_within_a_second_of_it_ending() {
+    let path = Path { competing: Some((Duration::from_secs(10), Duration::from_secs(20))), ..Path::HOTEL };
+    let run = yielding("beside a plain connection from 10 to 20 s", path);
+    let beside = &run.each_second[12..20];
+    assert!(beside.iter().all(|&second| second <= 0.05), "each second beside it: {beside:.2?}");
+    assert!(run.each_second[21] >= 0.9, "the second after it ended: {:.2}", run.each_second[21]);
+}
+
+#[test]
+#[ignore = "a measurement, printed: run by hand"]
+fn measure_every_path() {
+    let h = Path::HOTEL;
+    for base in [us(500), ms(1), ms(2), ms(5), ms(10), ms(60), ms(200)] {
+        yielding(&format!("base {base:?}"), Path { base, ..h });
+    }
+    for mbit in [1, 2, 5, 100] {
+        yielding(&format!("{mbit} Mbit/s"), Path { bits_per_second: mbit * 1_000_000, ..h });
+    }
+    for noise in [ms(1), ms(2), ms(4)] {
+        yielding(&format!("noise {noise:?}"), Path { noise, ..h });
+    }
+    yielding("1% loss", Path { lost_per_million: 10_000, ..h });
+    yielding("acknowledged every second packet", Path { acked_every: 2, ..h });
+    yielding("60 ms, then 20 ms from 10 s", Path { route_change: Some((Duration::from_secs(10), ms(20))), ..h });
+    for (name, path) in
+        [("hotel", h), ("base 200ms", Path { base: ms(200), ..h }), ("1% loss", Path { lost_per_million: 10_000, ..h })]
+    {
+        let run = run(path, Sender::Ordinary);
+        println!("a plain connection, {name}: {run}");
+    }
 }
