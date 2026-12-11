@@ -10,6 +10,7 @@ mod chat_kept;
 mod chat_writers;
 mod control;
 mod events;
+mod forwards;
 mod going_direct;
 mod invites;
 mod legacy_connect;
@@ -92,6 +93,7 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
     .into_iter()
     .chain(restarting_and_stopping())
     .chain(session_chat())
+    .chain(forwards())
     .chain(beside_a_release())
     .chain(beside_legacy())
     .collect()
@@ -114,6 +116,18 @@ fn session_chat() -> [&'static Scenario; 5] {
         &chat::A_NEWCOMER_SEES_THE_WHOLE_CHAT_ONE_REMOVED_READS_NOTHING_AFTER_AND_ONE_LET_IN_OTHERWISE_WAITS,
         &chat_writers::ONLY_THOSE_IN_THE_CHAT_WRITE_TO_IT_VIEWERS_TOO,
         &chat::A_MACHINE_PAIRED_AT_THE_COMMAND_LINE_IS_LET_INTO_THE_CHAT_BY_THE_CLIENT_IT_PAIRED_THROUGH,
+    ]
+}
+
+/// A machine's ports, forwarded to this device.
+fn forwards() -> [&'static Scenario; 6] {
+    [
+        &forwards::AN_OWNERS_DEVICE_FORWARDS_A_MACHINES_PORT_AND_A_MEMBERS_IS_REFUSED,
+        &forwards::A_SERVER_AT_EITHER_LOOPBACK_ADDRESS_IS_REACHED,
+        &forwards::A_FORWARD_GOES_THROUGH_A_RELAY_AND_DIALS_AGAIN_ONCE_ITS_CONNECTION_ENDED,
+        &forwards::A_FORWARD_LISTENS_AT_THE_MACHINES_PORT_WHEN_FREE_AND_SAYS_WHEN_IT_ISNT,
+        &forwards::A_FORWARD_OUTLIVES_ITS_SERVERS_RESTART_AND_ITS_DAEMONS_UNTIL_STOPPED,
+        &forwards::EACH_FORWARD_REFUSAL_IS_IN_THE_DAEMONS_WORDS,
     ]
 }
 

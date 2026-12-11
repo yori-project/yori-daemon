@@ -23,6 +23,7 @@ mod control_checks;
 mod conversation;
 mod describe;
 mod events;
+mod forwards;
 mod invites;
 mod kept;
 mod leaving;
@@ -47,6 +48,7 @@ mod worktrees;
 
 pub use builder::BuilderParts;
 pub use chat::ChatRead;
+pub use forwards::Forward;
 pub use invites::Invite;
 pub use program::Program;
 pub use remote::{FileRead, Run};

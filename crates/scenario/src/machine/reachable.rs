@@ -9,16 +9,34 @@ use super::Machine;
 use crate::net::Link;
 use anyhow::{Context as _, Result, bail};
 use std::ffi::OsString;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 /// The environment of a daemon on the run's network, whose home is
-/// `home`: its endpoint on a port the OS picks, and the
-/// addresses it tells only those its file lists.
-pub(super) fn on_the_runs_network(home: &Path) -> [(&'static str, OsString); 2] {
-    [
+/// `home`: its endpoint on a port the OS picks, the
+/// addresses it tells only those its file lists, and its forwards at
+/// [`forwards_listen_at`].
+pub(super) fn on_the_runs_network(home: &Path) -> Vec<(&'static str, OsString)> {
+    let mut env = vec![
         (yori_proto::test_started::ANY_PORT_VAR, "1".into()),
         (yori_net::relay::TEST_ADDRESSES_VAR, reachable_at(home).into_os_string()),
-    ]
+    ];
+    if forwards_listen_at() != Ipv4Addr::LOCALHOST {
+        env.push((yori_proto::test_started::FORWARD_ADDRESS_VAR, forwards_listen_at().to_string().into()));
+    }
+    env
+}
+
+/// Where a run's daemons listen for their forwards: a loopback address of
+/// their own on Linux (`127.0.0.2`), so a machine's port is free there as
+/// it would be on a device of its own, while its servers listen at
+/// `127.0.0.1` and `::1`, which every machine of the run shares. Elsewhere,
+/// where `127.0.0.1` is the only IPv4 loopback address, there.
+pub fn forwards_listen_at() -> Ipv4Addr {
+    match cfg!(target_os = "linux") {
+        true => Ipv4Addr::new(127, 0, 0, 2),
+        false => Ipv4Addr::LOCALHOST,
+    }
 }
 
 /// The environment of a client process (`yori`, the app) on a machine
