@@ -235,6 +235,17 @@ impl Daemon {
     /// another machine, in through this machine's home relay, or no
     /// longer.
     pub(crate) async fn reach_me(&self, conn: &Conn, on: bool) -> Result<()> {
+        let key = self.may_reach_me(conn, on)?;
+        let _one = self.trust.changing.lock().await;
+        if self.store(|t| t.clone().reach_through_relay(&key, on))?? {
+            self.write_trust(move |t| t.reach_through_relay(&key, on).map(drop)).await?;
+        }
+        Ok(())
+    }
+
+    /// The key of `conn`, which asks to reach this machine through its
+    /// home relay (`on`) or no longer: refused, saying why, unless it may.
+    fn may_reach_me(&self, conn: &Conn, on: bool) -> Result<PublicKey> {
         if !conn.grant.owns_machine() {
             bail!("only an owner of this machine can turn its relay on for their device");
         }
@@ -255,11 +266,7 @@ impl Daemon {
                  way here: turn it off from a network this machine can be reached on at its addresses"
             );
         }
-        let _one = self.trust.changing.lock().await;
-        if self.store(|t| t.clone().reach_through_relay(&key, on))?? {
-            self.write_trust(move |t| t.reach_through_relay(&key, on).map(drop)).await?;
-        }
-        Ok(())
+        Ok(key)
     }
 
     /// Whether `conn` reaches this machine through its relay: it came
