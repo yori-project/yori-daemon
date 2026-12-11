@@ -8,6 +8,7 @@
 mod chat;
 mod contract;
 mod cut_off;
+mod forwards;
 mod home_relay;
 mod major_one;
 mod release;

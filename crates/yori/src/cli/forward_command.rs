@@ -1,6 +1,7 @@
 //! `yori forward`: a machine's port opened on this device's loopback.
 
 use crate::forward::{self, Forwarded};
+use crate::machines::Target;
 use anyhow::Result;
 
 /// `yori forward`'s arguments: one forward to open, the list, or one to
@@ -30,13 +31,13 @@ pub(crate) struct ForwardArgs {
 
 impl ForwardArgs {
     /// Ask this device's daemon.
-    pub(crate) async fn run(self) -> Result<()> {
-        let conn = crate::connect().await?;
+    pub(crate) async fn run(self, dials: &yori_client::Dials) -> Result<()> {
+        let client = crate::attach::client_of(&Target::Here, dials).await?;
         let ForwardArgs { forward, local, list, json, stop } = self;
         match (forward, stop) {
-            (Some(asked), _) => forward::open(conn, asked, local).await,
-            (None, Some(asked)) => forward::stop(conn, asked).await,
-            (None, None) if list => forward::list(conn, json).await,
+            (Some(asked), _) => forward::open(&client, asked, local).await,
+            (None, Some(asked)) => forward::stop(&client, asked).await,
+            (None, None) if list => forward::list(&client, json).await,
             (None, None) => unreachable!("clap requires one of them"),
         }
     }

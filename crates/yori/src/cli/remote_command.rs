@@ -83,7 +83,7 @@ impl RemoteCommand {
                 std::process::exit(code);
             }
             RemoteCommand::File { command, on } => file(command, on, dials).await,
-            RemoteCommand::Forward(args) => args.run().await,
+            RemoteCommand::Forward(args) => args.run(dials).await,
             RemoteCommand::Put { file, to, name, on } => {
                 let conn = Target::of(on.on.as_deref()).await?.connect(dials).await?;
                 remote::put(conn, file, to, name).await

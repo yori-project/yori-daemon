@@ -861,6 +861,25 @@ daemon decides. `Feature::Worktrees` says the daemon can
 daemon answers them as any request (`fake::client`:
 `ClientMsg::Worktrees` with `ServerMsg::WorktreeList`, once or twice
 under one id, `RemoveWorktree` with `WorktreeRemoved`).
+**Forwards and ports** (protocol.md, Forwards and A terminal's ports; on
+a client of this machine's daemon, an Owner of it: the daemon decides,
+and says every refusal in its words, nothing checked first).
+`client.forward(machine, port, local)` asks this device's daemon to
+forward `port` on `machine` (a name, or a fingerprint prefix of at least
+8 hex digits) and gives `Forwarded { forward, elsewhere }` once it
+listens: `forward` a `forwards::Forward { machine, fingerprint, port,
+local, listening }`, and `elsewhere` why it listens at another port than
+the machine's when no `local` was asked for. `client.stop_forward(machine,
+port)` stops one, `client.forwards()` asks for every one held, and
+`client.forward_list()` gives `ForwardList`, the list the daemon tells
+its owners after its welcome and each time it changes (`now()`, `None`
+until told; `next()`), kept through a reconnect until told again;
+nothing is polled. `yori forward` asks through these, as the app does.
+Each listed `Terminal` has `ports`, the TCP ports its programs listen on
+(`Port { port, address }`), kept current from the daemon's events and
+empty for anyone who isn't an Owner of the machine;
+`client.ports()` asks for every port the user's programs there listen
+on, looked up as it is asked (`yori ports --all`).
 **Chat's plumbing** (`yori_client::chat`): what a
 client's chat is built on, with no cryptography (the chat itself,
 below, does it with `crates/chat`). Everything is

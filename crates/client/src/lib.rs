@@ -4,8 +4,9 @@
 //! the connections to this machine's daemon: sessions and their terminals,
 //! starting, ending and removing terminals, attaching to them (input,
 //! resizing, taking and handing back control, the terminal's bytes), the
-//! list kept current for the sidebar, and reconnecting by itself when the
-//! daemon restarts. It finds and starts the daemon when none runs,
+//! list kept current for the sidebar (each terminal's ports among it), the
+//! forwards this device's daemon holds ([`forwards`]), and reconnecting by
+//! itself when the daemon restarts. It finds and starts the daemon when none runs,
 //! as the command line does, and never stops, signals or restarts
 //! one, or a holder.
 //!
@@ -58,6 +59,7 @@ mod file_body;
 pub mod files;
 mod files_not_read_lines;
 pub mod find;
+pub mod forwards;
 pub mod git;
 pub mod history;
 mod key_address;
@@ -121,7 +123,7 @@ pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktree
 pub use yori_proto::relay::NoRelay;
 pub use yori_proto::{
     AgentNeeds, AgentState, AgentStatus, Build, Conversation, FileLeftAlone, FileSetAside, FilesNotRead, LeftAlone,
-    Made, UpdateEnd, UpdateReport,
+    MAX_PORTS, Made, Port, UpdateEnd, UpdateReport,
 };
 // How a program's own text is cleaned and bounded, the same for a status
 // report's (the daemon's) and a notification sequence's (the app's).

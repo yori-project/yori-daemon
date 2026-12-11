@@ -51,7 +51,7 @@ impl OneDaemon {
 
 /// A client greeted in major 1 by a daemon the test plays, its
 /// subscription answered with an empty snapshot.
-async fn connected_in_major_one() -> (Arc<Core>, OneDaemon) {
+pub(super) async fn connected_in_major_one() -> (Arc<Core>, OneDaemon) {
     let empty = |id| {
         m1::encode_server(0, &ServerMsg::Snapshot { id: Some(id), epoch: 1, seq: 0, sessions: Vec::new(), pins: None })
     };

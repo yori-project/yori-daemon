@@ -73,6 +73,7 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
                     agent: t.agent.as_ref().map(|a| agent(a, began.get(&t.id))),
                     parent: t.parent.map(|p| TerminalId::new(proto::id_address(p))),
                     conversation: t.conversation.clone(),
+                    ports: t.ports.clone(),
                 })
                 .collect();
             Some(Session {

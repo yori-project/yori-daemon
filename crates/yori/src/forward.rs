@@ -1,12 +1,11 @@
 //! `yori forward`: open one of a machine's ports on this device's
 //! loopback, list the forwards this device's daemon holds, or stop one.
 //! The daemon holds each, so it lasts after this returns; it decides and
-//! says every refusal.
+//! says every refusal. Asked through the client crate, as the app asks.
 
-use crate::Conn;
-use anyhow::{Context as _, Result, bail};
-use yori_proto::forwards::{ForwardAsk, ForwardInfo, ForwardTold};
-use yori_proto::{ClientMsg, ServerMsg};
+use anyhow::{Context as _, Result};
+use yori_client::Client;
+use yori_client::forwards::Forward;
 
 /// `<machine>:<port>`, as `yori forward` is given it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,20 +29,15 @@ impl std::str::FromStr for Forwarded {
 }
 
 /// Forward `asked`, listening here at `local` if given: where it listens.
-pub(crate) async fn open(mut conn: Conn, asked: Forwarded, local: Option<u16>) -> Result<()> {
-    let Forwarded { machine, port } = asked;
-    let forward = |id| ForwardAsk::Forward { id, machine, port, local };
-    let ServerMsg::Forwarding(ForwardTold::Forwarded { forward, elsewhere, .. }) = ask(&mut conn, forward).await?
-    else {
-        bail!("the daemon answered something else");
-    };
-    println!("{}", opened(&forward, elsewhere.as_deref()));
+pub(crate) async fn open(client: &Client, asked: Forwarded, local: Option<u16>) -> Result<()> {
+    let opened_one = client.forward(&asked.machine, asked.port, local).await?;
+    println!("{}", opened(&opened_one.forward, opened_one.elsewhere.as_deref()));
     Ok(())
 }
 
 /// What `yori forward` says of the forward it opened, with why it listens
 /// at another port than the machine's when the daemon says.
-fn opened(forward: &ForwardInfo, elsewhere: Option<&str>) -> String {
+fn opened(forward: &Forward, elsewhere: Option<&str>) -> String {
     let at = format!("{}:{} is forwarded here at localhost:{}", forward.machine, forward.port, forward.local);
     match elsewhere {
         Some(why) => format!("{at} ({why})"),
@@ -52,20 +46,16 @@ fn opened(forward: &ForwardInfo, elsewhere: Option<&str>) -> String {
 }
 
 /// `yori forward --stop`.
-pub(crate) async fn stop(mut conn: Conn, asked: Forwarded) -> Result<()> {
+pub(crate) async fn stop(client: &Client, asked: Forwarded) -> Result<()> {
     let Forwarded { machine, port } = asked;
-    ask(&mut conn, |id| ForwardAsk::StopForward { id, machine: machine.clone(), port }).await?;
+    client.stop_forward(&machine, port).await?;
     println!("{machine}:{port} is forwarded no more");
     Ok(())
 }
 
 /// `yori forward --list [--json]`.
-pub(crate) async fn list(mut conn: Conn, json: bool) -> Result<()> {
-    let ServerMsg::Forwarding(ForwardTold::Forwards { forwards, .. }) =
-        ask(&mut conn, |id| ForwardAsk::Forwards { id }).await?
-    else {
-        bail!("the daemon answered something else");
-    };
+pub(crate) async fn list(client: &Client, json: bool) -> Result<()> {
+    let forwards = client.forwards().await?;
     if json {
         let all: Vec<_> = forwards.iter().map(as_json).collect();
         println!("{}", serde_json::to_string_pretty(&all).context("writing JSON")?);
@@ -81,7 +71,7 @@ pub(crate) async fn list(mut conn: Conn, json: bool) -> Result<()> {
 }
 
 /// A forward as `yori forward --list` says it.
-fn line(forward: &ForwardInfo) -> String {
+fn line(forward: &Forward) -> String {
     let at = format!("{}:{} at localhost:{}", forward.machine, forward.port, forward.local);
     match forward.listening {
         true => at,
@@ -89,7 +79,7 @@ fn line(forward: &ForwardInfo) -> String {
     }
 }
 
-fn as_json(forward: &ForwardInfo) -> serde_json::Value {
+fn as_json(forward: &Forward) -> serde_json::Value {
     serde_json::json!({
         "machine": forward.machine,
         "port": forward.port,
@@ -98,16 +88,13 @@ fn as_json(forward: &ForwardInfo) -> serde_json::Value {
     })
 }
 
-async fn ask(conn: &mut Conn, ask: impl FnOnce(u64) -> ForwardAsk) -> Result<ServerMsg> {
-    conn.request(|id| ClientMsg::Forwarding(ask(id))).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn forward(local: u16, listening: bool) -> ForwardInfo {
-        ForwardInfo { machine: "build".into(), key: [1; 32], port: 3000, local, listening }
+    fn forward(local: u16, listening: bool) -> Forward {
+        let fingerprint = yori_client::Fingerprint::parse("0101 0101 0101 0101").unwrap();
+        Forward { machine: "build".into(), fingerprint, port: 3000, local, listening }
     }
 
     #[test]
