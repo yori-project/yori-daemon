@@ -143,6 +143,7 @@ fn file_named(rest: &str) -> FileDiff {
         mode: None,
         binary: false,
         hunks: Vec::new(),
+        whole: true,
     };
     if let (Some(a), Some(b)) = (a, b)
         && a != b

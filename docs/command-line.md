@@ -174,7 +174,15 @@ interface.
   `ChangesRead::Repository(Changes)`. Each section of the read's output
   starts with a marker holding a nonce new each read, so a file's
   contents (a NUL past git's first 8000 bytes, a marker of its own) never
-  split one. `git::diff` parses patches byte for byte and makes one
+  split one. Before any diff, a read of what isn't committed gives each
+  not-staged and each new file its work-tree facts (`Changes::work_ids()`:
+  its kind, exec bit, and the blob id of its bytes as they are, never
+  through a filter, or a symlink's of its target), and each status entry
+  its index entry (`File::index`); a file over 64 MiB, or past 1 GiB
+  hashed in one read, gets no id (`WorkTree::TooBig`), its size read by
+  `stat`, never by reading it. New files are listed from `git ls-files
+  --others`, each once. `FileDiff::whole` says a file's patch came whole
+  (not the one a cut ended in). `git::diff` parses patches byte for byte and makes one
   hunk's patch again from the bytes git wrote: a line that isn't UTF-8 is
   shown with U+FFFD and staged as it is (`Line::bytes`).
   `client.git_write(root, &Write)` stages or unstages a hunk (checked
@@ -182,7 +190,33 @@ interface.
   the file it names, never a pattern (`--literal-pathspecs`: staging `*`
   stages the file called `*`), commits (`Write::Commit`, 60 s) or
   switches branch (`Write::Switch`, never forced), returning what git
-  made or `Error::Refused` with git's own reason; `client.git_branches`
+  made or `Error::Refused` with git's own reason.
+  A `Changes` is read through its accessors (`status()`, `unstaged()`,
+  …), so nothing outside the crate builds or changes one.
+  `client.git_write_list(root, &ListWrite)` stages (`Changes::stage_list`)
+  or unstages (`Changes::unstage_list`) any number of paths in one exec, the
+  paths on its input (`list_fits` says whether they fit its 1 MiB) and
+  `xargs -0` handing them to `git add --` or `git reset -q --`, never
+  with none; staging passes over a path gone since the read (or a file
+  now a folder, or a nested repository that is no longer one) and says
+  how many (`Listed::gone`), and a path whose name isn't UTF-8 is never
+  sent (`Listed::unnamed`; the read tells it apart from a UTF-8 name with
+  a U+FFFD of its own, `Changes::names_exactly`).
+  `Changes::discard_file` and `Changes::discard_hunk` give the discard of
+  a not-staged file or hunk as that read showed it, or why not
+  (`NotOffered`); `client.git_discard(root, &Discard)` makes the work
+  tree match the index, never writing the index (a changed file written
+  back, a new one deleted with the folders it empties, a deleted one
+  restored, a hunk applied in reverse), after checking the index entry,
+  the work-tree facts and the diff's ids are the read's, and refuses
+  (`NotDiscarded::Changed`) when they aren't, putting back anything it
+  moved. The index's copy is written beside the file and linked into
+  place, never over a file, so a failed write leaves the file as it was;
+  a set-aside copy that can't go back is kept and named
+  (`NotDiscarded::Kept`). A hunk is discarded only from a file whose
+  filters and line endings give its bytes back (`NotRoundTrip`
+  otherwise, nothing written);
+  `client.git_branches`
   lists them; `git_blob` and `git_sizes` read a blob and a binary file's
   sizes. The git menu's actions are `Write::Action`
   too (`git::action::Action`): `remote` (pull `--ff-only`, push, publish,
