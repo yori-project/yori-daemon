@@ -314,6 +314,13 @@ pub struct FirstScreen {
     pub approximate: Option<String>,
 }
 
+impl FirstScreen {
+    /// `screen`, nothing applied to it yet: exact.
+    pub fn fresh(screen: Screen) -> FirstScreen {
+        FirstScreen { screen, applied: 0, approximate: None }
+    }
+}
+
 /// How a terminal kept as exited ended: its program's exit code, if it
 /// had one, and its place among its session's exited terminals.
 pub struct Exited {

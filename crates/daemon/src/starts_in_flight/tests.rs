@@ -176,7 +176,7 @@ async fn a_start_whose_record_went_before_it_was_listed_fails() {
         RecordedStarter::Named(KAI),
         "cat".into(),
         InHolder { link: link.clone(), id: 1 },
-        FirstScreen { screen: new_screen(80, 24).unwrap(), applied: 0, approximate: None },
+        FirstScreen::fresh(new_screen(80, 24).unwrap()),
     );
     let session = crate::holder::sweep::Session { id: 1, started: None };
     assert!(d.record(key, start.token(), &t, session, None).is_err(), "listed with no record");

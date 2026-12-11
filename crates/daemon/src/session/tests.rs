@@ -21,7 +21,7 @@ fn terminal(place: Place) -> Arc<Terminal> {
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link, id: 1 },
-        FirstScreen { screen, applied: 0, approximate: None },
+        FirstScreen::fresh(screen),
     )
 }
 

@@ -16,7 +16,7 @@ fn terminal() -> Arc<Terminal> {
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link: crate::link::Link::ended(), id: 1 },
-        FirstScreen { screen, applied: 0, approximate: None },
+        FirstScreen::fresh(screen),
     )
 }
 

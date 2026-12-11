@@ -119,7 +119,7 @@ fn no_other_notice_reads_as_input_taken_again() {
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link, id: 1 },
-        FirstScreen { screen: new_screen(80, 24).unwrap(), applied: 0, approximate: None },
+        FirstScreen::fresh(new_screen(80, 24).unwrap()),
     );
     for other in [
         unreachable_why(&t.address()),
@@ -142,7 +142,7 @@ fn each_change_of_an_agents_own_status_is_told_in_order() {
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link: Link::ended(), id: 1 },
-        FirstScreen { screen: new_screen(80, 24).unwrap(), applied: 0, approximate: None },
+        FirstScreen::fresh(new_screen(80, 24).unwrap()),
     );
     let mut events = t.events.subscribe();
     let bytes = b"\x1b]7501;state=working\x1b\\\x1b]7501;state=done:id=sub\x1b\\\x1b]7501;state=done\x1b\\\x1b]7501;state=done\x1b\\\x1b]7501;state=working\x1b\\\x1b]7501;state=blocked\x1b\\";
@@ -180,7 +180,7 @@ async fn a_program_flipping_its_state_in_a_loop_changes_the_listing_ten_times_a_
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link: Link::ended(), id: 1 },
-        FirstScreen { screen: new_screen(80, 24).unwrap(), applied: 0, approximate: None },
+        FirstScreen::fresh(new_screen(80, 24).unwrap()),
     );
     let e = Events::new();
     t.publish_to(e.clone(), None);
@@ -247,7 +247,7 @@ async fn a_turn_seen_before_the_listing_says_it_is_kept_and_told_once_it_does() 
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link: Link::ended(), id: 1 },
-        FirstScreen { screen: new_screen(80, 24).unwrap(), applied: 0, approximate: None },
+        FirstScreen::fresh(new_screen(80, 24).unwrap()),
     );
     let e = Events::new();
     t.publish_to(e.clone(), None);
@@ -328,7 +328,7 @@ fn the_folder_is_the_reported_one_else_the_one_read_else_where_it_started() {
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link: Link::ended(), id: 1 },
-        FirstScreen { screen: new_screen(80, 24).unwrap(), applied: 0, approximate: None },
+        FirstScreen::fresh(new_screen(80, 24).unwrap()),
     );
     let listed = || t.entry().folder;
     t.started_in(Some("/work/api".into()));

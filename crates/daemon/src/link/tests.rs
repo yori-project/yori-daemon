@@ -72,7 +72,7 @@ fn shown(link: &Arc<Link>, id: u64) -> Arc<Terminal> {
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
         InHolder { link: link.clone(), id },
-        FirstScreen { screen, applied: 0, approximate: None },
+        FirstScreen::fresh(screen),
     );
     link.inner.lock().unwrap().terminals.insert(id, t.clone());
     t

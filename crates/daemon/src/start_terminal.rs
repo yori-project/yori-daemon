@@ -165,13 +165,7 @@ impl Daemon {
         };
         self.stops.before_recording_start();
         let Spawned { shown, screen, folder, run } = spawned;
-        let t = Terminal::new(
-            place,
-            started_by,
-            shown,
-            InHolder { link: run.link.clone(), id: run.id },
-            FirstScreen { screen, applied: 0, approximate: None },
-        );
+        let t = Terminal::new(place, started_by, shown, run.in_holder(), FirstScreen::fresh(screen));
         t.set_token_hash(Some(holder::sweep::TokenHash::of(run.start.token())));
         if let Some((parent, outlive)) = parent {
             t.set_parent(Some(parent.id()), outlive);
@@ -361,6 +355,13 @@ struct ProgramRun {
     /// Its Unix session, and its own cgroup's directory, if it has one.
     program: holder::sweep::Session,
     cgroup: Option<PathBuf>,
+}
+
+impl ProgramRun {
+    /// Where its terminal's program runs.
+    fn in_holder(&self) -> InHolder {
+        InHolder { link: self.link.clone(), id: self.id }
+    }
 }
 
 /// A start begun in its session ([`Sessions::begin_in`],
