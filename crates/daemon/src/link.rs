@@ -15,7 +15,7 @@ mod speaks;
 use crate::TaskGuard;
 use crate::terminal::Terminal;
 use anyhow::Result;
-pub use connect::{Approach, Handshake, Introduced, Unspoken};
+pub use connect::{Approach, Handshake, Introduced, Spoken, Unspoken};
 pub use input::InputTaken;
 use input::{Holding, Waiting, tell_let_go};
 pub use programs::Answer;

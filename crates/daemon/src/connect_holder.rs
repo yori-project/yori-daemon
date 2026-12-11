@@ -4,7 +4,7 @@
 
 use crate::Daemon;
 use crate::holder;
-use crate::link::{Handshake, Link, Unspoken};
+use crate::link::{Handshake, Link, Spoken, Unspoken};
 use crate::log::log;
 use crate::state::LEGACY_MAJOR;
 use anyhow::Result;
@@ -31,7 +31,7 @@ impl Daemon {
         }
         let (r, w) = stream.into_split();
         let shaken = Link::connect(r, w, &self.approach(), major, Some(path.to_path_buf())).await;
-        if let Handshake::Spoken(link, ..) = &shaken {
+        if let Handshake::Spoken(Spoken { link, .. }) = &shaken {
             self.ids_past_records(link);
         }
         shaken

@@ -5,7 +5,7 @@
 use crate::adopt::restore_image;
 use crate::file_body::say_replaced;
 use crate::grant::RecordedStarter;
-use crate::link::{Handshake, Introduced, Link, Unspoken};
+use crate::link::{Handshake, Introduced, Link, Spoken, Unspoken};
 use crate::log::log;
 use crate::ports::Taken;
 use crate::reaching::FIRST_RETRY;
@@ -50,7 +50,7 @@ impl Daemon {
                     self.not_answering(&path, introduced, why, never);
                     waiting.push(path);
                 }
-                Handshake::Spoken(link, held, rd) => {
+                Handshake::Spoken(Spoken { link, held, rd }) => {
                     link.delay_watches(self.config.watch_delay);
                     // Its running terminals, shown or not: their records stay.
                     let running = held.iter().filter(|h| h.exited.is_none());

@@ -3,7 +3,7 @@
 //! of builds nobody runs any more pruned.
 
 use crate::config::Launch;
-use crate::link::{Approach, Handshake, Link, Unspoken};
+use crate::link::{Approach, Handshake, Link, Spoken, Unspoken};
 use crate::log::log;
 use crate::task_guard::TaskGuard;
 use crate::version::release_of;
@@ -225,7 +225,7 @@ impl Daemon {
         let major = Major::One.number().into();
         match Link::connect(r, w, &self.approach(), major, socket).await {
             Handshake::Unspoken(Unspoken { why, .. }) => bail!("the new holder can't be spoken to: {why}"),
-            Handshake::Spoken(link, held, rd) => {
+            Handshake::Spoken(Spoken { link, held, rd }) => {
                 link.delay_watches(self.config.watch_delay);
                 if !held.is_empty() {
                     bail!("a new holder already had terminals");
