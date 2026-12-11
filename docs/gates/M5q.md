@@ -235,3 +235,4 @@ looks like"); what was built while waiting goes in its own column.
 
 | Q | Was | Now | Date | Why |
 |---|---|---|---|---|
+| Q8 | A file whose content the read didn't carry (a new file past the first 200, or a file past a cut read) has no ids and is discarded as it is. | The read gives every listed file its work-tree hash (no content), so every discard is checked against what was listed; a file whose hash the read didn't get (past a cut read) is not offered Discard. | 2026-12-11 | Answered when an undo kept what a discard threw away; with no undo (Q6) an unchecked discard could throw away work nobody saw. The owner took the recommendation ("you may work on implementation, we discussed enough"). |
