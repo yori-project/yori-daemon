@@ -30,7 +30,7 @@ pub fn check_package() -> Result<(), String> {
     let files: Vec<&str> = listed.lines().collect();
     refuse_missing_or_ghostty(&files)?;
     cargo(&["package", "-p", "yori-vt", "--locked", "--no-verify", "--allow-dirty", "--quiet"])?;
-    let crate_file = target_dir().join("package").join(format!("yori-vt-{}.crate", env!("CARGO_PKG_VERSION")));
+    let crate_file = target_dir()?.join("package").join(format!("yori-vt-{}.crate", env!("CARGO_PKG_VERSION")));
     let size = std::fs::metadata(&crate_file).map_err(|e| format!("reading {}: {e}", crate_file.display()))?.len();
     if size >= MAX_CRATE_BYTES {
         return Err(format!("{} is {size} bytes: crates.io takes less than {MAX_CRATE_BYTES}", crate_file.display()));
@@ -65,12 +65,17 @@ fn cargo(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Where cargo puts the package: `CARGO_TARGET_DIR`, else the workspace's.
-fn target_dir() -> PathBuf {
-    match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")),
-    }
+/// Where cargo puts the package: the target directory cargo itself says,
+/// which takes in everything that moves it (`CARGO_TARGET_DIR`, cargo's
+/// config, `CARGO_BUILD_TARGET_DIR`) and is absolute.
+fn target_dir() -> Result<PathBuf, String> {
+    let metadata = cargo(&["metadata", "--format-version", "1", "--no-deps", "--locked"])?;
+    let metadata: serde_json::Value =
+        serde_json::from_str(&metadata).map_err(|e| format!("reading cargo metadata: {e}"))?;
+    metadata["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| "cargo metadata says no target_directory".to_string())
 }
 
 #[cfg(test)]

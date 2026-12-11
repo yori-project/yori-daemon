@@ -9,4 +9,5 @@ license.workspace = true
 # It compiles crates/vt's build modules with #[path] and never depends on
 # yori-vt, so its checks build nothing of yori-vt (`just check` holds it).
 [dependencies]
+serde_json.workspace = true
 sha2.workspace = true
