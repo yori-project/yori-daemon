@@ -7,7 +7,7 @@ use crate::state::TerminalEntry;
 use crate::terminal::{Terminal, new_screen};
 use crate::{Daemon, holder, session, state, test_hooks};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use yori_proto::holder::ToHolder;
 use yori_vt::{MAX_COLS, MAX_ROWS};
@@ -27,65 +27,78 @@ impl Daemon {
         let maybe = self.may_have_unrecorded();
         let home = self.config.home.clone().unwrap_or_default();
         for (session, entry) in left.into_values() {
-            let Some((rank, session_name)) = self.kept_sessions.lock().unwrap().get(&session).cloned() else {
-                continue;
-            };
-            let kept = session::Kept {
-                session,
-                session_name,
-                rank,
-                id: entry.id,
-                number: entry.number,
-                name: entry.name.clone(),
-            };
-            if let Some(ended) = entry.ended.clone() {
-                let (reading, id) = (home.clone(), entry.id);
-                let saved = tokio::task::spawn_blocking(move || state::load_screen(&reading, id)).await.ok().flatten();
-                self.list_exited(&kept, entry, ended, saved);
-                continue;
-            }
-            let record = self
-                .records
-                .lock()
-                .unwrap()
-                .values()
-                .find(|r| r.session.as_ref().is_some_and(|s| s.id == entry.id))
-                .map(|r| r.socket.clone());
-            let waits = |socket: &Option<PathBuf>| {
-                socket.as_ref().is_some_and(|s| waiting.contains(&holder::dir(&home).join(s)))
-            };
-            // One that may be in a holder that isn't answering yet (its
-            // record names that holder, or it has no record while one that
-            // may yet answer isn't: [`Daemon::may_have_unrecorded`]) is held
-            // by its session, in the sessions file too, so a crash meanwhile
-            // keeps it: it comes back as itself when that holder answers
-            // (one with no record found by its address,
-            // [`Daemon::written_down_at`]). Once no holder may have it, one
-            // that isn't kept, or is still pending, goes, and a kept one is
-            // listed `lost (kept)` ([`Daemon::release_held`]).
-            if record.as_ref().map_or(maybe, waits) {
-                self.sessions.lock().unwrap().hold(&kept, entry);
-                continue;
-            }
-            // A start written down that was refused, or never finished
-            // (the daemon stopped meanwhile), isn't a kept terminal.
-            if !entry.keep || entry.pending {
-                continue;
-            }
-            self.come_back(kept, entry).await;
+            self.bring_back_one(session, entry, (&waiting, maybe), &home).await;
         }
-        // At most 32 exited terminals a session, whatever came back; and
-        // only the listed ones' screens are kept, unless the sessions file
-        // couldn't be read: a later release's (left alone, its screens with
-        // it) or a damaged one set aside name screens this one can't know.
-        {
-            let mut sessions = self.sessions.lock().unwrap();
-            for gone in sessions.trim_all() {
-                self.removed_by_daemon(&gone);
-                self.forget_put_folder(gone.id());
-            }
-        }
+        self.trim_exited();
         test_hooks::settings::before_pruning(&self.config);
+        self.prune_unlisted_screens(home).await;
+        self.save_sessions();
+    }
+
+    /// [`Daemon::bring_back`] for terminal `entry` the sessions file kept
+    /// in `session`, while the holders at `waiting` aren't answering yet
+    /// (and, if `maybe`, one may yet that has terminals with no record).
+    async fn bring_back_one(
+        &self,
+        session: u64,
+        entry: TerminalEntry,
+        (waiting, maybe): (&BTreeSet<PathBuf>, bool),
+        home: &Path,
+    ) {
+        let Some((rank, session_name)) = self.kept_sessions.lock().unwrap().get(&session).cloned() else {
+            return;
+        };
+        let kept =
+            session::Kept { session, session_name, rank, id: entry.id, number: entry.number, name: entry.name.clone() };
+        if let Some(ended) = entry.ended.clone() {
+            let (reading, id) = (home.to_path_buf(), entry.id);
+            let saved = tokio::task::spawn_blocking(move || state::load_screen(&reading, id)).await.ok().flatten();
+            self.list_exited(&kept, entry, ended, saved);
+            return;
+        }
+        let record = self
+            .records
+            .lock()
+            .unwrap()
+            .values()
+            .find(|r| r.session.as_ref().is_some_and(|s| s.id == entry.id))
+            .map(|r| r.socket.clone());
+        let waits =
+            |socket: &Option<PathBuf>| socket.as_ref().is_some_and(|s| waiting.contains(&holder::dir(home).join(s)));
+        // One that may be in a holder that isn't answering yet (its
+        // record names that holder, or it has no record while one that
+        // may yet answer isn't: [`Daemon::may_have_unrecorded`]) is held
+        // by its session, in the sessions file too, so a crash meanwhile
+        // keeps it: it comes back as itself when that holder answers
+        // (one with no record found by its address,
+        // [`Daemon::written_down_at`]). Once no holder may have it, one
+        // that isn't kept, or is still pending, goes, and a kept one is
+        // listed `lost (kept)` ([`Daemon::release_held`]).
+        if record.as_ref().map_or(maybe, waits) {
+            self.sessions.lock().unwrap().hold(&kept, entry);
+            return;
+        }
+        // A start written down that was refused, or never finished
+        // (the daemon stopped meanwhile), isn't a kept terminal.
+        if !entry.keep || entry.pending {
+            return;
+        }
+        self.come_back(kept, entry).await;
+    }
+
+    /// At most 32 exited terminals a session, whatever came back.
+    fn trim_exited(&self) {
+        let mut sessions = self.sessions.lock().unwrap();
+        for gone in sessions.trim_all() {
+            self.removed_by_daemon(&gone);
+            self.forget_put_folder(gone.id());
+        }
+    }
+
+    /// Only the listed ones' screens are kept, unless the sessions file
+    /// couldn't be read: a later release's (left alone, its screens with
+    /// it) or a damaged one set aside name screens this one can't know.
+    async fn prune_unlisted_screens(&self, home: PathBuf) {
         if self.sessions_there().is_some()
             && !self.sessions_set_aside()
             && let Some(me) = self.me.upgrade()
@@ -111,7 +124,6 @@ impl Daemon {
             })
             .await;
         }
-        self.save_sessions();
     }
 
     /// Kept terminal `entry`, whose program is gone without ending by
