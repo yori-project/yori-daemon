@@ -1759,8 +1759,7 @@ async fn a_command_lines_connection_ends_once_a_fresh_dial_is_refused_too_and_ne
     let timers = Timers { keepalive: std::time::Duration::from_millis(100), ..Timers::default() };
     let dialer = Dialer::new(yori_net::DeviceKey::generate().unwrap(), timers);
     let at = vec![forwarder.at.to_string()];
-    let machine =
-        yori_client::reach::dial::Dialed { name: "studio".into(), key: key.public(), addresses: at, relay: None };
+    let machine = yori_relay_client::Dialed { name: "studio".into(), key: key.public(), addresses: at, relay: None };
     let (dialed, arrived) =
         tokio::join!(machine.dial(&dialer, ALPN), async { within("accepting", listener.accept()).await.unwrap() });
     let dialed = dialed.unwrap();

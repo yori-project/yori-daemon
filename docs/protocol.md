@@ -3905,7 +3905,7 @@ relay", "Who is at a relay, and who is dialed through one").
       "on": true }`. With `on`, everything that dials the machine with
       the home's key (the app's clients, `yori … --on`, `yori
       machines`) dials its addresses and its relay at once, expecting
-      its key (`yori_client::reach::dial`); without, only its addresses, as
+      its key (`yori_relay_client::Dialed`); without, only its addresses, as
       before relays. A client already connected reads the home's
       listing again before its next dial, and dials so from then on.
       `on` is set when the machine was added with a

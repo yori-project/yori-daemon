@@ -198,7 +198,7 @@ async fn seen_is_read_from_every_daemon_and_said_only_to_one_that_keeps_it() {
 /// from when it was told.
 #[tokio::test]
 async fn when_a_machine_was_last_reached_is_read_from_its_daemon_by_this_clock() {
-    let machine = |seen_ago| proto::MachineInfo { seen_ago, ..crate::reach::dial::tests::listed(None) };
+    let machine = |seen_ago| proto::MachineInfo { seen_ago, ..crate::reach::tests::listed() };
     let mine: Vec<String> = proto::CAPABILITIES.iter().map(|c| c.to_string()).collect();
     let (core, mut d) = connected_saying(mine).await;
     assert!(core.can(crate::Feature::MachineSeen));

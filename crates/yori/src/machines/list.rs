@@ -7,10 +7,10 @@ use crate::Conn;
 use anyhow::{Context as _, Result};
 use std::time::Duration;
 use yori_client::Dials;
-use yori_client::reach::dial::Dialed;
 use yori_net::PublicKey;
 use yori_net::quic::{ALPN, Connection, Dialer, Ended, Timers, Via};
 use yori_proto::{ClientMsg, Gives, MachineInfo, ServerMsg};
+use yori_relay_client::Dialed;
 
 /// How long `yori machines` waits for each machine to answer: 3 s (`check_wait`
 /// in [`yori_proto::timers`]).
@@ -52,7 +52,7 @@ pub(super) async fn check(dialer: Dialer, m: MachineInfo, within: Duration) -> C
     let started = tokio::time::Instant::now();
     let dialed = match Dialed::of(&m) {
         Ok(dialed) => dialed,
-        Err(e) => return Check::Offline(e.to_string()),
+        Err(e) => return Check::Offline(format!("{e:#}")),
     };
     let link = match tokio::time::timeout(within, dialed.dial(&dialer, ALPN)).await {
         Ok(Ok(link)) => link,

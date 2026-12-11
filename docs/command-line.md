@@ -472,7 +472,7 @@ interface.
   it stops keeping a machine).
 - **A machine's relay** (protocol 38).
   Everything that dials a machine with the home's key goes through one
-  rule, `yori_client::reach::dial::Dialed`: its addresses, and its home relay
+  rule, `yori_relay_client::Dialed`: its addresses, and its home relay
   at once when this home has the relay on for it, keeping the first
   path whose handshake finishes; only the machine's own key may answer.
   A client of another machine reads how its home lists that machine
