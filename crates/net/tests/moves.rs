@@ -5,7 +5,7 @@
 
 use crate::direct_pair::{Pair, Takes};
 use crate::relay_support::TestRelayExt as _;
-use crate::relay_support::until;
+use crate::relay_support::{WAIT, until};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use yori_net::DeviceKey;
@@ -428,8 +428,12 @@ async fn a_move_that_shares_no_major_with_its_listener_leaves_the_session_on_its
     // A later release's listener: it moves in major 2 alone.
     const LISTED_BY_A_LATER_RELEASE: [&[u8]; 4] = [ALPN_MOVABLE, ALPN, b"yori-move/2", ALPN_MAJORS];
     let mut pair = Pair::listing(|front| vec![front], ALPN, &LISTED_BY_A_LATER_RELEASE).await;
+    let mut moving = pair.dialed.path().moving_changes().expect("a connection that moves");
     pair.arrived.go_direct();
-    until("the dialer says it moves to direct", || pair.dialed.path().moving_to_direct()).await;
+    // Such a move is said for a handshake's time on loopback, a few
+    // milliseconds: told of, as a poll could miss it.
+    let said = tokio::time::timeout(WAIT, moving.changed()).await;
+    assert!(said.is_ok_and(|told| told.is_ok()), "the dialer says it moves to direct: not within {} s", WAIT.as_secs());
     until("it says it moves no longer", || !pair.dialed.path().moving_to_direct()).await;
     pair.carries(b"still through the relay").await;
     assert!(pair.both(Via::Relayed));

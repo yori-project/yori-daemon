@@ -7,7 +7,7 @@ use crate::link::Link;
 use crate::log::log;
 use crate::ports::Taken;
 use crate::state::{SavedScreen, TerminalEntry};
-use crate::terminal::{Place, Terminal, new_screen};
+use crate::terminal::{FirstScreen, InHolder, Place, Terminal, new_screen};
 use crate::{Daemon, agent, session, state, terminal, test_hooks};
 use anyhow::{Context as _, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,7 +93,13 @@ impl Daemon {
         let nudge = approximate.is_some() && h.exited.is_none();
         // Who started it (nobody named, from builds before M4).
         let starter = self.adopted_starter(link, &h, kept.as_ref(), program_token);
-        let t = Terminal::new(place, starter, h.command.clone(), link.clone(), h.id, screen, from, approximate);
+        let t = Terminal::new(
+            place,
+            starter,
+            h.command.clone(),
+            InHolder { link: link.clone(), id: h.id },
+            FirstScreen { screen, applied: from, approximate },
+        );
         t.restore_agent(agent);
         self.restore_kept(&t, (link.hello.instance, h.id), kept.as_ref(), starter);
         let pending = kept.as_ref().is_some_and(|e| e.pending);

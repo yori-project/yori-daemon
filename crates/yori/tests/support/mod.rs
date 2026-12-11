@@ -1,8 +1,11 @@
 //! What the `yori` integration tests share: waiting for a condition that
 //! something else brings about (a file the daemon writes or removes, a
-//! process gone, a line logged), when nothing tells the test once it holds.
+//! process gone, a line logged), when nothing tells the test once it holds;
+//! and a scratch home with a daemon of its own ([`machine`]).
 
 use std::time::{Duration, Instant};
+
+pub mod machine;
 
 /// How often [`eventually`] looks again.
 pub const POLL: Duration = Duration::from_millis(10);

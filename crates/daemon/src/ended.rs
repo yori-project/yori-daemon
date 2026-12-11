@@ -5,7 +5,7 @@
 use crate::link::Link;
 use crate::log::log;
 use crate::state::TerminalEntry;
-use crate::terminal::{Ending, Terminal, new_screen};
+use crate::terminal::{Ending, FirstScreen, Terminal, new_screen};
 use crate::{Daemon, files, session, state};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -94,7 +94,8 @@ impl Daemon {
             self.sessions.lock().unwrap().abandoned(place.session, place.id);
             return None;
         };
-        let t = Terminal::lost_kept_at(place, entry.started_by, entry.command, screen, Some(blank.to_string()));
+        let last = FirstScreen { screen, applied: 0, approximate: Some(blank.to_string()) };
+        let t = Terminal::lost_kept_at(place, entry.started_by, entry.command, last);
         t.show_starter(self.starter_shown(entry.started_by, entry.started_name));
         t.started_in(entry.folder);
         self.saves(&t);

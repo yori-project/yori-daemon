@@ -124,13 +124,12 @@ impl Yielding {
         Yielding { window: Window::new(target, now, mtu), batch: Batch::default() }
     }
 
-    /// A packet of `bytes` sent at `sent` was acknowledged at `now`, the
+    /// A packet of `bytes` was acknowledged `took` after it was sent, the
     /// connection's smoothed round trip being `smoothed`: quinn's
     /// `on_ack`, apart from its round trip estimator, which only quinn
     /// makes.
-    fn acknowledged(&mut self, now: Instant, sent: Instant, bytes: u64, app_limited: bool, smoothed: Duration) {
+    fn acknowledged(&mut self, took: Duration, bytes: u64, app_limited: bool, smoothed: Duration) {
         let batch = &mut self.batch;
-        let took = now.saturating_duration_since(sent);
         batch.bytes += bytes;
         batch.rtt = Some(batch.rtt.map_or(took, |least| least.min(took)));
         batch.limited |= !app_limited;
@@ -149,7 +148,7 @@ struct Batch {
 
 impl quinn::congestion::Controller for Yielding {
     fn on_ack(&mut self, now: Instant, sent: Instant, bytes: u64, app_limited: bool, rtt: &quinn_proto::RttEstimator) {
-        self.acknowledged(now, sent, bytes, app_limited, rtt.get());
+        self.acknowledged(now.saturating_duration_since(sent), bytes, app_limited, rtt.get());
     }
 
     fn on_end_acks(&mut self, now: Instant, _in_flight: u64, _app_limited: bool, _largest: Option<u64>) {

@@ -1,17 +1,16 @@
 //! `yori ports`: the TCP ports each terminal's programs listen on, as a
 //! machine's daemon tells an Owner of the machine; with `--all`, every
-//! port the user's programs there listen on, looked up when asked.
+//! port the user's programs there listen on, looked up when asked. Asked
+//! through the client crate, as the app asks.
 
-use crate::Conn;
-use crate::ls::list;
 use crate::machines::Target;
-use anyhow::{Result, bail};
-use yori_proto::{ClientMsg, Port, ServerMsg, SessionInfo};
+use anyhow::Result;
+use yori_client::{Port, Session};
 
 /// `yori ports`: on this machine, or the one `machine` names.
 pub(crate) async fn ports(machine: Option<&str>, all: bool, dials: &yori_client::Dials) -> Result<()> {
-    let mut conn = Target::of(machine).await?.connect(dials).await?;
-    let lines = if all { every_port(&mut conn).await? } else { terminals_ports(&list(&mut conn).await?) };
+    let client = crate::attach::client_of(&Target::of(machine).await?, dials).await?;
+    let lines = if all { every_port(&client.ports().await?) } else { terminals_ports(&client.sessions_now()) };
     for line in lines {
         println!("{line}");
     }
@@ -20,25 +19,21 @@ pub(crate) async fn ports(machine: Option<&str>, all: bool, dials: &yori_client:
 
 /// Every port the user's programs listen on, one a line; or why there are
 /// none.
-async fn every_port(conn: &mut Conn) -> Result<Vec<String>> {
-    let ports = match conn.request(|id| ClientMsg::Ports { id }).await? {
-        ServerMsg::PortList { ports, .. } => ports,
-        other => bail!("unexpected reply {other:?}"),
-    };
+fn every_port(ports: &[Port]) -> Vec<String> {
     if ports.is_empty() {
-        return Ok(vec!["no program of yours listens on a TCP port there".into()]);
+        return vec!["no program of yours listens on a TCP port there".into()];
     }
-    Ok(ports.iter().map(Port::to_string).collect())
+    ports.iter().map(Port::to_string).collect()
 }
 
 /// Each port a terminal's programs listen on, a line each, with the
 /// terminal's address first (`api/1  127.0.0.1:5173`); or why there are
 /// none: the daemon tells them to an Owner of the machine only.
-fn terminals_ports(sessions: &[SessionInfo]) -> Vec<String> {
+fn terminals_ports(sessions: &[Session]) -> Vec<String> {
     let lines: Vec<String> = sessions
         .iter()
         .flat_map(|s| {
-            s.terminals.iter().flat_map(move |t| t.ports.iter().map(move |p| format!("{}\t{p}", t.address(&s.name))))
+            s.terminals.iter().flat_map(move |t| t.ports.iter().map(move |p| format!("{}/{}\t{p}", s.name, t.name)))
         })
         .collect();
     if lines.is_empty() {

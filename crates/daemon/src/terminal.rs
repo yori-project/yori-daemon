@@ -299,6 +299,35 @@ pub fn new_screen(cols: u16, rows: u16) -> Result<Screen> {
     Screen::new(cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS))
 }
 
+/// Where a terminal's program runs: terminal `id` of the holder `link`
+/// reaches.
+pub struct InHolder {
+    pub link: Arc<Link>,
+    pub id: u64,
+}
+
+/// The screen a terminal starts with: it reflects its program's output up
+/// to `applied`, and `approximate` says why it is approximate, if it is.
+pub struct FirstScreen {
+    pub screen: Screen,
+    pub applied: u64,
+    pub approximate: Option<String>,
+}
+
+impl FirstScreen {
+    /// `screen`, nothing applied to it yet: exact.
+    pub fn fresh(screen: Screen) -> FirstScreen {
+        FirstScreen { screen, applied: 0, approximate: None }
+    }
+}
+
+/// How a terminal kept as exited ended: its program's exit code, if it
+/// had one, and its place among its session's exited terminals.
+pub struct Exited {
+    pub code: Option<u32>,
+    pub order: u64,
+}
+
 /// Where a terminal belongs: its own id, its session (id and name), its
 /// number there and its own name, if any. None of it ever changes.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -3,7 +3,7 @@
 
 use super::begin::clean_name;
 use super::*;
-use crate::terminal::{Place, Terminal};
+use crate::terminal::{FirstScreen, InHolder, Place, Terminal};
 use anyhow::bail;
 use std::path::Path;
 use std::sync::Arc;
@@ -16,7 +16,13 @@ fn terminal(place: Place) -> Arc<Terminal> {
         std::path::PathBuf::from("/nonexistent.sock"),
     );
     let screen = crate::terminal::new_screen(80, 24).unwrap();
-    Terminal::new(place, crate::grant::RecordedStarter::Unnamed, "sh".into(), link, 1, screen, 0, None)
+    Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        InHolder { link, id: 1 },
+        FirstScreen::fresh(screen),
+    )
 }
 
 fn start_new(s: &mut Sessions, base: &str, name: Option<&str>) -> Arc<Terminal> {

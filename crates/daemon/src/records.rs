@@ -4,7 +4,7 @@
 
 use crate::file_body::say_replaced;
 use crate::grant::{RecordedStarter, Starter};
-use crate::log::log;
+use crate::log::{Log, log};
 use crate::state::{InSession, TerminalRecord};
 use crate::terminal::Terminal;
 use crate::{Daemon, holder, platform, state, terminal, test_hooks};
@@ -259,40 +259,29 @@ impl Daemon {
         let (me, log) = (self.me.clone(), self.config.log.clone());
         tokio::task::spawn_blocking(move || {
             for r in &swept {
-                // Its cgroup first, which nothing in it can escape or
-                // outrun; then whatever left it, by token and session.
-                if let Some(cgroup) = &r.cgroup {
-                    match platform::limits::kill_terminal_cgroup(cgroup) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            log!(log, "yori: terminal {}'s cgroup still had processes after it was killed", r.name)
-                        }
-                        Err(why) => log!(log, "yori: terminal {}'s cgroup wasn't killed: {why}", r.name),
-                    }
-                }
-                let ended = holder::sweep::end(Some(&r.token), r.program_session, &spare);
-                if ended > 0 {
-                    log!(log, "yori: terminal {}'s holder is gone; ended {ended} process(es) it had started", r.name);
-                }
+                end_what_it_started(r, &spare, &log);
             }
             let Some(d) = me.upgrade() else { return };
             d.stops.before_sweeping_records();
             for r in &swept {
                 d.ended_token(r);
             }
-            let mut records = d.records.lock().unwrap();
-            for r in &swept {
-                // Only the record swept: a start since may have taken its
-                // key, with a token of its own.
-                let key = (r.instance, r.terminal);
-                if records.get(&key).is_some_and(|now| now.token == r.token) {
-                    records.remove(&key);
-                }
-            }
-            drop(records);
+            d.forget_swept(&swept);
             d.save_records_now();
             d.stops.records_swept();
         });
+    }
+
+    /// Drop the records of `swept`: only those swept, as a start since
+    /// may have taken one's key, with a token of its own.
+    fn forget_swept(&self, swept: &[TerminalRecord]) {
+        let mut records = self.records.lock().unwrap();
+        for r in swept {
+            let key = (r.instance, r.terminal);
+            if records.get(&key).is_some_and(|now| now.token == r.token) {
+                records.remove(&key);
+            }
+        }
     }
 
     /// Write the terminals' records (off the async threads), unless this
@@ -378,3 +367,20 @@ impl Daemon {
 
 /// The most tokens of ended terminals a daemon keeps ([`Daemon::ended_token`]).
 const MAX_ENDED_TOKENS: usize = 4096;
+
+/// End every process terminal `r` started, never one of `spare`'s: its
+/// cgroup first, which nothing in it can escape or outrun; then whatever
+/// left it, by token and session.
+fn end_what_it_started(r: &TerminalRecord, spare: &[u32], log: &Log) {
+    if let Some(cgroup) = &r.cgroup {
+        match platform::limits::kill_terminal_cgroup(cgroup) {
+            Ok(true) => {}
+            Ok(false) => log!(log, "yori: terminal {}'s cgroup still had processes after it was killed", r.name),
+            Err(why) => log!(log, "yori: terminal {}'s cgroup wasn't killed: {why}", r.name),
+        }
+    }
+    let ended = holder::sweep::end(Some(&r.token), r.program_session, spare);
+    if ended > 0 {
+        log!(log, "yori: terminal {}'s holder is gone; ended {ended} process(es) it had started", r.name);
+    }
+}

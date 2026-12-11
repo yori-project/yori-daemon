@@ -3,7 +3,7 @@
 //! of builds nobody runs any more pruned.
 
 use crate::config::Launch;
-use crate::link::{Approach, Handshake, Link, Unspoken};
+use crate::link::{Approach, Handshake, Link, Spoken, Unspoken};
 use crate::log::log;
 use crate::task_guard::TaskGuard;
 use crate::version::release_of;
@@ -52,37 +52,8 @@ impl Daemon {
 
     async fn launch(&self) -> Result<Arc<Link>> {
         match (&self.config.launch, &self.config.home) {
-            (Launch::InProcess, None) => {
-                let (ours, theirs) = tokio::io::duplex(1 << 20);
-                let (r, w) = tokio::io::split(theirs);
-                // Ends when this daemon's end of the stream closes.
-                let held = self.in_process_holder().await?;
-                let serving = tokio::spawn(async move {
-                    let _ = held.serve(r, w).await;
-                });
-                self.holders.in_process.lock().unwrap().push(serving);
-                let (r, w) = tokio::io::split(ours);
-                self.connect_new(r, w, None).await
-            }
-            (Launch::InProcess, Some(home)) => {
-                static NEXT: AtomicU64 = AtomicU64::new(1);
-                holder::make_dir(home)?;
-                let n = NEXT.fetch_add(1, Ordering::Relaxed);
-                let path = holder::dir(home).join(format!("in-process-{}-{n}.sock", std::process::id()));
-                let listener = holder::listen(&path)?;
-                // Outlives this daemon on purpose, as a holder process
-                // would; it ends once its last terminal is forgotten.
-                let held = self.in_process_holder().await?;
-                let socket = path.clone();
-                let serving = tokio::spawn(async move {
-                    let _ = held.serve_unix(listener).await;
-                    let _ = std::fs::remove_file(&socket);
-                    let _ = std::fs::remove_file(holder::major_file(&socket));
-                });
-                self.holders.in_process.lock().unwrap().push(serving);
-                let (r, w) = tokio::net::UnixStream::connect(&path).await?.into_split();
-                self.connect_new(r, w, Some(path)).await
-            }
+            (Launch::InProcess, None) => self.launch_in_process().await,
+            (Launch::InProcess, Some(home)) => self.launch_in_process_at(home).await,
             (Launch::Process { .. }, None) => bail!("a daemon without a home can't start holder processes"),
             (Launch::Process { exe }, Some(home)) => {
                 let pid = self.start_holder_process(exe, home).await?;
@@ -94,6 +65,43 @@ impl Daemon {
                 self.connect_new(r, w, Some(path)).await
             }
         }
+    }
+
+    /// A holder in this process for a daemon without a home, over a stream
+    /// in memory.
+    async fn launch_in_process(&self) -> Result<Arc<Link>> {
+        let (ours, theirs) = tokio::io::duplex(1 << 20);
+        let (r, w) = tokio::io::split(theirs);
+        // Ends when this daemon's end of the stream closes.
+        let held = self.in_process_holder().await?;
+        let serving = tokio::spawn(async move {
+            let _ = held.serve(r, w).await;
+        });
+        self.holders.in_process.lock().unwrap().push(serving);
+        let (r, w) = tokio::io::split(ours);
+        self.connect_new(r, w, None).await
+    }
+
+    /// A holder in this process listening in `home`, as a holder process
+    /// would.
+    async fn launch_in_process_at(&self, home: &Path) -> Result<Arc<Link>> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        holder::make_dir(home)?;
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = holder::dir(home).join(format!("in-process-{}-{n}.sock", std::process::id()));
+        let listener = holder::listen(&path)?;
+        // Outlives this daemon on purpose, as a holder process
+        // would; it ends once its last terminal is forgotten.
+        let held = self.in_process_holder().await?;
+        let socket = path.clone();
+        let serving = tokio::spawn(async move {
+            let _ = held.serve_unix(listener).await;
+            let _ = std::fs::remove_file(&socket);
+            let _ = std::fs::remove_file(holder::major_file(&socket));
+        });
+        self.holders.in_process.lock().unwrap().push(serving);
+        let (r, w) = tokio::net::UnixStream::connect(&path).await?.into_split();
+        self.connect_new(r, w, Some(path)).await
     }
 
     /// Run `exe holder` in its own session (so it outlives this daemon and
@@ -125,7 +133,6 @@ impl Daemon {
         systemd: std::result::Result<&platform::limits::Systemd, &str>,
     ) -> Result<u32> {
         use std::os::unix::fs::OpenOptionsExt as _;
-        use tokio::io::AsyncBufReadExt as _;
         let build = &self.config.build.build;
         holder::make_dir(home)?;
         // Always the build's own copy, checked (and made again if need be)
@@ -134,9 +141,38 @@ impl Daemon {
         let copy = tokio::task::spawn_blocking(move || holder::builds::ensure(&h, &e, &b, &log)).await??;
         let log_path = holder::log_file(home, build);
         let log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&log_path)?;
+        let mut cmd = self.holder_command(&copy, home, systemd);
+        cmd.stderr(log);
+        let mut child = cmd.spawn().with_context(|| format!("running {} holder", copy.display()))?;
+        let pid = child.id().context("the holder exited at once")?;
+        let ready = said_ready(&mut child).await?;
+        if !ready {
+            // Never left to come up later with nothing to hold.
+            let _ = child.start_kill();
+        }
+        // Reap it whenever it exits; this daemon is its parent.
+        self.holders.reapers.lock().unwrap().push(TaskGuard::spawn(async move {
+            let _ = child.wait().await;
+        }));
+        if !ready {
+            bail!("the holder didn't start; see {}", log_path.display());
+        }
+        Ok(pid)
+    }
+
+    /// The command that runs holder `copy` for `home`, in a scope of
+    /// `systemd`'s or (with why not) directly, in a session of its own,
+    /// reading nothing and saying it is ready on its stdout.
+    fn holder_command(
+        &self,
+        copy: &Path,
+        home: &Path,
+        systemd: std::result::Result<&platform::limits::Systemd, &str>,
+    ) -> tokio::process::Command {
+        let build = &self.config.build.build;
         let mut cmd = match systemd {
-            Ok(systemd) => tokio::process::Command::from(systemd.scoped("yori-holder", true, &copy)),
-            Err(_) => tokio::process::Command::from(platform::command::new(&copy)),
+            Ok(systemd) => tokio::process::Command::from(systemd.scoped("yori-holder", true, copy)),
+            Err(_) => tokio::process::Command::from(platform::command::new(copy)),
         };
         // `holder --home <home>` first: that is how tests and the harness
         // know a home's holders.
@@ -151,7 +187,6 @@ impl Daemon {
         }
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
-            .stderr(log)
             // A daemon started inside a terminal carries its token; its
             // holders must not, or they would end with that terminal.
             .env_remove(holder::sweep::TOKEN_VAR)
@@ -176,30 +211,7 @@ impl Daemon {
                 Ok(())
             });
         }
-        let mut child = cmd.spawn().with_context(|| format!("running {} holder", copy.display()))?;
-        let pid = child.id().context("the holder exited at once")?;
-        let stdout = child.stdout.take().context("no stdout from the holder")?;
-        let mut line = String::new();
-        let mut lines = tokio::io::BufReader::new(stdout);
-        // Ready, or ended: a holder still starting (a machine under load
-        // paging in its binary) is waited for, its end seen at once; only
-        // one that hangs before it listens meets the deadline.
-        let ready = tokio::select! {
-            r = tokio::time::timeout(HOLDER_START_WAIT, lines.read_line(&mut line)) => matches!(r, Ok(Ok(_))) && line.trim() == "ready",
-            _ = child.wait() => false,
-        };
-        if !ready {
-            // Never left to come up later with nothing to hold.
-            let _ = child.start_kill();
-        }
-        // Reap it whenever it exits; this daemon is its parent.
-        self.holders.reapers.lock().unwrap().push(TaskGuard::spawn(async move {
-            let _ = child.wait().await;
-        }));
-        if !ready {
-            bail!("the holder didn't start; see {}", log_path.display());
-        }
-        Ok(pid)
+        cmd
     }
 
     /// Say hello to a holder this daemon just started and start reading it.
@@ -213,7 +225,7 @@ impl Daemon {
         let major = Major::One.number().into();
         match Link::connect(r, w, &self.approach(), major, socket).await {
             Handshake::Unspoken(Unspoken { why, .. }) => bail!("the new holder can't be spoken to: {why}"),
-            Handshake::Spoken(link, held, rd) => {
+            Handshake::Spoken(Spoken { link, held, rd }) => {
                 link.delay_watches(self.config.watch_delay);
                 if !held.is_empty() {
                     bail!("a new holder already had terminals");
@@ -272,4 +284,20 @@ impl Daemon {
         }
         holder::builds::prune(home, &keep, &self.config.log);
     }
+}
+
+/// Whether holder `child` said it is ready, on its stdout.
+async fn said_ready(child: &mut tokio::process::Child) -> Result<bool> {
+    use tokio::io::AsyncBufReadExt as _;
+    let stdout = child.stdout.take().context("no stdout from the holder")?;
+    let mut line = String::new();
+    let mut lines = tokio::io::BufReader::new(stdout);
+    // Ready, or ended: a holder still starting (a machine under load
+    // paging in its binary) is waited for, its end seen at once; only
+    // one that hangs before it listens meets the deadline.
+    let ready = tokio::select! {
+        r = tokio::time::timeout(HOLDER_START_WAIT, lines.read_line(&mut line)) => matches!(r, Ok(Ok(_))) && line.trim() == "ready",
+        _ = child.wait() => false,
+    };
+    Ok(ready)
 }

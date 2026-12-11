@@ -1,7 +1,7 @@
 //! The decisions of a yielding controller, apart from quinn: how big its
 //! window is after each batch of acknowledgements and each loss.
 
-use super::delays::Delays;
+use super::delays::{Delays, Telling};
 use std::time::{Duration, Instant};
 
 /// The least window, in packets: what a slowdown holds it at, and what
@@ -14,14 +14,18 @@ const INITIAL_PACKETS: u64 = 10;
 
 /// Below this part of the target the queue reads as empty: the path has
 /// room the delay can't tell the size of. Probing ends once it reads
-/// more.
+/// more. A measurement of a few samples tells it ([`Delays`]).
 const EMPTY_BELOW: (u32, u32) = (1, 4);
+
+/// Over this many times the target, the queue is far over it: under
+/// that, a reading's noise is as big as the excess. A measurement of a
+/// few samples tells a queue this far over ([`Delays`]).
+const FAR_OVER: u32 = 2;
 
 /// A cut by the excess takes this connection's queue to the target (or
 /// by half the window): one that leaves more than this part of the
-/// excess, the queue over twice the target, didn't shrink it, and the
-/// queue isn't this connection's. Under twice the target, a reading's
-/// noise is as big as the excess.
+/// excess, the queue [far over](FAR_OVER) the target, didn't shrink it,
+/// and the queue isn't this connection's.
 const NOT_OURS_ABOVE: (u32, u32) = (3, 4);
 
 /// How long after the window grows by more than a step (a probe, or
@@ -124,7 +128,10 @@ impl Window {
             mtu,
             bytes: INITIAL_PACKETS * mtu,
             phase: Phase::Probing,
-            delays: Delays::new(now),
+            delays: Delays::new(
+                now,
+                Telling { room: target * EMPTY_BELOW.0 / EMPTY_BELOW.1, far_over: target * FAR_OVER },
+            ),
             round_trip: Duration::ZERO,
             recovering_from: now,
             limited: false,
@@ -333,7 +340,7 @@ impl Window {
         let (part, whole) = NOT_OURS_ABOVE;
         let excess = |queue: Duration| queue.saturating_sub(self.target);
         let kept = cut_at.is_some_and(|before| excess(queued) > excess(before) * part / whole);
-        self.bytes <= self.least() || (kept && queued > self.target * 2)
+        self.bytes <= self.least() || (kept && queued > self.target * FAR_OVER)
     }
 
     /// The delay isn't this connection's: slow down to measure the base

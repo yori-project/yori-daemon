@@ -9,6 +9,7 @@ mod files_found;
 pub(crate) mod handover_state;
 pub(crate) mod successor;
 
+use crate::adopt_on_start::Unanswered;
 use crate::config::Launch;
 use crate::link::Link;
 use crate::log::log;
@@ -16,7 +17,7 @@ use crate::reaching::FIRST_RETRY;
 use crate::{Daemon, holder, state};
 use anyhow::{Context as _, Result, bail};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -222,33 +223,8 @@ impl Daemon {
         let restart = self.checked(successor, &home).await.inspect_err(|_| self.give_up_hand_over())?;
         // Spared by pruning from now on, until this is done with.
         let copy = holder::builds::binary(&home, &successor.build);
-        let round = {
-            let _one = self.handover.pruning.lock().unwrap();
-            // The round goes in with the copy, under one lock: an asker of
-            // an earlier round never matches this one, even meanwhile.
-            let round = self.handover.in_place_round.fetch_add(1, Ordering::SeqCst) + 1;
-            // Recorded before the successor runs: no commit, which only its own stamp says.
-            let (release, build) = (successor.release.clone(), successor.build.clone());
-            let build = Build { release, build, made: yori_proto::Made::Unsaid };
-            *self.handover.in_place.lock().unwrap() = Some(InPlace { copy: copy.clone(), successor: build, round });
-            round
-        };
-        // Hashing and copying a whole binary: off the async threads.
-        let binary = exe.clone();
-        let from = binary.clone();
-        let copying = home.clone();
-        let prepared = tokio::task::spawn_blocking(move || holder::builds::prepare(&copying, &from)).await;
-        let checked = match prepared.map_err(anyhow::Error::from).and_then(|r| r) {
-            Ok(b) if b.build == successor.build => Ok(()),
-            Ok(b) => Err(anyhow::anyhow!(
-                "{} (the binary this daemon starts from) is build {}, not {}: install that build there first; \
-                 nothing changed",
-                binary.display(),
-                b.build,
-                successor.build
-            )),
-            Err(e) => Err(e.context(format!("copying {} for a restart in place: nothing changed", binary.display()))),
-        };
+        let round = self.begin_in_place(copy, successor);
+        let checked = installed_is(exe, &home, &successor.build).await;
         let handed = match checked {
             Ok(()) => self.hand_over_checked(home, restart, successor, true).await,
             Err(e) => {
@@ -263,8 +239,27 @@ impl Daemon {
                 return Err(e);
             }
         };
-        // An asker that never hangs up doesn't hold the restart (and the
-        // clients waiting in the backlog) up for ever.
+        self.restart_anyway_after_wait(round);
+        Ok((terminals, round))
+    }
+
+    /// A round of a handover in place begins, to exec `copy`, which is
+    /// `successor`: spared by pruning from now on, until it is done with.
+    /// The round goes in with the copy, under one lock: an asker of an
+    /// earlier round never matches this one, even meanwhile.
+    fn begin_in_place(&self, copy: PathBuf, successor: &Successor) -> u64 {
+        let _one = self.handover.pruning.lock().unwrap();
+        let round = self.handover.in_place_round.fetch_add(1, Ordering::SeqCst) + 1;
+        // Recorded before the successor runs: no commit, which only its own stamp says.
+        let (release, build) = (successor.release.clone(), successor.build.clone());
+        let build = Build { release, build, made: yori_proto::Made::Unsaid };
+        *self.handover.in_place.lock().unwrap() = Some(InPlace { copy, successor: build, round });
+        round
+    }
+
+    /// An asker of round `round` that never hangs up doesn't hold the
+    /// restart (and the clients waiting in the backlog) up for ever.
+    fn restart_anyway_after_wait(&self, round: u64) {
         let me = self.me.clone();
         tokio::spawn(async move {
             tokio::time::sleep(in_place_wait()).await;
@@ -276,7 +271,6 @@ impl Daemon {
                 d.handover.handed_over.send_replace(true);
             }
         });
-        Ok((terminals, round))
     }
 
     /// Once [`HandoverState::handed_over`](handover_state::HandoverState::handed_over) resolves: the copy of the successor to
@@ -320,7 +314,7 @@ impl Daemon {
                 Some(path) if !terminals.is_empty() => {
                     again.insert(path.clone());
                     let why = format!("the daemon let go of it to restart in place, which failed ({why})");
-                    self.reach_later(&link, path, terminals, Duration::ZERO, why);
+                    self.reach_later(path, Unanswered::of(&link, terminals, why), Duration::ZERO);
                 }
                 // A holder with nothing to run exits by itself; an
                 // in-process one isn't let go of in place.
@@ -341,4 +335,22 @@ impl Daemon {
 /// How many terminals `restart` saves the screens of: those handed over.
 fn screens_in(restart: &state::Restart) -> u32 {
     u32::try_from(restart.screens.len()).unwrap_or(u32::MAX)
+}
+
+/// Whether `exe`, the binary this daemon starts from, is `build`, its
+/// copy for `home` made: hashing and copying a whole binary, off the
+/// async threads. Refused, saying nothing changed, if not.
+async fn installed_is(exe: &Path, home: &Path, build: &str) -> Result<()> {
+    let (from, copying) = (exe.to_path_buf(), home.to_path_buf());
+    let prepared = tokio::task::spawn_blocking(move || holder::builds::prepare(&copying, &from)).await;
+    match prepared.map_err(anyhow::Error::from).and_then(|r| r) {
+        Ok(b) if b.build == build => Ok(()),
+        Ok(b) => Err(anyhow::anyhow!(
+            "{} (the binary this daemon starts from) is build {}, not {build}: install that build there first; \
+             nothing changed",
+            exe.display(),
+            b.build,
+        )),
+        Err(e) => Err(e.context(format!("copying {} for a restart in place: nothing changed", exe.display()))),
+    }
 }

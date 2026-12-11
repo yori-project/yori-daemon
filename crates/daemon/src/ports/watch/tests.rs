@@ -1,6 +1,6 @@
 use super::*;
 use crate::log::Log;
-use crate::terminal::{Place, new_screen};
+use crate::terminal::{FirstScreen, InHolder, Place, new_screen};
 use std::collections::VecDeque;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -15,11 +15,8 @@ fn terminal() -> Arc<Terminal> {
         place,
         crate::grant::RecordedStarter::Unnamed,
         "sh".into(),
-        crate::link::Link::ended(),
-        1,
-        screen,
-        0,
-        None,
+        InHolder { link: crate::link::Link::ended(), id: 1 },
+        FirstScreen::fresh(screen),
     )
 }
 

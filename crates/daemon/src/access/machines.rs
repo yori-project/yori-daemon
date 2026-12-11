@@ -7,7 +7,7 @@ use crate::identity;
 use crate::{Conn, Daemon, log};
 use anyhow::{Result, bail};
 use yori_net::PublicKey;
-use yori_net::trust::Gives;
+use yori_net::trust::{Gives, Trust};
 use yori_proto::{self as proto, MachineInfo, MemberSession};
 
 impl Daemon {
@@ -68,12 +68,7 @@ impl Daemon {
     /// address is refused, changing nothing, and one that changes nothing
     /// isn't written.
     pub(crate) async fn machine_ssh(&self, conn: &Conn, who: &str, ssh: Option<proto::SshAddress>) -> Result<()> {
-        if !conn.grant.owns_machine() {
-            bail!("only an owner of this machine can change the machines it dials");
-        }
-        if conn.peer.is_network() {
-            bail!("an SSH address is set only on this machine, never over the network");
-        }
+        may_change_machines_here(conn, "an SSH address is set only on this machine, never over the network")?;
         if let Some(why) = ssh.as_ref().and_then(proto::ssh_problem) {
             bail!("{why}");
         }
@@ -87,10 +82,7 @@ impl Daemon {
         if !changes? {
             return Ok(());
         }
-        let shown = ssh.as_ref().map(|s| match s.port {
-            Some(port) => format!("{} (port {port})", s.address),
-            None => s.address.clone(),
-        });
+        let shown = ssh.as_ref().map(shown_ssh);
         self.write_trust(move |t| t.set_machine_ssh(&key, ssh).map(drop)).await?;
         let fp = key.fingerprint().short();
         match shown {
@@ -107,42 +99,23 @@ impl Daemon {
     /// own socket, as `MachineAdd`; written only when it changes what is kept,
     /// and the time at most once every [`proto::MACHINE_SEEN_EVERY`] seconds.
     pub(crate) async fn machine_reached(&self, conn: &Conn, key: [u8; 32], refused: Option<String>) -> Result<()> {
-        if !conn.grant.owns_machine() {
-            bail!("only an owner of this machine can change the machines it dials");
-        }
-        if conn.peer.is_network() {
-            bail!("what a machine said is kept only on this machine, never over the network");
-        }
+        may_change_machines_here(conn, KEPT_HERE_ONLY)?;
         let key = PublicKey::from_bytes(key)?;
         let _one = self.trust.changing.lock().await;
         let now = identity::now();
         // Written only when it changes what is kept: a client tells this
         // at every dial that ends so, and as it keeps a machine that
         // answers, and most change nothing.
-        let reached = refused.is_none();
-        let (name, changes, seen) = self.store(|t| {
-            let name = t.machine(&key).map(|m| m.name.clone());
-            let mut after = t.clone();
-            let changes = after.reached_machine(&key, refused.as_deref(), now);
-            let seen = reached && after.seen_machine(&key, now).unwrap_or(false);
-            (name, changes, seen)
-        })?;
-        if !changes? {
-            if seen {
+        let reach = self.store(|t| Reach::of(t, &key, refused.as_deref(), now))?;
+        if !reach.changes? {
+            if reach.seen {
                 self.note_machine_seen(key, now).await?;
             }
             return Ok(());
         }
         let told = refused.clone();
-        self.write_trust(move |t| {
-            let changed = t.reached_machine(&key, told.as_deref(), now)?;
-            if reached {
-                t.seen_machine(&key, now)?;
-            }
-            Ok(changed)
-        })
-        .await?;
-        let (name, fp) = (name.unwrap_or_default(), key.fingerprint().short());
+        self.write_trust(move |t| Reach::write(t, &key, told.as_deref(), now)).await?;
+        let (name, fp) = (reach.name.unwrap_or_default(), key.fingerprint().short());
         match refused {
             Some(_) => {
                 log!(self.config.log, "yori: {name} ({fp}) refused this home's key: not dialed until that changes")
@@ -164,21 +137,11 @@ impl Daemon {
         if kind == yori_proto::ReachKind::GotIn {
             return self.machine_reached(conn, key, None).await;
         }
-        if !conn.grant.owns_machine() {
-            bail!("only an owner of this machine can change the machines it dials");
-        }
-        if conn.peer.is_network() {
-            bail!("what a machine said is kept only on this machine, never over the network");
-        }
+        may_change_machines_here(conn, KEPT_HERE_ONLY)?;
         let key = PublicKey::from_bytes(key)?;
         let _one = self.trust.changing.lock().await;
         let now = identity::now();
-        let seen = self.store(|t| match t.machine(&key) {
-            None => Err(anyhow::anyhow!("this home doesn't dial {}", key.fingerprint().short())),
-            // Refused: its last reach is the refusal, kept as it is.
-            Some(m) if m.refused.is_some() => Ok(false),
-            Some(_) => t.clone().seen_machine(&key, now),
-        })??;
+        let seen = self.store(|t| seen_unless_refused(t, &key, now))??;
         if seen {
             self.note_machine_seen(key, now).await?;
         }
@@ -206,9 +169,7 @@ impl Daemon {
 
     /// `MachineRemove`: dial `who` no more.
     pub(crate) async fn machine_remove(&self, conn: &Conn, who: &str) -> Result<()> {
-        if !conn.grant.owns_machine() {
-            bail!("only an owner of this machine can change the machines it dials");
-        }
+        may_change_machines(conn)?;
         let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         let gone = self.write_trust(move |t| t.remove_machine(&key)).await?;
@@ -218,9 +179,7 @@ impl Daemon {
 
     /// `MachineName`: call machine `who` something else here.
     pub(crate) async fn machine_name(&self, conn: &Conn, who: &str, name: &str) -> Result<()> {
-        if !conn.grant.owns_machine() {
-            bail!("only an owner of this machine can change the machines it dials");
-        }
+        may_change_machines(conn)?;
         let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         let name = name.to_string();
@@ -232,5 +191,78 @@ impl Daemon {
     pub(super) fn machines_dialed(&self) -> Option<Vec<MachineInfo>> {
         let machines = self.identity.read(|t| t.machines.clone())?;
         Some(machines.iter().map(|m| self.machine_info(m, None)).collect())
+    }
+}
+
+/// Why what a machine told a client of this home is refused over the
+/// network.
+const KEPT_HERE_ONLY: &str = "what a machine said is kept only on this machine, never over the network";
+
+/// Refused unless `conn` is an Owner of this machine.
+fn may_change_machines(conn: &Conn) -> Result<()> {
+    if !conn.grant.owns_machine() {
+        bail!("only an owner of this machine can change the machines it dials");
+    }
+    Ok(())
+}
+
+/// [`may_change_machines`], and on this machine's own socket only:
+/// `here_only` says what over the network is refused.
+fn may_change_machines_here(conn: &Conn, here_only: &str) -> Result<()> {
+    may_change_machines(conn)?;
+    if conn.peer.is_network() {
+        bail!("{here_only}");
+    }
+    Ok(())
+}
+
+/// An SSH address as the log shows it.
+fn shown_ssh(ssh: &yori_net::trust::Ssh) -> String {
+    match ssh.port {
+        Some(port) => format!("{} (port {port})", ssh.address),
+        None => ssh.address.clone(),
+    }
+}
+
+/// What a dial of a machine that ended as `MachineReached` tells changes
+/// in the trust store, worked out on a copy of it.
+struct Reach {
+    /// The machine's name here, if this home dials it.
+    name: Option<String>,
+    /// Whether what is kept changes, or why it can't.
+    changes: Result<bool>,
+    /// Whether, let in, when it was last reached is due to be written.
+    seen: bool,
+}
+
+impl Reach {
+    /// What `refused` (or, `None`, let in) at `now` changes of machine
+    /// `key` in `trust`.
+    fn of(trust: &Trust, key: &PublicKey, refused: Option<&str>, now: u64) -> Reach {
+        let name = trust.machine(key).map(|m| m.name.clone());
+        let mut after = trust.clone();
+        let changes = after.reached_machine(key, refused, now);
+        let seen = refused.is_none() && after.seen_machine(key, now).unwrap_or(false);
+        Reach { name, changes, seen }
+    }
+
+    /// Write it in `trust`: whether it changed.
+    fn write(trust: &mut Trust, key: &PublicKey, refused: Option<&str>, now: u64) -> Result<bool> {
+        let changed = trust.reached_machine(key, refused, now)?;
+        if refused.is_none() {
+            trust.seen_machine(key, now)?;
+        }
+        Ok(changed)
+    }
+}
+
+/// Whether a reach of machine `key` at `now` by a connection that got in
+/// earlier is written as when it was last reached: never while a refusal
+/// is kept, its last reach the refusal, kept as it is.
+fn seen_unless_refused(trust: &Trust, key: &PublicKey, now: u64) -> Result<bool> {
+    match trust.machine(key) {
+        None => bail!("this home doesn't dial {}", key.fingerprint().short()),
+        Some(m) if m.refused.is_some() => Ok(false),
+        Some(_) => trust.clone().seen_machine(key, now),
     }
 }

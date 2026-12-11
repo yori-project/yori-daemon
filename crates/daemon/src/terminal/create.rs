@@ -2,40 +2,27 @@
 //! as the sessions file kept it, and a kept one whose program is lost.
 
 use super::event::Ending;
-use super::{Place, Seat, State, Terminal};
+use super::{Exited, FirstScreen, InHolder, Place, Seat, State, Terminal};
 use crate::grant::RecordedStarter;
 use crate::link::Link;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
-use yori_vt::{Screen, clipboard};
+use yori_vt::clipboard;
 
 impl Terminal {
-    /// Terminal `holder_id` of `link`, at `place`, whose `screen` reflects
-    /// its output up to `applied` (`approximate`: why it is approximate, if
-    /// it is), started by `started_by`. The caller then
-    /// puts it in its session and routes the holder's output to it
-    /// ([`Link::watch`]).
-    #[allow(clippy::too_many_arguments)]
+    /// The terminal whose program runs `in_holder`, at `place`, showing
+    /// `first`, started by `started_by`. The caller then puts it in its
+    /// session and routes the holder's output to it ([`Link::watch`]).
     pub fn new(
         place: Place,
         started_by: RecordedStarter,
         command: String,
-        link: Arc<Link>,
-        holder_id: u64,
-        screen: Screen,
-        applied: u64,
-        approximate: Option<String>,
+        in_holder: InHolder,
+        first: FirstScreen,
     ) -> Arc<Self> {
+        let InHolder { link, id: holder_id } = in_holder;
         let (events, _) = broadcast::channel(1024);
-        // The daemon's screens take programs' status reports and answer
-        // their query. A screen the library lost can't, and
-        // then the terminal is a plain one.
-        let mut screen = screen;
-        let _ = screen.set_status_reports(true);
-        // A restored screen may have stopped in the middle of a read.
-        let clipboard = clipboard::Reads::after(&screen.continuation().unwrap_or_default());
-        let (title, folder) = (screen.title(), screen.cwd());
         Arc::new_cyclic(|me| Terminal {
             me: me.clone(),
             id: place.id,
@@ -48,56 +35,7 @@ impl Terminal {
             link: Mutex::new(link),
             holder_id,
             events,
-            state: Mutex::new(State {
-                screen,
-                applied,
-                approximate,
-                unreachable: false,
-                watchers: BTreeMap::new(),
-                driver: None,
-                roster: BTreeMap::new(),
-                resizes: 0,
-                size_owed: false,
-                redraw: None,
-                redraws_built: 0,
-                histories: Vec::new(),
-                histories_built: Arc::default(),
-                clipboard,
-                ended: None,
-                log: None,
-                history: None,
-                title,
-                folder,
-                folder_read: None,
-                started_in: None,
-                titled_at: None,
-                title_due: false,
-                title_timer: None,
-                ended_at: None,
-                cap_hit: false,
-                program: None,
-                keep: false,
-                agent: Default::default(),
-                listed_agent: None,
-                program_pid: None,
-                token_hash: None,
-                answers_from: 0,
-                exiting: false,
-                exit_order: None,
-                asks: Vec::new(),
-                not_now: Vec::new(),
-                ask_timer: None,
-                looking: Default::default(),
-                drove_before: None,
-                nowhere: Default::default(),
-                seen: BTreeMap::new(),
-                parent: None,
-                outlive: false,
-                conversation: None,
-                typed_at: None,
-                ports: Vec::new(),
-                ports_watch: None,
-            }),
+            state: Mutex::new(State::showing(first)),
             saver: Mutex::new(None),
         })
     }
@@ -108,16 +46,14 @@ impl Terminal {
         place: Place,
         started_by: RecordedStarter,
         command: String,
-        screen: Screen,
-        approximate: Option<String>,
-        code: Option<u32>,
-        order: u64,
+        last: FirstScreen,
+        exited: Exited,
     ) -> Arc<Self> {
-        let t = Terminal::new(place, started_by, command, Link::ended(), 0, screen, 0, approximate);
+        let t = Terminal::new(place, started_by, command, InHolder { link: Link::ended(), id: 0 }, last);
         {
             let mut state = t.state.lock().unwrap();
-            state.ended = Some(Ending::Exited(code));
-            state.exit_order = Some(order);
+            state.ended = Some(Ending::Exited(exited.code));
+            state.exit_order = Some(exited.order);
         }
         t
     }
@@ -126,19 +62,77 @@ impl Terminal {
     /// listed `lost (kept)` with `screen`, as one lost while
     /// the daemon runs: it comes back as a fresh shell when the daemon
     /// next starts.
-    pub fn lost_kept_at(
-        place: Place,
-        started_by: RecordedStarter,
-        command: String,
-        screen: Screen,
-        approximate: Option<String>,
-    ) -> Arc<Self> {
-        let t = Terminal::new(place, started_by, command, Link::ended(), 0, screen, 0, approximate);
+    pub fn lost_kept_at(place: Place, started_by: RecordedStarter, command: String, last: FirstScreen) -> Arc<Self> {
+        let t = Terminal::new(place, started_by, command, InHolder { link: Link::ended(), id: 0 }, last);
         {
             let mut state = t.state.lock().unwrap();
             state.keep = true;
             state.ended = Some(Ending::Lost);
         }
         t
+    }
+}
+
+impl State {
+    /// A new terminal's state, showing `first`.
+    fn showing(first: FirstScreen) -> State {
+        let FirstScreen { mut screen, applied, approximate } = first;
+        // The daemon's screens take programs' status reports and answer
+        // their query. A screen the library lost can't, and
+        // then the terminal is a plain one.
+        let _ = screen.set_status_reports(true);
+        // A restored screen may have stopped in the middle of a read.
+        let clipboard = clipboard::Reads::after(&screen.continuation().unwrap_or_default());
+        let (title, folder) = (screen.title(), screen.cwd());
+        State {
+            screen,
+            applied,
+            approximate,
+            unreachable: false,
+            watchers: BTreeMap::new(),
+            driver: None,
+            roster: BTreeMap::new(),
+            resizes: 0,
+            size_owed: false,
+            redraw: None,
+            redraws_built: 0,
+            histories: Vec::new(),
+            histories_built: Arc::default(),
+            clipboard,
+            ended: None,
+            log: None,
+            history: None,
+            title,
+            folder,
+            folder_read: None,
+            started_in: None,
+            titled_at: None,
+            title_due: false,
+            title_timer: None,
+            ended_at: None,
+            cap_hit: false,
+            program: None,
+            keep: false,
+            agent: Default::default(),
+            listed_agent: None,
+            program_pid: None,
+            token_hash: None,
+            answers_from: 0,
+            exiting: false,
+            exit_order: None,
+            asks: Vec::new(),
+            not_now: Vec::new(),
+            ask_timer: None,
+            looking: Default::default(),
+            drove_before: None,
+            nowhere: Default::default(),
+            seen: BTreeMap::new(),
+            parent: None,
+            outlive: false,
+            conversation: None,
+            typed_at: None,
+            ports: Vec::new(),
+            ports_watch: None,
+        }
     }
 }
