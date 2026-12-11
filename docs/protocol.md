@@ -1739,8 +1739,6 @@ forward is the daemon's, so it outlives the client that asked for it.
 
 ### Capabilities
 
-`Welcome` lists### Capabilities
-
 `Welcome` lists **capabilities**, feature strings a client checks for
 instead of comparing version numbers. A daemon lists only
 what it has built: today `"sessions"`, `"events"`, `"keep"`
@@ -4765,7 +4763,6 @@ never waits behind a terminal's bytes, or theirs behind it.
   TCP connections each carried and their bytes, never an address, a
   port or what was carried.
 
-## The pairing exchange (`yori-pair`)
 ## The pairing exchange (`yori-pair`)
 
 Built (`crates/net`'s `pair`). Pairing and
