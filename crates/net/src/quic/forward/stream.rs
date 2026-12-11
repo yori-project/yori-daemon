@@ -203,7 +203,7 @@ fn not_read(e: quinn::ReadExactError) -> NotOpened {
     }
 }
 
-fn not_written(e: quinn::WriteError) -> NotOpened {
+pub(super) fn not_written(e: quinn::WriteError) -> NotOpened {
     match e {
         quinn::WriteError::Stopped(code) => NotOpened::Refused(Refusal::of(code)),
         quinn::WriteError::ConnectionLost(e) => NotOpened::Ended(Ended::of(&e, false)),

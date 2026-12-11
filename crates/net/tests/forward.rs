@@ -44,7 +44,7 @@ fn serve(machine: Connection) -> tokio::task::JoinHandle<()> {
         while let Ok(opening) = machine.accept_forward().await {
             tokio::spawn(async move {
                 if let Ok((tcp, stream)) = opening.connect().await {
-                    carry(tcp, stream).await;
+                    let _ = carry(tcp, stream).await;
                 }
             });
         }
@@ -112,9 +112,18 @@ async fn a_port_nothing_listens_on_is_refused_at_once_and_the_programs_connectio
     let mut stream = device.open_forward(port).await.unwrap();
     let answered = tokio::time::timeout(WAIT, stream.answered()).await.expect("no answer");
     assert_eq!(answered, Err(NotOpened::Refused(Refusal::NotListening)));
-    let mut program = program_reaching(&device, port).await;
+    // A program's TCP connection, its bytes already going as the machine
+    // refuses: the refusal is what carrying it says, and the program's
+    // connection is reset.
+    let here = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut program = TcpStream::connect(here.local_addr().unwrap()).await.unwrap();
+    program.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+    let (tcp, _) = here.accept().await.unwrap();
+    let carried = carry(tcp, device.open_forward(port).await.unwrap());
+    let carried = tokio::time::timeout(WAIT, carried).await.expect("not refused at once");
+    assert_eq!(carried, Err(NotOpened::Refused(Refusal::NotListening)));
     let mut got = [0; 1];
-    let read = tokio::time::timeout(WAIT, program.read(&mut got)).await.expect("not refused at once");
+    let read = tokio::time::timeout(WAIT, program.read(&mut got)).await.expect("not reset at once");
     assert_eq!(read.map_err(|e| e.kind()), Err(std::io::ErrorKind::ConnectionReset));
 }
 
