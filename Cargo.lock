@@ -3341,6 +3341,7 @@ dependencies = [
 name = "yori-pins"
 version = "0.1.3"
 dependencies = [
+ "serde_json",
  "sha2 0.11.1",
 ]
 
