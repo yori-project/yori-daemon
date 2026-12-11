@@ -2,6 +2,7 @@
 //! caller runs in), any transport with its grant, and a network peer
 //! admitted by the trust store.
 
+use crate::connection::{Member, Wire};
 use crate::grant::{Admission, Grant, MadeFrom, Peer, RecordedStarter, Starter};
 use crate::log::log;
 use crate::opening::{self, Opened, Settling};
@@ -285,8 +286,8 @@ impl Daemon {
         };
         let id = self.new_member_id();
         let (rd, wr, speech, capabilities) = opened.into_parts();
-        let (at, said) = ((path, caller), (name, capabilities));
-        let served = self.clone().serve_as(rd, wr, id, said, speech, grant, peer, at, registering).await;
+        let member = Member { id, name, capabilities, grant, peer, path, caller };
+        let served = self.clone().serve_as(Wire { rd, wr, speech }, member, registering).await;
         self.trust.member_ids.lock().unwrap().remove(&id);
         Ok(served)
     }
