@@ -3,12 +3,14 @@
 //! goes at once, and the task that sends a probe when it asks for one.
 
 use super::{Path, Reopen, Told, Watching};
-use std::sync::Arc;
+use quinn::congestion::ControllerFactory as _;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 /// Builds each connection's congestion controller: quinn's default
-/// (CUBIC), wrapped in [`Reopening`].
+/// (CUBIC), or the forward connection's ([`super::forward::congestion`]),
+/// wrapped in [`Reopening`].
 ///
 /// One for each connection an end accepts, with what its controllers ask
 /// for a probe through ([`Asks`]): quinn builds a connection a new
@@ -19,6 +21,45 @@ use std::time::Instant;
 #[derive(Default)]
 pub(super) struct Reopens {
     pub(super) asks: Option<Asks>,
+    /// What builds the controller each [`Reopening`] wraps.
+    pub(super) inner: Arc<Inner>,
+}
+
+impl Reopens {
+    /// A dialed forward connection's: the forward connection's controller
+    /// from the first packet.
+    pub(super) fn forward() -> Reopens {
+        let inner = Inner::default();
+        inner.choose(super::forward::congestion());
+        Reopens { asks: None, inner: Arc::new(inner) }
+    }
+}
+
+/// Which controller a connection's [`Reopening`] wraps: quinn's CUBIC
+/// until another is chosen for it. An accepting end learns that a
+/// connection is a forward connection only once its handshake names the
+/// protocol, after quinn built its first controller, so the choice is
+/// made then ([`Inner::choose`]) and the controller follows it at its next
+/// event, before the handshake's first packet of data.
+#[derive(Default)]
+pub(super) struct Inner(OnceLock<Arc<dyn quinn::congestion::ControllerFactory + Send + Sync>>);
+
+impl Inner {
+    /// From now on, `factory` builds the controller: chosen once.
+    pub(super) fn choose(&self, factory: Arc<dyn quinn::congestion::ControllerFactory + Send + Sync>) {
+        let _ = self.0.set(factory);
+    }
+
+    fn build(&self, now: Instant, mtu: u16) -> Box<dyn quinn::congestion::Controller> {
+        match self.0.get() {
+            Some(chosen) => chosen.clone().build(now, mtu),
+            None => Arc::new(quinn::congestion::CubicConfig::default()).build(now, mtu),
+        }
+    }
+
+    fn is_chosen(&self) -> bool {
+        self.0.get().is_some()
+    }
 }
 
 /// How a connection's controllers, one after another as its path changes,
@@ -28,8 +69,10 @@ pub(super) type Asks = Arc<tokio::sync::Notify>;
 
 impl quinn::congestion::ControllerFactory for Reopens {
     fn build(self: Arc<Self>, now: Instant, current_mtu: u16) -> Box<dyn quinn::congestion::Controller> {
-        let inner = Arc::new(quinn::congestion::CubicConfig::default()).build(now, current_mtu);
-        Box::new(Reopening { inner, reopen: Arc::new(Reopen::asking(now, self.asks.clone())) })
+        let inner = self.inner.build(now, current_mtu);
+        let following = (!self.inner.is_chosen()).then(|| self.inner.clone());
+        let reopen = Arc::new(Reopen::asking(now, self.asks.clone()));
+        Box::new(Reopening { inner, reopen, following, mtu: current_mtu })
     }
 }
 
@@ -120,10 +163,26 @@ pub(super) fn probes_when_asked(conn: &quinn::Connection, told: &Arc<Told>, asks
 pub(super) struct Reopening {
     inner: Box<dyn quinn::congestion::Controller>,
     pub(super) reopen: Arc<Reopen>,
+    /// While `inner` is quinn's CUBIC and another may still be chosen for
+    /// the connection: where that choice is made ([`Inner::choose`]).
+    following: Option<Arc<Inner>>,
+    /// The packet size now, for a controller built in `inner`'s place.
+    mtu: u16,
+}
+
+impl Reopening {
+    /// Once another controller is chosen for the connection, it takes
+    /// `inner`'s place, starting afresh: only the handshake went before it.
+    fn follow(&mut self, now: Instant) {
+        let Some(following) = self.following.as_ref().filter(|inner| inner.is_chosen()) else { return };
+        self.inner = following.build(now, self.mtu);
+        self.following = None;
+    }
 }
 
 impl quinn::congestion::Controller for Reopening {
     fn on_sent(&mut self, now: Instant, bytes: u64, last_packet_number: u64) {
+        self.follow(now);
         self.reopen.left(now);
         let eliciting = self.reopen.asked_since(now);
         if !eliciting {
@@ -135,6 +194,7 @@ impl quinn::congestion::Controller for Reopening {
     }
 
     fn on_ack(&mut self, now: Instant, sent: Instant, bytes: u64, app_limited: bool, rtt: &quinn_proto::RttEstimator) {
+        self.follow(now);
         self.reopen.acked(now, bytes);
         // Not called while quinn validates a new path: then only what is
         // found lost can reopen ([`Reopen::lost`]).
@@ -153,6 +213,7 @@ impl quinn::congestion::Controller for Reopening {
     }
 
     fn on_mtu_update(&mut self, new_mtu: u16) {
+        self.mtu = new_mtu;
         self.inner.on_mtu_update(new_mtu);
     }
 
@@ -173,7 +234,8 @@ impl quinn::congestion::Controller for Reopening {
     }
 
     fn clone_box(&self) -> Box<dyn quinn::congestion::Controller> {
-        Box::new(Reopening { inner: self.inner.clone_box(), reopen: self.reopen.clone() })
+        let (following, mtu) = (self.following.clone(), self.mtu);
+        Box::new(Reopening { inner: self.inner.clone_box(), reopen: self.reopen.clone(), following, mtu })
     }
 
     fn initial_window(&self) -> u64 {

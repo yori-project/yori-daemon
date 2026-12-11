@@ -1,7 +1,8 @@
 //! The protocols a connection may agree on in its handshake (ALPN), and
 //! which one a connection agreed on. Each protocol's name carries its
-//! protocol major (`yori/1`, `yori-pair/1`, `yori-move/1`; legacy's have
-//! none), so the major is settled with the handshake.
+//! protocol major (`yori/1`, `yori-pair/1`, `yori-move/1`,
+//! `yori-forward/1`; legacy's have none), so the major is settled with the
+//! handshake.
 
 use yori_proto::major::{Major, Majors};
 
@@ -36,6 +37,11 @@ pub const ALPN_MOVABLE: &[u8] = b"yori-movable";
 /// [`ALPN_MOVABLE`] in major 1.
 pub const ALPN_MOVABLE_1: &[u8] = b"yori-movable/1";
 
+/// A forward connection ([`super::forward`]): a machine's loopback ports
+/// opened to an owner's device, beside its connections on the client
+/// protocol. Major 1's alone: it has no legacy name.
+pub const ALPN_FORWARD_1: &[u8] = b"yori-forward/1";
+
 /// Offered last by a dialer and listed last by a listener: a connection
 /// settled on it shares no major, and its listener says which it speaks
 /// in one frame ([`yori_proto::settle::majors`]) and closes.
@@ -44,8 +50,18 @@ pub const ALPN_MAJORS: &[u8] = b"yori-majors";
 /// What a listener lists, in its order, which decides: the first of its
 /// names the dialer offered is chosen, so the newest major both speak
 /// wins with no retry. Within a major the movable name comes first.
-pub(super) const LISTED: &[&[u8]] =
-    &[ALPN_MOVABLE_1, ALPN_1, ALPN_MOVABLE, ALPN, ALPN_PAIR_1, ALPN_PAIR, ALPN_MOVE_1, ALPN_MOVE, ALPN_MAJORS];
+pub(super) const LISTED: &[&[u8]] = &[
+    ALPN_MOVABLE_1,
+    ALPN_1,
+    ALPN_MOVABLE,
+    ALPN,
+    ALPN_PAIR_1,
+    ALPN_PAIR,
+    ALPN_MOVE_1,
+    ALPN_MOVE,
+    ALPN_FORWARD_1,
+    ALPN_MAJORS,
+];
 
 /// What a dialer offers for the client protocol, newest major first, then
 /// [`ALPN_MAJORS`]: a listener of this flow chooses major 1, and one of
@@ -75,6 +91,8 @@ pub enum Alpn {
     /// `yori-move` or `yori-move/1`: taking another connection's place,
     /// its frames in that major.
     Move(Major),
+    /// `yori-forward/1`: a forward connection, in that major.
+    Forward(Major),
     /// `yori-majors`: the two ends share no major.
     Majors,
 }
@@ -88,6 +106,7 @@ impl Alpn {
             ALPN_PAIR_1 => Some(Alpn::Pair(Major::One)),
             ALPN_MOVE => Some(Alpn::Move(Major::Legacy)),
             ALPN_MOVE_1 => Some(Alpn::Move(Major::One)),
+            ALPN_FORWARD_1 => Some(Alpn::Forward(Major::One)),
             ALPN_MAJORS => Some(Alpn::Majors),
             _ => None,
         }
@@ -97,7 +116,7 @@ impl Alpn {
     /// settled none.
     pub fn major(self) -> Option<Major> {
         match self {
-            Alpn::Yori(major) | Alpn::Pair(major) | Alpn::Move(major) => Some(major),
+            Alpn::Yori(major) | Alpn::Pair(major) | Alpn::Move(major) | Alpn::Forward(major) => Some(major),
             Alpn::Majors => None,
         }
     }

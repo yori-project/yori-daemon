@@ -6,11 +6,12 @@
 
 use super::answered::Answered;
 use super::dial_on::{Handshake, dial_on};
+use super::forward::Carries;
 use super::moving::handover::{Redial, token_of};
 use super::moving::session::{Held, Session, Underlying};
 use super::race::Attempt;
 use super::via::Relayed;
-use super::{Alpn, Asks, Connection, DialError, Dialer, How, Remote, Timers, Told, Tried, Via, Wanted, transport};
+use super::{Alpn, Connection, DialError, Dialer, How, Remote, Reopens, Timers, Told, Tried, Via, Wanted, transport};
 use crate::key::PublicKey;
 use crate::relay::dialed::{DialHeard, DialSocket};
 use crate::relay::direct::probe::End;
@@ -75,7 +76,7 @@ pub(super) fn with_datagrams(mut transport: quinn::TransportConfig) -> quinn::Tr
 /// largest packets the path carries, from 1200 up: it never goes through
 /// a relay, which carries no more.
 pub(crate) fn straight_transport(timers: Timers) -> Result<quinn::TransportConfig> {
-    Ok(with_datagrams(transport(timers, false, None)?))
+    Ok(with_datagrams(transport(timers, false, Reopens::default())?))
 }
 
 /// The transport of a connection that a relay carries: [`transport`],
@@ -85,8 +86,8 @@ pub(crate) fn straight_transport(timers: Timers) -> Result<quinn::TransportConfi
 /// that goes direct is another connection, [`straight_transport`]). It
 /// takes the datagrams its two ends tell each other their addresses in,
 /// to go direct ([`crate::relay::direct`]).
-pub(super) fn relayed_transport(timers: Timers, accepting: bool, asks: Option<Asks>) -> Result<quinn::TransportConfig> {
-    let mut transport = with_datagrams(transport(timers, accepting, asks)?);
+pub(super) fn relayed_transport(timers: Timers, accepting: bool, reopens: Reopens) -> Result<quinn::TransportConfig> {
+    let mut transport = with_datagrams(transport(timers, accepting, reopens)?);
     let most = u16::try_from(MAX_PACKET)?;
     transport.initial_mtu(most).min_mtu(most).mtu_discovery_config(None);
     Ok(transport)
@@ -143,7 +144,7 @@ impl Dialer {
     ) -> std::result::Result<Connection, DialError> {
         let relayed: Attempt<'_> = Box::pin(self.try_through(name, through, alpn));
         let alpns = self.offers_movable(&alpn);
-        let wanted = Wanted { expect: Expect::Key(through.key), alpns };
+        let wanted = Wanted { expect: Expect::Key(through.key), alpns, carries: Carries::of(alpn) };
         let conn = self.dial_racing(name, addresses, Some(relayed), wanted).await?;
         Ok(self.kept_moving(conn, through))
     }
@@ -170,7 +171,10 @@ impl Dialer {
         };
         let socket = socket?;
         let (stable, place, dial) = (socket.stable(), socket.place(), socket.heard());
-        let transport = relayed_transport(self.timers, false, None).map_err(|e| Unreached::failed(format!("{e:#}")))?;
+        let carries = Carries::of(alpn);
+        let transport = relayed_transport(self.timers, false, carries.reopens())
+            .map_err(|e| Unreached::failed(format!("{e:#}")))?;
+        let transport = carries.shape(transport);
         let endpoint = super::going_direct::endpoint_config();
         let alpns = self.offers(&alpn);
         let how = Handshake { key: &self.key, expect: Expect::Key(through.key), alpns, transport, endpoint, by };

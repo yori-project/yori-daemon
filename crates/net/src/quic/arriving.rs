@@ -6,11 +6,12 @@
 use super::moving::handover::token_of;
 use super::moving::session::{Held, Session, Underlying};
 use super::moving::sessions::Sessions;
+use super::reopening::Inner;
 use super::slot::Slot;
 use super::through::{relayed_transport, with_datagrams};
 use super::via::Relayed;
 use super::{
-    Alpn, Asks, Connection, Counts, Listener, Remote, Said, Timers, Told, Via, agreed_to_move, canonical,
+    Alpn, Asks, Connection, Counts, Listener, Remote, Reopens, Said, Timers, Told, Via, agreed_to_move, canonical,
     handshake_time, probes_when_asked, transport,
 };
 use crate::key::{DeviceKey, PublicKey};
@@ -133,13 +134,14 @@ impl Arriving {
     /// handshake is done: one through the relay on the client protocol
     /// can move from path to path ([`super::moving`]), and one that moves
     /// takes another's place here.
-    pub(super) fn accepting(&self, came: Came, asks: Asks) -> Accepting {
-        Accepting { asks, came, socket: self.socket.clone(), sessions: self.sessions.clone() }
+    pub(super) fn accepting(&self, came: Came, controllers: Controllers) -> Accepting {
+        Accepting { controllers, came, socket: self.socket.clone(), sessions: self.sessions.clone() }
     }
 
     /// The listener's configuration with a transport of this connection's
     /// own: every controller quinn builds for it asks for a probe
-    /// through `asks` ([`super::Reopens`]). One that came through the
+    /// through `controllers` ([`super::Reopens`]), and follows the
+    /// controller chosen there once the handshake names the protocol. One that came through the
     /// relay keeps to what a relay carries; it, and one straight from
     /// where its pings came, which is one moving here, take the datagrams
     /// that tell addresses and keep to their path for life: a move is a
@@ -149,12 +151,13 @@ impl Arriving {
     /// connection of one that can move ([`super::ALPN_MOVABLE`]), which isn't
     /// known until its handshake is done: it tells no address until another
     /// connection carries it.
-    pub(super) fn config_for(&self, came: Came, asks: Asks) -> Option<Arc<quinn::ServerConfig>> {
+    pub(super) fn config_for(&self, came: Came, controllers: &Controllers) -> Option<Arc<quinn::ServerConfig>> {
         let moving = came.moves();
+        let reopens = Reopens { asks: Some(controllers.asks.clone()), inner: controllers.inner.clone() };
         let transport = match came {
-            Came::Relayed { .. } => relayed_transport(self.timers, true, Some(asks)),
-            Came::Straight { from_a_path: true, .. } => transport(self.timers, true, Some(asks)).map(with_datagrams),
-            Came::Straight { from_a_path: false, .. } => transport(self.timers, true, Some(asks)),
+            Came::Relayed { .. } => relayed_transport(self.timers, true, reopens),
+            Came::Straight { from_a_path: true, .. } => transport(self.timers, true, reopens).map(with_datagrams),
+            Came::Straight { from_a_path: false, .. } => transport(self.timers, true, reopens),
         };
         let mut config = self.server.clone();
         config.transport_config(Arc::new(transport.ok()?));
@@ -163,9 +166,17 @@ impl Arriving {
     }
 }
 
+/// What one arriving connection's controllers share with it: what they
+/// ask for a probe through, and which controller they wrap.
+#[derive(Default)]
+pub(super) struct Controllers {
+    pub(super) asks: Asks,
+    pub(super) inner: Arc<Inner>,
+}
+
 /// What an arriving connection is made with besides its handshake.
 pub(super) struct Accepting {
-    asks: Asks,
+    controllers: Controllers,
     came: Came,
     /// The listener's socket.
     socket: Arc<ListenSocket>,
@@ -223,11 +234,14 @@ impl Accepting {
         let placed = match alpn {
             Alpn::Move(_) => moves_here.then_some(Placed::Move(self.sessions)),
             Alpn::Yori(_) | Alpn::Pair(_) => upkeep.map(|upkeep| Placed::Kept { _upkeep: upkeep }),
-            Alpn::Majors => None,
+            Alpn::Forward(_) | Alpn::Majors => None,
         };
+        if let Alpn::Forward(_) = alpn {
+            self.controllers.inner.choose(super::forward::congestion());
+        }
         let relayed = self.came.relayed().map(|remote| Relayed { remote, _closing: closing });
         let told = Arc::new(Told { relayed, session, ..Told::default() });
-        let probing = probes_when_asked(&conn, &told, self.asks);
+        let probing = probes_when_asked(&conn, &told, self.controllers.asks);
         Connection {
             inner: conn,
             peer,

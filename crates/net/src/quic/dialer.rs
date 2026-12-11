@@ -2,6 +2,7 @@
 
 use super::alpn::majors_offered;
 use super::answered::answered;
+use super::forward::Carries;
 use super::majors;
 use super::movable::dialed_straight;
 use super::race::{self, Attempt};
@@ -62,6 +63,8 @@ pub struct Dialer {
 pub(super) struct Wanted<'a> {
     pub(super) expect: Expect,
     pub(super) alpns: &'a [&'a [u8]],
+    /// What the connection is to carry, which shapes its transport.
+    pub(super) carries: Carries,
 }
 
 impl std::fmt::Debug for Dialer {
@@ -127,7 +130,7 @@ impl Dialer {
         alpn: &[u8],
     ) -> std::result::Result<Connection, DialError> {
         let alpns = self.offers(&alpn);
-        self.dial_racing(name, addresses, None, Wanted { expect, alpns }).await
+        self.dial_racing(name, addresses, None, Wanted { expect, alpns, carries: Carries::of(alpn) }).await
     }
 
     /// Dial `name` at `addresses` and by `at_once`, an attempt by another
@@ -217,7 +220,8 @@ impl Dialer {
         let (tls, seen) = tls::client(&self.key, expect, wanted.alpns).map_err(|e| fail(format!("TLS: {e}")))?;
         let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).map_err(|e| fail(format!("{e}")))?;
         let mut config = quinn::ClientConfig::new(Arc::new(crypto));
-        config.transport_config(Arc::new(transport(self.timers, false, None).map_err(|e| fail(format!("{e:#}")))?));
+        let transport = transport(self.timers, false, wanted.carries.reopens()).map_err(|e| fail(format!("{e:#}")))?;
+        config.transport_config(Arc::new(wanted.carries.shape(transport)));
         let connecting = endpoint.connect_with(config, addr, tls::SERVER_NAME).map_err(|e| fail(format!("{e}")))?;
         let result = tokio::select! {
             result = tokio::time::timeout(self.patience, connecting) => result,

@@ -107,7 +107,7 @@ impl Redial {
         };
         let transport = match via {
             Via::Direct => straight_transport(self.timers),
-            Via::Relayed => relayed_transport(self.timers, false, None),
+            Via::Relayed => relayed_transport(self.timers, false, Default::default()),
         };
         let transport = transport.map_err(|e| format!("{e:#}"))?;
         let by = Instant::now() + handshake_time();
