@@ -41,29 +41,43 @@ impl Slot {
     /// A place for a connection of `peer`, from `from`, on `alpn` among
     /// `counts`, or why there is none.
     pub(super) fn take(counts: &Arc<Mutex<Counts>>, peer: PublicKey, from: Source, alpn: Alpn) -> Result<Slot, String> {
-        let pool = match alpn {
+        let pool = Pool::of(alpn, peer, from);
+        pool.take_from(&mut counts.lock().unwrap())?;
+        Ok(Slot { counts: counts.clone(), pool })
+    }
+}
+
+impl Pool {
+    /// The pool a connection on `alpn` takes its place in, from `peer` at
+    /// `from`.
+    fn of(alpn: Alpn, peer: PublicKey, from: Source) -> Pool {
+        match alpn {
             Alpn::Pair(_) => Pool::Pair,
             Alpn::Yori(_) | Alpn::Forward(_) => Pool::Key(peer),
             Alpn::Move(_) => Pool::Move(peer),
             Alpn::Majors => Pool::Majors(from),
-        };
-        let mut c = counts.lock().unwrap();
-        let c = &mut *c;
-        match pool {
+        }
+    }
+
+    /// One more connection of this pool in `c`, or why there is no room.
+    fn take_from(self, c: &mut Counts) -> Result<(), String> {
+        match self {
             Pool::Pair if c.pair_connections >= PAIR_CONNECTIONS => {
-                return Err(format!("this machine already has {PAIR_CONNECTIONS} pairing connections open"));
+                Err(format!("this machine already has {PAIR_CONNECTIONS} pairing connections open"))
             }
-            Pool::Pair => c.pair_connections += 1,
-            Pool::Key(key) => take(&mut c.connections, mine(&mut c.by_key, key), CONNECTIONS, PER_KEY, "", "your key")?,
+            Pool::Pair => {
+                c.pair_connections += 1;
+                Ok(())
+            }
+            Pool::Key(key) => take(&mut c.connections, mine(&mut c.by_key, key), CONNECTIONS, PER_KEY, "", "your key"),
             Pool::Move(key) => {
-                take(&mut c.moves, mine(&mut c.moves_by_key, key), MOVES, MOVES_PER_KEY, "moving ", "your key")?;
+                take(&mut c.moves, mine(&mut c.moves_by_key, key), MOVES, MOVES_PER_KEY, "moving ", "your key")
             }
             Pool::Majors(from) => {
                 let mine = mine(&mut c.majors_by_address, from);
-                take(&mut c.majors, mine, MAJORS_CONNECTIONS, MAJORS_PER_ADDRESS, "yori-majors ", "your address")?;
+                take(&mut c.majors, mine, MAJORS_CONNECTIONS, MAJORS_PER_ADDRESS, "yori-majors ", "your address")
             }
         }
-        Ok(Slot { counts: counts.clone(), pool })
     }
 }
 
