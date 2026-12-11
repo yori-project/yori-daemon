@@ -10,8 +10,8 @@
 // machines, trust and invites 60 to 109, and each next area the next 50.
 // Taken: chat 110 to 159, structure 160 to 209, the hand-over 210 to 259,
 // history 260 to 309, orchestration, worktrees, files, updates and
-// leaving a session for good 310 to 359, and ports 410 to 459. An area's messages are in its own
-// files.
+// leaving a session for good 310 to 359, and ports 410 to 459; 360 to
+// 409 are held for forwards. An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
