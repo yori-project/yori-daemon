@@ -1540,9 +1540,12 @@ and that end's scenarios disagree
 (`crates/daemon-scenarios/tests/catalog.rs`, and the app's own):
 every row of a built milestone (M2 to M4, M5b and M5c, …, M8a) needs a scenario for each client kind it
 lists, and every scenario needs a row of a built milestone that lists its
-kind and tells the same story. Rows that a
-later task of the same milestone builds are listed there as pending, with
-the task that removes them (none now: M8b's S-126 and S-127 app kinds,
+kind and tells the same story. A milestone is built once its gate is
+locked: the daemon's catalog test checks that each gate here that is
+locked or done is one the core counts built. Rows that a
+later task of the same milestone builds are listed as pending, in the
+end's own `PENDING`, with the task that removes them (now M5q's S-141, until the checked end lands;
+M8b's S-126 and S-127 app kinds,
 M4's S-030, S-031 and S-032, S-033…S-035, and S-036, and M8a's S-082 are
 all built, and M5b's stories are all written, S-052's protocol people
 running too). A

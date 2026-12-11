@@ -90,12 +90,34 @@ fn release_agrees_on_every_client_message() {
 /// say what is kept unseen too. The golden bytes hold legacy's
 /// (`legacy_holds_every_daemon_message`), and the numbers this build says
 /// in a status, and what it leaves out of a structure, the tests below.
+/// `Refused`, which has a case of major 1's alone, has a test of its own.
 #[test]
 fn release_agrees_on_every_daemon_message_but_status_and_the_structures() {
     release_agrees_on_every_variant_but::<legacy::ServerMsg, crate::ServerMsg>(
         "client/ServerMsg",
-        &["Status", "Snapshot", "Joined", "Event"],
+        &["Status", "Snapshot", "Joined", "Event", "Refused"],
     );
+}
+
+/// Every refusal legacy has agrees with 0.1.1's; one of major 1's alone
+/// (nothing at a path) is never said in legacy: encoding it fails, rather
+/// than sending a case 0.1.1 can't read.
+#[test]
+fn release_agrees_on_every_refusal_legacy_has_and_says_none_of_major_1s_alone() {
+    let number_in = |names: &[&str]| names.iter().position(|n| *n == "Refused").expect("a refusal");
+    let legacy_number = number_in(yori_golden::variant_names::<legacy::ServerMsg>());
+    let release_number = number_in(yori_golden::variant_names::<crate::ServerMsg>());
+    let major_1s_alone = |msg: &crate::ServerMsg| {
+        matches!(msg, crate::ServerMsg::Refused { refusal: crate::Refusal::NotThere { .. }, .. })
+    };
+    super::release_agrees("client/ServerMsg/Refused.bin", || {
+        let release: Vec<crate::ServerMsg> = yori_golden::samples_of_variant::<crate::ServerMsg>(release_number);
+        let (alone, legacys): (Vec<_>, Vec<_>) = release.into_iter().partition(major_1s_alone);
+        assert_eq!(alone.len(), 1, "one sample of nothing at a path");
+        (yori_golden::samples_of_variant::<legacy::ServerMsg>(legacy_number), legacys)
+    });
+    let not_there = crate::ServerMsg::Refused { id: 1, refusal: crate::Refusal::NotThere { path: "/x".into() } };
+    assert!(crate::encode_on(0, &not_there).is_err(), "said in legacy");
 }
 
 /// This build's status said in legacy says its release and build, with

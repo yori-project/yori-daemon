@@ -4,6 +4,7 @@
 use super::areas::{Area, Taken};
 use super::checked::required;
 use super::people::{person_of, wire_person};
+use crate::utf8_bytes::text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Refusal, ServerMsg};
 use anyhow::Result;
@@ -50,6 +51,7 @@ fn refusal_of(refusal: wire::Refusal) -> Result<Refusal> {
         Why::InputStopped(_) => Refusal::InputStopped,
         Why::NotInTerminal(_) => Refusal::NotInTerminal,
         Why::TooManyHelpers(t) => Refusal::TooManyHelpers { most: t.most },
+        Why::NotThere(n) => Refusal::NotThere { path: text_of_bytes("the path not there", n.path)? },
     })
 }
 
@@ -67,6 +69,7 @@ fn wire_refusal(refusal: &Refusal) -> wire::Refusal {
         Refusal::InputStopped => Why::InputStopped(nothing),
         Refusal::NotInTerminal => Why::NotInTerminal(nothing),
         Refusal::TooManyHelpers { most } => Why::TooManyHelpers(wire::refusal::TooManyHelpers { most: *most }),
+        Refusal::NotThere { path } => Why::NotThere(wire::refusal::NotThere { path: path.as_bytes().to_vec() }),
     };
     wire::Refusal { why: Some(why) }
 }

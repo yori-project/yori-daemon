@@ -3,13 +3,14 @@
 //! major 1 says of it, and holds its golden bytes (`client/<message>.bin`
 //! and `daemon/<message>.bin`, its frames one after another, each its
 //! length first), which every later release of the major must read alike:
-//! in the folder of the release that added it ([`ADDED`]), else of the
-//! major's first.
+//! in the folder of the release that added it ([`ADDED`]), or that added
+//! a case inside it ([`case_added`]), else of the major's first.
 
 use super::{FIRST, golden_of};
 use crate::m1::areas;
 use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
-use crate::{ClientMsg, DaemonStatus, ServerMsg};
+use crate::{ClientMsg, DaemonStatus, Refusal, ServerMsg};
+use std::collections::BTreeMap;
 use yori_golden::{samples_of_variant, variant_names};
 
 /// The channel a terminal's messages go on in these samples.
@@ -19,9 +20,29 @@ const CHANNEL: u16 = 3;
 /// release that added it.
 const ADDED: [(&str, &str); 1] = [("FilesNotRead", "0.1.3")];
 
+/// The release that added `Refusal::NotThere`: the one the capability
+/// registry gives `not-there`, whose golden folder holds its samples.
+const NOT_THERE_ADDED: &str = "0.1.4";
+
 /// The golden bytes of the release that added the message `name`.
 fn golden_for(name: &str) -> yori_golden::GoldenFolder {
-    golden_of(ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release))
+    golden_of(release_of(name))
+}
+
+/// The release that added the message `name`.
+fn release_of(name: &str) -> &'static str {
+    ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release)
+}
+
+/// The release that added a case inside a message to a client after its
+/// message came, if `msg` is one: its samples hold that release's golden
+/// bytes, in a file of the message's name there, so a release's never
+/// change.
+fn case_added(msg: &ServerMsg) -> Option<&'static str> {
+    match msg {
+        ServerMsg::Refused { refusal: Refusal::NotThere { .. }, .. } => Some(NOT_THERE_ADDED),
+        _ => None,
+    }
 }
 
 #[test]
@@ -58,15 +79,27 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
             continue;
         }
         assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
-        let file = format!("daemon/{name}.bin");
-        golden_for(name).check(&file, &in_a_row(&frames));
-        let read: Vec<ServerMsg> =
-            apart(&golden_for(name).read(&file)).into_iter().map(|frame| told(&file, frame)).collect();
-        let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
-        assert_eq!(read, said, "{file}: read otherwise");
+        let mut by_release: BTreeMap<&str, Vec<ServerMsg>> = BTreeMap::new();
+        for msg in samples {
+            by_release.entry(case_added(&msg).unwrap_or(release_of(name))).or_default().push(msg);
+        }
+        for (release, samples) in by_release {
+            holds_its_golden_bytes(&golden_of(release), &format!("daemon/{name}.bin"), samples);
+        }
         carried.push(*name);
     }
     assert_eq!(sorted(carried), sorted(areas::carried().1));
+}
+
+/// `samples` go each way through `golden`'s `file` and read back as major 1
+/// says them.
+fn holds_its_golden_bytes(golden: &yori_golden::GoldenFolder, file: &str, samples: Vec<ServerMsg>) {
+    let frames: Vec<Vec<u8>> =
+        samples.iter().filter_map(|msg| encode_server(channel(msg.id().is_some()), msg)).collect();
+    golden.check(file, &in_a_row(&frames));
+    let read: Vec<ServerMsg> = apart(&golden.read(file)).into_iter().map(|frame| told(file, frame)).collect();
+    let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
+    assert_eq!(read, said, "{file}: read otherwise");
 }
 
 /// An event whose change is a case this release doesn't know (a later

@@ -406,6 +406,18 @@ interface.
   an empty list when it doesn't know. `yori_client::files_not_read_lines`
   says them, one line each, in the words `yori holders` and `yori
   restart` use, for every client to show alike.
+  **The connection** (every client, of this machine's daemon too):
+  `client.connection()` gives `ConnectionTold`, whose `now()` is
+  `Connection::Serving { nth }` while connected and serving requests (its
+  `nth` connection since the client was made, 1 the first) or
+  `Connection::Lost` while there is none, and whose `next()` comes once
+  that has changed (`None` once the client has shut down). The client
+  makes each connection again by itself: after a restart, a hand-over, or
+  a stop and a start, it is `Serving` with the next `nth` once the new
+  connection's listing is in, so a request then is answered at once. A
+  caller that sees a higher `nth` than it last saw knows the connection
+  was made again, even if it never saw it lost. This machine's state
+  stays `Local` throughout; nothing is polled.
   **The session history** (protocol 22,
   `Feature::SessionHistory`, on a client of an Owner of the machine):
   `client.session_history(&session, before, limit)` gives a
@@ -773,8 +785,15 @@ client's machine (absolute, or from its daemon's home, `""` for home)
 and `read_file(path)` reads a file (all of it, or its first 8 MiB,
 `cut`) with its `Stamp`, a transfer on a channel of its own whose bytes
 are granted credit back as they come. Only an Owner of the machine may;
-the daemon refuses anyone else in its words. No protocol change: these
-are the protocol's `ListFolder` and `ReadFile`.
+the daemon refuses anyone else in its words. Nothing at the path is
+`Error::NotThere(path)`, where the daemon found nothing (absolute, a
+relative path joined to its home), as a daemon that lists `not-there`
+tells it (this crate's hello lists it); its words are the daemon's own,
+`there is nothing at <path>`. A daemon of 0.1.3 or before says that in
+words only, and the crate gives them as `Error::Refused`, never reading
+them as nothing there. A caller marks missing what the request it sent
+was about, never by comparing the path. These are the protocol's
+`ListFolder` and `ReadFile`.
 
 **Worktrees** (`yori_client::worktrees`):
 `client.worktrees()` asks the machine's daemon for the git worktrees

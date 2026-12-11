@@ -47,6 +47,16 @@ pub(super) fn wire_path(path: &std::path::Path) -> Result<String, Error> {
     path.to_str().map(str::to_string).ok_or_else(|| Error::NotAnswered(format!("the path {path:?} isn't valid UTF-8")))
 }
 
+/// What a listing's or a read's refusal as a value says: nothing at the
+/// path, as the daemon told it. Any other case refuses no listing or read,
+/// so it isn't an answer to one.
+pub(super) fn refused(refusal: proto::Refusal) -> Error {
+    match refusal {
+        proto::Refusal::NotThere { path } => Error::NotThere(PathBuf::from(path)),
+        other => Error::NotAnswered(format!("the daemon refused it with what refuses no listing or read: {other:?}")),
+    }
+}
+
 impl Core {
     /// `ListFolder`: the folder at `path` (absolute, or relative to the
     /// daemon's home; empty for home itself).
@@ -57,6 +67,7 @@ impl Core {
             ServerMsg::Listing { folder, entries, cut, .. } => {
                 Ok(Listing { folder: PathBuf::from(folder), entries: entries.iter().map(entry).collect(), cut })
             }
+            ServerMsg::Refused { refusal, .. } => Err(refused(refusal)),
             other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
         }
     }

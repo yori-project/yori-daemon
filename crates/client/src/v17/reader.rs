@@ -183,7 +183,7 @@ fn answer_waiter(link: &Arc<Link>, msg: ServerMsg) {
         Waiter::Pairing { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a pairing")))),
         Waiter::Attach { reply, .. } => drop(reply.send(Err(refused_on_channel_0(msg, "an attach")))),
         Waiter::Invite { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an invite")))),
-        Waiter::Read { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a read")))),
+        Waiter::Read { reply } => drop(reply.send(Err(read_refused(msg)))),
         Waiter::Exec { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an exec")))),
     }
 }
@@ -194,6 +194,15 @@ fn refused_on_channel_0(msg: ServerMsg, what: &str) -> Error {
     match msg {
         ServerMsg::Error { message, .. } => Error::Refused(message),
         _ => Error::NotAnswered(format!("the daemon answered {what} on channel 0")),
+    }
+}
+
+/// Why a read was answered with `msg` on channel 0, not its channel: a
+/// refusal as a value is the read's own ([`files::refused`]).
+fn read_refused(msg: ServerMsg) -> Error {
+    match msg {
+        ServerMsg::Refused { refusal, .. } => files::refused(refusal),
+        msg => refused_on_channel_0(msg, "a read"),
     }
 }
 

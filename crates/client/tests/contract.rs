@@ -2754,8 +2754,9 @@ async fn an_owner_lists_folders_and_reads_files_whole_or_cut_and_a_stamp_says_wh
     // A folder isn't read, nor a path that isn't there; nothing is opened.
     let folder = within("reading a folder", bob.read_file("src")).await;
     assert!(matches!(&folder, Err(Error::Refused(why)) if why.contains("list it instead")), "{folder:?}");
+    // A path that isn't there is said so as a value, joined to home.
     let missing = within("listing what isn't there", bob.list_folder("nope")).await;
-    assert!(matches!(missing, Err(Error::Refused(_))), "{missing:?}");
+    assert!(matches!(&missing, Err(Error::NotThere(path)) if path.ends_with("home/nope")), "{missing:?}");
     // And the connection carries on.
     within("reading after", bob.read_file("src/.hidden")).await.unwrap();
 }
