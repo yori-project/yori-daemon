@@ -43,11 +43,11 @@ fn ends_the_daemon(asked: u64, now: Option<u64>) -> bool {
     }
 }
 
-/// Who a connection serves, once let in: its id here, the name its hello
+/// A connection that said hello and was let in: its id here, the name its hello
 /// says its person goes by and the capabilities it listed, what its
 /// transport granted it and proved it is, the path it came by (none on
 /// this machine's own socket), and where it was made from.
-pub(crate) struct Member {
+pub(crate) struct Greeted {
     pub(crate) id: u64,
     pub(crate) name: String,
     pub(crate) capabilities: Vec<String>,
@@ -98,7 +98,7 @@ impl Read {
 }
 
 impl Daemon {
-    /// Serve `member` once it has said hello, over `wire`: legacy and
+    /// Serve `greeted` once it has said hello, over `wire`: legacy and
     /// major 1 alike, but for how each message is read and said.
     /// `registering`: it was let in by the trust store, which may not
     /// change until it is registered for changes (this holds the lock that
@@ -106,7 +106,7 @@ impl Daemon {
     pub(crate) async fn serve_as<R, W>(
         self: Arc<Self>,
         wire: Wire<R, W>,
-        member: Member,
+        greeted: Greeted,
         registering: Option<tokio::sync::MutexGuard<'_, ()>>,
     ) -> Served<R>
     where
@@ -114,10 +114,10 @@ impl Daemon {
         W: AsyncWrite + Unpin + Send + 'static,
     {
         let Wire { mut rd, mut wr, speech } = wire;
-        let (id, path) = (member.id, member.path.clone());
+        let (id, path) = (greeted.id, greeted.path.clone());
         let network = path.is_some();
-        let welcome = Welcome { client_id: id, role: member.grant.most(), capabilities: speech.capabilities() };
-        let (conn, out_rx, mut hangup) = self.register(member);
+        let welcome = Welcome { client_id: id, role: greeted.grant.most(), capabilities: speech.capabilities() };
+        let (conn, out_rx, mut hangup) = self.register(greeted);
         // Let in by the trust store: changes to it reach this connection,
         // from before it is welcomed (what they send waits in its queue).
         let ended = watch::channel(false);
@@ -164,10 +164,10 @@ impl Daemon {
         Served { ended: read.ended(), cut_off, reader: Some(rd) }
     }
 
-    /// `member`'s connection, registered, with what its writer sends and
+    /// `greeted`'s connection, registered, with what its writer sends and
     /// its hangup, watched from now.
-    fn register(&self, member: Member) -> (Conn, mpsc::Receiver<(u16, ServerMsg)>, watch::Receiver<Option<Hangup>>) {
-        let Member { id, name, capabilities, grant, peer, caller, .. } = member;
+    fn register(&self, greeted: Greeted) -> (Conn, mpsc::Receiver<(u16, ServerMsg)>, watch::Receiver<Option<Hangup>>) {
+        let Greeted { id, name, capabilities, grant, peer, caller, .. } = greeted;
         // Everything this connection sends goes through one queue, so the
         // channels' forwarders and the answers to requests never interleave
         // frames. Each channel's output is bounded by its credit.
