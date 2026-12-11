@@ -2,7 +2,7 @@
 //! as the sessions file kept it, and a kept one whose program is lost.
 
 use super::event::Ending;
-use super::{Place, Seat, State, Terminal};
+use super::{FirstScreen, InHolder, Place, Seat, State, Terminal};
 use crate::grant::RecordedStarter;
 use crate::link::Link;
 use std::collections::BTreeMap;
@@ -11,22 +11,18 @@ use tokio::sync::broadcast;
 use yori_vt::{Screen, clipboard};
 
 impl Terminal {
-    /// Terminal `holder_id` of `link`, at `place`, whose `screen` reflects
-    /// its output up to `applied` (`approximate`: why it is approximate, if
-    /// it is), started by `started_by`. The caller then
-    /// puts it in its session and routes the holder's output to it
-    /// ([`Link::watch`]).
-    #[allow(clippy::too_many_arguments)]
+    /// The terminal whose program runs `in_holder`, at `place`, showing
+    /// `first`, started by `started_by`. The caller then puts it in its
+    /// session and routes the holder's output to it ([`Link::watch`]).
     pub fn new(
         place: Place,
         started_by: RecordedStarter,
         command: String,
-        link: Arc<Link>,
-        holder_id: u64,
-        screen: Screen,
-        applied: u64,
-        approximate: Option<String>,
+        in_holder: InHolder,
+        first: FirstScreen,
     ) -> Arc<Self> {
+        let InHolder { link, id: holder_id } = in_holder;
+        let FirstScreen { screen, applied, approximate } = first;
         let (events, _) = broadcast::channel(1024);
         // The daemon's screens take programs' status reports and answer
         // their query. A screen the library lost can't, and
@@ -113,7 +109,13 @@ impl Terminal {
         code: Option<u32>,
         order: u64,
     ) -> Arc<Self> {
-        let t = Terminal::new(place, started_by, command, Link::ended(), 0, screen, 0, approximate);
+        let t = Terminal::new(
+            place,
+            started_by,
+            command,
+            InHolder { link: Link::ended(), id: 0 },
+            FirstScreen { screen, applied: 0, approximate },
+        );
         {
             let mut state = t.state.lock().unwrap();
             state.ended = Some(Ending::Exited(code));
@@ -133,7 +135,13 @@ impl Terminal {
         screen: Screen,
         approximate: Option<String>,
     ) -> Arc<Self> {
-        let t = Terminal::new(place, started_by, command, Link::ended(), 0, screen, 0, approximate);
+        let t = Terminal::new(
+            place,
+            started_by,
+            command,
+            InHolder { link: Link::ended(), id: 0 },
+            FirstScreen { screen, applied: 0, approximate },
+        );
         {
             let mut state = t.state.lock().unwrap();
             state.keep = true;

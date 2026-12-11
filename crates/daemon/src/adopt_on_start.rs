@@ -10,7 +10,7 @@ use crate::log::log;
 use crate::ports::Taken;
 use crate::reaching::FIRST_RETRY;
 use crate::state::SavedScreen;
-use crate::terminal::{self, Terminal, new_screen};
+use crate::terminal::{self, FirstScreen, InHolder, Terminal, new_screen};
 use crate::{Daemon, holder, state};
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -247,7 +247,13 @@ impl Daemon {
             // known with no entry; then its holder's word on its token
             // checks it ([`Daemon::adopted_starter`]).
             let starter = kept.as_ref().map_or(RecordedStarter::Unknown, |e| e.started_by);
-            let t = Terminal::new(place, starter, s.command, link.clone(), s.terminal, screen, from, approximate);
+            let t = Terminal::new(
+                place,
+                starter,
+                s.command,
+                InHolder { link: link.clone(), id: s.terminal },
+                FirstScreen { screen, applied: from, approximate },
+            );
             t.restore_agent(agent);
             self.restore_kept(&t, (s.instance, s.terminal), kept.as_ref(), starter);
             self.as_kept(&t, kept);

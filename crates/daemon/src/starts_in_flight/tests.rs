@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::{Config, Launch};
 use crate::link::Speaks;
-use crate::terminal::{Terminal, new_screen};
+use crate::terminal::{FirstScreen, InHolder, Terminal, new_screen};
 use crate::{Daemon, version};
 use futures_util::FutureExt as _;
 use std::sync::Arc;
@@ -175,11 +175,8 @@ async fn a_start_whose_record_went_before_it_was_listed_fails() {
         place(),
         RecordedStarter::Named(KAI),
         "cat".into(),
-        link.clone(),
-        1,
-        new_screen(80, 24).unwrap(),
-        0,
-        None,
+        InHolder { link: link.clone(), id: 1 },
+        FirstScreen { screen: new_screen(80, 24).unwrap(), applied: 0, approximate: None },
     );
     let session = crate::holder::sweep::Session { id: 1, started: None };
     assert!(d.record(key, start.token(), &t, session, None).is_err(), "listed with no record");

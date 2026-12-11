@@ -3,7 +3,7 @@
 
 use super::input::{PASTE_END, PASTE_START, PasteScan, tell_let_go};
 use super::*;
-use crate::terminal::{Place, Terminal};
+use crate::terminal::{FirstScreen, InHolder, Place, Terminal};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -67,8 +67,13 @@ async fn a_folder_a_holder_says_is_taken_only_as_a_full_path_within_bounds() {
 fn shown(link: &Arc<Link>, id: u64) -> Arc<Terminal> {
     let place = Place { session: 1, session_name: "pair".into(), id, number: u32::try_from(id).unwrap(), name: None };
     let screen = crate::terminal::new_screen(80, 24).unwrap();
-    let t =
-        Terminal::new(place, crate::grant::RecordedStarter::Unnamed, "sh".into(), link.clone(), id, screen, 0, None);
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        InHolder { link: link.clone(), id },
+        FirstScreen { screen, applied: 0, approximate: None },
+    );
     link.inner.lock().unwrap().terminals.insert(id, t.clone());
     t
 }
