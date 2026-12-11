@@ -313,6 +313,8 @@ impl Daemon {
                 self.lose(&s);
             } else {
                 s.reached();
+                // Its record may only now be made again.
+                self.watch_ports_of(&s, (link.hello.instance, h.id));
             }
         }
         // Not in the holder any more: gone with no exit status.

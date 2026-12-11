@@ -1712,10 +1712,10 @@ programs listen on, so a client offers them without asking on a timer
   hello listed `"ports"` (another Owner's client is sent the terminal's
   listing in its place, below).
 - **When it looks.** Once as the daemon takes the terminal over (it
-  started it, or adopted it across a restart); a quarter of a second
-  after its program writes output (a server says it is ready as it
-  starts listening); and at once when a process holding one of its ports
-  ends; at most once a quarter second for each terminal (`timers`'
+  started it, adopted it across a restart, or reached its holder again);
+  a quarter of a second after its program writes output (a server says
+  it is ready as it starts listening); and at once when a process holding
+  one of its ports ends; at most once a quarter second for each terminal (`timers`'
   `ports_look_after`). Never on a timer: an idle machine looks nothing
   up. On Linux it reads the listening sockets through the kernel's socket
   diagnostics (netlink `sock_diag`) and matches their inodes to the
