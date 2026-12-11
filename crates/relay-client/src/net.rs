@@ -89,6 +89,10 @@ impl net::Link for Connection {
         Connection::kept_until(self)
     }
 
+    fn datagram_room(&self) -> Option<usize> {
+        Connection::datagram_room(self)
+    }
+
     fn take_over(&self) -> BoxFuture<'_, Result<(), TakeOver>> {
         Box::pin(async move { Connection::take_over(self).await.map_err(not_taken_over) })
     }

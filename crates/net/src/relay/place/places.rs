@@ -52,6 +52,13 @@ impl RelayPlaces {
     pub(crate) fn places(&self) -> &Arc<Places> {
         &self.places
     }
+
+    /// Tests: the room left for packets waiting on this machine to go to
+    /// its relays, all told ([`crate::relay::Link::datagram_room`]).
+    #[cfg(feature = "test-hooks")]
+    pub async fn datagram_room(&self) -> Option<usize> {
+        self.places.datagram_room().await
+    }
 }
 
 /// The places, one for each relay and key.
@@ -135,6 +142,22 @@ impl Places {
         let place = Place::reach(relay.clone(), key, made_with).await?;
         *kept = Arc::downgrade(&place);
         Ok(place)
+    }
+
+    /// Tests: the room left for packets waiting on this machine to go to
+    /// each relay ([`crate::relay::Link::datagram_room`]), all told, from
+    /// the places connected now that can tell.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) async fn datagram_room(&self) -> Option<usize> {
+        let kept: Vec<Kept> = self.by_relay.lock().unwrap().values().cloned().collect();
+        let mut room = None;
+        for kept in kept {
+            let Some(place) = kept.lock().await.upgrade() else { continue };
+            if let Some(more) = place.link().and_then(|link| link.datagram_room()) {
+                room = Some(room.unwrap_or(0) + more);
+            }
+        }
+        room
     }
 
     /// Tests: how many dials are open at every place, all told: each
