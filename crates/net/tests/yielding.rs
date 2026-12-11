@@ -23,6 +23,7 @@
 //! controller's own tests.
 
 use crate::across::{Across, Control, Direction, Route};
+use crate::bulk::Bulk;
 use crate::keystrokes::{KEYSTROKE_EVERY, Keystrokes, percentile};
 use crate::shaped_link::{Counts, Shape};
 use std::time::Duration;
@@ -61,6 +62,8 @@ struct Measured {
     beside: Typed,
     /// What the forward carried while typing was timed beside it.
     forwarded: u64,
+    /// What it had carried by each second of that, from its start.
+    carried: Vec<u64>,
     toward: Counts,
 }
 
@@ -79,6 +82,14 @@ impl Measured {
     /// second.
     fn rate(&self) -> f64 {
         self.forwarded as f64 * 8.0 / BESIDE.as_secs_f64()
+    }
+
+    /// The forward's least rate over [`SPAN`] while typing was timed
+    /// beside it, in bits a second.
+    fn least_rate(&self) -> f64 {
+        let span = SPAN.as_secs() as usize;
+        let least = self.carried.windows(span + 1).map(|w| w[span] - w[0]).min().unwrap_or(0);
+        least as f64 * 8.0 / SPAN.as_secs_f64()
     }
 }
 
@@ -99,11 +110,22 @@ async fn measured(route: Route, shape: Shape, forwarding: Forwarding) -> Measure
     typed_for(&across, &keystrokes, direction, Duration::from_secs(1)).await;
     let idle = typed_for(&across, &keystrokes, direction, IDLE).await;
     let forward = across.forwarding(FORWARDED, direction).await;
-    let beside = typed_for(&across, &keystrokes, direction, BESIDE).await;
+    let (beside, carried) = tokio::join!(typed_for(&across, &keystrokes, direction, BESIDE), each_second(&forward));
     let forwarded = forward.received();
     let counts = across.link.counts();
     let toward = if direction == Direction::Upload { counts.0 } else { counts.1 };
-    Measured { shape, direction, idle, beside, forwarded, toward }
+    Measured { shape, direction, idle, beside, forwarded, carried, toward }
+}
+
+/// What `forward` has carried by each second of [`BESIDE`], from now.
+async fn each_second(forward: &Bulk) -> Vec<u64> {
+    let mut every = tokio::time::interval(Duration::from_secs(1));
+    let mut carried = Vec::new();
+    for _ in 0..=BESIDE.as_secs() {
+        every.tick().await;
+        carried.push(forward.received());
+    }
+    carried
 }
 
 /// Typing for `span`: the echoes that came meanwhile, and what waited
@@ -138,7 +160,7 @@ fn line(name: &str, measured: &Measured) -> String {
     };
     format!(
         "{name:<34} {:?} echo idle p50 {:6.1} p99 {:6.1} | beside p50 {:6.1} p99 {:6.1} (+{:6.1}) | \
-         queue p50 {:6.1} p99 {:6.1}{relay} | forward {:5.2} Mbit/s | {} keys | {:?}",
+         queue p50 {:6.1} p99 {:6.1}{relay} | forward {:5.2} Mbit/s, {:5.2} the least {SPAN:?} | {} keys | {:?}",
         measured.direction,
         ms(percentile(idle, 50)),
         ms(percentile(idle, 99)),
@@ -148,6 +170,7 @@ fn line(name: &str, measured: &Measured) -> String {
         ms(percentile(&measured.beside.queued, 50)),
         ms(percentile(&measured.beside.queued, 99)),
         measured.rate() / 1e6,
+        measured.least_rate() / 1e6,
         beside.len(),
         measured.toward,
     )
@@ -236,6 +259,18 @@ const ECHO_RISES_MOST: Duration = Duration::from_millis(70);
 /// acknowledgements came late; 0.18 Mbit/s held at two packets).
 const CARRIES_LEAST: f64 = 0.25;
 
+/// How long the least a forward carries is judged over: a stall of a busy
+/// machine's scheduling is shorter, a forward crawling longer.
+const SPAN: Duration = Duration::from_secs(5);
+
+/// The least a forward carries over any [`SPAN`] beside typing on the
+/// clean link, from its start, as a share of the link: a fifth. Its
+/// least was 9.5 to 13.4 Mbit/s direct and through a relay that carried
+/// the link, debug builds at load 2 to 3 on 12 CPUs; a relayed forward
+/// that crawled carried 0.3 to 3 Mbit/s for that long, or longer (gate
+/// M8f, Open during build rows 1 and 9).
+const CARRIES_LEAST_OVER_SPAN: f64 = 0.2;
+
 /// The least a forward carries beside typing with 1% of datagrams lost,
 /// in bits a second: loss holds any controller to a fraction of the link,
 /// and a forward yields more to it than the usual congestion control
@@ -247,46 +282,63 @@ const CARRIES_LEAST_LOSSY: f64 = 0.25e6;
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "slow: run by `just slow-tests`"]
 async fn a_forward_beside_a_terminal_hardly_delays_its_keystrokes_direct() {
-    hardly_delays(Route::Direct, CLEAN, CLEAN.rate as f64 * CARRIES_LEAST).await;
+    hardly_delays(Route::Direct, CLEAN, Floor::CLEAN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "slow: run by `just slow-tests`"]
 async fn a_forward_beside_a_terminal_hardly_delays_its_keystrokes_through_a_relay() {
-    hardly_delays(Route::Relayed, CLEAN, CLEAN.rate as f64 * CARRIES_LEAST).await;
+    hardly_delays(Route::Relayed, CLEAN, Floor::CLEAN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "slow: run by `just slow-tests`"]
 async fn a_forward_beside_a_terminal_hardly_delays_its_keystrokes_with_loss_direct() {
-    hardly_delays(Route::Direct, LOSSY, CARRIES_LEAST_LOSSY).await;
+    hardly_delays(Route::Direct, LOSSY, Floor::LOSSY).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "slow: run by `just slow-tests`"]
 async fn a_forward_beside_a_terminal_hardly_delays_its_keystrokes_with_loss_through_a_relay() {
-    hardly_delays(Route::Relayed, LOSSY, CARRIES_LEAST_LOSSY).await;
+    hardly_delays(Route::Relayed, LOSSY, Floor::LOSSY).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "slow: run by `just slow-tests`"]
 async fn a_forward_beside_a_terminal_hardly_delays_its_keystrokes_on_short_round_trips() {
     for round_trip in [1, 2, 5].map(Duration::from_millis) {
-        hardly_delays(Route::Direct, CLEAN.with_round_trip(round_trip), CLEAN.rate as f64 * CARRIES_LEAST).await;
+        hardly_delays(Route::Direct, CLEAN.with_round_trip(round_trip), Floor::CLEAN).await;
     }
+}
+
+/// The least a forward is to carry beside typing, in bits a second.
+#[derive(Clone, Copy)]
+struct Floor {
+    /// While typing is timed beside it.
+    whole: f64,
+    /// Over any [`SPAN`] of that, where judged.
+    span: Option<f64>,
+}
+
+impl Floor {
+    const CLEAN: Floor =
+        Floor { whole: CLEAN.rate as f64 * CARRIES_LEAST, span: Some(CLEAN.rate as f64 * CARRIES_LEAST_OVER_SPAN) };
+    /// Loss holds a forward to a fraction of the link unevenly: judged on
+    /// the whole only.
+    const LOSSY: Floor = Floor { whole: CARRIES_LEAST_LOSSY, span: None };
 }
 
 /// Type beside the forward connection reached by `route` on a link shaped
 /// as `shape`, uploading and then downloading, and judge each against
 /// [`QUEUED_MOST`] and [`ECHO_RISES_MOST`], the forward carrying at least
-/// `least` bits a second.
-async fn hardly_delays(route: Route, shape: Shape, least: f64) {
+/// `least`.
+async fn hardly_delays(route: Route, shape: Shape, least: Floor) {
     for direction in [Direction::Upload, Direction::Download] {
         hardly_delays_one_way(route, shape, least, direction).await;
     }
 }
 
-async fn hardly_delays_one_way(route: Route, shape: Shape, least: f64, direction: Direction) {
+async fn hardly_delays_one_way(route: Route, shape: Shape, least: Floor, direction: Direction) {
     let measured = measured(route, shape, Forwarding { control: Control::Forward, direction }).await;
     let name = format!("{route:?}, {:?}, {}/M lost", shape.round_trip, shape.lost_per_million);
     println!("{}", line(&name, &measured));
@@ -301,7 +353,11 @@ async fn hardly_delays_one_way(route: Route, shape: Shape, least: f64, direction
     let rise = percentile(&measured.beside.echoes, 99).saturating_sub(percentile(&measured.idle.echoes, 99));
     assert!(rise <= ECHO_RISES_MOST, "the forward added {rise:?} to the echo's 99th percentile");
     let rate = measured.rate();
-    assert!(rate >= least, "the forward carried {:.2} Mbit/s, under {:.2}", rate / 1e6, least / 1e6);
+    assert!(rate >= least.whole, "the forward carried {:.2} Mbit/s, under {:.2}", rate / 1e6, least.whole / 1e6);
+    if let Some(floor) = least.span {
+        let rate = measured.least_rate();
+        assert!(rate >= floor, "the forward carried {:.2} Mbit/s over {SPAN:?}, under {:.2}", rate / 1e6, floor / 1e6);
+    }
 }
 
 /// How long a lone forward's throughput is timed, from its start.

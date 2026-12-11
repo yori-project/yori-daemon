@@ -3890,12 +3890,17 @@ relay", "Who is at a relay, and who is dialed through one").
     - **What it measures.** Each acknowledgement's round trip. The
       *base* is the least of the current slowdown cycle and the one
       before it. A *measurement* is the least round trip from a moment
-      on, over a quarter round trip and 32 samples, or a whole round
-      trip when fewer come; less the base, the queue. Noise only adds to
-      a round trip, so the least of enough samples is what the queue
-      adds; a busy machine's scheduling (a median 4.5 ms a sample at
-      load 24 on 12 CPUs, 1.4 ms the least of 32) passes for little
-      queue.
+      on, over a quarter round trip and 32 samples; less the base, the
+      queue. Noise only adds to a round trip, so the least of enough
+      samples is what the queue adds; a busy machine's scheduling (a
+      median 4.5 ms a sample at load 24 on 12 CPUs, 1.4 ms the least of
+      32) passes for little queue. Fewer samples, over a whole round
+      trip, tell only room (a queue under a quarter of the target, which
+      noise can't make up) or a queue over twice the target (acted on at
+      once); a queue between waits for 32, however many round trips that
+      takes. Through a relay the least of one round trip's few samples
+      read 1 to 7 ms with nothing queued, and a forward deciding on them
+      crawled (gate M8f, Open during build row 1).
     - **Every decision on a fresh measurement.** After each change of
       the window it measures again from a round trip on, once what is
       sent under the new window comes back: it never acts twice on the

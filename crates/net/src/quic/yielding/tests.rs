@@ -5,7 +5,7 @@
 //! against a plain connection on the same path.
 
 use super::bottleneck::{Path, Run, Sender, run};
-use super::delays::Delays;
+use super::delays::{Delays, Telling};
 use super::window::{Acks, Window};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,9 @@ const MTU: u16 = 1200;
 const PACKET: u64 = MTU as u64;
 const TARGET: Duration = Duration::from_millis(5);
 const BASE: Duration = Duration::from_millis(60);
+/// What a measurement of few samples tells: a queue under a quarter of
+/// the target, or over twice it.
+const TELLING: Telling = Telling { room: Duration::from_micros(1250), far_over: Duration::from_millis(10) };
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -25,7 +28,7 @@ fn us(n: u64) -> Duration {
 #[test]
 fn a_measurement_is_the_least_sample_from_its_start_over_the_base() {
     let start = Instant::now();
-    let mut delays = Delays::new(start);
+    let mut delays = Delays::new(start, TELLING);
     delays.sample(start, ms(60));
     delays.measure_from(start + ms(100));
     for n in 1..100 {
@@ -41,23 +44,39 @@ fn a_measurement_is_the_least_sample_from_its_start_over_the_base() {
 }
 
 #[test]
-fn with_few_samples_a_measurement_takes_a_whole_round_trip() {
+fn a_few_samples_tell_room_or_a_queue_far_over_the_target_after_a_whole_round_trip() {
+    for (rtt, queued) in [(ms(61), ms(1)), (ms(75), ms(15))] {
+        let start = Instant::now();
+        let mut delays = Delays::new(start, TELLING);
+        delays.sample(start, ms(60));
+        delays.measure_from(start + ms(1));
+        for n in 1..=6 {
+            delays.sample(start + ms(n * 10), rtt);
+        }
+        assert_eq!(delays.measured(start + ms(60), ms(60)), None, "{queued:?}: 6 samples over 50 ms");
+        delays.sample(start + ms(70), rtt);
+        assert_eq!(delays.measured(start + ms(70), ms(60)), Some(queued));
+    }
+}
+
+#[test]
+fn a_queue_near_the_target_is_told_by_many_samples_however_long_they_take() {
     let start = Instant::now();
-    let mut delays = Delays::new(start);
+    let mut delays = Delays::new(start, TELLING);
     delays.sample(start, ms(60));
     delays.measure_from(start + ms(1));
-    for n in 1..=6 {
+    for n in 1..=31 {
         delays.sample(start + ms(n * 10), ms(65));
     }
-    assert_eq!(delays.measured(start + ms(60), ms(60)), None, "6 samples over 50 ms");
-    delays.sample(start + ms(70), ms(65));
-    assert_eq!(delays.measured(start + ms(70), ms(60)), Some(ms(5)));
+    assert_eq!(delays.measured(start + ms(310), ms(60)), None, "31 samples over five round trips");
+    delays.sample(start + ms(320), ms(65));
+    assert_eq!(delays.measured(start + ms(320), ms(60)), Some(ms(5)));
 }
 
 #[test]
 fn a_longer_path_is_learned_after_two_slowdown_cycles_and_not_one() {
     let start = Instant::now();
-    let mut delays = Delays::new(start);
+    let mut delays = Delays::new(start, TELLING);
     delays.sample(start, ms(60));
     delays.new_cycle();
     delays.sample(start + ms(1000), ms(100));
@@ -304,6 +323,14 @@ fn a_forward_yields_to_a_plain_connection_and_carries_the_link_again_within_a_se
     let beside = &run.each_second[12..20];
     assert!(beside.iter().all(|&second| second <= 0.05), "each second beside it: {beside:.2?}");
     assert!(run.each_second[21] >= 0.9, "the second after it ended: {:.2}", run.each_second[21]);
+}
+
+#[test]
+fn on_a_path_whose_round_trips_vary_by_milliseconds_a_forward_is_never_held_near_its_least_window() {
+    let run = yielding("noise 4ms", Path { noise: ms(4), ..Path::HOTEL });
+    let started = &run.each_second[2..30];
+    let least = started.iter().copied().fold(1.0, f64::min);
+    assert!(least >= 0.2, "a second carried {least:.3} of the link, from 2 s on: {started:.2?}");
 }
 
 #[test]
