@@ -1,6 +1,6 @@
 //! Sessions, members and terminals as a snapshot lists them.
 
-use crate::{AgentInfo, Conversation, Fingerprint, Person, Program, Role, Structure};
+use crate::{AgentInfo, Conversation, Fingerprint, Person, Port, Program, Role, Structure};
 use serde::{Deserialize, Serialize};
 
 /// One session in a `Snapshot` (and `Joined`): its members, by id, and its
@@ -120,6 +120,13 @@ pub struct TerminalInfo {
     /// it was started with one: `None` for any other terminal, and once
     /// its program has ended (or was lost).
     pub conversation: Option<Conversation>,
+    /// The TCP ports its programs listen on, each with the address it
+    /// listens at, by port: told to an Owner of the machine alone (none to
+    /// anyone else), kept current by [`Change::Ports`](crate::Change::Ports),
+    /// at most [`MAX_PORTS`](crate::MAX_PORTS). Major 1's alone: legacy's
+    /// listing never carries it.
+    #[serde(skip)]
+    pub ports: Vec<Port>,
 }
 
 impl TerminalInfo {

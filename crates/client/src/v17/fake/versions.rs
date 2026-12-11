@@ -52,6 +52,7 @@ async fn a_listings_agent_and_starter_are_read_as_this_crates_types() {
         agent: Some(agent),
         parent: None,
         conversation: None,
+        ports: Vec::new(),
     };
     let (core, mut d) = connected_saying(proto::CAPABILITIES.iter().map(|c| c.to_string()).collect()).await;
     let mut sessions = core.sessions.subscribe();
@@ -160,6 +161,7 @@ async fn seen_is_read_from_every_daemon_and_said_only_to_one_that_keeps_it() {
             agent: Some(agent),
             parent: None,
             conversation: None,
+            ports: Vec::new(),
         }],
         structure: proto::Structure::default(),
         role: Some(proto::Role::Owner),

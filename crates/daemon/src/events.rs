@@ -111,6 +111,11 @@ pub struct TerminalFacts {
     /// one person's is told only to that person's subscriptions
     /// ([`Events::terminal`]).
     pub seen: BTreeMap<Person, u64>,
+    /// The TCP ports its processes listen on: told to the machine's
+    /// Owners only, filled in as each is sent its listing
+    /// ([`personal_terminal`]) and as [`Change::Ports`] when they change
+    /// ([`Events::terminal`]); its `info` says none.
+    pub ports: Vec<yori_proto::Port>,
 }
 
 /// What one member of a session watches and drives, from what its
@@ -204,6 +209,10 @@ pub struct Subscriber {
     pub id: u64,
     pub grant: Grant,
     pub person: Person,
+    /// Its client reads a terminal's ports as they change
+    /// ([`Change::Ports`]): its hello listed `ports`. An Owner's client
+    /// that doesn't is told the terminal's listing in its place.
+    pub reads_ports: bool,
 }
 
 /// How a subscription began.

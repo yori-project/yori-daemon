@@ -950,4 +950,13 @@ pub enum ClientMsg {
         successor: Successor,
         force: bool,
     },
+
+    // Channel 0: ports, in major 1 alone.
+    /// Owner of the machine only. Every TCP port the user's programs on
+    /// the machine listen on, looked up now: reply `PortList`. A member is
+    /// refused.
+    #[serde(skip_serializing)]
+    Ports {
+        id: u64,
+    },
 }

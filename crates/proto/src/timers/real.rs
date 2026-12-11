@@ -60,6 +60,7 @@ impl Table {
         network_quiet: ms(500),
         network_settle: secs(2),
         network_look_least: ms(250),
+        ports_look_after: ms(250),
         chat_again_first: secs(1),
         chat_again_most: secs(60),
         chat_hold_first: secs(60),
@@ -142,6 +143,8 @@ mod tests {
             network_settle: Duration::from_secs(2),
             // New with spacing the looks at the networks.
             network_look_least: Duration::from_millis(250),
+            // New with a terminal's ports.
+            ports_look_after: Duration::from_millis(250),
             // New with chat's retries, a second doubling to a
             // minute.
             chat_again_first: Duration::from_secs(1),

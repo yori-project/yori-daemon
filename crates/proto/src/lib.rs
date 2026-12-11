@@ -89,6 +89,7 @@ mod net_status;
 mod notice;
 mod orchestrate;
 mod pairing;
+mod port;
 mod presence;
 mod program;
 mod refusal;
@@ -146,6 +147,7 @@ pub use orchestrate::{
     KeyPress, MAX_HELPERS, MAX_KEYS, MAX_SEND, MAX_SESSION_HELPERS, NamedKey, Placed, QUIET, ScreenText,
 };
 pub use pairing::{Code, NearbyMachine, PairCode, PairEnd, PairPeer, PairingInfo};
+pub use port::{MAX_PORTS, Port};
 pub use presence::{Member, Presence, Present};
 pub use program::{MAX_PROGRAM_NAME, Program, program_text};
 pub use refusal::Refusal;

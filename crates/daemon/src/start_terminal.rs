@@ -232,6 +232,7 @@ impl Daemon {
             self.unstarted(t);
             return Err(e);
         }
+        self.watch_ports_of(t, (link.hello.instance, id));
         Ok(())
     }
 

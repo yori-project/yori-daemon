@@ -171,15 +171,32 @@ fn what_is_kept_unseen_leaves_the_bytes_said_in_legacy_as_with_none() {
     }
 }
 
-/// Every change but those holding a session's structure or the pins,
-/// whose types say what is kept unseen too: the golden bytes hold legacy's
-/// (`legacy_holds_every_change`), and what this build leaves out of them
-/// the test below.
+/// A terminal's ports, which legacy has no place for, leave the bytes said
+/// in legacy as they are: a change of a terminal listening on a port is
+/// said in legacy exactly as with none, and read back with none.
 #[test]
-fn release_agrees_on_every_change_but_the_structures() {
+fn a_terminals_ports_leave_the_bytes_said_in_legacy_as_with_none() {
+    let port = crate::Port { port: 5173, address: std::net::Ipv4Addr::LOCALHOST.into() };
+    let terminal = |ports: Vec<crate::Port>| crate::TerminalInfo { ports, ..crate::tests::terminal(3, 1) };
+    let event = |ports| crate::ServerMsg::Event {
+        seq: 3,
+        change: crate::Change::Terminal { session: 7, terminal: terminal(ports) },
+    };
+    let said = crate::encode_on(0, &event(vec![port])).unwrap();
+    assert_eq!(said, crate::encode_on(0, &event(Vec::new())).unwrap());
+    assert_eq!(crate::decode_on::<crate::ServerMsg>(&said).unwrap(), (0, event(Vec::new())));
+}
+
+/// Every change but those holding a session's structure or the pins,
+/// whose types say what is kept unseen too, and a terminal's, whose
+/// listing has its ports too: the golden bytes hold legacy's
+/// (`legacy_holds_every_change`), and what this build leaves out of them
+/// the tests above.
+#[test]
+fn release_agrees_on_every_change_but_the_structures_and_a_terminals() {
     release_agrees_on_every_variant_but::<legacy::Change, crate::Change>(
         "client/Change",
-        &["SessionAdded", "Structure", "Pins"],
+        &["SessionAdded", "Structure", "Pins", "Terminal"],
     );
 }
 

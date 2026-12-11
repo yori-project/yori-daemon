@@ -1,7 +1,8 @@
 //! The changes to a snapshot's sessions that events carry.
 
 use crate::{
-    MemberInfo, PRIVATE_MOVE_SINCE, Person, Pins, Role, SHARED_SINCE, SessionInfo, Structure, TELLS_SINCE, TerminalInfo,
+    MemberInfo, PRIVATE_MOVE_SINCE, Person, Pins, Port, Role, SHARED_SINCE, SessionInfo, Structure, TELLS_SINCE,
+    TerminalInfo,
 };
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +76,12 @@ pub enum Change {
     /// `TerminalRemoved`, nobody named (`None` is read from a daemon built
     /// before that).
     TakenPrivate { session: u64, terminal: u64, by: Person, to: Option<u64> },
+    /// The TCP ports terminal `terminal`'s programs listen on are `ports`
+    /// now, whole ([`TerminalInfo::ports`]): only to a subscription of an
+    /// Owner of the machine, numbered by the daemon's own seq, as
+    /// [`Change::Machines`] is. Major 1's alone: legacy can't say it.
+    #[serde(skip_serializing)]
+    Ports { session: u64, terminal: u64, ports: Vec<Port> },
 }
 
 impl Change {
@@ -91,7 +98,8 @@ impl Change {
             | Change::Structure { session, .. }
             | Change::Role { session, .. }
             | Change::Shared { session, .. }
-            | Change::TakenPrivate { session, .. } => Some(*session),
+            | Change::TakenPrivate { session, .. }
+            | Change::Ports { session, .. } => Some(*session),
             Change::Pins(_) | Change::Machines => None,
         }
     }
@@ -160,11 +168,22 @@ impl Change {
                     sessions[i].shared = *shared;
                 }
             }
+            Change::Ports { session, terminal, ports } => {
+                if let Some(t) = terminal_in(sessions, *session, *terminal) {
+                    t.ports.clone_from(ports);
+                }
+            }
             // Not a session's: [`Change::apply_pins`]; the machines, and
             // who has access, are asked for again (`Machines`, `Trust`).
             Change::Pins(_) | Change::Machines => {}
         }
     }
+}
+
+/// Terminal `terminal` of session `session` in `sessions`, if it is listed.
+fn terminal_in(sessions: &mut [SessionInfo], session: u64, terminal: u64) -> Option<&mut TerminalInfo> {
+    let s = sessions.iter_mut().find(|s| s.id == session)?;
+    s.terminals.iter_mut().find(|t| t.id == terminal)
 }
 
 /// `member` in place of the one with its id, or else among `members` in

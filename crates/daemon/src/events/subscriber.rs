@@ -17,6 +17,8 @@ pub(super) struct Sub {
     /// Its connection, and the person it is (D26): who is "you" to it.
     pub(super) conn: u64,
     pub(super) person: Person,
+    /// Its client reads [`Change::Ports`] (`Subscriber::reads_ports`).
+    pub(super) reads_ports: bool,
     /// Who has access changed since it was last told: it is
     /// sent `AccessChanged`, which takes no seq. Only for an Owner of the
     /// machine.
@@ -103,6 +105,17 @@ impl Sub {
         if self.missed || matches!(change, Change::Role { .. }) {
             return;
         }
+        let ports_told;
+        let change = match change {
+            Change::Ports { .. } => match self.ports_told(change, shown) {
+                Some(told) => {
+                    ports_told = told;
+                    &ports_told
+                }
+                None => return,
+            },
+            _ => change,
+        };
         let Some(id) = change.session() else {
             // The machines this home dials changed: to an Owner of the
             // machine, the grant `Machines` answers.
@@ -136,6 +149,23 @@ impl Sub {
             change
         };
         self.queue_up(seq, change);
+    }
+
+    /// How a terminal's ports changing (`change`, a [`Change::Ports`]) is
+    /// told to it: as it is to an Owner of the machine whose client reads
+    /// ports; as the terminal's listing now to another Owner's, whose
+    /// client skips the ports in it and so is told every seq, with no gap
+    /// to subscribe again for; to a member, not at all.
+    fn ports_told(&self, change: &Change, shown: &BTreeMap<u64, SessionInfo>) -> Option<Change> {
+        let Change::Ports { session, terminal, .. } = change else { return None };
+        if !self.grant.owns_machine() {
+            return None;
+        }
+        if self.reads_ports {
+            return Some(change.clone());
+        }
+        let listed = shown.get(session)?.terminals.iter().find(|t| t.id == *terminal)?;
+        Some(Change::Terminal { session: *session, terminal: listed.clone() })
     }
 
     /// Queue `change`, unless the queue is full: then what it was owed is
@@ -172,7 +202,7 @@ impl Sub {
                 Change::Member { session, member }
             }
             Change::Terminal { session, mut terminal } => {
-                personal_terminal(&mut terminal, log, self.person);
+                personal_terminal(&mut terminal, log, self.person, &self.grant);
                 Change::Terminal { session, terminal }
             }
             // Where it went and who moved it ("you" to that person's own),

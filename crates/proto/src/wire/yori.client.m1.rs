@@ -198,6 +198,76 @@ impl ::prost::Name for Nothing {
         "/yori.client.m1.Nothing".into()
     }
 }
+/// A TCP port a program listens on, at the address it listens at.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Port {
+    /// From 1 to 65535.
+    #[prost(uint32, tag = "1")]
+    pub port: u32,
+    /// 4 bytes for IPv4, 16 for IPv6; all zeros for every address.
+    #[prost(bytes = "vec", tag = "2")]
+    pub address: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for Port {
+    const NAME: &'static str = "Port";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Port".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Port".into()
+    }
+}
+/// Owner of the machine only. Every TCP port the user's programs on the
+/// machine listen on, looked up now: answered `PortList`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Ports {}
+impl ::prost::Name for Ports {
+    const NAME: &'static str = "Ports";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Ports".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Ports".into()
+    }
+}
+/// The answer to `Ports`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PortList {
+    #[prost(message, repeated, tag = "1")]
+    pub ports: ::prost::alloc::vec::Vec<Port>,
+}
+impl ::prost::Name for PortList {
+    const NAME: &'static str = "PortList";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PortList".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PortList".into()
+    }
+}
+/// A terminal's ports are these now, whole.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TerminalPorts {
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    #[prost(uint64, tag = "2")]
+    pub terminal: u64,
+    #[prost(message, repeated, tag = "3")]
+    pub ports: ::prost::alloc::vec::Vec<Port>,
+}
+impl ::prost::Name for TerminalPorts {
+    const NAME: &'static str = "TerminalPorts";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.TerminalPorts".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.TerminalPorts".into()
+    }
+}
 /// Start another terminal in `session` (its Owners and Editors): answered
 /// `Created`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -368,7 +438,7 @@ impl ::prost::Name for Attached {
     }
 }
 /// One terminal, as a listing tells it.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct TerminalInfo {
     #[prost(uint64, tag = "1")]
     pub id: u64,
@@ -411,6 +481,10 @@ pub struct TerminalInfo {
     pub parent: ::core::option::Option<u64>,
     #[prost(message, optional, tag = "17")]
     pub conversation: ::core::option::Option<Conversation>,
+    /// The TCP ports its programs listen on: told to an Owner of the machine
+    /// alone, none to anyone else.
+    #[prost(message, repeated, tag = "18")]
+    pub ports: ::prost::alloc::vec::Vec<Port>,
 }
 impl ::prost::Name for TerminalInfo {
     const NAME: &'static str = "TerminalInfo";
@@ -6763,7 +6837,7 @@ impl ::prost::Name for Joined {
 pub struct Change {
     #[prost(
         oneof = "change::Change",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 60, 160, 161, 162"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 60, 160, 161, 162, 410"
     )]
     pub change: ::core::option::Option<change::Change>,
 }
@@ -6803,7 +6877,7 @@ pub mod change {
             "/yori.client.m1.Change.MemberLeft".into()
         }
     }
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    #[derive(Clone, PartialEq, ::prost::Message)]
     pub struct Terminal {
         #[prost(uint64, tag = "1")]
         pub session: u64,
@@ -6908,6 +6982,10 @@ pub mod change {
         Pins(super::Pins),
         #[prost(message, tag = "162")]
         TakenPrivate(super::TakenPrivate),
+        /// A terminal's ports changed: only to a subscription of an Owner of the
+        /// machine.
+        #[prost(message, tag = "410")]
+        Ports(super::TerminalPorts),
     }
 }
 impl ::prost::Name for Change {
@@ -7828,7 +7906,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 410"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8018,6 +8096,9 @@ pub mod to_daemon {
         /// Leaving a session for good: a request on channel 0.
         #[prost(message, tag = "326")]
         LeaveForGood(super::LeaveForGood),
+        /// Ports: a request on channel 0.
+        #[prost(message, tag = "410")]
+        Ports(super::Ports),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -8040,7 +8121,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 410"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -8256,6 +8337,9 @@ pub mod from_daemon {
         LastUpdate(super::LastUpdateReport),
         #[prost(message, tag = "328")]
         Release(super::LatestRelease),
+        /// Ports: channel 0.
+        #[prost(message, tag = "410")]
+        PortList(super::PortList),
     }
 }
 impl ::prost::Name for FromDaemon {

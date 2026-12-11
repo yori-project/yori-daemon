@@ -34,6 +34,7 @@ mod event;
 mod input;
 mod listing;
 mod people;
+mod ports;
 mod program;
 mod properties;
 mod redraws;
@@ -258,6 +259,13 @@ struct State {
     /// When a person's keys last reached its program: an
     /// agent's `Send` and `Keys` wait for [`yori_proto::QUIET`] after it.
     typed_at: Option<Instant>,
+    /// The TCP ports its processes listen on, as last looked up: told
+    /// to the machine's Owners only ([`TerminalFacts::ports`]). None once
+    /// its program has ended.
+    ports: Vec<yori_proto::Port>,
+    /// What keeps `ports` current while its program runs: woken by its
+    /// output, stopped as its program ends.
+    ports_watch: Option<crate::ports::Watch>,
 }
 
 /// The size a terminal takes when a client asks for `cols` × `rows`: held

@@ -91,6 +91,7 @@ pub(super) fn terminal_of(t: wire::TerminalInfo) -> Result<TerminalInfo> {
         agent: t.agent.map(agent_of).transpose()?.flatten(),
         parent: t.parent,
         conversation: t.conversation.map(conversation_of),
+        ports: super::ports::ports_of(t.ports)?,
     })
 }
 
@@ -113,6 +114,7 @@ pub(super) fn wire_terminal(t: &TerminalInfo) -> wire::TerminalInfo {
         agent: t.agent.as_ref().map(wire_agent),
         parent: t.parent,
         conversation: t.conversation.as_ref().map(wire_conversation),
+        ports: super::ports::wire_ports(&t.ports),
     }
 }
 

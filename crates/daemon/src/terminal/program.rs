@@ -88,6 +88,9 @@ impl Terminal {
         let fresh = &bytes[skip..];
         state.screen.feed(fresh);
         state.applied = end;
+        if let Some(watch) = &state.ports_watch {
+            watch.output();
+        }
         state.redraw = None;
         state.histories.clear();
         let told = state.screen.take_events();
@@ -194,6 +197,9 @@ impl Terminal {
             let from = driving_who(&state);
             state.ended = Some(how);
             state.driver = None;
+            // Ports are told only while its program runs.
+            state.ports_watch = None;
+            state.ports.clear();
             // Nothing reports for it any more, at once in
             // its listing too.
             state.agent.clear(crate::identity::now());

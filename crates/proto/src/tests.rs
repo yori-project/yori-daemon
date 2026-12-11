@@ -22,7 +22,7 @@ fn build() -> BuildInfo {
     }
 }
 
-fn terminal(id: u64, number: u32) -> TerminalInfo {
+pub(crate) fn terminal(id: u64, number: u32) -> TerminalInfo {
     TerminalInfo {
         id,
         number,
@@ -53,6 +53,7 @@ fn terminal(id: u64, number: u32) -> TerminalInfo {
         }),
         parent: Some(0x9e37_79b9_7f4a_7c14),
         conversation: Some(Conversation { program: "claude-code".into(), id: "6f1c2a9e".into() }),
+        ports: Vec::new(),
     }
 }
 

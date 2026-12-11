@@ -39,19 +39,25 @@ pub(super) fn personal_session(
         m.you = is_you(shape, m.id, conn, person);
     }
     for t in &mut s.terminals {
-        personal_terminal(t, log, person);
+        personal_terminal(t, log, person, grant);
     }
     s.role = grant.role_in(s.id);
     s
 }
 
-/// Terminal `t`'s listing as person `person` is told it: who
-/// started it marked `you` where that is their own person, and how long its
-/// agent's state has held, by the clock as it is sent. The log keeps when
+/// Terminal `t`'s listing as person `person` (with `grant`) is told it:
+/// who started it marked `you` where that is their own person, how long its
+/// agent's state has held, by the clock as it is sent, and, to an Owner of
+/// the machine only, the ports its processes listen on. The log keeps when
 /// that state began in `since` ([`crate::agent::Records::info`]); only
 /// what is sent says how long.
-pub(super) fn personal_terminal(t: &mut TerminalInfo, log: Told<'_>, person: Person) {
+pub(super) fn personal_terminal(t: &mut TerminalInfo, log: Told<'_>, person: Person, grant: &Grant) {
     let facts = log.facts.get(&t.id);
+    if grant.owns_machine()
+        && let Some(f) = facts
+    {
+        t.ports.clone_from(&f.ports);
+    }
     if let Some(by) = &mut t.started_by {
         by.you = facts.and_then(|f| f.starter) == Some(person);
     }

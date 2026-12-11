@@ -129,6 +129,7 @@ impl Daemon {
             ClientMsg::Nearby { id } => ServerMsg::Nearby { id, machines: self.nearby(conn).await? },
             ClientMsg::WatchNearby { id } => return self.watch_nearby(conn, id).await,
             ClientMsg::Worktrees { id } => return self.worktrees(conn, id).await,
+            ClientMsg::Ports { id } => ServerMsg::PortList { id, ports: self.ports_of_user(conn).await? },
             // Chat: `chat_relay`.
             ClientMsg::ChatWatch { id, session } => return self.chat_watch(conn, id, &session).await,
             chat @ (ClientMsg::ChatOpen { .. }

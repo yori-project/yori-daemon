@@ -81,7 +81,8 @@ impl ClientMsg {
             | ClientMsg::ChatDrop { id, .. }
             | ClientMsg::ChatRead { id, .. }
             | ClientMsg::Handover { id, .. }
-            | ClientMsg::HandoverInPlace { id, .. } => Some(*id),
+            | ClientMsg::HandoverInPlace { id, .. }
+            | ClientMsg::Ports { id } => Some(*id),
             ClientMsg::Input(_)
             | ClientMsg::Credit { .. }
             | ClientMsg::Close
@@ -166,6 +167,7 @@ impl ClientMsg {
                 | ClientMsg::ChatRead { .. }
                 | ClientMsg::Handover { .. }
                 | ClientMsg::HandoverInPlace { .. }
+                | ClientMsg::Ports { .. }
         )
     }
 }

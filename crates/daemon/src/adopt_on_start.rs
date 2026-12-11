@@ -224,6 +224,7 @@ impl Daemon {
                 t.address()
             );
             self.sessions.lock().unwrap().started(t.clone());
+            self.watch_ports_of(&t, (s.instance, s.terminal));
             self.rerecord(std::slice::from_ref(&t));
             if let Some(u) = self.unanswered.lock().unwrap().get_mut(&path) {
                 u.terminals.push(t);

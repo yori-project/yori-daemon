@@ -4,7 +4,9 @@
 //! and `daemon/<message>.bin`, its frames one after another, each its
 //! length first), which every later release of the major must read alike:
 //! in the folder of the release that added it ([`ADDED`]), else of the
-//! major's first.
+//! major's first. An event telling a change added later is in that
+//! release's folder, by its change (`daemon/Event-<change>.bin`,
+//! [`CHANGES_ADDED`]).
 
 use super::{FIRST, golden_of};
 use crate::m1::areas;
@@ -17,7 +19,11 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 1] = [("FilesNotRead", "0.1.3")];
+const ADDED: [(&str, &str); 3] = [("FilesNotRead", "0.1.3"), ("Ports", "0.1.4"), ("PortList", "0.1.4")];
+
+/// Each change an event tells that was added to the major after its first
+/// release, and the release that added it.
+const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.4")];
 
 /// The golden bytes of the release that added the message `name`.
 fn golden_for(name: &str) -> yori_golden::GoldenFolder {
@@ -52,18 +58,18 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
     for (number, name) in variant_names::<ServerMsg>().iter().enumerate() {
         let samples: Vec<ServerMsg> =
             samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect();
-        let frames: Vec<Vec<u8>> =
-            samples.iter().filter_map(|msg| encode_server(channel(msg.id().is_some()), msg)).collect();
-        if frames.is_empty() {
+        if samples.iter().all(|msg| encode_server(channel(msg.id().is_some()), msg).is_none()) {
             continue;
         }
-        assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
-        let file = format!("daemon/{name}.bin");
-        golden_for(name).check(&file, &in_a_row(&frames));
-        let read: Vec<ServerMsg> =
-            apart(&golden_for(name).read(&file)).into_iter().map(|frame| told(&file, frame)).collect();
-        let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
-        assert_eq!(read, said, "{file}: read otherwise");
+        for (golden, file, samples) in kept_where(name, samples) {
+            let frames: Vec<Vec<u8>> =
+                samples.iter().filter_map(|msg| encode_server(channel(msg.id().is_some()), msg)).collect();
+            assert_eq!(frames.len(), samples.len(), "{file}: major 1 carries only some");
+            golden.check(&file, &in_a_row(&frames));
+            let read: Vec<ServerMsg> = apart(&golden.read(&file)).into_iter().map(|frame| told(&file, frame)).collect();
+            let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
+            assert_eq!(read, said, "{file}: read otherwise");
+        }
         carried.push(*name);
     }
     assert_eq!(sorted(carried), sorted(areas::carried().1));
@@ -82,6 +88,30 @@ fn an_event_of_a_change_this_release_doesnt_know_or_unset_is_read_as_unread() {
         let frame = [&[0x62, event.len() as u8][..], &event].concat();
         assert!(matches!(decode_told(&frame), Ok(Told::ChangeUnread { seq: 3, .. })), "{change:?}");
     }
+}
+
+/// Where the samples of the message `name` are kept: in one file, in the
+/// folder of the release that added it; but an event's apart by the
+/// release that added its change.
+fn kept_where(name: &str, samples: Vec<ServerMsg>) -> Vec<(yori_golden::GoldenFolder, String, Vec<ServerMsg>)> {
+    if name != "Event" {
+        return vec![(golden_for(name), format!("daemon/{name}.bin"), samples)];
+    }
+    let added = |msg: &ServerMsg| match msg {
+        ServerMsg::Event { change, .. } => {
+            let change = format!("{change:?}");
+            CHANGES_ADDED.iter().find(|(added, _)| change.split([' ', '(', '{']).next() == Some(*added)).copied()
+        }
+        _ => None,
+    };
+    let (later, first): (Vec<ServerMsg>, Vec<ServerMsg>) = samples.into_iter().partition(|msg| added(msg).is_some());
+    let mut kept = vec![(golden_of(FIRST), "daemon/Event.bin".to_string(), first)];
+    for (change, release) in CHANGES_ADDED {
+        let told: Vec<ServerMsg> =
+            later.iter().filter(|msg| added(msg).is_some_and(|(c, _)| c == change)).cloned().collect();
+        kept.push((golden_of(release), format!("daemon/Event-{change}.bin"), told));
+    }
+    kept
 }
 
 fn sorted(mut names: Vec<&str>) -> Vec<&str> {

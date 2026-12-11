@@ -5,7 +5,7 @@
 use super::event_log::Log;
 use super::{Events, Shape, TerminalFacts, diff, listing};
 use crate::terminal::Person;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use yori_proto::{Change, KEPT_EVENTS, Pins, Role};
 
 impl Events {
@@ -158,21 +158,32 @@ impl Events {
             let listed =
                 |log: &Log| log.shown.get(&session).and_then(|s| s.terminals.iter().find(|t| t.id == id)).cloned();
             let was = listed(&log);
-            let seen = facts.seen.clone();
+            let (seen, ports) = (facts.seen.clone(), facts.ports.clone());
             log.facts.insert(id, facts);
             log.update(session);
-            // A change of someone's seen turn alone (its listing the same,
-            // so no event above told it): told to that person only.
+            // What its listing doesn't say, told apart, of a terminal
+            // listed before and still.
             if let Some(before) = before
                 && was.is_some()
-                && listed(&log) == was
+                && let Some(now) = listed(&log)
             {
-                let persons: BTreeSet<Person> = before.seen.keys().chain(seen.keys()).copied().collect();
-                for person in persons.into_iter().filter(|p| before.seen.get(p) != seen.get(p)) {
-                    log.seen_changed(session, id, person);
+                if Some(&now) == was.as_ref() {
+                    told_seen_apart(&mut log, session, id, &before.seen, &seen);
+                }
+                if before.ports != ports {
+                    log.emit(Change::Ports { session, terminal: id, ports });
                 }
             }
         }
         log.listed_at()
+    }
+}
+
+/// A change of someone's seen turn alone (its listing the same, so no
+/// event told it): told to that person only.
+fn told_seen_apart(log: &mut Log, session: u64, id: u64, before: &BTreeMap<Person, u64>, seen: &BTreeMap<Person, u64>) {
+    let persons: BTreeSet<Person> = before.keys().chain(seen.keys()).copied().collect();
+    for person in persons.into_iter().filter(|p| before.get(p) != seen.get(p)) {
+        log.seen_changed(session, id, person);
     }
 }

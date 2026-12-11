@@ -34,7 +34,7 @@ pub use end::{end, hooks};
 pub use in_process::InProcessMachines;
 pub use machine::{
     FileNumbers, MachineAtRelay, MachineFileNumbers, MachineInstall, MachineKeptFolders, MachineNetworkSettings,
-    MachineProcesses, TerminalProcesses,
+    MachinePortLookups, MachineProcesses, TerminalProcesses,
 };
 pub use meddling_relay::{MeddlingRelay, WithMeddlingRelay};
 pub use relay::{Passed, Relay, WithRelay};
@@ -64,8 +64,8 @@ pub const WAITING: Waiting = Waiting { unbuilt: UNBUILT, may_pend: MAY_PEND };
 pub mod prelude {
     pub use crate::{
         InProcessMachines as _, MachineAtRelay as _, MachineFileNumbers as _, MachineInstall as _,
-        MachineKeptFolders as _, MachineNetworkSettings as _, MachineProcesses as _, WithMeddlingRelay as _,
-        WithRelay as _, WithStrangers as _,
+        MachineKeptFolders as _, MachineNetworkSettings as _, MachinePortLookups as _, MachineProcesses as _,
+        WithMeddlingRelay as _, WithRelay as _, WithStrangers as _,
     };
     pub use yori_scenario::prelude::*;
 }

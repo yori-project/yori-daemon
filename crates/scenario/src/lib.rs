@@ -85,8 +85,8 @@ pub use paths::{
 pub use pending::Waiting;
 pub use person::added_client::{AddedClient, PinDrag};
 pub use person::{
-    BuilderParts, ChatRead, FileRead, Invite, Pane, Person, PersonBuilder, Program, Removal, Run, Shows, Terminal,
-    typing,
+    BuilderParts, ChatRead, FileRead, Invite, Pane, Person, PersonBuilder, Program, Removal, Run, Shows, StartedServer,
+    Terminal, typing,
 };
 pub use release_host::ReleaseHost;
 pub use report::{PASS_SUMMARY, PASSES_KEPT, REPORT_SCHEMA, REPORTS_KEPT};

@@ -124,6 +124,7 @@ impl Daemon {
             self.lost.lock().unwrap().push(t.address());
             return;
         }
+        self.watch_ports_of(&t, (link.hello.instance, h.id));
         // A terminal of a build from before sessions has a session now: kept.
         self.rerecord(std::slice::from_ref(&t));
         if nudge {

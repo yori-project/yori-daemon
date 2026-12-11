@@ -125,6 +125,25 @@ const FAKE_NODE_SCRIPT: &str = "\
 # The scenarios' stand-in for Node.js.\n\
 sleep \"$1\"\n";
 
+/// The stand-in for a server a person runs in a terminal: it listens on a
+/// free TCP port of `127.0.0.1`, says so with its pid (`fake server <pid>
+/// listening on 127.0.0.1:<port>`), and takes connections until it is
+/// ended. Perl, which every system the scenarios run on has, so nothing
+/// runs a real server.
+pub const FAKE_SERVER: &str = "yori-fake-server";
+
+/// `exec`'d, so the server is the process the shell started, by its pid.
+const FAKE_SERVER_SCRIPT: &str = r#"# The scenarios' stand-in for a server.
+exec perl -MIO::Socket::INET -e '
+my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Listen => 5) or die "fake server: $!
+";
+$| = 1;
+print "fake server $$ listening on 127.0.0.1:", $s->sockport, "
+";
+while (my $c = $s->accept) { close $c }
+'
+"#;
+
 /// The folder in [`STAND_INS`] that holds each stand-in's shell on macOS,
 /// a link to `/bin/sh` named after the stand-in ([`shell_for`]).
 const SHELLS: &str = ".sh";
@@ -138,9 +157,12 @@ pub(crate) fn install_stand_ins(home: &Path, yori: &Path) -> Result<()> {
     std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
     std::os::unix::fs::symlink(yori, dir.join("yori"))
         .with_context(|| format!("linking yori into {}", dir.display()))?;
-    for (name, script) in
-        [(FAKE_AGENT, FAKE_AGENT_SCRIPT), (FAKE_EDITOR, FAKE_EDITOR_SCRIPT), (FAKE_NODE, FAKE_NODE_SCRIPT)]
-    {
+    for (name, script) in [
+        (FAKE_AGENT, FAKE_AGENT_SCRIPT),
+        (FAKE_EDITOR, FAKE_EDITOR_SCRIPT),
+        (FAKE_NODE, FAKE_NODE_SCRIPT),
+        (FAKE_SERVER, FAKE_SERVER_SCRIPT),
+    ] {
         let shell = shell_for(&dir, name)?;
         let path = dir.join(name);
         let script = format!("#!{}\n{script}", shell.display());
