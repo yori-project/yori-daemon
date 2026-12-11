@@ -56,11 +56,20 @@ pub fn build_program(workspace: &Path, bin: &str, features: &[&str], named_by: &
 }
 
 /// The cargo target directory a binary sits in: the nearest of its
-/// parents that holds the `CACHEDIR.TAG` cargo writes there
+/// parents that holds a file cargo writes at a target directory's root
 /// (`<dir>/debug/x`, `<dir>/debug/deps/x`, `<dir>/<triple>/debug/x`).
 pub fn cargo_target_dir_of(exe: &Path) -> Option<PathBuf> {
-    exe.ancestors().skip(1).take(3).find(|d| d.join("CACHEDIR.TAG").is_file()).map(Path::to_path_buf)
+    exe.ancestors()
+        .skip(1)
+        .take(3)
+        .find(|d| TARGET_ROOT_FILES.iter().any(|file| d.join(file).is_file()))
+        .map(Path::to_path_buf)
 }
+
+/// What cargo writes at a target directory's root: the tag only when cargo
+/// itself made the directory (not when `cargo nextest` made it first), its
+/// compiler cache on every build.
+const TARGET_ROOT_FILES: [&str; 2] = ["CACHEDIR.TAG", ".rustc_info.json"];
 
 /// The executable called `name` in cargo's JSON messages, the last one
 /// reported.

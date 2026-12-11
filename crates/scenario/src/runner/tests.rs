@@ -186,6 +186,18 @@ fn the_build_goes_to_the_target_dir_the_runner_sits_in() {
 }
 
 #[test]
+fn a_target_dir_made_before_cargo_wrote_its_tag_is_found_by_its_compiler_cache() {
+    let root = std::env::temp_dir().join(format!("yori-runner-untagged-{}", std::process::id()));
+    let target = root.join("target");
+    std::fs::create_dir_all(target.join("debug/deps")).unwrap();
+    std::fs::write(target.join(".rustc_info.json"), "{}").unwrap();
+
+    let found = cargo_target_dir_of(&target.join("debug/deps/yori_scenario-0123"));
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(found, Some(target));
+}
+
+#[test]
 fn every_repeat_of_every_scenario_runs_and_is_tallied() {
     let ran = Arc::new(Mutex::new(Vec::new()));
     let mut seen = Vec::new();
