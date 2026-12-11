@@ -40,6 +40,7 @@ fn a_capability_listed_twice_or_badly_named_is_refused() {
 fn the_constants_name_each_capability_and_list_each_protocol_s_in_order() {
     let rendered = render(&registry(&[("in-place", "client"), ("hand-over", "holder"), ("chat", "client")])).unwrap();
     assert!(rendered.contains("pub const IN_PLACE: &str = \"in-place\";"), "{rendered}");
+    assert!(rendered.contains("pub const IN_PLACE_SINCE: &str = \"0.1.2\";"), "{rendered}");
     assert!(rendered.contains("pub const CLIENT_PROTOCOL: &[&str] = &[\n    IN_PLACE,\n    CHAT,\n];"), "{rendered}");
     assert!(rendered.contains("pub const HOLDER_PROTOCOL: &[&str] = &[\n    HAND_OVER,\n];"), "{rendered}");
 }
@@ -48,6 +49,12 @@ fn the_constants_name_each_capability_and_list_each_protocol_s_in_order() {
 fn a_capability_whose_constant_is_a_protocol_s_list_is_refused() {
     let error = render(&registry(&[("client-protocol", "client")])).unwrap_err();
     assert!(error.to_string().contains("CLIENT_PROTOCOL"), "{error}");
+}
+
+#[test]
+fn a_capability_whose_constant_is_another_s_release_is_refused() {
+    let error = render(&registry(&[("chat", "client"), ("chat-since", "client")])).unwrap_err();
+    assert!(error.to_string().contains("CHAT_SINCE"), "{error}");
 }
 
 #[test]

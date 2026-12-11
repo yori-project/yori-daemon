@@ -30,6 +30,7 @@ use yori_proto::{
 mod access;
 mod access_members;
 mod build;
+mod checked_end;
 mod files;
 mod files_not_read;
 mod history;
@@ -109,6 +110,12 @@ impl One {
 
     /// As [`One::let_in`], its hello listing `capabilities`.
     async fn let_in_listing(daemon: &Arc<Daemon>, let_in: LetIn, buffer: usize, capabilities: &[&str]) -> One {
+        let capabilities = capabilities.iter().map(|c| c.to_string()).collect();
+        One::greeted(daemon, let_in, buffer, m1::Hello { name: "kai".into(), capabilities }).await
+    }
+
+    /// As [`One::let_in`], saying `hello`.
+    async fn greeted(daemon: &Arc<Daemon>, let_in: LetIn, buffer: usize, hello: m1::Hello) -> One {
         let (ours, theirs) = tokio::io::duplex(buffer);
         let (r, w) = tokio::io::split(theirs);
         match let_in {
@@ -120,8 +127,6 @@ impl One {
         let heard = timeout(WAIT, read_answer(&mut r)).await.unwrap().unwrap();
         assert_eq!(heard, Heard::Answer(Answer::Chosen(1)));
         let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
-        let capabilities = capabilities.iter().map(|c| c.to_string()).collect();
-        let hello = m1::Hello { name: "kai".into(), capabilities };
         proto::send_frame(&mut wr, Bytes::from(m1::encode_hello(&hello))).await.unwrap();
         let frame = timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap().unwrap().expect("a greeting");
         let m1::Greeting::Welcome(welcome) = m1::decode_greeting(&frame).unwrap() else { panic!("not welcomed") };

@@ -102,6 +102,12 @@ impl Asker {
         }
     }
 
+    /// The next thing it is told, on any channel.
+    pub async fn told(&mut self) -> Told {
+        let frame = self.frame().await.expect("the daemon hung up");
+        m1::decode_told(&frame).unwrap()
+    }
+
     async fn frame(&mut self) -> Option<Bytes> {
         timeout(WAIT, proto::recv_frame(&mut self.rd)).await.expect("the daemon didn't answer").unwrap()
     }

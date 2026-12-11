@@ -244,7 +244,7 @@ fn the_private_moves_messages_come_after_every_other_and_only_for_a_peer_of_thei
     assert_eq!(event.since(), PRIVATE_MOVE_SINCE);
     // Channel 0, `Event` (2), seq 2, `TakenPrivate` (11), session 7, terminal 5.
     assert_eq!(&encode_on(0, &event).unwrap()[..6], [0, 2, 2, 11, 7, 5]);
-    assert_eq!(Change::TerminalRemoved { session: 7, terminal: 5 }.since(), 0);
+    assert_eq!(Change::TerminalRemoved { session: 7, terminal: 5, by: None }.since(), 0);
     assert_eq!(change.session(), Some(7));
     let mut sessions = vec![session()];
     let had = sessions[0].terminals.len();

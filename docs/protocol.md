@@ -1172,7 +1172,8 @@ an id (`#` and 16 hex digits).
 | `Attach { id, terminal, cols, rows }` | Watch the terminal at that address, joining its session, on a channel of its own (above): `Attached` comes there. Refused on channel 0 if the screen is too big to send in one frame (sessions.md, Screens). |
 | `AttachWithHistory { id, terminal, cols, rows, lines }` | `Attach`, with the terminal's history from before (only to a daemon that lists `"history"`): the newest `lines` of its scrollback (rounded up to 100, 1,000 or 10,000), held at 10,000 (`MAX_HISTORY_LINES`) and 4 MiB (`MAX_HISTORY_BYTES`), come as `History` right after `Attached`, before anything else on the channel (History before attaching, below). Allowed and refused exactly as `Attach` is. |
 | `Instance { id }` | Retired (version 18; D26). Versions 13 to 17 said which client a connection is, so that driving came back to the client that drove. Since driving is between people, not windows, a daemon of this version takes it and passes over it (no answer, nothing changes), and this build's clients don't send it. It stays in the enum so no later message's number moves, until the reset to 1. On a terminal's channel it is refused (`Instance goes on channel 0`). |
-| `Kill { id, terminal }` | Ends the program of the terminal at that address: an Owner any, an Editor one they started (from any connection with the same key: Sessions, ids and grants, below). `<session>` alone with several is refused, listing them, and so is a terminal that has already ended. Reply `Done` once it is asked to end; refused while it is unreachable, or while the daemon is connecting to its holder again (its connection broke, or a restart in place failed), since nothing could tell the program (sessions.md, Lifetime and recovery); its watchers get `Exited` once it has (sessions.md, ending a terminal), and it stays listed, exited, until removed. |
+| `Kill { id, terminal }` | Ends the program of the terminal at that address: an Owner any, an Editor one they started (from any connection with the same key: Sessions, ids and grants, below). `<session>` alone with several is refused, listing them, and so is a terminal that has already ended. Reply `Done` once it is asked to end; refused while it is unreachable, or while the daemon is connecting to its holder again (its connection broke, or a restart in place failed), or once the daemon is handing over, since nothing could tell the program (sessions.md, Lifetime and recovery); its watchers get `Exited` once it has (sessions.md, ending a terminal), and it stays listed, exited, until removed, ended by the caller (A checked end, below). |
+| `EndChecked { id, terminal, others }` | 0.1.4, `"checked-end"`, major 1 only: ends it as `Kill` does, but only if nobody but the caller's connection and `others` is on it, checked by the daemon at that moment; refusals are values (A checked end, below). |
 | `KillAll { id, session }` | End every running terminal in it (those that already ended are left as they are): an Owner, or an Editor who started every one. All or none, decided under one lock: one refused, unreachable, waiting for its holder to be connected to again or being started refuses it whole, and nothing ends. Reply `Done`. |
 | `Remove { id, terminal }` | Take an exited terminal, or a `lost (kept)` one, off its session's list (`yori rm`): an Owner any, an Editor one they started. One still running is refused. Subscribers get `TerminalRemoved` (and `SessionRemoved` with the session's last terminal). Reply `Done`. |
 | `Keep { id, terminal, keep }` | Mark a running terminal kept, or not (`yori keep`): an Owner any, an Editor one they started; one that has ended is refused, but for a `lost (kept)` one, which `keep: false` takes off the list (it never comes back, as any lost terminal) and `keep: true` leaves as it is. Its listing's `keep` changes (an event). Reply `Done`. |
@@ -1690,6 +1691,69 @@ them on a timer (D27).
 - **A lost connection.** What it said goes with it: not told until the
   next connection's daemon says them again.
 
+### A checked end, and who ended or removed a terminal
+
+A client that ends a terminal only if nobody else is on it asks the
+daemon to check at the moment it ends it (D27), never guessing from its
+list.
+
+- **The request.** `EndChecked { id, terminal, others: [PersonId] }`, in
+  major 1 only (heard in legacy it is refused in words, nothing ended),
+  with at most 256 people (more refuse that request alone, as a value out
+  of range does). `PersonId` is one of `Owners`, `Member(fingerprint)` or
+  `Connection(member id)`.
+- **Who is counted.** Everyone who watches or drives the terminal at that
+  moment but the asking connection: this machine's owners as one person
+  (`Owners`, named by this machine's name), a member by their key
+  (`Member`, named as the listing names them), each of the asker's own
+  other connections by itself (`Connection`, named by its device: this
+  machine's name for its own socket), and a connection that is nobody else
+  by itself. Naming someone who isn't on it changes nothing.
+- **How a client names them.** Every `MemberInfo` sent carries, for the
+  connection it is sent to, `counted_as: Watcher { id: PersonId, name }`
+  (whom an end from that connection counts the member as) and
+  `this_connection` (the member is that very connection). A client takes
+  `others` from those, each once, in the listing's order, never by a rule
+  of its own.
+- **The answer.** `Done`: its program was asked to end, as `Kill` asks
+  (it is listed exited once it has). Else `Refused` with a value, nothing
+  sent to its program: `Watched { people: [Watcher] }` (someone on it
+  wasn't named: everyone counted, each once, in the listing's order;
+  sent only after the asker's subscription was sent the listing it was
+  decided on), `Ended` (its program has already ended), `NotFound` (no
+  single terminal there it may see), `NotAllowed` (an Editor's end of a
+  terminal they didn't start, a Viewer's of any) or `Unreachable` (its
+  holder isn't answering or is being reached again, or the daemon is
+  handing over). Checked, noted and sent in one step, under the
+  terminal's lock: an attach meanwhile waits, and is after the end.
+- **Who ended it.** A terminal whose program ended after a person's end
+  (`EndChecked`, `Kill`, `KillAll`) is listed `Exited { code?, ended_by }`,
+  and its history's `TerminalEnded` carries `by`: the first person whose
+  end was sent. A helper ended with its parent names whoever ended the
+  parent, unless someone ended it first. An end sent on a holder
+  connection that broke while the program still runs, the holder reached
+  again, names nobody: the end may never have reached it. A program that
+  ended by itself names nobody. Kept in the terminal's record before the
+  end is sent, and with its exit in the sessions file, so a restart
+  names them too (sessions.md).
+- **Who removed it.** `TerminalRemoved`'s `by` names the person whose
+  `Remove` took it off the list (its exited helpers with it); none when
+  the daemon removed it. A session that goes with its last terminal is
+  told `TerminalRemoved`, then `SessionRemoved`.
+- **How each viewer is told them.** `ended_by` and `by` are a `Person
+  { name, fingerprint?, you, this_device }`, filled for each receiver:
+  `this_device` marks the receiver's own device (this machine's socket,
+  or the same key), said only here. To a member, this machine's owners
+  are named by this machine's name, with no fingerprint, never by their
+  device (sharing-and-security.md).
+- **Older peers.** A daemon without `checked-end` is never sent
+  `EndChecked` by the client crate, which says so as a value, never
+  falling back to `Kill`; a 0.1.3 daemon sends none of the new fields, read
+  as not said. A 0.1.3 client skips them; between a session's last
+  `TerminalRemoved` and its `SessionRemoved` (sent together) its list has
+  the session with no terminals. Legacy carries none of it: its bytes are
+  unchanged.
+
 ### Capabilities
 
 `Welcome` lists **capabilities**, feature strings a client checks for
@@ -1765,7 +1829,11 @@ answers and a chat's watch; version 39: a daemon without it is taken to
 speak 38, and is never asked for chat). From major 1 on a capability is
 registered with the release that added it, and a client lists those it
 reads in its hello: `"files-not-read-news"` (0.1.3: `FilesNotRead`, The
-files a daemon didn't read, above), told only to a client that lists it.
+files a daemon didn't read, above), told only to a client that lists it,
+and `"checked-end"` (0.1.4: `EndChecked` and what it answers, A checked
+end, above; a daemon lists it, and what it adds to the listing, the
+removal and the history is sent to every client of major 1, which an
+older one skips).
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate
@@ -1812,7 +1880,8 @@ recorded (`HistoryAdded`) and when asked (`SessionHistory`):
   it is a folder, else the holder's home, else `/`, so the folder the
   agent ran in and keeps its conversation under, which a resume asks for;
   none from a holder of an older revision, nor longer than 4096 bytes),
-  `TerminalEnded { terminal, address, code? }`,
+  `TerminalEnded { terminal, address, code?, by? }` (`by`: who ended it,
+  A checked end, above; none when its program ended by itself),
   `TerminalLost { terminal, address }`, `TerminalRemoved { terminal,
   address, by? }` (`by` none: the oldest of too many exited ones),
   `TerminalKept { terminal, address, keep, by }`, `Dropped { entries }`
@@ -2880,9 +2949,10 @@ on, in order, instead of asking again and again.
 - **The listing** is `SessionInfo { id, name, members, terminals, structure, role?, shared }` per
   session that has terminals, in the order sessions started, with
   `members: [MemberInfo { id, name, fingerprint?, role, watching: [terminal
-  id], driving: [terminal id], you }]` (by member id, which is random: a client
-  orders them as it shows them; `you`, version 20, marks the subscriber's
-  own person, D26, as the daemon decides it), `role` (version 20) the role
+  id], driving: [terminal id], you, counted_as?, this_connection }]` (by
+  member id, which is random: a client orders them as it shows them;
+  `you`, version 20, marks the subscriber's own person, D26, as the daemon
+  decides it; `counted_as` and `this_connection`, A checked end, above), `role` (version 20) the role
   the subscriber's grant gives it in that session now, kept current by
   `Change::Role` (both filled for each subscriber, in snapshots,
   `SessionAdded`, `Member` and `Joined`, so two subscribers may be told one
@@ -2898,7 +2968,8 @@ on, in order, instead of asking again and again.
   the one it was started in, if the daemon knows it (a change to it is told
   as a title change is, at most once per `TITLE_EVERY`; a kept terminal
   comes back in it); `title` is the one it set (OSC 0 or 2); `state` is
-  `Running`, `Exited { code? }`, `Unreachable`, `Lost` or `LostKept` (lost
+  `Running`, `Exited { code?, ended_by? }` (`ended_by`: A checked end,
+  above), `Unreachable`, `Lost` or `LostKept` (lost
   while kept: listed until it comes back as a shell at the next start, or is
   removed or no longer kept); `approximate` says the screen was rebuilt
   (`ScreenApproximate`); `cap_hit` that a process in it failed at its
@@ -2968,9 +3039,11 @@ on, in order, instead of asking again and again.
   session, member }` (it left with `Leave`, or hung up; members of a
   session that is removed go with its `SessionRemoved`),
   `Terminal { session, terminal }` (started, or one of its fields changed;
-  terminals are listed by number), `TerminalRemoved { session, terminal
-  }` (removed with `Remove`, the oldest of more than 32 exited terminals
-  in its session, or lost), `Structure { session, structure }` (its tabs
+  terminals are listed by number), `TerminalRemoved { session, terminal,
+  by? }` (removed with `Remove`, `by` naming who removed it, A checked end,
+  above; the oldest of more than 32 exited terminals in its session, or
+  lost, `by` none; a session that goes with it is told `SessionRemoved`
+  after it), `Structure { session, structure }` (its tabs
   and splits now, whole: an edit was applied, or a pane went with its
   terminal; after the terminal changes of the same moment, so a pane never
   names a terminal not listed yet), `Pins(Pins)` (the machine's pins

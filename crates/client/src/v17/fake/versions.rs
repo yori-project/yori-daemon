@@ -48,7 +48,7 @@ async fn a_listings_agent_and_starter_are_read_as_this_crates_types() {
         cap_hit: false,
         keep: false,
         program: None,
-        started_by: Some(proto::Person { name: "alice".into(), fingerprint: None, you: true }),
+        started_by: Some(proto::Person { name: "alice".into(), fingerprint: None, you: true, this_device: false }),
         agent: Some(agent),
         parent: None,
         conversation: None,

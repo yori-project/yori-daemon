@@ -313,6 +313,8 @@ impl Daemon {
                 self.lose(&s);
             } else {
                 s.reached();
+                // An end sent on the link that broke is forgotten: saved below.
+                self.keep_ending(&s);
             }
         }
         // Not in the holder any more: gone with no exit status.

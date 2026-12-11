@@ -3,6 +3,7 @@
 //! on in, each as it goes on the wire, its length first.
 
 use super::{golden, release_agrees_on_every_variant_but};
+use crate::Refusal;
 use crate::legacy::{self, PROTOCOL_VERSION};
 use yori_golden::{debug, legacy_holds_every_variant, samples};
 
@@ -90,11 +91,14 @@ fn release_agrees_on_every_client_message() {
 /// say what is kept unseen too. The golden bytes hold legacy's
 /// (`legacy_holds_every_daemon_message`), and the numbers this build says
 /// in a status, and what it leaves out of a structure, the tests below.
+/// A checked end's refusals are major 1's alone (legacy refuses the end
+/// itself), so they are left out of the release's samples.
 #[test]
 fn release_agrees_on_every_daemon_message_but_status_and_the_structures() {
     release_agrees_on_every_variant_but::<legacy::ServerMsg, crate::ServerMsg>(
         "client/ServerMsg",
         &["Status", "Snapshot", "Joined", "Event"],
+        |msg| !matches!(msg, crate::ServerMsg::Refused { refusal: Refusal::Watched { .. } | Refusal::Unreachable, .. }),
     );
 }
 
@@ -180,6 +184,7 @@ fn release_agrees_on_every_change_but_the_structures() {
     release_agrees_on_every_variant_but::<legacy::Change, crate::Change>(
         "client/Change",
         &["SessionAdded", "Structure", "Pins"],
+        |_| true,
     );
 }
 

@@ -3,11 +3,11 @@
 //! subscription narrowed or ended.
 
 use super::event_log::Log;
-use super::personal::{Told, personal_session};
+use super::personal::{Told, Viewer, personal_session};
 use super::subscriber::Sub;
 use super::{BATCH, Begun, Events, Next, Shape, Subscriber, weight};
-use crate::grant::Grant;
-use crate::terminal::Person;
+#[cfg(test)]
+use crate::{grant::Grant, terminal::Person};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use tokio::sync::{Notify, watch};
@@ -39,11 +39,12 @@ fn snapshot(log: Told<'_>, shown: &BTreeMap<u64, SessionInfo>, sub: &Sub) -> Vec
 }
 
 impl Events {
-    /// Session `id`'s listing, if it is listed, as connection `conn`
-    /// (person `person`, with `grant`) is told it ([`personal_session`]).
-    pub fn listing_for(&self, id: u64, conn: u64, person: Person, grant: &Grant) -> Option<SessionInfo> {
+    /// Session `id`'s listing, if it is listed, as `who` is told it
+    /// ([`personal_session`]).
+    pub fn listing_for(&self, id: u64, who: &Subscriber) -> Option<SessionInfo> {
         let log = self.log();
-        log.shown.get(&id).map(|s| personal_session(s.clone(), log.told(), conn, person, grant))
+        let viewer = Viewer { conn: who.id, person: who.person, device: who.device };
+        log.shown.get(&id).map(|s| personal_session(s.clone(), log.told(), viewer, &who.grant))
     }
 
     /// Connection `conn` subscribes (replacing any subscription it had):
@@ -58,12 +59,12 @@ impl Events {
     #[cfg(test)]
     pub fn subscribe(&self, conn: u64, grant: Grant, only: Option<u64>, after: Option<Resume>) -> (Arc<Notify>, Begun) {
         let person = if grant.owns_machine() { Person::Owner } else { Person::Connection(conn) };
-        self.subscribe_as(Subscriber { id: conn, grant, person }, only, after)
+        self.subscribe_as(Subscriber { id: conn, grant, person, device: None }, only, after)
     }
 
     /// As `subscribe`, for `who`, the person it is told as.
     pub fn subscribe_as(&self, who: Subscriber, only: Option<u64>, after: Option<Resume>) -> (Arc<Notify>, Begun) {
-        let Subscriber { id: conn, grant, person } = who;
+        let Subscriber { id: conn, grant, person, device } = who;
         let mut log = self.log();
         let wake = Arc::new(Notify::new());
         let (epoch, seq, floor) = (log.epoch, log.seq, log.floor);
@@ -71,6 +72,7 @@ impl Events {
             grant,
             conn,
             person,
+            device,
             access: false,
             history: VecDeque::new(),
             only,
@@ -126,8 +128,8 @@ impl Events {
     /// it again says the last was sent.
     pub fn next(&self, conn: u64, wake: &Arc<Notify>) -> Next {
         let mut log = self.log();
-        let Log { subs, shapes, facts, shown, pins, epoch, seq, .. } = &mut *log;
-        let told = Told { shapes, facts, now: crate::identity::now() };
+        let Log { subs, shapes, facts, shown, pins, epoch, seq, machine, .. } = &mut *log;
+        let told = Told { shapes, facts, machine, now: crate::identity::now() };
         let Some(sub) = subs.get_mut(&conn).filter(|s| Arc::ptr_eq(&s.wake, wake)) else { return Next::Gone };
         if let Some(sent) = sub.in_flight.take() {
             sub.delivered = sub.delivered.max(sent);

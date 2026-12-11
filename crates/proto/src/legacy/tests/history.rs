@@ -43,7 +43,8 @@ fn release_agrees_on_every_entry() {
 /// are legacy's (`legacy_holds_every_format_1_entry`).
 #[test]
 fn every_format_1_entry_reads_as_this_builds_own_without_a_conversation() {
-    let shown = |entry: &crate::HistoryEntry| debug(entry).replace(", conversation: None, folder: None", "");
+    let shown =
+        |entry: &crate::HistoryEntry| super::as_legacy_shows(entry).replace(", conversation: None, folder: None", "");
     for number in 0..variant_names::<history_format_1::Happened>().len() {
         let legacy = entries(samples_of_variant(number), format_1_entry);
         let own: Vec<String> = legacy.iter().map(|e| shown(&crate::HistoryEntry::from(e.clone()))).collect();

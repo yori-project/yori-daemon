@@ -32,7 +32,7 @@ impl Drop for Unwritable {
 
 /// Someone this history has never had in it.
 fn newcomer(n: u8) -> Person {
-    Person { name: format!("newcomer {n}"), fingerprint: Some(Fingerprint([n; 8])), you: false }
+    Person { name: format!("newcomer {n}"), fingerprint: Some(Fingerprint([n; 8])), you: false, this_device: false }
 }
 
 #[tokio::test]

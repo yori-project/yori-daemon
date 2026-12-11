@@ -61,7 +61,7 @@ async fn ask_to_end(conn: &mut Conn, before: &[SessionInfo], target: &str, all: 
     let ending: Vec<u64> = if all {
         conn.request(|id| ClientMsg::KillAll { id, session: target.into() }).await?;
         let session = before.iter().filter(|s| s.name == target || Some(s.id) == yori_proto::parse_id(target));
-        let running = session.flat_map(|s| s.terminals.iter().filter(|t| !ended(t.state)));
+        let running = session.flat_map(|s| s.terminals.iter().filter(|t| !ended(&t.state)));
         running.map(|t| t.id).collect()
     } else {
         match conn.request(|id| ClientMsg::Kill { id, terminal: target.into() }).await {
@@ -84,7 +84,7 @@ async fn wait_until_ended(conn: &mut Conn, ending: &[u64], target: &str) -> Resu
     let mut now = list(conn).await?;
     let deadline = tokio::time::Instant::now() + KILL_WAIT;
     let listed = |now: &[SessionInfo]| {
-        ending.iter().any(|id| now.iter().flat_map(|s| &s.terminals).any(|t| t.id == *id && !ended(t.state)))
+        ending.iter().any(|id| now.iter().flat_map(|s| &s.terminals).any(|t| t.id == *id && !ended(&t.state)))
     };
     while listed(&now) {
         let next = tokio::time::timeout_at(deadline, conn.recv()).await;
@@ -100,6 +100,6 @@ async fn wait_until_ended(conn: &mut Conn, ending: &[u64], target: &str) -> Resu
 }
 
 /// Its program has ended (exited, or lost).
-fn ended(state: TerminalState) -> bool {
+fn ended(state: &TerminalState) -> bool {
     matches!(state, TerminalState::Exited { .. } | TerminalState::Lost | TerminalState::LostKept)
 }

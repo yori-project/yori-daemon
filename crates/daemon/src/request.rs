@@ -37,6 +37,7 @@ impl Daemon {
             }
             ClientMsg::Kill { id, terminal } => self.kill_terminal(conn, id, &terminal)?,
             ClientMsg::KillAll { id, session } => self.kill_session(conn, id, &session)?,
+            ClientMsg::EndChecked { id, terminal, others } => self.end_checked(conn, id, &terminal, &others).await,
             ClientMsg::Remove { id, terminal } => self.remove_exited(conn, id, &terminal).await?,
             ClientMsg::Keep { id, terminal, keep } => self.keep_terminal(conn, id, &terminal, keep).await?,
             ClientMsg::Status { id } => {

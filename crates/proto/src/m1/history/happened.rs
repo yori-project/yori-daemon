@@ -125,9 +125,12 @@ fn wire_invites(happened: &Happened) -> Option<What> {
 fn terminals_of(what: What) -> Taken<Happened, What> {
     let read = match what {
         What::TerminalStarted(s) => started_of(s),
-        What::TerminalEnded(e) => {
-            Ok(Happened::TerminalEnded { terminal: e.terminal, address: e.address, code: e.code })
-        }
+        What::TerminalEnded(e) => maybe_person_of(e.by).map(|by| Happened::TerminalEnded {
+            terminal: e.terminal,
+            address: e.address,
+            code: e.code,
+            by,
+        }),
         What::TerminalLost(l) => Ok(Happened::TerminalLost { terminal: l.terminal, address: l.address }),
         What::TerminalRemoved(r) => {
             maybe_person_of(r.by).map(|by| Happened::TerminalRemoved { terminal: r.terminal, address: r.address, by })
@@ -166,9 +169,12 @@ fn wire_terminals(happened: &Happened) -> Option<What> {
                 folder: folder.clone().map(String::into_bytes),
             })
         }
-        Happened::TerminalEnded { terminal, address, code } => {
-            What::TerminalEnded(TerminalEnded { terminal: *terminal, address: address.clone(), code: *code })
-        }
+        Happened::TerminalEnded { terminal, address, code, by } => What::TerminalEnded(TerminalEnded {
+            terminal: *terminal,
+            address: address.clone(),
+            code: *code,
+            by: by.as_ref().map(wire_person),
+        }),
         Happened::TerminalLost { terminal, address } => {
             What::TerminalLost(TerminalAt { terminal: *terminal, address: address.clone() })
         }

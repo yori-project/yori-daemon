@@ -3,7 +3,7 @@
 
 use super::{ExitedEntry, SessionRecord, SessionsFile, TerminalEntry};
 use crate::file_body::{in_range, required};
-use crate::grant::{RecordedStarter, Starter};
+use crate::grant::{Ender, RecordedStarter, Starter};
 use crate::holder::sweep::TokenHash;
 use anyhow::{Context as _, Result, bail};
 
@@ -49,6 +49,8 @@ pub(super) fn entry_to_wire(t: &TerminalEntry) -> wire::TerminalEntry {
             cols: e.cols.into(),
             rows: e.rows.into(),
             approximate: e.approximate,
+            ended_by: e.ended_by.as_ref().and_then(|by| starter_to_wire(RecordedStarter::Named(by.device))),
+            ended_name: e.ended_by.as_ref().map(|by| by.name.clone()),
         }),
         pending: t.pending,
         started_by: starter_to_wire(t.started_by),
@@ -71,6 +73,7 @@ fn entry_from_wire(t: wire::TerminalEntry) -> Result<TerminalEntry> {
             cols: in_range(e.cols, "cols")?,
             rows: in_range(e.rows, "rows")?,
             approximate: e.approximate,
+            ended_by: Ender::kept(e.ended_by.map(starter_from_wire).transpose()?, e.ended_name),
         })
     });
     Ok(TerminalEntry {

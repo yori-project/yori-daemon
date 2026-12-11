@@ -62,7 +62,7 @@ pub fn called(name: Option<&str>) -> String {
 
 /// Someone as news names them.
 fn person(m: &Member) -> Person {
-    Person { name: m.name.clone(), fingerprint: m.fingerprint, is_you: m.is_you }
+    Person { name: m.name.clone(), fingerprint: m.fingerprint, is_you: m.is_you, is_this_device: false }
 }
 
 impl Presence {
@@ -198,7 +198,15 @@ mod tests {
     use crate::{ControlMove, Fingerprint, MemberId};
 
     fn member(id: u64, name: &str, role: Role, you: bool) -> Member {
-        Member { id: MemberId(id), name: name.into(), fingerprint: Some(Fingerprint([id as u8; 8])), role, is_you: you }
+        Member {
+            id: MemberId(id),
+            name: name.into(),
+            fingerprint: Some(Fingerprint([id as u8; 8])),
+            role,
+            is_you: you,
+            counted_as: None,
+            this_connection: false,
+        }
     }
 
     fn moved(from: Option<&Member>, to: Option<&Member>, how: ControlHow) -> Event {

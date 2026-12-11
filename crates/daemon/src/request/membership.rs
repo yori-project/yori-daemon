@@ -12,7 +12,7 @@ impl Daemon {
     pub(super) fn join_session(&self, conn: &Conn, id: u64, session: &str) -> Result<ServerMsg> {
         let (session, role) = self.session_of(conn, session)?;
         self.sessions.lock().unwrap().join(session, conn.id, conn.who(role));
-        let info = self.events.listing_for(session, conn.id, conn.person(), &conn.grant);
+        let info = self.events.listing_for(session, &conn.subscriber());
         Ok(ServerMsg::Joined { id, session: info.context("the session ended meanwhile")? })
     }
 

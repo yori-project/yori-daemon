@@ -110,6 +110,7 @@ impl Daemon {
         self.knows_program_of(&t, link.hello.instance, h.id);
         t.restore_agent(agent);
         self.restore_seen_of(&t, link.hello.instance, h.id);
+        self.restore_ending_of(&t, link.hello.instance, h.id);
         self.restore_conversation_of(&t, link.hello.instance, h.id, kept.as_ref());
         let pending = kept.as_ref().is_some_and(|e| e.pending);
         self.record_adopted_start(&t, pending, link.started_folder(h.id));

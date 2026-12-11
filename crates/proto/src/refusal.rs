@@ -1,6 +1,6 @@
 //! Why a request was refused, as a value.
 
-use crate::{ORCHESTRATE_SINCE, Person, TELLS_SINCE};
+use crate::{ORCHESTRATE_SINCE, Person, TELLS_SINCE, Watcher};
 use serde::{Deserialize, Serialize};
 
 /// Why a request was refused, as a value.
@@ -33,6 +33,16 @@ pub enum Refusal {
     /// The parent has [`MAX_HELPERS`](crate::MAX_HELPERS) running helpers already, or its
     /// session [`MAX_SESSION_HELPERS`](crate::MAX_SESSION_HELPERS): `most` is the bound reached.
     TooManyHelpers { most: u32 },
+    /// A checked end: someone on the terminal wasn't among those named,
+    /// so nothing ended. `people` is everyone on it but the asker's own
+    /// connection, each once, in the listing's order of members. Major 1's
+    /// alone.
+    #[serde(skip_serializing)]
+    Watched { people: Vec<Watcher> },
+    /// Its holder isn't answering or is being reached again, or the daemon
+    /// is handing over to another: nothing was done. Major 1's alone.
+    #[serde(skip_serializing)]
+    Unreachable,
 }
 
 impl Refusal {

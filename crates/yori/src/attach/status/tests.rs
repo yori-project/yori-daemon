@@ -3,7 +3,15 @@ use crate::attach::crop::{self, Origin};
 use yori_client::MemberId;
 
 fn member(id: u64, name: &str, role: Role, you: bool) -> Member {
-    Member { id: MemberId::for_tests(id), name: name.into(), fingerprint: None, role, is_you: you }
+    Member {
+        id: MemberId::for_tests(id),
+        name: name.into(),
+        fingerprint: None,
+        role,
+        is_you: you,
+        counted_as: None,
+        this_connection: false,
+    }
 }
 
 /// Alice (1), this machine's owner, and Bob (2), an editor, watch the
@@ -112,7 +120,12 @@ fn news_names_one_of_two_people_of_one_name_by_their_fingerprint() {
     let me = member(1, "me", Role::Owner, true);
     s.hear(&Event::Watchers(vec![me.clone(), kai(2, "4f2c91d077aba91e"), kai(3, "77ab00000000c013")]));
     s.hear(&Event::Driver(Some(me.clone())));
-    let person = |m: &Member| Person { name: m.name.clone(), fingerprint: m.fingerprint, is_you: m.is_you };
+    let person = |m: &Member| Person {
+        name: m.name.clone(),
+        fingerprint: m.fingerprint,
+        is_you: m.is_you,
+        is_this_device: false,
+    };
     let took = yori_client::ControlMove {
         from: Some(person(&me)),
         to: Some(person(&kai(2, "4f2c91d077aba91e"))),
@@ -191,7 +204,12 @@ fn the_note_stays_until_the_title_has_something_new_to_say() {
     use yori_client::{ControlHow, ControlMove};
     let alice = |id| member(id, "alice", Role::Owner, true);
     let kai = |id| member(id, "kai", Role::Editor, false);
-    let called = |m: &Member| Person { name: m.name.clone(), fingerprint: m.fingerprint, is_you: m.is_you };
+    let called = |m: &Member| Person {
+        name: m.name.clone(),
+        fingerprint: m.fingerprint,
+        is_you: m.is_you,
+        is_this_device: false,
+    };
     let mut s = Status::new("api on studio".into(), Some("studio".into()));
     s.hear(&Event::Watchers(vec![alice(1), kai(2)]));
     s.hear(&Event::Driver(Some(kai(2))));

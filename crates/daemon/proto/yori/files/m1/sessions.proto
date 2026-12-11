@@ -52,6 +52,11 @@ message SessionsFile {
         uint32 cols = 3;
         uint32 rows = 4;
         bool approximate = 5;
+        // Who ended it, when a person's end did: their device, and the
+        // name they had here then. Absent: it ended by itself (or a
+        // release before kept none).
+        Starter ended_by = 6;
+        optional string ended_name = 7;
       }
 
       // Who started a terminal.

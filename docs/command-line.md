@@ -1934,7 +1934,8 @@ the export: `number`, `at` (milliseconds since 1970), `session`, `kind`
 `terminal-removed`, `terminal-kept`, `helper-started`, `typed-into`,
 `typing-dropped`, `dropped`, `session-ended`), that
 kind's values (people as `{name, fingerprint, you}`, roles as words, a
-join's `invite` when they came with a key code,
+join's `invite` when they came with a key code, a `terminal-ended`'s
+`by`, who ended it, none when its program ended by itself,
 `how` for control and invite endings, terminals by id and address) and
 `text`, the line. `yori history --ended` lists the sessions removed
 whose history is kept (`#id  name  ended <time>  N entries`, or `--json`);

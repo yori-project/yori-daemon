@@ -13,6 +13,7 @@ mod major_one;
 mod nearby;
 mod orchestration;
 mod reattaching;
+mod removals;
 mod sharing;
 mod starting;
 mod versions;

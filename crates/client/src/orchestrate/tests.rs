@@ -120,36 +120,44 @@ fn moved(state: TerminalState, agent: Option<(AgentState, u64, Option<u64>)>, mo
 /// ended; never, for a program that doesn't report, until it ends.
 #[test]
 fn a_wait_is_over_once_the_turn_owed_has_ended() {
-    let run = TerminalState::Running;
     // Asked at turn 2: idle still at 2, not moved, owes a turn; working owes it.
-    assert_eq!(settled(&moved(run, Some((AgentState::Idle, 2, Some(2))), false)), None);
+    assert_eq!(settled(&moved(TerminalState::Running, Some((AgentState::Idle, 2, Some(2))), false)), None);
     assert_eq!(
-        settled(&moved(run, Some((AgentState::Done, 2, Some(2))), true)),
+        settled(&moved(TerminalState::Running, Some((AgentState::Done, 2, Some(2))), true)),
         Some(Waited::Finished),
         "moved into done without a turn (answered straight from blocked)"
     );
-    assert_eq!(settled(&terminal(run, Some((AgentState::Working, 2, Some(2))))), None);
-    assert_eq!(settled(&terminal(run, Some((AgentState::Done, 3, Some(2))))), Some(Waited::Finished));
-    assert_eq!(settled(&terminal(run, Some((AgentState::Idle, 3, Some(2))))), Some(Waited::Finished));
+    assert_eq!(settled(&terminal(TerminalState::Running, Some((AgentState::Working, 2, Some(2))))), None);
+    assert_eq!(
+        settled(&terminal(TerminalState::Running, Some((AgentState::Done, 3, Some(2))))),
+        Some(Waited::Finished)
+    );
+    assert_eq!(
+        settled(&terminal(TerminalState::Running, Some((AgentState::Idle, 3, Some(2))))),
+        Some(Waited::Finished)
+    );
     // Never asked: over once it isn't working.
-    assert_eq!(settled(&terminal(run, Some((AgentState::Idle, 0, None)))), Some(Waited::Finished));
+    assert_eq!(settled(&terminal(TerminalState::Running, Some((AgentState::Idle, 0, None)))), Some(Waited::Finished));
     // Needs you, failed: at once, owed or not.
     assert_eq!(
-        settled(&terminal(run, Some((AgentState::Blocked, 2, Some(2))))),
+        settled(&terminal(TerminalState::Running, Some((AgentState::Blocked, 2, Some(2))))),
         Some(Waited::NeedsYou(Some(AgentNeeds::Question)))
     );
-    assert_eq!(settled(&terminal(run, Some((AgentState::Error, 2, Some(2))))), Some(Waited::Failed));
+    assert_eq!(settled(&terminal(TerminalState::Running, Some((AgentState::Error, 2, Some(2))))), Some(Waited::Failed));
     // Blocked when asked, and not moved since: the asking answers it.
-    assert_eq!(settled(&moved(run, Some((AgentState::Blocked, 2, Some(2))), false)), None);
-    assert_eq!(settled(&moved(run, Some((AgentState::Error, 2, Some(2))), false)), None);
+    assert_eq!(settled(&moved(TerminalState::Running, Some((AgentState::Blocked, 2, Some(2))), false)), None);
+    assert_eq!(settled(&moved(TerminalState::Running, Some((AgentState::Error, 2, Some(2))), false)), None);
     assert_eq!(
-        settled(&moved(run, Some((AgentState::Blocked, 0, None)), false)),
+        settled(&moved(TerminalState::Running, Some((AgentState::Blocked, 0, None)), false)),
         Some(Waited::NeedsYou(Some(AgentNeeds::Question))),
         "never asked: it needs you"
     );
     // Not reporting: only its end.
-    assert_eq!(settled(&terminal(run, None)), None);
-    assert_eq!(settled(&terminal(TerminalState::Exited { code: Some(7) }, None)), Some(Waited::Exited(Some(7))));
+    assert_eq!(settled(&terminal(TerminalState::Running, None)), None);
+    assert_eq!(
+        settled(&terminal(TerminalState::Exited { code: Some(7), ended_by: None }, None)),
+        Some(Waited::Exited(Some(7)))
+    );
     assert_eq!(settled(&terminal(TerminalState::Lost, None)), Some(Waited::Exited(None)));
     assert_eq!(settled(&terminal(TerminalState::Unreachable, Some((AgentState::Working, 1, None)))), None);
 }
@@ -176,7 +184,7 @@ fn each_outcome_has_its_exit_code_and_several_take_the_most_urgent() {
 
 #[test]
 fn each_refusal_has_its_value_and_words() {
-    let kai = Person { name: "kai".into(), fingerprint: None, is_you: false };
+    let kai = Person { name: "kai".into(), fingerprint: None, is_you: false, is_this_device: false };
     assert_eq!(Refusal::DrivenBy(kai.clone()).why(), "driven_by");
     assert_eq!(Refusal::DrivenBy(kai).words("api/2"), "kai drives api/2: nothing was sent");
     assert_eq!(Refusal::NotFound.why(), "not_found");

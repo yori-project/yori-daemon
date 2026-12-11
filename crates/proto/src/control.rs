@@ -48,6 +48,11 @@ pub struct Person {
     /// The person the receiving connection is (D26): this machine's
     /// owners for an Owner of the machine, else the same key.
     pub you: bool,
+    /// The receiving connection's own device: this machine's own socket,
+    /// or the same key. Only where the daemon names devices, and never in
+    /// legacy.
+    #[serde(skip)]
+    pub this_device: bool,
 }
 
 /// How control of a terminal moved: from whom to whom,

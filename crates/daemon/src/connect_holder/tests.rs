@@ -24,6 +24,7 @@ fn record(socket: &str, instance: u64, holder_major: u32) -> TerminalRecord {
         conversation: None,
         holder_major,
         starter: crate::grant::RecordedStarter::Unnamed,
+        ending_by: None,
     }
 }
 

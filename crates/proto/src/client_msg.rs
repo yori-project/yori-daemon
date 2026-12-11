@@ -6,8 +6,8 @@
 mod request;
 
 use crate::{
-    Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PinEdit,
-    ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, relay,
+    Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PersonId,
+    PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, relay,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -952,5 +952,16 @@ pub enum ClientMsg {
         id: u64,
         successor: Successor,
         force: bool,
+    },
+
+    // Channel 0, major 1 alone: legacy refuses it.
+    /// As `Kill`, only if everyone on the terminal but this connection is
+    /// among `others` (at most [`MAX_OTHERS`](crate::MAX_OTHERS)): `Done`
+    /// once it is asked to end, else `Refused` with nothing ended
+    /// (`Watched` names who is on it).
+    EndChecked {
+        id: u64,
+        terminal: String,
+        others: Vec<PersonId>,
     },
 }

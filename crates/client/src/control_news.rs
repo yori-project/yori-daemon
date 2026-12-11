@@ -113,7 +113,7 @@ mod tests {
     }
 
     fn kai() -> Person {
-        Person { name: "kai".into(), fingerprint: None, is_you: false }
+        Person { name: "kai".into(), fingerprint: None, is_you: false, is_this_device: false }
     }
 
     #[test]

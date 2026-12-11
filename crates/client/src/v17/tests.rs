@@ -42,6 +42,8 @@ fn listing() -> Vec<SessionInfo> {
         watching: vec![1, 2],
         driving: vec![2],
         you: true,
+        counted_as: None,
+        this_connection: false,
     };
     let kai = MemberInfo {
         id: 9,
@@ -51,6 +53,8 @@ fn listing() -> Vec<SessionInfo> {
         watching: vec![1],
         driving: vec![1],
         you: false,
+        counted_as: None,
+        this_connection: false,
     };
     vec![SessionInfo {
         id: 0x5f,
@@ -137,11 +141,11 @@ fn the_listing_becomes_the_apps_sessions_with_ids_folders_titles_and_who_drives_
 fn an_exited_terminal_stays_listed_until_its_removal_comes() {
     let mut list = listing();
     let mut ended = terminal(1, 1, None);
-    ended.state = proto::TerminalState::Exited { code: Some(3) };
+    ended.state = proto::TerminalState::Exited { code: Some(3), ended_by: None };
     Change::Terminal { session: 0x5f, terminal: ended }.apply(&mut list);
     let s = sessions(&list, &HashMap::new());
-    assert_eq!(s[0].terminals[0].state, TerminalState::Exited { code: Some(3) });
-    Change::TerminalRemoved { session: 0x5f, terminal: 1 }.apply(&mut list);
+    assert_eq!(s[0].terminals[0].state, TerminalState::Exited { code: Some(3), ended_by: None });
+    Change::TerminalRemoved { session: 0x5f, terminal: 1, by: None }.apply(&mut list);
     assert_eq!(sessions(&list, &HashMap::new())[0].terminals.len(), 1);
 }
 
@@ -151,7 +155,7 @@ fn at(epoch: u64, seq: u64) -> Option<Listing> {
 
 fn event(seq: u64) -> ServerMsg {
     let mut ended = terminal(1, 1, None);
-    ended.state = proto::TerminalState::Exited { code: Some(seq as u32) };
+    ended.state = proto::TerminalState::Exited { code: Some(seq as u32), ended_by: None };
     ServerMsg::Event { seq, change: Change::Terminal { session: 0x5f, terminal: ended } }
 }
 

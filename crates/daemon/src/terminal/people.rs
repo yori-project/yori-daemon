@@ -2,7 +2,7 @@
 //! people, who a member is, who started it, a watcher and what their role
 //! lets them do now, and a connection's proven key.
 
-use crate::grant::Grant;
+use crate::grant::{Ender, Grant};
 use std::sync::Arc;
 use yori_proto::{Fingerprint, Role};
 
@@ -37,6 +37,29 @@ pub struct StartedBy {
     pub person: Person,
 }
 
+impl StartedBy {
+    /// As the session history and the event log keep them: by their name
+    /// and key's fingerprint, and `you` for the machine's owners (as a
+    /// connection of theirs is told it), until a receiver is told its own.
+    pub fn as_logged(&self) -> yori_proto::Person {
+        yori_proto::Person {
+            name: self.name.clone(),
+            fingerprint: self.fingerprint,
+            you: self.person == Person::Owner,
+            this_device: false,
+        }
+    }
+}
+
+/// Who ended a terminal's program: as the daemon keeps them, and as the
+/// listing shows them, with `you` saying they are this machine's owners
+/// until each receiver is told its own (`events`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedBy {
+    pub ender: Ender,
+    pub shown: yori_proto::Person,
+}
+
 /// Who a member is: their name, their key's fingerprint (none on this
 /// machine's own socket), and the role their grant gives them in the
 /// session.
@@ -52,7 +75,12 @@ pub struct Who {
 impl Who {
     /// As the protocol names them to a connection of person `me`.
     pub fn told(&self, me: Person) -> yori_proto::Person {
-        yori_proto::Person { name: self.name.clone(), fingerprint: self.fingerprint, you: self.person == me }
+        yori_proto::Person {
+            name: self.name.clone(),
+            fingerprint: self.fingerprint,
+            you: self.person == me,
+            this_device: false,
+        }
     }
 }
 

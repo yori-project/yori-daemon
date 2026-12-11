@@ -1556,8 +1556,14 @@ stays proven by the app's smoke checks.
 
 Every scenario without app people: `crates/daemon-scenarios/tests/catalog.rs` reads this section.
 
-**S-141 notes.** Gate M5q's (locked 2026-12-11), to be written with
-T5q.1.
+**S-141 notes.** In `scenarios/checked_end.rs`, the machine in-process
+(an editor and a viewer join it). Each checked end names people by the
+names the asker's listing counts them by (`counted_as`), and a refusal is
+held to name exactly whom that listing counts, in its order. Who ended
+and removed a terminal is checked by name as each viewer is shown it: a
+member is shown this machine's owners as `studio`. Its steps are in
+`crates/scenario/src/person/checked_end.rs`; removals are kept in the
+subscription as they are told, with who the listing said had ended it.
 
 **S-080 to S-085, S-128, S-129, S-133 and S-134 notes.** In
 `scenarios/relay.rs` (S-082 and

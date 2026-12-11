@@ -6,6 +6,7 @@
 //! built.
 
 mod chat;
+mod checked_end;
 mod contract;
 mod cut_off;
 mod home_relay;

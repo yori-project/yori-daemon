@@ -70,6 +70,7 @@ mod pairing;
 pub mod picked;
 mod presence;
 pub mod reach;
+mod removals;
 pub mod session_chat;
 mod sessions;
 mod sharing;
@@ -98,6 +99,7 @@ pub use machines::{MachineList, MachineStates};
 pub use options::Options;
 pub use pairing::{NearbyWatch, Pairing};
 pub use presence::{Presence, called};
+pub use removals::{Removal, RemovalList};
 pub use sessions::{HistoryNewsList, PinList, SessionList};
 pub use sharing::{
     Invite, InviteEnd, InviteEvent, InviteId, JoinFrom, JoinId, Joined, Trusted, TrustedDevice, TrustedMember,
@@ -108,10 +110,11 @@ pub use structure::{
     Tab, TabId,
 };
 pub use types::{
-    Agent, AskEnd, Code, ControlHow, ControlMove, DirectPaths, Event, Exec, ExecOutput, Feature, Fingerprint,
-    GivenSession, Gives, MAX_SSH_ADDRESS, Machine, MachineRelay, MachineState, Member, MemberId, Nearby, NearbyEvent,
-    PairPeer, PairWith, PairingEvent, Path, Person, Program, Role, Session, SessionId, Size, SshAddress, StartTerminal,
-    Started, Terminal, TerminalId, TerminalState, ThisMachine, seen_changes, seen_words,
+    Agent, AskEnd, CheckedEnd, Code, ControlHow, ControlMove, DirectPaths, Event, Exec, ExecOutput, Feature,
+    Fingerprint, GivenSession, Gives, MAX_SSH_ADDRESS, Machine, MachineRelay, MachineState, Member, MemberId, Nearby,
+    NearbyEvent, PairPeer, PairWith, PairingEvent, Path, Person, PersonId, Program, Role, Session, SessionId, Size,
+    SshAddress, StartTerminal, Started, Terminal, TerminalId, TerminalState, ThisMachine, Watcher, seen_changes,
+    seen_words,
 };
 pub use v17::build_told::BuildTold;
 pub use v17::direct_paths::DirectPathsTold;

@@ -1,13 +1,14 @@
 //! Terminals, each way: starting one, attaching to it (with its history
-//! first, if asked), ending, removing and keeping it.
+//! first, if asked), ending (checked or not), removing and keeping it.
 
 use super::areas::{Area, Taken};
 use super::checked::u16_of;
 use super::listing::{conversation_of, wire_conversation};
+use super::people::{person_id_of, wire_person_id};
 use crate::utf8_bytes::{bytes_of_texts, maybe_text_of_bytes, texts_of_bytes};
 use crate::wire::yori::client::m1 as wire;
-use crate::{ClientMsg, ServerMsg};
-use anyhow::Result;
+use crate::{ClientMsg, MAX_OTHERS, ServerMsg};
+use anyhow::{Result, bail};
 use bytes::Bytes;
 use wire::from_daemon::Message as FromDaemon;
 use wire::to_daemon::Message as ToDaemon;
@@ -19,7 +20,7 @@ pub(super) const AREA: Area = Area {
     tell,
     #[cfg(test)]
     carries: super::areas::Carries {
-        requests: &["Start", "Attach", "Kill", "Remove", "Keep", "AttachWithHistory"],
+        requests: &["Start", "Attach", "Kill", "Remove", "Keep", "AttachWithHistory", "EndChecked"],
         to_clients: &["Created", "Attached"],
     },
     ..Area::BARE
@@ -30,6 +31,7 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
         ToDaemon::Start(s) => start_of(id, s),
         ToDaemon::Attach(a) => attach_of(id, a),
         ToDaemon::Kill(k) => Ok(ClientMsg::Kill { id, terminal: k.terminal }),
+        ToDaemon::EndChecked(e) => end_checked_of(id, e),
         ToDaemon::Remove(r) => Ok(ClientMsg::Remove { id, terminal: r.terminal }),
         ToDaemon::Keep(k) => Ok(ClientMsg::Keep { id, terminal: k.terminal, keep: k.keep }),
         other => return Taken::Not(other),
@@ -49,6 +51,16 @@ fn start_of(id: u64, s: wire::Start) -> Result<ClientMsg> {
         keep: s.keep,
         conversation: s.conversation.map(conversation_of),
     })
+}
+
+/// A checked end: at most [`MAX_OTHERS`] people, each one this build
+/// knows how to count.
+fn end_checked_of(id: u64, e: wire::EndChecked) -> Result<ClientMsg> {
+    if e.others.len() > MAX_OTHERS {
+        bail!("a checked end names {} people, past {MAX_OTHERS}", e.others.len());
+    }
+    let others = e.others.into_iter().map(person_id_of).collect::<Result<_>>()?;
+    Ok(ClientMsg::EndChecked { id, terminal: e.terminal, others })
 }
 
 /// A terminal's program and its arguments, if a start names one.
@@ -89,6 +101,10 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
             ToDaemon::Attach(wire_attach(terminal, *cols, *rows, Some(*lines)))
         }
         ClientMsg::Kill { terminal, .. } => ToDaemon::Kill(wire::Kill { terminal: terminal.clone() }),
+        ClientMsg::EndChecked { terminal, others, .. } => ToDaemon::EndChecked(wire::EndChecked {
+            terminal: terminal.clone(),
+            others: others.iter().map(wire_person_id).collect(),
+        }),
         ClientMsg::Remove { terminal, .. } => ToDaemon::Remove(wire::Remove { terminal: terminal.clone() }),
         ClientMsg::Keep { terminal, keep, .. } => {
             ToDaemon::Keep(wire::Keep { terminal: terminal.clone(), keep: *keep })

@@ -125,7 +125,7 @@ impl Events {
         };
         for change in diff(from, before.as_ref(), after.as_ref()) {
             let change = match change {
-                Change::TerminalRemoved { session, terminal } if terminals.contains(&terminal) => {
+                Change::TerminalRemoved { session, terminal, .. } if terminals.contains(&terminal) => {
                     Change::TakenPrivate { session, terminal, by: by.clone(), to: Some(to) }
                 }
                 other => other,

@@ -202,6 +202,8 @@ message HistoryEntry {
       uint64 terminal = 1;
       string address = 2;
       optional uint32 code = 3;
+      // Who ended it, when a person's end did (none: it ended by itself).
+      Person by = 4;
     }
 
     // A terminal was removed, by `by` (none: the daemon).

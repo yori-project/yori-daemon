@@ -21,10 +21,12 @@ fn changes_rebuild_the_daemons_listing_and_applying_one_twice_changes_nothing_mo
                 watching: vec![99],
                 driving: vec![],
                 you: false,
+                counted_as: None,
+                this_connection: false,
             },
         },
         Change::MemberLeft { session: 7, member: 3 },
-        Change::TerminalRemoved { session: 7, terminal: 0x9e37_79b9_7f4a_7c16 },
+        Change::TerminalRemoved { session: 7, terminal: 0x9e37_79b9_7f4a_7c16, by: None },
     ];
     for c in &changes {
         c.apply(&mut sessions);
@@ -41,6 +43,8 @@ fn changes_rebuild_the_daemons_listing_and_applying_one_twice_changes_nothing_mo
         watching: vec![99],
         driving: vec![],
         you: false,
+        counted_as: None,
+        this_connection: false,
     }];
     assert_eq!(sessions, [s]);
     // About a session it doesn't have: nothing.
@@ -80,4 +84,22 @@ fn a_structure_change_replaces_the_sessions_and_pins_change_only_the_pins() {
     assert_eq!(pins_now, Some(pins()));
     change.apply_pins(&mut pins_now);
     assert_eq!(pins_now, Some(pins()));
+}
+
+#[test]
+fn a_session_goes_with_its_last_terminal_removed_or_taken_private() {
+    let ids: Vec<u64> = session().terminals.iter().map(|t| t.id).collect();
+    for last in [
+        Change::TerminalRemoved { session: 7, terminal: ids[1], by: None },
+        Change::TakenPrivate { session: 7, terminal: ids[1], by: a_person("alice", true), to: None },
+    ] {
+        let mut sessions = vec![session()];
+        Change::TerminalRemoved { session: 7, terminal: ids[0], by: None }.apply(&mut sessions);
+        assert_eq!(sessions.len(), 1, "a terminal left in it");
+        last.apply(&mut sessions);
+        assert_eq!(sessions, [], "{last:?} took its last");
+        // Its own removal after changes nothing more.
+        Change::SessionRemoved { session: 7 }.apply(&mut sessions);
+        assert_eq!(sessions, []);
+    }
 }

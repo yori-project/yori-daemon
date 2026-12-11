@@ -93,6 +93,9 @@ pub struct TerminalRecord {
     /// one from outside every terminal while it isn't listed (starting,
     /// given up, being ended).
     pub starter: crate::grant::RecordedStarter,
+    /// Who ended its program, while it hasn't exited yet: written before
+    /// the end is sent to its holder, so the next daemon names them.
+    pub ending_by: Option<crate::grant::Ender>,
 }
 
 /// The protocol major of legacy, the one before major 1 (0.1.1's), where a

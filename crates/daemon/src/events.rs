@@ -129,6 +129,8 @@ pub fn member_info(member: &Member, terminals: &[&TerminalFacts]) -> MemberInfo 
         driving,
         // Each subscriber's own (`Sub::personal`).
         you: false,
+        counted_as: None,
+        this_connection: false,
     }
 }
 
@@ -154,18 +156,22 @@ fn listing(shape: &Shape, facts: &BTreeMap<u64, TerminalFacts>) -> Option<Sessio
 /// The changes that take a session's listing from `before` to `after`:
 /// one per session, member or terminal that differs, then its structure if
 /// that does (after the terminals, so a pane never names one not listed
-/// yet).
+/// yet). A session that goes has each of its terminals' removal told
+/// first: a removal names who removed it.
 fn diff(id: u64, before: Option<&SessionInfo>, after: Option<&SessionInfo>) -> Vec<Change> {
+    let removed = |t: &TerminalInfo| Change::TerminalRemoved { session: id, terminal: t.id, by: None };
     let (before, after) = match (before, after) {
         (None, None) => return Vec::new(),
         (None, Some(a)) => return vec![Change::SessionAdded(a.clone())],
-        (Some(_), None) => return vec![Change::SessionRemoved { session: id }],
+        (Some(b), None) => {
+            return b.terminals.iter().map(removed).chain([Change::SessionRemoved { session: id }]).collect();
+        }
         (Some(b), Some(a)) => (b, a),
     };
     let mut changes = Vec::new();
     for t in &before.terminals {
         if !after.terminals.iter().any(|a| a.id == t.id) {
-            changes.push(Change::TerminalRemoved { session: id, terminal: t.id });
+            changes.push(removed(t));
         }
     }
     for t in &after.terminals {
@@ -199,11 +205,13 @@ pub struct Events {
     log: Mutex<Log>,
 }
 
-/// Who subscribes: a connection, its grant and the person it is (D26).
+/// Who subscribes: a connection, its grant, the person it is (D26), and
+/// its device's key's fingerprint (none on this machine's own socket).
 pub struct Subscriber {
     pub id: u64,
     pub grant: Grant,
     pub person: Person,
+    pub device: Option<yori_proto::Fingerprint>,
 }
 
 /// How a subscription began.
@@ -253,6 +261,8 @@ impl Default for Events {
                 shown: BTreeMap::new(),
                 pins: Pins::default(),
                 subs: BTreeMap::new(),
+                machine: String::new(),
+                removers: BTreeMap::new(),
             }),
         }
     }
@@ -261,6 +271,29 @@ impl Default for Events {
 impl Events {
     pub fn new() -> Arc<Events> {
         Arc::new(Events::default())
+    }
+
+    /// The log of the daemon of the machine called `machine`: a member is
+    /// told its owners by that name.
+    pub fn of_machine(machine: &str) -> Arc<Events> {
+        let events = Events::default();
+        events.log().machine = machine.to_string();
+        Arc::new(events)
+    }
+
+    /// `by` (as the log keeps people: `you` for this machine's owners) is
+    /// removing terminal `terminal`: its removal from its session's
+    /// listing names them. Told by the session, as it lets the terminal go
+    /// and before it lists it without: the removal's event takes it at
+    /// once, so it is kept only between the two.
+    pub fn removing(&self, terminal: u64, by: yori_proto::Person) {
+        self.log().removers.insert(terminal, by);
+    }
+
+    /// How many removers are held for removals not yet listed.
+    #[cfg(test)]
+    pub(crate) fn removers_held(&self) -> usize {
+        self.log().removers.len()
     }
 
     fn log(&self) -> std::sync::MutexGuard<'_, Log> {

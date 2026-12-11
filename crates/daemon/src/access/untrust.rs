@@ -140,7 +140,8 @@ impl Daemon {
         self.write_trust(move |t| t.set_role(&key, session, role).map(drop)).await?;
         let name = self.store(|t| t.name_of(&key).unwrap_or_default().to_string()).unwrap_or_default();
         // Its history says who changed it, from what.
-        let who = proto::Person { name: name.clone(), fingerprint: Some(key.fingerprint()), you: false };
+        let who =
+            proto::Person { name: name.clone(), fingerprint: Some(key.fingerprint()), you: false, this_device: false };
         let changed = proto::Happened::Role { who, was, now: Some(role.into()), by: Some(conn.told()) };
         self.record_in(session, changed);
         let word = match role {
@@ -273,7 +274,12 @@ impl Daemon {
         by: Option<proto::Person>,
     ) {
         for session in lost {
-            let who = proto::Person { name: name.to_string(), fingerprint: Some(key.fingerprint()), you: false };
+            let who = proto::Person {
+                name: name.to_string(),
+                fingerprint: Some(key.fingerprint()),
+                you: false,
+                this_device: false,
+            };
             let taken = proto::Happened::Role { who, was: was.get(session).copied(), now: None, by: by.clone() };
             self.record_in(*session, taken);
         }

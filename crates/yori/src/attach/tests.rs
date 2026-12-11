@@ -243,7 +243,7 @@ async fn attached_again_as(asked: &str, listed: Vec<proto::SessionInfo>) -> Stri
 #[tokio::test]
 async fn a_terminal_is_attached_again_by_its_own_id_never_by_a_stale_listing() {
     let new = proto::id_address(0xaa);
-    let removed = listing(0x0b, proto::TerminalState::Exited { code: Some(0) });
+    let removed = listing(0x0b, proto::TerminalState::Exited { code: Some(0), ended_by: None });
     assert_eq!(attached_again_as(&new, removed.clone()).await, new);
     assert_eq!(attached_again_as("pair/build", removed).await, "pair/build");
     let running = listing(0x07, proto::TerminalState::Running);

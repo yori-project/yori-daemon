@@ -41,6 +41,18 @@ message Refusal {
     Nothing not_in_terminal = 8;
     // The terminal, or its session, runs as many helpers as it may.
     TooManyHelpers too_many_helpers = 9;
+    // A checked end: someone on the terminal wasn't among the people
+    // named, so nothing ended.
+    Watched watched = 10;
+    // Its holder isn't answering or is being reached again, or the daemon
+    // is handing over to another: nothing was done.
+    Nothing unreachable = 12;
+  }
+
+  message Watched {
+    // Everyone on it but the asker's own connection, each once, in the
+    // listing's order of members.
+    repeated Watcher people = 1;
   }
 
   message NotNow {
