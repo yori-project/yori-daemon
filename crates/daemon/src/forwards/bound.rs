@@ -57,6 +57,10 @@ fn picked(addresses: &[IpAddr]) -> Result<Bound> {
 
 /// Listen at `port` (0: the first address's pick) at every address.
 fn at(addresses: &[IpAddr], port: u16) -> std::io::Result<Bound> {
+    #[cfg(not(target_os = "linux"))]
+    if port != 0 {
+        no_wildcard_listener(port)?;
+    }
     let mut bound = Bound { port, listeners: Vec::new(), elsewhere: None };
     for ip in addresses {
         match listen(SocketAddr::new(*ip, bound.port)) {
@@ -72,6 +76,26 @@ fn at(addresses: &[IpAddr], port: u16) -> std::io::Result<Bound> {
         return Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no loopback address to listen at"));
     }
     Ok(bound)
+}
+
+/// A program here listening at the wildcard address at `port` holds it:
+/// `AddrInUse` if one does. Each listener sets `SO_REUSEADDR` (as std's
+/// bind does), so a port the last daemon's TCP connections left waiting
+/// to close is listened at again after a restart in place; on macOS and
+/// the BSDs that also lets a loopback address be bound over a wildcard
+/// listener, which a program here would then reach the forward through
+/// instead. Two sockets may never bind one wildcard address at one port,
+/// so a probe bound there finds it. Linux refuses that bind itself.
+#[cfg(not(target_os = "linux"))]
+fn no_wildcard_listener(port: u16) -> std::io::Result<()> {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let wildcards = [IpAddr::V4(Ipv4Addr::UNSPECIFIED), IpAddr::V6(Ipv6Addr::UNSPECIFIED)];
+    for ip in wildcards {
+        let probe = if ip.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
+        probe.set_reuseaddr(true)?;
+        probe.bind(SocketAddr::new(ip, port))?;
+    }
+    Ok(())
 }
 
 fn listen(at: SocketAddr) -> std::io::Result<TcpListener> {
@@ -90,6 +114,7 @@ fn taken(port: u16, e: std::io::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::LOOPBACK;
     use std::net::Ipv4Addr;
 
     const HERE: [IpAddr; 1] = [IpAddr::V4(Ipv4Addr::LOCALHOST)];
@@ -117,6 +142,24 @@ mod tests {
         assert_ne!(bound.port, port);
         let why = bound.elsewhere.unwrap();
         assert!(why.starts_with(&format!("port {port} is taken here: ")), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_port_another_program_listens_at_on_every_address_is_taken_here() {
+        let program = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = program.local_addr().unwrap().port();
+        let Err(refused) = bind(&LOOPBACK, Wanted::Exactly(port)) else { panic!("bound over a wildcard listener") };
+        assert!(refused.to_string().starts_with(&format!("port {port} is taken here: ")), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_forward_listens_at_both_loopback_addresses_alone_by_default() {
+        let (program, port) = held_elsewhere();
+        drop(program);
+        let bound = bind(&LOOPBACK, Wanted::Preferably(port)).unwrap();
+        let listening: Vec<SocketAddr> = bound.listeners.iter().map(|l| l.local_addr().unwrap()).collect();
+        let loopback = [SocketAddr::new(LOOPBACK[0], port), SocketAddr::new(LOOPBACK[1], port)];
+        assert_eq!(listening, loopback);
     }
 
     #[tokio::test]
