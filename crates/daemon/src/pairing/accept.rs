@@ -2,8 +2,9 @@
 //! exchange and the code shown to the window's client, to both people's yes
 //! and the dialer recorded as a device, with the letter it named kept.
 
+use super::Telling;
+use super::asking::{Asking, shown_peer};
 use super::greeting::Heard;
-use super::{Telling, answer_to, attempt_id};
 use crate::peer_relay::Dialer as PairedDialer;
 use crate::{Daemon, log};
 use anyhow::{Result, bail};
@@ -13,7 +14,6 @@ use yori_net::PublicKey;
 use yori_net::pair::{self, Hello, Msg, Purpose, Session, Side, Wire};
 use yori_net::quic::Connection;
 use yori_proto::letter::Covers;
-use yori_proto::{Code, PairCode, PairPeer, ServerMsg};
 
 /// How far a window's attempt got.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,16 +90,11 @@ impl Daemon {
         let Purpose::Pair { both } = hello.purpose else { bail!("only a pairing reaches a pairing window") };
         let peer = conn.peer();
         let offered = yori_net::name::usable_name(&hello.name).unwrap_or_else(|| "unnamed".into());
-        let attempt = attempt_id()?;
-        let shown = PairCode { attempt, peer: pair_peer(conn, &hello, &offered), both, code: Code(code.digits()) };
-        asking.telling.tell_soon(ServerMsg::PairCode(shown)).await?;
+        let shown = shown_peer(peer, &offered, &hello.user, conn.remote().address_text());
+        let attempt = asking.show(shown, both, &code).await?;
         // The people's time runs from now, when the code is shown.
         *reached = Reached::Code;
-        let answer = answer_to(asking.answers, attempt);
-        let confirmed = asking.telling.clone();
-        let within = self.config.pair_answer_time;
-        pair::confirm(Side::Accepter, &mut wire, answer, within, || confirmed.tell_now(ServerMsg::PairConfirmed))
-            .await?;
+        asking.confirmed(Side::Accepter, &mut wire, attempt, self.config.pair_answer_time).await?;
         // Both said yes: written down, then told.
         let addresses = self.dialer_addresses(conn, &hello);
         let letter = heard.letter;
@@ -179,24 +174,4 @@ impl Daemon {
 struct Arrived {
     read: Option<(Wire, Hello)>,
     since: Instant,
-}
-
-/// The window's client, through which the people are asked: told the
-/// code, and their answers heard.
-struct Asking<'a> {
-    telling: &'a Telling,
-    answers: &'a mut mpsc::Receiver<(u64, bool)>,
-}
-
-/// The dialer on `conn`, which said `hello` and is `offered` that name,
-/// as the window's client is shown it.
-fn pair_peer(conn: &Connection, hello: &Hello, offered: &str) -> PairPeer {
-    let peer = conn.peer();
-    PairPeer {
-        name: offered.to_string(),
-        user: yori_net::name::clean_name(&hello.user).unwrap_or_default(),
-        fingerprint: peer.fingerprint(),
-        key: *peer.as_bytes(),
-        address: conn.remote().address_text(),
-    }
 }
