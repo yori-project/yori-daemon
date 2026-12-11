@@ -1,10 +1,11 @@
-//! The commands for the terminals themselves: `yori ls`, `attach`, `kill`,
-//! `rm` and `keep`.
+//! The commands for the terminals themselves: `yori ls`, `ports`,
+//! `attach`, `kill`, `rm` and `keep`.
 
 use super::On;
 use crate::kill::kill;
 use crate::ls::ls;
 use crate::machines::Target;
+use crate::ports::ports;
 use crate::{attach, saying};
 use anyhow::Result;
 use clap::Subcommand;
@@ -19,6 +20,15 @@ pub(crate) enum TerminalCommand {
         on: On,
         /// This machine's and every machine's this home dials, each under its name.
         #[arg(long, conflicts_with = "on")]
+        all: bool,
+    },
+    /// List the TCP ports each terminal's programs listen on, with the
+    /// address each listens at (an owner of the machine only).
+    Ports {
+        /// Another machine this home dials (`yori machines`), not this one.
+        machine: Option<String>,
+        /// Every TCP port your programs there listen on, in a terminal or not.
+        #[arg(long)]
         all: bool,
     },
     /// Join a terminal: `<session>/<terminal>` (by name or number),
@@ -64,6 +74,7 @@ impl TerminalCommand {
     pub(crate) async fn run(self, dials: &yori_client::Dials, saying: &saying::Saying) -> Result<()> {
         match self {
             TerminalCommand::Ls { on, all } => ls(on.on.as_deref(), all, dials).await,
+            TerminalCommand::Ports { machine, all } => ports(machine.as_deref(), all, dials).await,
             TerminalCommand::Attach { terminal, on } => {
                 let target = Target::of(on.on.as_deref()).await?;
                 attach::run(target, terminal.clone(), terminal, dials, saying).await

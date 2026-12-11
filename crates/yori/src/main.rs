@@ -24,6 +24,7 @@ mod machines;
 mod newer_release;
 mod orchestrate;
 mod pair;
+mod ports;
 mod release;
 mod remote;
 mod restart;
