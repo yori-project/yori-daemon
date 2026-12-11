@@ -134,6 +134,24 @@ async fn what_is_fetched_is_renamed_into_place_and_nothing_else_is_left() {
 }
 
 #[tokio::test]
+async fn every_file_is_handed_out_executable_fetched_or_kept_without_its_mode() {
+    let (host, cache) = (Host::new(), Folder::new("cache"));
+    host.publishes(Program::Yori, "0.4.38");
+    let want = wanted(Which::Version("0.4.38".into()), &["yori-linux-x86_64"]);
+    let mode = |fetched: &Fetched| {
+        std::fs::metadata(fetched.file("yori-linux-x86_64").unwrap()).unwrap().permissions().mode() & 0o777
+    };
+    // Into an empty cache.
+    let fresh = fetched(&host.source(), &cache.0, &want).await.unwrap();
+    assert_eq!(mode(&fresh), EXECUTABLE);
+    // Kept, but not executable, as an earlier fetcher left it.
+    let kept = cache.0.join("0.4.38/yori-linux-x86_64");
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let again = fetched(&host.source(), &cache.0, &want).await.unwrap();
+    assert_eq!(mode(&again), EXECUTABLE);
+}
+
+#[tokio::test]
 async fn a_list_signed_by_another_key_or_as_another_program_is_refused_and_nothing_is_kept() {
     let (host, cache) = (Host::new(), Folder::new("cache"));
     host.publishes(Program::YoriRelay, "0.4.38");

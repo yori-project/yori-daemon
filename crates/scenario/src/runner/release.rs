@@ -4,7 +4,6 @@
 
 use crate::fetching::{self, Fetched, Source, Wanted};
 use anyhow::{Context as _, Result, anyhow};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use yori_release::Which;
 
@@ -63,8 +62,6 @@ impl Release {
         let file = (self.file)().map_err(|why| anyhow!("no release runs here: {why}"))?;
         let fetched = self.fetched(&self.which()?, vec![file.clone()])?;
         let path = fetched.file(&file).context("the fetcher kept no file asked for")?.to_path_buf();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .with_context(|| format!("making {} executable", path.display()))?;
         Ok((path, fetched))
     }
 

@@ -20,7 +20,6 @@
 use anyhow::{Context as _, Result, bail};
 use futures_util::future::BoxFuture;
 use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -129,7 +128,6 @@ async fn relay_release(version: &str) -> Result<PathBuf> {
     let wanted = file.clone();
     let fetched = tokio::task::spawn_blocking(move || release.fetched(&which, vec![wanted])).await??;
     let program = fetched.file(&file).context("the fetcher kept no file asked for")?.to_path_buf();
-    tokio::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).await?;
     Ok(program)
 }
 
