@@ -14,8 +14,8 @@
 //! after its program writes output (a server says it is ready as it
 //! starts listening), and at once when a process holding one of its ports
 //! ends; at most once per [`PORTS_AFTER`] each ([`due`]). Every lookup is
-//! counted ([`Lookups::count`]), so a test proves an idle machine makes
-//! none.
+//! counted (`Lookups::count`, read by tests), so a test proves an idle
+//! machine makes none.
 //!
 //! **How.** What the system says is read at the edge, one module per
 //! system with the same functions: `os_linux` (the kernel's socket
@@ -78,6 +78,7 @@ impl Lookups {
     }
 
     /// How many lookups have run, of a terminal's ports or the user's.
+    #[cfg(feature = "test-hooks")]
     pub(crate) fn count(&self) -> u64 {
         self.count.load(Ordering::Relaxed)
     }
