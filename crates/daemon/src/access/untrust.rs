@@ -8,6 +8,7 @@ use crate::terminal::Terminal;
 use crate::{Conn, Daemon, TrustedConn, flush_wait, log};
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
+use tokio::sync::watch;
 use yori_net::PublicKey;
 use yori_net::trust::TrustRole;
 use yori_proto::{self as proto, Role, ServerMsg, Untrusted};
@@ -169,18 +170,7 @@ impl Daemon {
     /// its answer always arrives before the close. An Owner of the machine
     /// has nothing to give up.
     pub(crate) async fn leave_for_good(&self, conn: &Conn, id: u64, session: &str) -> Result<()> {
-        let crate::Peer::Key { key, .. } = &conn.peer else {
-            bail!("this machine's own socket owns every session: there's no access to give up (Leave stops watching)");
-        };
-        if conn.grant.owns_machine() {
-            bail!("you're an owner of this machine: there's no access to give up (Leave stops watching)");
-        }
-        let key = *key;
-        let session = self.session_named(session)?;
-        let label = self.session_label(session);
-        if !conn.grant.roles().unwrap_or_default().contains_key(&session) {
-            bail!("you have no role in {label} to give up");
-        }
+        let (key, session, label) = self.may_leave(conn, session)?;
         let _one = self.trust.changing.lock().await;
         let (name, effect) = self.untrust_effect(&key, Some(session))?;
         let _changing = self.changing_key(&key);
@@ -209,6 +199,31 @@ impl Daemon {
         // which waits a bounded while (flush_wait()) and no longer.
         drop(_changing);
         drop(_one);
+        self.answer_leaving(conn, id, ending, listening).await;
+        Ok(())
+    }
+
+    /// Whether `conn` may give its role in `session` up: only a key's
+    /// connection that isn't an owner of this machine, and has a role
+    /// there. Its key, the session and the session's label.
+    fn may_leave(&self, conn: &Conn, session: &str) -> Result<(PublicKey, u64, String)> {
+        let crate::Peer::Key { key, .. } = &conn.peer else {
+            bail!("this machine's own socket owns every session: there's no access to give up (Leave stops watching)");
+        };
+        if conn.grant.owns_machine() {
+            bail!("you're an owner of this machine: there's no access to give up (Leave stops watching)");
+        }
+        let session = self.session_named(session)?;
+        let label = self.session_label(session);
+        if !conn.grant.roles().unwrap_or_default().contains_key(&session) {
+            bail!("you have no role in {label} to give up");
+        }
+        Ok((*key, session, label))
+    }
+
+    /// Answer `conn`'s `LeaveForGood` `id`, then let `listening` go: once
+    /// the connection has `ending`, when it was left with nothing here.
+    async fn answer_leaving(&self, conn: &Conn, id: u64, ending: Option<watch::Receiver<bool>>, listening: Closing) {
         let answering = async {
             if conn.out.send((0, ServerMsg::Done { id })).await.is_ok() {
                 conn.flushed().await;
@@ -220,17 +235,13 @@ impl Daemon {
         // connection here, the daemon decides again whether to listen only
         // once it has ended, on a task of its own (this one answers its
         // requests, which it waits for as it ends).
-        if let Some(mut ended) = ending {
-            let after = Closing::begin(self);
-            drop(listening);
-            tokio::spawn(async move {
-                let _ = tokio::time::timeout(ANSWERED_WAIT, ended.wait_for(|e| *e)).await;
-                after.end().await;
-            });
-            return Ok(());
-        }
-        listening.end().await;
-        Ok(())
+        let Some(mut ended) = ending else { return listening.end().await };
+        let after = Closing::begin(self);
+        drop(listening);
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(ANSWERED_WAIT, ended.wait_for(|e| *e)).await;
+            after.end().await;
+        });
     }
 
     /// Who `key` is here, and what untrusting it (in `session`, or
