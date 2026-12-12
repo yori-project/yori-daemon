@@ -5,7 +5,8 @@
 //! address is reached; the relay carries a forward as any connection; the
 //! port here is the machine's when free; a forward outlives its server's
 //! restart, the command that opened it and its daemon's restart in place;
-//! and every refusal is in the daemon's words.
+//! a terminal across the same link echoes as promptly while a forward
+//! downloads; and every refusal is in the daemon's words.
 
 use super::relay::{both_say_the_codes_match, paired_through_the_relay};
 use crate::prelude::*;
@@ -13,6 +14,17 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 const V4: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
+
+/// A hotel's Wi-Fi, in bits a second each way: the rate of gate M8f's
+/// shaped link (Q4).
+const HOTEL_WIFI: u64 = 20_000_000;
+
+/// Half a round trip on it, as on the gate's shaped link.
+const HOTEL_LATENCY: Duration = Duration::from_millis(30);
+
+/// A file far larger than the link carries while typing is timed, so the
+/// download never runs dry.
+const LARGE_FILE: u64 = 1 << 30;
 
 /// Studio and the laptop, Bob's and Alice's, both at the command line,
 /// paired on the run's LAN: Alice's laptop is an owner of studio.
@@ -58,6 +70,34 @@ async fn a_server_at_either_loopback_address_is_reached(w: &mut World) -> Result
     let (_v4, to_v4) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;
     let (_v6, to_v6) = forwards_a_web_server(&studio, V6, &bob, &alice).await?;
     alice.sees_forwards(&[(&to_v4, true), (&to_v6, true)]).await?;
+    Ok(())
+}
+
+/// S-143: a terminal driven while a forward downloads on the same machine
+/// pair echoes its keys as promptly as with the link idle.
+#[scenario(id = "S-143", tags = ["network", "cli"])]
+async fn a_terminal_driven_while_a_forward_downloads_echoes_as_promptly(w: &mut World) -> Result<()> {
+    let (studio, laptop, bob, alice) = paired_on_the_lan(w).await?;
+    // The link between them is a hotel's Wi-Fi, as gate M8f's shaped link is.
+    let link = w.net().between(&laptop, &studio)?;
+    link.rate(HOTEL_WIFI)?.latency(HOTEL_LATENCY)?;
+    // Alice, at the laptop, has a shell on studio across the same link.
+    let typing = w.person("alice").on(&laptop).connects_to(&studio).await?;
+    let notes = typing.start(&studio, "notes", Program::Shell).await?;
+    typing.attach(&notes).await?;
+    typing.drives(&notes).await?;
+    let alone = typing.times_their_typing(&notes, "alone", &link, &studio).await?;
+
+    // A large file downloads through a forward of studio's server as fast
+    // as the link carries it beside her typing, which echoes from studio
+    // the way the download goes.
+    let server = bob.starts_a_download_server(&studio, V4, LARGE_FILE).await?;
+    let forward = alice.forwards(&studio, server.port()).await?;
+    let downloading = alice.starts_downloading_through(&forward).await?;
+    let from = downloading.mark();
+    let beside = typing.times_their_typing(&notes, "beside", &link, &studio).await?;
+    alice.sees_it_download_at_least(&downloading, from, HOTEL_WIFI / 4)?;
+    typing.sees_their_keys_echo_as_promptly(&alone, &beside)?;
     Ok(())
 }
 

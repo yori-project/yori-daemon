@@ -73,6 +73,7 @@ mod movable;
 pub(crate) mod moving;
 mod path;
 mod race;
+mod receive_window;
 mod remote;
 mod reopen;
 mod reopening;
@@ -146,6 +147,15 @@ pub const STREAM_WINDOW: u32 = 4 << 20;
 pub const CONNECTION_WINDOW: u32 = 8 << 20;
 pub const SEND_WINDOW: u64 = 8 << 20;
 
+/// An accepting end's receive window per connection, until a forward
+/// connection's machine end lets the forwards in
+/// ([`Connection::let_forwards_in`]): one stream's. Its window per stream
+/// is the forward connection's, set before its handshake names what it
+/// carries, so this holds the one stream of a connection on the client
+/// protocol, pairing or `yori-majors`, a stranger's included, to what a
+/// dialer's stream holds ([`STREAM_WINDOW`]).
+pub const ACCEPTED_WINDOW: u32 = STREAM_WINDOW;
+
 /// How long after one address the next is tried.
 pub const STAGGER: Duration = Duration::from_millis(250);
 
@@ -200,21 +210,23 @@ impl Default for Timers {
 /// ask for a probe through ([`Asks`]), one for each connection, so its
 /// transport is made for each too. An accepting end's window for each
 /// stream is set before its handshake names what the connection carries,
-/// so it is the forward connection's for every connection: the client
-/// protocol's one stream is still held to [`CONNECTION_WINDOW`]. For the
+/// so it is the forward connection's for every connection, and the
+/// connection's window holds the one stream of any other to a stream's
+/// ([`ACCEPTED_WINDOW`]). For the
 /// same reason every connection asks the other end to acknowledge each
 /// packet at once ([`acknowledging_at_once`]), which a forward
 /// connection's controller needs.
 fn transport(timers: Timers, accepting: bool, reopens: Reopens) -> Result<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
     let idle = quinn::IdleTimeout::try_from(timers.idle_timeout).context("the idle timeout is too long")?;
-    let stream_window = if accepting { forward::STREAM_WINDOW } else { STREAM_WINDOW };
+    let (stream_window, window) =
+        if accepting { (forward::STREAM_WINDOW, ACCEPTED_WINDOW) } else { (STREAM_WINDOW, CONNECTION_WINDOW) };
     t.max_idle_timeout(Some(idle))
         .keep_alive_interval(Some(timers.keepalive))
         .max_concurrent_bidi_streams(quinn::VarInt::from_u32(u32::from(accepting)))
         .max_concurrent_uni_streams(quinn::VarInt::from_u32(u32::from(!accepting)))
         .stream_receive_window(quinn::VarInt::from_u32(stream_window))
-        .receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW))
+        .receive_window(quinn::VarInt::from_u32(window))
         .send_window(SEND_WINDOW)
         .datagram_receive_buffer_size(None)
         .congestion_controller_factory(Arc::new(reopens))

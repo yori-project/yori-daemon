@@ -249,6 +249,6 @@ impl Dialer {
             // A fact, where patience is only a guess: given up on now.
             _ = listening.said() => return Err(fail(NOT_LISTENING.into())),
         };
-        Ok(dialed_straight(answered(result, expect, &seen)?, endpoint, listening))
+        Ok(dialed_straight(answered(result, expect, &seen)?, endpoint, listening, wanted.carries))
     }
 }

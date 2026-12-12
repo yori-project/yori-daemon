@@ -70,7 +70,8 @@ pub struct ForwardInfo {
     pub port: u16,
     /// The port here it listens at, on `127.0.0.1` and `::1`.
     pub local: u16,
-    /// Whether something listened at `port` on the machine when a TCP
-    /// connection last tried it (when it was opened, before any).
+    /// Whether something listened at `port` on the machine when it last
+    /// answered a TCP connection to it, as the answer came (when the
+    /// forward was opened, before any).
     pub listening: bool,
 }

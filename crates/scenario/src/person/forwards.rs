@@ -58,7 +58,7 @@ impl Forward {
         format!("{}:{}", self.machine, self.port)
     }
 
-    fn here(&self) -> SocketAddr {
+    pub(super) fn here(&self) -> SocketAddr {
         SocketAddr::new(forwards_listen_at().into(), self.local)
     }
 }
@@ -175,7 +175,7 @@ impl Person {
 impl Person {
     /// `yori forward --list --json` lists exactly `forwards`, in any order
     /// (the daemon's is by machine key), each with whether its port
-    /// listened on its machine when last tried.
+    /// listened on its machine when it last answered a TCP connection.
     pub async fn sees_forwards(&self, forwards: &[(&Forward, bool)]) -> Result<()> {
         let named: Vec<String> = forwards.iter().map(|(f, _)| f.named()).collect();
         let what = format!(

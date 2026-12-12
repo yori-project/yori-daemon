@@ -443,6 +443,11 @@ link does is what the network did:
 - `link.loss(percent)?` drops that share of each way's datagrams, at
   random from the run's seed (the same datagrams of the same traffic for
   a given seed).
+- `link.rate(bits_per_second)?` puts a bottleneck on each way: datagrams
+  pass it one after another at that rate, with their IP and UDP headers,
+  before their latency, and what comes faster waits in the way's queue.
+  `link.waits_at_the_bottleneck(&studio)?` says how long what studio
+  sends now would wait there: exact, however busy the host is.
 - `link.partition()?` cuts both ways and `link.partition_from(&studio)?`
   only what studio sends; `link.heal()?` lets datagrams through again
   (latency and loss stay), and `link.clear()?` takes everything off.
@@ -996,7 +1001,7 @@ Run five times:
     release key), and with `--force` it runs exactly the `yori restart
     --force` refused here; 0.1.1's `yori connect` passes no `--force`.
 
-**S-141, S-142 and S-144 to S-148 notes.** In `scenarios/forwards.rs`,
+**S-141 to S-146 and S-148 notes.** In `scenarios/forwards.rs`,
 with `person/forwards.rs` in the harness's core; tagged `network` and
 `cli` (S-146 `restart` too). Every machine of a run is on this host, so
 a machine's servers (`WebServer`, served by the harness at `127.0.0.1`
@@ -1017,6 +1022,19 @@ Alice at the laptop's.
   the desk. (A member's port listing is the ports' task's, S-147.)
 - **S-142.** Servers at `127.0.0.1` and `::1`, on ports of their own:
   each is forwarded and its page opened.
+- **S-143.** The link between the two is a hotel's Wi-Fi, as gate M8f's
+  shaped link is: 20 Mbit/s and 30 ms each way. Alice, at the laptop,
+  also connects to studio across it with the protocol (`alice at
+  laptop`) and types into a shell there for 10 s, a short word at a
+  time, each waited for on her screen, the link idle; then Bob's agent
+  serves a 1 GiB file on studio, Alice forwards it and her browser
+  downloads it, and she types for 10 s more beside the download, which
+  goes the way her echoes come. The download carries at least a quarter
+  of the link meanwhile, and, at the 99th percentile, nothing waits
+  ahead of an echo at the link's bottleneck more than 25 ms and no echo
+  takes more than 70 ms longer than alone (gate M8f, Q4: the slow tests'
+  bounds). With the forward on the usual congestion control it fails
+  (574 ms waited, an echo of 643 ms against 70 alone).
 - **S-144.** Through the relay, the page is opened; studio's daemon
   restarts in place, which closes every connection to it, the forward's
   too; once it is at its relay again, the next page is served on a new
@@ -2249,6 +2267,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-140 | Release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs | cli | M9d |
 | S-141 | An owner's device forwards a machine's port; a member's forward is refused | cli | M8f |
 | S-142 | A server listening at `127.0.0.1` and one at `::1` are both reached | cli | M8f |
+| S-143 | A terminal driven while a forward downloads on the same machine pair echoes its keys as promptly as with the link idle | cli | M8f |
 | S-144 | A forward through a relay; a forward whose connection ended serves the next request on a new one | cli | M8f |
 | S-145 | A forward listens at the machine's port when it is free here, at another when it is taken, said, and on loopback alone | cli | M8f |
 | S-146 | A forward outlives its server's restart, the command that opened it and its daemon's restart in place; `--stop` ends it | cli | M8f |

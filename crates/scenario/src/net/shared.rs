@@ -4,10 +4,8 @@
 
 use super::forwarding::answers;
 use super::front::Front;
-use super::{
-    FLOWS, Flow, LOOPBACK_V4, LOOPBACK_V6, Out, PROBE_EVERY, PROBE_WAIT, QUEUE_BYTES, QUEUE_DATAGRAMS, Queued, Shared,
-    bind, bind_std, loopback,
-};
+use super::way::Arriving;
+use super::{FLOWS, Flow, LOOPBACK_V4, LOOPBACK_V6, Out, PROBE_EVERY, PROBE_WAIT, Shared, bind, bind_std, loopback};
 use anyhow::Result;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -144,17 +142,10 @@ impl Shared {
                 match to {
                     _ if lose => w.counts.lost += 1,
                     None => w.counts.unreachable += 1,
-                    Some(_) if w.queue.len() >= QUEUE_DATAGRAMS || w.bytes + bytes.len() > QUEUE_BYTES => {
-                        w.counts.overflowed += 1
-                    }
+                    Some(_) if !w.has_room(bytes.len()) => w.counts.overflowed += 1,
                     Some(to) => {
-                        let mut due = Instant::now() + c.latency + jitter;
-                        if let Some(last) = w.last_due {
-                            due = due.max(last);
-                        }
-                        w.last_due = Some(due);
-                        w.bytes += bytes.len();
-                        w.queue.push_back(Queued { due, refusal: false, out, to, bytes: bytes.to_vec() });
+                        let arriving = Arriving { refusal: false, out, to, bytes: bytes.to_vec() };
+                        w.push(Instant::now(), jitter, arriving);
                         drop(w);
                         self.wake[s].notify_one();
                         self.bump();
@@ -226,15 +217,10 @@ impl Shared {
         }
         let lose = w.losing.unit() < c.loss;
         let jitter = c.jitter.mul_f64(w.jittering.unit());
-        if lose || w.queue.len() >= QUEUE_DATAGRAMS {
+        if lose || !w.has_room(0) {
             return;
         }
-        let mut due = Instant::now() + c.latency + jitter;
-        if let Some(last) = w.last_due {
-            due = due.max(last);
-        }
-        w.last_due = Some(due);
-        w.queue.push_back(Queued { due, refusal: true, out: Out::Front(i), to, bytes: Vec::new() });
+        w.push(Instant::now(), jitter, Arriving { refusal: true, out: Out::Front(i), to, bytes: Vec::new() });
         drop(w);
         self.wake[i].notify_one();
     }

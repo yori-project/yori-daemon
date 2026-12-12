@@ -12,7 +12,7 @@ use super::seed::Rng;
 use super::{Conditions, Endpoint, Link, LinkInner, MAX_DELAY, MAX_PARTITION, Own, Shared, Way};
 use crate::transcript::Steps;
 use anyhow::{Result, bail};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,15 +34,7 @@ impl Link {
         let way = |s: usize| {
             let from = &ends[s];
             let to = &ends[1 - s];
-            Mutex::new(Way {
-                conditions: Conditions::default(),
-                losing: Rng::seeded(seed, &[from, to, "loss"]),
-                jittering: Rng::seeded(seed, &[from, to, "jitter"]),
-                queue: VecDeque::new(),
-                bytes: 0,
-                last_due: None,
-                counts: Counts::default(),
-            })
+            Mutex::new(Way::new(Rng::seeded(seed, &[from, to, "loss"]), Rng::seeded(seed, &[from, to, "jitter"])))
         };
         let shared = Arc::new(Shared {
             ways: [way(0), way(1)],
@@ -143,6 +135,28 @@ impl Link {
         })
     }
 
+    /// Each way passes at most `bits_per_second`, each datagram with its IP
+    /// and UDP headers, one after another, as a slow link's bottleneck does
+    /// (a hotel's Wi-Fi, a phone's uplink): what comes faster waits in the
+    /// way's queue, within its bounds, then its latency.
+    pub fn rate(&self, bits_per_second: u64) -> Result<&Link> {
+        self.change(format!("passes {} kbit/s each way", bits_per_second / 1000), |c| {
+            if bits_per_second == 0 {
+                bail!("a link's rate is more than 0 bits a second");
+            }
+            c.rate = Some(bits_per_second);
+            Ok(())
+        })
+    }
+
+    /// How long a datagram `from` sends now waits at its way's bottleneck
+    /// for what is ahead of it there ([`Link::rate`]): what a keystroke or
+    /// its echo sent then meets. None on a link with no rate.
+    pub fn waits_at_the_bottleneck(&self, from: impl LinkEnd) -> Result<Duration> {
+        let s = self.index(from.end_name())?;
+        Ok(self.0.shared.ways[s].lock().unwrap().waits_at_its_bottleneck(tokio::time::Instant::now()))
+    }
+
     /// Cut the link both ways: everything is dropped until [`Link::heal`].
     pub fn partition(&self) -> Result<&Link> {
         self.change("is cut both ways (a partition)".into(), |c| {
@@ -168,9 +182,9 @@ impl Link {
         })
     }
 
-    /// No latency, jitter, loss or partition either way.
+    /// No latency, jitter, loss, rate or partition either way.
     pub fn clear(&self) -> Result<&Link> {
-        self.change("is clear: no latency, loss or partition".into(), |c| {
+        self.change("is clear: no latency, loss, rate or partition".into(), |c| {
             *c = Conditions::default();
             Ok(())
         })

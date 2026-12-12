@@ -22,6 +22,7 @@ mod chat;
 mod control_checks;
 mod conversation;
 mod describe;
+mod downloads;
 mod events;
 mod forwards;
 mod invites;
@@ -44,6 +45,7 @@ mod ssh;
 mod structure;
 mod terminal_steps;
 mod trust;
+mod typing_timed;
 mod worktree_sizes;
 mod worktrees;
 

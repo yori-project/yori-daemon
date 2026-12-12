@@ -183,7 +183,7 @@ impl Dialer {
             .map_err(|(answered, why)| Unreached::Machine { answered, how: How::of(&why), why })?;
         let redial =
             Redial { key: self.key.clone(), timers: self.timers, place: place.clone(), through: through.clone() };
-        Ok(Dialed { conn, peer, alpn, endpoint, place, dial, redial }.connection())
+        Ok(Dialed { conn, peer, alpn, endpoint, place, dial, redial, carries }.connection())
     }
 
     /// A socket on the machine's dial at its relay: at this dialer's
@@ -213,6 +213,7 @@ struct Dialed {
     /// The dial beneath it at the relay.
     dial: DialHeard,
     redial: Redial,
+    carries: Carries,
 }
 
 impl Dialed {
@@ -221,7 +222,7 @@ impl Dialed {
     /// underlying connection that carries it; a pairing stays on the
     /// relay, and holds its endpoint itself.
     fn connection(self) -> Connection {
-        let Dialed { conn, peer, alpn, endpoint, place, dial, redial } = self;
+        let Dialed { conn, peer, alpn, endpoint, place, dial, redial, carries } = self;
         let remote = Remote::Relayed { reported: None };
         let started = match alpn {
             Alpn::Yori(major) => token_of(&conn).map(|token| (token, major)),
@@ -237,7 +238,8 @@ impl Dialed {
         };
         let upkeep =
             session.as_ref().and_then(|session| upkeep::keep(session.clone(), place, End::Dialer, Some(redial)));
-        let told = Arc::new(Told { relayed: Some(Relayed { remote, _closing: None }), session, ..Told::default() });
+        let relayed = Some(Relayed { remote, _closing: None });
+        let told = Arc::new(Told { relayed, session, ..Told::new(carries.receive_window()) });
         Connection {
             inner: conn,
             peer,

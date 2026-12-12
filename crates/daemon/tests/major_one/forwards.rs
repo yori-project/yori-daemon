@@ -3,14 +3,16 @@
 //! laptop's loopback addresses and nowhere else, as every daemon's does;
 //! the TCP connection it tries its port with as it opens ends as a client
 //! with nothing to say ends one, never with a reset, whether or not its
-//! server greets it;
+//! server greets it, and reads little of a server that streams before it
+//! resets it;
 //! a forward stopped resets its TCP connections at both ends, so a cut
 //! download never looks complete; a machine removed from the home ends its
 //! forwards; a forward is never opened or stopped while the daemon hands
 //! over, nor asked for over the network; and a key that is an owner of
 //! the studio no more has its forward connection closed at once, every
 //! TCP connection on it reset, its server's end too even where that
-//! server reads nothing.
+//! server reads nothing. Whether a forward's port listens is found as the
+//! machine answers each TCP connection, however long that one lasts.
 
 use super::*;
 use crate::support::eventually;
@@ -27,6 +29,10 @@ use yori_proto::forwards::{ForwardAsk, ForwardInfo, ForwardTold};
 /// be held up all the way to its server: longer than the forward
 /// connection's pauses to recover what it lost on the way.
 const STALLED: Duration = Duration::from_secs(1);
+
+/// How long a server streaming into the try a forward opens with may go
+/// on: well under the 10 s a quiet server is given to close.
+const STREAMED_AT_MOST: Duration = Duration::from_secs(3);
 
 /// What the forwarded server answers every TCP connection with.
 const PAGE: &[u8] = b"the studio's page";
@@ -199,6 +205,20 @@ async fn the_try_a_forward_opens_hears_its_servers_greeting_out_and_ends_without
 }
 
 #[tokio::test]
+async fn the_try_a_forward_opens_to_a_server_that_streams_as_it_is_taken_reads_little_and_resets_it_soon() {
+    let mut home = a_laptop_and_its_studio().await;
+    let (server, port) = a_server_taking_connections().await;
+    let (_forward, tried) = tokio::join!(forwarded(&mut home.at_laptop, port), timeout(WAIT, server.accept()));
+    let (mut tried, _) = tried.unwrap().unwrap();
+    // As a camera's or a log's port streams: written until it is reset.
+    let streaming = async {
+        let chunk = vec![0; 64 << 10];
+        while tried.write_all(&chunk).await.is_ok() {}
+    };
+    timeout(STREAMED_AT_MOST, streaming).await.expect("the try read the stream on and on");
+}
+
+#[tokio::test]
 async fn stopping_a_forward_resets_its_tcp_connections_at_both_ends() {
     let mut home = a_laptop_and_its_studio().await;
     let (server, port) = a_server_taking_connections().await;
@@ -285,4 +305,46 @@ async fn a_key_that_is_an_owner_no_more_has_its_forward_connection_closed_and_ev
     // The laptop's next TCP connection is refused by the studio at once.
     let mut next = program_at(Ipv4Addr::LOCALHOST.into(), forward.local).await;
     assert_eq!(read_to_end(&mut next).await.map_err(|e| e.kind()), Err(std::io::ErrorKind::ConnectionReset));
+}
+
+#[tokio::test]
+async fn a_forward_listens_as_its_machine_last_answered_however_long_each_tcp_connection_lasts() {
+    let mut home = a_laptop_and_its_studio().await;
+    let (server, port) = a_server_taking_connections().await;
+    let forward = forwarded_past_its_try(&mut home.at_laptop, &server, port).await;
+    let here = Ipv4Addr::LOCALHOST.into();
+    // A connection that lasts, as a websocket's or a keep-alive's does.
+    let mut lasting = program_at(here, forward.local).await;
+    let (at_server, _) = timeout(WAIT, server.accept()).await.unwrap().unwrap();
+    // The server goes: the next connection is refused.
+    drop(server);
+    let mut refused = program_at(here, forward.local).await;
+    assert_eq!(read_to_end(&mut refused).await.map_err(|e| e.kind()), Err(std::io::ErrorKind::ConnectionReset));
+    assert!(listens_within(&mut home.at_laptop, port, false, WAIT).await, "refused");
+    // The lasting one ends after that refusal: its answer came before.
+    drop(at_server);
+    lasting.shutdown().await.unwrap();
+    read_to_end(&mut lasting).await.unwrap();
+    assert!(!listens_within(&mut home.at_laptop, port, true, STALLED).await, "said listening as an older one ended");
+    // The server is back, and takes a connection that lasts: it listens
+    // from the machine's answer on, not from that connection's end.
+    let server = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    let _lasting = program_at(here, forward.local).await;
+    let _at_server = timeout(WAIT, server.accept()).await.unwrap().unwrap();
+    assert!(listens_within(&mut home.at_laptop, port, true, WAIT).await, "not listening while it carries one");
+}
+
+/// Whether the forward of `port` on the studio says, within `within`,
+/// that its port listens as `now` says.
+async fn listens_within(one: &mut One, port: u16, now: bool, within: Duration) -> bool {
+    let said =
+        eventually(within, async || match one.ask(|id| ClientMsg::Forwarding(ForwardAsk::Forwards { id })).await {
+            ServerMsg::Forwarding(ForwardTold::Forwards { forwards, .. })
+                if forwards.iter().any(|f| f.port == port && f.listening == now) =>
+            {
+                Ok(())
+            }
+            other => Err(other),
+        });
+    said.await.is_ok()
 }

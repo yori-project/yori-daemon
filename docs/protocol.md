@@ -1720,8 +1720,10 @@ forward is the daemon's, so it outlives the client that asked for it.
   is a TCP connection as any the forward carries, ended as a client with
   nothing to say ends one: this end's stream finished as soon as the
   machine answered, so its server sees a half-close, and whatever it
-  sends (a greeting) read and let go until it closes too, within 10 s,
-  or the try is reset then. Its server sees an ordinary close, never a
+  sends (a greeting) read and let go until it closes too, within 10 s
+  and 16 KiB, or the try is reset then: a port that streams as soon as
+  it is connected (a camera's, a log's) costs the link 16 KiB, not 10 s
+  of its bytes. Its server sees an ordinary close, never a
   reset (one some servers log, or die of writing to). Answered
   `Forwarded { forward, elsewhere }`, `elsewhere` saying why it listens
   at another port than the machine's when no `local` was asked for. A
@@ -1742,8 +1744,13 @@ forward is the daemon's, so it outlives the client that asked for it.
 - **`Forwards`**: answered `ForwardList { forwards }`, each a
   `ForwardInfo { machine, key, port, local, listening }`: the machine's
   name in this home (its short fingerprint when it has none), its key,
-  the port there and here, and whether the port listened when a TCP
-  connection last tried it. A forward whose port doesn't listen stays,
+  the port there and here, and whether the port listened when the
+  machine last answered a TCP connection to it: found as each answer
+  comes (the machine took it, or refused it with nothing listening
+  there), in the order they come, however long each connection lasts
+  after, so one that lasts (a websocket, a keep-alive) taken after a
+  server restarted says it listens at once, and a connection to a server
+  that has gone ending later changes nothing. A forward whose port doesn't listen stays,
   and each TCP connection to it is reset at once, so a server that
   restarts is reached at the same address.
 - **Told**: `forwards_changed` (a `ForwardList`, no id) to every
@@ -3697,7 +3704,11 @@ relay", "Who is at a relay, and who is dialed through one").
     go direct, never passed on: "Going direct", below; on those
     connections `crates/net` also frames the stream beneath the
     protocol's frames); receive windows 4 MiB per stream and 8 MiB
-    per connection, send window 8 MiB.
+    per connection at the dialer, 16 MiB per stream and 4 MiB per
+    connection at the listener (whose stream window is a forward
+    connection's, set before the handshake names the protocol: Forwards,
+    Its transport), so the one stream holds at most 4 MiB unread either
+    way; send window 8 MiB.
   - **Limits**: at most 32 handshakes in progress and 4 from one
     address; past 8 in all, or past 4 from one address, a dialer whose
     address isn't proved must first prove it (QUIC's Retry), so Initials
@@ -3942,6 +3953,15 @@ relay", "Who is at a relay, and who is dialed through one").
     - **Loss** halves the window, once for what was in flight, and
       forgets the window it knew; persistent congestion takes it to two
       packets.
+    - **After an outage** it is let nothing past its window: not the
+      128 KiB a session's connection is let send once the other end is
+      heard again (After an outage, above), which went into the path's
+      bottleneck as the terminals' keys went again (at 2 Mbit/s, a
+      keystroke waited 195 ms behind it after a 15 s outage, against 5 ms
+      without it). Its probes still go, two datagrams as quinn's own loss
+      probe sends past the window, only sooner: with none, a forward sent
+      nothing for as long again as the outage lasted, until that loss
+      probe's backed-off timer fired.
     - **Every packet acknowledged at once.** By default an end waits up
       to 25 ms to acknowledge a lone packet, and once the window is small
       every round trip measured would be that much longer; through a
@@ -4904,8 +4924,13 @@ never waits behind a terminal's bytes, or theirs behind it.
   receive windows of 16 MiB a stream and 64 MiB the
   connection, and at most 1024 streams open at once. A listener can't
   tell a forward connection from another before its handshake, so every
-  connection it accepts allows 16 MiB a stream; those on `yori` open
-  one stream, and their connection window is unchanged.
+  connection it accepts allows 16 MiB a stream, and 4 MiB the
+  connection until the machine lets a forward connection's key in,
+  which raises it to 64 MiB: the one stream of a connection on `yori`,
+  `yori-pair` or `yori-majors`, a stranger's included, holds at most
+  4 MiB unread, as before forwards. Asking the other end for an
+  acknowledgement after an outage (a `MAX_DATA` of one byte more, After
+  an outage, above) leaves each connection's window as it is.
 - **One bidirectional stream per TCP connection**, opened by the
   dialer. It starts with a frame, a 4-byte big-endian length and a
   `yori.forward.m1.Open { port }` (at most 64 bytes), naming a port from

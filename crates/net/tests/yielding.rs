@@ -360,6 +360,48 @@ async fn hardly_delays_one_way(route: Route, shape: Shape, least: Floor, directi
     }
 }
 
+/// A slow link, a phone's in a poor spot: 2 Mbit/s, where a burst a
+/// fast link takes in a few milliseconds waits for a large part of a
+/// second.
+const SLOW: Shape = Shape { rate: 2_000_000, ..CLEAN };
+
+/// How long a forward runs before the link is cut: long enough to be
+/// sending at the link's rate.
+const BEFORE_THE_OUTAGE: Duration = Duration::from_secs(5);
+
+/// How long the link is cut: a Wi-Fi drop past `not_answering` (10 s), so
+/// each end takes it for an outage.
+const OUTAGE: Duration = Duration::from_secs(15);
+
+/// How long typing is timed as the link heals, from when it is back: the
+/// forward is to go on within it, not wait as long again as the outage
+/// for quinn's backed-off loss probe.
+const HEALING: Duration = Duration::from_secs(3);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "slow: run by `just slow-tests`"]
+async fn a_forward_downloading_through_an_outage_never_bursts_ahead_of_the_keystrokes_as_the_link_heals() {
+    let across = Across::connect(Route::Direct, SLOW, Control::Forward).await;
+    let (keystrokes, _echoing) = across.typing().await;
+    let forward = across.forwarding(FORWARDED, Direction::Download).await;
+    tokio::time::sleep(BEFORE_THE_OUTAGE).await;
+    across.link.cut();
+    tokio::time::sleep(OUTAGE).await;
+    let before = forward.received();
+    across.link.heal();
+    let healing = typed_for(&across, &keystrokes, Direction::Download, HEALING).await;
+    let queued = percentile(&healing.queued, 99);
+    let carried = forward.received() - before;
+    println!(
+        "as the link healed: a keystroke waited {queued:?} at the 99th percentile; the forward carried {carried} B"
+    );
+    assert!(
+        queued <= QUEUED_MOST,
+        "a keystroke waited {queued:?} in the link's queue as it healed, at the 99th percentile"
+    );
+    assert!(carried > 0, "the forward carried nothing in the {HEALING:?} after the link was back");
+}
+
 /// How long a lone forward's throughput is timed, from its start.
 const LONE: Duration = Duration::from_secs(20);
 

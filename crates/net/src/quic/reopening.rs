@@ -160,6 +160,8 @@ pub(super) fn probes_when_asked(conn: &quinn::Connection, told: &Arc<Told>, asks
 /// past the window ([`Path::probe`]), and so does the accepting end of
 /// itself when all it has to send is acknowledgements
 /// ([`Reopen::only_acknowledged`]).
+/// The grant is for quinn's CUBIC alone ([`Reopening::allowance`]); a probe
+/// goes past any controller's window.
 pub(super) struct Reopening {
     inner: Box<dyn quinn::congestion::Controller>,
     pub(super) reopen: Arc<Reopen>,
@@ -175,6 +177,19 @@ impl Reopening {
     #[cfg(feature = "test-hooks")]
     pub(super) fn yields(&self) -> bool {
         super::yielding::is_yielding(self.inner.clone_box())
+    }
+
+    /// What may go past `inner`'s window as granted ([`Reopen::bytes`]):
+    /// nothing once `inner` is the controller chosen for the connection,
+    /// the forward connection's. That one yields: after an outage a burst
+    /// past its window would fill the path's bottleneck just as the
+    /// terminals' keys go again, and typing comes first (gate M8f, Q4).
+    /// Its probes still go: two datagrams, as quinn's own loss probe sends
+    /// past the window when its backed-off timer fires, only sooner, so
+    /// the forward goes on within a round trip of the heal rather than as
+    /// long again as the outage lasted.
+    fn allowance(&self) -> u64 {
+        if self.following.is_some() { self.reopen.bytes() } else { 0 }
     }
 
     /// Once another controller is chosen for the connection, it takes
@@ -232,7 +247,7 @@ impl quinn::congestion::Controller for Reopening {
                 return u64::MAX;
             }
         }
-        self.inner.window().saturating_add(self.reopen.bytes())
+        self.inner.window().saturating_add(self.allowance())
     }
 
     fn metrics(&self) -> quinn::congestion::ControllerMetrics {

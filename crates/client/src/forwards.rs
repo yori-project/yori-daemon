@@ -21,8 +21,9 @@ pub struct Forward {
     pub port: u16,
     /// The port it listens at here, on `127.0.0.1` and `::1`.
     pub local: u16,
-    /// Something listened at `port` on the machine when a TCP connection
-    /// last tried it (when it was opened, before any). A forward whose
+    /// Something listened at `port` on the machine when it last answered
+    /// a TCP connection to it, as the answer came (when the forward was
+    /// opened, before any). A forward whose
     /// port doesn't listen stays open, and each connection to it is
     /// refused at once.
     pub listening: bool,
