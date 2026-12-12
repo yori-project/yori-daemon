@@ -312,14 +312,19 @@ impl Window {
     }
 
     /// Below the target with the window full: half the room left, the
-    /// share of the window the time to the target is. With the queue
-    /// empty, the room is more than the delay tells: back to a window
-    /// that queued nothing at once, or with none bigger, probing again.
+    /// share of the window the time to the target is, and at least the
+    /// room's share of one packet so a small window with mild jitter
+    /// doesn't stall. With the queue empty, the room is more than the
+    /// delay tells: back to a window that queued nothing at once, or with
+    /// none bigger, probing again.
     fn grow(&mut self, queued: Duration, round_trip: Duration) {
         let (part, whole) = EMPTY_BELOW;
         if queued >= self.target * part / whole {
             self.empty = 0;
-            return self.bytes += share(self.bytes, self.target - queued, round_trip) / 2;
+            let room = self.target - queued;
+            let proportional = share(self.bytes, room, round_trip) / 2;
+            let additive = share(self.mtu, room, self.target);
+            return self.bytes += proportional.max(additive);
         }
         self.empty += 1;
         if self.held > self.bytes {

@@ -154,6 +154,17 @@ fn steady_the_window_cuts_its_excess_over_the_target_and_grows_half_its_room_und
 }
 
 #[test]
+fn a_small_steady_window_under_the_target_still_grows_by_its_share_of_a_packet() {
+    let start = Instant::now();
+    let mut window = Window::held_steady(TARGET, start, MTU, 10 * PACKET, BASE);
+    measured(&mut window, start, us(62_500));
+    // Half the proportional room on 12 000 B over 62.5 ms is only 240 B;
+    // the packet-share floor (half of a 1 200 B packet at half the target)
+    // keeps a small window from stalling under mild jitter.
+    assert_eq!(window.bytes(), 12_000 + PACKET / 2);
+}
+
+#[test]
 fn a_queue_that_reads_empty_returns_the_window_at_once_to_the_most_it_held() {
     let start = Instant::now();
     let mut window = Window::held_steady(TARGET, start, MTU, 100 * PACKET, BASE);
