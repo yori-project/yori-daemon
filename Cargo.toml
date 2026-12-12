@@ -139,3 +139,8 @@ debug = false
 # builds too.
 [profile.dev.package.yori-build-id]
 opt-level = 3
+
+# Temporary patch while the relay protocol's T8f.1 fix is verified before
+# release; replaced by the published version before merging to main.
+[patch.crates-io]
+yori-relay-protocol = { git = "https://github.com/yori-project/yori-relay", rev = "71a5038d9229605e14f248dd48c01c3dcafdb2d5" }

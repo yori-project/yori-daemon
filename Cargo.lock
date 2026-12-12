@@ -3394,8 +3394,7 @@ dependencies = [
 [[package]]
 name = "yori-relay-protocol"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e7ad8b0895d78a8c72102dabe5f840dd1095260e997d3ddb2c9866abc83849c"
+source = "git+https://github.com/yori-project/yori-relay?rev=71a5038d9229605e14f248dd48c01c3dcafdb2d5#71a5038d9229605e14f248dd48c01c3dcafdb2d5"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3406,6 +3405,7 @@ dependencies = [
  "postcard",
  "prost",
  "quinn",
+ "quinn-proto",
  "ring",
  "rustls",
  "rustls-native-certs",

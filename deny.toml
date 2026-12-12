@@ -58,4 +58,6 @@ highlight = "all"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# Temporary, with the workspace's [patch.crates-io]: the relay protocol
+# from its feature branch until it is published.
+allow-git = ["https://github.com/yori-project/yori-relay"]
