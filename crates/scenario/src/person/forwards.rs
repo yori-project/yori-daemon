@@ -58,7 +58,7 @@ impl Forward {
         format!("{}:{}", self.machine, self.port)
     }
 
-    fn here(&self) -> SocketAddr {
+    pub(super) fn here(&self) -> SocketAddr {
         SocketAddr::new(forwards_listen_at().into(), self.local)
     }
 }
