@@ -11,8 +11,8 @@ use super::slot::Slot;
 use super::through::{relayed_transport, with_datagrams};
 use super::via::Relayed;
 use super::{
-    Alpn, Asks, Connection, Counts, Listener, Remote, Reopens, Said, Timers, Told, Via, agreed_to_move, canonical,
-    handshake_time, probes_when_asked, transport,
+    Alpn, Asks, CONNECTION_WINDOW, Connection, Counts, Listener, Remote, Reopens, Said, Timers, Told, Via,
+    agreed_to_move, canonical, handshake_time, probes_when_asked, transport,
 };
 use crate::key::{DeviceKey, PublicKey};
 use crate::relay::AtRelay;
@@ -240,7 +240,7 @@ impl Accepting {
             self.controllers.inner.choose(super::forward::congestion());
         }
         let relayed = self.came.relayed().map(|remote| Relayed { remote, _closing: closing });
-        let told = Arc::new(Told { relayed, session, ..Told::default() });
+        let told = Arc::new(Told { relayed, session, ..Told::new(CONNECTION_WINDOW) });
         let probing = probes_when_asked(&conn, &told, self.controllers.asks);
         Connection {
             inner: conn,

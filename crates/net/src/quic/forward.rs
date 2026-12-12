@@ -73,13 +73,21 @@ impl Carries {
         }
     }
 
+    /// A dialed connection's receive window, for all it carries.
+    pub(super) fn receive_window(self) -> u32 {
+        match self {
+            Carries::Protocol => super::CONNECTION_WINDOW,
+            Carries::Forwards => CONNECTION_WINDOW,
+        }
+    }
+
     /// `transport`, a dialer's, as a connection carrying this needs it: a
     /// forward connection's windows, and no stream the machine may open.
     pub(super) fn shape(self, mut transport: quinn::TransportConfig) -> quinn::TransportConfig {
         if self == Carries::Forwards {
             transport
                 .stream_receive_window(quinn::VarInt::from_u32(STREAM_WINDOW))
-                .receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW))
+                .receive_window(quinn::VarInt::from_u32(self.receive_window()))
                 .send_window(u64::from(CONNECTION_WINDOW))
                 .max_concurrent_bidi_streams(quinn::VarInt::from_u32(0))
                 .max_concurrent_uni_streams(quinn::VarInt::from_u32(0));
@@ -94,7 +102,7 @@ impl Connection {
     /// connection's windows. Until then only one could be opened, so a key
     /// the daemon refuses never had more.
     pub fn let_forwards_in(&self) {
-        self.inner.set_receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW));
+        self.told.receive_window.set(&self.inner, CONNECTION_WINDOW);
         self.inner.set_send_window(u64::from(CONNECTION_WINDOW));
         self.inner.set_max_concurrent_bi_streams(quinn::VarInt::from_u32(STREAMS));
     }

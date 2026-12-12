@@ -8,6 +8,7 @@
 
 use super::alpn::{OFFERED, OFFERED_MOVABLE, OFFERED_PAIR};
 use super::answered::Answered;
+use super::forward::Carries;
 use super::moving::handover::{Redial, token_of};
 use super::moving::session::{Held, Session, Underlying};
 use super::{Alpn, Connection, Dialer, NotListening, Through, Told, Via, Watching, agreed_to_move};
@@ -19,7 +20,12 @@ use std::sync::Arc;
 /// `endpoint`, whose machine saying nothing listens there `listening`
 /// hears. One both ends agreed can move is the first of a session, which
 /// holds its endpoint from then on.
-pub(super) fn dialed_straight(answered: Answered, endpoint: quinn::Endpoint, listening: NotListening) -> Connection {
+pub(super) fn dialed_straight(
+    answered: Answered,
+    endpoint: quinn::Endpoint,
+    listening: NotListening,
+    carries: Carries,
+) -> Connection {
     let Answered { conn, peer, alpn } = answered;
     let started = match alpn {
         Alpn::Yori(major) if agreed_to_move(&conn) => token_of(&conn).map(|token| (token, major)),
@@ -32,7 +38,7 @@ pub(super) fn dialed_straight(answered: Answered, endpoint: quinn::Endpoint, lis
         }
         None => (None, Some(endpoint)),
     };
-    let told = Arc::new(Told { session, ..Told::default() });
+    let told = Arc::new(Told { session, ..Told::new(carries.receive_window()) });
     // For as long as the connection is kept: its machine saying so
     // later is passed on, each time, to whoever holds it. It ends
     // nothing here: it proves nothing.

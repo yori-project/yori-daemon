@@ -1,9 +1,6 @@
 //! What can be asked of a connection from elsewhere while it is served.
 
-use super::{
-    CONNECTION_WINDOW, MAX_REASON, REFUSED, REOPEN_BYTES, REOPEN_FOR, Remote, Reopen, Reopening, Told, frames_in,
-    looking,
-};
+use super::{MAX_REASON, REFUSED, REOPEN_BYTES, REOPEN_FOR, Remote, Reopen, Reopening, Told, frames_in, looking};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -99,14 +96,8 @@ impl Path {
         self.ask_for_an_ack();
     }
 
-    /// quinn has no ping to ask for; a byte more of the connection's
-    /// receive window is a MAX_DATA frame, which the other end must
-    /// acknowledge (the byte is held back from the next credit, so the
-    /// window stays as it was). Each call also wakes the connection.
     fn ask_for_an_ack(&self) {
-        let conn = self.conn();
-        conn.set_receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW - 1));
-        conn.set_receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW));
+        self.1.receive_window.ask_for_an_ack(&self.conn());
     }
 
     /// What its congestion controller shares ([`Reopening`]).
