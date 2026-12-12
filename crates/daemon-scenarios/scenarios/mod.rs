@@ -149,10 +149,11 @@ fn session_chat() -> [&'static Scenario; 5] {
 }
 
 /// A terminal's ports, and a machine's ports forwarded to this device.
-fn forwards() -> [&'static Scenario; 7] {
+fn forwards() -> [&'static Scenario; 8] {
     [
         &forwards::AN_OWNERS_DEVICE_FORWARDS_A_MACHINES_PORT_AND_A_MEMBERS_IS_REFUSED,
         &forwards::A_SERVER_AT_EITHER_LOOPBACK_ADDRESS_IS_REACHED,
+        &forwards::A_TERMINAL_DRIVEN_WHILE_A_FORWARD_DOWNLOADS_ECHOES_AS_PROMPTLY,
         &forwards::A_FORWARD_GOES_THROUGH_A_RELAY_AND_DIALS_AGAIN_ONCE_ITS_CONNECTION_ENDED,
         &forwards::A_FORWARD_LISTENS_AT_THE_MACHINES_PORT_WHEN_FREE_AND_SAYS_WHEN_IT_ISNT,
         &forwards::A_FORWARD_OUTLIVES_ITS_SERVERS_RESTART_AND_ITS_DAEMONS_UNTIL_STOPPED,

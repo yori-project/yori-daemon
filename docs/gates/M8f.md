@@ -137,7 +137,8 @@ What a forward could slow, and what keeps each apart:
   the shaped link, from the baseline measured first, and the number it
   holds is recorded here for the owner (Open during build, row 1).
 - **Proven by:** the echo test above, with its baseline; S-143: a terminal
-  driven while a forward downloads.
+  driven while a forward downloads (`scenarios/forwards.rs`, over a link
+  of the run's network passing 20 Mbit/s each way).
 
 ### Q5. Does anything cap how fast a forward goes?
 
