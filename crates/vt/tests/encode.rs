@@ -52,7 +52,14 @@ fn arrows_and_editing_keys_in_normal_and_application_cursor_mode() {
         (KeyEvent::press(Key::PageDown), b"\x1b[6~"),
         (with(Key::ArrowUp, Mods::SHIFT), b"\x1b[1;2A"),
         (with(Key::ArrowRight, Mods::CTRL), b"\x1b[1;5C"),
+        #[cfg(not(target_os = "macos"))]
         (with(Key::ArrowLeft, Mods::ALT), b"\x1b[1;3D"),
+        #[cfg(target_os = "macos")]
+        (with(Key::ArrowLeft, Mods::ALT), b"\x1bb"),
+        #[cfg(target_os = "macos")]
+        (with(Key::ArrowRight, Mods::ALT), b"\x1bf"),
+        #[cfg(target_os = "macos")]
+        (with(Key::Delete, Mods::ALT), b"\x1bd"),
     ];
     table(&mut keys_after(b""), normal);
 
@@ -157,6 +164,19 @@ fn option_as_alt_on_the_mac() {
     table(&mut keys, &[(option_b(left), b"\x1bb"), (option_b(right), "∫".as_bytes())]);
     keys.set_option_as_alt(OptionAsAlt::Both);
     table(&mut keys, &[(option_b(left), b"\x1bb"), (option_b(right), b"\x1bb")]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_option_word_keys_follow_the_protocol_when_asked() {
+    let cases: &[(KeyEvent, &[u8])] = &[
+        (with(Key::ArrowLeft, Mods::ALT), b"\x1b[1;3D"),
+        (with(Key::ArrowRight, Mods::ALT), b"\x1b[1;3C"),
+        (with(Key::Delete, Mods::ALT), b"\x1b[3;3~"),
+    ];
+    table(&mut keys_after(b"\x1b[>1u"), cases);
+    table(&mut keys_after(b"\x1b[>4;2m"), cases);
+    table(&mut keys_after(b""), &[(with(Key::ArrowLeft, Mods::ALT.and(Mods::SHIFT)), b"\x1b[1;4D")]);
 }
 
 #[test]
