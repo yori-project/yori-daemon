@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinSet;
-use yori_net::quic::forward::{NotOpened, Refusal, carry};
+use yori_net::quic::forward::{Refusal, carry};
 
 /// How long a forward waits to accept again after its listener failed
 /// for want of what the system has to spare: long enough that the loop
@@ -57,21 +57,18 @@ struct Carrying {
 impl Carrying {
     /// Carry `tcp` to the port on the machine, dialing it if its forward
     /// connection ended: reset at once if it can't be, or the machine
-    /// refuses it, so the program is told at once.
+    /// refuses it, so the program is told at once. Whether the port
+    /// listens is found as the machine answers, however long the TCP
+    /// connection lasts after.
     async fn carry(self, tcp: TcpStream) {
         let Some(connection) = self.connection().await else { return reset(tcp) };
         let stream = match connection.open_forward(self.at.1).await {
             Ok(stream) => stream,
             Err(_) => return reset(tcp),
         };
-        let listening = match carry(tcp, stream).await {
-            Ok(_) => true,
-            Err(NotOpened::Refused(Refusal::NotListening)) => false,
-            Err(_) => return,
-        };
-        if let Some(daemon) = self.me.upgrade() {
-            daemon.forwards.found(&self.listening, listening);
-        }
+        let (me, listening) = (self.me.clone(), self.listening.clone());
+        let stream = stream.telling_its_answer(move |answer| answered(&me, &listening, answer));
+        let _ = carry(tcp, stream).await;
     }
 
     /// The machine's forward connection, dialed if it must be. Why one
@@ -80,6 +77,19 @@ impl Carrying {
     async fn connection(&self) -> Option<Arc<yori_net::quic::Connection>> {
         let daemon = self.me.upgrade()?;
         self.to.connection(|| daemon.dial_forward(self.at.0)).await.ok()
+    }
+}
+
+/// The machine answered a TCP connection to a forward's port: whether
+/// something listens there, where the answer says.
+fn answered(me: &Weak<Daemon>, listening: &Listening, answer: Result<(), Refusal>) {
+    let now = match answer {
+        Ok(()) => true,
+        Err(Refusal::NotListening) => false,
+        Err(_) => return,
+    };
+    if let Some(daemon) = me.upgrade() {
+        daemon.forwards.found(listening, now);
     }
 }
 

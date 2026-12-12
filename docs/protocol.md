@@ -1742,8 +1742,13 @@ forward is the daemon's, so it outlives the client that asked for it.
 - **`Forwards`**: answered `ForwardList { forwards }`, each a
   `ForwardInfo { machine, key, port, local, listening }`: the machine's
   name in this home (its short fingerprint when it has none), its key,
-  the port there and here, and whether the port listened when a TCP
-  connection last tried it. A forward whose port doesn't listen stays,
+  the port there and here, and whether the port listened when the
+  machine last answered a TCP connection to it: found as each answer
+  comes (the machine took it, or refused it with nothing listening
+  there), in the order they come, however long each connection lasts
+  after, so one that lasts (a websocket, a keep-alive) taken after a
+  server restarted says it listens at once, and a connection to a server
+  that has gone ending later changes nothing. A forward whose port doesn't listen stays,
   and each TCP connection to it is reset at once, so a server that
   restarts is reached at the same address.
 - **Told**: `forwards_changed` (a `ForwardList`, no id) to every

@@ -67,8 +67,12 @@ pub async fn carry(tcp: TcpStream, stream: ForwardStream) -> Result<Carried, Not
     };
     match cut {
         Cut::NotOpened(why) => Err(why),
-        Cut::Writing(why) if answer == Answer::Awaited => Err(why),
-        Cut::Lost(ended) if answer == Answer::Awaited => Err(NotOpened::Ended(ended)),
+        Cut::Writing(why) if answer.is_awaited() => {
+            let refused = Err(why);
+            answer.read(&refused);
+            refused
+        }
+        Cut::Lost(ended) if answer.is_awaited() => Err(NotOpened::Ended(ended)),
         Cut::Writing(_) | Cut::Lost(_) | Cut::Carrying => Ok(carried),
     }
 }
@@ -115,9 +119,10 @@ async fn down(
     tcp: &mut WriteHalf<'_>,
     received: &mut u64,
 ) -> Result<(), Cut> {
-    if *answer == Answer::Awaited {
-        read_frame::<wire::Opened>(recv).await.map_err(Cut::NotOpened)?;
-        *answer = Answer::Given;
+    if answer.is_awaited() {
+        let read = read_frame::<wire::Opened>(recv).await;
+        answer.read(&read);
+        read.map_err(Cut::NotOpened)?;
     }
     loop {
         match recv.read_chunk(CHUNK, true).await {

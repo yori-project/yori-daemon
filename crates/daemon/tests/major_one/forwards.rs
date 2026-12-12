@@ -286,3 +286,45 @@ async fn a_key_that_is_an_owner_no_more_has_its_forward_connection_closed_and_ev
     let mut next = program_at(Ipv4Addr::LOCALHOST.into(), forward.local).await;
     assert_eq!(read_to_end(&mut next).await.map_err(|e| e.kind()), Err(std::io::ErrorKind::ConnectionReset));
 }
+
+#[tokio::test]
+async fn a_forward_listens_as_its_machine_last_answered_however_long_each_tcp_connection_lasts() {
+    let mut home = a_laptop_and_its_studio().await;
+    let (server, port) = a_server_taking_connections().await;
+    let forward = forwarded_past_its_try(&mut home.at_laptop, &server, port).await;
+    let here = Ipv4Addr::LOCALHOST.into();
+    // A connection that lasts, as a websocket's or a keep-alive's does.
+    let mut lasting = program_at(here, forward.local).await;
+    let (at_server, _) = timeout(WAIT, server.accept()).await.unwrap().unwrap();
+    // The server goes: the next connection is refused.
+    drop(server);
+    let mut refused = program_at(here, forward.local).await;
+    assert_eq!(read_to_end(&mut refused).await.map_err(|e| e.kind()), Err(std::io::ErrorKind::ConnectionReset));
+    assert!(listens_within(&mut home.at_laptop, port, false, WAIT).await, "refused");
+    // The lasting one ends after that refusal: its answer came before.
+    drop(at_server);
+    lasting.shutdown().await.unwrap();
+    read_to_end(&mut lasting).await.unwrap();
+    assert!(!listens_within(&mut home.at_laptop, port, true, STALLED).await, "said listening as an older one ended");
+    // The server is back, and takes a connection that lasts: it listens
+    // from the machine's answer on, not from that connection's end.
+    let server = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    let _lasting = program_at(here, forward.local).await;
+    let _at_server = timeout(WAIT, server.accept()).await.unwrap().unwrap();
+    assert!(listens_within(&mut home.at_laptop, port, true, WAIT).await, "not listening while it carries one");
+}
+
+/// Whether the forward of `port` on the studio says, within `within`,
+/// that its port listens as `now` says.
+async fn listens_within(one: &mut One, port: u16, now: bool, within: Duration) -> bool {
+    let said =
+        eventually(within, async || match one.ask(|id| ClientMsg::Forwarding(ForwardAsk::Forwards { id })).await {
+            ServerMsg::Forwarding(ForwardTold::Forwards { forwards, .. })
+                if forwards.iter().any(|f| f.port == port && f.listening == now) =>
+            {
+                Ok(())
+            }
+            other => Err(other),
+        });
+    said.await.is_ok()
+}

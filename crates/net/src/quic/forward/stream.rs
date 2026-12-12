@@ -91,12 +91,41 @@ pub struct ForwardStream {
 }
 
 /// Whether the machine's first frame is still to be read off the stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answer {
-    /// The dialer's end, before the machine said it took the connection.
-    Awaited,
+    /// The dialer's end, before the machine said it took the connection:
+    /// who hears its answer, if anyone ([`ForwardStream::telling_its_answer`]).
+    Awaited(Option<Hears>),
     /// Said, or this is the machine's end.
     Given,
+}
+
+/// Who hears the machine's answer: `Ok` once it took the TCP connection,
+/// or why it refused it.
+type Hears = Box<dyn FnOnce(Result<(), Refusal>) + Send>;
+
+impl Answer {
+    pub(super) fn is_awaited(&self) -> bool {
+        matches!(self, Answer::Awaited(_))
+    }
+
+    /// `read` came off the stream while the answer is awaited: the
+    /// machine's `Opened`, or how the stream ended. Either answer is told
+    /// to who hears it, once, as it comes; `Opened` gives it. A stream
+    /// lost with its connection is no answer.
+    pub(super) fn read<T>(&mut self, read: &Result<T, NotOpened>) {
+        let Answer::Awaited(hears) = self else { return };
+        let said = match read {
+            Ok(_) => Ok(()),
+            Err(NotOpened::Refused(refusal)) => Err(*refusal),
+            Err(NotOpened::Ended(_)) => return,
+        };
+        if let Some(hears) = hears.take() {
+            hears(said);
+        }
+        if said.is_ok() {
+            *self = Answer::Given;
+        }
+    }
 }
 
 impl ForwardStream {
@@ -108,18 +137,31 @@ impl ForwardStream {
     ) -> Result<ForwardStream, NotOpened> {
         let open = framed(&wire::Open { port: port.into() });
         send.write_all(&open).await.map_err(not_written)?;
-        Ok(ForwardStream { send, recv, answer: Answer::Awaited, connection: connection.clone() })
+        Ok(ForwardStream { send, recv, answer: Answer::Awaited(None), connection: connection.clone() })
+    }
+
+    /// The dialer's end: `hears` is told the machine's answer the moment
+    /// it is read ([`ForwardStream::answered`], or [`carry`](super::carry)
+    /// as it carries): whether the machine took the TCP connection or why
+    /// it refused it, never more than once, and not at all if the forward
+    /// connection ends first. So answers are heard in the order they come,
+    /// however long each TCP connection lasts after.
+    pub fn telling_its_answer(mut self, hears: impl FnOnce(Result<(), Refusal>) + Send + 'static) -> ForwardStream {
+        if self.answer.is_awaited() {
+            self.answer = Answer::Awaited(Some(Box::new(hears)));
+        }
+        self
     }
 
     /// Whether the machine took the TCP connection: read off the stream
     /// once, before any byte from the machine.
     pub async fn answered(&mut self) -> Result<(), NotOpened> {
-        if self.answer == Answer::Given {
+        if !self.answer.is_awaited() {
             return Ok(());
         }
-        let _opened: wire::Opened = read_frame(&mut self.recv).await?;
-        self.answer = Answer::Given;
-        Ok(())
+        let read = read_frame::<wire::Opened>(&mut self.recv).await;
+        self.answer.read(&read);
+        read.map(|_| ())
     }
 
     /// End it as a TCP client with nothing to say ends its connection:
