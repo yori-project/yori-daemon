@@ -22,7 +22,7 @@ fn build() -> BuildInfo {
     }
 }
 
-fn terminal(id: u64, number: u32) -> TerminalInfo {
+pub(crate) fn terminal(id: u64, number: u32) -> TerminalInfo {
     TerminalInfo {
         id,
         number,
@@ -68,6 +68,8 @@ fn session() -> SessionInfo {
             watching: vec![0x9e37_79b9_7f4a_7c15],
             driving: vec![0x9e37_79b9_7f4a_7c15],
             you: true,
+            counted_as: None,
+            this_connection: false,
         }],
         terminals: vec![
             terminal(0x9e37_79b9_7f4a_7c15, 1),
@@ -126,7 +128,7 @@ fn every_change() -> Vec<Change> {
         Change::SessionRemoved { session: 7 },
         Change::Member { session: 7, member: session().members[0].clone() },
         Change::MemberLeft { session: 7, member: 3 },
-        Change::TerminalRemoved { session: 7, terminal: 0x9e37_79b9_7f4a_7c15 },
+        Change::TerminalRemoved { session: 7, terminal: 0x9e37_79b9_7f4a_7c15, by: None },
         Change::Structure { session: 7, structure: structure() },
         Change::Structure { session: 7, structure: Structure::default() },
         Change::Pins(pins()),
@@ -140,8 +142,8 @@ fn every_change() -> Vec<Change> {
     ];
     for state in [
         TerminalState::Running,
-        TerminalState::Exited { code: Some(2) },
-        TerminalState::Exited { code: None },
+        TerminalState::Exited { code: Some(2), ended_by: None },
+        TerminalState::Exited { code: None, ended_by: None },
         TerminalState::Unreachable,
         TerminalState::Lost,
         TerminalState::LostKept,
@@ -437,13 +439,13 @@ fn file() -> FileInfo {
 }
 
 fn a_person(name: &str, you: bool) -> Person {
-    Person { name: name.into(), fingerprint: Some(fp()), you }
+    Person { name: name.into(), fingerprint: Some(fp()), you, this_device: false }
 }
 
 /// A history entry of every kind.
 fn every_history_entry() -> Vec<HistoryEntry> {
     let kai = || a_person("kai", false);
-    let here = || Person { name: "alice".into(), fingerprint: None, you: true };
+    let here = || Person { name: "alice".into(), fingerprint: None, you: true, this_device: false };
     let moved = ControlMove { from: Some(here()), to: Some(kai()), how: ControlHow::Handed { by: here() } };
     let what = vec![
         Happened::Dropped { entries: 1000 },
@@ -480,8 +482,8 @@ fn every_history_entry() -> Vec<HistoryEntry> {
             conversation: Some(Conversation { program: "an-agent".into(), id: "c-1".into() }),
             folder: Some("/src/api/web".into()),
         },
-        Happened::TerminalEnded { terminal: 5, address: "api/2".into(), code: Some(0) },
-        Happened::TerminalEnded { terminal: 5, address: "api/2".into(), code: None },
+        Happened::TerminalEnded { terminal: 5, address: "api/2".into(), code: Some(0), by: None },
+        Happened::TerminalEnded { terminal: 5, address: "api/2".into(), code: None, by: None },
         Happened::TerminalLost { terminal: 6, address: "api/3".into() },
         Happened::TerminalRemoved { terminal: 5, address: "api/2".into(), by: Some(kai()) },
         Happened::TerminalRemoved { terminal: 6, address: "api/3".into(), by: None },

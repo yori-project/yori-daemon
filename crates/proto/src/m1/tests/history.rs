@@ -21,7 +21,7 @@ fn told(id: u64, message: FromDaemon) -> Vec<u8> {
 }
 
 fn kai() -> wire::Person {
-    wire::Person { name: "kai".into(), fingerprint: Some(vec![7; 8]), you: false }
+    wire::Person { name: "kai".into(), fingerprint: Some(vec![7; 8]), you: false, this_device: false }
 }
 
 fn entry(number: u64, what: Option<What>) -> wire::HistoryEntry {

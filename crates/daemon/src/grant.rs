@@ -190,6 +190,28 @@ impl RecordedStarter {
     }
 }
 
+/// Who ended a terminal's program, as the daemon keeps it: the device
+/// their end came from and the name they had here then. Kept in the
+/// terminal's record while its program runs, and in its entry in
+/// `sessions.state` once it exited; who it shows is decided from it as
+/// a starter's is ([`crate::Daemon::starter_shown`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ender {
+    pub device: Starter,
+    pub name: String,
+}
+
+impl Ender {
+    /// Who ended a terminal, as a file keeps them: their device, read as a
+    /// starter is, and the name they had here then. Nobody unless a device
+    /// is named (one this build can't name ended it, as far as anyone is
+    /// told, by itself).
+    pub(crate) fn kept(device: Option<RecordedStarter>, name: Option<String>) -> Option<Ender> {
+        let device = device.and_then(RecordedStarter::starter)?;
+        Some(Ender { device, name: name.unwrap_or_default() })
+    }
+}
+
 /// Where a connection was made from: a fact of its own, since a call from
 /// a terminal that is gone is still a call from inside a terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

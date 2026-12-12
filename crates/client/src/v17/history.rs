@@ -71,8 +71,8 @@ pub(crate) fn entry(e: proto::HistoryEntry) -> HistoryEntry {
                 folder: folder.map(std::path::PathBuf::from),
             }
         }
-        proto::Happened::TerminalEnded { terminal: t, address, code } => {
-            Happened::TerminalEnded { terminal: terminal(t), address, code }
+        proto::Happened::TerminalEnded { terminal: t, address, code, by } => {
+            Happened::TerminalEnded { terminal: terminal(t), address, code, by: by.map(person) }
         }
         proto::Happened::TerminalLost { terminal: t, address } => {
             Happened::TerminalLost { terminal: terminal(t), address }

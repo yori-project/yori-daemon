@@ -57,6 +57,11 @@ message TerminalsFile {
     // its program starts. Absent: nobody named (a build before M4, or a
     // record of a release that didn't keep it): this machine's owner.
     Starter starter = 14;
+    // Who ended its program, while it hasn't exited yet: their device and
+    // the name they had here then, written before the end is sent to its
+    // holder. Absent: nobody has.
+    Starter ending_by = 15;
+    optional string ending_name = 16;
 
     // A program's Unix session: its leader's pid, and when the leader
     // started.

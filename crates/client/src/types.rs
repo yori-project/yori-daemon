@@ -2,6 +2,7 @@
 //! members and an attachment's events. None of them is `yori-proto`'s, so
 //! a protocol change stays inside this crate.
 
+mod checked_end;
 mod control;
 mod event;
 mod exec;
@@ -12,6 +13,7 @@ mod nearby;
 mod pairing;
 mod terminal;
 
+pub use checked_end::{CheckedEnd, PersonId, Watcher};
 pub use control::{ControlHow, ControlMove, Person};
 pub use event::{AskEnd, Event};
 pub use exec::{Exec, ExecOutput};
@@ -177,6 +179,12 @@ pub struct Member {
     /// an older daemon, as this crate can tell: this connection, or both
     /// owners.
     pub is_you: bool,
+    /// Whom a checked end from this connection counts them as, and what
+    /// it calls them, as the daemon sent it in this listing: `None` from a
+    /// daemon before [`Feature::CheckedEnd`], and in a terminal's presence.
+    pub counted_as: Option<Watcher>,
+    /// It is this very connection, as this listing says.
+    pub this_connection: bool,
 }
 
 /// One session and its terminals, in the order they were started.

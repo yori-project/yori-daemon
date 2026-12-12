@@ -29,6 +29,8 @@ fn no_other_notice_reads_as_input_taken_again() {
         include_str!("../connection.rs"),
         include_str!("../credit.rs"),
         include_str!("../ended.rs"),
+        include_str!("../ending.rs"),
+        include_str!("../checked_end.rs"),
         include_str!("../forward.rs"),
         include_str!("../grant_checks.rs"),
         include_str!("../handover.rs"),
@@ -59,6 +61,7 @@ fn no_other_notice_reads_as_input_taken_again() {
         include_str!("../terminal/asks.rs"),
         include_str!("../terminal/control.rs"),
         include_str!("../terminal/create.rs"),
+        include_str!("../terminal/ending.rs"),
         include_str!("../terminal/event.rs"),
         include_str!("../terminal/input.rs"),
         include_str!("../terminal/listing.rs"),
@@ -399,6 +402,7 @@ fn state() -> State {
         token_hash: None,
         answers_from: 0,
         exiting: false,
+        end_sent: None,
         exit_order: None,
         asks: Vec::new(),
         not_now: Vec::new(),
@@ -512,4 +516,79 @@ async fn a_history_is_written_out_off_the_lock_once_per_state_and_size() {
     s.applied += 1;
     s.history(100).bytes().await;
     assert_eq!(built(&s), 4);
+}
+
+fn alice_ended() -> EndedBy {
+    let shown = yori_proto::Person { name: "alice".into(), fingerprint: None, you: true, this_device: false };
+    EndedBy { ender: crate::grant::Ender { device: crate::grant::Starter::ThisMachine, name: "alice".into() }, shown }
+}
+
+/// An end sent on one link, its holder reached again on another while the
+/// program still runs: the end may never have reached it, so nobody is
+/// noted as ending it; reached on the same link, or once it has exited,
+/// the ender stays.
+#[test]
+fn an_ender_is_forgotten_only_when_its_holder_is_reached_on_another_link_while_running() {
+    let (sent_on, other) = (Link::ended(), Link::ended());
+    let sent = || Some(ending::EndSent::new(alice_ended(), &sent_on));
+    let mut running = State { end_sent: sent(), ..state() };
+    ending::reached_on(&mut running, &sent_on);
+    assert!(running.end_sent.is_some(), "the same link");
+    ending::reached_on(&mut running, &other);
+    assert!(running.end_sent.is_none(), "another link, running");
+    let mut exited = State { end_sent: sent(), ended: Some(Ending::Exited(Some(0))), ..state() };
+    ending::reached_on(&mut exited, &other);
+    assert!(exited.end_sent.is_some(), "another link, exited");
+}
+
+/// An end its program can't be told is refused before anything is noted
+/// for it: unreachable, or ended.
+#[test]
+fn an_end_that_cant_be_told_is_refused_before_its_ender_is_noted() {
+    let place = Place { session: 1, session_name: "pair".into(), id: 9, number: 1, name: None };
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        Link::ended(),
+        1,
+        new_screen(80, 24).unwrap(),
+        0,
+        None,
+    );
+    let noted = std::cell::Cell::new(false);
+    let refused = t.end(Some(&alice_ended()), |_| noted.set(true));
+    assert!(matches!(refused, Err(CannotEnd::Unreachable(_))), "{refused:?}");
+    t.state.lock().unwrap().exiting = true;
+    let refused = t.end(Some(&alice_ended()), |_| noted.set(true));
+    assert!(matches!(refused, Err(CannotEnd::Ended(_))), "{refused:?}");
+    assert!(!noted.get() && t.ended_by().is_none());
+}
+
+/// Who ended a program is what its helpers are ended as only once it has
+/// exited: nobody while it runs, and nobody once it was lost.
+#[test]
+fn an_exit_names_who_ended_it_and_a_loss_names_nobody() {
+    let ended_as = |ending: Option<fn(&Terminal)>| {
+        let place = Place { session: 1, session_name: "pair".into(), id: 9, number: 1, name: None };
+        let link = Link::ended();
+        let t = Terminal::new(
+            place,
+            crate::grant::RecordedStarter::Unnamed,
+            "sh".into(),
+            link.clone(),
+            1,
+            new_screen(80, 24).unwrap(),
+            0,
+            None,
+        );
+        t.state.lock().unwrap().end_sent = Some(ending::EndSent::new(alice_ended(), &link));
+        if let Some(end) = ending {
+            end(&t);
+        }
+        t.exit_ended_by().map(|b| b.ender.name)
+    };
+    assert_eq!(ended_as(None), None, "still running");
+    assert_eq!(ended_as(Some(|t| t.exited(Some(129)))), Some("alice".to_string()), "exited");
+    assert_eq!(ended_as(Some(|t| t.lost())), None, "lost");
 }

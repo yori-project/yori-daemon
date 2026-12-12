@@ -168,9 +168,10 @@ fn entry_json(e: &HistoryEntry, session: &str) -> serde_json::Value {
             "conversation": conversation.as_ref().map(|c| json!({ "program": c.program, "id": c.id })),
             "folder": folder.as_ref().map(|f| f.to_string_lossy())
         }),
-        Happened::TerminalEnded { terminal, address, code } => {
-            json!({ "kind": "terminal-ended", "terminal": terminal.to_string(), "address": address, "code": code })
-        }
+        Happened::TerminalEnded { terminal, address, code, by } => json!({
+            "kind": "terminal-ended", "terminal": terminal.to_string(), "address": address, "code": code,
+            "by": opt_person(by)
+        }),
         Happened::TerminalLost { terminal, address } => {
             json!({ "kind": "terminal-lost", "terminal": terminal.to_string(), "address": address })
         }
@@ -212,8 +213,13 @@ mod tests {
 
     #[test]
     fn an_entry_exports_its_values_and_its_line() {
-        let kai = Person { name: "kai".into(), fingerprint: Fingerprint::parse("4f2c91d077aba91e"), is_you: false };
-        let laptop = Person { name: "laptop".into(), fingerprint: None, is_you: true };
+        let kai = Person {
+            name: "kai".into(),
+            fingerprint: Fingerprint::parse("4f2c91d077aba91e"),
+            is_you: false,
+            is_this_device: false,
+        };
+        let laptop = Person { name: "laptop".into(), fingerprint: None, is_you: true, is_this_device: false };
         let e = HistoryEntry {
             number: 12,
             at: 1_794_373_327_000,
@@ -231,6 +237,25 @@ mod tests {
         assert_eq!((o["number"].as_u64(), o["at"].as_u64()), (Some(12), Some(1_794_373_327_000)));
         assert_eq!(o["text"], "kai took control of api/1 from laptop");
         assert_eq!(o["session"], "api");
+    }
+
+    #[test]
+    fn an_end_exports_who_ended_it_and_none_when_it_ended_by_itself() {
+        let ended = |by| HistoryEntry {
+            number: 4,
+            at: 1,
+            what: Happened::TerminalEnded {
+                terminal: TerminalId::new("#0000000000000007"),
+                address: "api/2".into(),
+                code: Some(129),
+                by,
+            },
+        };
+        let kai = Person { name: "kai".into(), fingerprint: None, is_you: false, is_this_device: false };
+        let o = entry_json(&ended(Some(kai)), "api");
+        assert_eq!(o["by"], serde_json::json!({ "name": "kai", "fingerprint": null, "you": false }));
+        assert_eq!(o["text"], "kai ended api/2 (exit 129)");
+        assert!(entry_json(&ended(None), "api")["by"].is_null());
     }
 
     #[test]

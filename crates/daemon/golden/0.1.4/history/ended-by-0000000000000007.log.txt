@@ -1,0 +1,2 @@
+HistoryEntry { number: 1, at: 1765000000000, what: TerminalEnded { terminal: 1, address: "api/1", code: Some(129), by: Some(Person { name: "kai", fingerprint: Some(Fingerprint([79, 79, 79, 79, 79, 79, 79, 79])), you: false, this_device: false }) } }
+HistoryEntry { number: 2, at: 1765000000000, what: TerminalEnded { terminal: 1, address: "api/1", code: Some(129), by: Some(Person { name: "studio", fingerprint: None, you: true, this_device: false }) } }

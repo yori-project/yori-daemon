@@ -2,6 +2,7 @@
 //! attached on a channel of its own, each message on a channel, what a
 //! connection says it looks at, and a session's history.
 
+use crate::Daemon;
 use crate::catch_up::send_events;
 use crate::conn::{Channel, Conn, Lane};
 use crate::credit::Credit;
@@ -9,7 +10,6 @@ use crate::events::Begun;
 use crate::forward::forward;
 use crate::task_guard::TaskGuard;
 use crate::terminal::{Ending, Joining, Terminal, held_size, unreachable_why};
-use crate::{Daemon, events};
 use anyhow::{Result, bail};
 use std::sync::Arc;
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
@@ -37,7 +37,7 @@ impl Daemon {
         if let Some(mut before) = before {
             before.stop().await;
         }
-        let who = events::Subscriber { id: conn.id, grant: conn.grant.clone(), person: conn.person() };
+        let who = conn.subscriber();
         let (wake, begun) = self.events.subscribe_as(who, only, after);
         let answer = match begun {
             Begun::Resumed { seq } => vec![ServerMsg::Resumed { id, seq }],
@@ -100,13 +100,19 @@ impl Daemon {
         // of milliseconds): the channel's forwarder writes it out, on a
         // blocking thread, before it sends anything, so nothing between
         // watching and opening the channel waits.
-        let Joining { screen, history, size: (cols, rows), approximate, unreachable, ended, agent, events } =
-            found.watch(conn.id, conn.who(role), conn.person(), conn.keyed(), cols, rows, lines)?;
-        // (`watch` told its watchers who is here and the size, under its
+        // (`watch` tells its watchers who is here and the size, under its
         // lock; joining the session tells the watchers of its other
         // terminals, if this connection is new there. A refused attach
-        // changes neither.)
-        self.sessions.lock().unwrap().join(found.session(), conn.id, conn.who(role));
+        // changes neither.) Both under the sessions' lock, as a checked end
+        // decides: it never finds a watcher its asker's listing doesn't
+        // have as a member.
+        let Joining { screen, history, size: (cols, rows), approximate, unreachable, ended, agent, events } = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let joining = found.watch(conn.id, conn.who(role), conn.person(), conn.keyed(), cols, rows, lines)?;
+            self.stops.ending.before_joining();
+            sessions.join(found.session(), conn.id, conn.who(role));
+            joining
+        };
         self.stops.after_join().await;
         let credit = Credit::new();
         // The redraw goes whole, even if it is bigger than the window; with

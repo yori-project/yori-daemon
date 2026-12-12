@@ -83,7 +83,7 @@ pub(crate) fn listing(list: &[SessionInfo]) -> Vec<String> {
 /// One terminal's line in `yori ls`, under its session `s`.
 fn terminal_line(s: &SessionInfo, t: &TerminalInfo) -> String {
     let mut who = attached(s, t);
-    push_state(&mut who, t.state);
+    push_state(&mut who, &t.state);
     if t.keep && t.state != TerminalState::LostKept {
         who.push_str(", kept");
     }
@@ -104,12 +104,12 @@ fn attached(s: &SessionInfo, t: &TerminalInfo) -> String {
 }
 
 /// What a terminal's state adds to its line, where it isn't running.
-fn push_state(who: &mut String, state: TerminalState) {
+fn push_state(who: &mut String, state: &TerminalState) {
     match state {
         TerminalState::Running => {}
         TerminalState::Unreachable => who.push_str(", unreachable (its holder isn't answering)"),
-        TerminalState::Exited { code: Some(code) } => who.push_str(&format!(", exited with code {code}")),
-        TerminalState::Exited { code: None } => who.push_str(", exited"),
+        TerminalState::Exited { code: Some(code), .. } => who.push_str(&format!(", exited with code {code}")),
+        TerminalState::Exited { code: None, .. } => who.push_str(", exited"),
         TerminalState::Lost => who.push_str(", lost (its holder stopped)"),
         TerminalState::LostKept => who.push_str(", lost (kept): comes back as a shell when the daemon next starts"),
     }

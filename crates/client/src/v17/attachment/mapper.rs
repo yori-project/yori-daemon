@@ -263,6 +263,9 @@ impl Mapper {
                 fingerprint: m.fingerprint.map(|f| Fingerprint(f.0)),
                 role: role(m.role),
                 is_you: m.you || id == self.me,
+                // A presence names nobody for a checked end: the listing does.
+                counted_as: None,
+                this_connection: id == self.me,
             },
             None => Member {
                 id: MemberId(id),
@@ -270,6 +273,8 @@ impl Mapper {
                 fingerprint: None,
                 role: Role::Editor,
                 is_you: id == self.me,
+                counted_as: None,
+                this_connection: id == self.me,
             },
         }
     }
@@ -324,7 +329,8 @@ impl Mapper {
 
 /// Someone, as control news names them, in the client's types.
 pub(crate) fn person(p: proto::Person) -> Person {
-    Person { name: p.name, fingerprint: p.fingerprint.map(|f| Fingerprint(f.0)), is_you: p.you }
+    let fingerprint = p.fingerprint.map(|f| Fingerprint(f.0));
+    Person { name: p.name, fingerprint, is_you: p.you, is_this_device: p.this_device }
 }
 
 /// How control moved, in the client's types.

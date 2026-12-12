@@ -46,6 +46,16 @@ message Kill {
   string terminal = 1;
 }
 
+// End a terminal's program only if everyone on it but the asker's own
+// connection is among `others`: answered `Done` once it is asked to end,
+// else refused as a value with nothing ended (`watched`: who is on it;
+// `ended`, `not_found`, `not_allowed`, `unreachable`). Permissions as for
+// `Kill`.
+message EndChecked {
+  string terminal = 1;
+  repeated PersonId others = 2;
+}
+
 // Remove an exited terminal from its session's list: answered `Done`.
 message Remove {
   string terminal = 1;
@@ -118,6 +128,8 @@ message TerminalState {
 
   message Exited {
     optional uint32 code = 1;
+    // Who ended it, when a person's end did: none when it ended by itself.
+    Person ended_by = 2;
   }
 }
 

@@ -9,7 +9,7 @@ fn socket() -> legacy::Person {
 }
 
 fn own_socket() -> crate::Person {
-    crate::Person { name: "socket".into(), fingerprint: None, you: true }
+    crate::Person { name: "socket".into(), fingerprint: None, you: true, this_device: false }
 }
 
 /// Each kind of entry that may leave a value out, leaving out all it may,
@@ -69,7 +69,7 @@ fn leaving_out() -> Vec<(legacy::Happened, crate::Happened)> {
         ),
         (
             legacy::Happened::TerminalEnded { terminal: 1, address: address.clone(), code: None },
-            crate::Happened::TerminalEnded { terminal: 1, address: address.clone(), code: None },
+            crate::Happened::TerminalEnded { terminal: 1, address: address.clone(), code: None, by: None },
         ),
         (
             legacy::Happened::TerminalRemoved { terminal: 1, address: address.clone(), by: None },

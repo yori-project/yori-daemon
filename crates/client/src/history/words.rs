@@ -128,10 +128,7 @@ fn invite_ended_line(how: &InviteEnd, by: Option<&Person>) -> String {
 fn terminal_line(what: &Happened) -> String {
     match what {
         Happened::TerminalStarted { address, by, command, .. } => started_line(address, by.as_ref(), command),
-        Happened::TerminalEnded { address, code, .. } => match code {
-            Some(code) => format!("{} ended (exit {code})", at(address)),
-            None => format!("{} ended by a signal", at(address)),
-        },
+        Happened::TerminalEnded { address, code, by, .. } => ended_line(address, *code, by.as_ref()),
         Happened::TerminalLost { address, .. } => format!("{} was lost: its holder stopped", at(address)),
         Happened::TerminalRemoved { address, by, .. } => match by {
             Some(by) => format!("{} removed {}", name(by), at(address)),
@@ -142,6 +139,17 @@ fn terminal_line(what: &Happened) -> String {
             false => format!("{} stopped keeping {}", name(by), at(address)),
         },
         _ => unreachable!("not a terminal's entry: {what:?}"),
+    }
+}
+
+/// A terminal's program ended: by whom, when a person's end did, and its
+/// exit code, when it had one.
+fn ended_line(address: &str, code: Option<u32>, by: Option<&Person>) -> String {
+    match (by, code) {
+        (Some(by), Some(code)) => format!("{} ended {} (exit {code})", name(by), at(address)),
+        (Some(by), None) => format!("{} ended {}", name(by), at(address)),
+        (None, Some(code)) => format!("{} ended (exit {code})", at(address)),
+        (None, None) => format!("{} ended by a signal", at(address)),
     }
 }
 

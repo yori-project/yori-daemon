@@ -88,11 +88,11 @@ impl Daemon {
     }
 
     pub(crate) fn with(config: Config) -> Arc<Self> {
-        let events = Events::new();
-        let history =
-            history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
         // Said once the daemon listens ([`Daemon::limits_said`]).
         let (identity, mut said) = Identity::load(config.home.as_deref().or(config.identity.as_deref()));
+        let events = Events::of_machine(identity.name());
+        let history =
+            history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
         said.extend(config::for_tests_said(&config));
         let (token_key, token_said) = TokenKey::of_home(config.home.as_deref());
         said.extend(token_said);

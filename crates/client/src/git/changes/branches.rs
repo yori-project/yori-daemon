@@ -1,6 +1,7 @@
 //! A repository's branches, as the branch switcher lists them.
 
-use super::{BRANCHES, PRELUDE, no_repository, reason, sh};
+use super::read::no_repository;
+use super::{BRANCHES, PRELUDE, reason, sh};
 use crate::git::READ_TIMEOUT;
 use crate::{Exec, ExecOutput};
 use std::path::{Path, PathBuf};

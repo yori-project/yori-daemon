@@ -19,4 +19,31 @@ message Person {
   optional bytes fingerprint = 2;
   // The same person as the connection told.
   bool you = 3;
+  // The same device as the connection told: this machine's own socket, or
+  // the same key. Only ever told to this machine's owners.
+  bool this_device = 4;
+}
+
+// How a checked end names someone on a terminal: another person, as the
+// daemon counts people, or one connection.
+message PersonId {
+  oneof who {
+    // This machine's owners: one person.
+    Owners owners = 1;
+    // A member, by their key's fingerprint: 8 bytes.
+    bytes member = 2;
+    // One connection, by its member id: each of the asker's own other
+    // connections, and a connection that proved no key and isn't an
+    // owner's.
+    uint64 connection = 3;
+  }
+
+  message Owners {}
+}
+
+// Someone on a terminal as a checked end names them, and what to call
+// them.
+message Watcher {
+  PersonId id = 1;
+  string name = 2;
 }

@@ -86,9 +86,12 @@ fn terminals(what: &Happened) -> What {
                 folder: folder.clone().map(String::into_bytes),
             })
         }
-        Happened::TerminalEnded { terminal, address, code } => {
-            What::TerminalEnded(happened::TerminalEnded { terminal: *terminal, address: address.clone(), code: *code })
-        }
+        Happened::TerminalEnded { terminal, address, code, by } => What::TerminalEnded(happened::TerminalEnded {
+            terminal: *terminal,
+            address: address.clone(),
+            code: *code,
+            by: by.as_ref().map(person),
+        }),
         Happened::TerminalLost { terminal, address } => {
             What::TerminalLost(happened::TerminalAt { terminal: *terminal, address: address.clone() })
         }

@@ -161,6 +161,9 @@ impl Daemon {
             Terminal::exited_at(place, entry.started_by, entry.command, screen, approximate, ended.code, ended.order);
         t.set_parent(entry.parent, entry.outlive);
         t.show_starter(self.starter_shown(entry.started_by, entry.started_name));
+        if let Some(by) = ended.ended_by.and_then(|ender| self.ended_by_of(ender)) {
+            t.restore_ended_by(by);
+        }
         t.started_in(entry.folder);
         let mut sessions = self.sessions.lock().unwrap();
         sessions.exits_after(ended.order);

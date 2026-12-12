@@ -25,7 +25,16 @@ const CATALOG: &str = "docs/testing/stories.md";
 const ROADMAP: &str = "docs/plans/ours.md";
 
 fn ours<'a>(scenarios: &'a [&'static Scenario], holds: Holds<'a>, waiting: Waiting) -> EndCatalog<'a> {
-    EndCatalog { catalog: CATALOG, roadmap: ROADMAP, section: "### Ours", kinds: KINDS, scenarios, holds, waiting }
+    EndCatalog {
+        catalog: CATALOG,
+        roadmap: ROADMAP,
+        section: "### Ours",
+        kinds: KINDS,
+        scenarios,
+        holds,
+        waiting,
+        pending: &[],
+    }
 }
 
 fn problems(scenarios: &[&'static Scenario]) -> Vec<String> {
@@ -77,6 +86,20 @@ fn a_row_of_an_unknown_kind_or_a_missing_section_is_refused() {
     );
     let missing = EndCatalog { section: "### Missing", ..ours(&[], Holds::NotTagged("web"), Waiting::NONE) };
     assert_eq!(rows_of(CATALOG_MD, &missing).err().unwrap(), "docs/testing/stories.md has no \"### Missing\"");
+}
+
+#[test]
+fn a_row_a_later_task_adds_waits_for_it_and_only_until_its_scenario_exists() {
+    let docs = Docs { catalog_md: CATALOG_MD, roadmap_md: "" };
+    let (built, with_two) = ([&SHARES, &SHARES_CLI], [&SHARES, &SHARES_CLI, &TWO]);
+    let pending = |pending| EndCatalog { pending, ..ours(&built, Holds::NotTagged("web"), Waiting::NONE) };
+    assert_eq!(disagreements(&docs, &pending(&[("S-002", "protocol", "T3.9")])), Vec::<String>::new());
+    let end = EndCatalog { scenarios: &with_two, ..pending(&[("S-002", "protocol", "T3.9")]) };
+    assert_eq!(disagreements(&docs, &end), ["S-002 (protocol) exists now: remove it from PENDING (T3.9)"]);
+    assert_eq!(
+        disagreements(&docs, &pending(&[("S-002", "protocol", "T3.9"), ("S-003", "protocol", "T99.1")])),
+        ["PENDING lists S-003 (protocol, T99.1), but no built milestone's row has it"]
+    );
 }
 
 #[test]

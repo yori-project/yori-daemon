@@ -32,10 +32,11 @@ impl Daemon {
                 let what = proto::Happened::TerminalRemoved {
                     terminal: removed.id(),
                     address: removed.address(),
-                    by: Some(by),
+                    by: Some(by.clone()),
                 };
                 d.history.record(removed.session(), &removed.session_name(), what);
-                d.sessions.lock().unwrap().remove(&removed);
+                // Its removal names them, the session's going after it.
+                d.sessions.lock().unwrap().remove_by(&removed, by);
             }
             Ok(())
         })

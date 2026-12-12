@@ -26,9 +26,13 @@ pub mod side;
 pub mod stash;
 
 pub use action::Action;
-pub use changes::{Branch, Branches, Changes, ChangesRead, Compare, Write};
+pub use changes::{
+    Branch, Branches, Changes, ChangesRead, Compare, Discard, DiscardKind, List, ListWrite, Listed, NotDiscarded,
+    NotOffered, WorkTree, Write, list_fits,
+};
 
 use crate::{Exec, ExecOutput};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -129,6 +133,19 @@ pub struct File {
     pub unstaged: char,
     /// What kind of entry.
     pub kind: FileKind,
+    /// Its entry in the index as git listed it (the status's `mI` and
+    /// `hI`); `None` for a new file and an unmerged one.
+    pub index: Option<IndexEntry>,
+}
+
+/// A file's entry in the index: what a discard must still find there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexEntry {
+    /// Its mode, as git prints it (`100644`, `100755`, `120000`, `160000`
+    /// for a submodule, `000000` for an intent-to-add entry).
+    pub mode: String,
+    /// Its object id.
+    pub id: String,
 }
 
 /// What kind of entry a [`File`] is.
@@ -196,7 +213,7 @@ pub fn parse(stdout: &[u8], cut: bool) -> Result<Status, String> {
     let mut status =
         Status { root: PathBuf::from(String::from_utf8_lossy(root).trim_end_matches('\n')), cut, ..Status::default() };
     let text = |r: &[u8]| String::from_utf8_lossy(r).into_owned();
-    if status_records(&mut records, &mut status) != Some(NUMSTAT) {
+    if status_records(&mut records, &mut status, &mut BTreeSet::new()) != Some(NUMSTAT) {
         return Ok(status);
     }
     numstat(&mut records, &mut status, text);
@@ -205,10 +222,12 @@ pub fn parse(stdout: &[u8], cut: bool) -> Result<Status, String> {
 
 /// The status's records (`git status --porcelain=v2 --branch -z`) into
 /// `status`, up to the first record that starts with `@` (a marker, which
-/// no status record can be): that marker, or `None` at the end.
+/// no status record can be): that marker, or `None` at the end. Each path
+/// whose name isn't UTF-8 goes into `unnamed` too, as `status` holds it.
 pub(crate) fn status_records<'a>(
     records: &mut impl Iterator<Item = &'a [u8]>,
     status: &mut Status,
+    unnamed: &mut BTreeSet<String>,
 ) -> Option<&'a [u8]> {
     loop {
         let record = records.next()?;
@@ -219,9 +238,28 @@ pub(crate) fn status_records<'a>(
             continue;
         }
         let line = String::from_utf8_lossy(record).into_owned();
-        match line.strip_prefix("# ") {
-            Some(header) => branch_header(header, status),
-            None => status.files.extend(file_record(&line, records)),
+        if let Some(header) = line.strip_prefix("# ") {
+            branch_header(header, status);
+            continue;
+        }
+        let Some(file) = file_record(&line, records, unnamed) else { continue };
+        // Every field but the path is ASCII.
+        if std::str::from_utf8(record).is_err() {
+            unnamed.insert(file.path.clone());
+        }
+        status.files.push(file);
+    }
+}
+
+/// `bytes` as text; when they aren't UTF-8, with U+FFFD in place of what
+/// isn't, and that text in `unnamed`.
+pub(crate) fn text_of(bytes: &[u8], unnamed: &mut BTreeSet<String>) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            unnamed.insert(text.clone());
+            text
         }
     }
 }
@@ -252,18 +290,27 @@ fn ahead_behind(value: &str, status: &mut Status) {
 
 /// The file a status record names, if it is one this reads: a rename's
 /// old path is the record after it, taken whether or not its own reads.
-fn file_record<'a>(line: &str, records: &mut impl Iterator<Item = &'a [u8]>) -> Option<File> {
+/// A path in a record that isn't UTF-8 goes into `unnamed`.
+fn file_record<'a>(
+    line: &str,
+    records: &mut impl Iterator<Item = &'a [u8]>,
+    unnamed: &mut BTreeSet<String>,
+) -> Option<File> {
     match line.as_bytes().first() {
         // `1 XY sub mH mI mW hH hI path`
         Some(b'1') => match line.splitn(9, ' ').collect::<Vec<_>>().as_slice() {
-            [_, code, _, _, _, _, _, _, path] => Some(file(path, None, code, FileKind::Changed)),
+            [_, code, _, _, mode, _, _, id, path] => {
+                Some(File { index: Some(entry(mode, id)), ..file(path, None, code, FileKind::Changed) })
+            }
             _ => None,
         },
         // `2 XY sub mH mI mW hH hI Xscore path`, then its old path.
         Some(b'2') => {
-            let from = records.next().map(|r| String::from_utf8_lossy(r).into_owned());
+            let from = records.next().map(|r| text_of(r, unnamed));
             match line.splitn(10, ' ').collect::<Vec<_>>().as_slice() {
-                [_, code, _, _, _, _, _, _, _, path] => Some(file(path, from, code, FileKind::Renamed)),
+                [_, code, _, _, mode, _, _, id, _, path] => {
+                    Some(File { index: Some(entry(mode, id)), ..file(path, from, code, FileKind::Renamed) })
+                }
                 _ => None,
             }
         }
@@ -278,6 +325,7 @@ fn file_record<'a>(line: &str, records: &mut impl Iterator<Item = &'a [u8]>) -> 
             staged: '?',
             unstaged: '?',
             kind: FileKind::New,
+            index: None,
         }),
         // Ignored files aren't asked for; anything else is skipped.
         _ => None,
@@ -288,7 +336,12 @@ fn file_record<'a>(line: &str, records: &mut impl Iterator<Item = &'a [u8]>) -> 
 fn file(path: &str, from: Option<String>, code: &str, kind: FileKind) -> File {
     let mut c = code.chars();
     let (staged, unstaged) = (c.next().unwrap_or('.'), c.next().unwrap_or('.'));
-    File { path: path.to_string(), from, staged, unstaged, kind }
+    File { path: path.to_string(), from, staged, unstaged, kind, index: None }
+}
+
+/// The index entry a status record's `mI` and `hI` name.
+fn entry(mode: &str, id: &str) -> IndexEntry {
+    IndexEntry { mode: mode.to_string(), id: id.to_string() }
 }
 
 /// The counts: `added\tremoved\tpath`, or for a rename `added\tremoved\t`,

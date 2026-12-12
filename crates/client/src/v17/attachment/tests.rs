@@ -50,11 +50,27 @@ fn presence(driver: Option<u64>, cols: u16, rows: u16) -> ServerMsg {
 }
 
 fn me() -> Member {
-    Member { id: MemberId(1), name: "me".into(), fingerprint: None, role: Role::Owner, is_you: true }
+    Member {
+        id: MemberId(1),
+        name: "me".into(),
+        fingerprint: None,
+        role: Role::Owner,
+        is_you: true,
+        counted_as: None,
+        this_connection: true,
+    }
 }
 
 fn kai() -> Member {
-    Member { id: MemberId(2), name: "kai".into(), fingerprint: None, role: Role::Editor, is_you: false }
+    Member {
+        id: MemberId(2),
+        name: "kai".into(),
+        fingerprint: None,
+        role: Role::Editor,
+        is_you: false,
+        counted_as: None,
+        this_connection: false,
+    }
 }
 
 /// From protocol 20: the daemon says who is you and
@@ -95,8 +111,8 @@ fn from_protocol_20_you_the_order_of_asks_and_control_news_are_the_daemons() {
     });
     assert!(driver.is_some_and(|d| d.is_you), "another window of this person drives: you, as the daemon said");
     // How control moved, worded by the app: the crate's value.
-    let you = yori_proto::Person { name: "me".into(), fingerprint: None, you: true };
-    let kai = yori_proto::Person { name: "kai".into(), fingerprint: None, you: false };
+    let you = yori_proto::Person { name: "me".into(), fingerprint: None, you: true, this_device: false };
+    let kai = yori_proto::Person { name: "kai".into(), fingerprint: None, you: false, this_device: false };
     let moved = yori_proto::ControlMove {
         from: Some(kai.clone()),
         to: Some(you.clone()),
@@ -320,9 +336,11 @@ fn who_asks_is_told_when_it_changes_and_how_an_ask_ended_is_named() {
         (yori_proto::AskOutcome::TurnedDown { by: None }, AskEnd::TurnedDown { by: None }),
         (
             yori_proto::AskOutcome::TurnedDown {
-                by: Some(yori_proto::Person { name: "kai".into(), fingerprint: None, you: false }),
+                by: Some(yori_proto::Person { name: "kai".into(), fingerprint: None, you: false, this_device: false }),
             },
-            AskEnd::TurnedDown { by: Some(Person { name: "kai".into(), fingerprint: None, is_you: false }) },
+            AskEnd::TurnedDown {
+                by: Some(Person { name: "kai".into(), fingerprint: None, is_you: false, is_this_device: false }),
+            },
         ),
         (yori_proto::AskOutcome::Cancelled, AskEnd::Cancelled),
         (yori_proto::AskOutcome::Ended, AskEnd::Ended),

@@ -10,6 +10,10 @@ pub struct Person {
     /// The same person as the connection told.
     #[prost(bool, tag = "3")]
     pub you: bool,
+    /// The same device as the connection told: this machine's own socket, or
+    /// the same key. Only ever told to this machine's owners.
+    #[prost(bool, tag = "4")]
+    pub this_device: bool,
 }
 impl ::prost::Name for Person {
     const NAME: &'static str = "Person";
@@ -19,6 +23,71 @@ impl ::prost::Name for Person {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.Person".into()
+    }
+}
+/// How a checked end names someone on a terminal: another person, as the
+/// daemon counts people, or one connection.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PersonId {
+    #[prost(oneof = "person_id::Who", tags = "1, 2, 3")]
+    pub who: ::core::option::Option<person_id::Who>,
+}
+/// Nested message and enum types in `PersonId`.
+pub mod person_id {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Owners {}
+    impl ::prost::Name for Owners {
+        const NAME: &'static str = "Owners";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.PersonId.Owners".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.PersonId.Owners".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Who {
+        /// This machine's owners: one person.
+        #[prost(message, tag = "1")]
+        Owners(Owners),
+        /// A member, by their key's fingerprint: 8 bytes.
+        #[prost(bytes, tag = "2")]
+        Member(::prost::alloc::vec::Vec<u8>),
+        /// One connection, by its member id: each of the asker's own other
+        /// connections, and a connection that proved no key and isn't an
+        /// owner's.
+        #[prost(uint64, tag = "3")]
+        Connection(u64),
+    }
+}
+impl ::prost::Name for PersonId {
+    const NAME: &'static str = "PersonId";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PersonId".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PersonId".into()
+    }
+}
+/// Someone on a terminal as a checked end names them, and what to call
+/// them.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Watcher {
+    #[prost(message, optional, tag = "1")]
+    pub id: ::core::option::Option<PersonId>,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for Watcher {
+    const NAME: &'static str = "Watcher";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.Watcher".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.Watcher".into()
     }
 }
 /// What a member may do in a session.
@@ -88,13 +157,30 @@ impl ::prost::Name for Error {
 }
 /// The request with the envelope's id was refused, as a value the client
 /// words (D27).
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Refusal {
-    #[prost(oneof = "refusal::Why", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
+    #[prost(oneof = "refusal::Why", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12")]
     pub why: ::core::option::Option<refusal::Why>,
 }
 /// Nested message and enum types in `Refusal`.
 pub mod refusal {
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Watched {
+        /// Everyone on it but the asker's own connection, each once, in the
+        /// listing's order of members.
+        #[prost(message, repeated, tag = "1")]
+        pub people: ::prost::alloc::vec::Vec<super::Watcher>,
+    }
+    impl ::prost::Name for Watched {
+        const NAME: &'static str = "Watched";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Refusal.Watched".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Refusal.Watched".into()
+        }
+    }
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct NotNow {
         #[prost(message, optional, tag = "1")]
@@ -142,7 +228,24 @@ pub mod refusal {
             "/yori.client.m1.Refusal.TooManyHelpers".into()
         }
     }
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct NotThere {
+        /// Where the daemon found nothing: absolute, a relative path joined to
+        /// home.
+        #[prost(bytes = "vec", tag = "1")]
+        pub path: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for NotThere {
+        const NAME: &'static str = "NotThere";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Refusal.NotThere".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Refusal.NotThere".into()
+        }
+    }
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Why {
         /// "Not now" still holds: `by` turned this person's ask down, and asking
         /// again waits `seconds` more.
@@ -173,6 +276,20 @@ pub mod refusal {
         /// The terminal, or its session, runs as many helpers as it may.
         #[prost(message, tag = "9")]
         TooManyHelpers(TooManyHelpers),
+        /// A checked end: someone on the terminal wasn't among the people
+        /// named, so nothing ended.
+        #[prost(message, tag = "10")]
+        Watched(Watched),
+        /// Nothing is at the path a `ListFolder` or `ReadFile` named: the
+        /// system found no file or folder there. Not `not_found`, which is no
+        /// terminal or session by a name. Only to a client whose hello listed
+        /// `not-there`; any other is told the same in the daemon's words.
+        #[prost(message, tag = "11")]
+        NotThere(NotThere),
+        /// Its holder isn't answering or is being reached again, or the daemon
+        /// is handing over to another: nothing was done.
+        #[prost(message, tag = "12")]
+        Unreachable(super::Nothing),
     }
 }
 impl ::prost::Name for Refusal {
@@ -289,6 +406,28 @@ impl ::prost::Name for Kill {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.Kill".into()
+    }
+}
+/// End a terminal's program only if everyone on it but the asker's own
+/// connection is among `others`: answered `Done` once it is asked to end,
+/// else refused as a value with nothing ended (`watched`: who is on it;
+/// `ended`, `not_found`, `not_allowed`, `unreachable`). Permissions as for
+/// `Kill`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct EndChecked {
+    #[prost(string, tag = "1")]
+    pub terminal: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "2")]
+    pub others: ::prost::alloc::vec::Vec<PersonId>,
+}
+impl ::prost::Name for EndChecked {
+    const NAME: &'static str = "EndChecked";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.EndChecked".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.EndChecked".into()
     }
 }
 /// Remove an exited terminal from its session's list: answered `Done`.
@@ -423,17 +562,20 @@ impl ::prost::Name for TerminalInfo {
     }
 }
 /// Where a terminal is in its life.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TerminalState {
     #[prost(oneof = "terminal_state::State", tags = "1, 2, 3, 4, 5")]
     pub state: ::core::option::Option<terminal_state::State>,
 }
 /// Nested message and enum types in `TerminalState`.
 pub mod terminal_state {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct Exited {
         #[prost(uint32, optional, tag = "1")]
         pub code: ::core::option::Option<u32>,
+        /// Who ended it, when a person's end did: none when it ended by itself.
+        #[prost(message, optional, tag = "2")]
+        pub ended_by: ::core::option::Option<super::Person>,
     }
     impl ::prost::Name for Exited {
         const NAME: &'static str = "Exited";
@@ -445,7 +587,7 @@ pub mod terminal_state {
             "/yori.client.m1.TerminalState.Exited".into()
         }
     }
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum State {
         #[prost(message, tag = "1")]
         Running(super::Nothing),
@@ -3786,6 +3928,9 @@ pub mod happened {
         pub address: ::prost::alloc::string::String,
         #[prost(uint32, optional, tag = "3")]
         pub code: ::core::option::Option<u32>,
+        /// Who ended it, when a person's end did.
+        #[prost(message, optional, tag = "4")]
+        pub by: ::core::option::Option<super::Person>,
     }
     impl ::prost::Name for TerminalEnded {
         const NAME: &'static str = "TerminalEnded";
@@ -6820,12 +6965,15 @@ pub mod change {
             "/yori.client.m1.Change.Terminal".into()
         }
     }
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct TerminalRemoved {
         #[prost(uint64, tag = "1")]
         pub session: u64,
         #[prost(uint64, tag = "2")]
         pub terminal: u64,
+        /// Who removed it: none when the daemon did.
+        #[prost(message, optional, tag = "3")]
+        pub by: ::core::option::Option<super::Person>,
     }
     impl ::prost::Name for TerminalRemoved {
         const NAME: &'static str = "TerminalRemoved";
@@ -6971,6 +7119,13 @@ pub struct MemberInfo {
     /// The same person as the connection told.
     #[prost(bool, tag = "7")]
     pub you: bool,
+    /// Whom a checked end from the connection told counts this member as,
+    /// and what it calls them.
+    #[prost(message, optional, tag = "8")]
+    pub counted_as: ::core::option::Option<Watcher>,
+    /// It is the connection told.
+    #[prost(bool, tag = "9")]
+    pub this_connection: bool,
 }
 impl ::prost::Name for MemberInfo {
     const NAME: &'static str = "MemberInfo";
@@ -7828,7 +7983,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -7889,6 +8044,8 @@ pub mod to_daemon {
         HandBack(super::HandBack),
         #[prost(message, tag = "33")]
         Seen(super::Seen),
+        #[prost(message, tag = "34")]
+        EndChecked(super::EndChecked),
         /// Machines, trust and invites: requests on channel 0.
         #[prost(message, tag = "60")]
         Key(super::Key),

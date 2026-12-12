@@ -174,7 +174,15 @@ interface.
   `ChangesRead::Repository(Changes)`. Each section of the read's output
   starts with a marker holding a nonce new each read, so a file's
   contents (a NUL past git's first 8000 bytes, a marker of its own) never
-  split one. `git::diff` parses patches byte for byte and makes one
+  split one. Before any diff, a read of what isn't committed gives each
+  not-staged and each new file its work-tree facts (`Changes::work_ids()`:
+  its kind, exec bit, and the blob id of its bytes as they are, never
+  through a filter, or a symlink's of its target), and each status entry
+  its index entry (`File::index`); a file over 64 MiB, or past 1 GiB
+  hashed in one read, gets no id (`WorkTree::TooBig`), its size read by
+  `stat`, never by reading it. New files are listed from `git ls-files
+  --others`, each once. `FileDiff::whole` says a file's patch came whole
+  (not the one a cut ended in). `git::diff` parses patches byte for byte and makes one
   hunk's patch again from the bytes git wrote: a line that isn't UTF-8 is
   shown with U+FFFD and staged as it is (`Line::bytes`).
   `client.git_write(root, &Write)` stages or unstages a hunk (checked
@@ -182,7 +190,35 @@ interface.
   the file it names, never a pattern (`--literal-pathspecs`: staging `*`
   stages the file called `*`), commits (`Write::Commit`, 60 s) or
   switches branch (`Write::Switch`, never forced), returning what git
-  made or `Error::Refused` with git's own reason; `client.git_branches`
+  made or `Error::Refused` with git's own reason.
+  A `Changes` is read through its accessors (`status()`, `unstaged()`,
+  …), so nothing outside the crate builds or changes one, but a test, with
+  the `test-hooks` feature (`status_mut()`, `set_cut()`, …).
+  `client.git_write_list(root, &ListWrite)` stages (`Changes::stage_list`)
+  or unstages (`Changes::unstage_list`; `ListWrite::list()` and
+  `ListWrite::paths()` say which and what) any number of paths in one exec, the
+  paths on its input (`list_fits` says whether they fit its 1 MiB) and
+  `xargs -0` handing them to `git add --` or `git reset -q --`, never
+  with none; staging passes over a path gone since the read (or a file
+  now a folder, or a nested repository that is no longer one) and says
+  how many (`Listed::gone`), and a path whose name isn't UTF-8 is never
+  sent (`Listed::unnamed`; the read tells it apart from a UTF-8 name with
+  a U+FFFD of its own, `Changes::names_exactly`).
+  `Changes::discard_file` and `Changes::discard_hunk` give the discard of
+  a not-staged file or hunk as that read showed it, or why not
+  (`NotOffered`); `client.git_discard(root, &Discard)` makes the work
+  tree match the index, never writing the index (a changed file written
+  back, a new one deleted with the folders it empties, a deleted one
+  restored, a hunk applied in reverse), after checking the index entry,
+  the work-tree facts and the diff's ids are the read's, and refuses
+  (`NotDiscarded::Changed`) when they aren't, putting back anything it
+  moved. The index's copy is written beside the file and linked into
+  place, never over a file, so a failed write leaves the file as it was;
+  a set-aside copy that can't go back is kept and named
+  (`NotDiscarded::Kept`). A hunk is discarded only from a file whose
+  filters and line endings give its bytes back (`NotRoundTrip`
+  otherwise, nothing written);
+  `client.git_branches`
   lists them; `git_blob` and `git_sizes` read a blob and a binary file's
   sizes. The git menu's actions are `Write::Action`
   too (`git::action::Action`): `remote` (pull `--ff-only`, push, publish,
@@ -406,6 +442,18 @@ interface.
   an empty list when it doesn't know. `yori_client::files_not_read_lines`
   says them, one line each, in the words `yori holders` and `yori
   restart` use, for every client to show alike.
+  **The connection** (every client, of this machine's daemon too):
+  `client.connection()` gives `ConnectionTold`, whose `now()` is
+  `Connection::Serving { nth }` while connected and serving requests (its
+  `nth` connection since the client was made, 1 the first) or
+  `Connection::Lost` while there is none, and whose `next()` comes once
+  that has changed (`None` once the client has shut down). The client
+  makes each connection again by itself: after a restart, a hand-over, or
+  a stop and a start, it is `Serving` with the next `nth` once the new
+  connection's listing is in, so a request then is answered at once. A
+  caller that sees a higher `nth` than it last saw knows the connection
+  was made again, even if it never saw it lost. This machine's state
+  stays `Local` throughout; nothing is polled.
   **The session history** (protocol 22,
   `Feature::SessionHistory`, on a client of an Owner of the machine):
   `client.session_history(&session, before, limit)` gives a
@@ -773,8 +821,15 @@ client's machine (absolute, or from its daemon's home, `""` for home)
 and `read_file(path)` reads a file (all of it, or its first 8 MiB,
 `cut`) with its `Stamp`, a transfer on a channel of its own whose bytes
 are granted credit back as they come. Only an Owner of the machine may;
-the daemon refuses anyone else in its words. No protocol change: these
-are the protocol's `ListFolder` and `ReadFile`.
+the daemon refuses anyone else in its words. Nothing at the path is
+`Error::NotThere(path)`, where the daemon found nothing (absolute, a
+relative path joined to its home), as a daemon that lists `not-there`
+tells it (this crate's hello lists it); its words are the daemon's own,
+`there is nothing at <path>`. A daemon of 0.1.3 or before says that in
+words only, and the crate gives them as `Error::Refused`, never reading
+them as nothing there. A caller marks missing what the request it sent
+was about, never by comparing the path. These are the protocol's
+`ListFolder` and `ReadFile`.
 
 **Worktrees** (`yori_client::worktrees`):
 `client.worktrees()` asks the machine's daemon for the git worktrees
@@ -1934,7 +1989,8 @@ the export: `number`, `at` (milliseconds since 1970), `session`, `kind`
 `terminal-removed`, `terminal-kept`, `helper-started`, `typed-into`,
 `typing-dropped`, `dropped`, `session-ended`), that
 kind's values (people as `{name, fingerprint, you}`, roles as words, a
-join's `invite` when they came with a key code,
+join's `invite` when they came with a key code, a `terminal-ended`'s
+`by`, who ended it, none when its program ended by itself,
 `how` for control and invite endings, terminals by id and address) and
 `text`, the line. `yori history --ended` lists the sessions removed
 whose history is kept (`#id  name  ended <time>  N entries`, or `--json`);

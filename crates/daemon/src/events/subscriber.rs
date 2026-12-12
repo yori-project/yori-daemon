@@ -2,14 +2,14 @@
 //! pins it is told, its own numbering when it sees only some sessions, and
 //! its queue, bounded, past which it is sent `Missed` and a fresh snapshot.
 
-use super::personal::{Told, is_you, personal_session, personal_terminal};
-use super::{QUEUED_BYTES, Shape, weight};
+use super::personal::{Told, Viewer, personal_member, personal_person, personal_session, personal_terminal};
+use super::{QUEUED_BYTES, weight};
 use crate::grant::Grant;
 use crate::terminal::Person;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use tokio::sync::{Notify, watch};
-use yori_proto::{Change, KEPT_EVENTS, Pins, SessionInfo};
+use yori_proto::{Change, Fingerprint, KEPT_EVENTS, Pins, SessionInfo};
 
 /// One connection's subscription.
 pub(super) struct Sub {
@@ -17,6 +17,8 @@ pub(super) struct Sub {
     /// Its connection, and the person it is (D26): who is "you" to it.
     pub(super) conn: u64,
     pub(super) person: Person,
+    /// Its device's key's fingerprint: none on this machine's own socket.
+    pub(super) device: Option<Fingerprint>,
     /// Who has access changed since it was last told: it is
     /// sent `AccessChanged`, which takes no seq. Only for an Owner of the
     /// machine.
@@ -161,19 +163,26 @@ impl Sub {
         self.history.clear();
     }
 
-    /// `change` as this subscriber is told it: each member
-    /// marked `you` where it is this subscriber's own person, and a
-    /// session's listing with the role its grant gives it there now.
+    /// `change` as this subscriber is told it: each member as
+    /// [`personal_member`] has it, who ended or removed a terminal as
+    /// [`personal_person`] has them, and a session's listing with the role
+    /// its grant gives it there now.
     pub(super) fn personal(&self, change: Change, log: Told<'_>) -> Change {
         match change {
             Change::SessionAdded(s) => Change::SessionAdded(self.personal_session(s, log)),
             Change::Member { session, mut member } => {
-                member.you = self.is_you(log.shapes.get(&session), member.id);
+                personal_member(&mut member, log.shapes.get(&session), log, self.viewer());
                 Change::Member { session, member }
             }
             Change::Terminal { session, mut terminal } => {
-                personal_terminal(&mut terminal, log, self.person);
+                personal_terminal(&mut terminal, log, self.viewer());
                 Change::Terminal { session, terminal }
+            }
+            Change::TerminalRemoved { session, terminal, mut by } => {
+                if let Some(by) = &mut by {
+                    personal_person(by, self.viewer(), log.machine);
+                }
+                Change::TerminalRemoved { session, terminal, by }
             }
             // Where it went and who moved it ("you" to that person's own),
             // only to a subscriber who may see it there; to anyone else it
@@ -183,18 +192,17 @@ impl Sub {
                     by.you = by.you && self.person == Person::Owner;
                     Change::TakenPrivate { session, terminal, by, to: Some(to) }
                 }
-                None => Change::TerminalRemoved { session, terminal },
+                None => Change::TerminalRemoved { session, terminal, by: None },
             },
             other => other,
         }
     }
 
     pub(super) fn personal_session(&self, s: SessionInfo, log: Told<'_>) -> SessionInfo {
-        personal_session(s, log, self.conn, self.person, &self.grant)
+        personal_session(s, log, self.viewer(), &self.grant)
     }
 
-    /// Member `id` of the session `shape` is is this subscriber's own person.
-    fn is_you(&self, shape: Option<&Shape>, id: u64) -> bool {
-        is_you(shape, id, self.conn, self.person)
+    fn viewer(&self) -> Viewer {
+        Viewer { conn: self.conn, person: self.person, device: self.device }
     }
 }

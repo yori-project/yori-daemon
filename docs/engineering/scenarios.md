@@ -1540,9 +1540,12 @@ and that end's scenarios disagree
 (`crates/daemon-scenarios/tests/catalog.rs`, and the app's own):
 every row of a built milestone (M2 to M4, M5b and M5c, …, M8a) needs a scenario for each client kind it
 lists, and every scenario needs a row of a built milestone that lists its
-kind and tells the same story. Rows that a
-later task of the same milestone builds are listed there as pending, with
-the task that removes them (none now: M8b's S-126 and S-127 app kinds,
+kind and tells the same story. A milestone is built once its gate is
+locked: the daemon's catalog test checks that each gate here that is
+locked or done is one the core counts built. Rows that a
+later task of the same milestone builds are listed as pending, in the
+end's own `PENDING`, with the task that removes them (none now:
+M5q's S-141 waited for the checked end, M8b's S-126 and S-127 app kinds,
 M4's S-030, S-031 and S-032, S-033…S-035, and S-036, and M8a's S-082 are
 all built, and M5b's stories are all written, S-052's protocol people
 running too). A
@@ -1555,6 +1558,15 @@ stays proven by the app's smoke checks.
 ### The daemon's scenarios
 
 Every scenario without app people: `crates/daemon-scenarios/tests/catalog.rs` reads this section.
+
+**S-141 notes.** In `scenarios/checked_end.rs`, the machine in-process
+(an editor and a viewer join it). Each checked end names people by the
+names the asker's listing counts them by (`counted_as`), and a refusal is
+held to name exactly whom that listing counts, in its order. Who ended
+and removed a terminal is checked by name as each viewer is shown it: a
+member is shown this machine's owners as `studio`. Its steps are in
+`crates/scenario/src/person/checked_end.rs`; removals are kept in the
+subscription as they are told, with who the listing said had ended it.
 
 **S-080 to S-085, S-128, S-129, S-133 and S-134 notes.** In
 `scenarios/relay.rs` (S-082 and
@@ -2180,6 +2192,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-138 | Stopping this machine's daemon keeps its terminals running | cli | M9c |
 | S-139 | A machine on release 0.1.1 takes this build as an update and keeps every session, member, history, invite and running terminal | protocol | M9d |
 | S-140 | Release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs | cli | M9d |
+| S-141 | A checked end is refused while someone it doesn't name watches or drives the terminal, naming who is on it now, and ends the terminal once they are named; everyone on it is told who ended it and who removed it | protocol | M5q |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.

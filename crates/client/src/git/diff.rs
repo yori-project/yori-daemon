@@ -130,6 +130,9 @@ pub struct FileDiff {
     pub binary: bool,
     /// Its hunks.
     pub hunks: Vec<Hunk>,
+    /// Its patch came whole: false for the one a cut output ended in, and
+    /// for a file listed with no content (a new file past those shown).
+    pub whole: bool,
 }
 
 impl FileDiff {

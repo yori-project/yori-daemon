@@ -4,7 +4,12 @@ use crate::legacy::{ControlHow, ControlMove, Person};
 
 impl From<Person> for crate::Person {
     fn from(person: Person) -> crate::Person {
-        crate::Person { name: person.name, fingerprint: person.fingerprint.map(Into::into), you: person.you }
+        crate::Person {
+            name: person.name,
+            fingerprint: person.fingerprint.map(Into::into),
+            you: person.you,
+            this_device: false,
+        }
     }
 }
 

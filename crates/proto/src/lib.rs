@@ -74,6 +74,7 @@ pub mod worktrees;
 
 mod agent;
 mod change;
+mod checked_end;
 mod client_msg;
 mod control;
 mod daemon_status;
@@ -115,6 +116,7 @@ pub use chat::{
     Again, CannotFollow, ChatDevice, ChatEnd, ChatInfo, ChatItem, ChatNow, ChatPassed, ChatPost, ChatRefusal,
     ChatStanding, ChatStatus, HeldBack, WhyWaits,
 };
+pub use checked_end::{MAX_OTHERS, PersonId, Watcher};
 pub use client_msg::ClientMsg;
 pub use control::{AskOutcome, ControlHow, ControlMove, LOOKING_PER_SECOND, MAX_ASKS, Person};
 pub use conversation::{Conversation, MAX_CONVERSATION_ID, MAX_CONVERSATION_PROGRAM};

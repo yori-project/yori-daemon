@@ -5,7 +5,7 @@
 
 use super::{EndedToken, InSession, Seer, TerminalRecord, Terminals};
 use crate::file_body::required;
-use crate::grant::{RecordedStarter, Starter};
+use crate::grant::{Ender, RecordedStarter, Starter};
 use crate::holder::sweep::Session;
 use anyhow::Result;
 use yori_proto::keeping::{ItemKey, Kept};
@@ -100,6 +100,8 @@ fn record_to_wire(r: &TerminalRecord) -> wire::TerminalRecord {
             .map(|c| wire::Conversation { program: c.program.clone(), id: c.id.clone() }),
         holder_major: r.holder_major,
         starter: starter_to_wire(r.starter),
+        ending_by: r.ending_by.as_ref().and_then(|by| starter_to_wire(RecordedStarter::Named(by.device))),
+        ending_name: r.ending_by.as_ref().map(|by| by.name.clone()),
     }
 }
 
@@ -140,6 +142,7 @@ fn record_from_wire(r: wire::TerminalRecord) -> Result<TerminalRecord> {
         conversation: r.conversation.map(|c| yori_proto::Conversation { program: c.program, id: c.id }),
         holder_major: r.holder_major,
         starter: r.starter.map_or(Ok(RecordedStarter::Unnamed), starter_from_wire)?,
+        ending_by: Ender::kept(r.ending_by.map(starter_from_wire).transpose()?, r.ending_name),
     })
 }
 

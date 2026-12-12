@@ -106,6 +106,8 @@ pub struct ExitedEntry {
     pub rows: u16,
     /// Whether its screen was approximate.
     pub approximate: bool,
+    /// Who ended it, when a person's end did.
+    pub ended_by: Option<crate::grant::Ender>,
 }
 
 /// The longest command or folder the sessions file keeps, in bytes: a

@@ -332,7 +332,7 @@ async fn a_program_that_exits_says_its_exit_code_and_can_be_removed() {
     // exited with its code, or gone where the daemon drops exited ones.
     let mut list = client.sessions().await.unwrap();
     let exited = |s: &[yori_client::Session]| match find(s, &started.terminal) {
-        Some(t) => t.state == TerminalState::Exited { code: Some(7) },
+        Some(t) => t.state == TerminalState::Exited { code: Some(7), ended_by: None },
         None => true,
     };
     assert!(exited(&list.now()), "{:?}", list.now());
@@ -566,7 +566,7 @@ async fn an_exited_terminal_stays_listed_with_its_last_screen_until_it_is_remove
     pane.until("exit code 4", |e| *e == Event::Exited(Some(4))).await;
     // The list said so first: it is never behind the pane.
     let exited = |s: &[yori_client::Session]| {
-        find(s, &started.terminal).is_some_and(|t| t.state == TerminalState::Exited { code: Some(4) })
+        find(s, &started.terminal).is_some_and(|t| t.state == TerminalState::Exited { code: Some(4), ended_by: None })
     };
     assert!(exited(&list.now()), "{:?}", list.now());
     pane.until_ended().await;
@@ -753,7 +753,8 @@ async fn a_client_away_while_things_change_comes_back_to_the_list_a_fresh_snapsh
     until_listed(&mut list, "the three terminals", |s| {
         find(s, &staying.terminal).is_some()
             && find(s, &ending.terminal).is_some()
-            && find(s, &removed.terminal).is_some_and(|t| t.state == TerminalState::Exited { code: Some(5) })
+            && find(s, &removed.terminal)
+                .is_some_and(|t| t.state == TerminalState::Exited { code: Some(5), ended_by: None })
     })
     .await;
 
@@ -2663,12 +2664,12 @@ async fn the_changes_view_reads_stages_a_hunk_commits_and_switches_branch_on_ano
     assert_eq!(read, Ok(ChangesRead::NotARepository));
     let read = within("a read", remote.git_changes(&repo, Compare::Uncommitted)).await.unwrap();
     let ChangesRead::Repository(c) = read else { panic!("{read:?}") };
-    assert_eq!(c.status.branch.as_deref(), Some("main"));
-    assert_eq!(c.staged.len(), 1);
-    assert_eq!((c.staged[0].path.as_str(), c.staged[0].change), ("renamed.txt", diff::Change::Renamed));
-    let notes = c.unstaged.iter().find(|f| f.path == "notes.txt").expect("notes.txt not staged");
+    assert_eq!(c.status().branch.as_deref(), Some("main"));
+    assert_eq!(c.staged().len(), 1);
+    assert_eq!((c.staged()[0].path.as_str(), c.staged()[0].change), ("renamed.txt", diff::Change::Renamed));
+    let notes = c.unstaged().iter().find(|f| f.path == "notes.txt").expect("notes.txt not staged");
     assert_eq!(notes.hunks.len(), 2, "two hunks, far apart");
-    let new = c.unstaged.iter().find(|f| f.path == "new.txt").expect("new.txt");
+    let new = c.unstaged().iter().find(|f| f.path == "new.txt").expect("new.txt");
     assert_eq!((new.change, new.hunks.len()), (diff::Change::New, 1));
 
     // Stage the first hunk alone: the index has it, the work tree the second.
@@ -2714,7 +2715,7 @@ async fn the_changes_view_reads_stages_a_hunk_commits_and_switches_branch_on_ano
     // Branch vs main: what the branch has since its merge base (nothing yet).
     let read = within("branch vs main", remote.git_changes(&repo, Compare::Branch)).await.unwrap();
     let ChangesRead::Repository(c) = read else { panic!("{read:?}") };
-    assert_eq!((c.base.as_deref(), c.branch.len()), (Some("main"), 0));
+    assert_eq!((c.base(), c.branch().len()), (Some("main"), 0));
 }
 
 #[tokio::test]
@@ -2754,8 +2755,9 @@ async fn an_owner_lists_folders_and_reads_files_whole_or_cut_and_a_stamp_says_wh
     // A folder isn't read, nor a path that isn't there; nothing is opened.
     let folder = within("reading a folder", bob.read_file("src")).await;
     assert!(matches!(&folder, Err(Error::Refused(why)) if why.contains("list it instead")), "{folder:?}");
+    // A path that isn't there is said so as a value, joined to home.
     let missing = within("listing what isn't there", bob.list_folder("nope")).await;
-    assert!(matches!(missing, Err(Error::Refused(_))), "{missing:?}");
+    assert!(matches!(&missing, Err(Error::NotThere(path)) if path.ends_with("home/nope")), "{missing:?}");
     // And the connection carries on.
     within("reading after", bob.read_file("src/.hidden")).await.unwrap();
 }

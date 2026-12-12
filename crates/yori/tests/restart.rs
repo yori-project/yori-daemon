@@ -546,7 +546,7 @@ impl Client {
             if let ServerMsg::Snapshot { sessions, .. } = self.reply().await {
                 return sessions
                     .iter()
-                    .flat_map(|s| s.terminals.iter().map(move |t| (t.address(&s.name), t.state, t.keep)))
+                    .flat_map(|s| s.terminals.iter().map(move |t| (t.address(&s.name), t.state.clone(), t.keep)))
                     .collect();
             }
         }

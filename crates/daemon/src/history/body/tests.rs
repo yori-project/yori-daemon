@@ -129,6 +129,6 @@ fn a_header_requiring_a_feature_this_release_lacks_is_refused_before_anything_el
 }
 
 fn left(fingerprint: Option<Fingerprint>) -> HistoryEntry {
-    let who = Person { name: "kai".into(), fingerprint, you: false };
+    let who = Person { name: "kai".into(), fingerprint, you: false, this_device: false };
     HistoryEntry { number: 1, at: 2, what: Happened::Left { who } }
 }

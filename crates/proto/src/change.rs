@@ -39,7 +39,14 @@ pub enum Change {
     /// The terminal left the list: it was removed once it had exited
     /// (`Remove`, or the oldest of more than [`MAX_EXITED`](crate::MAX_EXITED) exited ones in
     /// its session), or it was lost (its state said so first).
-    TerminalRemoved { session: u64, terminal: u64 },
+    /// `by` is who removed it: none when the daemon did, and never said in
+    /// legacy.
+    TerminalRemoved {
+        session: u64,
+        terminal: u64,
+        #[serde(skip)]
+        by: Option<Person>,
+    },
     /// The session's structure is this now, whole: an
     /// edit was applied, or a pane went with its terminal.
     Structure { session: u64, structure: Structure },
@@ -140,9 +147,14 @@ impl Change {
                     put_terminal(&mut sessions[i].terminals, terminal);
                 }
             }
-            Change::TerminalRemoved { session, terminal } | Change::TakenPrivate { session, terminal, .. } => {
+            // A session with no terminals isn't listed: it goes with its
+            // last, whatever its own removal says after.
+            Change::TerminalRemoved { session, terminal, .. } | Change::TakenPrivate { session, terminal, .. } => {
                 if let Some(i) = find(sessions, *session) {
                     sessions[i].terminals.retain(|t| t.id != *terminal);
+                    if sessions[i].terminals.is_empty() {
+                        sessions.remove(i);
+                    }
                 }
             }
             Change::Structure { session, structure } => {

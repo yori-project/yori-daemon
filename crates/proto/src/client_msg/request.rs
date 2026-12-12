@@ -13,6 +13,7 @@ impl ClientMsg {
             | ClientMsg::Leave { id, .. }
             | ClientMsg::Attach { id, .. }
             | ClientMsg::Kill { id, .. }
+            | ClientMsg::EndChecked { id, .. }
             | ClientMsg::KillAll { id, .. }
             | ClientMsg::Status { id }
             | ClientMsg::LegacyHandover { id, .. }
@@ -104,6 +105,7 @@ impl ClientMsg {
                 | ClientMsg::Leave { .. }
                 | ClientMsg::Attach { .. }
                 | ClientMsg::Kill { .. }
+                | ClientMsg::EndChecked { .. }
                 | ClientMsg::KillAll { .. }
                 | ClientMsg::Status { .. }
                 | ClientMsg::LegacyHandover { .. }
