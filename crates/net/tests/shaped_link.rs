@@ -19,10 +19,12 @@
 //! (tokio's, to the millisecond), on a thread and runtime of the link's
 //! own, so nothing the test runs holds it up. Its queues are bounded by
 //! the buffer: a datagram that doesn't fit is dropped, as at a router.
+//! It can be cut, both ways at once, as a Wi-Fi drops: everything that
+//! arrives meanwhile is dropped.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UdpSocket;
@@ -133,6 +135,19 @@ impl ShapedLink {
     pub fn counts(&self) -> (Counts, Counts) {
         (self.toward.counts(), self.back.counts())
     }
+
+    /// Cut the link both ways: every datagram that arrives is dropped
+    /// until it heals ([`ShapedLink::heal`]).
+    pub fn cut(&self) {
+        self.toward.cut.store(true, Ordering::Relaxed);
+        self.back.cut.store(true, Ordering::Relaxed);
+    }
+
+    /// Put a cut link back.
+    pub fn heal(&self) {
+        self.toward.cut.store(false, Ordering::Relaxed);
+        self.back.cut.store(false, Ordering::Relaxed);
+    }
 }
 
 impl Drop for ShapedLink {
@@ -166,6 +181,8 @@ struct Bottleneck {
     overflowed: AtomicU64,
     lost: AtomicU64,
     too_big: AtomicU64,
+    /// The link is cut ([`ShapedLink::cut`]).
+    cut: AtomicBool,
 }
 
 struct Backlog {
@@ -179,12 +196,16 @@ impl Bottleneck {
     fn new(shape: Shape, seed: u64) -> Bottleneck {
         let state = Mutex::new(Backlog { free_at: Instant::now(), random: seed });
         let zero = || AtomicU64::new(0);
-        Bottleneck { shape, state, passed: zero(), overflowed: zero(), lost: zero(), too_big: zero() }
+        let cut = AtomicBool::new(false);
+        Bottleneck { shape, state, passed: zero(), overflowed: zero(), lost: zero(), too_big: zero(), cut }
     }
 
     /// When a datagram of `len` bytes arriving at `now` reaches the other
     /// side: `None` when it is dropped or lost.
     fn admit(&self, now: Instant, len: usize) -> Option<Instant> {
+        if self.cut.load(Ordering::Relaxed) {
+            return None;
+        }
         if len > LARGEST {
             self.too_big.fetch_add(1, Ordering::Relaxed);
             return None;

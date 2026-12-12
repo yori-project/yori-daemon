@@ -624,3 +624,28 @@ fn an_accepted_connection_s_controller_follows_the_one_chosen_once_its_handshake
     assert_eq!(c.window(), 12_345, "the chosen one once it is");
     assert_eq!(factory.clone().build(Instant::now(), 1200).window(), 12_345, "a new path's");
 }
+
+#[test]
+fn a_forward_connection_s_controller_is_granted_nothing_past_its_window() {
+    use quinn::congestion::ControllerFactory as _;
+    // A forward connection's controller yields: once the other end is
+    // heard again after an outage, nothing it carries may burst into the
+    // path's bottleneck ahead of the terminals' keys, which go again then
+    // too (gate M8f, Q4). Neither the dialing end's nor the accepting
+    // end's, once its handshake names the protocol; quinn's CUBIC is.
+    let accepted = Arc::new(Reopens::default());
+    accepted.inner.choose(super::forward::congestion());
+    let ends = [
+        ("dialing", Arc::new(Reopens::forward()), 0),
+        ("accepting", accepted, 0),
+        ("CUBIC", Arc::new(Reopens::default()), REOPEN_BYTES),
+    ];
+    for (end, factory, granted) in ends {
+        let mut c = factory.build(Instant::now(), 1200);
+        let reopening = c.clone_box().into_any().downcast::<Reopening>().unwrap_or_else(|_| panic!("not a Reopening"));
+        c.on_sent(Instant::now(), 1200, 1);
+        let window = c.window();
+        reopening.reopen.grant(REOPEN_BYTES, Instant::now() + REOPEN_FOR);
+        assert_eq!(c.window(), window + granted, "{end}");
+    }
+}

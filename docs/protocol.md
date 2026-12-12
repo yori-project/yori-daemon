@@ -3942,6 +3942,15 @@ relay", "Who is at a relay, and who is dialed through one").
     - **Loss** halves the window, once for what was in flight, and
       forgets the window it knew; persistent congestion takes it to two
       packets.
+    - **After an outage** it is let nothing past its window: not the
+      128 KiB a session's connection is let send once the other end is
+      heard again (After an outage, above), which went into the path's
+      bottleneck as the terminals' keys went again (at 2 Mbit/s, a
+      keystroke waited 195 ms behind it after a 15 s outage, against 5 ms
+      without it). Its probes still go, two datagrams as quinn's own loss
+      probe sends past the window, only sooner: with none, a forward sent
+      nothing for as long again as the outage lasted, until that loss
+      probe's backed-off timer fired.
     - **Every packet acknowledged at once.** By default an end waits up
       to 25 ms to acknowledge a lone packet, and once the window is small
       every round trip measured would be that much longer; through a
