@@ -3697,7 +3697,11 @@ relay", "Who is at a relay, and who is dialed through one").
     go direct, never passed on: "Going direct", below; on those
     connections `crates/net` also frames the stream beneath the
     protocol's frames); receive windows 4 MiB per stream and 8 MiB
-    per connection, send window 8 MiB.
+    per connection at the dialer, 16 MiB per stream and 4 MiB per
+    connection at the listener (whose stream window is a forward
+    connection's, set before the handshake names the protocol: Forwards,
+    Its transport), so the one stream holds at most 4 MiB unread either
+    way; send window 8 MiB.
   - **Limits**: at most 32 handshakes in progress and 4 from one
     address; past 8 in all, or past 4 from one address, a dialer whose
     address isn't proved must first prove it (QUIC's Retry), so Initials
@@ -4913,8 +4917,13 @@ never waits behind a terminal's bytes, or theirs behind it.
   receive windows of 16 MiB a stream and 64 MiB the
   connection, and at most 1024 streams open at once. A listener can't
   tell a forward connection from another before its handshake, so every
-  connection it accepts allows 16 MiB a stream; those on `yori` open
-  one stream, and their connection window is unchanged.
+  connection it accepts allows 16 MiB a stream, and 4 MiB the
+  connection until the machine lets a forward connection's key in,
+  which raises it to 64 MiB: the one stream of a connection on `yori`,
+  `yori-pair` or `yori-majors`, a stranger's included, holds at most
+  4 MiB unread, as before forwards. Asking the other end for an
+  acknowledgement after an outage (a `MAX_DATA` of one byte more, After
+  an outage, above) leaves each connection's window as it is.
 - **One bidirectional stream per TCP connection**, opened by the
   dialer. It starts with a frame, a 4-byte big-endian length and a
   `yori.forward.m1.Open { port }` (at most 64 bytes), naming a port from

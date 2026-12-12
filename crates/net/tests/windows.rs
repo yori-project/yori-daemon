@@ -1,7 +1,10 @@
 //! What a connection lets its other end send that it hasn't read: each
-//! stream's receive window and the connection's. A forward connection's
-//! machine end widens both once it lets the forwards in; asking either
-//! end for an acknowledgement after an outage leaves them as they are.
+//! stream's receive window and the connection's. The accepting end of any
+//! connection holds a stream's window, as its dialing end does on the
+//! client protocol, whatever it carries, though its stream window is set
+//! before its handshake names that; a forward connection's machine end
+//! widens it once it lets the forwards in. Asking either end for an
+//! acknowledgement after an outage leaves the windows as they are.
 
 use crate::dialing::{Dialed, dialed_and_accepted};
 use std::net::UdpSocket;
@@ -9,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use yori_net::DeviceKey;
-use yori_net::quic::{ALPN_FORWARD_1, Connection, Dialer, Listener, Timers, forward};
+use yori_net::quic::{ALPN, ALPN_FORWARD_1, Connection, Dialer, Listener, STREAM_WINDOW, Timers, forward};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -31,6 +34,22 @@ async fn a_forward_connection_asked_for_an_acknowledgement_keeps_its_windows() {
     let used = u64::from(forward::CONNECTION_WINDOW - forward::STREAM_WINDOW / 2);
     sent_and_read(&device, &machine, used).await;
     assert_eq!(held_unread(&device, &machine).await, u64::from(forward::STREAM_WINDOW));
+}
+
+#[tokio::test]
+async fn a_connection_s_accepting_end_holds_a_stream_s_window_unread_until_it_lets_forwards_in() {
+    let (dialing, accepting, _listener) = dialed_and_accepted_on(ALPN).await;
+    assert_eq!(held_unread(&dialing, &accepting).await, u64::from(STREAM_WINDOW), "the client protocol");
+    let (dialing, accepting, _listener) = dialed_and_accepted_on(ALPN).await;
+    // The probe's `MAX_DATA` is a byte more, held back from the credit
+    // given once something is read.
+    accepting.path().probe();
+    let probed = held_unread(&dialing, &accepting).await;
+    assert_eq!(probed, u64::from(STREAM_WINDOW) + 1, "asked for an acknowledgement");
+    let (device, machine, _listener) = dialed_and_accepted_on(ALPN_FORWARD_1).await;
+    assert_eq!(held_unread(&device, &machine).await, u64::from(STREAM_WINDOW), "a forward connection not let in");
+    machine.let_forwards_in();
+    assert_eq!(held_unread(&device, &machine).await, u64::from(forward::STREAM_WINDOW), "let in");
 }
 
 /// A connection on `alpn` to a listener of its own: the dialer's end, the
