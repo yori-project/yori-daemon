@@ -101,6 +101,7 @@ mod served;
 pub mod session;
 mod sessions_saved;
 pub mod settings;
+mod shell_integration;
 mod speech;
 mod start_terminal;
 mod starts_in_flight;
