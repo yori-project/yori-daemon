@@ -259,18 +259,22 @@ impl Daemon {
         let token = self.token_key.new_token()?;
         let shown = shown(&command);
         let terminal = place.name.clone().unwrap_or_else(|| place.number.to_string());
+        let shell_env = crate::shell_integration::env_for_spawn(&self.config.home, &command).await;
         let spawn = |token: &str| ToHolder::Spawn {
             id: 0,
             name: place.address(),
             command: shown.clone(),
             argv: command.clone(),
             cwd: cwd.clone(),
-            env: vec![
+            env: [
                 ("TERM".into(), "xterm-256color".into()),
                 ("YORI_SESSION".into(), place.session_name.clone()),
                 ("YORI_TERMINAL".into(), terminal.clone()),
                 (holder::sweep::TOKEN_VAR.into(), token.into()),
-            ],
+            ]
+            .into_iter()
+            .chain(shell_env.clone())
+            .collect(),
             cols,
             rows,
         };
