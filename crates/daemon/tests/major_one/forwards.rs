@@ -251,6 +251,39 @@ async fn a_machine_removed_from_this_home_ends_its_forwards() {
 }
 
 #[tokio::test]
+async fn renaming_a_machine_tells_watchers_its_forwards_with_the_new_name() {
+    let mut home = a_laptop_and_its_studio().await;
+    let port = a_web_server().await;
+    let mut watcher =
+        One::let_in_listing(&home._laptop, LetIn::Granted(Grant::Machine), 1 << 20, &[capability::FORWARD]).await;
+    let _forward = forwarded(&mut home.at_laptop, port).await;
+    watcher
+        .until_on(0, |msg| {
+            matches!(
+                msg,
+                ServerMsg::Forwarding(ForwardTold::Changed { forwards })
+                    if forwards.iter().any(|f| f.machine == "studio" && f.port == port)
+            )
+        })
+        .await;
+    let renamed =
+        home.at_laptop.ask(|id| ClientMsg::MachineName { id, who: "studio".into(), name: "desk".into() }).await;
+    assert!(matches!(renamed, ServerMsg::Done { .. }), "{renamed:?}");
+    let renamed_news = timeout(Duration::from_secs(3), async {
+        watcher
+            .until_on(0, |msg| {
+                matches!(
+                    msg,
+                    ServerMsg::Forwarding(ForwardTold::Changed { forwards })
+                        if forwards.iter().any(|f| f.machine == "desk" && f.port == port)
+                )
+            })
+            .await
+    });
+    renamed_news.await.expect("watchers were not told the renamed machine's forward");
+}
+
+#[tokio::test]
 async fn a_forward_is_neither_opened_nor_stopped_while_the_daemon_hands_over() {
     let home = Scratch::new();
     let laptop = daemon_in(&home).await;

@@ -192,7 +192,8 @@ impl ForwardStream {
     async fn heard_out(&mut self) -> bool {
         let mut heard = 0;
         while heard <= HANG_UP_HEARS_AT_MOST {
-            match self.recv.read_chunk(HANG_UP_HEARS_AT_MOST, true).await {
+            let remaining = HANG_UP_HEARS_AT_MOST + 1 - heard;
+            match self.recv.read_chunk(remaining, true).await {
                 Ok(Some(chunk)) => heard += chunk.bytes.len(),
                 Ok(None) | Err(_) => return true,
             }

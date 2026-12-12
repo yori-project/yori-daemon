@@ -150,6 +150,12 @@ impl Forwards {
         self.changed.subscribe()
     }
 
+    /// Tell watchers that what forwards show may have changed (such as a
+    /// machine's name).
+    pub(super) fn notify_changed(&self) {
+        self.changed.send_modify(|n| *n += 1);
+    }
+
     /// Every forward held, as a hand-over saves them.
     pub(crate) fn saved(&self) -> Vec<SavedForward> {
         let held = self.held();

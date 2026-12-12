@@ -93,7 +93,11 @@ fn no_wildcard_listener(port: u16) -> std::io::Result<()> {
     for ip in wildcards {
         let probe = if ip.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
         probe.set_reuseaddr(true)?;
-        probe.bind(SocketAddr::new(ip, port))?;
+        match probe.bind(SocketAddr::new(ip, port)) {
+            Ok(()) => {}
+            Err(e) if ip.is_ipv6() && e.kind() == ErrorKind::AddrNotAvailable => continue,
+            Err(e) => return Err(e),
+        }
     }
     Ok(())
 }
