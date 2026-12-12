@@ -10,7 +10,8 @@
 //! over, nor asked for over the network; and a key that is an owner of
 //! the studio no more has its forward connection closed at once, every
 //! TCP connection on it reset, its server's end too even where that
-//! server reads nothing.
+//! server reads nothing. Whether a forward's port listens is found as the
+//! machine answers each TCP connection, however long that one lasts.
 
 use super::*;
 use crate::support::eventually;
