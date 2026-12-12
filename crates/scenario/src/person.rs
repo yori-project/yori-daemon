@@ -19,6 +19,7 @@ pub(crate) mod added_client;
 mod at_cli;
 mod builder;
 mod chat;
+mod checked_end;
 mod control_checks;
 mod conversation;
 mod describe;

@@ -77,6 +77,8 @@ async fn the_hello_lists_what_this_client_reads() {
     assert!(!d.hello.capabilities.iter().any(|c| c == proto::capability::IN_PLACE), "this client never reads it");
     let told = proto::capability::FILES_NOT_READ_NEWS;
     assert!(d.hello.capabilities.iter().any(|c| c == told), "it reads the files not read as its daemon tells them");
+    let not_there = proto::capability::NOT_THERE;
+    assert!(d.hello.capabilities.iter().any(|c| c == not_there), "it reads nothing at a path as a value");
 }
 
 /// A client greeted in major 1 by a daemon the test plays, its

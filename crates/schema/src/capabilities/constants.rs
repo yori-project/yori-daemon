@@ -1,6 +1,8 @@
 //! The Rust constants generated from the capability registry: one per
-//! capability, and one list per protocol, so code names a capability only
-//! through its constant and a name used is a name registered.
+//! capability and one for the release it came in, and one list per
+//! protocol, so code names a capability only through its constant, a name
+//! used is a name registered, and what a capability needs is said from
+//! the release the registry gives it.
 
 use std::collections::HashSet;
 
@@ -11,6 +13,10 @@ use super::registry::{Capability, Registry};
 /// The suffix of each protocol's list, so a list's constant never takes
 /// a capability's: `CLIENT_PROTOCOL`.
 const LIST_SUFFIX: &str = "_PROTOCOL";
+
+/// The suffix of the constant for the release a capability came in:
+/// `CHAT_SINCE`.
+const SINCE_SUFFIX: &str = "_SINCE";
 
 /// Plain comments, never `//!`, so a crate may `include!` the file as
 /// well as make it a module.
@@ -27,10 +33,16 @@ pub(crate) fn render(registry: &Registry) -> anyhow::Result<String> {
     let mut taken = HashSet::new();
     for capability in &registry.capabilities {
         let constant = constant_name(&capability.name);
+        let since = format!("{constant}{SINCE_SUFFIX}");
         refuse_taken(&mut taken, &constant)?;
+        refuse_taken(&mut taken, &since)?;
         out.push_str(&format!(
             "\n/// `{}`: the {} protocol's, since {}.\npub const {constant}: &str = \"{}\";\n",
             capability.name, capability.protocol, capability.release, capability.name
+        ));
+        out.push_str(&format!(
+            "/// The release [`{constant}`] came in.\npub const {since}: &str = \"{}\";\n",
+            capability.release
         ));
     }
     for protocol in protocols(registry) {

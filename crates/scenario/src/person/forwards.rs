@@ -1,4 +1,4 @@
-//! Forwards at the command line (S-141 to S-148): `yori forward
+//! Forwards at the command line (S-142 to S-146, S-148, S-149): `yori forward
 //! <machine>:<port>`, its list and stopping one, a web server a person's
 //! agent starts on a machine, and the person's browser opening it here
 //! through a forward. Every machine of a run is on this host: its daemon's

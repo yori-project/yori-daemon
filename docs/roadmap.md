@@ -13,6 +13,25 @@ the relay and the app keep their own.
   harness's hidden git test fail. All pass on Linux. Fix each from the
   Mac's own failure report.
 
+### M5q: Sharing, changes and pins ([gate](gates/M5q.md), locked 2026-12-11)
+
+Closing a watched pane asks, the person card, the chat from the first join,
+Stage all and Discard, and a pin's click showing its files. The app's part
+(T5q.4 to T5q.8) is in its own roadmap; this repository's tasks are
+released as crates before the app's tasks that use them.
+
+- **T5q.1 The checked end**: an end the daemon refuses, naming who is on
+  the terminal now, unless they are the people the client named; who
+  ended a terminal and who removed it, told to everyone on it. Protocol
+  addition, capability `checked-end`.
+- **T5q.2 Git writes for Stage all and Discard**: the client crate stages
+  or unstages a list of paths given on the exec's input, and discards a
+  file's or a hunk's not-staged changes, refusing when the file changed
+  since it was read. No protocol change.
+- **T5q.3 A folder that isn't there**: a `ListFolder` or `ReadFile`
+  refusal carries a structured "not there" reason. Protocol addition, with
+  a capability.
+
 ## M8: Anywhere, and the cloud tier (optional for users)
 
 Reshaped by the owner on 2026-11-17. The base app keeps working with no

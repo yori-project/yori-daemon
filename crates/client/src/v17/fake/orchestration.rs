@@ -118,7 +118,7 @@ async fn a_non_reporter_is_waited_on_until_it_ends_and_refusals_are_values() {
         let (client, id) = (client.clone(), id.clone());
         async move { client.wait(&[id], Duration::from_secs(10)).await }
     });
-    d.send(0, &listing(TerminalState::Exited { code: Some(3) }, 2)).await;
+    d.send(0, &listing(TerminalState::Exited { code: Some(3), ended_by: None }, 2)).await;
     assert_eq!(waiting.await.unwrap().unwrap(), [(id, crate::orchestrate::Waited::Exited(Some(3)))]);
     // Refused: the value.
     let sending = tokio::spawn({
@@ -126,7 +126,7 @@ async fn a_non_reporter_is_waited_on_until_it_ends_and_refusals_are_values() {
         async move { client.send("api/1", "go".into(), true).await }
     });
     let (0, ClientMsg::Send { id, .. }) = d.next().await else { panic!("not a send") };
-    let kai = proto::Person { name: "kai".into(), fingerprint: None, you: false };
+    let kai = proto::Person { name: "kai".into(), fingerprint: None, you: false, this_device: false };
     d.send(0, &ServerMsg::Refused { id, refusal: proto::Refusal::DrivenBy { by: kai } }).await;
     match sending.await.unwrap() {
         Ok(Err(crate::orchestrate::Refusal::DrivenBy(by))) => assert_eq!(by.name, "kai"),

@@ -1,7 +1,8 @@
 //! A machine's folders and files, read through its daemon: what
 //! [`crate::Client::list_folder`] and [`crate::Client::read_file`] give. Only
 //! an Owner of the machine may (the daemon decides, D18): anyone else is
-//! refused, in its words.
+//! refused, in its words. Nothing at the path is [`Error::NotThere`], as the
+//! daemon tells it where it lists `not-there`; never read from words.
 
 use crate::{Client, Error};
 use bytes::Bytes;
@@ -92,7 +93,8 @@ impl Client {
     /// List the folder at `path` on this client's machine (absolute, or
     /// relative to its daemon's home; empty for home itself): every entry,
     /// hidden ones too, by name, at most [`MAX_LISTED`]. Only an Owner of the
-    /// machine may: the daemon refuses anyone else, in its words.
+    /// machine may: the daemon refuses anyone else, in its words. Nothing
+    /// there is [`Error::NotThere`] from a daemon that says so as a value.
     pub async fn list_folder(&self, path: impl Into<PathBuf>) -> Result<Listing, Error> {
         let (core, path) = (self.core.clone(), path.into());
         self.runtime.run(async move { core.list_folder(&path).await }).await?
@@ -101,7 +103,8 @@ impl Client {
     /// Read the file at `path` on this client's machine: all of it, or its
     /// first [`MAX_READ`] bytes (`cut`), with its stamp. A folder, a FIFO, a
     /// device or a socket is refused at once, as is anyone but an Owner of the
-    /// machine.
+    /// machine. Nothing there is [`Error::NotThere`] from a daemon that says
+    /// so as a value.
     pub async fn read_file(&self, path: impl Into<PathBuf>) -> Result<File, Error> {
         let (core, path) = (self.core.clone(), path.into());
         self.runtime.run(async move { core.read_file(&path).await }).await?

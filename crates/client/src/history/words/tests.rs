@@ -2,11 +2,21 @@ use super::*;
 use crate::{ControlMove, Fingerprint, TerminalId};
 
 fn kai() -> Person {
-    Person { name: "kai".into(), fingerprint: Some(Fingerprint::parse("0404040404040404").unwrap()), is_you: false }
+    Person {
+        name: "kai".into(),
+        fingerprint: Some(Fingerprint::parse("0404040404040404").unwrap()),
+        is_you: false,
+        is_this_device: false,
+    }
 }
 
 fn laptop() -> Person {
-    Person { name: "laptop".into(), fingerprint: Some(Fingerprint::parse("0101010101010101").unwrap()), is_you: true }
+    Person {
+        name: "laptop".into(),
+        fingerprint: Some(Fingerprint::parse("0101010101010101").unwrap()),
+        is_you: true,
+        is_this_device: false,
+    }
 }
 
 fn control(from: Option<Person>, to: Option<Person>, how: ControlHow) -> Happened {
@@ -129,7 +139,12 @@ fn each_entry_is_one_plain_line_naming_who_did_what() {
 }
 
 fn mia() -> Person {
-    Person { name: "mia".into(), fingerprint: Some(Fingerprint::parse("0909090909090909").unwrap()), is_you: false }
+    Person {
+        name: "mia".into(),
+        fingerprint: Some(Fingerprint::parse("0909090909090909").unwrap()),
+        is_you: false,
+        is_this_device: false,
+    }
 }
 
 fn invite_ended(how: crate::sharing::InviteEnd, by: Option<Person>) -> Happened {
@@ -223,12 +238,30 @@ fn every_other_entry_is_worded_too() {
             "api/1 came back as a fresh shell (kept)",
         ),
         (
-            Happened::TerminalEnded { terminal: terminal.clone(), address: address.clone(), code: Some(0) },
+            Happened::TerminalEnded { terminal: terminal.clone(), address: address.clone(), code: Some(0), by: None },
             "api/1 ended (exit 0)",
         ),
         (
-            Happened::TerminalEnded { terminal: terminal.clone(), address: address.clone(), code: None },
+            Happened::TerminalEnded { terminal: terminal.clone(), address: address.clone(), code: None, by: None },
             "api/1 ended by a signal",
+        ),
+        (
+            Happened::TerminalEnded {
+                terminal: terminal.clone(),
+                address: address.clone(),
+                code: Some(129),
+                by: Some(kai()),
+            },
+            "kai ended api/1 (exit 129)",
+        ),
+        (
+            Happened::TerminalEnded {
+                terminal: terminal.clone(),
+                address: address.clone(),
+                code: None,
+                by: Some(kai()),
+            },
+            "kai ended api/1",
         ),
         (
             Happened::TerminalLost { terminal: terminal.clone(), address: address.clone() },
@@ -279,7 +312,7 @@ fn every_entry_names_its_people_first_the_one_who_did_it() {
     assert_eq!(names(&Happened::Left { who: mia() }), ["mia"]);
     // Without a key, people are told apart only by whether they are this
     // client's own: two windows of the same side are one person.
-    let socket = |is_you| Person { name: "me".into(), fingerprint: None, is_you };
+    let socket = |is_you| Person { name: "me".into(), fingerprint: None, is_you, is_this_device: false };
     let both = control(Some(socket(true)), Some(socket(true)), ControlHow::Took);
     assert_eq!(names(&both), ["me"]);
     let others = control(Some(socket(false)), Some(socket(false)), ControlHow::Took);

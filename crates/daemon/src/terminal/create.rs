@@ -119,6 +119,7 @@ impl State {
             token_hash: None,
             answers_from: 0,
             exiting: false,
+            end_sent: None,
             exit_order: None,
             asks: Vec::new(),
             not_now: Vec::new(),

@@ -149,7 +149,12 @@ impl Daemon {
             show_id(used.id)
         );
         // The role an invite gives is its use.
-        let by = yori_proto::Person { name: member.clone(), fingerprint: Some(peer.fingerprint()), you: false };
+        let by = yori_proto::Person {
+            name: member.clone(),
+            fingerprint: Some(peer.fingerprint()),
+            you: false,
+            this_device: false,
+        };
         self.record_in(used.session, Happened::InviteUsed { invite: used.id, by, role: used.role.into() });
         let let_in_by = *waiter.key.as_bytes();
         let joined = Msg::Joined { session: used.session, session_name: label, role: used.role, let_in_by };

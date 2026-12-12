@@ -83,7 +83,7 @@ fn whether_a_session_is_shared_is_one_event() {
     let e = Events::new();
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[]));
-    let owner = Subscriber { id: 1, grant: Grant::Machine, person: Person::Owner, reads_ports: true };
+    let owner = Subscriber { id: 1, grant: Grant::Machine, person: Person::Owner, device: None, reads_ports: true };
     let (now, _) = e.subscribe_as(owner, None, None);
     let (_, at) = e.now();
     e.session(Shape { shared: true, ..shape(10, &[100], &[]) });
@@ -113,7 +113,13 @@ fn a_persons_seen_turn_is_told_only_to_their_subscriptions_and_the_owners_seqs_h
     };
     e.terminal(10, with(&[]));
     e.session(shape(10, &[100], &[]));
-    let member = |id| Subscriber { id, grant: Grant::sessions([(10, Role::Editor)]), person: kai, reads_ports: true };
+    let member = |id| Subscriber {
+        id,
+        grant: Grant::sessions([(10, Role::Editor)]),
+        person: kai,
+        device: None,
+        reads_ports: true,
+    };
     let (alice, _) = e.subscribe(1, Grant::Machine, None, None);
     let (desk, _) = e.subscribe(2, Grant::Machine, None, None);
     let (kais, _) = e.subscribe_as(member(3), None, None);
@@ -176,16 +182,18 @@ fn a_session_is_listed_from_its_first_terminal_and_every_change_is_one_event() {
     assert!(
         matches!(&changes[2], Change::Member { member, .. } if member.driving == [100] && member.watching == [100])
     );
-    // A terminal ends: its state, then it leaves, then the session.
-    e.terminal(10, edited(|i| i.state = TerminalState::Exited { code: Some(3) }));
+    // A terminal ends: its state, then it leaves, then its removal and the session's.
+    e.terminal(10, edited(|i| i.state = TerminalState::Exited { code: Some(3), ended_by: None }));
     e.session_gone(10);
     let changes: Vec<Change> = drain(&e, 1, &wake).into_iter().map(|(_, c)| c).collect();
     assert!(
-        matches!(&changes[0], Change::Terminal { terminal, .. } if terminal.state == TerminalState::Exited { code: Some(3) })
+        matches!(&changes[0], Change::Terminal { terminal, .. } if terminal.state == TerminalState::Exited { code: Some(3), ended_by: None })
     );
     assert!(matches!(&changes[1], Change::Member { member, .. } if member.driving.is_empty()));
-    assert_eq!(changes[2], Change::SessionRemoved { session: 10 });
-    assert_eq!(e.now().1, 6, "seq counts every event");
+    // Its terminal's removal is told before the session's.
+    assert_eq!(changes[2], Change::TerminalRemoved { session: 10, terminal: 100, by: None });
+    assert_eq!(changes[3], Change::SessionRemoved { session: 10 });
+    assert_eq!(e.now().1, 7, "seq counts every event");
 }
 
 /// Who started a terminal is `you` to their own person
@@ -209,7 +217,7 @@ fn the_starter_is_you_only_to_their_person_and_since_is_counted_as_it_is_sent() 
         asked_at: None,
         moved_since_asked: false,
     };
-    let starter = yori_proto::Person { name: "alice".into(), fingerprint: None, you: false };
+    let starter = yori_proto::Person { name: "alice".into(), fingerprint: None, you: false, this_device: false };
     let listed = |agent: Option<yori_proto::AgentInfo>| TerminalFacts {
         starter: Some(Person::Owner),
         ..edited(|i| {
@@ -477,7 +485,7 @@ fn a_terminal_that_changes_while_sealed_is_listed_only_past_the_sealed_seq() {
     let (wake, _) = e.subscribe(1, Grant::Machine, None, None);
     assert_eq!(e.next(1, &wake), Next::Wait);
     let (_, sealed) = e.seal();
-    let at = e.terminal(10, edited(|i| i.state = TerminalState::Exited { code: Some(0) }));
+    let at = e.terminal(10, edited(|i| i.state = TerminalState::Exited { code: Some(0), ended_by: None }));
     assert!(at > sealed, "its change is listed at {at}, which the sealed {sealed} doesn't reach");
     assert!(e.delivery(1).unwrap().0 < at, "nobody has been sent it while sealed");
     e.unseal();
@@ -565,7 +573,7 @@ fn a_resume_during_a_seal_ends_where_a_fresh_snapshot_is_once_unsealed() {
     e.terminal(
         20,
         TerminalFacts {
-            info: TerminalInfo { state: TerminalState::Exited { code: None }, ..info(200, 1) },
+            info: TerminalInfo { state: TerminalState::Exited { code: None, ended_by: None }, ..info(200, 1) },
             watching: vec![],
             driving: vec![],
             starter: None,
@@ -596,7 +604,7 @@ async fn a_channel_waiting_while_sealed_is_let_go_by_unsealing_whatever_its_subs
     let at = e.terminal(
         20,
         TerminalFacts {
-            info: TerminalInfo { state: TerminalState::Exited { code: None }, ..info(200, 1) },
+            info: TerminalInfo { state: TerminalState::Exited { code: None, ended_by: None }, ..info(200, 1) },
             watching: vec![],
             driving: vec![],
             starter: None,
@@ -761,7 +769,7 @@ fn a_terminals_ports_are_told_to_an_owner_of_the_machine_alone() {
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[3]));
     let (alice, _) = e.subscribe(1, Grant::Machine, None, None);
-    let older = Subscriber { id: 2, grant: Grant::Machine, person: Person::Owner, reads_ports: false };
+    let older = Subscriber { id: 2, grant: Grant::Machine, person: Person::Owner, device: None, reads_ports: false };
     let (old, _) = e.subscribe_as(older, None, None);
     let (kai, _) = e.subscribe(3, Grant::sessions([(10, Role::Editor)]), None, None);
     let (_, at) = e.now();

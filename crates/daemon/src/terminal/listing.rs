@@ -21,7 +21,11 @@ impl Terminal {
         let starter = self.starter.lock().unwrap().clone();
         let (cols, rows) = state.screen.size();
         let listed = match state.ended {
-            Some(Ending::Exited(code)) => TerminalState::Exited { code },
+            Some(Ending::Exited(code)) => {
+                // As the log keeps it: each subscriber is told its own (`events`).
+                let ended_by = state.end_sent.as_ref().map(|e| e.by().shown.clone());
+                TerminalState::Exited { code, ended_by }
+            }
             Some(Ending::Lost) if state.keep => TerminalState::LostKept,
             Some(Ending::Lost) => TerminalState::Lost,
             None if state.unreachable => TerminalState::Unreachable,
@@ -47,6 +51,7 @@ impl Terminal {
                 fingerprint: s.fingerprint,
                 // Each subscriber's own (`events`).
                 you: false,
+                this_device: false,
             }),
             agent: state.listed_agent.clone(),
             parent: state.parent,

@@ -109,7 +109,7 @@ impl Daemon {
         self.save_sessions();
         // Its parent may have ended while it started: then it goes too.
         if !outlive && !parent.is_running() {
-            let _ = t.kill();
+            let _ = self.end_as(&t, parent.exit_ended_by().as_ref());
         }
         Ok(ServerMsg::Ran {
             id,
@@ -192,7 +192,9 @@ impl Daemon {
 
     /// `parent`'s program ended (exited, was ended, or was lost): each of
     /// its running helpers not started to outlive it is ended as `Kill`
-    /// ends one, and theirs follow as they end.
+    /// ends one, listed as ended by whoever ended the parent if it exited
+    /// (unless someone ended the helper first; a lost parent names
+    /// nobody), and theirs follow as they end.
     pub(crate) fn end_helpers_of(&self, parent: &Terminal) {
         let helpers: Vec<Arc<Terminal>> = {
             let sessions = self.sessions.lock().unwrap();
@@ -203,8 +205,11 @@ impl Daemon {
                 .cloned()
                 .collect()
         };
+        // Ended by whoever ended the parent, unless someone ended it first.
+        let by = parent.exit_ended_by();
         for h in helpers {
-            if let Err(e) = h.kill() {
+            if let Err(e) = self.end_as(&h, by.as_ref()) {
+                let e = e.words();
                 log!(self.config.log, "yori: helper {} of {} couldn't be ended: {e:#}", h.address(), parent.address());
             }
         }
@@ -226,12 +231,15 @@ impl Daemon {
         let kept_whole = self.state_files.sessions.kept.lock().unwrap().terminals_kept_whole().clone();
         let running = |id: u64| all.iter().any(|t| t.id() == id && t.is_running());
         let may_run = |id: u64| held.contains(&id) || kept_whole.contains(&id) || running(id);
+        // Ended by whoever ended the parent, as its sessions entry says.
+        let ended_by = |id: u64| all.iter().find(|t| t.id() == id).and_then(|t| t.exit_ended_by());
         for h in &all {
             if let Some((parent, false)) = h.parent()
                 && h.is_running()
                 && !may_run(parent)
-                && let Err(e) = h.kill()
+                && let Err(e) = self.end_as(h, ended_by(parent).as_ref())
             {
+                let e = e.words();
                 log!(self.config.log, "yori: helper {} of a terminal that ended couldn't be ended: {e:#}", h.address());
             }
         }
@@ -270,10 +278,10 @@ impl Daemon {
                         let what = proto::Happened::TerminalRemoved {
                             terminal: removed.id(),
                             address: removed.address(),
-                            by: Some(by),
+                            by: Some(by.clone()),
                         };
                         d.history.record(removed.session(), &removed.session_name(), what);
-                        d.sessions.lock().unwrap().remove(&removed);
+                        d.sessions.lock().unwrap().remove_by(&removed, by);
                     }
                     Ok(())
                 });

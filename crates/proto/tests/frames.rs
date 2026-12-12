@@ -191,7 +191,7 @@ fn terminal(state: yori_proto::TerminalState) -> yori_proto::TerminalInfo {
         cap_hit: false,
         keep: true,
         program: Some(yori_proto::Program { name: "node".into(), script: Some("agent".into()) }),
-        started_by: Some(yori_proto::Person { name: "kai".into(), fingerprint: None, you: false }),
+        started_by: Some(yori_proto::Person { name: "kai".into(), fingerprint: None, you: false, this_device: false }),
         agent: Some(yori_proto::AgentInfo {
             state: yori_proto::AgentState::Working,
             needs: None,
@@ -220,6 +220,8 @@ fn member() -> yori_proto::MemberInfo {
         watching: vec![9],
         driving: vec![9],
         you: true,
+        counted_as: None,
+        this_connection: false,
     }
 }
 
@@ -229,7 +231,10 @@ fn session() -> yori_proto::SessionInfo {
         id: 7,
         name: "api".into(),
         members: vec![member()],
-        terminals: vec![terminal(TerminalState::Unreachable), terminal(TerminalState::Exited { code: Some(3) })],
+        terminals: vec![
+            terminal(TerminalState::Unreachable),
+            terminal(TerminalState::Exited { code: Some(3), ended_by: None }),
+        ],
         structure: structure(),
         role: Some(yori_proto::Role::Editor),
         shared: true,
@@ -282,8 +287,8 @@ fn every_change() -> Vec<Change> {
         Change::Terminal { session: 7, terminal: terminal(TerminalState::Running) },
         Change::Terminal { session: 7, terminal: terminal(TerminalState::Lost) },
         Change::Terminal { session: 7, terminal: terminal(TerminalState::LostKept) },
-        Change::Terminal { session: 7, terminal: terminal(TerminalState::Exited { code: None }) },
-        Change::TerminalRemoved { session: 7, terminal: 9 },
+        Change::Terminal { session: 7, terminal: terminal(TerminalState::Exited { code: None, ended_by: None }) },
+        Change::TerminalRemoved { session: 7, terminal: 9, by: None },
         Change::Structure { session: 7, structure: structure() },
         Change::Pins(pins()),
         Change::Machines,
@@ -297,7 +302,12 @@ fn every_change() -> Vec<Change> {
 /// A session history's entry: a control change, the
 /// deepest kind.
 fn history_entry() -> yori_proto::HistoryEntry {
-    let kai = yori_proto::Person { name: "kai".into(), fingerprint: Some(yori_proto::Fingerprint([7; 8])), you: false };
+    let kai = yori_proto::Person {
+        name: "kai".into(),
+        fingerprint: Some(yori_proto::Fingerprint([7; 8])),
+        you: false,
+        this_device: false,
+    };
     let moved =
         yori_proto::ControlMove { from: None, to: Some(kai.clone()), how: yori_proto::ControlHow::Handed { by: kai } };
     yori_proto::HistoryEntry {
@@ -492,6 +502,15 @@ fn every_client_msg() -> Vec<ClientMsg> {
         ClientMsg::ChatRead { id: 78, session: "api".into(), chat: Bytes::from_static(b"a chat"), through: u64::MAX },
         ClientMsg::Handover { id: 79, successor: successor(), force: true, check: true },
         ClientMsg::HandoverInPlace { id: 80, successor: successor(), force: false },
+        ClientMsg::EndChecked {
+            id: 81,
+            terminal: "api/2".into(),
+            others: vec![
+                yori_proto::PersonId::Owners,
+                yori_proto::PersonId::Member(yori_proto::Fingerprint([7; 8])),
+                yori_proto::PersonId::Connection(u64::MAX),
+            ],
+        },
     ]
 }
 
@@ -946,7 +965,12 @@ fn chat_status(you: yori_proto::ChatStanding) -> yori_proto::ChatStatus {
 }
 
 fn person(you: bool) -> yori_proto::Person {
-    yori_proto::Person { name: "kai".into(), fingerprint: Some(yori_proto::Fingerprint([0x4f; 8])), you }
+    yori_proto::Person {
+        name: "kai".into(),
+        fingerprint: Some(yori_proto::Fingerprint([0x4f; 8])),
+        you,
+        this_device: false,
+    }
 }
 
 fn device() -> yori_proto::TrustedDevice {
@@ -1150,8 +1174,10 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::ChatRead { .. } => 83,
         ClientMsg::Handover { .. } => 84,
         ClientMsg::HandoverInPlace { .. } => 85,
-        ClientMsg::Forwarding(_) => unreachable!("major 1's alone: no legacy frame carries it"),
-        ClientMsg::Ports { .. } => unreachable!("major 1's alone: no legacy frame carries it"),
+        ClientMsg::EndChecked { .. } => 86,
+        ClientMsg::Forwarding(_) | ClientMsg::Ports { .. } => {
+            unreachable!("major 1's alone: no legacy frame carries it")
+        }
     }
 }
 
@@ -1273,7 +1299,7 @@ fn change_variant(c: &Change) -> usize {
 #[test]
 fn the_mutated_frames_cover_every_variant() {
     let clients: std::collections::BTreeSet<usize> = every_client_msg().iter().map(client_variant).collect();
-    assert_eq!(clients.len(), 86);
+    assert_eq!(clients.len(), 87);
     let servers: std::collections::BTreeSet<usize> = every_server_msg().iter().map(server_variant).collect();
     assert_eq!(servers.len(), 87);
     let changes: std::collections::BTreeSet<usize> = every_change().iter().map(change_variant).collect();

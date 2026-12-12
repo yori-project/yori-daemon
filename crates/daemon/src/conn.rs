@@ -162,10 +162,22 @@ impl Conn {
         self.grant.role_in(t.session()).context("no grant for that session")
     }
 
+    /// Who it subscribes as, and is told a session's listing as.
+    pub(crate) fn subscriber(&self) -> crate::events::Subscriber {
+        let (id, grant, person, device) = (self.id, self.grant.clone(), self.person(), self.peer.fingerprint());
+        let reads_ports = self.listed(proto::capability::PORTS);
+        crate::events::Subscriber { id, grant, person, device, reads_ports }
+    }
+
     /// As a session's history names it: its name and
     /// fingerprint, and whether it is of the machine's owners.
     pub(crate) fn told(&self) -> proto::Person {
-        proto::Person { name: self.name.clone(), fingerprint: self.peer.fingerprint(), you: self.grant.owns_machine() }
+        proto::Person {
+            name: self.name.clone(),
+            fingerprint: self.peer.fingerprint(),
+            you: self.grant.owns_machine(),
+            this_device: false,
+        }
     }
 
     /// As a member with `role`: its name and fingerprint.

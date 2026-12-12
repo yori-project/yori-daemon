@@ -164,6 +164,7 @@ impl Daemon {
         t.show_starter(self.starter_shown(starter, kept.and_then(|e| e.started_name.clone())));
         self.knows_program_of(t, instance, id);
         self.restore_seen_of(t, instance, id);
+        self.restore_ending_of(t, instance, id);
         self.restore_conversation_of(t, instance, id, kept);
     }
 

@@ -231,7 +231,9 @@ file alone.
 the protocol it belongs to and the release it came in. To add one, add its
 line with the release it comes in, run `just protos`, and name it in code
 by its constant, `yori_proto::capability::<NAME>` (each protocol's list is
-`<PROTOCOL>_PROTOCOL`), so a name used is a name registered. New behaviour
+`<PROTOCOL>_PROTOCOL`, and the release each came in `<NAME>_SINCE`, which
+words that name the release a capability needs say), so a name used is a
+name registered. New behaviour
 is used only where the other side lists the capability. A capability is
 removed only once its protocol has dropped a major: the last release had
 two of its majors, and the schemas no longer hold the earlier.

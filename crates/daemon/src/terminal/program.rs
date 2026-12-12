@@ -1,16 +1,16 @@
 //! Its program and its holder: output applied to the screen, the program's
 //! foreground and status, how it ended, its holder unreachable, reached
-//! again or carried on, ending it, and a move into a private session.
+//! again or carried on, and a move into a private session.
 
 use super::asks::take_asks;
 use super::control::{How, driving_who};
 use super::event::{Ending, Event, Notice, Told};
 use super::people::{Person, Watcher, Who};
 use super::watching::presence;
-use super::{REACHING_AGAIN, Seat, State, Terminal, unreachable_why};
+use super::{Seat, State, Terminal, unreachable_why};
 use crate::link::{InputTaken, Link};
 use crate::state::MAX_SAVED_SCREEN;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bytes::Bytes;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,12 +32,15 @@ impl Terminal {
     /// meanwhile reaches its PTY first, the driver's latest; then the keys
     /// held for it, in order ([`Link::input`]: the latch rules apply as
     /// they are sent), then whatever is typed after, all under its lock,
-    /// so nothing lands between or is reordered. An error, with nothing
-    /// changed, if `link` is gone already.
+    /// so nothing lands between or is reordered. An end sent on the link
+    /// that broke may never have reached the program, so nobody is noted
+    /// as ending it any more. An error, with nothing changed, if `link` is
+    /// gone already.
     pub fn carry_on(self: &Arc<Self>, link: &Arc<Link>) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         link.watch(self.holder_id, self.clone(), state.applied)?;
         let old = std::mem::replace(&mut *self.link.lock().unwrap(), link.clone());
+        super::ending::reached_on(&mut state, link);
         if std::mem::take(&mut state.size_owed) {
             let (cols, rows) = state.screen.size();
             link.send(ToHolder::Resize { id: self.holder_id, cols, rows });
@@ -322,31 +325,5 @@ impl Terminal {
             // A fresh presence also clears what clients showed about it.
             self.announce_locked(&mut state);
         }
-    }
-
-    /// End the program (its holder hangs it up). Its exit arrives as an event.
-    /// Refused, never silently dropped, while the program can't be told:
-    /// unreachable, or while the daemon reaches its holder again (its
-    /// connection broke, or a restart in place failed), until it has.
-    pub fn kill(&self) -> Result<()> {
-        if !self.is_running() {
-            bail!("{} has already ended; remove it to take it off the list", self.address());
-        }
-        self.may_be_ended_now()?;
-        if !self.link().send_while_connected(ToHolder::Kill { id: self.holder_id }) {
-            bail!("{} can't be ended now: {}", self.address(), REACHING_AGAIN);
-        }
-        Ok(())
-    }
-
-    /// Refused while its program can't be told to end ([`Terminal::kill`]).
-    pub fn may_be_ended_now(&self) -> Result<()> {
-        if self.is_unreachable() {
-            bail!("{} can't be ended now: {}", self.address(), unreachable_why(&self.address()));
-        }
-        if self.link().is_cut() {
-            bail!("{} can't be ended now: {}", self.address(), REACHING_AGAIN);
-        }
-        Ok(())
     }
 }

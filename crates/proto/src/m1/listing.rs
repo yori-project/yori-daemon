@@ -6,7 +6,7 @@
 
 use super::areas;
 use super::checked::{fingerprint_bytes, fingerprint_of, required, u8_of, u16_of};
-use super::people::{maybe_person_of, role_of, wire_person, wire_role};
+use super::people::{counted_as_of, maybe_person_of, role_of, wire_person, wire_role, wire_watcher};
 use crate::utf8_bytes::maybe_text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
 use crate::{
@@ -57,6 +57,8 @@ pub(super) fn member_of(m: wire::MemberInfo) -> Result<MemberInfo> {
         watching: m.watching,
         driving: m.driving,
         you: m.you,
+        counted_as: m.counted_as.map(counted_as_of).transpose()?.flatten(),
+        this_connection: m.this_connection,
     })
 }
 
@@ -69,6 +71,8 @@ pub(super) fn wire_member(m: &MemberInfo) -> wire::MemberInfo {
         watching: m.watching.clone(),
         driving: m.driving.clone(),
         you: m.you,
+        counted_as: m.counted_as.as_ref().map(wire_watcher),
+        this_connection: m.this_connection,
     }
 }
 
@@ -105,7 +109,7 @@ pub(super) fn wire_terminal(t: &TerminalInfo) -> wire::TerminalInfo {
         title: t.title.clone(),
         cols: t.cols.into(),
         rows: t.rows.into(),
-        state: Some(wire_state(t.state)),
+        state: Some(wire_state(&t.state)),
         approximate: t.approximate,
         cap_hit: t.cap_hit,
         keep: t.keep,
@@ -121,18 +125,20 @@ pub(super) fn wire_terminal(t: &TerminalInfo) -> wire::TerminalInfo {
 fn state_of(state: wire::TerminalState) -> Result<TerminalState> {
     Ok(match required("a terminal's state", state.state)? {
         State::Running(_) => TerminalState::Running,
-        State::Exited(e) => TerminalState::Exited { code: e.code },
+        State::Exited(e) => TerminalState::Exited { code: e.code, ended_by: maybe_person_of(e.ended_by)? },
         State::Unreachable(_) => TerminalState::Unreachable,
         State::Lost(_) => TerminalState::Lost,
         State::LostKept(_) => TerminalState::LostKept,
     })
 }
 
-fn wire_state(state: TerminalState) -> wire::TerminalState {
+fn wire_state(state: &TerminalState) -> wire::TerminalState {
     let nothing = wire::Nothing {};
     let state = match state {
         TerminalState::Running => State::Running(nothing),
-        TerminalState::Exited { code } => State::Exited(wire::terminal_state::Exited { code }),
+        TerminalState::Exited { code, ended_by } => {
+            State::Exited(wire::terminal_state::Exited { code: *code, ended_by: ended_by.as_ref().map(wire_person) })
+        }
         TerminalState::Unreachable => State::Unreachable(nothing),
         TerminalState::Lost => State::Lost(nothing),
         TerminalState::LostKept => State::LostKept(nothing),

@@ -146,6 +146,8 @@ message Change {
   message TerminalRemoved {
     uint64 session = 1;
     uint64 terminal = 2;
+    // Who removed it: none when the daemon did.
+    Person by = 3;
   }
 
   message OwnRole {
@@ -185,4 +187,9 @@ message MemberInfo {
   repeated uint64 driving = 6;
   // The same person as the connection told.
   bool you = 7;
+  // Whom a checked end from the connection told counts this member as,
+  // and what it calls them.
+  Watcher counted_as = 8;
+  // It is the connection told.
+  bool this_connection = 9;
 }

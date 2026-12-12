@@ -332,7 +332,11 @@ async fn every_change_is_one_event_with_the_next_seq_and_the_events_rebuild_the_
     alice.send(ClientMsg::Kill { id: 0, terminal: "api/tests".into() }).await;
     alice.until(|l| terminal(l, "api", 2).is_some_and(|t| matches!(t.state, TerminalState::Exited { .. }))).await;
     alice.send(ClientMsg::Remove { id: 0, terminal: "api/tests".into() }).await;
-    let gone = alice.until(<[SessionInfo]>::is_empty).await;
+    // Its removal empties the listing; the session's own comes next.
+    let mut gone = alice.until(<[SessionInfo]>::is_empty).await;
+    assert!(matches!(gone.last(), Some(Change::TerminalRemoved { .. })), "{gone:?}");
+    alice.up_to(alice.seq + 1).await;
+    gone.append(&mut alice.changes);
     assert_eq!(gone.last(), Some(&Change::SessionRemoved { session }));
 }
 
@@ -548,7 +552,7 @@ async fn a_subscriber_with_a_backlog_is_told_a_terminal_exited_before_its_channe
     // was told of the sessions says so too.
     loop {
         if let ServerMsg::Exited { .. } = ann.next().await {
-            let listed = terminal(&ann.listing, "ends", 1).map(|t| t.state);
+            let listed = terminal(&ann.listing, "ends", 1).map(|t| t.state.clone());
             assert!(
                 matches!(listed, None | Some(TerminalState::Exited { .. })),
                 "Exited came while her listing said {listed:?} (seq {})",
@@ -594,7 +598,7 @@ async fn a_subscriber_that_resumes_on_its_connection_is_told_a_terminal_exited_b
             }
             ServerMsg::Exited { .. } => {
                 assert!(resumed, "Exited came before the resume was answered");
-                let listed = terminal(&ann.listing, "ends", 1).map(|t| t.state);
+                let listed = terminal(&ann.listing, "ends", 1).map(|t| t.state.clone());
                 assert!(
                     matches!(listed, None | Some(TerminalState::Exited { .. })),
                     "Exited came while her listing said {listed:?} (seq {})",

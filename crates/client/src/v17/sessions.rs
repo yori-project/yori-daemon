@@ -3,7 +3,7 @@
 //! terminals found in it by id or address.
 
 use super::listing::Began;
-use super::{Core, attachment, role, structure};
+use super::{Core, attachment, checked_end, role, structure};
 use crate::{Fingerprint, Member, MemberId, Program, Session, SessionId, Size, Terminal, TerminalId, TerminalState};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -48,6 +48,8 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
         fingerprint: m.fingerprint.map(|f| Fingerprint(f.0)),
         role: role(m.role),
         is_you: m.you,
+        counted_as: m.counted_as.clone().map(checked_end::watcher),
+        this_connection: m.this_connection,
     };
     list.iter()
         .filter_map(|s| {
@@ -64,7 +66,7 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
                     command: t.command.clone(),
                     title: t.title.clone().filter(|t| !t.is_empty()),
                     size: Size::new(t.cols, t.rows),
-                    state: terminal_state(t.state),
+                    state: terminal_state(&t.state),
                     driver: s.driver_of(t.id).map(member),
                     watchers: s.watching(t.id).map(member).collect(),
                     keep: t.keep,
@@ -89,10 +91,12 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
 }
 
 /// A listed terminal's state as the app's types.
-fn terminal_state(state: proto::TerminalState) -> TerminalState {
+fn terminal_state(state: &proto::TerminalState) -> TerminalState {
     match state {
         proto::TerminalState::Running => TerminalState::Running,
-        proto::TerminalState::Exited { code } => TerminalState::Exited { code },
+        proto::TerminalState::Exited { code, ended_by } => {
+            TerminalState::Exited { code: *code, ended_by: ended_by.clone().map(attachment::person) }
+        }
         proto::TerminalState::Unreachable => TerminalState::Unreachable,
         proto::TerminalState::Lost => TerminalState::Lost,
         proto::TerminalState::LostKept => TerminalState::LostKept,

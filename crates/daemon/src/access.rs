@@ -306,9 +306,15 @@ impl Daemon {
         Ok(())
     }
 
-    /// A kept terminal that was lost, no longer kept: taken
-    /// off the list and out of the sessions file, written down first.
-    pub(crate) async fn remove_lost_kept(&self, t: &Arc<Terminal>, recorded: proto::Happened) -> Result<()> {
+    /// A kept terminal that was lost, no longer kept by `by`: taken off
+    /// the list (its removal naming them) and out of the sessions file,
+    /// written down first.
+    pub(crate) async fn remove_lost_kept(
+        &self,
+        t: &Arc<Terminal>,
+        recorded: proto::Happened,
+        by: proto::Person,
+    ) -> Result<()> {
         let (session, gone) = (t.session(), t.id());
         let patch = move |file: &mut SessionsFile| {
             for s in file.sessions.iter_mut().filter(|s| s.id == session) {
@@ -323,7 +329,7 @@ impl Daemon {
                 // Its history says so before it goes: its session may end
                 // with it.
                 d.history.record(removed.session(), &removed.session_name(), recorded);
-                d.sessions.lock().unwrap().remove(&removed);
+                d.sessions.lock().unwrap().remove_by(&removed, by);
             }
             Ok(())
         })

@@ -8,6 +8,7 @@ mod agents;
 mod chat;
 mod chat_kept;
 mod chat_writers;
+mod checked_end;
 mod control;
 mod events;
 mod forwards;
@@ -74,7 +75,7 @@ fn on_one_machine() -> [&'static Scenario; 15] {
 
 /// Machines reaching each other directly: remote work, pairing, invites,
 /// SSH, the shared layout and private terminals.
-fn between_machines() -> [&'static Scenario; 15] {
+fn between_machines() -> [&'static Scenario; 16] {
     [
         &remote::EXEC_ON_A_MACHINE,
         &remote::FILE_EDIT_ON_A_MACHINE,
@@ -91,6 +92,7 @@ fn between_machines() -> [&'static Scenario; 15] {
         &ssh::SSH_BOOTSTRAP_INSTALLS_AND_PAIRS_A_SERVER,
         &structure::THE_SAME_WORKSPACE_ON_A_SECOND_DEVICE_BY_PROTOCOL,
         &private::AN_OWNER_MOVES_A_TERMINAL_OF_A_SHARED_SESSION_TO_A_PRIVATE_ONE,
+        &checked_end::A_CHECKED_END_NAMES_WHO_IS_ON_IT_AND_ENDS_IT_ONCE_THEY_ARE_NAMED,
     ]
 }
 

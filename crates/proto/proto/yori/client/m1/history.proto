@@ -172,6 +172,8 @@ message Happened {
     uint64 terminal = 1;
     string address = 2;
     optional uint32 code = 3;
+    // Who ended it, when a person's end did.
+    Person by = 4;
   }
 
   // A terminal, by its id and its address then.

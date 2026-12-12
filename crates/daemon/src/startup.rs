@@ -91,10 +91,10 @@ impl Daemon {
 
     /// A daemon made from `config`, holding nothing yet.
     pub(crate) fn with(config: Config) -> Arc<Self> {
-        let events = Events::new();
+        let (identity, said, token_key) = Self::identity_and_notes(&config);
+        let events = Events::of_machine(identity.name());
         let history =
             history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
-        let (identity, said, token_key) = Self::identity_and_notes(&config);
         // A later release's trust store, left as it is from the start.
         let left_alone = identity.left_alone().into_iter().collect();
         let join_log = config.log.clone();

@@ -1103,6 +1103,9 @@ pub mod history_entry {
             pub address: ::prost::alloc::string::String,
             #[prost(uint32, optional, tag = "3")]
             pub code: ::core::option::Option<u32>,
+            /// Who ended it, when a person's end did (none: it ended by itself).
+            #[prost(message, optional, tag = "4")]
+            pub by: ::core::option::Option<super::Person>,
         }
         impl ::prost::Name for TerminalEnded {
             const NAME: &'static str = "TerminalEnded";
@@ -1851,7 +1854,7 @@ pub mod sessions_file {
         /// Nested message and enum types in `TerminalEntry`.
         pub mod terminal_entry {
             /// How an exited terminal ended.
-            #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+            #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
             pub struct ExitedEntry {
                 #[prost(uint32, optional, tag = "1")]
                 pub code: ::core::option::Option<u32>,
@@ -1863,6 +1866,13 @@ pub mod sessions_file {
                 pub rows: u32,
                 #[prost(bool, tag = "5")]
                 pub approximate: bool,
+                /// Who ended it, when a person's end did: their device, and the
+                /// name they had here then. Absent: it ended by itself (or a
+                /// release before kept none).
+                #[prost(message, optional, tag = "6")]
+                pub ended_by: ::core::option::Option<Starter>,
+                #[prost(string, optional, tag = "7")]
+                pub ended_name: ::core::option::Option<::prost::alloc::string::String>,
             }
             impl ::prost::Name for ExitedEntry {
                 const NAME: &'static str = "ExitedEntry";
@@ -2361,6 +2371,13 @@ pub mod terminals_file {
         /// record of a release that didn't keep it): this machine's owner.
         #[prost(message, optional, tag = "14")]
         pub starter: ::core::option::Option<terminal_record::Starter>,
+        /// Who ended its program, while it hasn't exited yet: their device and
+        /// the name they had here then, written before the end is sent to its
+        /// holder. Absent: nobody has.
+        #[prost(message, optional, tag = "15")]
+        pub ending_by: ::core::option::Option<terminal_record::Starter>,
+        #[prost(string, optional, tag = "16")]
+        pub ending_name: ::core::option::Option<::prost::alloc::string::String>,
     }
     /// Nested message and enum types in `TerminalRecord`.
     pub mod terminal_record {

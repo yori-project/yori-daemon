@@ -299,6 +299,8 @@ impl Daemon {
                 self.lose(&s);
             } else {
                 s.reached();
+                // An end sent on the link that broke is forgotten: saved below.
+                self.keep_ending(&s);
                 // Its record may only now be made again.
                 self.watch_ports_of(&s, (link.hello.instance, h.id), Taken::Running { program: h.pid });
             }

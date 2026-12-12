@@ -45,9 +45,9 @@ async fn paired_with(w: &mut World, laptop: Machine) -> Result<(Machine, Machine
     Ok((studio, laptop, bob, alice))
 }
 
-/// S-141: an owner's device forwards a machine's port; a member's forward
+/// S-149: an owner's device forwards a machine's port; a member's forward
 /// is refused.
-#[scenario(id = "S-141", tags = ["network", "cli"])]
+#[scenario(id = "S-149", tags = ["network", "cli"])]
 async fn an_owners_device_forwards_a_machines_port_and_a_members_is_refused(w: &mut World) -> Result<()> {
     let (studio, _laptop, bob, alice) = paired_on_the_lan(w).await?;
     let (server, forward) = forwards_a_web_server(&studio, V4, &bob, &alice).await?;

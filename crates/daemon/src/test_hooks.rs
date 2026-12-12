@@ -15,6 +15,7 @@ use holds::{HoldEnded, Pause};
 #[cfg(feature = "test-hooks")]
 use std::sync::{Arc, Mutex};
 
+mod ending;
 #[cfg(feature = "test-hooks")]
 pub mod holds;
 pub(crate) mod settings;
@@ -32,6 +33,7 @@ pub(crate) struct Stops {
     /// What calls from a terminal being started met ([`starts`]).
     #[cfg(feature = "test-hooks")]
     starts: starts::StartWaits,
+    pub(crate) ending: ending::EndingStops,
 }
 
 /// What a test asked for, each slot set by its `Daemon::pause_*`.

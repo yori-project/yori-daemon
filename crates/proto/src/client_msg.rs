@@ -1,10 +1,13 @@
-//! What a client sends after the greeting.
+//! What a client sends after the greeting. One file, past the usual
+//! length, because it is one type: the protocol's list of what a client
+//! sends, an enum Rust can't split across files (and nesting its cases in
+//! enums of their own would change legacy's bytes, which number them).
 
 mod request;
 
 use crate::{
-    Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PinEdit,
-    ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, forwards, relay,
+    Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PersonId,
+    PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, forwards, relay,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -949,6 +952,17 @@ pub enum ClientMsg {
         id: u64,
         successor: Successor,
         force: bool,
+    },
+
+    // Channel 0, major 1 alone: legacy refuses it.
+    /// As `Kill`, only if everyone on the terminal but this connection is
+    /// among `others` (at most [`MAX_OTHERS`](crate::MAX_OTHERS)): `Done`
+    /// once it is asked to end, else `Refused` with nothing ended
+    /// (`Watched` names who is on it).
+    EndChecked {
+        id: u64,
+        terminal: String,
+        others: Vec<PersonId>,
     },
     /// What a daemon is asked about forwards ([`forwards::ForwardAsk`]).
     /// Major 1's alone: legacy can't say it, so it comes after every

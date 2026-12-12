@@ -1,6 +1,7 @@
 //! What can go wrong, as the app needs to tell it apart.
 
 use std::fmt;
+use std::path::PathBuf;
 
 /// Why a request didn't happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,16 @@ pub enum Error {
     /// the machine: what this crate finds wrong before it sends, and an
     /// answer it can't read, is [`Error::NotAnswered`].
     Refused(String),
+    /// The daemon said nothing is at the path a folder listing or a file
+    /// read named, as a value, never read from its words: the system found
+    /// no file or folder at it (absolute, a relative path joined to the
+    /// daemon's home). Only from [`crate::Client::list_folder`] and
+    /// [`crate::Client::read_file`], and only from a daemon that lists
+    /// `not-there`: an older one's refusal of the same is
+    /// [`Error::Refused`], in its words. A caller marks missing what the
+    /// request it sent was about, never by comparing this path with its
+    /// own: the daemon's may be joined to home or resolved otherwise.
+    NotThere(PathBuf),
     /// The daemon gave nothing to go on, and why: it was never asked (it
     /// is too old for the request, the request isn't one that can be
     /// made or put on the wire, the machine isn't answering), or what it
@@ -50,6 +61,7 @@ impl fmt::Display for Error {
             Error::NotInstalled => f.write_str("`yori` isn't installed: run `just install`"),
             Error::NoDaemon(why) | Error::NoAnswer(why) => write!(f, "can't reach the daemon: {why}"),
             Error::Refused(why) | Error::NotAnswered(why) => f.write_str(why),
+            Error::NotThere(path) => write!(f, "there is nothing at {}", path.display()),
             Error::Disconnected => f.write_str("the daemon went away before it answered"),
             Error::Busy => f.write_str("too much is waiting to be sent to the daemon"),
             Error::Closed => f.write_str("the client has shut down"),

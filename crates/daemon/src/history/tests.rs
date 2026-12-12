@@ -46,11 +46,11 @@ fn quiet() -> Log {
 }
 
 fn kai() -> Person {
-    Person { name: "kai".into(), fingerprint: Some(Fingerprint([4; 8])), you: false }
+    Person { name: "kai".into(), fingerprint: Some(Fingerprint([4; 8])), you: false, this_device: false }
 }
 
 fn alice() -> Person {
-    Person { name: "laptop".into(), fingerprint: Some(Fingerprint([1; 8])), you: true }
+    Person { name: "laptop".into(), fingerprint: Some(Fingerprint([1; 8])), you: true, this_device: false }
 }
 
 fn whats(h: &History, id: u64) -> Vec<Happened> {
@@ -162,7 +162,7 @@ fn every_kind() -> Vec<Happened> {
         Happened::InviteEnded { invite: 9, how: yori_proto::InviteEnd::Revoked, by: None },
         Happened::Control { terminal: 7, address: "a/1".into(), moved },
         started,
-        Happened::TerminalEnded { terminal: 7, address: "a/1".into(), code: Some(1) },
+        Happened::TerminalEnded { terminal: 7, address: "a/1".into(), code: Some(1), by: None },
         Happened::TerminalLost { terminal: 7, address: "a/1".into() },
         Happened::TerminalRemoved { terminal: 7, address: "a/1".into(), by: None },
         Happened::TerminalKept { terminal: 7, address: "a/1".into(), keep: true, by: kai },

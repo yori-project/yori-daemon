@@ -157,7 +157,8 @@ impl Daemon {
     /// recorded; then it shows exited.
     pub(crate) fn program_exited(&self, t: &Arc<Terminal>, code: Option<u32>) {
         if self.is_listed(t) {
-            let ended = proto::Happened::TerminalEnded { terminal: t.id(), address: t.address(), code };
+            let by = t.ended_by().map(|b| b.shown);
+            let ended = proto::Happened::TerminalEnded { terminal: t.id(), address: t.address(), code, by };
             self.history.record(t.session(), &t.session_name(), ended);
         }
         t.exited(code);

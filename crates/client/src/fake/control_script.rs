@@ -151,6 +151,7 @@ fn person(id: u64, name: &str) -> proto::Person {
         name: name.into(),
         fingerprint: (id != 1).then_some(proto::Fingerprint([id as u8; 8])),
         you: id == 1,
+        this_device: false,
     }
 }
 

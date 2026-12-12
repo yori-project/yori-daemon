@@ -9,6 +9,9 @@
 //! - **0.1.2's** (`golden/0.1.2/history/`): an entry of every kind as this
 //!   build writes it (until its writer stops being 0.1.2's), read back by
 //!   every later release of its file major.
+//! - **0.1.4's** (`golden/0.1.4/history/`): an end naming who ended it,
+//!   which no sample made from the types' shape says (legacy has no place
+//!   for it), written and read back the same.
 //!
 //! What each is read as is held by its own golden file, its entries'
 //! `Debug` (`<file>.txt`), so a later change to Yori's own types can't
@@ -86,6 +89,37 @@ async fn release_writes_a_history_and_its_typing_entries() {
     golden.check(&format!("history/{}", file_name(TYPING_LOG)), &typed);
 }
 
+#[tokio::test]
+async fn release_writes_an_end_naming_who_ended_it() {
+    let kai = Person {
+        name: "kai".into(),
+        fingerprint: Some(yori_proto::Fingerprint([0x4f; 8])),
+        you: false,
+        this_device: false,
+    };
+    let socket = Person { name: "studio".into(), fingerprint: None, you: true, this_device: false };
+    let ended = |number, by| HistoryEntry {
+        number,
+        at: AT,
+        what: Happened::TerminalEnded { terminal: 1, address: "api/1".into(), code: Some(129), by: Some(by) },
+    };
+    let mut log = SessionLog::new(NAME);
+    log.entries = [Stored::new(ended(1, kai)), Stored::new(ended(2, socket))].into();
+    let home = Scratch::new();
+    let h = History::new(Some(&home.0), Events::new(), quiet(), test_clock(AT).0);
+    h.send(Op::Whole { id: SESSION, bytes: whole_file(&log) });
+    written(&h).await;
+    let golden = GoldenFolder::new(concat!(env!("CARGO_MANIFEST_DIR"), "/golden/0.1.4"));
+    let name = format!("history/ended-by-{}", file_name(LOG));
+    let path = file(&dir(&home.0), SESSION);
+    golden.check(&name, &std::fs::read(&path).unwrap());
+    std::fs::write(&path, golden.read(&name)).unwrap();
+    let read = read_file(&path).unwrap();
+    let sent: Vec<HistoryEntry> = log.entries.iter().filter_map(|e| e.understood().cloned()).collect();
+    assert_eq!(understood(&read.entries), sent, "{name}: read back otherwise");
+    golden.check(&format!("{name}.txt"), said(&sent).as_bytes());
+}
+
 #[test]
 fn reads_a_0_1_2_history_and_its_typing_entries_while_its_file_major_lasts() {
     let golden = this_release();
@@ -157,7 +191,7 @@ fn every_entry() -> Vec<HistoryEntry> {
 /// the machine's own socket (no fingerprint), nobody who did it, no exit
 /// code, invite, role, caller, conversation or folder.
 fn leaving_out() -> Vec<Happened> {
-    let socket = || Person { name: "socket".into(), fingerprint: None, you: true };
+    let socket = || Person { name: "socket".into(), fingerprint: None, you: true, this_device: false };
     let (terminal, address) = (1, String::from("api/1"));
     let lowered = ControlMove { from: None, to: None, how: ControlHow::Lowered { by: None, owner: true } };
     vec![
@@ -173,7 +207,7 @@ fn leaving_out() -> Vec<Happened> {
             conversation: None,
             folder: None,
         },
-        Happened::TerminalEnded { terminal, address: address.clone(), code: None },
+        Happened::TerminalEnded { terminal, address: address.clone(), code: None, by: None },
         Happened::TerminalRemoved { terminal, address: address.clone(), by: None },
         Happened::TypedInto { terminal, address, by: socket(), from: None, from_address: None, times: 1, last: AT },
     ]

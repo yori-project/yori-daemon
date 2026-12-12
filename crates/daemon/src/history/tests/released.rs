@@ -33,7 +33,7 @@ fn files(home: &Scratch) -> Vec<String> {
 
 /// What each release's file holds, its terminal's id `terminal`.
 fn as_released(terminal: u64) -> Vec<Happened> {
-    let alice = Person { name: "alice".into(), fingerprint: None, you: true };
+    let alice = Person { name: "alice".into(), fingerprint: None, you: true, this_device: false };
     let address = || "api/1".to_string();
     let moved = |from: Option<&Person>, to: Option<&Person>, how| Happened::Control {
         terminal,
@@ -52,7 +52,7 @@ fn as_released(terminal: u64) -> Vec<Happened> {
         Happened::Joined { who: alice.clone(), role: Role::Owner, invite: None },
         moved(None, Some(&alice), ControlHow::Attached),
         moved(Some(&alice), None, ControlHow::Ended),
-        Happened::TerminalEnded { terminal, address: address(), code: Some(3) },
+        Happened::TerminalEnded { terminal, address: address(), code: Some(3), by: None },
         Happened::TerminalRemoved { terminal, address: address(), by: Some(alice.clone()) },
         Happened::Left { who: alice },
         Happened::SessionEnded,

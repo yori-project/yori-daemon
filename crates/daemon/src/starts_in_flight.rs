@@ -87,6 +87,7 @@ impl Daemon {
             conversation: None,
             holder_major: link.speaks.major(),
             starter,
+            ending_by: None,
         };
         let token = {
             let mut records = self.records.lock().unwrap();

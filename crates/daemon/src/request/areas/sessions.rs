@@ -31,8 +31,18 @@ impl Daemon {
             ClientMsg::AttachWithHistory { id, terminal, cols, rows, lines } => {
                 self.attach(conn, id, &terminal, cols, rows, Some(lines)).await.map(answered_itself)
             }
+            other => self.ending_request(conn, other).await,
+        }
+    }
+
+    /// A terminal or session ended.
+    async fn ending_request(&self, conn: &Conn, msg: ClientMsg) -> Result<Routed> {
+        match msg {
             ClientMsg::Kill { id, terminal } => answer(self.kill_terminal(conn, id, &terminal)),
             ClientMsg::KillAll { id, session } => answer(self.kill_session(conn, id, &session)),
+            ClientMsg::EndChecked { id, terminal, others } => {
+                answer(Ok(self.end_checked(conn, id, &terminal, &others).await))
+            }
             other => not_mine(other),
         }
     }

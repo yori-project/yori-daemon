@@ -7,7 +7,7 @@ use super::checked::{required, u16_of};
 use super::listing::{
     conversation_of, member_of, session_of, terminal_of, wire_conversation, wire_member, wire_session, wire_terminal,
 };
-use super::people::{role_of, wire_role};
+use super::people::{maybe_person_of, role_of, wire_person, wire_role};
 use super::terminals::{command_of, wire_command};
 use crate::utf8_bytes::maybe_text_of_bytes;
 use crate::wire::yori::client::m1 as wire;
@@ -133,7 +133,9 @@ fn change(change: Case) -> Taken<Change, Case> {
         Case::Terminal(t) => required("the terminal", t.terminal)
             .and_then(terminal_of)
             .map(|terminal| Change::Terminal { session: t.session, terminal }),
-        Case::TerminalRemoved(t) => Ok(Change::TerminalRemoved { session: t.session, terminal: t.terminal }),
+        Case::TerminalRemoved(t) => {
+            maybe_person_of(t.by).map(|by| Change::TerminalRemoved { session: t.session, terminal: t.terminal, by })
+        }
         Case::Role(r) => role_of(r.role).map(|role| Change::Role { session: r.session, role }),
         Case::Shared(s) => Ok(Change::Shared { session: s.session, shared: s.shared }),
         // Another area's change, which that area reads.
@@ -178,9 +180,11 @@ fn wire_change(change: &Change) -> Option<Case> {
         Change::Terminal { session, terminal } => {
             Case::Terminal(wire::change::Terminal { session: *session, terminal: Some(wire_terminal(terminal)) })
         }
-        Change::TerminalRemoved { session, terminal } => {
-            Case::TerminalRemoved(wire::change::TerminalRemoved { session: *session, terminal: *terminal })
-        }
+        Change::TerminalRemoved { session, terminal, by } => Case::TerminalRemoved(wire::change::TerminalRemoved {
+            session: *session,
+            terminal: *terminal,
+            by: by.as_ref().map(wire_person),
+        }),
         Change::Role { session, role } => {
             Case::Role(wire::change::OwnRole { session: *session, role: wire_role(*role).into() })
         }

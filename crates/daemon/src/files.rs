@@ -91,11 +91,27 @@ pub fn folder(path: &str, home: &Path) -> Result<String> {
     Ok(text.to_string())
 }
 
-/// An error about `path`, in plain words.
+/// Nothing is at `path`: the system found no file or folder there. Its
+/// words are what every request that meets it says; a listing and a read
+/// tell it as a value too, to a client that reads one.
+#[derive(Debug)]
+pub struct NotThere {
+    pub path: PathBuf,
+}
+
+impl std::fmt::Display for NotThere {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "there is nothing at {}", self.path.display())
+    }
+}
+
+impl std::error::Error for NotThere {}
+
+/// An error about `path`, in plain words: nothing there is [`NotThere`].
 fn io_error(e: std::io::Error, path: &Path) -> anyhow::Error {
     let p = path.display();
     match e.kind() {
-        ErrorKind::NotFound => anyhow::anyhow!("there is nothing at {p}"),
+        ErrorKind::NotFound => NotThere { path: path.to_path_buf() }.into(),
         ErrorKind::PermissionDenied => anyhow::anyhow!("{p}: permission denied"),
         ErrorKind::NotADirectory => anyhow::anyhow!("{p}: a part of it isn't a folder"),
         ErrorKind::IsADirectory => anyhow::anyhow!("{p} is a folder"),

@@ -47,6 +47,8 @@ capability = [
     { name = "relay", protocol = "client", release = "0.1.1" },
     { name = "chat", protocol = "client", release = "0.1.1" },
     { name = "files-not-read-news", protocol = "client", release = "0.1.3" },
-    { name = "forward", protocol = "client", release = "0.1.4" },
-    { name = "ports", protocol = "client", release = "0.1.4" },
+    { name = "checked-end", protocol = "client", release = "0.1.4" },
+    { name = "not-there", protocol = "client", release = "0.1.4" },
+    { name = "forward", protocol = "client", release = "0.1.6" },
+    { name = "ports", protocol = "client", release = "0.1.6" },
 ]

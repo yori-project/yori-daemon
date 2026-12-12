@@ -77,7 +77,7 @@ Number every question. Don't delete answered ones.
   Explicitly out).
 - **Owner's answer:** as proposed: "for now keep it local across
   machines", the person's own machines only (2026-12-11).
-- **Proven by:** S-141: an Owner's device forwards; a member's forward and
+- **Proven by:** S-149 (renumbered from S-141 after M5q took S-141 in 0.1.4): an Owner's device forwards; a member's forward and
   its port listing are refused.
 
 ### Q3. What may a forward reach?
@@ -303,7 +303,7 @@ The stage is done when all of these hold:
 - [ ] The echo test of Q4 meets its number, with its baseline recorded
       first, direct and through a relay; the throughput test of Q5 meets
       its
-- [ ] Scenarios S-141 to S-148 pass (`--json` report attached)
+- [ ] Scenarios S-142 to S-149 pass (`--json` report attached)
 - [ ] Docs updated: the glossary (Q1), protocol.md (the forward
       connection, `ports`, the capability), command-line.md (`yori
       forward`, `yori ports`), sharing-and-security.md (forwards in the

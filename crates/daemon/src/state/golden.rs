@@ -11,6 +11,12 @@
 //!   and each golden file read to the value its `Debug` golden (`.txt`)
 //!   shows, which lasts as long as the file major does (`reads_*_of_0_1_2`).
 //!
+//! - **added since** (`golden/<release>/<kind>/`): a kind's fields a later
+//!   release added, every one set, which no sample made from the types'
+//!   shape sets (legacy has no place for them), written and read back the
+//!   same, and read as their `Debug` golden shows for as long as the file
+//!   major lasts (`release_writes_who_ended_a_terminal`).
+//!
 //! With `YORI_GOLDEN=write`, the golden files are written instead.
 
 use super::restart::v15;
@@ -124,10 +130,12 @@ fn reads_terminals_state_until_legacy_goes() {
         let ((read_now, moved), mut kept) = read(load_terminals(home.path()).unwrap(), &name);
         assert!(moved.is_empty(), "{name}: no sessions moved out of it");
         // Every record legacy kept is of a holder of legacy, and names no
-        // starter (its terminal's is given as it is adopted).
+        // starter (its terminal's is given as it is adopted) nor anyone
+        // ending its program.
         let shown = format!("{read_now:?}").replace(&format!(", holder_major: {LEGACY_MAJOR}"), "");
         let shown = shown
             .replace(", starter: Unnamed", "")
+            .replace(", ending_by: None", "")
             .replace(", ended: []", "")
             .replace(", token_key_fingerprint: None", "");
         assert_eq!(shown, format!("{:?}", highest_turn_each(sample)), "{name}: read otherwise");
@@ -226,9 +234,12 @@ fn reads_sessions_state_until_legacy_goes() {
         put(&name, &sessions_file(home.path()));
         let (read_now, mut kept) = read(load_sessions(home.path()).unwrap(), &name);
         // Legacy's starter was an option: named, or nobody named; it kept
-        // no token's hash.
+        // no token's hash, nor who ended a terminal.
         let shown = format!("{read_now:?}").replace("started_by: Named(", "started_by: Some(");
-        let shown = shown.replace("started_by: Unnamed", "started_by: None").replace(", token_hash: None", "");
+        let shown = shown
+            .replace("started_by: Unnamed", "started_by: None")
+            .replace(", token_hash: None", "")
+            .replace(", ended_by: None", "");
         assert_eq!(shown, format!("{sample:?}"), "{name}: read otherwise");
         save_sessions(home.path(), &read_now, &mut kept).unwrap();
         assert_eq!(number_of(&sessions_file(home.path())), FILE_MAJOR, "{name}: written in the file major");
@@ -271,6 +282,42 @@ fn reads_sessions_state_of_0_1_2() {
         let (read_now, _) = read(load_sessions(home.path()).unwrap(), &file("sessions", number));
         golden().check(&shown_file("sessions", number), format!("{read_now:#?}\n").as_bytes());
     }
+}
+
+/// Each kind of device that can end a terminal, with the name it had.
+fn enders() -> [crate::grant::Ender; 2] {
+    use crate::grant::{Ender, Starter};
+    [
+        Ender { device: Starter::ThisMachine, name: "studio".into() },
+        Ender { device: Starter::Key([0xa5; 32]), name: "kai".into() },
+    ]
+}
+
+/// A running terminal's record naming who is ending it, and an exited
+/// terminal's entry naming who ended it: each written, held to its golden
+/// file, read back the same, and read as its `Debug` golden shows.
+#[test]
+fn release_writes_who_ended_a_terminal() {
+    let golden = GoldenFolder::new(concat!(env!("CARGO_MANIFEST_DIR"), "/golden/0.1.4"));
+    let mut records = terminals_samples().pop().expect("a sample");
+    records.records.iter_mut().zip(enders().into_iter().cycle()).for_each(|(r, by)| r.ending_by = Some(by));
+    assert!(records.records.len() >= 2, "every kind of ender written");
+    let home = home();
+    save_terminals(home.path(), &records, &mut TerminalsKept::default()).unwrap();
+    golden.check("terminals/ended-by.state", &std::fs::read(terminals_file(home.path())).unwrap());
+    let ((read_back, _), _) = read(load_terminals(home.path()).unwrap(), "terminals/ended-by.state");
+    assert_eq!(read_back, records, "terminals: read back otherwise");
+    golden.check("terminals/ended-by.txt", format!("{read_back:#?}\n").as_bytes());
+
+    let mut sessions = sessions_samples().pop().expect("a sample");
+    let exited = sessions.sessions.iter_mut().flat_map(|s| &mut s.terminals).filter_map(|t| t.ended.as_mut());
+    let set = exited.zip(enders().into_iter().cycle()).map(|(e, by)| e.ended_by = Some(by)).count();
+    assert!(set >= 2, "every kind of ender written");
+    save_sessions(home.path(), &sessions, &mut SessionsKept::default()).unwrap();
+    golden.check("sessions/ended-by.state", &std::fs::read(sessions_file(home.path())).unwrap());
+    let (read_back, _) = read(load_sessions(home.path()).unwrap(), "sessions/ended-by.state");
+    assert_eq!(read_back, sessions, "sessions: read back otherwise");
+    golden.check("sessions/ended-by.txt", format!("{read_back:#?}\n").as_bytes());
 }
 
 /// The exited terminal whose last screen is kept, and the screen.

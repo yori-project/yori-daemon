@@ -82,9 +82,12 @@ fn terminals(what: What) -> Result<Happened, Refused> {
     match what {
         What::Control(control) => self::control(control),
         What::TerminalStarted(started) => terminal_started(started),
-        What::TerminalEnded(ended) => {
-            Ok(Happened::TerminalEnded { terminal: ended.terminal, address: ended.address, code: ended.code })
-        }
+        What::TerminalEnded(ended) => Ok(Happened::TerminalEnded {
+            terminal: ended.terminal,
+            address: ended.address,
+            code: ended.code,
+            by: anyone(ended.by)?,
+        }),
         What::TerminalLost(lost) => Ok(Happened::TerminalLost { terminal: lost.terminal, address: lost.address }),
         What::TerminalRemoved(removed) => terminal_removed(removed),
         What::TerminalKept(kept) => terminal_kept(kept),
@@ -171,7 +174,7 @@ fn anyone(person: Option<history_entry::Person>) -> Result<Option<Person>, Refus
 fn person(person: history_entry::Person) -> Result<Person, Refused> {
     let fingerprint = person.fingerprint.map(|bytes| bytes.try_into().map(Fingerprint)).transpose();
     let fingerprint = fingerprint.map_err(|bytes: Vec<u8>| format!("a fingerprint of {} bytes", bytes.len()))?;
-    Ok(Person { name: person.name, fingerprint, you: person.you })
+    Ok(Person { name: person.name, fingerprint, you: person.you, this_device: false })
 }
 
 fn role(number: i32) -> Result<Role, Refused> {

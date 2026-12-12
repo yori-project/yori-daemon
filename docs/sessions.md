@@ -1301,11 +1301,24 @@ Built:
   exited too, exiting after every exited terminal the sessions file had;
   once a daemon has listed everything, each session keeps at most 32
   exited terminals again.
+- **Who ended it:** a terminal whose program ended after a person's end
+  (a checked end, `Kill`, `KillAll`, or its parent's, for a helper not
+  ended first by someone else) is listed exited, ended by them: the first
+  whose end was sent. Who is ending it is written in its record before
+  the end is sent to its holder, and with its exit in its sessions entry,
+  so the next daemon names them, after a planned restart or a crash that
+  came after that write; one that came before it names nobody. An end
+  sent on a holder connection that broke, the program still running when
+  the holder is reached again, names nobody (it may never have reached
+  the program). Every end is refused once a hand-over has begun, as the
+  next daemon has the terminals then.
 - **Removing:** `Remove` (`yori rm pair/2`) takes an exited terminal off
   the list (`TerminalRemoved`): an Owner any, an Editor the ones they
   started. A running one is refused (end it first). A session keeps at
   most 32 exited terminals (`MAX_EXITED`): when another exits, the one that
-  exited first is removed. A session whose last terminal is removed goes.
+  exited first is removed. A session whose last terminal is removed goes:
+  its subscribers are told the terminal's removal (naming who removed it,
+  none when the daemon did), then the session's.
   The number of sessions isn't capped yet.
 - **Keep:** a terminal started with `keep` (`yori new --keep`) or marked
   later (`Keep`, `yori keep pair/1`, `yori keep --off pair/1`; an Owner,

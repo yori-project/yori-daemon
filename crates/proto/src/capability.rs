@@ -4,123 +4,213 @@
 
 /// `sessions`: the client protocol's, since 0.1.1.
 pub const SESSIONS: &str = "sessions";
+/// The release [`SESSIONS`] came in.
+pub const SESSIONS_SINCE: &str = "0.1.1";
 
 /// `events`: the client protocol's, since 0.1.1.
 pub const EVENTS: &str = "events";
+/// The release [`EVENTS`] came in.
+pub const EVENTS_SINCE: &str = "0.1.1";
 
 /// `keep`: the client protocol's, since 0.1.1.
 pub const KEEP: &str = "keep";
+/// The release [`KEEP`] came in.
+pub const KEEP_SINCE: &str = "0.1.1";
 
 /// `exec`: the client protocol's, since 0.1.1.
 pub const EXEC: &str = "exec";
+/// The release [`EXEC`] came in.
+pub const EXEC_SINCE: &str = "0.1.1";
 
 /// `files`: the client protocol's, since 0.1.1.
 pub const FILES: &str = "files";
+/// The release [`FILES`] came in.
+pub const FILES_SINCE: &str = "0.1.1";
 
 /// `put`: the client protocol's, since 0.1.1.
 pub const PUT: &str = "put";
+/// The release [`PUT`] came in.
+pub const PUT_SINCE: &str = "0.1.1";
 
 /// `trust`: the client protocol's, since 0.1.1.
 pub const TRUST: &str = "trust";
+/// The release [`TRUST`] came in.
+pub const TRUST_SINCE: &str = "0.1.1";
 
 /// `machines`: the client protocol's, since 0.1.1.
 pub const MACHINES: &str = "machines";
+/// The release [`MACHINES`] came in.
+pub const MACHINES_SINCE: &str = "0.1.1";
 
 /// `pairing`: the client protocol's, since 0.1.1.
 pub const PAIRING: &str = "pairing";
+/// The release [`PAIRING`] came in.
+pub const PAIRING_SINCE: &str = "0.1.1";
 
 /// `invites`: the client protocol's, since 0.1.1.
 pub const INVITES: &str = "invites";
+/// The release [`INVITES`] came in.
+pub const INVITES_SINCE: &str = "0.1.1";
 
 /// `in-place`: the client protocol's, since 0.1.1.
 pub const IN_PLACE: &str = "in-place";
+/// The release [`IN_PLACE`] came in.
+pub const IN_PLACE_SINCE: &str = "0.1.1";
 
 /// `structure`: the client protocol's, since 0.1.1.
 pub const STRUCTURE: &str = "structure";
+/// The release [`STRUCTURE`] came in.
+pub const STRUCTURE_SINCE: &str = "0.1.1";
 
 /// `program`: the client protocol's, since 0.1.1.
 pub const PROGRAM: &str = "program";
+/// The release [`PROGRAM`] came in.
+pub const PROGRAM_SINCE: &str = "0.1.1";
 
 /// `leave-for-good`: the client protocol's, since 0.1.1.
 pub const LEAVE_FOR_GOOD: &str = "leave-for-good";
+/// The release [`LEAVE_FOR_GOOD`] came in.
+pub const LEAVE_FOR_GOOD_SINCE: &str = "0.1.1";
 
 /// `history`: the client protocol's, since 0.1.1.
 pub const HISTORY: &str = "history";
+/// The release [`HISTORY`] came in.
+pub const HISTORY_SINCE: &str = "0.1.1";
 
 /// `update`: the client protocol's, since 0.1.1.
 pub const UPDATE: &str = "update";
+/// The release [`UPDATE`] came in.
+pub const UPDATE_SINCE: &str = "0.1.1";
 
 /// `asks`: the client protocol's, since 0.1.1.
 pub const ASKS: &str = "asks";
+/// The release [`ASKS`] came in.
+pub const ASKS_SINCE: &str = "0.1.1";
 
 /// `roles`: the client protocol's, since 0.1.1.
 pub const ROLES: &str = "roles";
+/// The release [`ROLES`] came in.
+pub const ROLES_SINCE: &str = "0.1.1";
 
 /// `control-news`: the client protocol's, since 0.1.1.
 pub const CONTROL_NEWS: &str = "control-news";
+/// The release [`CONTROL_NEWS`] came in.
+pub const CONTROL_NEWS_SINCE: &str = "0.1.1";
 
 /// `access-news`: the client protocol's, since 0.1.1.
 pub const ACCESS_NEWS: &str = "access-news";
+/// The release [`ACCESS_NEWS`] came in.
+pub const ACCESS_NEWS_SINCE: &str = "0.1.1";
 
 /// `agent-status`: the client protocol's, since 0.1.1.
 pub const AGENT_STATUS: &str = "agent-status";
+/// The release [`AGENT_STATUS`] came in.
+pub const AGENT_STATUS_SINCE: &str = "0.1.1";
 
 /// `session-history`: the client protocol's, since 0.1.1.
 pub const SESSION_HISTORY: &str = "session-history";
+/// The release [`SESSION_HISTORY`] came in.
+pub const SESSION_HISTORY_SINCE: &str = "0.1.1";
 
 /// `agent-list`: the client protocol's, since 0.1.1.
 pub const AGENT_LIST: &str = "agent-list";
+/// The release [`AGENT_LIST`] came in.
+pub const AGENT_LIST_SINCE: &str = "0.1.1";
 
 /// `seen`: the client protocol's, since 0.1.1.
 pub const SEEN: &str = "seen";
+/// The release [`SEEN`] came in.
+pub const SEEN_SINCE: &str = "0.1.1";
 
 /// `orchestrate`: the client protocol's, since 0.1.1.
 pub const ORCHESTRATE: &str = "orchestrate";
+/// The release [`ORCHESTRATE`] came in.
+pub const ORCHESTRATE_SINCE: &str = "0.1.1";
 
 /// `shared`: the client protocol's, since 0.1.1.
 pub const SHARED: &str = "shared";
+/// The release [`SHARED`] came in.
+pub const SHARED_SINCE: &str = "0.1.1";
 
 /// `private-move`: the client protocol's, since 0.1.1.
 pub const PRIVATE_MOVE: &str = "private-move";
+/// The release [`PRIVATE_MOVE`] came in.
+pub const PRIVATE_MOVE_SINCE: &str = "0.1.1";
 
 /// `machine-seen`: the client protocol's, since 0.1.1.
 pub const MACHINE_SEEN: &str = "machine-seen";
+/// The release [`MACHINE_SEEN`] came in.
+pub const MACHINE_SEEN_SINCE: &str = "0.1.1";
 
 /// `reach-kind`: the client protocol's, since 0.1.1.
 pub const REACH_KIND: &str = "reach-kind";
+/// The release [`REACH_KIND`] came in.
+pub const REACH_KIND_SINCE: &str = "0.1.1";
 
 /// `nearby-pushed`: the client protocol's, since 0.1.1.
 pub const NEARBY_PUSHED: &str = "nearby-pushed";
+/// The release [`NEARBY_PUSHED`] came in.
+pub const NEARBY_PUSHED_SINCE: &str = "0.1.1";
 
 /// `restarting`: the client protocol's, since 0.1.1.
 pub const RESTARTING: &str = "restarting";
+/// The release [`RESTARTING`] came in.
+pub const RESTARTING_SINCE: &str = "0.1.1";
 
 /// `release`: the client protocol's, since 0.1.1.
 pub const RELEASE: &str = "release";
+/// The release [`RELEASE`] came in.
+pub const RELEASE_SINCE: &str = "0.1.1";
 
 /// `worktrees`: the client protocol's, since 0.1.1.
 pub const WORKTREES: &str = "worktrees";
+/// The release [`WORKTREES`] came in.
+pub const WORKTREES_SINCE: &str = "0.1.1";
 
 /// `worktree-sizes`: the client protocol's, since 0.1.1.
 pub const WORKTREE_SIZES: &str = "worktree-sizes";
+/// The release [`WORKTREE_SIZES`] came in.
+pub const WORKTREE_SIZES_SINCE: &str = "0.1.1";
 
 /// `conversation`: the client protocol's, since 0.1.1.
 pub const CONVERSATION: &str = "conversation";
+/// The release [`CONVERSATION`] came in.
+pub const CONVERSATION_SINCE: &str = "0.1.1";
 
 /// `relay`: the client protocol's, since 0.1.1.
 pub const RELAY: &str = "relay";
+/// The release [`RELAY`] came in.
+pub const RELAY_SINCE: &str = "0.1.1";
 
 /// `chat`: the client protocol's, since 0.1.1.
 pub const CHAT: &str = "chat";
+/// The release [`CHAT`] came in.
+pub const CHAT_SINCE: &str = "0.1.1";
 
 /// `files-not-read-news`: the client protocol's, since 0.1.3.
 pub const FILES_NOT_READ_NEWS: &str = "files-not-read-news";
+/// The release [`FILES_NOT_READ_NEWS`] came in.
+pub const FILES_NOT_READ_NEWS_SINCE: &str = "0.1.3";
 
-/// `forward`: the client protocol's, since 0.1.4.
+/// `checked-end`: the client protocol's, since 0.1.4.
+pub const CHECKED_END: &str = "checked-end";
+/// The release [`CHECKED_END`] came in.
+pub const CHECKED_END_SINCE: &str = "0.1.4";
+
+/// `not-there`: the client protocol's, since 0.1.4.
+pub const NOT_THERE: &str = "not-there";
+/// The release [`NOT_THERE`] came in.
+pub const NOT_THERE_SINCE: &str = "0.1.4";
+
+/// `forward`: the client protocol's, since 0.1.6.
 pub const FORWARD: &str = "forward";
+/// The release [`FORWARD`] came in.
+pub const FORWARD_SINCE: &str = "0.1.6";
 
-/// `ports`: the client protocol's, since 0.1.4.
+/// `ports`: the client protocol's, since 0.1.6.
 pub const PORTS: &str = "ports";
+/// The release [`PORTS`] came in.
+pub const PORTS_SINCE: &str = "0.1.6";
 
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[
@@ -162,6 +252,8 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     RELAY,
     CHAT,
     FILES_NOT_READ_NEWS,
+    CHECKED_END,
+    NOT_THERE,
     FORWARD,
     PORTS,
 ];

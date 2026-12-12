@@ -67,8 +67,16 @@ pub enum Happened {
         conversation: Option<Conversation>,
         folder: Option<String>,
     },
-    /// Its program ended, with its exit code (`None`: ended by a signal).
-    TerminalEnded { terminal: u64, address: String, code: Option<u32> },
+    /// Its program ended, with its exit code (`None`: ended by a signal);
+    /// `by` the person whose end ended it (none when it ended by itself,
+    /// and never said in legacy).
+    TerminalEnded {
+        terminal: u64,
+        address: String,
+        code: Option<u32>,
+        #[serde(skip)]
+        by: Option<Person>,
+    },
     /// Its holder stopped without saying how it ended: lost.
     TerminalLost { terminal: u64, address: String },
     /// It was removed from the session, by `by` (`None`: the daemon, the

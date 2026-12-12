@@ -1,5 +1,9 @@
 use super::*;
+use crate::git::diff;
+use crate::git::{FileKind, READ_TIMEOUT};
 use crate::worktrees::AgainstDefault;
+use bytes::Bytes;
+use std::path::Path;
 
 fn out(code: u32, stdout: &[u8]) -> ExecOutput {
     ExecOutput {
@@ -328,4 +332,30 @@ fn new_files_with_quotes_backslashes_or_control_characters_in_their_names_show_t
         assert_eq!((f.change, f.hunks.len(), f.counts()), (diff::Change::New, 1, (1, 0)), "{name:?}");
     }
     assert_eq!(c.unstaged.len(), names.len());
+}
+
+#[test]
+fn a_cut_read_marks_the_patch_it_ended_in_and_gives_the_listed_files_facts() {
+    let id = "1111111111111111111111111111111111111111";
+    let mut stdout = b"n\0/r\0# branch.head main\0".to_vec();
+    stdout.extend_from_slice(format!("1 .M N... 100644 100644 100644 {id} {id} a.txt\0").as_bytes());
+    stdout.extend_from_slice(format!("1 .M N... 100644 100644 100644 {id} {id} b.txt\0").as_bytes());
+    stdout.extend_from_slice(format!("\0@n-work\0a.txt\0b.txt\0ff\0{id}\n{id}\n.\n").as_bytes());
+    stdout.extend_from_slice(format!("\0@n-listed\0new.txt\0f\0{id}\n.\n").as_bytes());
+    stdout.extend_from_slice(
+        b"\0@n-unstaged\0diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+A\n",
+    );
+    stdout.extend_from_slice(b"diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1,3 +1,3 @@\n-b\n");
+    let mut cut = out(0, &stdout);
+    cut.stdout_cut = true;
+    let ChangesRead::Repository(c) = parse_changes(&cut, &Compare::Uncommitted).unwrap() else { panic!() };
+    let whole: Vec<(&str, bool)> = c.unstaged.iter().map(|f| (f.path.as_str(), f.whole)).collect();
+    assert_eq!(whole, [("a.txt", true), ("b.txt", false), ("new.txt", false)]);
+    assert_eq!(c.work_ids.len(), 3);
+    assert_eq!(c.work_ids["new.txt"], WorkTree::File { id: id.into(), executable: false });
+    assert_eq!(c.status.files.iter().filter(|f| f.kind == FileKind::New).count(), 1, "listed from its section");
+    assert_eq!(c.status.files[0].index.as_ref().map(|e| e.id.as_str()), Some(id));
+    // Not cut, the same patches are whole.
+    let ChangesRead::Repository(c) = parse_changes(&out(0, &stdout), &Compare::Uncommitted).unwrap() else { panic!() };
+    assert!(c.unstaged[1].whole);
 }

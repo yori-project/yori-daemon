@@ -30,6 +30,7 @@ mod agents;
 mod asks;
 mod control;
 mod create;
+mod ending;
 mod event;
 mod input;
 mod listing;
@@ -48,9 +49,10 @@ use crate::link::Link;
 pub use agents::{AgentTyping, Typed};
 use anyhow::{Result, bail};
 use asks::{Asked, NotNow};
+pub use ending::{CannotEnd, Check, CheckedRefusal};
 pub use event::{Ending, Event, Joining, Notice, Resync, Told};
 use people::Watcher;
-pub use people::{Keyed, Person, StartedBy, Who};
+pub use people::{EndedBy, Keyed, Person, StartedBy, Who};
 pub use redraws::PendingHistory;
 use redraws::{Cached, CachedHistory};
 use std::collections::BTreeMap;
@@ -155,6 +157,9 @@ struct State {
     /// How the program ended, once it has: kept as well as sent, so a
     /// member who falls behind just then is still told ([`Terminal::resync`]).
     ended: Option<Ending>,
+    /// Who ended its program, and the holder link their end was sent on
+    /// ([`ending`]): the first person's end, kept once it exited.
+    end_sent: Option<ending::EndSent>,
     /// Where it tells what it is now: from when it is put in its session
     /// until it leaves it.
     log: Option<Arc<Events>>,

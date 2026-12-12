@@ -131,7 +131,7 @@ impl Daemon {
 
     /// Wait until `conn`'s subscription has been sent every change made so
     /// far (an edit's among them): the answer that follows comes after it.
-    async fn told_first(&self, conn: &Conn) {
+    pub(crate) async fn told_first(&self, conn: &Conn) {
         let (_, seq) = self.events.now();
         crate::events::listed_first(&self.events, conn.id, seq).await;
     }

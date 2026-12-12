@@ -485,7 +485,7 @@ fn sessions_in_format_7_are_migrated_with_no_terminal_pending() {
     let terminals = &loaded.sessions[0].terminals;
     assert_eq!((loaded.sessions[0].id, loaded.sessions[0].name.as_str(), terminals.len()), (42, "api", 2));
     assert!(terminals[0].keep && terminals[0].folder.as_deref() == Some("/src") && !terminals[0].pending);
-    let exited = ExitedEntry { code: Some(3), order: 7, cols: 100, rows: 30, approximate: true };
+    let exited = ExitedEntry { code: Some(3), order: 7, cols: 100, rows: 30, approximate: true, ended_by: None };
     assert_eq!(terminals[1].ended, Some(exited));
     assert!(!terminals[1].pending, "no format-7 build wrote a start down before it");
 }
@@ -777,7 +777,14 @@ fn the_file_stays_within_its_limit_leaving_out_exited_terminals_first_and_never_
         command: "x".repeat(MAX_STRING * 2),
         keep,
         folder: Some("/".repeat(MAX_STRING * 2)),
-        ended: ended.then_some(ExitedEntry { code: Some(1), order: id, cols: 80, rows: 24, approximate: false }),
+        ended: ended.then_some(ExitedEntry {
+            code: Some(1),
+            order: id,
+            cols: 80,
+            rows: 24,
+            approximate: false,
+            ended_by: None,
+        }),
         pending: false,
         started_by: crate::grant::RecordedStarter::Unnamed,
         token_hash: None,

@@ -55,6 +55,13 @@ pub const UNBUILT: &[(&str, &str)] = &[];
 /// its story needs ([`Waiting::may_pend`]). None now: every story runs.
 pub const MAY_PEND: &[(&str, &[&str])] = &[];
 
+/// Rows of this end's catalog that a later task of a built milestone adds,
+/// as (id, client kind, task) ([`EndCatalog::pending`]): the task takes
+/// its entry out when it lands.
+///
+/// [`EndCatalog::pending`]: yori_scenario::crate_checks::catalog::EndCatalog::pending
+pub const PENDING: &[(&str, &str, &str)] = &[];
+
 /// Which scenarios here may wait for a later task, as this end's catalog
 /// gives them to its worlds and its catalog check.
 pub const WAITING: Waiting = Waiting { unbuilt: UNBUILT, may_pend: MAY_PEND };

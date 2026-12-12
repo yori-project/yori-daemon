@@ -1,12 +1,12 @@
 //! One terminal as the sidebar shows it: where it is in its life, its
 //! agent status and its foreground program.
 
-use super::{Member, Person, SessionId, Size, TerminalId};
+use super::{Member, Person, SessionId, Size, TerminalId, Watcher};
 use std::path::PathBuf;
 use yori_proto::{AgentNeeds, AgentState, Conversation, Port};
 
 /// Where a terminal is in its life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TerminalState {
     /// Its program runs.
     Running,
@@ -15,6 +15,10 @@ pub enum TerminalState {
     Exited {
         /// The exit code, if it had one.
         code: Option<u32>,
+        /// Who ended it, when a person's end did: `None` when it ended by
+        /// itself, or from a daemon before
+        /// [`Feature::CheckedEnd`](crate::Feature::CheckedEnd).
+        ended_by: Option<Person>,
     },
     /// Its holder still runs but isn't answering: listed with its last
     /// screen; nobody can drive or end it until the holder answers.
@@ -49,7 +53,7 @@ pub struct Terminal {
     /// Who drives it (`None`: nobody).
     pub driver: Option<Member>,
     /// Who watches it (has it attached), its driver among them, in the
-    /// order they joined its session.
+    /// order the listing gives its session's members.
     pub watchers: Vec<Member>,
     /// It is kept: if its program is gone without ending by itself (a
     /// reboot, or its holder died), it comes back as a fresh login shell
@@ -122,6 +126,22 @@ pub struct Agent {
     /// Its state has changed since it was last asked: a `blocked` or
     /// `error` from before then is what the asking answered, not news.
     pub moved_since_asked: bool,
+}
+
+impl Terminal {
+    /// Everyone on it a checked end from this client counts, but this very
+    /// connection: each watcher's [`Member::counted_as`], each once, in the
+    /// listing's order: exactly whom its daemon's `Watched` would name.
+    /// Empty from a daemon without [`Feature::CheckedEnd`](crate::Feature::CheckedEnd).
+    pub fn others(&self) -> Vec<Watcher> {
+        let mut others: Vec<Watcher> = Vec::new();
+        for w in self.watchers.iter().filter(|w| !w.this_connection).filter_map(|w| w.counted_as.clone()) {
+            if !others.iter().any(|o| o.id == w.id) {
+                others.push(w);
+            }
+        }
+        others
+    }
 }
 
 impl Agent {

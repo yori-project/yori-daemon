@@ -111,6 +111,6 @@ fn refusal_of<T>(refusal: proto::Refusal) -> Result<Answered<T>, Error> {
     }
 }
 
-fn unexpected(answer: &ServerMsg) -> Error {
+pub(super) fn unexpected(answer: &ServerMsg) -> Error {
     Error::NotAnswered(format!("the daemon answered something else: {answer:?}"))
 }

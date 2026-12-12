@@ -40,7 +40,14 @@ pub enum Change {
     /// The terminal left the list: it was removed once it had exited
     /// (`Remove`, or the oldest of more than [`MAX_EXITED`](crate::MAX_EXITED) exited ones in
     /// its session), or it was lost (its state said so first).
-    TerminalRemoved { session: u64, terminal: u64 },
+    /// `by` is who removed it: none when the daemon did, and never said in
+    /// legacy.
+    TerminalRemoved {
+        session: u64,
+        terminal: u64,
+        #[serde(skip)]
+        by: Option<Person>,
+    },
     /// The session's structure is this now, whole: an
     /// edit was applied, or a pane went with its terminal.
     Structure { session: u64, structure: Structure },
@@ -132,6 +139,16 @@ impl Change {
                 None => sessions.push(s.clone()),
             },
             Change::SessionRemoved { session } => sessions.retain(|s| s.id != *session),
+            // A session with no terminals isn't listed: it goes with its
+            // last, whatever its own removal says after.
+            Change::TerminalRemoved { session, terminal, .. } | Change::TakenPrivate { session, terminal, .. } => {
+                if let Some(i) = sessions.iter().position(|s| s.id == *session) {
+                    sessions[i].terminals.retain(|t| t.id != *terminal);
+                    if sessions[i].terminals.is_empty() {
+                        sessions.remove(i);
+                    }
+                }
+            }
             _ => {
                 let listed = self.session().and_then(|id| sessions.iter_mut().find(|s| s.id == id));
                 if let Some(session) = listed {
@@ -145,17 +162,19 @@ impl Change {
     fn apply_to(&self, session: &mut SessionInfo) {
         match self {
             Change::Member { .. } | Change::MemberLeft { .. } => self.apply_to_members(&mut session.members),
-            Change::Terminal { .. }
-            | Change::TerminalRemoved { .. }
-            | Change::TakenPrivate { .. }
-            | Change::Ports { .. } => self.apply_to_terminals(&mut session.terminals),
+            Change::Terminal { .. } | Change::Ports { .. } => self.apply_to_terminals(&mut session.terminals),
             Change::Structure { structure, .. } => session.structure = structure.clone(),
             Change::Role { role, .. } => session.role = Some(*role),
             Change::Shared { shared, .. } => session.shared = *shared,
             // Whole sessions: [`Change::apply`]. Not a session's:
             // [`Change::apply_pins`]; the machines, and who has access,
             // are asked for again (`Machines`, `Trust`).
-            Change::SessionAdded(_) | Change::SessionRemoved { .. } | Change::Pins(_) | Change::Machines => {}
+            Change::SessionAdded(_)
+            | Change::SessionRemoved { .. }
+            | Change::TerminalRemoved { .. }
+            | Change::TakenPrivate { .. }
+            | Change::Pins(_)
+            | Change::Machines => {}
         }
     }
 
@@ -172,9 +191,6 @@ impl Change {
     fn apply_to_terminals(&self, terminals: &mut Vec<TerminalInfo>) {
         match self {
             Change::Terminal { terminal, .. } => put_terminal(terminals, terminal),
-            Change::TerminalRemoved { terminal, .. } | Change::TakenPrivate { terminal, .. } => {
-                terminals.retain(|t| t.id != *terminal);
-            }
             Change::Ports { terminal, ports, .. } => {
                 if let Some(t) = terminals.iter_mut().find(|t| t.id == *terminal) {
                     t.ports.clone_from(ports);

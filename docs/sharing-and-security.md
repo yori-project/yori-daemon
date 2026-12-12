@@ -290,6 +290,11 @@ Built (protocol.md, Joining with a key code).
   lowered is told by whom, as every watcher is (`ControlMoved`): the
   Owner by name only if their device is in the session, else "an owner",
   so no device's name or fingerprint reaches a member who wasn't shown it.
+  Who ended or removed a terminal is told a member otherwise: an owner
+  is always named by this machine's name, whether or not their device
+  is in the session, never by their device or fingerprint (protocol.md,
+  A checked end); and a checked end of a member's counts the owners as
+  one person by that name.
 - **Who is told that who has access changed** (protocol
   20, `AccessChanged`). Whenever the trust store's devices, members or
   invites change (made, revoked, used, expired, a failed join counted; a

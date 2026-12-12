@@ -75,6 +75,7 @@ impl From<TerminalEntry> for super::TerminalEntry {
                 cols: e.cols,
                 rows: e.rows,
                 approximate: e.approximate,
+                ended_by: None,
             }),
             pending: t.pending,
             started_by: t.started_by.map_or(crate::grant::RecordedStarter::Unnamed, |starter| {

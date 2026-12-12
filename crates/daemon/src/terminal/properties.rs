@@ -2,7 +2,7 @@
 //! holder, keep flag and parent, and what the sessions file keeps of it.
 
 use super::event::Ending;
-use super::people::{Person, StartedBy};
+use super::people::StartedBy;
 use super::{Saver, Terminal};
 use crate::grant::RecordedStarter;
 use crate::holder::sweep::TokenHash;
@@ -81,7 +81,9 @@ impl Terminal {
             Some(Ending::Exited(code)) => {
                 let (cols, rows) = state.screen.size();
                 let approximate = state.approximate.is_some();
-                Some(ExitedEntry { code, order: state.exit_order.unwrap_or(0), cols, rows, approximate })
+                let order = state.exit_order.unwrap_or(0);
+                let ended_by = state.end_sent.as_ref().map(|e| e.by().ender.clone());
+                Some(ExitedEntry { code, order, cols, rows, approximate, ended_by })
             }
             _ => None,
         };
@@ -181,11 +183,7 @@ impl Terminal {
     /// the name they are listed by, their key's fingerprint, and `you` for
     /// the machine's owners (as a connection of theirs is told it).
     pub fn starter_person(&self) -> Option<yori_proto::Person> {
-        self.starter.lock().unwrap().as_ref().map(|s| yori_proto::Person {
-            name: s.name.clone(),
-            fingerprint: s.fingerprint,
-            you: s.person == Person::Owner,
-        })
+        self.starter.lock().unwrap().as_ref().map(StartedBy::as_logged)
     }
 
     /// The name its starter is listed by, if it is known.

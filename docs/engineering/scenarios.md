@@ -1001,7 +1001,7 @@ Run five times:
     release key), and with `--force` it runs exactly the `yori restart
     --force` refused here; 0.1.1's `yori connect` passes no `--force`.
 
-**S-141 to S-146 and S-148 notes.** In `scenarios/forwards.rs`,
+**S-142 to S-146, S-148 and S-149 notes.** In `scenarios/forwards.rs`,
 with `person/forwards.rs` in the harness's core; tagged `network` and
 `cli` (S-146 `restart` too). Every machine of a run is on this host, so
 a machine's servers (`WebServer`, served by the harness at `127.0.0.1`
@@ -1015,7 +1015,7 @@ is a TCP connection to that address: a request, half-closed, and the
 page read to its end. Studio and the laptop pair on the run's LAN
 (S-144: through the run's relay alone), Bob at studio's command line,
 Alice at the laptop's.
-- **S-141.** Alice forwards studio's server and opens its page, listed
+- **S-149.** Alice forwards studio's server and opens its page, listed
   as listening. Kai joins a session on studio with a key code from the
   desk (a member there), and his forward is refused in studio's words,
   `only an owner of this machine can open its ports`; none is listed at
@@ -1065,7 +1065,7 @@ Alice at the laptop's.
   is taken here` (`--local` at a port another program holds on every
   IPv4 address), `no
   machine is called "nowhere"`, and `studio isn't answering` once
-  studio's daemon has crashed. A member's refusal is S-141's.
+  studio's daemon has crashed. A member's refusal is S-149's.
 
 **S-115, S-117, S-118 and S-121 notes.** In `scenarios/worktrees.rs`, with `person/worktrees.rs` and
 `person/worktree_sizes.rs`: the protocol's part of each story, what the
@@ -1625,9 +1625,12 @@ and that end's scenarios disagree
 (`crates/daemon-scenarios/tests/catalog.rs`, and the app's own):
 every row of a built milestone (M2 to M4, M5b and M5c, …, M8a) needs a scenario for each client kind it
 lists, and every scenario needs a row of a built milestone that lists its
-kind and tells the same story. Rows that a
-later task of the same milestone builds are listed there as pending, with
-the task that removes them (none now: M8b's S-126 and S-127 app kinds,
+kind and tells the same story. A milestone is built once its gate is
+locked: the daemon's catalog test checks that each gate here that is
+locked or done is one the core counts built. Rows that a
+later task of the same milestone builds are listed as pending, in the
+end's own `PENDING`, with the task that removes them (none now:
+M5q's S-141 waited for the checked end, M8b's S-126 and S-127 app kinds,
 M4's S-030, S-031 and S-032, S-033…S-035, and S-036, and M8a's S-082 are
 all built, and M5b's stories are all written, S-052's protocol people
 running too). A
@@ -1640,6 +1643,15 @@ stays proven by the app's smoke checks.
 ### The daemon's scenarios
 
 Every scenario without app people: `crates/daemon-scenarios/tests/catalog.rs` reads this section.
+
+**S-141 notes.** In `scenarios/checked_end.rs`, the machine in-process
+(an editor and a viewer join it). Each checked end names people by the
+names the asker's listing counts them by (`counted_as`), and a refusal is
+held to name exactly whom that listing counts, in its order. Who ended
+and removed a terminal is checked by name as each viewer is shown it: a
+member is shown this machine's owners as `studio`. Its steps are in
+`crates/scenario/src/person/checked_end.rs`; removals are kept in the
+subscription as they are told, with who the listing said had ended it.
 
 **S-080 to S-085, S-128, S-129, S-133 and S-134 notes.** In
 `scenarios/relay.rs` (S-082 and
@@ -2265,7 +2277,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-138 | Stopping this machine's daemon keeps its terminals running | cli | M9c |
 | S-139 | A machine on release 0.1.1 takes this build as an update and keeps every session, member, history, invite and running terminal | protocol | M9d |
 | S-140 | Release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs | cli | M9d |
-| S-141 | An owner's device forwards a machine's port; a member's forward is refused | cli | M8f |
+| S-141 | A checked end is refused while someone it doesn't name watches or drives the terminal, naming who is on it now, and ends the terminal once they are named; everyone on it is told who ended it and who removed it | protocol | M5q |
 | S-142 | A server listening at `127.0.0.1` and one at `::1` are both reached | cli | M8f |
 | S-143 | A terminal driven while a forward downloads on the same machine pair echoes its keys as promptly as with the link idle | cli | M8f |
 | S-144 | A forward through a relay; a forward whose connection ended serves the next request on a new one | cli | M8f |
@@ -2273,6 +2285,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-146 | A forward outlives its server's restart, the command that opened it and its daemon's restart in place; `--stop` ends it | cli | M8f |
 | S-147 | A server started in a terminal is told to the machine's owner within a second, and told gone when it stops; a member is told no ports and refused the list of them; no lookup runs while the terminal is idle | protocol | M8f |
 | S-148 | Each refusal, in the daemon's words: nothing listens there, the port here is taken, no such machine, and the machine isn't answering | cli | M8f |
+| S-149 | An owner's device forwards a machine's port; a member's forward is refused | cli | M8f |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.

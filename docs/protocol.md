@@ -396,7 +396,7 @@ else; **updates** (`updates`): `Update`, how the last update went
 (`LastUpdateReport`, when it started in milliseconds since 1970)
 and the newest signed release the daemon knows of (`LatestRelease`); and
 leaving a session for good (`leaving`). These take the envelope's fields
-310 to 359, and **ports** (`ports`, 0.1.4): `Ports`, its answer
+310 to 359, and **ports** (`ports`, 0.1.6): `Ports`, its answer
 `PortList` and the change `TerminalPorts`, 410 to 459. Every request,
 answer and event of this release is carried
 then, but what is legacy's alone, which no client or daemon of this
@@ -1150,7 +1150,11 @@ unchanged), and so did 17 to 39, 0.1.1's; everything below is version
 Every message with an `id` is answered **exactly once, on the channel it
 came on** (a successful `Attach` on the channel it opens): by its reply (`Done` if it has none of its own), or by `Error {
 id: Some(id), message }` (from version 20, `Refused` where the daemon
-says why as a value), and a refused request changes nothing. An
+says why as a value; in major 1 its cases are `NotNow`, the
+orchestration requests' (Version 25, above) and `NotThere`, nothing at a
+listing's or a read's path, told only to a client that lists
+`not-there`: Exec, files and put, below), and a refused request changes
+nothing. An
 `Error` without an id is a notice: a terminal is unreachable, or a message
 couldn't be sent (too big for a frame). Errors never end the connection,
 except a failed handshake. A connection's requests on channel 0 are
@@ -1174,7 +1178,8 @@ an id (`#` and 16 hex digits).
 | `Attach { id, terminal, cols, rows }` | Watch the terminal at that address, joining its session, on a channel of its own (above): `Attached` comes there. Refused on channel 0 if the screen is too big to send in one frame (sessions.md, Screens). |
 | `AttachWithHistory { id, terminal, cols, rows, lines }` | `Attach`, with the terminal's history from before (only to a daemon that lists `"history"`): the newest `lines` of its scrollback (rounded up to 100, 1,000 or 10,000), held at 10,000 (`MAX_HISTORY_LINES`) and 4 MiB (`MAX_HISTORY_BYTES`), come as `History` right after `Attached`, before anything else on the channel (History before attaching, below). Allowed and refused exactly as `Attach` is. |
 | `Instance { id }` | Retired (version 18; D26). Versions 13 to 17 said which client a connection is, so that driving came back to the client that drove. Since driving is between people, not windows, a daemon of this version takes it and passes over it (no answer, nothing changes), and this build's clients don't send it. It stays in the enum so no later message's number moves, until the reset to 1. On a terminal's channel it is refused (`Instance goes on channel 0`). |
-| `Kill { id, terminal }` | Ends the program of the terminal at that address: an Owner any, an Editor one they started (from any connection with the same key: Sessions, ids and grants, below). `<session>` alone with several is refused, listing them, and so is a terminal that has already ended. Reply `Done` once it is asked to end; refused while it is unreachable, or while the daemon is connecting to its holder again (its connection broke, or a restart in place failed), since nothing could tell the program (sessions.md, Lifetime and recovery); its watchers get `Exited` once it has (sessions.md, ending a terminal), and it stays listed, exited, until removed. |
+| `Kill { id, terminal }` | Ends the program of the terminal at that address: an Owner any, an Editor one they started (from any connection with the same key: Sessions, ids and grants, below). `<session>` alone with several is refused, listing them, and so is a terminal that has already ended. Reply `Done` once it is asked to end; refused while it is unreachable, or while the daemon is connecting to its holder again (its connection broke, or a restart in place failed), or once the daemon is handing over, since nothing could tell the program (sessions.md, Lifetime and recovery); its watchers get `Exited` once it has (sessions.md, ending a terminal), and it stays listed, exited, until removed, ended by the caller (A checked end, below). |
+| `EndChecked { id, terminal, others }` | 0.1.4, `"checked-end"`, major 1 only: ends it as `Kill` does, but only if nobody but the caller's connection and `others` is on it, checked by the daemon at that moment; refusals are values (A checked end, below). |
 | `KillAll { id, session }` | End every running terminal in it (those that already ended are left as they are): an Owner, or an Editor who started every one. All or none, decided under one lock: one refused, unreachable, waiting for its holder to be connected to again or being started refuses it whole, and nothing ends. Reply `Done`. |
 | `Remove { id, terminal }` | Take an exited terminal, or a `lost (kept)` one, off its session's list (`yori rm`): an Owner any, an Editor one they started. One still running is refused. Subscribers get `TerminalRemoved` (and `SessionRemoved` with the session's last terminal). Reply `Done`. |
 | `Keep { id, terminal, keep }` | Mark a running terminal kept, or not (`yori keep`): an Owner any, an Editor one they started; one that has ended is refused, but for a `lost (kept)` one, which `keep: false` takes off the list (it never comes back, as any lost terminal) and `keep: true` leaves as it is. Its listing's `keep` changes (an event). Reply `Done`. |
@@ -1245,7 +1250,7 @@ Pairing (The pairing exchange, below):
 | `WatchNearby { id }` | Owner of the machine only (version 30, `"nearby-pushed"`). Watches the machines announcing on the LAN, on a channel of its own: `WatchingNearby { id }` first, once the daemon looks, then a `NearbyFound` for each machine as it is found (those the daemon knows of already at once) and a `NearbyGone` as each goes (A watch of the machines nearby, below). The daemon looks for as long as some watch lasts and no longer: a watch ends when its channel is closed (`Close`, answered `Closed`) or its connection ends. A connection may watch more than once (one ended and another begun needn't wait for the first one's `Closed`); every watch shares the one looking. At most 64 machines at once, this machine's own key left out. Refused on channel 0, as `Nearby` is: by a daemon whose `lan` is off (`lan = false` in config.toml), and by one running inside another program. Sent only to a daemon that says `"nearby-pushed"`. |
 | `Worktrees { id }` | Owner of the machine only (version 34, `"worktrees"`; A machine's worktrees, below). Reply `WorktreeList { id, searched_at, cut, now, generation, repositories }` (`"worktree-sizes"`): the linked worktrees of the repositories the daemon found under its home, each one's facts read with git as it answers and its size on disk where measured, and once more under the same `id` when any size was lacking. |
 | `RemoveWorktree { id, path, force, delete_branch }` | Owner of the machine only (version 34, `"worktrees"`). Removes the linked worktree at `path`, one the daemon lists, never a main checkout; `force` is git's `--force`, once; with `delete_branch` its branch is then deleted if git finds it merged. Reply `WorktreeRemoved { id, branch, generation }`, or an `Error` in git's words with nothing changed. |
-| `Ports { id }` | Owner of the machine only (0.1.4, `"ports"`, major 1 alone; A terminal's ports, above). Every TCP port this user's processes on the machine listen on, looked up now: reply `PortList { id, ports }`. A member is refused: `only an owner of this machine is told the ports its programs listen on`. |
+| `Ports { id }` | Owner of the machine only (0.1.6, `"ports"`, major 1 alone; A terminal's ports, above). Every TCP port this user's processes on the machine listen on, looked up now: reply `PortList { id, ports }`. A member is refused: `only an owner of this machine is told the ports its programs listen on`. |
 | `ChatWatch { id, session }` | Anyone with a role in `session` (version 39, `"chat"`; Chat in a session, below). Watches the session's chat as this connection's device, on a channel of its own: `ChatWatching { id, status, session, held }` there, then `ChatItem`, `ChatNews` and, as its last, `ChatEnded`. One asked for as its session ends is refused `NoSession` or ends `ChatEnded(SessionEnded)`, never left waiting. Refused on channel 0. |
 | `ChatOpen { id, session, public_state }` | Anyone with a role (version 39). Opens the session's chat with the public state of a chat this device made, naming this machine's relay identity: `Done`, or `ChatRefused` (`AlreadyOpen`, `Invalid`, `TooBig`, `OwnersOnly`, `NotNext` for an id not beginning with the session's `next`, `NotKept`, `Waits`). |
 | `ChatPost { id, session, post }` | A device in the session's chat (version 39): `ChatPost::ToChat(bytes)`, `Add { commit, welcome }` or `History { to, piece }`. `ChatPosted { id, order, at }` once it is held for every device it is for, or `ChatRefused` with nothing passed on: a message while the relay's request to remove a device waits for its commit `CommitFirst { epoch }`, a commit that adds, removes and carries nothing `EmptyCommit`, a message or piece of history the machine has no room for `MachineFull { most }` (Held and kept, below). |
@@ -1318,7 +1323,7 @@ Invites (Joining with a key code, below):
 | `NearbyEnded { why }` | Version 30, on a watch's channel, its last message but `Closed`: the daemon's looking ended by itself, and why in its words (what looks on the network for it stopped: the mDNS responder went, or stopped telling a looking that fell too far behind). None of the machines it told is known any more. The client closes the channel (`Close`, answered `Closed`), and may watch again: the daemon then looks afresh, with a fresh responder if the old one went. |
 | `WorktreeList { id, searched_at, cut, now, generation, repositories }` | Version 34, `"worktrees"`: the answer to `Worktrees` (A machine's worktrees, below). From version 35 (`"worktree-sizes"`) it holds linked worktrees only, each with its `size`, and is sent a second time with the same `id`, unasked, when the first lacked a size. |
 | `WorktreeRemoved { id, branch, generation }` | Version 34, `"worktrees"`: the answer to `RemoveWorktree`: the worktree is removed, and `branch` (`BranchOutcome`) says what became of its branch: `NotAsked`, `Deleted { branch }` or `Kept { branch, reason }`. `generation` places it among the daemon's lists (A machine's worktrees, "Lists and removals in order"). |
-| `PortList { id, ports }` | 0.1.4, `"ports"`, major 1 alone: the answer to `Ports`, every port as `Port { port, address }`, by port then address, at most 256. |
+| `PortList { id, ports }` | 0.1.6, `"ports"`, major 1 alone: the answer to `Ports`, every port as `Port { port, address }`, by port then address, at most 256. |
 | `ChatWatching { id, status, session, held }` | Version 39, `"chat"`: the answer to `ChatWatch`, on the watch's new channel: `ChatStatus { chat }`, `chat` a `ChatNow`: `Open { relay, info }`, `None { relay, next }` or `Waits { why, waited }` (Chat in a session, below), the session's id however the request named it (what a client keeps the chat by), and `held`, the order of the newest item held for this device that it hasn't taken (0 for none). |
 | `ChatItem(ChatItem { order, at, what })` | Version 39, on a chat's watch: something held for this device: `ChatPassed::ToChat`, `Welcome` or `History`. It comes again on the device's next watch until said taken (`ChatTaken`). |
 | `ChatNews(status)` | Version 39, on a chat's watch: the chat's status for this device changed. |
@@ -1694,6 +1699,69 @@ them on a timer (D27).
 - **A lost connection.** What it said goes with it: not told until the
   next connection's daemon says them again.
 
+### A checked end, and who ended or removed a terminal
+
+A client that ends a terminal only if nobody else is on it asks the
+daemon to check at the moment it ends it (D27), never guessing from its
+list.
+
+- **The request.** `EndChecked { id, terminal, others: [PersonId] }`, in
+  major 1 only (heard in legacy it is refused in words, nothing ended),
+  with at most 256 people (more refuse that request alone, as a value out
+  of range does). `PersonId` is one of `Owners`, `Member(fingerprint)` or
+  `Connection(member id)`.
+- **Who is counted.** Everyone who watches or drives the terminal at that
+  moment but the asking connection: this machine's owners as one person
+  (`Owners`, named by this machine's name), a member by their key
+  (`Member`, named as the listing names them), each of the asker's own
+  other connections by itself (`Connection`, named by its device: this
+  machine's name for its own socket), and a connection that is nobody else
+  by itself. Naming someone who isn't on it changes nothing.
+- **How a client names them.** Every `MemberInfo` sent carries, for the
+  connection it is sent to, `counted_as: Watcher { id: PersonId, name }`
+  (whom an end from that connection counts the member as) and
+  `this_connection` (the member is that very connection). A client takes
+  `others` from those, each once, in the listing's order, never by a rule
+  of its own.
+- **The answer.** `Done`: its program was asked to end, as `Kill` asks
+  (it is listed exited once it has). Else `Refused` with a value, nothing
+  sent to its program: `Watched { people: [Watcher] }` (someone on it
+  wasn't named: everyone counted, each once, in the listing's order;
+  sent only after the asker's subscription was sent the listing it was
+  decided on), `Ended` (its program has already ended), `NotFound` (no
+  single terminal there it may see), `NotAllowed` (an Editor's end of a
+  terminal they didn't start, a Viewer's of any) or `Unreachable` (its
+  holder isn't answering or is being reached again, or the daemon is
+  handing over). Checked, noted and sent in one step, under the
+  terminal's lock: an attach meanwhile waits, and is after the end.
+- **Who ended it.** A terminal whose program ended after a person's end
+  (`EndChecked`, `Kill`, `KillAll`) is listed `Exited { code?, ended_by }`,
+  and its history's `TerminalEnded` carries `by`: the first person whose
+  end was sent. A helper ended with its parent names whoever ended the
+  parent, unless someone ended it first. An end sent on a holder
+  connection that broke while the program still runs, the holder reached
+  again, names nobody: the end may never have reached it. A program that
+  ended by itself names nobody. Kept in the terminal's record before the
+  end is sent, and with its exit in the sessions file, so a restart
+  names them too (sessions.md).
+- **Who removed it.** `TerminalRemoved`'s `by` names the person whose
+  `Remove` took it off the list (its exited helpers with it); none when
+  the daemon removed it. A session that goes with its last terminal is
+  told `TerminalRemoved`, then `SessionRemoved`.
+- **How each viewer is told them.** `ended_by` and `by` are a `Person
+  { name, fingerprint?, you, this_device }`, filled for each receiver:
+  `this_device` marks the receiver's own device (this machine's socket,
+  or the same key), said only here. To a member, this machine's owners
+  are named by this machine's name, with no fingerprint, never by their
+  device (sharing-and-security.md).
+- **Older peers.** A daemon without `checked-end` is never sent
+  `EndChecked` by the client crate, which says so as a value, never
+  falling back to `Kill`; a 0.1.3 daemon sends none of the new fields, read
+  as not said. A 0.1.3 client skips them; between a session's last
+  `TerminalRemoved` and its `SessionRemoved` (sent together) its list has
+  the session with no terminals. Legacy carries none of it: its bytes are
+  unchanged.
+
 ### Forwards
 
 A **forward** opens a port of one of this home's machines on this
@@ -1762,7 +1830,7 @@ forward is the daemon's, so it outlives the client that asked for it.
   (`restart.state`'s `forwards`), and the next daemon listens at the
   same ports again (one taken by then at a port the system picks, said
   in its log). A daemon that stops ends them.
-- **Capability**: `forward` (release 0.1.4), registered for the client
+- **Capability**: `forward` (release 0.1.6), registered for the client
   protocol.
 
 ### A terminal's ports
@@ -1810,7 +1878,7 @@ programs listen on, so a client offers them without asking on a timer
 - **A peer that doesn't know them.** A client that doesn't list `"ports"`
   is never sent `TerminalPorts`. An Owner's is sent, under its `seq`, the
   terminal's `Terminal` change in its place (its listing as it is then),
-  so its numbering has no gap: a client of 0.1.3 skips the listing's
+  so its numbering has no gap: a client of 0.1.5 or earlier skips the listing's
   `ports`, and legacy carries none.
 
 ### Capabilities
@@ -1889,8 +1957,14 @@ speak 38, and is never asked for chat). From major 1 on a capability is
 registered with the release that added it, and a client lists those it
 reads in its hello: `"files-not-read-news"` (0.1.3: `FilesNotRead`, The
 files a daemon didn't read, above), told only to a client that lists it,
-and `"forward"` (0.1.4: the forward requests and their news, Forwards,
-above), and `"ports"` (0.1.4: `TerminalInfo::ports`, the change
+`"checked-end"` (0.1.4: `EndChecked` and what it answers, A checked
+end, above; a daemon lists it, and what it adds to the listing, the
+removal and the history is sent to every client of major 1, which an
+older one skips), `"not-there"` (0.1.4: `Refusal { not_there }`,
+nothing at a listing's or a read's path, Exec, files and put, below),
+sent only to a client that lists it (any other is told the same in words),
+`"forward"` (0.1.6: the forward requests and their news, Forwards,
+above), and `"ports"` (0.1.6: `TerminalInfo::ports`, the change
 `TerminalPorts`, and `Ports`; A terminal's ports, above), whose change is
 told only to a client that lists it.
 **Display facts**
@@ -1939,7 +2013,8 @@ recorded (`HistoryAdded`) and when asked (`SessionHistory`):
   it is a folder, else the holder's home, else `/`, so the folder the
   agent ran in and keeps its conversation under, which a resume asks for;
   none from a holder of an older revision, nor longer than 4096 bytes),
-  `TerminalEnded { terminal, address, code? }`,
+  `TerminalEnded { terminal, address, code?, by? }` (`by`: who ended it,
+  A checked end, above; none when its program ended by itself),
   `TerminalLost { terminal, address }`, `TerminalRemoved { terminal,
   address, by? }` (`by` none: the oldest of too many exited ones),
   `TerminalKept { terminal, address, keep, by }`, `Dropped { entries }`
@@ -2168,6 +2243,28 @@ does, so one outside the grant is refused as one that doesn't exist. A
 refusal is an `Error` with the request's id on channel 0, with nothing
 opened and nothing changed.
 
+**Nothing there, as a value.** A `ListFolder` or `ReadFile` that finds
+nothing at its path is refused `Refusal { not_there { path } }` (major
+1's case 11) on channel 0, to a client whose hello listed `not-there`:
+the system said there is no such file or folder (`ENOENT`) as the daemon
+resolved the path, symlinks followed, or opened, read or listed what it
+resolved to. So a path that never was, one removed, one under a removed
+folder and a symlink that leads nowhere. `path` is where the daemon found
+nothing: absolute, a relative path joined to home (or, when it went
+between being resolved and being read, the path it had resolved to). The
+owner check comes first, so a member is refused as a member whatever the
+path and never learns whether something is there. Anything else that
+stops a listing or a read (a file listed or a folder read, a file on the
+way, a symlink loop, no permission, a path refused before it is looked
+for, a daemon handing over) is the `Error` in words, and so is every
+other request that finds nothing at its path (`WriteFile`, `EditFile`,
+`Exec`'s `cwd`, `Put`, `EditPins`). A client that doesn't list
+`not-there` (one of 0.1.3 or before, legacy, `yori`'s own connection,
+the harness's) is told the same in words, `there is nothing at <path>`;
+a daemon without the capability (0.1.3 and before) says only that, and
+the client crate gives it as the daemon's words, never reading them as
+nothing there.
+
 **Transfers.** `Exec`, `ReadFile`, `WriteFile` and `Put` each open a
 channel of their own (the lowest free number, as `Attach`; at most 256
 channels of either kind on a connection), whose first message answers the
@@ -2228,7 +2325,7 @@ refused at once (`isn't a regular file`), never waited on.
 - `ReadFile`: `Reading { id, file }`, then `Data` (at most 8 MiB,
   `MAX_READ`, in pieces of at most 64 KiB, `DATA_CHUNK`), then `ReadEnded
   { cut }` (`cut`: the file had more). A folder is refused (`list it
-  instead`).
+  instead`); nothing there is `not_there` (above).
 - `WriteFile`: at most 8 MiB (`MAX_WRITE`). The bytes go to a temporary
   file in the same folder, flushed to disk, given the mode (an existing
   file's, or 0644) and renamed over the file, then the folder is flushed:
@@ -2248,7 +2345,8 @@ refused at once (`isn't a regular file`), never waited on.
 - `ListFolder`: `Listing { id, folder, entries, cut }`, every entry, hidden
   ones too, by name: `Entry { name, kind, size, link }` (`kind` of what a
   symlink leads to: `File`, `Folder`, or `Other`), at most 10 000
-  (`MAX_LISTED`), `cut` if there were more.
+  (`MAX_LISTED`), `cut` if there were more. A file is refused (`isn't a
+  folder`); nothing there is `not_there` (above).
 
 **Put.** `Put { id, terminal, name, size }` (at most 64 MiB, `MAX_PUT`)
 writes into `<base>/yori-<uid>/put/<terminal id>/` (`base`:
@@ -3007,9 +3105,10 @@ on, in order, instead of asking again and again.
 - **The listing** is `SessionInfo { id, name, members, terminals, structure, role?, shared }` per
   session that has terminals, in the order sessions started, with
   `members: [MemberInfo { id, name, fingerprint?, role, watching: [terminal
-  id], driving: [terminal id], you }]` (by member id, which is random: a client
-  orders them as it shows them; `you`, version 20, marks the subscriber's
-  own person, D26, as the daemon decides it), `role` (version 20) the role
+  id], driving: [terminal id], you, counted_as?, this_connection }]` (by
+  member id, which is random: a client orders them as it shows them;
+  `you`, version 20, marks the subscriber's own person, D26, as the daemon
+  decides it; `counted_as` and `this_connection`, A checked end, above), `role` (version 20) the role
   the subscriber's grant gives it in that session now, kept current by
   `Change::Role` (both filled for each subscriber, in snapshots,
   `SessionAdded`, `Member` and `Joined`, so two subscribers may be told one
@@ -3025,7 +3124,8 @@ on, in order, instead of asking again and again.
   the one it was started in, if the daemon knows it (a change to it is told
   as a title change is, at most once per `TITLE_EVERY`; a kept terminal
   comes back in it); `title` is the one it set (OSC 0 or 2); `state` is
-  `Running`, `Exited { code? }`, `Unreachable`, `Lost` or `LostKept` (lost
+  `Running`, `Exited { code?, ended_by? }` (`ended_by`: A checked end,
+  above), `Unreachable`, `Lost` or `LostKept` (lost
   while kept: listed until it comes back as a shell at the next start, or is
   removed or no longer kept); `approximate` says the screen was rebuilt
   (`ScreenApproximate`); `cap_hit` that a process in it failed at its
@@ -3049,7 +3149,7 @@ on, in order, instead of asking again and again.
   once it has ended or was lost. The daemon keeps it with the terminal's
   record across a planned restart; a kept terminal that comes back as a
   shell comes back without it. A client tells from it, never by itself,
-  whether a conversation runs on the machine. `ports` (0.1.4, major 1
+  whether a conversation runs on the machine. `ports` (0.1.6, major 1
   alone) are the TCP ports its processes listen on, to an Owner of the
   machine only, and empty to anyone else (A terminal's ports, above).
   `agent` (version 23) is its
@@ -3098,9 +3198,11 @@ on, in order, instead of asking again and again.
   session, member }` (it left with `Leave`, or hung up; members of a
   session that is removed go with its `SessionRemoved`),
   `Terminal { session, terminal }` (started, or one of its fields changed;
-  terminals are listed by number), `TerminalRemoved { session, terminal
-  }` (removed with `Remove`, the oldest of more than 32 exited terminals
-  in its session, or lost), `Structure { session, structure }` (its tabs
+  terminals are listed by number), `TerminalRemoved { session, terminal,
+  by? }` (removed with `Remove`, `by` naming who removed it, A checked end,
+  above; the oldest of more than 32 exited terminals in its session, or
+  lost, `by` none; a session that goes with it is told `SessionRemoved`
+  after it), `Structure { session, structure }` (its tabs
   and splits now, whole: an edit was applied, or a pane went with its
   terminal; after the terminal changes of the same moment, so a pane never
   names a terminal not listed yet), `Pins(Pins)` (the machine's pins
@@ -3119,7 +3221,7 @@ on, in order, instead of asking again and again.
   same machines sends none; nor does one in which only when a machine
   was last reached moved, `seen_ago`, version 28). It takes a `seq` and is kept for resuming
   like any other change. `TerminalPorts { session, terminal, ports }`
-  (0.1.4, `"ports"`, major 1 alone): a listed terminal's ports changed,
+  (0.1.6, `"ports"`, major 1 alone): a listed terminal's ports changed,
   whole; only to a subscription of an Owner of the machine whose hello
   listed `"ports"`, taking a `seq` like `Machines` (A terminal's ports,
   above). That who has access to this machine changed

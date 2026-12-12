@@ -994,8 +994,13 @@ async fn leave_closes_a_channel_whose_terminal_ended_with_its_session() {
     // Its session went with its last terminal, once it was removed, and
     // its members with it (alice's events say so); his channel waits for
     // `Close`.
+    // Its listing is empty once the terminal's removal is applied; the
+    // session's own removal comes next.
     alice.until_listed(|l| l.is_empty()).await;
-    assert!(matches!(alice.changes.last(), Some(Change::SessionRemoved { .. })), "{:?}", alice.changes);
+    while !matches!(alice.changes.last(), Some(Change::SessionRemoved { .. })) {
+        assert!(matches!(alice.changes.last(), Some(Change::TerminalRemoved { .. })), "{:?}", alice.changes);
+        alice.read().await;
+    }
     assert!(!kai.channels[&k1].closed);
     let answer = kai.request(|id| ClientMsg::Leave { id, session: "session".into() }).await;
     assert!(matches!(answer, ServerMsg::Done { .. }), "{answer:?}");
@@ -2307,7 +2312,7 @@ async fn keys_that_go_nowhere_are_told_once_a_streak() {
     kai.until_seen(k1, &mark).await;
     let nowhere = |c: &Client| c.channels[&k1].notices.clone();
     let once = vec![proto::Notice::KeysGoNowhere {
-        driver: Some(proto::Person { name: "alice".into(), fingerprint: None, you: false }),
+        driver: Some(proto::Person { name: "alice".into(), fingerprint: None, you: false, this_device: false }),
     }];
     assert_eq!(nowhere(&kai), once, "one notice for three keys");
     // Control moves (and back): a new streak, told again.
@@ -2436,7 +2441,7 @@ async fn who_has_access_changing_is_told_to_owners_and_no_one_else() {
 /// "Not now", said by `name` (`you`: the receiver's own person), as a
 /// client of this version is told it.
 fn turned_down_by(name: &str, you: bool) -> AskOutcome {
-    AskOutcome::TurnedDown { by: Some(proto::Person { name: name.into(), fingerprint: None, you }) }
+    AskOutcome::TurnedDown { by: Some(proto::Person { name: name.into(), fingerprint: None, you, this_device: false }) }
 }
 
 #[tokio::test]

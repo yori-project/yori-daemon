@@ -212,6 +212,7 @@ fn rebuilt(link: &Link, h: &Held, token: &str, kept: Option<&TerminalEntry>) -> 
         conversation: kept.and_then(|e| e.conversation.clone()),
         holder_major: link.speaks.major(),
         starter,
+        ending_by: None,
     }
 }
 
