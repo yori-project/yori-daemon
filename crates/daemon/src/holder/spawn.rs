@@ -78,7 +78,8 @@ fn lookup(env: &[(OsString, OsString)], key: &str) -> Option<OsString> {
 /// terminal device), applying `before` between fork and exec: the child,
 /// and the folder it runs in.
 pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std::process::Child, PathBuf)> {
-    let (env, shell) = environment(program.env);
+    let (mut env, shell) = environment(program.env);
+    crate::shell_integration::apply_zsh_env(&mut env, &shell, program.argv.is_none());
     let get = |key: &str| lookup(&env, key);
     let cwd = program
         .cwd
@@ -156,7 +157,8 @@ pub fn spawn_exec(program: ExecProgram, before: BeforeExec, stdio: Stdio) -> Res
     if program.argv.is_empty() {
         bail!("the command is empty");
     }
-    let (env, shell) = environment(program.env);
+    let (mut env, shell) = environment(program.env);
+    crate::shell_integration::apply_zsh_env(&mut env, &shell, false);
     let cwd = match program.cwd {
         Some(dir) => PathBuf::from(dir),
         None => lookup(&env, "HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")),

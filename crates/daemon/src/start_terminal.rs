@@ -165,7 +165,8 @@ impl Daemon {
         };
         self.stops.before_recording_start();
         let Spawned { shown, screen, folder, run } = spawned;
-        let t = Terminal::new(place, started_by, shown, run.in_holder(), FirstScreen::fresh(screen));
+        let in_holder = InHolder { link: run.link.clone(), id: run.id };
+        let t = Terminal::new(place, started_by, shown, in_holder, FirstScreen::fresh(screen));
         t.set_token_hash(Some(holder::sweep::TokenHash::of(run.start.token())));
         if let Some((parent, outlive)) = parent {
             t.set_parent(Some(parent.id()), outlive);
@@ -261,18 +262,22 @@ impl Daemon {
         let token = self.token_key.new_token()?;
         let shown = shown(&command);
         let terminal = place.name.clone().unwrap_or_else(|| place.number.to_string());
+        let shell_env = crate::shell_integration::env_for_spawn(&self.config.home, &command).await;
         let spawn = |token: &str| ToHolder::Spawn {
             id: 0,
             name: place.address(),
             command: shown.clone(),
             argv: command.clone(),
             cwd: cwd.clone(),
-            env: vec![
+            env: [
                 ("TERM".into(), "xterm-256color".into()),
                 ("YORI_SESSION".into(), place.session_name.clone()),
                 ("YORI_TERMINAL".into(), terminal.clone()),
                 (holder::sweep::TOKEN_VAR.into(), token.into()),
-            ],
+            ]
+            .into_iter()
+            .chain(shell_env.clone())
+            .collect(),
             cols,
             rows,
         };
@@ -355,13 +360,6 @@ struct ProgramRun {
     /// Its Unix session, and its own cgroup's directory, if it has one.
     program: holder::sweep::Session,
     cgroup: Option<PathBuf>,
-}
-
-impl ProgramRun {
-    /// Where its terminal's program runs.
-    fn in_holder(&self) -> InHolder {
-        InHolder { link: self.link.clone(), id: self.id }
-    }
 }
 
 /// A start begun in its session ([`Sessions::begin_in`],

@@ -202,15 +202,15 @@ pub const NOT_THERE: &str = "not-there";
 /// The release [`NOT_THERE`] came in.
 pub const NOT_THERE_SINCE: &str = "0.1.4";
 
-/// `forward`: the client protocol's, since 0.1.6.
+/// `forward`: the client protocol's, since 0.1.7.
 pub const FORWARD: &str = "forward";
 /// The release [`FORWARD`] came in.
-pub const FORWARD_SINCE: &str = "0.1.6";
+pub const FORWARD_SINCE: &str = "0.1.7";
 
-/// `ports`: the client protocol's, since 0.1.6.
+/// `ports`: the client protocol's, since 0.1.7.
 pub const PORTS: &str = "ports";
 /// The release [`PORTS`] came in.
-pub const PORTS_SINCE: &str = "0.1.6";
+pub const PORTS_SINCE: &str = "0.1.7";
 
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[

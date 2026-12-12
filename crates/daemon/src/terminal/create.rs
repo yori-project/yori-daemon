@@ -77,9 +77,7 @@ impl State {
     /// A new terminal's state, showing `first`.
     fn showing(first: FirstScreen) -> State {
         let FirstScreen { mut screen, applied, approximate } = first;
-        // The daemon's screens take programs' status reports and answer
-        // their query. A screen the library lost can't, and
-        // then the terminal is a plain one.
+        // Enable program status reports (a lost screen can't, staying plain).
         let _ = screen.set_status_reports(true);
         // A restored screen may have stopped in the middle of a read.
         let clipboard = clipboard::Reads::after(&screen.continuation().unwrap_or_default());
