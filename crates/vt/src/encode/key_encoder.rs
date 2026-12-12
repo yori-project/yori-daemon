@@ -63,7 +63,12 @@ impl Default for KeyModes {
 /// get what classic terminals send: Ctrl+[ is ESC, Ctrl+I TAB, Ctrl+M CR,
 /// Ctrl+Shift+letter that letter's control byte, Ctrl+@ (Ctrl+Shift+2 on
 /// a US layout) NUL, Ctrl+Enter and Shift+Enter CR, and Ctrl+Tab TAB.
-/// With Alt held too, or ⌘, the library's encoding stands.
+/// With Alt held too, or ⌘, the library's encoding stands. On macOS,
+/// Option+Left, Option+Right and Option+Delete send `ESC b`, `ESC f` and
+/// `ESC d` so shells jump and delete by word out of the box (as
+/// Option+Backspace already sends `ESC DEL`); when a program turns on the
+/// progressive protocol or modifyOtherKeys 2, it gets the protocol's
+/// sequences instead.
 ///
 /// And Ctrl with a key that typed one non-ASCII character (Ctrl+ä, or
 /// Ctrl+ü on a German layout's `[` key) sends that character as typed,
@@ -192,6 +197,11 @@ impl KeyEncoder {
         if self.traditional {
             if let Some(byte) = traditional_byte(event) {
                 return Ok(vec![byte]);
+            }
+            if cfg!(target_os = "macos")
+                && let Some(seq) = macos_option_word_sequence(event)
+            {
+                return Ok(seq.to_vec());
             }
             if let Some(typed) = ctrl_typed_character(event) {
                 return Ok(typed.as_bytes().to_vec());
@@ -340,6 +350,26 @@ fn ctrl_typed_character<'a>(event: &KeyEvent<'a>) -> Option<&'a str> {
     (chars.next().is_none() && !c.is_ascii() && !c.is_control() && !letter_key).then_some(event.text)
 }
 
+/// The macOS word-editing sequence for `event` outside the progressive
+/// protocol: Option+Left/Right jump by word (`ESC b` / `ESC f`) and
+/// Option+Delete deletes the next word (`ESC d`), where default macOS
+/// shells don't bind CSI 1;3D/C or CSI 3;3~.
+fn macos_option_word_sequence(event: &KeyEvent) -> Option<&'static [u8]> {
+    if event.composing || event.action == KeyAction::Release {
+        return None;
+    }
+    let (shift, ctrl, alt, super_) = event.mods.held();
+    if !alt || shift || ctrl || super_ {
+        return None;
+    }
+    match event.key {
+        Key::ArrowLeft => Some(b"\x1bb"),
+        Key::ArrowRight => Some(b"\x1bf"),
+        Key::Delete => Some(b"\x1bd"),
+        _ => None,
+    }
+}
+
 /// The text to give the encoder: none if it has a control character or
 /// one of the Mac's function-key characters (key/event.h says not to pass
 /// them).
@@ -350,16 +380,4 @@ fn usable_text(text: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn control_and_function_key_characters_are_not_given_as_text() {
-        assert_eq!(usable_text("a"), Some("a"));
-        assert_eq!(usable_text("é"), Some("é"));
-        assert_eq!(usable_text(""), None);
-        assert_eq!(usable_text("\u{3}"), None);
-        assert_eq!(usable_text("\u{7f}"), None);
-        assert_eq!(usable_text("\u{f700}"), None);
-        assert_eq!(usable_text("\u{85}"), Some("\u{85}"));
-    }
-}
+mod tests;
