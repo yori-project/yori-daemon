@@ -1720,8 +1720,10 @@ forward is the daemon's, so it outlives the client that asked for it.
   is a TCP connection as any the forward carries, ended as a client with
   nothing to say ends one: this end's stream finished as soon as the
   machine answered, so its server sees a half-close, and whatever it
-  sends (a greeting) read and let go until it closes too, within 10 s,
-  or the try is reset then. Its server sees an ordinary close, never a
+  sends (a greeting) read and let go until it closes too, within 10 s
+  and 16 KiB, or the try is reset then: a port that streams as soon as
+  it is connected (a camera's, a log's) costs the link 16 KiB, not 10 s
+  of its bytes. Its server sees an ordinary close, never a
   reset (one some servers log, or die of writing to). Answered
   `Forwarded { forward, elsewhere }`, `elsewhere` saying why it listens
   at another port than the machine's when no `local` was asked for. A

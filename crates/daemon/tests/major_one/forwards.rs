@@ -3,7 +3,8 @@
 //! laptop's loopback addresses and nowhere else, as every daemon's does;
 //! the TCP connection it tries its port with as it opens ends as a client
 //! with nothing to say ends one, never with a reset, whether or not its
-//! server greets it;
+//! server greets it, and reads little of a server that streams before it
+//! resets it;
 //! a forward stopped resets its TCP connections at both ends, so a cut
 //! download never looks complete; a machine removed from the home ends its
 //! forwards; a forward is never opened or stopped while the daemon hands
@@ -28,6 +29,10 @@ use yori_proto::forwards::{ForwardAsk, ForwardInfo, ForwardTold};
 /// be held up all the way to its server: longer than the forward
 /// connection's pauses to recover what it lost on the way.
 const STALLED: Duration = Duration::from_secs(1);
+
+/// How long a server streaming into the try a forward opens with may go
+/// on: well under the 10 s a quiet server is given to close.
+const STREAMED_AT_MOST: Duration = Duration::from_secs(3);
 
 /// What the forwarded server answers every TCP connection with.
 const PAGE: &[u8] = b"the studio's page";
@@ -197,6 +202,20 @@ async fn the_try_a_forward_opens_with_ends_as_a_client_with_nothing_to_say_never
 async fn the_try_a_forward_opens_hears_its_servers_greeting_out_and_ends_without_a_reset() {
     let seen = the_try_as_its_server_sees_it(b"220 studio ready\r\n").await;
     assert_eq!(seen.map_err(|e| e.kind()), Ok(Vec::new()), "ended, having sent nothing");
+}
+
+#[tokio::test]
+async fn the_try_a_forward_opens_to_a_server_that_streams_as_it_is_taken_reads_little_and_resets_it_soon() {
+    let mut home = a_laptop_and_its_studio().await;
+    let (server, port) = a_server_taking_connections().await;
+    let (_forward, tried) = tokio::join!(forwarded(&mut home.at_laptop, port), timeout(WAIT, server.accept()));
+    let (mut tried, _) = tried.unwrap().unwrap();
+    // As a camera's or a log's port streams: written until it is reset.
+    let streaming = async {
+        let chunk = vec![0; 64 << 10];
+        while tried.write_all(&chunk).await.is_ok() {}
+    };
+    timeout(STREAMED_AT_MOST, streaming).await.expect("the try read the stream on and on");
 }
 
 #[tokio::test]

@@ -15,8 +15,13 @@ const MAX_FRAME: u32 = 64;
 /// client has finished: then it is reset.
 const HANG_UP_WITHIN: Duration = Duration::from_secs(10);
 
-/// The most bytes taken off the stream at once while it is hung up.
-const DRAINED_AT_ONCE: usize = 16 << 10;
+/// The most bytes [`ForwardStream::hang_up`] reads of what the machine's
+/// program sends before it closes: a greeting (an SSH server's version and
+/// key exchange offer, a mail server's `220` line) is a few hundred bytes
+/// to a few KiB. Past that the port streams as soon as it is connected (a
+/// camera's, a log's), and reading on would spend the link on bytes nobody
+/// wants for up to [`HANG_UP_WITHIN`]: it is reset then.
+const HANG_UP_HEARS_AT_MOST: usize = 16 << 10;
 
 /// The stream's reset codes. `RESET`: its TCP connection was reset, or the
 /// stream is given up, so the other end resets its own.
@@ -169,17 +174,30 @@ impl ForwardStream {
     /// and what the machine's program sends read and let go until it
     /// closes too. The program sees an ordinary close, never a reset (one
     /// some programs log, or die of writing to); one that hasn't closed
-    /// within [`HANG_UP_WITHIN`] is reset then.
+    /// within [`HANG_UP_WITHIN`], or sends more than
+    /// [`HANG_UP_HEARS_AT_MOST`], is reset then.
     pub async fn hang_up(mut self) {
         if self.send.finish().is_err() {
             return self.close();
         }
-        let drained = tokio::time::timeout(HANG_UP_WITHIN, async {
-            while let Ok(Some(_)) = self.recv.read_chunk(DRAINED_AT_ONCE, true).await {}
-        });
-        if drained.await.is_err() {
+        let heard_out = tokio::time::timeout(HANG_UP_WITHIN, self.heard_out()).await;
+        if !matches!(heard_out, Ok(true)) {
             self.close();
         }
+    }
+
+    /// Whether the machine's end closed, or was reset, before it sent more
+    /// than [`HANG_UP_HEARS_AT_MOST`]: what it sent until then read and let
+    /// go.
+    async fn heard_out(&mut self) -> bool {
+        let mut heard = 0;
+        while heard <= HANG_UP_HEARS_AT_MOST {
+            match self.recv.read_chunk(HANG_UP_HEARS_AT_MOST, true).await {
+                Ok(Some(chunk)) => heard += chunk.bytes.len(),
+                Ok(None) | Err(_) => return true,
+            }
+        }
+        false
     }
 
     /// Give it up, both ways: the machine ends the TCP connection it made.
