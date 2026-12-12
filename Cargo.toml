@@ -140,6 +140,16 @@ debug = false
 [profile.dev.package.yori-build-id]
 opt-level = 3
 
+# QUIC framing and TLS/AEAD crypto run on every packet in the shaped-link
+# and relayed tests: unoptimised debug builds add several milliseconds of
+# per-packet CPU latency across relayed hops (and shift by ~7 ms when an
+# idle VM downclocks), which a 5 ms yielding controller reads as a queue.
+[profile.dev.package.quinn-proto]
+opt-level = 2
+
+[profile.dev.package.ring]
+opt-level = 2
+
 # Temporary patch while the relay protocol's T8f.1 fix is verified before
 # release; replaced by the published version before merging to main.
 [patch.crates-io]
