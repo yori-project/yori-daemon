@@ -74,11 +74,11 @@ async fn a_server_at_either_loopback_address_is_reached(w: &mut World) -> Result
 }
 
 /// S-143: a terminal driven while a forward downloads on the same machine
-/// pair, over a link a hotel's Wi-Fi could be: its keys echo as promptly
-/// as with the link idle.
+/// pair echoes its keys as promptly as with the link idle.
 #[scenario(id = "S-143", tags = ["network", "cli"])]
 async fn a_terminal_driven_while_a_forward_downloads_echoes_as_promptly(w: &mut World) -> Result<()> {
     let (studio, laptop, bob, alice) = paired_on_the_lan(w).await?;
+    // The link between them is a hotel's Wi-Fi, as gate M8f's shaped link is.
     let link = w.net().between(&laptop, &studio)?;
     link.rate(HOTEL_WIFI)?.latency(HOTEL_LATENCY)?;
     // Alice, at the laptop, has a shell on studio across the same link.
