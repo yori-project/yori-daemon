@@ -113,6 +113,10 @@ pub(crate) struct Link {
     /// How its frames are said and read.
     pub(super) speech: Speech,
     pub(super) out: mpsc::Sender<Bytes>,
+    /// High-priority outbound frames (interactive terminal input and resize)
+    /// written ahead of bulk traffic such as `Credit`, file uploads, and
+    /// channel-0 requests.
+    pub(super) urgent: mpsc::Sender<Bytes>,
     pub(super) waiting: Mutex<HashMap<u64, Waiter>>,
     pub(super) routes: Mutex<HashMap<u16, Route>>,
     /// Terminals whose channel was closed here and isn't `Closed` yet.
@@ -134,6 +138,13 @@ impl Link {
     pub async fn send(&self, channel: u16, msg: &ClientMsg) -> Result<(), Error> {
         let frame = self.speech.frame(channel, msg)?;
         self.out.send(frame).await.map_err(|_| Error::Disconnected)
+    }
+
+    /// Send an interactive frame (`Input` or `Resize`) on `channel` ahead of
+    /// queued normal/bulk frames. `Disconnected` once the connection has ended.
+    pub async fn send_urgent(&self, channel: u16, msg: &ClientMsg) -> Result<(), Error> {
+        let frame = self.speech.frame(channel, msg)?;
+        self.urgent.send(frame).await.map_err(|_| Error::Disconnected)
     }
 
     /// Queue `msg` on `channel`, as the connection speaks, without
@@ -230,13 +241,22 @@ impl Link {
     }
 }
 
-/// Write `frames` to the daemon until the connection ends.
-pub(super) async fn write(mut wr: proto::Writer<Wr>, mut frames: mpsc::Receiver<Bytes>, link: Arc<Link>) {
+/// Write `urgent` and `frames` to the daemon until the connection ends,
+/// always draining `urgent` frames (interactive input and resize) ahead of
+/// normal traffic.
+pub(super) async fn write(
+    mut wr: proto::Writer<Wr>,
+    mut frames: mpsc::Receiver<Bytes>,
+    mut urgent: mpsc::Receiver<Bytes>,
+    link: Arc<Link>,
+) {
     let mut gone = link.gone.subscribe();
     loop {
         let frame = tokio::select! {
-            frame = frames.recv() => frame,
+            biased;
             _ = gone.wait_for(|g| *g) => None,
+            Some(frame) = urgent.recv() => Some(frame),
+            frame = frames.recv() => frame,
         };
         let Some(frame) = frame else { break };
         // The daemon stopped reading (it closes the connection): writing

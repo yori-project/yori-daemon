@@ -59,7 +59,8 @@ impl Terminal {
         if state.ended.is_some() || state.exiting || state.unreachable {
             return Typed::Refused(yori_proto::Refusal::Ended);
         }
-        if let Some(at) = state.typed_at
+        let lead = self.lead.lock().unwrap();
+        if let Some(at) = lead.typed_at
             && at.elapsed() < yori_proto::QUIET
         {
             return Typed::NotYet(at + yori_proto::QUIET);
@@ -85,6 +86,7 @@ impl Terminal {
             None => return Typed::Refused(yori_proto::Refusal::Ended),
             Some(_) => return Typed::Refused(yori_proto::Refusal::InputStopped),
         }
+        drop(lead);
         if state.agent.asked() {
             state.listed_agent = state.agent.info();
             self.publish(&state);

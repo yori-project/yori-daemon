@@ -1,7 +1,7 @@
 //! A terminal's events passed on to one channel within its credit: output,
 //! a redraw when it fell behind, and what control, asks and presence say.
 
-use crate::catch_up::{catch_up, end_message, said_by, send_history};
+use crate::catch_up::{Member, catch_up, end_message, said_by, send_history};
 use crate::credit::Credit;
 use crate::events::Events;
 use crate::terminal;
@@ -28,7 +28,7 @@ use yori_proto::{self as proto, ServerMsg};
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn forward(
     terminal: Arc<Terminal>,
-    (me, person): (u64, terminal::Person),
+    member: Member,
     channel: u16,
     mut events: broadcast::Receiver<Event>,
     already: Option<Event>,
@@ -42,7 +42,7 @@ pub(crate) async fn forward(
         let (terminal, log) = (terminal.clone(), log.clone());
         async move {
             if let Some(seq) = terminal.ended_at() {
-                crate::events::listed_first(&log, me, seq).await;
+                crate::events::listed_first(&log, member.id, seq).await;
             }
             end_message(how)
         }
@@ -52,22 +52,20 @@ pub(crate) async fn forward(
     // The program ended while this channel was behind: said after the redraw.
     let mut ended: Option<Event> = None;
     let send = |msg: ServerMsg| out.send((channel, msg));
-    // The history asked for goes first, then the redraw's credit is taken
-    // (events meanwhile wait, and one that falls behind is caught up
-    // after it, as always).
     if let Some((history, redraw)) = history {
-        // Written out on a blocking thread if nobody has yet.
         let bytes = history.bytes().await;
         if !send_history(bytes, &credit, &mut returned, channel, &out).await {
             return;
         }
         credit.take_whole(redraw);
     }
-    // It had ended when it was attached (its event went before this
-    // channel listened): its redraw was its last screen. Who is here (the
-    // joiner too, never its driver: it ended) is said once, then `Exited`.
+    if let Some(mode) = member.initial_mode
+        && send(ServerMsg::InputMode(mode)).await.is_err()
+    {
+        return;
+    }
     if let Some(how) = already {
-        if send(ServerMsg::Presence(terminal.presence().to(me, person))).await.is_err() {
+        if send(ServerMsg::Presence(terminal.presence().to(member.id, member.person))).await.is_err() {
             return;
         }
         let _ = send(ending(how).await).await;
@@ -84,7 +82,7 @@ pub(crate) async fn forward(
                     continue;
                 }
                 behind = false;
-                let Some((fresh, how)) = catch_up(&terminal, (me, person), &credit, channel, &out).await else { return };
+                let Some((fresh, how)) = catch_up(&terminal, member, &credit, channel, &out).await else { return };
                 events = fresh;
                 if let Some(how) = how.or(ended.take()) {
                     let _ = send(ending(how).await).await;
@@ -95,11 +93,6 @@ pub(crate) async fn forward(
         };
         let msg = match event {
             Ok(Event::Output(bytes)) if !behind => {
-                // Grants are marked seen *before* the credit is looked at:
-                // one landing from now on (even while this decides) wakes
-                // the channel, and one before it is in the credit it sees.
-                // The other way round, a grant between the two could make
-                // the credit whole unseen, and the channel stay behind.
                 returned.borrow_and_update();
                 if !credit.take(proto::credit_for(bytes.len())) {
                     pause.stop().await;
@@ -108,52 +101,6 @@ pub(crate) async fn forward(
                 }
                 ServerMsg::Output(bytes)
             }
-            Ok(Event::Presence(p)) if !behind => ServerMsg::Presence(p.to(me, person)),
-            Ok(Event::Approximate) if !behind => ServerMsg::ScreenApproximate,
-            // The redraw that catches it up says all three.
-            Ok(Event::Output(_) | Event::Presence(_) | Event::Approximate) => continue,
-            Ok(Event::ControlRequested { by, to }) if to == me => ServerMsg::ControlRequested { by },
-            Ok(Event::ControlRequested { .. }) => continue,
-            Ok(Event::AskEnded { to, outcome, said }) if to == me => {
-                ServerMsg::AskEnded { outcome: said_by(outcome, said, person) }
-            }
-            Ok(Event::AskWithdrawn { to, by, outcome, said }) if to == me => {
-                ServerMsg::AskWithdrawn { by, outcome: said_by(outcome, said, person) }
-            }
-            Ok(Event::AskEnded { .. } | Event::AskWithdrawn { .. }) => continue,
-            // How control moved, as a value: still told while behind, as
-            // asks are.
-            Ok(Event::ControlMoved { from, to, how }) => {
-                let told = |w: &Option<terminal::Who>| w.as_ref().map(|w| w.told(person));
-                ServerMsg::ControlMoved(proto::ControlMove { from: told(&from), to: told(&to), how: how.told(person) })
-            }
-            Ok(Event::Unreachable) => ServerMsg::Error { id: None, message: unreachable_why(&terminal.address()) },
-            Ok(Event::Notice { to, notice: terminal::Notice::TakenAgain }) if to == me => {
-                terminal.taken_again_sent(me);
-                ServerMsg::Notice(proto::Notice::InputTakenAgain)
-            }
-            Ok(Event::Notice { to, notice: terminal::Notice::KeysGoNowhere { driver } }) if to == me => {
-                ServerMsg::Notice(proto::Notice::KeysGoNowhere { driver: driver.map(|w| w.told(person)) })
-            }
-            // Keys held while its holder was reached again: refused as
-            // they were sent, as any input is told, or dropped.
-            Ok(Event::Notice { to, notice: terminal::Notice::HeldRefused(told) }) if to == me => match &told {
-                terminal::Told::InputStopped { .. } => ServerMsg::Notice(proto::Notice::InputStopped),
-                terminal::Told::InputRefusedOnce { .. } => ServerMsg::Notice(proto::Notice::InputRefusedOnce),
-                _ => ServerMsg::Error { id: None, message: told.to_string() },
-            },
-            Ok(Event::Notice { to, notice: terminal::Notice::HeldDropped(why) }) if to == me => {
-                ServerMsg::Error { id: None, message: why }
-            }
-            Ok(Event::Notice { .. }) => continue,
-            // Said even while behind: it isn't the screen, and the redraw
-            // that catches up doesn't say changes.
-            Ok(Event::Agent(status)) => ServerMsg::AgentStatus(status),
-            // Taken into a private session this connection may not see:
-            // nothing more of it is passed on; the daemon
-            // closes the channel, saying nothing of why.
-            Ok(Event::TakenPrivate { stay }) if !stay.contains(&me) => return,
-            Ok(Event::TakenPrivate { .. }) => continue,
             Ok(how @ (Event::Exited { .. } | Event::Lost)) => {
                 if behind {
                     ended = Some(how);
@@ -162,23 +109,22 @@ pub(crate) async fn forward(
                 let _ = send(ending(how).await).await;
                 return;
             }
+            Ok(ev) => match forward_event(&terminal, member, behind, ev) {
+                Step::Send(msg) => *msg,
+                Step::Skip => continue,
+                Step::Stop => return,
+            },
             Err(broadcast::error::RecvError::Lagged(_)) => {
-                // Seen before it looks, as above.
                 returned.borrow_and_update();
                 if !credit.is_whole() {
                     pause.stop().await;
                     behind = true;
                     continue;
                 }
-                let Some((fresh, how)) = catch_up(&terminal, (me, person), &credit, channel, &out).await else {
-                    return;
-                };
+                let Some((fresh, how)) = catch_up(&terminal, member, &credit, channel, &out).await else { return };
                 events = fresh;
-                // Control news was dropped with the rest: a streak of keys
-                // that went nowhere is told again from its next key.
-                terminal.nowhere_lost(me);
-                // Its notices were dropped with the rest: one still owed is said now.
-                if terminal.taken_again_owed(me)
+                terminal.nowhere_lost(member.id);
+                if terminal.taken_again_owed(member.id)
                     && send(ServerMsg::Notice(proto::Notice::InputTakenAgain)).await.is_err()
                 {
                     return;
@@ -194,5 +140,62 @@ pub(crate) async fn forward(
         if send(msg).await.is_err() {
             return;
         }
+    }
+}
+
+enum Step {
+    Send(Box<ServerMsg>),
+    Skip,
+    Stop,
+}
+
+fn forward_event(terminal: &Terminal, member: Member, behind: bool, event: Event) -> Step {
+    let (me, person) = (member.id, member.person);
+    let msg = match event {
+        Event::Presence(p) if !behind => ServerMsg::Presence(p.to(me, person)),
+        Event::Approximate if !behind => ServerMsg::ScreenApproximate,
+        Event::Output(_) | Event::Presence(_) | Event::Approximate => return Step::Skip,
+        Event::ControlRequested { by, to } if to == me => ServerMsg::ControlRequested { by },
+        Event::AskEnded { to, outcome, said } if to == me => {
+            ServerMsg::AskEnded { outcome: said_by(outcome, said, person) }
+        }
+        Event::AskWithdrawn { to, by, outcome, said } if to == me => {
+            ServerMsg::AskWithdrawn { by, outcome: said_by(outcome, said, person) }
+        }
+        Event::ControlRequested { .. } | Event::AskEnded { .. } | Event::AskWithdrawn { .. } => return Step::Skip,
+        Event::ControlMoved { from, to, how } => {
+            let told = |w: &Option<terminal::Who>| w.as_ref().map(|w| w.told(person));
+            ServerMsg::ControlMoved(proto::ControlMove { from: told(&from), to: told(&to), how: how.told(person) })
+        }
+        Event::Unreachable => ServerMsg::Error { id: None, message: unreachable_why(&terminal.address()) },
+        Event::Notice { to, notice } if to == me => {
+            return Step::Send(Box::new(notice_msg(terminal, me, person, notice)));
+        }
+        Event::Notice { .. } => return Step::Skip,
+        Event::Agent(status) => ServerMsg::AgentStatus(status),
+        Event::InputMode(mode) if member.input_mode => ServerMsg::InputMode(mode),
+        Event::InputMode(_) => return Step::Skip,
+        Event::TakenPrivate { stay } if !stay.contains(&me) => return Step::Stop,
+        Event::TakenPrivate { .. } => return Step::Skip,
+        Event::Exited { .. } | Event::Lost => unreachable!("handled in forward loop"),
+    };
+    Step::Send(Box::new(msg))
+}
+
+fn notice_msg(terminal: &Terminal, me: u64, person: terminal::Person, notice: terminal::Notice) -> ServerMsg {
+    match notice {
+        terminal::Notice::TakenAgain => {
+            terminal.taken_again_sent(me);
+            ServerMsg::Notice(proto::Notice::InputTakenAgain)
+        }
+        terminal::Notice::KeysGoNowhere { driver } => {
+            ServerMsg::Notice(proto::Notice::KeysGoNowhere { driver: driver.map(|w| w.told(person)) })
+        }
+        terminal::Notice::HeldRefused(told) => match &told {
+            terminal::Told::InputStopped { .. } => ServerMsg::Notice(proto::Notice::InputStopped),
+            terminal::Told::InputRefusedOnce { .. } => ServerMsg::Notice(proto::Notice::InputRefusedOnce),
+            _ => ServerMsg::Error { id: None, message: told.to_string() },
+        },
+        terminal::Notice::HeldDropped(why) => ServerMsg::Error { id: None, message: why },
     }
 }

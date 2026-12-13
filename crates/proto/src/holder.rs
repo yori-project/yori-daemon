@@ -241,6 +241,12 @@ pub enum FromHolder {
         id: u64,
         folder: Option<String>,
     },
+    /// Terminal `id`'s PTY line-discipline input mode (`termios` `ICANON` and
+    /// `ECHO`), told when the watch starts and whenever it changes.
+    InputMode {
+        id: u64,
+        mode: crate::InputMode,
+    },
 }
 
 /// A program that started.

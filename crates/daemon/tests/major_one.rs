@@ -37,6 +37,7 @@ mod files;
 mod files_not_read;
 mod forwards;
 mod history;
+mod input_mode;
 mod not_there;
 mod orchestration;
 mod pairing;

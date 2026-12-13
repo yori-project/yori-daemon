@@ -15,6 +15,26 @@ use tokio::sync::watch;
 use yori_proto::holder::{self as hp, ProcessCap};
 
 impl Held {
+    /// Read the PTY's live `termios` `ICANON` and `ECHO` flags. Returns `None`
+    /// once the PTY master has been hung up or if the OS call fails.
+    pub(super) fn input_mode(&self) -> Option<yori_proto::InputMode> {
+        let master = self.master.lock().unwrap();
+        let fd = master.as_ref()?.as_raw_fd()?;
+        let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: `fd` is a valid open PTY master held under `self.master` lock,
+        // and `termios` is a valid writable `libc::termios`.
+        if unsafe { libc::tcgetattr(fd, &mut termios) } != 0 {
+            return None;
+        }
+        let canon = (termios.c_lflag & libc::ICANON) != 0;
+        let echo = (termios.c_lflag & libc::ECHO) != 0;
+        Some(match (canon, echo) {
+            (true, true) => yori_proto::InputMode::LineEcho,
+            (true, false) => yori_proto::InputMode::NoEcho,
+            (false, _) => yori_proto::InputMode::Raw,
+        })
+    }
+
     /// Send `signal` to the program's process group (it leads its own
     /// session, so the group is its pid) and to the program, if it hasn't
     /// been reaped. Under the lock the waiter reaps under, so the pid is

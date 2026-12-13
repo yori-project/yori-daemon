@@ -90,6 +90,7 @@ macro_rules! of_a_terminal {
             | ServerMsg::Lost
             | ServerMsg::ScreenApproximate
             | ServerMsg::AgentStatus(_)
+            | ServerMsg::InputMode(_)
             | ServerMsg::TakenPrivate { .. }
     };
 }

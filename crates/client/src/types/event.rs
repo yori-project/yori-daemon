@@ -2,7 +2,7 @@
 
 use super::{ControlMove, Member, Person};
 use bytes::Bytes;
-use yori_proto::AgentStatus;
+use yori_proto::{AgentStatus, InputMode};
 
 /// What an [`crate::Attachment`] hears, in order. When one
 /// change brings a new driver and a new size, `Driver` comes first. Who
@@ -132,6 +132,9 @@ pub enum Event {
     /// (`live: false`, only if it reports one), then each change as it
     /// happens (`live: true`). From a daemon of protocol 21 or later.
     Agent(AgentStatus),
+    /// The terminal's PTY line-discipline input mode (`termios` `ICANON` and
+    /// `ECHO`), from a daemon that lists `input-mode`.
+    InputMode(InputMode),
     /// The program ended, with its exit code (or `None`). Nothing follows.
     /// The terminal stays listed, exited, until it is removed
     /// ([`crate::Client::remove`]); the session list already says so when

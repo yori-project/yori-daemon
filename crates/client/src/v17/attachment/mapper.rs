@@ -168,6 +168,7 @@ impl Mapper {
             ServerMsg::Error { message, .. } => events.push(Event::Error(message)),
             ServerMsg::Notice(notice) => self.notice_told(notice, events),
             ServerMsg::AgentStatus(status) => events.push(Event::Agent(status)),
+            ServerMsg::InputMode(mode) => events.push(Event::InputMode(mode)),
             ServerMsg::Exited { code } => {
                 events.push(Event::Exited(code));
                 return After::End;

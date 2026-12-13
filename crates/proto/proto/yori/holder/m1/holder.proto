@@ -48,6 +48,7 @@ message FromHolder {
     Wrote wrote = 11;
     Program program = 12;
     Folder folder = 13;
+    TerminalInputMode input_mode = 14;
   }
 }
 
@@ -292,4 +293,22 @@ message ProgramName {
 message Folder {
   uint64 id = 1;
   optional bytes folder = 2;
+}
+
+// How the terminal's PTY line discipline handles typed input (termios
+// `ICANON` and `ECHO`), reported as a fact by the holder.
+enum InputMode {
+  INPUT_MODE_UNSPECIFIED = 0;
+  // Non-canonical (`!ICANON`): the program reads raw keys and decides what to echo.
+  INPUT_MODE_RAW = 1;
+  // Canonical with echo (`ICANON && ECHO`): the line discipline echoes each key.
+  INPUT_MODE_LINE_ECHO = 2;
+  // Canonical without echo (`ICANON && !ECHO`): silent line input (e.g. passwords).
+  INPUT_MODE_NO_ECHO = 3;
+}
+
+// Terminal `id`'s current PTY input mode.
+message TerminalInputMode {
+  uint64 id = 1;
+  InputMode mode = 2;
 }

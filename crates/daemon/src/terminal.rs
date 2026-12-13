@@ -93,9 +93,24 @@ pub struct Terminal {
     holder_id: u64,
     events: broadcast::Sender<Event>,
     state: Mutex<State>,
+    /// Fast-path gate for the current lead's keystrokes, kept outside `state`
+    /// so lead typing never waits on `screen.feed()` or `redraw_within()`.
+    /// Lock order when both are held: `state` -> `lead` -> `Link.inner`.
+    lead: Mutex<LeadInput>,
     /// Called when what the sessions file keeps of it changes on its own
     /// (a kept terminal's folder): the daemon writes the file again.
     saver: Mutex<Option<Saver>>,
+}
+
+/// Lead watcher state for lock-free-of-screen input delivery and agent quiet
+/// tracking. Always synchronized from `State` under `state` -> `lead`.
+#[derive(Default)]
+struct LeadInput {
+    /// Current lead `(connection_id, watcher)` while reachable and live.
+    active: Option<(u64, Watcher)>,
+    /// When a person's keys last reached its program: an agent's `Send` and
+    /// `Keys` wait for [`yori_proto::QUIET`] after it.
+    typed_at: Option<Instant>,
 }
 
 /// What a terminal calls when the sessions file should be written again.
@@ -261,9 +276,6 @@ struct State {
     /// its record in `terminals.state`. Listed, and counted as running,
     /// only while its program runs ([`Terminal::conversation`]).
     conversation: Option<yori_proto::Conversation>,
-    /// When a person's keys last reached its program: an
-    /// agent's `Send` and `Keys` wait for [`yori_proto::QUIET`] after it.
-    typed_at: Option<Instant>,
     /// The TCP ports its processes listen on, as last looked up: told
     /// to the machine's Owners only ([`TerminalFacts::ports`]). None once
     /// its program has ended.
@@ -271,6 +283,9 @@ struct State {
     /// What keeps `ports` current while its program runs: woken by its
     /// output, stopped as its program ends.
     ports_watch: Option<crate::ports::Watch>,
+    /// The terminal's current PTY line-discipline input mode (`termios`
+    /// `ICANON` and `ECHO`), as last reported by its holder.
+    input_mode: yori_proto::InputMode,
 }
 
 /// The size a terminal takes when a client asks for `cols` × `rows`: held

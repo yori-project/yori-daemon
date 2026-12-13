@@ -6,7 +6,7 @@ use super::{Holder, exec};
 use crate::TaskGuard;
 use crate::log::{Log, log};
 use anyhow::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -131,16 +131,39 @@ impl Claimed {
     }
 }
 
-/// The task that writes what the holder says to the daemon, in order,
-/// until the connection breaks. A message past the frame limit ends it
-/// too, said in `log`: the daemon must never miss one and hear the next.
+/// Holder output chunks up to this size are scheduled ahead of bulk output
+/// and exec floods so an interactive terminal's echo never stalls behind a
+/// noisy sibling terminal.
+const INTERACTIVE_OUTPUT: usize = 4 * 1024;
+
+/// Maximum frames drained into the per-lane holder scheduler per write turn.
+const DRAIN_BATCH: usize = 64;
+
+/// The task that writes what the holder says to the daemon, keeping strict
+/// FIFO order per terminal/exec while letting interactive terminal echoes
+/// overtake bulk output floods. A message past the frame limit ends the
+/// connection, said in `log`: the daemon must never miss one and hear the next.
 fn spawn_writer<W>(mut wr: hp::Writer<W>, log: Log) -> (mpsc::Sender<FromHolder>, TaskGuard)
 where
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let (out, mut outbox) = mpsc::channel::<FromHolder>(64);
     let writer = TaskGuard::spawn(async move {
-        while let Some(msg) = outbox.recv().await {
+        let mut sched = HolderScheduler::default();
+        loop {
+            sched.drain_ready(&mut outbox);
+            let msg = match sched.pop() {
+                Some(msg) => msg,
+                None => match outbox.recv().await {
+                    Some(msg) => {
+                        sched.push(msg);
+                        sched.drain_ready(&mut outbox);
+                        let Some(next) = sched.pop() else { continue };
+                        next
+                    }
+                    None => return,
+                },
+            };
             let frame = encode_from_holder(msg);
             if frame.len() > hp::MAX_FRAME {
                 let size = frame.len();
@@ -156,6 +179,97 @@ where
         }
     });
     (out, writer)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum LaneKey {
+    Control,
+    Terminal(u64),
+    Exec(u64),
+}
+
+#[derive(Default)]
+struct HolderScheduler {
+    queues: BTreeMap<LaneKey, VecDeque<FromHolder>>,
+    interactive: VecDeque<LaneKey>,
+    bulk: VecDeque<LaneKey>,
+    queued: usize,
+}
+
+impl HolderScheduler {
+    fn drain_ready(&mut self, outbox: &mut mpsc::Receiver<FromHolder>) {
+        while self.queued < DRAIN_BATCH {
+            let Ok(msg) = outbox.try_recv() else { break };
+            self.push(msg);
+        }
+    }
+
+    fn push(&mut self, msg: FromHolder) {
+        let lane = lane_of(&msg);
+        let queue = self.queues.entry(lane).or_default();
+        let was_empty = queue.is_empty();
+        let interactive = was_empty && is_interactive(&msg);
+        queue.push_back(msg);
+        self.queued += 1;
+        if was_empty {
+            self.enqueue(lane, interactive);
+        }
+    }
+
+    fn pop(&mut self) -> Option<FromHolder> {
+        let lane = self.interactive.pop_front().or_else(|| self.bulk.pop_front())?;
+        let queue = self.queues.get_mut(&lane)?;
+        let msg = queue.pop_front()?;
+        self.queued -= 1;
+        if let Some(next) = queue.front() {
+            let interactive = is_interactive(next);
+            self.enqueue(lane, interactive);
+        } else {
+            self.queues.remove(&lane);
+        }
+        Some(msg)
+    }
+
+    fn enqueue(&mut self, lane: LaneKey, interactive: bool) {
+        if interactive {
+            self.interactive.push_back(lane);
+        } else {
+            self.bulk.push_back(lane);
+        }
+    }
+}
+
+fn lane_of(msg: &FromHolder) -> LaneKey {
+    match msg {
+        FromHolder::Output { id, .. }
+        | FromHolder::Exited { id, .. }
+        | FromHolder::Wrote { id, .. }
+        | FromHolder::Program { id, .. }
+        | FromHolder::Folder { id, .. }
+        | FromHolder::InputMode { id, .. } => LaneKey::Terminal(*id),
+        FromHolder::ExecOutput { id, .. } | FromHolder::ExecEnded { id, .. } => LaneKey::Exec(*id),
+        FromHolder::Terminals { .. }
+        | FromHolder::Busy
+        | FromHolder::Started { .. }
+        | FromHolder::SpawnFailed { .. }
+        | FromHolder::Limits(_) => LaneKey::Control,
+    }
+}
+
+fn is_interactive(msg: &FromHolder) -> bool {
+    match msg {
+        FromHolder::Output { bytes, .. } => bytes.len() <= INTERACTIVE_OUTPUT,
+        FromHolder::ExecOutput { .. } | FromHolder::ExecEnded { .. } | FromHolder::Busy => false,
+        FromHolder::Wrote { .. }
+        | FromHolder::Program { .. }
+        | FromHolder::Folder { .. }
+        | FromHolder::InputMode { .. }
+        | FromHolder::Exited { .. }
+        | FromHolder::Terminals { .. }
+        | FromHolder::Started { .. }
+        | FromHolder::SpawnFailed { .. }
+        | FromHolder::Limits(_) => true,
+    }
 }
 
 /// Ends the execs of daemon connection `conn` when it is dropped: when that

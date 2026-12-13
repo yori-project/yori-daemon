@@ -217,6 +217,11 @@ pub const HOME_RELAY_SETTING: &str = "home-relay-setting";
 /// The release [`HOME_RELAY_SETTING`] came in.
 pub const HOME_RELAY_SETTING_SINCE: &str = "0.1.9";
 
+/// `input-mode`: the client protocol's, since 0.1.11.
+pub const INPUT_MODE: &str = "input-mode";
+/// The release [`INPUT_MODE`] came in.
+pub const INPUT_MODE_SINCE: &str = "0.1.11";
+
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[
     SESSIONS,
@@ -262,4 +267,5 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     FORWARD,
     PORTS,
     HOME_RELAY_SETTING,
+    INPUT_MODE,
 ];

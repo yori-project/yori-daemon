@@ -66,6 +66,8 @@ pub enum Event {
     },
     /// Its program's own status changed: `live`.
     Agent(yori_proto::AgentStatus),
+    /// Its PTY line-discipline input mode changed.
+    InputMode(yori_proto::InputMode),
     /// It was taken into a private session: every watcher
     /// not in `stay` no longer watches it, and its channel's forwarder
     /// passes nothing more on (the daemon closes that channel, saying
@@ -152,6 +154,8 @@ pub struct Resync {
     pub ended: Option<Ending>,
     /// Its program's own status, if it reports one.
     pub agent: Option<yori_proto::AgentStatus>,
+    /// Its PTY line-discipline input mode.
+    pub input_mode: yori_proto::InputMode,
     pub events: broadcast::Receiver<Event>,
 }
 
@@ -169,5 +173,7 @@ pub struct Joining {
     pub ended: Option<Ending>,
     /// Its program's own status, if it reports one.
     pub agent: Option<yori_proto::AgentStatus>,
+    /// Its PTY line-discipline input mode.
+    pub input_mode: yori_proto::InputMode,
     pub events: broadcast::Receiver<Event>,
 }

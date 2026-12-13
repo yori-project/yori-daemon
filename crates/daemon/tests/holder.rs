@@ -107,6 +107,8 @@ impl Daemonish {
                 FromHolder::Program { id, program } => self.programs.push((id, program)),
                 // The folder it is in, kept.
                 FromHolder::Folder { id, folder } => self.folders.push((id, folder)),
+                // PTY input mode changes are advisory for local-echo prediction.
+                FromHolder::InputMode { .. } => {}
                 // A start, and the folder it started in, kept.
                 FromHolder::Started { started, folder } => {
                     self.started_in.push((started.id, folder.clone()));

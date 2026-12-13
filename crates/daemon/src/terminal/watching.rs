@@ -66,6 +66,7 @@ impl Terminal {
         state.watchers.insert(id, joining);
         if leads {
             state.driver = Some(id);
+            self.sync_lead(&mut state);
             self.apply_size(&mut state, cols, rows);
         }
         match state.redraw() {
@@ -94,12 +95,14 @@ impl Terminal {
                     unreachable: state.unreachable,
                     ended: state.ended,
                     agent: Terminal::agent_status(&state),
+                    input_mode: state.input_mode,
                     events,
                 })
             }
             Err(e) => {
                 state.watchers.remove(&id);
                 state.driver = driver;
+                self.sync_lead(&mut state);
                 self.apply_size(&mut state, old_cols, old_rows);
                 Err(anyhow!("{e}"))
             }
@@ -142,6 +145,7 @@ impl Terminal {
             approximate: state.approximate.is_some(),
             ended: state.ended,
             agent: Terminal::agent_status(&state),
+            input_mode: state.input_mode,
             events: self.events.subscribe(),
         })
     }
@@ -168,6 +172,7 @@ impl Terminal {
             // Another window of theirs takes the lead: the newest.
             let next = state.watchers.iter().rev().find(|(_, w)| w.person == gone.person).map(|(id, _)| *id);
             state.driver = next;
+            self.sync_lead(&mut state);
             match next.and_then(|n| state.watchers.get(&n)).map(|w| (w.cols, w.rows)) {
                 Some((cols, rows)) => self.apply_size(&mut state, cols, rows),
                 // Nobody drives now: nobody is left to ask.

@@ -1080,6 +1080,59 @@ impl ::prost::Name for AgentStatus {
         "/yori.client.m1.AgentStatus".into()
     }
 }
+/// The terminal's current PTY input mode, sent on attach/resync and when it changes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InputModeChanged {
+    #[prost(enumeration = "InputMode", tag = "1")]
+    pub mode: i32,
+}
+impl ::prost::Name for InputModeChanged {
+    const NAME: &'static str = "InputModeChanged";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.InputModeChanged".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.InputModeChanged".into()
+    }
+}
+/// How the terminal's PTY line discipline handles typed input (termios
+/// `ICANON` and `ECHO`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum InputMode {
+    Unspecified = 0,
+    /// Non-canonical (`!ICANON`): the program reads raw keys and decides what to echo.
+    Raw = 1,
+    /// Canonical with echo (`ICANON && ECHO`): the line discipline echoes each key.
+    LineEcho = 2,
+    /// Canonical without echo (`ICANON && !ECHO`): silent line input (e.g. passwords).
+    NoEcho = 3,
+}
+impl InputMode {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "INPUT_MODE_UNSPECIFIED",
+            Self::Raw => "INPUT_MODE_RAW",
+            Self::LineEcho => "INPUT_MODE_LINE_ECHO",
+            Self::NoEcho => "INPUT_MODE_NO_ECHO",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "INPUT_MODE_UNSPECIFIED" => Some(Self::Unspecified),
+            "INPUT_MODE_RAW" => Some(Self::Raw),
+            "INPUT_MODE_LINE_ECHO" => Some(Self::LineEcho),
+            "INPUT_MODE_NO_ECHO" => Some(Self::NoEcho),
+            _ => None,
+        }
+    }
+}
 /// Watch `session`'s chat (a name or `#<id>`): answered `ChatWatching` on a
 /// channel of the watch's own, where what is held for this device follows,
 /// then each thing posted and every change of the chat's status.
@@ -8444,7 +8497,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 360, 361, 362, 410"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 360, 361, 362, 410"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -8525,6 +8578,9 @@ pub mod from_daemon {
         /// Channel 0, no id: news to an Owner of the machine that asked for it.
         #[prost(message, tag = "36")]
         FilesNotRead(super::FilesNotRead),
+        /// A terminal's channel: its PTY line discipline input mode.
+        #[prost(message, tag = "37")]
+        InputMode(super::InputModeChanged),
         /// Machines, trust and invites: channel 0.
         #[prost(message, tag = "60")]
         Key(super::KeyInfo),

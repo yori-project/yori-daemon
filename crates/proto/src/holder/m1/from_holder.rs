@@ -58,7 +58,6 @@ pub fn pieces(held: Vec<Held>) -> Vec<FromHolder> {
 
 /// `msg` as its envelope's case.
 fn message(msg: FromHolder) -> Message {
-    // One match, a line a case over flat enums: it reads clearest, and the compiler checks no case is missed.
     match msg {
         FromHolder::Terminals { held, more } => {
             Message::Terminals(wire::Terminals { terminals: wire_list(held), more })
@@ -66,18 +65,44 @@ fn message(msg: FromHolder) -> Message {
         FromHolder::Busy => Message::Busy(wire::Busy {}),
         FromHolder::Started { started, folder } => Message::Started(wire_started(started, folder)),
         FromHolder::SpawnFailed { id, reason } => Message::SpawnFailed(wire::SpawnFailed { id, reason }),
-        FromHolder::Output { id, at, bytes } => Message::Output(wire::Output { id, at, bytes }),
-        FromHolder::Exited { id, code } => Message::Exited(wire::Exited { id, code }),
         FromHolder::Limits(limits) => Message::Limits(wire_limits(limits)),
         FromHolder::ExecOutput { id, stderr, bytes } => Message::ExecOutput(wire::ExecOutput { id, stderr, bytes }),
         FromHolder::ExecEnded { id, code, signal, stdout_cut, stderr_cut } => {
             Message::ExecEnded(wire::ExecEnded { id, code, signal, stdout_cut, stderr_cut })
         }
+        terminal => message_terminal(terminal),
+    }
+}
+
+fn message_terminal(msg: FromHolder) -> Message {
+    match msg {
+        FromHolder::Output { id, at, bytes } => Message::Output(wire::Output { id, at, bytes }),
+        FromHolder::Exited { id, code } => Message::Exited(wire::Exited { id, code }),
         FromHolder::Wrote { id, bytes } => Message::Wrote(wire::Wrote { id, bytes }),
         FromHolder::Program { id, program } => Message::Program(wire_program(id, program)),
         FromHolder::Folder { id, folder } => {
             Message::Folder(wire::Folder { id, folder: folder.map(String::into_bytes) })
         }
+        FromHolder::InputMode { id, mode } => {
+            Message::InputMode(wire::TerminalInputMode { id, mode: wire_input_mode(mode).into() })
+        }
+        _ => unreachable!("handled by message()"),
+    }
+}
+
+fn wire_input_mode(mode: crate::InputMode) -> wire::InputMode {
+    match mode {
+        crate::InputMode::Raw => wire::InputMode::Raw,
+        crate::InputMode::LineEcho => wire::InputMode::LineEcho,
+        crate::InputMode::NoEcho => wire::InputMode::NoEcho,
+    }
+}
+
+fn own_input_mode(mode: i32) -> crate::InputMode {
+    match wire::InputMode::try_from(mode) {
+        Ok(wire::InputMode::LineEcho) => crate::InputMode::LineEcho,
+        Ok(wire::InputMode::NoEcho) => crate::InputMode::NoEcho,
+        Ok(wire::InputMode::Raw | wire::InputMode::Unspecified) | Err(_) => crate::InputMode::Raw,
     }
 }
 
@@ -137,23 +162,30 @@ fn wire_cap(cap: ProcessCap) -> wire::ProcessCap {
 
 /// The message an envelope's case holds, checked.
 fn own(message: Message) -> Result<FromHolder, String> {
-    // One match, a line a case over flat enums: it reads clearest, and the compiler checks no case is missed.
     Ok(match message {
         Message::Hello(_) => return Err("a hello after the first frame".into()),
         Message::Terminals(t) => FromHolder::Terminals { held: own_list(t.terminals)?, more: t.more },
         Message::Busy(_) => FromHolder::Busy,
         Message::Started(s) => own_started(s)?,
         Message::SpawnFailed(f) => FromHolder::SpawnFailed { id: f.id, reason: f.reason },
-        Message::Output(o) => FromHolder::Output { id: o.id, at: o.at, bytes: o.bytes },
-        Message::Exited(e) => FromHolder::Exited { id: e.id, code: e.code },
         Message::Limits(l) => FromHolder::Limits(own_limits(l)?),
         Message::ExecOutput(o) => FromHolder::ExecOutput { id: o.id, stderr: o.stderr, bytes: o.bytes },
         Message::ExecEnded(e) => own_exec_ended(e),
+        terminal => own_terminal(terminal)?,
+    })
+}
+
+fn own_terminal(message: Message) -> Result<FromHolder, String> {
+    Ok(match message {
+        Message::Output(o) => FromHolder::Output { id: o.id, at: o.at, bytes: o.bytes },
+        Message::Exited(e) => FromHolder::Exited { id: e.id, code: e.code },
         Message::Wrote(w) => FromHolder::Wrote { id: w.id, bytes: w.bytes },
         Message::Program(p) => own_program(p),
         Message::Folder(f) => {
             FromHolder::Folder { id: f.id, folder: said(maybe_text_of_bytes("the terminal's folder", f.folder))? }
         }
+        Message::InputMode(m) => FromHolder::InputMode { id: m.id, mode: own_input_mode(m.mode) },
+        _ => unreachable!("handled by own()"),
     })
 }
 

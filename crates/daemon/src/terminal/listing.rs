@@ -130,6 +130,7 @@ impl Terminal {
             state.driver = None;
             self.publish(&state);
         }
+        self.sync_lead(&mut state);
         // An asker who may no longer drive asks no more; nobody driving
         // now, nobody is left to ask.
         let ended = if state.driver.is_some() {

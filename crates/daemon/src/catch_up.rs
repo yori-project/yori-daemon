@@ -61,6 +61,16 @@ pub(crate) async fn send_history(
     out.send((channel, ServerMsg::History { bytes: Bytes::new(), last: true })).await.is_ok()
 }
 
+/// Who a terminal channel forwards to, and which optional terminal messages
+/// their client's capabilities opt into.
+#[derive(Clone, Copy)]
+pub(crate) struct Member {
+    pub(crate) id: u64,
+    pub(crate) person: terminal::Person,
+    pub(crate) input_mode: bool,
+    pub(crate) initial_mode: Option<yori_proto::InputMode>,
+}
+
 /// Catch a channel up: the latest redraw (or why it can't be sent), then
 /// who is here and the size (the presences it missed were dropped too).
 /// Returns the events after that redraw, and how the program ended if it
@@ -68,13 +78,13 @@ pub(crate) async fn send_history(
 /// connection is gone.
 pub(crate) async fn catch_up(
     terminal: &Terminal,
-    (me, person): (u64, terminal::Person),
+    member: Member,
     credit: &Credit,
     channel: u16,
     out: &mpsc::Sender<(u16, ServerMsg)>,
 ) -> Option<(broadcast::Receiver<Event>, Option<Event>)> {
     // One that no longer watches it (taken private) is caught up no more.
-    let Resync { screen, presence, approximate, ended, agent, events } = terminal.resync(me)?;
+    let Resync { screen, presence, approximate, ended, agent, input_mode, events } = terminal.resync(member.id)?;
     let mut msgs = match screen {
         Ok(screen) => {
             credit.take_whole(proto::credit_for(screen.len()));
@@ -85,9 +95,12 @@ pub(crate) async fn catch_up(
     if approximate {
         msgs.push(ServerMsg::ScreenApproximate);
     }
-    msgs.push(ServerMsg::Presence(presence.to(me, person)));
+    msgs.push(ServerMsg::Presence(presence.to(member.id, member.person)));
     if let Some(agent) = agent {
         msgs.push(ServerMsg::AgentStatus(agent));
+    }
+    if member.input_mode {
+        msgs.push(ServerMsg::InputMode(input_mode));
     }
     for msg in msgs {
         out.send((channel, msg)).await.ok()?;

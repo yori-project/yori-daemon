@@ -132,6 +132,7 @@ impl Core {
         let (welcome, build) = self.greeted(&mut rd, &mut wr, major, quic.as_ref()).await?;
         let speech = greeting::speech_of(major);
         let (out, frames) = mpsc::channel(OUT);
+        let (urgent, urgent_rx) = mpsc::channel(OUT);
         let link = Arc::new(Link {
             me: welcome.client_id,
             sees_all: transport.owns_machine,
@@ -141,6 +142,7 @@ impl Core {
             files_not_read: Mutex::new(None),
             forwards: Mutex::new(None),
             out,
+            urgent,
             waiting: Mutex::new(HashMap::new()),
             routes: Mutex::new(HashMap::new()),
             closing: Mutex::new(HashMap::new()),
@@ -148,7 +150,7 @@ impl Core {
             _quic: quic,
             cut_off: Mutex::new(None),
         });
-        tokio::spawn(write(wr, frames, link.clone()));
+        tokio::spawn(write(wr, frames, urgent_rx, link.clone()));
         tokio::spawn(read(rd, link.clone(), self.clone()));
         let answered = self.subscribe_on(&link, &bytes_read).await;
         let resumed = matches!(answered, Ok(ServerMsg::Resumed { .. }));

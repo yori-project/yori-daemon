@@ -1271,7 +1271,10 @@ fn server_variant(m: &ServerMsg) -> usize {
         ServerMsg::LetInNoMore { .. } => 84,
         ServerMsg::ChatAgain(_) => 85,
         ServerMsg::DirectPaths { .. } => 86,
-        ServerMsg::FilesNotRead(_) | ServerMsg::Forwarding(_) | ServerMsg::PortList { .. } => {
+        ServerMsg::FilesNotRead(_)
+        | ServerMsg::Forwarding(_)
+        | ServerMsg::PortList { .. }
+        | ServerMsg::InputMode(_) => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }

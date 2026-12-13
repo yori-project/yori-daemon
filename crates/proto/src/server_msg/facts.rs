@@ -93,7 +93,8 @@ impl ServerMsg {
             | ServerMsg::ChatAgain(_)
             | ServerMsg::LetInNoMore { .. }
             | ServerMsg::DirectPaths { .. }
-            | ServerMsg::FilesNotRead(_) => None,
+            | ServerMsg::FilesNotRead(_)
+            | ServerMsg::InputMode(_) => None,
         }
     }
 

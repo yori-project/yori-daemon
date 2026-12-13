@@ -2,7 +2,7 @@
 //! as the sessions file kept it, and a kept one whose program is lost.
 
 use super::event::Ending;
-use super::{Exited, FirstScreen, InHolder, Place, Seat, State, Terminal};
+use super::{Exited, FirstScreen, InHolder, LeadInput, Place, Seat, State, Terminal};
 use crate::grant::RecordedStarter;
 use crate::link::Link;
 use std::collections::BTreeMap;
@@ -36,6 +36,7 @@ impl Terminal {
             holder_id,
             events,
             state: Mutex::new(State::showing(first)),
+            lead: Mutex::new(LeadInput::default()),
             saver: Mutex::new(None),
         })
     }
@@ -129,9 +130,9 @@ impl State {
             parent: None,
             outlive: false,
             conversation: None,
-            typed_at: None,
             ports: Vec::new(),
             ports_watch: None,
+            input_mode: yori_proto::InputMode::Raw,
         }
     }
 }

@@ -3,6 +3,7 @@
 //! connection says it looks at, and a session's history.
 
 use crate::Daemon;
+use crate::catch_up::Member;
 use crate::catch_up::send_events;
 use crate::conn::{Channel, Conn, Lane};
 use crate::credit::Credit;
@@ -13,6 +14,28 @@ use crate::terminal::{Ending, Joining, Terminal, held_size, unreachable_why};
 use anyhow::{Result, bail};
 use std::sync::Arc;
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
+
+/// Build the opening messages sent on a newly attached terminal channel.
+fn opening_messages(
+    id: u64,
+    found: &Terminal,
+    (cols, rows): (u16, u16),
+    screen: bytes::Bytes,
+    (approximate, unreachable, agent): (bool, bool, Option<yori_proto::AgentStatus>),
+) -> Vec<ServerMsg> {
+    let mut opening =
+        vec![ServerMsg::Attached { id, terminal: found.address(), cols, rows, screen, terminal_id: Some(found.id()) }];
+    if approximate {
+        opening.push(ServerMsg::ScreenApproximate);
+    }
+    if unreachable {
+        opening.push(ServerMsg::Error { id: None, message: unreachable_why(&found.address()) });
+    }
+    if let Some(agent) = agent {
+        opening.push(ServerMsg::AgentStatus(agent));
+    }
+    opening
+}
 
 impl Daemon {
     /// `Subscribe`: a snapshot of the sessions `conn` may see (or only
@@ -106,7 +129,7 @@ impl Daemon {
         // changes neither.) Both under the sessions' lock, as a checked end
         // decides: it never finds a watcher its asker's listing doesn't
         // have as a member.
-        let Joining { screen, history, size: (cols, rows), approximate, unreachable, ended, agent, events } = {
+        let Joining { screen, history, size: (cols, rows), approximate, unreachable, ended, agent, input_mode, events } = {
             let mut sessions = self.sessions.lock().unwrap();
             let joining = found.watch(conn.id, conn.who(role), conn.person(), conn.keyed(), cols, rows, lines)?;
             self.stops.ending.before_joining();
@@ -125,22 +148,14 @@ impl Daemon {
         // input, `Close`) at once, and the reader must find the channel.
         let open = Channel { lane: Lane::Terminal(found.clone()), credit: credit.clone(), _task: None };
         conn.channels.lock().unwrap().insert(channel, open);
-        // From 22 it names the terminal's id too, so a client attaches
-        // again by it.
-        let opening =
-            ServerMsg::Attached { id, terminal: found.address(), cols, rows, screen, terminal_id: Some(found.id()) };
-        let mut opening = vec![opening];
-        if approximate {
-            opening.push(ServerMsg::ScreenApproximate);
-        }
-        if unreachable {
-            // As members already there were told when it became so.
-            opening.push(ServerMsg::Error { id: None, message: unreachable_why(&found.address()) });
-        }
-        // How its program's status is now, never a change.
-        if let Some(agent) = agent {
-            opening.push(ServerMsg::AgentStatus(agent));
-        }
+        let tell_input_mode = conn.listed(yori_proto::capability::INPUT_MODE);
+        let member = Member {
+            id: conn.id,
+            person: conn.person(),
+            input_mode: tell_input_mode,
+            initial_mode: tell_input_mode.then_some(input_mode),
+        };
+        let opening = opening_messages(id, &found, (cols, rows), screen, (approximate, unreachable, agent));
         for msg in opening {
             if conn.out.send((channel, msg)).await.is_err() {
                 conn.close(channel);
@@ -153,7 +168,7 @@ impl Daemon {
         let ended = ended.map(Ending::event);
         let forwarding = forward(
             found,
-            (conn.id, conn.person()),
+            member,
             channel,
             events,
             ended,

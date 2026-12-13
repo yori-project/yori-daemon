@@ -19,3 +19,17 @@ async fn a_message_past_the_frame_limit_ends_the_connection_and_is_said() {
     let said = said.lock().unwrap().join("\n");
     assert!(said.contains("past the frame limit, so the daemon's connection ends"), "{said}");
 }
+
+#[test]
+fn interactive_terminal_output_overtakes_bulk_sibling_flood_in_holder_scheduler() {
+    let mut sched = HolderScheduler::default();
+    sched.push(FromHolder::Output { id: 1, at: 0, bytes: vec![b'a'; 16 * 1024] });
+    sched.push(FromHolder::Output { id: 1, at: 16 * 1024, bytes: vec![b'b'; 16 * 1024] });
+    sched.push(FromHolder::Output { id: 2, at: 0, bytes: b"k".to_vec() });
+    sched.push(FromHolder::Wrote { id: 2, bytes: 1 });
+
+    assert_eq!(sched.pop(), Some(FromHolder::Output { id: 2, at: 0, bytes: b"k".to_vec() }));
+    assert_eq!(sched.pop(), Some(FromHolder::Wrote { id: 2, bytes: 1 }));
+    assert_eq!(sched.pop(), Some(FromHolder::Output { id: 1, at: 0, bytes: vec![b'a'; 16 * 1024] }));
+    assert_eq!(sched.pop(), Some(FromHolder::Output { id: 1, at: 16 * 1024, bytes: vec![b'b'; 16 * 1024] }));
+}

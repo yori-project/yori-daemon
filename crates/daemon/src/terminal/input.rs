@@ -3,7 +3,7 @@
 
 use super::control::{How, driving_who};
 use super::event::{Event, Notice, Told};
-use super::{Terminal, unreachable_why};
+use super::{State, Terminal, unreachable_why};
 use crate::link::InputTaken;
 use anyhow::{Result, bail};
 use std::time::Instant;
@@ -11,6 +11,47 @@ use std::time::Instant;
 use tokio::sync::broadcast;
 
 impl Terminal {
+    /// Synchronize the fast-path lead gate from `state` (caller holds `state`).
+    /// Keeps the active lead out of `state.nowhere` so a future loss of control
+    /// starts a fresh `KeysGoNowhere` streak.
+    pub(super) fn sync_lead(&self, state: &mut State) {
+        let active = if state.unreachable || state.ended.is_some() {
+            None
+        } else {
+            state.driver.and_then(|id| {
+                state.nowhere.remove(&id);
+                state.watchers.get(&id).cloned().map(|w| (id, w))
+            })
+        };
+        self.lead.lock().unwrap().active = active;
+    }
+
+    /// Deliver `bytes` from connection `id` to the holder (caller holds `lead`
+    /// so paste chunks never interleave with another caller).
+    fn deliver_input(&self, id: u64, bytes: &[u8]) -> Result<()> {
+        match self.link().input(self.holder_id, id, bytes) {
+            InputTaken::Sent | InputTaken::StillRefused => Ok(()),
+            // Only about this terminal, never why: another session's input
+            // may count toward its holder's bound.
+            InputTaken::Refused => Err(Told::InputStopped { address: self.address() }.into()),
+            // Nothing stays refused, so nothing says "taken again" later:
+            // a notice of its own, which a client shows until keys go again.
+            InputTaken::RefusedOnce => Err(Told::InputRefusedOnce { address: self.address() }.into()),
+        }
+    }
+
+    /// Hot path: if `id` is the current lead on a live, reachable terminal and
+    /// still allowed to type, deliver directly without locking `state`.
+    fn try_lead_input(&self, id: u64, bytes: &[u8]) -> Option<Result<()>> {
+        let mut lead = self.lead.lock().unwrap();
+        let (lead_id, watcher) = lead.active.as_ref()?;
+        if *lead_id != id || !watcher.may_type(self.session()) {
+            return None;
+        }
+        lead.typed_at = Some(Instant::now());
+        Some(self.deliver_input(id, bytes))
+    }
+
     /// Keys from connection `id`, for the program (D26): delivered if its
     /// person drives it and it may still (by its grant this moment, its
     /// connection not being closed: `Watcher::may_type`; another window
@@ -22,6 +63,9 @@ impl Terminal {
     /// it is unreachable (they can't be delivered, and the member should
     /// know).
     pub fn input(&self, id: u64, bytes: &[u8]) -> Result<()> {
+        if let Some(res) = self.try_lead_input(id, bytes) {
+            return res;
+        }
         let mut state = self.state.lock().unwrap();
         if state.unreachable {
             bail!("{}; your input wasn't delivered", unreachable_why(&self.address()));
@@ -47,21 +91,10 @@ impl Terminal {
             return Ok(());
         }
         state.nowhere.remove(&id);
-        // A person typed into it: an agent's keys wait for them to pause.
-        state.typed_at = Some(Instant::now());
-        // A client's input may be up to its frame limit (a paste), far more
-        // than one holder frame takes: the link splits it, in order, under
-        // this lock, so no other input lands between the pieces; and it
-        // bounds what waits for a program that doesn't read.
-        match self.link().input(self.holder_id, id, bytes) {
-            InputTaken::Sent | InputTaken::StillRefused => Ok(()),
-            // Only about this terminal, never why: another session's input
-            // may count toward its holder's bound.
-            InputTaken::Refused => Err(Told::InputStopped { address: self.address() }.into()),
-            // Nothing stays refused, so nothing says "taken again" later:
-            // a notice of its own, which a client shows until keys go again.
-            InputTaken::RefusedOnce => Err(Told::InputRefusedOnce { address: self.address() }.into()),
-        }
+        // Lock order: `state` -> `lead` -> `Link.inner`.
+        let mut lead = self.lead.lock().unwrap();
+        lead.typed_at = Some(Instant::now());
+        self.deliver_input(id, bytes)
     }
 
     /// Whether member `me` is owed the notice that its input is taken
@@ -137,3 +170,6 @@ impl Terminal {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

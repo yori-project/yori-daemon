@@ -94,6 +94,7 @@ impl Terminal {
     /// the terminal takes its size, and everyone is told.
     pub(super) fn lead(&self, state: &mut State, id: u64) {
         state.driver = Some(id);
+        self.sync_lead(state);
         if let Some((cols, rows)) = state.watchers.get(&id).map(|w| (w.cols, w.rows)) {
             self.apply_size(state, cols, rows);
         }
@@ -146,6 +147,7 @@ impl Terminal {
         let drove = state.drivers();
         let from = driving_who(state);
         state.driver = None;
+        self.sync_lead(state);
         let ended = take_asks(state, |_| true);
         self.announce_locked(state);
         self.moved(state, from, how);
@@ -242,6 +244,7 @@ impl Terminal {
         let drove = state.drivers();
         let from = driving_who(state);
         state.driver = Some(id);
+        self.sync_lead(state);
         let who = state.person(id);
         let handed = take_asks(state, |a| Some(a.who) == who);
         let ended = self.drop_asks_of_those_who_may_not_drive(state);

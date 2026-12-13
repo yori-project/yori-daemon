@@ -399,9 +399,9 @@ fn state() -> State {
         parent: None,
         outlive: false,
         conversation: None,
-        typed_at: None,
         ports: Vec::new(),
         ports_watch: None,
+        input_mode: yori_proto::InputMode::Raw,
     }
 }
 

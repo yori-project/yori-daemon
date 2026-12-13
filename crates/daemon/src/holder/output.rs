@@ -105,9 +105,13 @@ pub(super) async fn pump(
     // terminal was unreachable) never keeps what it had before.
     let mut program: Option<Option<yori_proto::Program>> = None;
     let mut folder: Option<Option<String>> = None;
+    let mut mode: Option<yori_proto::InputMode> = None;
     loop {
         changed.borrow_and_update();
         if tell_what_runs(&t, &out, &mut program, &mut folder).await.is_err() {
+            return;
+        }
+        if tell_input_mode(&t, &out, &mut mode).await.is_err() {
             return;
         }
         let (start, bytes, exited) = {
@@ -125,11 +129,16 @@ pub(super) async fn pump(
             told = written;
         }
         if !bytes.is_empty() {
+            let bulk = bytes.len() == hp::MAX_OUTPUT;
             at = start + bytes.len() as u64;
             if out.send(FromHolder::Output { id: t.id, at: start, bytes }).await.is_err() {
                 return;
             }
             watching.sent(at);
+            if bulk {
+                // Let interactive sibling terminals pump before taking another full chunk.
+                tokio::task::yield_now().await;
+            }
             continue;
         }
         if let Some(code) = exited {
@@ -160,6 +169,22 @@ async fn tell_what_runs(
     if folder.as_ref() != Some(&now) {
         *folder = Some(now.clone());
         out.send(FromHolder::Folder { id: t.id, folder: now }).await?;
+    }
+    Ok(())
+}
+
+/// Tell the daemon `t`'s PTY input mode whenever it changes (probed right
+/// before each output chunk or write ack so `NoEcho` arrives before or with a
+/// password prompt).
+async fn tell_input_mode(
+    t: &Held,
+    out: &mpsc::Sender<FromHolder>,
+    last: &mut Option<yori_proto::InputMode>,
+) -> Result<(), mpsc::error::SendError<FromHolder>> {
+    let Some(now) = t.input_mode() else { return Ok(()) };
+    if *last != Some(now) {
+        *last = Some(now);
+        out.send(FromHolder::InputMode { id: t.id, mode: now }).await?;
     }
     Ok(())
 }

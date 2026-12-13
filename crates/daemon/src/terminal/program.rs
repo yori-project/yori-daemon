@@ -117,6 +117,16 @@ impl Terminal {
         }
     }
 
+    /// Record the PTY's live `termios` input mode from the holder and
+    /// broadcast it to watchers when it changes.
+    pub fn set_input_mode(&self, mode: yori_proto::InputMode) {
+        let mut state = self.state.lock().unwrap();
+        if state.input_mode != mode {
+            state.input_mode = mode;
+            let _ = self.events.send(Event::InputMode(mode));
+        }
+    }
+
     /// The agent's status after each report in `told`, one output's
     /// events, and after its writer is found gone: every change, in order,
     /// since one output can carry several reports (working, then blocked),
@@ -211,6 +221,7 @@ impl Terminal {
             let from = driving_who(&state);
             state.ended = Some(how);
             state.driver = None;
+            self.sync_lead(&mut state);
             // Ports are told only while its program runs.
             state.ports_watch = None;
             state.ports.clear();
@@ -304,6 +315,7 @@ impl Terminal {
         let mut state = self.state.lock().unwrap();
         if !state.unreachable {
             state.unreachable = true;
+            self.sync_lead(&mut state);
             self.publish(&state);
             // Under the lock, so a member joining now is told exactly once.
             let _ = self.events.send(Event::Unreachable);
@@ -317,6 +329,7 @@ impl Terminal {
     pub fn reached(&self) {
         let mut state = self.state.lock().unwrap();
         if std::mem::take(&mut state.unreachable) {
+            self.sync_lead(&mut state);
             // A driver's size given while it was unreachable couldn't reach
             // the PTY (or the screen): it does now.
             if let Some((cols, rows)) = state.driver.and_then(|d| state.watchers.get(&d)).map(|m| (m.cols, m.rows)) {

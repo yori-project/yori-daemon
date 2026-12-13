@@ -69,8 +69,10 @@ impl Running {
             };
             let Some(msg) = msg else { continue };
             send_keys(channel, keys.all()).await;
-            // A connection that ended says so on the inbox next.
-            let _ = channel.link.send(channel.number, &msg).await;
+            // All terminal channel calls share the urgent queue so they stay
+            // strictly in FIFO order relative to one another while overtaking
+            // bulk `Credit`, file upload `Data`, and channel-0 traffic.
+            let _ = channel.link.send_urgent(channel.number, &msg).await;
         }
         send_keys(channel, if blind { keys.full() } else { keys.all() }).await;
         Step::Carry

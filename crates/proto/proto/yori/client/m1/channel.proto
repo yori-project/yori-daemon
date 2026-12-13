@@ -84,3 +84,20 @@ message AgentStatus {
   uint64 turn = 4;
   bool live = 5;
 }
+
+// How the terminal's PTY line discipline handles typed input (termios
+// `ICANON` and `ECHO`).
+enum InputMode {
+  INPUT_MODE_UNSPECIFIED = 0;
+  // Non-canonical (`!ICANON`): the program reads raw keys and decides what to echo.
+  INPUT_MODE_RAW = 1;
+  // Canonical with echo (`ICANON && ECHO`): the line discipline echoes each key.
+  INPUT_MODE_LINE_ECHO = 2;
+  // Canonical without echo (`ICANON && !ECHO`): silent line input (e.g. passwords).
+  INPUT_MODE_NO_ECHO = 3;
+}
+
+// The terminal's current PTY input mode, sent on attach/resync and when it changes.
+message InputModeChanged {
+  InputMode mode = 1;
+}

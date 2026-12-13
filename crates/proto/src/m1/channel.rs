@@ -6,7 +6,7 @@ use super::areas::{Area, Taken};
 use super::checked::u16_of;
 use super::listing::{agent_needs_of, agent_state_of, wire_agent_needs, wire_agent_state};
 use crate::wire::yori::client::m1 as wire;
-use crate::{AgentStatus, ClientMsg, ServerMsg};
+use crate::{AgentStatus, ClientMsg, InputMode, ServerMsg};
 use bytes::Bytes;
 use wire::from_daemon::Message as FromDaemon;
 use wire::to_daemon::Message as ToDaemon;
@@ -19,7 +19,17 @@ pub(super) const AREA: Area = Area {
     #[cfg(test)]
     carries: super::areas::Carries {
         requests: &["Input", "Resize", "Credit", "Close", "Looking", "Seen"],
-        to_clients: &["Output", "Screen", "ScreenApproximate", "Exited", "Lost", "Closed", "History", "AgentStatus"],
+        to_clients: &[
+            "Output",
+            "Screen",
+            "ScreenApproximate",
+            "Exited",
+            "Lost",
+            "Closed",
+            "History",
+            "AgentStatus",
+            "InputMode",
+        ],
     },
     ..Area::BARE
 };
@@ -63,9 +73,26 @@ fn told(_: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
         FromDaemon::Closed(_) => ServerMsg::Closed,
         FromDaemon::History(h) => ServerMsg::History { bytes: Bytes::from(h.bytes), last: h.last },
         FromDaemon::AgentStatus(a) => ServerMsg::AgentStatus(agent_status_of(a)),
+        FromDaemon::InputMode(m) => ServerMsg::InputMode(input_mode_of(m.mode)),
         other => return Taken::Not(other),
     };
     Taken::Mine(Ok(read))
+}
+
+fn input_mode_of(mode: i32) -> InputMode {
+    match wire::InputMode::try_from(mode) {
+        Ok(wire::InputMode::LineEcho) => InputMode::LineEcho,
+        Ok(wire::InputMode::NoEcho) => InputMode::NoEcho,
+        Ok(wire::InputMode::Raw | wire::InputMode::Unspecified) | Err(_) => InputMode::Raw,
+    }
+}
+
+fn wire_input_mode(mode: InputMode) -> wire::InputMode {
+    match mode {
+        InputMode::Raw => wire::InputMode::Raw,
+        InputMode::LineEcho => wire::InputMode::LineEcho,
+        InputMode::NoEcho => wire::InputMode::NoEcho,
+    }
 }
 
 /// An agent's status: a state or a need this build doesn't know (a later
@@ -96,6 +123,9 @@ fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
             turn: a.turn,
             live: a.live,
         }),
+        ServerMsg::InputMode(mode) => {
+            FromDaemon::InputMode(wire::InputModeChanged { mode: wire_input_mode(*mode).into() })
+        }
         _ => return None,
     })
 }

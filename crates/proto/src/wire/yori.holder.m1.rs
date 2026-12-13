@@ -54,7 +54,7 @@ impl ::prost::Name for ToHolder {
 pub struct FromHolder {
     #[prost(
         oneof = "from_holder::Message",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"
     )]
     pub message: ::core::option::Option<from_holder::Message>,
 }
@@ -93,6 +93,8 @@ pub mod from_holder {
         Program(super::Program),
         #[prost(message, tag = "13")]
         Folder(super::Folder),
+        #[prost(message, tag = "14")]
+        InputMode(super::TerminalInputMode),
     }
 }
 impl ::prost::Name for FromHolder {
@@ -779,5 +781,60 @@ impl ::prost::Name for Folder {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.holder.m1.Folder".into()
+    }
+}
+/// Terminal `id`'s current PTY input mode.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TerminalInputMode {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(enumeration = "InputMode", tag = "2")]
+    pub mode: i32,
+}
+impl ::prost::Name for TerminalInputMode {
+    const NAME: &'static str = "TerminalInputMode";
+    const PACKAGE: &'static str = "yori.holder.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.holder.m1.TerminalInputMode".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.holder.m1.TerminalInputMode".into()
+    }
+}
+/// How the terminal's PTY line discipline handles typed input (termios
+/// `ICANON` and `ECHO`), reported as a fact by the holder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum InputMode {
+    Unspecified = 0,
+    /// Non-canonical (`!ICANON`): the program reads raw keys and decides what to echo.
+    Raw = 1,
+    /// Canonical with echo (`ICANON && ECHO`): the line discipline echoes each key.
+    LineEcho = 2,
+    /// Canonical without echo (`ICANON && !ECHO`): silent line input (e.g. passwords).
+    NoEcho = 3,
+}
+impl InputMode {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "INPUT_MODE_UNSPECIFIED",
+            Self::Raw => "INPUT_MODE_RAW",
+            Self::LineEcho => "INPUT_MODE_LINE_ECHO",
+            Self::NoEcho => "INPUT_MODE_NO_ECHO",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "INPUT_MODE_UNSPECIFIED" => Some(Self::Unspecified),
+            "INPUT_MODE_RAW" => Some(Self::Raw),
+            "INPUT_MODE_LINE_ECHO" => Some(Self::LineEcho),
+            "INPUT_MODE_NO_ECHO" => Some(Self::NoEcho),
+            _ => None,
+        }
     }
 }

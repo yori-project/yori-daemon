@@ -83,6 +83,7 @@ mod exec;
 mod files;
 mod framing;
 mod handshake;
+mod input_mode;
 mod invites;
 mod listing;
 mod machines;
@@ -138,6 +139,7 @@ pub use handshake::{
     Greeting, Hello, Welcome, decode_greeting, encode_greeting, recv_greeting, recv_hello, send_greeting, send_hello,
 };
 pub use holder::ProcessCap;
+pub use input_mode::InputMode;
 pub use invites::{Gives, INVITE_SECONDS, InviteEnd, InviteInfo, JoinOutcome, MAX_INVITE_SECONDS};
 pub use listing::{MemberInfo, SessionInfo, TerminalInfo, TerminalState};
 pub use machines::{

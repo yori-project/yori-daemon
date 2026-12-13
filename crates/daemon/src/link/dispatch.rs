@@ -85,16 +85,8 @@ impl Link {
                 daemon.exec_ended(self);
             }
             FromHolder::Wrote { id, bytes } => tell_let_go(self.wrote(id, bytes)),
-            FromHolder::Program { id, program } => {
-                // Made listable again here: a holder's word is never listed as it came.
-                if let Some(t) = self.terminal(id) {
-                    t.set_program(program.and_then(yori_proto::Program::cleaned));
-                }
-            }
-            FromHolder::Folder { id, folder } => {
-                if let Some(t) = self.terminal(id) {
-                    t.set_folder_read(folder.filter(|f| is_folder(f)));
-                }
+            msg @ (FromHolder::Program { .. } | FromHolder::Folder { .. } | FromHolder::InputMode { .. }) => {
+                self.dispatch_terminal_meta(msg);
             }
             FromHolder::Limits(limits) => {
                 let hit: Vec<u64> = limits.terminals.iter().filter(|t| t.hit).map(|t| t.id).collect();
@@ -105,6 +97,27 @@ impl Link {
             }
             // Only ever the first messages, read by `connect`.
             FromHolder::Terminals { .. } | FromHolder::Busy => {}
+        }
+    }
+
+    fn dispatch_terminal_meta(&self, msg: FromHolder) {
+        match msg {
+            FromHolder::Program { id, program } => {
+                if let Some(t) = self.terminal(id) {
+                    t.set_program(program.and_then(yori_proto::Program::cleaned));
+                }
+            }
+            FromHolder::Folder { id, folder } => {
+                if let Some(t) = self.terminal(id) {
+                    t.set_folder_read(folder.filter(|f| is_folder(f)));
+                }
+            }
+            FromHolder::InputMode { id, mode } => {
+                if let Some(t) = self.terminal(id) {
+                    t.set_input_mode(mode);
+                }
+            }
+            _ => {}
         }
     }
 

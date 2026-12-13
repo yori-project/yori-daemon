@@ -24,11 +24,11 @@ pub(super) struct Channel {
     pub(super) key: String,
 }
 
-/// Send `keys` on `channel`, one `Input` message each.
+/// Send `keys` on `channel`, one `Input` message each, ahead of bulk traffic.
 pub(super) async fn send_keys(channel: &Channel, keys: Vec<Bytes>) {
     for bytes in keys {
         // A connection that ended says so on the inbox next.
-        let _ = channel.link.send(channel.number, &ClientMsg::Input(bytes)).await;
+        let _ = channel.link.send_urgent(channel.number, &ClientMsg::Input(bytes)).await;
     }
 }
 

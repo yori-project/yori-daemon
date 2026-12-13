@@ -215,6 +215,8 @@ message FromDaemon {
     LetInNoMore let_in_no_more = 35;
     // Channel 0, no id: news to an Owner of the machine that asked for it.
     FilesNotRead files_not_read = 36;
+    // A terminal's channel: its PTY line discipline input mode.
+    InputModeChanged input_mode = 37;
 
     // Machines, trust and invites: channel 0.
     KeyInfo key = 60;

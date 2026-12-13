@@ -52,4 +52,5 @@ pub const CAPABILITIES_READ: &[&str] = &[
     FORWARD,
     PORTS,
     HOME_RELAY_SETTING,
+    INPUT_MODE,
 ];
