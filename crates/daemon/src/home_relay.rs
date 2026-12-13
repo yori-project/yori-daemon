@@ -19,6 +19,7 @@
 
 pub(crate) mod picker;
 mod select;
+mod set;
 
 use crate::settings::HomeRelay;
 use crate::{Conn, Daemon, TaskGuard, identity, log};
@@ -117,7 +118,7 @@ impl Placed {
 impl Daemon {
     /// This machine's home relay, unless it uses none.
     pub(crate) fn home_relay(&self) -> Option<RelayAddress> {
-        match &self.identity.settings().network.relay {
+        match &*self.home_relay_setting.borrow() {
             HomeRelay::At(relay) => Some(relay.clone()),
             HomeRelay::Unnamed => self.hosted_relay.borrow().clone(),
             HomeRelay::Off | HomeRelay::Unreadable => None,
@@ -165,7 +166,7 @@ impl Daemon {
 
     /// Why this machine has no home relay now.
     fn no_relay(&self) -> anyhow::Error {
-        match self.identity.settings().network.relay {
+        match *self.home_relay_setting.borrow() {
             HomeRelay::Unreadable => anyhow!(RELAY_UNREADABLE),
             HomeRelay::Unnamed if !self.config.hosted_relays.is_empty() => anyhow!(NO_RELAY_PROBING),
             HomeRelay::Unnamed => anyhow!(NO_RELAY_SET),
@@ -207,12 +208,15 @@ impl Daemon {
 
     /// The `HomeRelay` message to send to an owner now, if one should be sent.
     fn home_relay_notice(&self) -> Option<HomeRelayNotice> {
-        let setting = &self.identity.settings().network.relay;
+        let setting = self.home_relay_setting.borrow().clone();
+        let custom = matches!(setting, HomeRelay::At(_));
         match (self.key_address(), setting.why_none()) {
-            (Ok(address), _) => {
-                Some(Ok(proto::relay::HomeRelay { relay: address.relay.to_string(), address: address.to_string() }))
-            }
-            (Err(_), Some(_)) if *setting == HomeRelay::Unnamed && !self.config.hosted_relays.is_empty() => None,
+            (Ok(address), _) => Some(Ok(proto::relay::HomeRelay {
+                relay: address.relay.to_string(),
+                address: address.to_string(),
+                custom,
+            })),
+            (Err(_), Some(_)) if setting == HomeRelay::Unnamed && !self.config.hosted_relays.is_empty() => None,
             (Err(_), Some(why)) => Some(Err(why)),
             // Unreadable, or a key that can't be read: told nothing.
             (Err(_), None) => None,
@@ -220,28 +224,27 @@ impl Daemon {
     }
 
     /// Tell `conn` this machine's home relay, before anything it asks is
-    /// answered, and again whenever latency-based region selection picks a
-    /// different hosted relay: an Owner of the machine on another machine,
-    /// whose home keeps where this one is reached, or on this one, whose app
-    /// shows it. A setting that can't be read is told as nothing, never as
-    /// none: that home would forget where this machine is reached.
+    /// answered, and again whenever its setting changes or latency-based
+    /// region selection picks a different hosted relay: an Owner of the
+    /// machine on another machine, whose home keeps where this one is
+    /// reached, or on this one, whose app shows it. A setting that can't be
+    /// read is told as nothing, never as none: that home would forget where
+    /// this machine is reached.
     async fn tell_home_relay(self: &Arc<Self>, conn: &Conn) -> Option<TaskGuard> {
         if !conn.grant.owns_machine() {
             return None;
         }
-        let rx = self.hosted_relay.subscribe();
+        let hosted = self.hosted_relay.subscribe();
+        let setting = self.home_relay_setting.subscribe();
         let initial = self.home_relay_notice();
         if let Some(relay) = initial.clone()
             && conn.out.send((0, ServerMsg::HomeRelay { relay })).await.is_err()
         {
             return None;
         }
-        if self.identity.settings().network.relay != HomeRelay::Unnamed || self.config.hosted_relays.is_empty() {
-            return None;
-        }
         let out = conn.out.clone();
         let me = Arc::downgrade(self);
-        Some(TaskGuard::spawn(follow_hosted_relay(me, rx, initial, out)))
+        Some(TaskGuard::spawn(follow_home_relay(me, hosted, setting, initial, out)))
     }
 
     /// The relay's `MachineRelay`: what this home keeps of machine
@@ -311,14 +314,23 @@ impl Daemon {
 type HomeRelayNotice = std::result::Result<proto::relay::HomeRelay, proto::relay::NoRelay>;
 
 /// Push updated `ServerMsg::HomeRelay` messages to an owner connection whenever
-/// latency-based region selection picks a different hosted relay.
-async fn follow_hosted_relay(
+/// the configured `network.relay` setting changes or latency-based region
+/// selection picks a different hosted relay.
+async fn follow_home_relay(
     me: Weak<Daemon>,
-    mut rx: watch::Receiver<Option<RelayAddress>>,
+    mut hosted: watch::Receiver<Option<RelayAddress>>,
+    mut setting: watch::Receiver<HomeRelay>,
     mut last: Option<HomeRelayNotice>,
     out: mpsc::Sender<(u16, ServerMsg)>,
 ) {
-    while rx.changed().await.is_ok() {
+    loop {
+        let changed = tokio::select! {
+            r = hosted.changed() => r.is_ok(),
+            r = setting.changed() => r.is_ok(),
+        };
+        if !changed {
+            return;
+        }
         let Some(daemon) = me.upgrade() else { return };
         let now = daemon.home_relay_notice();
         if now == last {

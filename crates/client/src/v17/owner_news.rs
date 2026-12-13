@@ -9,7 +9,7 @@
 
 use super::Core;
 use super::link::Link;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::watch;
 use yori_proto::ServerMsg;
 use yori_proto::relay::HomeRelay;
@@ -18,7 +18,7 @@ use yori_proto::relay::HomeRelay;
 pub(super) struct OwnerNews {
     pub latest_release: watch::Sender<Option<String>>,
     /// Its home relay, or why it has none: `None` until it tells.
-    pub home_relay: Mutex<Option<Result<HomeRelay, yori_proto::relay::NoRelay>>>,
+    pub home_relay: watch::Sender<Option<Result<HomeRelay, yori_proto::relay::NoRelay>>>,
     /// Whether it goes direct: on until it says otherwise.
     pub direct_paths: watch::Sender<crate::DirectPaths>,
 }
@@ -27,7 +27,7 @@ impl Default for OwnerNews {
     fn default() -> OwnerNews {
         OwnerNews {
             latest_release: watch::channel(None).0,
-            home_relay: Mutex::new(None),
+            home_relay: watch::channel(None).0,
             direct_paths: watch::channel(crate::DirectPaths::On).0,
         }
     }

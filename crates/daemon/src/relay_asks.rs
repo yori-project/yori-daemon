@@ -29,6 +29,9 @@ impl Daemon {
                 self.machine_relay(conn, &who, change).await.map(|()| ServerMsg::Done { id })
             }
             RelayAsk::ReachMe { id, on } => self.reach_me(conn, on).await.map(|()| ServerMsg::Done { id }),
+            RelayAsk::SetHomeRelay { id, relay } => {
+                self.set_home_relay(conn, relay).await.map(|()| ServerMsg::Done { id })
+            }
         };
         Ok(conn.out.send((0, answer?)).await?)
     }

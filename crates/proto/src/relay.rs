@@ -55,6 +55,12 @@ pub enum RelayAsk {
     /// daemon is at its home relay whenever it listens. Refused when this
     /// machine uses no relay. Reply `Done`.
     ReachMe { id: u64, on: bool },
+    /// Owner of the machine only. Set `network.relay` in `config.toml` to
+    /// `Some(relay)` (a relay address or `"off"`), or `None` to reset to
+    /// Yori's default hosted relays, and apply live. Reply `Done`. Major 1's
+    /// alone (capability `"home-relay-setting"`).
+    #[serde(skip_serializing)]
+    SetHomeRelay { id: u64, relay: Option<String> },
 }
 
 impl RelayAsk {
@@ -65,7 +71,8 @@ impl RelayAsk {
             | RelayAsk::Invite { id, .. }
             | RelayAsk::MachineAdd { id, .. }
             | RelayAsk::MachineRelay { id, .. }
-            | RelayAsk::ReachMe { id, .. } => *id,
+            | RelayAsk::ReachMe { id, .. }
+            | RelayAsk::SetHomeRelay { id, .. } => *id,
         }
     }
 }
@@ -137,6 +144,11 @@ pub struct HomeRelay {
     pub relay: String,
     /// This machine's `y1:` address there.
     pub address: String,
+    /// True when `network.relay` is explicitly set in `config.toml`; false
+    /// when using Yori's default auto-routed hosted relays. Major 1's alone:
+    /// legacy never carries it.
+    #[serde(skip)]
+    pub custom: bool,
 }
 
 #[cfg(test)]
@@ -163,7 +175,7 @@ mod tests {
         assert_eq!(encode_on(0, &off).unwrap(), [0, 76, 1, 0]);
         let unnamed = ServerMsg::HomeRelay { relay: Err(NoRelay::Unnamed) };
         assert_eq!(encode_on(0, &unnamed).unwrap(), [0, 76, 1, 1]);
-        let home = HomeRelay { relay: "r.example".into(), address: "y1:k@r.example".into() };
+        let home = HomeRelay { relay: "r.example".into(), address: "y1:k@r.example".into(), custom: false };
         let told = ServerMsg::HomeRelay { relay: Ok(home) };
         let mut bytes = vec![0, 76, 0, 9];
         bytes.extend(b"r.example");

@@ -258,6 +258,9 @@ pub struct Daemon {
     /// Counts each change of the endpoints bound, whose views of the
     /// networks say whether direct paths are on.
     networks_bound: watch::Sender<u64>,
+    /// This machine's configured `network.relay` setting, updated live by
+    /// `ClientMsg::SetHomeRelay`.
+    home_relay_setting: watch::Sender<settings::HomeRelay>,
     /// The latency-selected hosted relay when `network.relay` is left at the
     /// default and `config.hosted_relays` is non-empty.
     hosted_relay: watch::Sender<Option<yori_net::relay::RelayAddress>>,

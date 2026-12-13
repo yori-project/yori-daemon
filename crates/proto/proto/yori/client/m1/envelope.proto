@@ -108,6 +108,8 @@ message ToDaemon {
     ConfirmJoin confirm_join = 83;
     // A pairing's channel.
     PairConfirm pair_confirm = 84;
+    // Owner of the machine: change `network.relay` in `config.toml` live.
+    SetHomeRelay set_home_relay = 85;
 
     // Chat: requests on channel 0.
     ChatWatch chat_watch = 110;

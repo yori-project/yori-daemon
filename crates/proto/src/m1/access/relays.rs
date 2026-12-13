@@ -17,13 +17,19 @@ use wire::to_daemon::Message as ToDaemon;
 pub(super) fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
     match case {
         ToDaemon::Relay(r) => Taken::Mine(relay_ask_of(id, r).map(ClientMsg::Relay)),
+        ToDaemon::SetHomeRelay(s) => Taken::Mine(Ok(ClientMsg::Relay(RelayAsk::SetHomeRelay { id, relay: s.relay }))),
         other => Taken::Not(other),
     }
 }
 
 pub(super) fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
     let ClientMsg::Relay(ask) = msg else { return None };
-    Some(ToDaemon::Relay(wire::RelayAsk { ask: Some(wire_ask(ask)) }))
+    match ask {
+        RelayAsk::SetHomeRelay { relay, .. } => {
+            Some(ToDaemon::SetHomeRelay(wire::SetHomeRelay { relay: relay.clone() }))
+        }
+        other => Some(ToDaemon::Relay(wire::RelayAsk { ask: Some(wire_ask(other)) })),
+    }
 }
 
 pub(super) fn told(_: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
@@ -106,6 +112,7 @@ fn wire_ask(ask: &RelayAsk) -> Ask {
             change: Some(wire_relay_change(change)),
         }),
         RelayAsk::ReachMe { on, .. } => Ask::ReachMe(*on),
+        RelayAsk::SetHomeRelay { .. } => unreachable!("handled in ask() as ToDaemon::SetHomeRelay"),
     }
 }
 
@@ -129,7 +136,7 @@ fn wire_relay_change(change: &MachineRelayChange) -> ChangeCase {
 fn home_relay_of(h: wire::HomeRelay) -> Result<Result<HomeRelay, NoRelay>> {
     use wire::home_relay::Relay as Case;
     Ok(match required("this machine's home relay", h.relay)? {
-        Case::At(at) => Ok(HomeRelay { relay: at.relay, address: at.address }),
+        Case::At(at) => Ok(HomeRelay { relay: at.relay, address: at.address, custom: at.custom }),
         Case::None(why) => Err(no_relay_of(why)?),
     })
 }
@@ -137,7 +144,9 @@ fn home_relay_of(h: wire::HomeRelay) -> Result<Result<HomeRelay, NoRelay>> {
 fn wire_home_relay(relay: &Result<HomeRelay, NoRelay>) -> wire::HomeRelay {
     use wire::home_relay::Relay as Case;
     let relay = match relay {
-        Ok(at) => Case::At(wire::home_relay::At { relay: at.relay.clone(), address: at.address.clone() }),
+        Ok(at) => {
+            Case::At(wire::home_relay::At { relay: at.relay.clone(), address: at.address.clone(), custom: at.custom })
+        }
         Err(why) => Case::None(wire_no_relay(*why).into()),
     };
     wire::HomeRelay { relay: Some(relay) }

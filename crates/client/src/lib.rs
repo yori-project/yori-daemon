@@ -122,9 +122,10 @@ pub use v17::build_told::BuildTold;
 pub use v17::connection_told::{Connection, ConnectionTold};
 pub use v17::direct_paths::DirectPathsTold;
 pub use v17::files_not_read::FilesNotReadTold;
+pub use v17::home_relay::HomeRelayTold;
 pub use v17::release::LatestRelease;
 pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktrees};
-pub use yori_proto::relay::NoRelay;
+pub use yori_proto::relay::{HomeRelay, NoRelay};
 pub use yori_proto::{
     AgentNeeds, AgentState, AgentStatus, Build, Conversation, FileLeftAlone, FileSetAside, FilesNotRead, LeftAlone,
     MAX_PORTS, Made, Port, UpdateEnd, UpdateReport,

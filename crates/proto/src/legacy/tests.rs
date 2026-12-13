@@ -71,7 +71,8 @@ fn as_legacy_shows(value: &impl Debug) -> String {
         [", this_device: false", ", counted_as: None, this_connection: false", ", ended_by: None"];
     let shown = UNSAID.iter().fold(format!("{value:?}"), |shown, unsaid| shown.replace(unsaid, ""));
     let shown = without_in(&shown, "TerminalEnded {", ", by: None");
-    without_in(&shown, "TerminalRemoved { session:", ", by: None")
+    let shown = without_in(&shown, "TerminalRemoved { session:", ", by: None");
+    without_in(&shown, "HomeRelay {", ", custom: false")
 }
 
 /// `shown` without `field` in each value that starts at `value` (up to

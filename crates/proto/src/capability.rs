@@ -212,6 +212,11 @@ pub const PORTS: &str = "ports";
 /// The release [`PORTS`] came in.
 pub const PORTS_SINCE: &str = "0.1.7";
 
+/// `home-relay-setting`: the client protocol's, since 0.1.9.
+pub const HOME_RELAY_SETTING: &str = "home-relay-setting";
+/// The release [`HOME_RELAY_SETTING`] came in.
+pub const HOME_RELAY_SETTING_SINCE: &str = "0.1.9";
+
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[
     SESSIONS,
@@ -256,4 +261,5 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     NOT_THERE,
     FORWARD,
     PORTS,
+    HOME_RELAY_SETTING,
 ];

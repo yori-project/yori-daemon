@@ -100,6 +100,7 @@ impl Daemon {
         let join_log = config.log.clone();
         let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
         let relay_device_key = identity.device_key();
+        let initial_home_relay = identity.settings().network.relay.clone();
         Arc::new_cyclic(|me: &Weak<Daemon>| Daemon {
             me: me.clone(),
             sessions: Mutex::new(Self::sessions_telling(me, &events, &history)),
@@ -139,6 +140,7 @@ impl Daemon {
             said: Mutex::new(said),
             latest_release: release_check::Latest::default(),
             networks_bound: watch::channel(0).0,
+            home_relay_setting: watch::channel(initial_home_relay).0,
             hosted_relay: watch::channel(None).0,
             stops: Default::default(),
             writes: Writes::default(),

@@ -89,5 +89,16 @@ message HomeRelay {
     string relay = 1;
     // This machine's `y1:` address there.
     string address = 2;
+    // True when `network.relay` is explicitly set in `config.toml`; false
+    // when using Yori's default auto-routed hosted relays.
+    bool custom = 3;
   }
+}
+
+// Owner of the machine only: change `network.relay` in `config.toml`
+// (or reset it to Yori's default hosted relays) and apply live. Answered `Done`.
+message SetHomeRelay {
+  // Custom relay address (`host[:port][#pin]`) or `"off"`; unset resets to
+  // Yori's default hosted relays.
+  optional string relay = 1;
 }

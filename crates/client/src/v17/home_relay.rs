@@ -18,12 +18,12 @@ use super::home_socket::{self, tell_home_at};
 use super::telling::TELL_WAIT;
 use super::{Core, Remote, Way};
 use crate::reach::Told;
-use crate::{Client, Error};
+use crate::{Client, Error, Runtime};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::watch;
 use yori_proto::relay::{HomeRelay, NoRelay, RelayAsk};
-use yori_proto::{ClientMsg, ServerMsg};
+use yori_proto::{ClientMsg, ServerMsg, capability};
 
 impl Client {
     /// Dial the machine this client is connected to through its home
@@ -53,7 +53,44 @@ impl Client {
     /// machine's own daemon is told it too, and tells
     /// this home nothing of it.
     pub fn home_relay(&self) -> Option<Result<HomeRelay, NoRelay>> {
-        self.core.news.home_relay.lock().unwrap().clone()
+        self.core.news.home_relay.borrow().clone()
+    }
+
+    /// Watch the home relay of the machine this client is connected to, as
+    /// its daemon tells it and whenever it changes (including after
+    /// [`Client::set_home_relay`] or automatic region selection).
+    pub fn home_relay_watch(&self) -> HomeRelayTold {
+        HomeRelayTold { told: self.core.news.home_relay.subscribe(), _runtime: self.runtime.clone() }
+    }
+
+    /// Change this machine's `network.relay` setting in `config.toml` live:
+    /// `Some(address)` sets a custom relay (`host[:port][#pin]`) or `"off"`;
+    /// `None` resets to Yori's default auto-routed hosted relays. Owner of
+    /// the machine only (works on both this machine and owned remote machines).
+    pub async fn set_home_relay(&self, relay: Option<&str>) -> Result<(), Error> {
+        let core = self.core.clone();
+        let relay = relay.map(str::to_string);
+        self.runtime.run(async move { core.set_home_relay(relay).await }).await?
+    }
+}
+
+/// The home relay of a machine, kept current as its daemon tells it:
+/// [`Client::home_relay_watch`].
+pub struct HomeRelayTold {
+    told: watch::Receiver<Option<Result<HomeRelay, NoRelay>>>,
+    _runtime: Arc<Runtime>,
+}
+
+impl HomeRelayTold {
+    /// As told last (`None` before the daemon has told).
+    pub fn now(&self) -> Option<Result<HomeRelay, NoRelay>> {
+        self.told.borrow().clone()
+    }
+
+    /// Wait for the next change; `None` once the client has shut down.
+    pub async fn next(&mut self) -> Option<Option<Result<HomeRelay, NoRelay>>> {
+        self.told.changed().await.ok()?;
+        Some(self.told.borrow_and_update().clone())
     }
 }
 
@@ -84,15 +121,31 @@ impl Core {
         let Way::Remote(remote) = &self.way else {
             // This machine's own, to be shown: its home
             // keeps nothing of it.
-            *self.news.home_relay.lock().unwrap() = Some(relay.clone());
+            let next = Some(relay.clone());
+            self.news.home_relay.send_if_modified(|now| std::mem::replace(now, next.clone()) != next);
             return;
         };
         let listed = remote.listed.lock().unwrap().home_relay.clone();
         let told = relay.as_ref().map(|home| home.relay.clone()).map_err(|why| *why);
         let Heard::Kept { tell_home } = heard(remote.transport.owns_machine, &told, &listed) else { return };
-        *self.news.home_relay.lock().unwrap() = Some(relay.clone());
+        let next = Some(relay.clone());
+        self.news.home_relay.send_if_modified(|now| std::mem::replace(now, next.clone()) != next);
         if tell_home {
+            remote.listed.lock().unwrap().home_relay = Some(told.clone());
             self.tell(Told::HomeRelay(told), None);
+        }
+    }
+
+    async fn set_home_relay(self: &Arc<Self>, relay: Option<String>) -> Result<(), Error> {
+        let supported = self.capabilities.lock().unwrap().iter().any(|c| c == capability::HOME_RELAY_SETTING);
+        if !supported {
+            return Err(Error::NotAnswered(
+                "that machine's daemon is too old to change its relay from here: update it first".into(),
+            ));
+        }
+        match self.ask(|id| ClientMsg::Relay(RelayAsk::SetHomeRelay { id, relay: relay.clone() })).await? {
+            ServerMsg::Done { .. } => Ok(()),
+            other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
         }
     }
 
@@ -107,7 +160,7 @@ impl Core {
             ));
         };
         let name = &remote.name;
-        let Some(told) = self.news.home_relay.lock().unwrap().clone() else {
+        let Some(told) = self.news.home_relay.borrow().clone() else {
             return Err(Error::NotAnswered(format!(
                 "{name} didn't say which relay it uses: this home isn't an owner of it, or its relay setting can't \
                  be read (its log says why)"

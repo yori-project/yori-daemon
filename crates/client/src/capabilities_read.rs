@@ -51,4 +51,5 @@ pub const CAPABILITIES_READ: &[&str] = &[
     NOT_THERE,
     FORWARD,
     PORTS,
+    HOME_RELAY_SETTING,
 ];

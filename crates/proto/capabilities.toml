@@ -51,4 +51,5 @@ capability = [
     { name = "not-there", protocol = "client", release = "0.1.4" },
     { name = "forward", protocol = "client", release = "0.1.7" },
     { name = "ports", protocol = "client", release = "0.1.7" },
+    { name = "home-relay-setting", protocol = "client", release = "0.1.9" },
 ]

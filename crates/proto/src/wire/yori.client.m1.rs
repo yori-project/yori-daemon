@@ -6189,6 +6189,10 @@ pub mod home_relay {
         /// This machine's `y1:` address there.
         #[prost(string, tag = "2")]
         pub address: ::prost::alloc::string::String,
+        /// True when `network.relay` is explicitly set in `config.toml`; false
+        /// when using Yori's default auto-routed hosted relays.
+        #[prost(bool, tag = "3")]
+        pub custom: bool,
     }
     impl ::prost::Name for At {
         const NAME: &'static str = "At";
@@ -6216,6 +6220,25 @@ impl ::prost::Name for HomeRelay {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.HomeRelay".into()
+    }
+}
+/// Owner of the machine only: change `network.relay` in `config.toml`
+/// (or reset it to Yori's default hosted relays) and apply live. Answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetHomeRelay {
+    /// Custom relay address (`host[:port][#pin]`) or `"off"`; unset resets to
+    /// Yori's default hosted relays.
+    #[prost(string, optional, tag = "1")]
+    pub relay: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for SetHomeRelay {
+    const NAME: &'static str = "SetHomeRelay";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetHomeRelay".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetHomeRelay".into()
     }
 }
 /// A session's structure, in its listing: its tabs in order.
@@ -8187,7 +8210,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 360, 361, 362, 410"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 360, 361, 362, 410"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8303,6 +8326,9 @@ pub mod to_daemon {
         /// A pairing's channel.
         #[prost(message, tag = "84")]
         PairConfirm(super::PairConfirm),
+        /// Owner of the machine: change `network.relay` in `config.toml` live.
+        #[prost(message, tag = "85")]
+        SetHomeRelay(super::SetHomeRelay),
         /// Chat: requests on channel 0.
         #[prost(message, tag = "110")]
         ChatWatch(super::ChatWatch),

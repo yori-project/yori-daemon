@@ -63,7 +63,8 @@ fn legacy_holds_a_frame_on_a_channel() {
     assert_eq!(legacy::decode_on::<legacy::ClientMsg>(body).expect("decoding"), (CHANNEL, framed()));
 }
 
-/// Every client message. Legacy's `Handover` and `HandoverInPlace` are
+/// Every client message but `Relay`, which holds `SetHomeRelay` (major 1's
+/// alone, tested below). Legacy's `Handover` and `HandoverInPlace` are
 /// this release's `LegacyHandover` and `LegacyHandoverInPlace`, in their
 /// places, since major 1's own took their names: the same bytes, by
 /// another name.
@@ -78,11 +79,36 @@ fn release_agrees_on_every_client_message() {
             _ => shown,
         }
     };
-    yori_golden::release_agrees_on_every_variant::<legacy::ClientMsg, crate::ClientMsg>(
-        &golden(),
-        "client/ClientMsg",
-        shown,
-    );
+    for (number, name) in yori_golden::variant_names::<legacy::ClientMsg>().iter().enumerate() {
+        if *name == "Relay" {
+            continue;
+        }
+        let samples = (
+            &yori_golden::samples_of_variant::<legacy::ClientMsg>(number)[..],
+            &yori_golden::samples_of_variant::<crate::ClientMsg>(number)[..],
+        );
+        yori_golden::release_agrees(&golden(), &format!("client/ClientMsg/{name}.bin"), samples, shown);
+    }
+}
+
+/// Every relay ask legacy has agrees with 0.1.1's; `SetHomeRelay` is major
+/// 1's alone and fails to encode in legacy rather than sending a case 0.1.1
+/// can't read.
+#[test]
+fn release_agrees_on_every_relay_ask_legacy_has_and_says_none_of_major_1s_alone() {
+    let number_in = |names: &[&str]| names.iter().position(|n| *n == "Relay").expect("Relay");
+    let legacy_number = number_in(yori_golden::variant_names::<legacy::ClientMsg>());
+    let release_number = number_in(yori_golden::variant_names::<crate::ClientMsg>());
+    let major_1s_alone =
+        |msg: &crate::ClientMsg| matches!(msg, crate::ClientMsg::Relay(crate::relay::RelayAsk::SetHomeRelay { .. }));
+    super::release_agrees("client/ClientMsg/Relay.bin", || {
+        let release: Vec<crate::ClientMsg> = yori_golden::samples_of_variant::<crate::ClientMsg>(release_number);
+        let (alone, legacys): (Vec<_>, Vec<_>) = release.into_iter().partition(major_1s_alone);
+        assert!(!alone.is_empty(), "a sample of major 1's own SetHomeRelay");
+        (yori_golden::samples_of_variant::<legacy::ClientMsg>(legacy_number), legacys)
+    });
+    let set = crate::ClientMsg::Relay(crate::relay::RelayAsk::SetHomeRelay { id: 1, relay: None });
+    assert!(crate::encode_on(0, &set).is_err(), "said in legacy: {set:?}");
 }
 
 /// Every daemon message but `Status`, whose type is 0.1.1's no longer: its

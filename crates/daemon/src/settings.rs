@@ -19,6 +19,7 @@
 //! relay = "relay.example.org" # this machine's home relay, or "off" ([`relay`])
 //! ```
 
+pub(crate) mod edit;
 mod relay;
 
 pub use relay::{HOSTED_RELAY, HOSTED_RELAYS, HomeRelay, hosted_relays};

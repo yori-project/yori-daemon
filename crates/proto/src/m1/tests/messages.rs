@@ -34,7 +34,7 @@ const ADDED: [(&str, &str); 5] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 4] = [FIRST, "0.1.3", "0.1.4", "0.1.7"];
+const RELEASES: [&str; 5] = [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9"];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
 /// release from the one that added the message on: each holds the samples
@@ -69,10 +69,13 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
             continue;
         }
         assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
-        let file = format!("client/{name}.bin");
-        let read: Vec<ClientMsg> =
-            kept(release_of(name), &file, &frames).iter().map(|frame| asked(&file, frame)).collect();
-        assert_eq!(read, samples, "{file}: read otherwise");
+        for (added, file, samples) in client_parts_of(name, samples) {
+            let frames: Vec<Vec<u8>> =
+                samples.iter().filter_map(|msg| encode_client(channel(msg.is_request()), msg)).collect();
+            assert_eq!(frames.len(), samples.len(), "{file}: major 1 carries only some");
+            let read: Vec<ClientMsg> = kept(added, &file, &frames).iter().map(|frame| asked(&file, frame)).collect();
+            assert_eq!(read, samples, "{file}: read otherwise");
+        }
         carried.push(*name);
     }
     assert_eq!(sorted(carried), sorted(areas::carried().0));
@@ -118,6 +121,17 @@ fn an_event_of_a_change_this_release_doesnt_know_or_unset_is_read_as_unread() {
 /// The release that added message `name`.
 fn release_of(name: &str) -> &'static str {
     ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release)
+}
+
+/// The golden file parts of client message `name`: one file for most, or
+/// `Relay` parted by the asks added after the major's first release.
+fn client_parts_of(name: &str, samples: Vec<ClientMsg>) -> Vec<(&'static str, String, Vec<ClientMsg>)> {
+    if name != "Relay" {
+        return vec![(release_of(name), format!("client/{name}.bin"), samples)];
+    }
+    let is_set_home = |msg: &ClientMsg| matches!(msg, ClientMsg::Relay(crate::relay::RelayAsk::SetHomeRelay { .. }));
+    let (later, first): (Vec<ClientMsg>, Vec<ClientMsg>) = samples.into_iter().partition(is_set_home);
+    vec![(FIRST, "client/Relay.bin".to_string(), first), ("0.1.9", "client/Relay-SetHomeRelay.bin".to_string(), later)]
 }
 
 /// The golden file parts of daemon message `name`: one file for most, or

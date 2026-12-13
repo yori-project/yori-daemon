@@ -132,3 +132,28 @@ fn an_answer_of_a_later_release_or_missing_a_case_answers_its_request_so() {
     let key = wire::KeyInfo { name: "studio".into(), fingerprint: vec![1; 7], key: vec![2; 32] };
     assert!(unreadable(FromDaemon::Key(key), 60).contains("7 bytes, not 8"));
 }
+
+#[test]
+fn set_home_relay_and_custom_flag_round_trip_in_major_1() {
+    use crate::ClientMsg;
+    use crate::m1::{encode_client, encode_server};
+    use crate::relay::{HomeRelay, RelayAsk};
+
+    for relay in [Some("relay.example.org".into()), Some("off".into()), None] {
+        let msg = ClientMsg::Relay(RelayAsk::SetHomeRelay { id: 12, relay });
+        let frame = encode_client(0, &msg).expect("major 1 carries SetHomeRelay");
+        assert!(matches!(decode_request(&frame).unwrap(), Request::Message { msg: got, .. } if got == msg));
+    }
+
+    for custom in [false, true] {
+        let msg = ServerMsg::HomeRelay {
+            relay: Ok(HomeRelay {
+                relay: "relay.example.org".into(),
+                address: "y1:k@relay.example.org".into(),
+                custom,
+            }),
+        };
+        let frame = encode_server(0, &msg).expect("major 1 carries HomeRelay");
+        assert!(matches!(decode_told(&frame).unwrap(), Told::Message { msg: got, .. } if got == msg));
+    }
+}

@@ -256,7 +256,7 @@ async fn an_owner_on_this_machine_is_told_its_home_relay_and_whether_it_goes_dir
     // has looked at the networks yet.
     let told = owner.kept(0);
     let address = format!("y1:{key}@{}", written(&relay));
-    let home_relay = proto::relay::HomeRelay { relay: written(&relay), address };
+    let home_relay = proto::relay::HomeRelay { relay: written(&relay), address, custom: false };
     assert!(told.contains(&ServerMsg::HomeRelay { relay: Ok(home_relay) }), "{told:?}");
     assert!(told.contains(&ServerMsg::DirectPaths { direct_paths: DirectPaths::On }), "{told:?}");
     // A window for anywhere looks at them: off, told as it changes.
@@ -608,4 +608,119 @@ async fn a_daemon_with_hosted_relays_probes_them_picks_a_reachable_region_and_te
     let key = yori_net::PublicKey::from_bytes(owner.key().await.key).unwrap();
     assert_eq!(address, format!("y1:{key}@{}", written(&live)));
     listened_for(&live, 1).await;
+}
+
+/// Minimal major-1 client over a duplex stream for testing major-1-only
+/// messages (`SetHomeRelay`) and `HomeRelay.custom` end to end.
+struct M1 {
+    rd: proto::Reader<ReadHalf<DuplexStream>>,
+    wr: proto::Writer<WriteHalf<DuplexStream>>,
+    next: u64,
+    kept: Vec<ServerMsg>,
+}
+
+impl M1 {
+    async fn connect(machine: &Machine, grant: Grant) -> Self {
+        use tokio::io::AsyncWriteExt as _;
+        use yori_proto::m1;
+        let (ours, theirs) = tokio::io::duplex(1 << 20);
+        let (r, w) = tokio::io::split(theirs);
+        drop(tokio::spawn(machine.daemon.clone().serve(r, w, grant)));
+        let (mut r, mut w) = tokio::io::split(ours);
+        w.write_all(&proto::settle::preamble::encode_preamble(proto::major::SPOKEN_AFTER_LEGACY)).await.unwrap();
+        let heard = tokio::time::timeout(WAIT, proto::settle::answer::read_answer(&mut r)).await.unwrap().unwrap();
+        assert_eq!(heard, proto::settle::answer::Heard::Answer(proto::settle::answer::Answer::Chosen(1)));
+        let (mut rd, mut wr) = (proto::reader(r), proto::writer(w));
+        let hello = m1::Hello {
+            name: "owner".into(),
+            capabilities: vec![proto::capability::RELAY.into(), proto::capability::HOME_RELAY_SETTING.into()],
+        };
+        proto::send_frame(&mut wr, bytes::Bytes::from(m1::encode_hello(&hello))).await.unwrap();
+        let frame = tokio::time::timeout(WAIT, proto::recv_frame(&mut rd)).await.unwrap().unwrap().unwrap();
+        assert!(matches!(m1::decode_greeting(&frame).unwrap(), m1::Greeting::Welcome(_)));
+        Self { rd, wr, next: 0, kept: Vec::new() }
+    }
+
+    async fn ask(&mut self, msg: impl FnOnce(u64) -> ClientMsg) -> ServerMsg {
+        use yori_proto::m1;
+        self.next += 1;
+        let id = self.next;
+        let frame = m1::encode_client(0, &msg(id)).expect("major 1 encodes");
+        proto::send_frame(&mut self.wr, bytes::Bytes::from(frame)).await.unwrap();
+        loop {
+            let raw = tokio::time::timeout(WAIT, proto::recv_frame(&mut self.rd)).await.unwrap().unwrap().unwrap();
+            let m1::Told::Message { msg, .. } = m1::decode_told(&raw).unwrap() else { continue };
+            if msg.id() == Some(id) {
+                return msg;
+            }
+            self.kept.push(msg);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_owner_can_set_and_reset_home_relay_live_and_persists_to_config_toml() {
+    let custom = relay().await;
+    let hosted = relay().await;
+    let hosted_addr = yori_net::relay::RelayAddress::parse(&written(&hosted)).unwrap();
+
+    // Boot with a custom relay AND a hosted candidate configured.
+    let studio = machine_in(at_relay_home(&written(&custom)), move |config| {
+        config.hosted_relays = vec![hosted_addr.clone()];
+    })
+    .await;
+    let mut owner = M1::connect(&studio, Grant::Machine).await;
+    let _ = owner.ask(|id| ClientMsg::Key { id, new: false }).await;
+    assert!(
+        owner
+            .kept
+            .iter()
+            .any(|m| matches!(m, ServerMsg::HomeRelay { relay: Ok(h) } if h.relay == written(&custom) && h.custom)),
+        "expected initial custom home relay: {:?}",
+        owner.kept
+    );
+
+    // A non-owner member is refused.
+    let mut member = M1::connect(&studio, Grant::sessions([(1, Role::Editor)])).await;
+    let refused = member.ask(|id| ClientMsg::Relay(RelayAsk::SetHomeRelay { id, relay: None })).await;
+    assert!(matches!(&refused, ServerMsg::Error { message, .. } if message.contains("only an owner")), "{refused:?}");
+
+    // An invalid relay address is refused without touching config.toml.
+    let bad = owner.ask(|id| ClientMsg::Relay(RelayAsk::SetHomeRelay { id, relay: Some("https://nope".into()) })).await;
+    assert!(matches!(&bad, ServerMsg::Error { message, .. } if message.contains("must be a relay")), "{bad:?}");
+
+    // Turning relay off persists to config.toml and pushes Err(NoRelay::Off) live.
+    let off_reply = owner.ask(|id| ClientMsg::Relay(RelayAsk::SetHomeRelay { id, relay: Some("off".into()) })).await;
+    assert!(matches!(off_reply, ServerMsg::Done { .. }), "{off_reply:?}");
+    let config = std::fs::read_to_string(studio._home.0.join("config.toml")).unwrap();
+    assert!(config.contains("relay = \"off\""), "{config}");
+    let saw_off = eventually(WAIT, async || {
+        let _ = owner.ask(|id| ClientMsg::Key { id, new: false }).await;
+        holds(owner.kept.contains(&ServerMsg::HomeRelay { relay: Err(NoRelay::Off) }))
+    })
+    .await;
+    assert!(saw_off.is_ok(), "never received Off notice: {:?}", owner.kept);
+
+    // Resetting to default removes network.relay from config.toml, wakes the
+    // dormant region picker, probes the hosted relay, and pushes custom == false.
+    let reset_reply = owner.ask(|id| ClientMsg::Relay(RelayAsk::SetHomeRelay { id, relay: None })).await;
+    assert!(matches!(reset_reply, ServerMsg::Done { .. }), "{reset_reply:?}");
+    let config = std::fs::read_to_string(studio._home.0.join("config.toml")).unwrap();
+    assert!(!config.contains("relay ="), "{config}");
+
+    let saw_hosted =
+        eventually(WAIT, async || {
+            let _ = owner.ask(|id| ClientMsg::Key { id, new: false }).await;
+            holds(owner.kept.iter().any(
+                |m| matches!(m, ServerMsg::HomeRelay { relay: Ok(h) } if h.relay == written(&hosted) && !h.custom),
+            ))
+        })
+        .await;
+    assert!(saw_hosted.is_ok(), "never switched to hosted relay: {:?}", owner.kept);
+
+    let mut local = Local::new(&studio).await;
+    let (_window, address) = opens_a_window_for_anywhere(&mut local).await;
+    let key = yori_net::PublicKey::from_bytes(local.key().await.key).unwrap();
+    assert_eq!(address, format!("y1:{key}@{}", written(&hosted)));
+    listened_for(&hosted, 1).await;
 }

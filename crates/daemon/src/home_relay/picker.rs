@@ -2,9 +2,11 @@
 //! reachable one across network changes.
 
 use super::select::{self, Measured};
+use crate::settings::HomeRelay;
 use crate::{Daemon, TaskGuard, log};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+use tokio::sync::watch;
 use yori_net::relay::RelayAddress;
 use yori_relay_client::{RelayAt, Transport, probe_rtt};
 
@@ -17,12 +19,11 @@ const NETWORK_SETTLE: Duration = Duration::from_secs(2);
 /// Backoff schedule when booting offline with no reachable hosted region yet.
 const OFFLINE_RETRIES: &[Duration] = &[Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(60)];
 
-/// Spawn the background region picker when the daemon uses Yori's hosted
-/// relays and has at least one candidate configured.
+/// Spawn the background region picker whenever hosted relay candidates exist.
+/// It stays dormant while `network.relay` is set to a custom relay or `"off"`,
+/// and probes immediately if an owner resets `network.relay` to the default.
 pub(crate) fn spawn(daemon: &Arc<Daemon>) -> Option<TaskGuard> {
-    if daemon.identity.settings().network.relay != crate::settings::HomeRelay::Unnamed
-        || daemon.config.hosted_relays.is_empty()
-    {
+    if daemon.config.hosted_relays.is_empty() {
         return None;
     }
     let me = Arc::downgrade(daemon);
@@ -30,13 +31,16 @@ pub(crate) fn spawn(daemon: &Arc<Daemon>) -> Option<TaskGuard> {
 }
 
 async fn run(me: Weak<Daemon>) {
-    let mut changes = {
+    let (mut setting, mut changes) = {
         let Some(daemon) = me.upgrade() else { return };
-        daemon.config.networks.as_ref().map(|n| n.watch_changes())
+        (daemon.home_relay_setting.subscribe(), daemon.config.networks.as_ref().map(|n| n.watch_changes()))
     };
     let mut offline_attempt = 0usize;
 
     loop {
+        if !wait_until_hosted(&mut setting).await {
+            return;
+        }
         let picked = pick_once(&me).await;
         if picked.is_none() && me.upgrade().is_none() {
             return;
@@ -45,28 +49,61 @@ async fn run(me: Weak<Daemon>) {
         if has_selection {
             offline_attempt = 0;
         }
-        match (&mut changes, has_selection) {
-            (Some(net), true) => {
-                if wait_for_settled_change(net).await.is_err() {
-                    return;
-                }
+        if !wait_next_probe(&mut setting, &mut changes, has_selection, &mut offline_attempt).await {
+            return;
+        }
+    }
+}
+
+/// Wait until the machine's `network.relay` setting is `HomeRelay::Unnamed`.
+/// Returns `false` if the daemon has shut down.
+async fn wait_until_hosted(setting: &mut watch::Receiver<HomeRelay>) -> bool {
+    loop {
+        if *setting.borrow_and_update() == HomeRelay::Unnamed {
+            return true;
+        }
+        if setting.changed().await.is_err() {
+            return false;
+        }
+    }
+}
+
+/// Wait for the next trigger to re-probe: a setting change, an OS network
+/// change, or an offline retry timer. Returns `false` if the daemon shut down.
+async fn wait_next_probe(
+    setting: &mut watch::Receiver<HomeRelay>,
+    changes: &mut Option<yori_net::relay::NetworkChanges>,
+    has_selection: bool,
+    offline_attempt: &mut usize,
+) -> bool {
+    match (changes.as_mut(), has_selection) {
+        (Some(net), true) => tokio::select! {
+            r = setting.changed() => r.is_ok(),
+            r = wait_for_settled_change(net) => r.is_ok(),
+        },
+        (Some(net), false) => {
+            let retry = next_offline_retry(offline_attempt);
+            tokio::select! {
+                r = setting.changed() => r.is_ok(),
+                _ = tokio::time::sleep(retry) => true,
+                r = wait_for_settled_change(net) => r.is_ok(),
             }
-            (Some(net), false) => {
-                let retry = OFFLINE_RETRIES[offline_attempt.min(OFFLINE_RETRIES.len() - 1)];
-                offline_attempt = offline_attempt.saturating_add(1);
-                tokio::select! {
-                    _ = tokio::time::sleep(retry) => {}
-                    r = wait_for_settled_change(net) => if r.is_err() { return },
-                }
-            }
-            (None, true) => return,
-            (None, false) => {
-                let retry = OFFLINE_RETRIES[offline_attempt.min(OFFLINE_RETRIES.len() - 1)];
-                offline_attempt = offline_attempt.saturating_add(1);
-                tokio::time::sleep(retry).await;
+        }
+        (None, true) => setting.changed().await.is_ok(),
+        (None, false) => {
+            let retry = next_offline_retry(offline_attempt);
+            tokio::select! {
+                r = setting.changed() => r.is_ok(),
+                _ = tokio::time::sleep(retry) => true,
             }
         }
     }
+}
+
+fn next_offline_retry(attempt: &mut usize) -> Duration {
+    let retry = OFFLINE_RETRIES[(*attempt).min(OFFLINE_RETRIES.len() - 1)];
+    *attempt = attempt.saturating_add(1);
+    retry
 }
 
 /// Wait for the next OS network change, then drain any rapid burst of interface
