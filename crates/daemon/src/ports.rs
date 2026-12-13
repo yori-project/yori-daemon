@@ -106,7 +106,9 @@ impl Lookups {
     /// call it off the async threads.
     pub(crate) fn of_user(&self) -> io::Result<Vec<Port>> {
         self.count.fetch_add(1, Ordering::Relaxed);
-        Ok(listening::told(&os::held(&sweep::of_this_user())?))
+        let mut held = os::held(&sweep::of_this_user())?;
+        attach_programs(&mut held);
+        Ok(listening::told(&held))
     }
 
     /// Ports couldn't be looked up, or watched, as they should: said in the
@@ -121,9 +123,24 @@ impl Lookups {
     }
 }
 
-/// A terminal's ports as the system says them.
+/// A terminal's ports as the system says them, with each listening
+/// process's short program name attached.
 fn on_the_system(processes: &Processes) -> io::Result<Vec<Held>> {
-    os::held(&processes.pids()?)
+    let mut held = os::held(&processes.pids()?)?;
+    attach_programs(&mut held);
+    Ok(held)
+}
+
+/// Fill in `port.program` for each listening socket, reading each distinct
+/// PID's [`yori_proto::Program`] at most once per lookup.
+fn attach_programs(held: &mut [Held]) {
+    if held.is_empty() {
+        return;
+    }
+    let mut programs: std::collections::BTreeMap<u32, Option<yori_proto::Program>> = std::collections::BTreeMap::new();
+    for h in held {
+        h.port.program = programs.entry(h.pid).or_insert_with(|| crate::holder::program::of_pid(h.pid)).clone();
+    }
 }
 
 /// Whether failure `why`, at `now`, is said, `last` being the last one said.

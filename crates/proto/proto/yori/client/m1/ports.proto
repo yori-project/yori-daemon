@@ -12,6 +12,11 @@ message Port {
   uint32 port = 1;
   // 4 bytes for IPv4, 16 for IPv6; all zeros for every address.
   bytes address = 2;
+  // The short process name listening on this port (cleaned as `Program.name`),
+  // when known.
+  optional string program = 3;
+  // The script it runs, when `program` is an interpreter (`Program.script`).
+  optional string script = 4;
 }
 
 // Owner of the machine only. Every TCP port the user's programs on the

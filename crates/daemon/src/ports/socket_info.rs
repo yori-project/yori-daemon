@@ -50,7 +50,7 @@ pub(super) fn listening(info: &[u8; SIZE]) -> Option<Port> {
         let bytes: [u8; 4] = info[LOCAL_ADDRESS_V4..LOCAL_ADDRESS_V4 + 4].try_into().ok()?;
         IpAddr::V4(Ipv4Addr::from(bytes))
     };
-    (port != 0).then_some(Port { port, address })
+    (port != 0).then_some(Port::at(port, address))
 }
 
 /// The native-endian `int` at `at` (every Apple system is little-endian).

@@ -90,33 +90,13 @@ pub fn read(session: u32, group: u32, slow: &Slow, last: Option<&Seen>) -> Optio
         return None;
     }
     let before = Image::of(group);
-    let comm = before.comm.clone().unwrap_or_default();
-    let exe_path = before.exe.as_deref();
-    let exe = exe_path.map(file_name);
-    let interpreter =
-        exe_path.and_then(framework_python).or_else(|| exe.and_then(interpreter)).or_else(|| interpreter(&comm));
     let skipped = std::cell::Cell::new(false);
-    let arguments = std::cell::OnceCell::new();
-    let args = || {
-        arguments.get_or_init(|| noted(&skipped, slow.run(move || os::arguments(group))).flatten().unwrap_or_default())
-    };
-    // On macOS the command name is the file a link led to (`2.1.319` for
-    // a `claude` linked to it): the name it was run by is `argv[0]`'s.
-    let run_as = if os::NAMED_BY_ARGV0 { args().first().and_then(|a| run_by(a)) } else { None };
-    let name = match run_as {
-        Some(name) => name,
-        None => started_as(&comm, exe, || args().first().cloned())?,
-    };
-    // The framework Python runs itself again as `Python`, whatever started it.
-    let name = match exe_path.and_then(framework_name) {
-        Some(python) if name.eq_ignore_ascii_case(b"python") => python,
-        _ => name,
-    };
+    let read_args = || noted(&skipped, slow.run(move || os::arguments(group))).flatten().unwrap_or_default();
     let is_file = |arg: &[u8]| {
         let arg = arg.to_vec();
         noted(&skipped, slow.run(move || os::is_file(group, &arg))).unwrap_or(false)
     };
-    let script = interpreter.and_then(|i| script(i, args(), is_file));
+    let program = resolve(&before, read_args, is_file)?;
     if Image::of(group) != before {
         return None;
     }
@@ -125,8 +105,42 @@ pub fn read(session: u32, group: u32, slow: &Slow, last: Option<&Seen>) -> Optio
     {
         return Some(last.clone());
     }
-    let program = Program { name: clean(&name)?, script: script.as_deref().map(file_name).and_then(clean) };
     Some(Seen { image: before, program })
+}
+
+/// The [`Program`] of `pid` (short name, plus script when running under an
+/// interpreter), verified against `pid`'s image so an `exec` mid-read never
+/// pairs two programs' names.
+pub fn of_pid(pid: u32) -> Option<Program> {
+    let before = Image::of(pid);
+    let program = resolve(&before, || os::arguments(pid).unwrap_or_default(), |arg| os::is_file(pid, arg))?;
+    (Image::of(pid) == before).then_some(program)
+}
+
+/// Resolve a process's [`Program`] from its `image`, lazily reading `argv`
+/// and checking candidate script paths when the executable is an interpreter.
+fn resolve(image: &Image, read_args: impl Fn() -> Vec<Vec<u8>>, is_file: impl Fn(&[u8]) -> bool) -> Option<Program> {
+    let comm = image.comm.as_deref().unwrap_or_default();
+    let exe_path = image.exe.as_deref();
+    let exe = exe_path.map(file_name);
+    let interpreter =
+        exe_path.and_then(framework_python).or_else(|| exe.and_then(interpreter)).or_else(|| interpreter(comm));
+    let arguments = std::cell::OnceCell::new();
+    let args = || arguments.get_or_init(&read_args);
+    // On macOS the command name is the file a link led to (`2.1.319` for
+    // a `claude` linked to it): the name it was run by is `argv[0]`'s.
+    let run_as = if os::NAMED_BY_ARGV0 { args().first().and_then(|a| run_by(a)) } else { None };
+    let name = match run_as {
+        Some(name) => name,
+        None => started_as(comm, exe, || args().first().cloned())?,
+    };
+    // The framework Python runs itself again as `Python`, whatever started it.
+    let name = match exe_path.and_then(framework_name) {
+        Some(python) if name.eq_ignore_ascii_case(b"python") => python,
+        _ => name,
+    };
+    let script = interpreter.and_then(|i| script(i, args(), is_file));
+    Some(Program { name: clean(&name)?, script: script.as_deref().map(file_name).and_then(clean) })
 }
 
 /// The folder group `group`'s leader is in, as the system says, if it is in the

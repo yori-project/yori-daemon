@@ -4,7 +4,7 @@
 
 use super::listing::Began;
 use super::{Core, attachment, checked_end, role, structure};
-use crate::{Fingerprint, Member, MemberId, Program, Session, SessionId, Size, Terminal, TerminalId, TerminalState};
+use crate::{Fingerprint, Member, MemberId, Session, SessionId, Size, Terminal, TerminalId, TerminalState};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use yori_proto::{self as proto, MemberInfo, SessionInfo};
@@ -70,7 +70,7 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
                     driver: s.driver_of(t.id).map(member),
                     watchers: s.watching(t.id).map(member).collect(),
                     keep: t.keep,
-                    program: t.program.as_ref().map(|p| Program { name: p.name.clone(), script: p.script.clone() }),
+                    program: t.program.clone(),
                     started_by: t.started_by.clone().map(attachment::person),
                     agent: t.agent.as_ref().map(|a| agent(a, began.get(&t.id))),
                     parent: t.parent.map(|p| TerminalId::new(proto::id_address(p))),

@@ -238,7 +238,7 @@ fn what_is_kept_unseen_leaves_the_bytes_said_in_legacy_as_with_none() {
 /// said in legacy exactly as with none, and read back with none.
 #[test]
 fn a_terminals_ports_leave_the_bytes_said_in_legacy_as_with_none() {
-    let port = crate::Port { port: 5173, address: std::net::Ipv4Addr::LOCALHOST.into() };
+    let port = crate::Port::at(5173, std::net::Ipv4Addr::LOCALHOST.into());
     let terminal = |ports: Vec<crate::Port>| crate::TerminalInfo { ports, ..crate::tests::terminal(3, 1) };
     let event = |ports| crate::ServerMsg::Event {
         seq: 3,

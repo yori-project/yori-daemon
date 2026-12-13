@@ -1,7 +1,7 @@
 use super::*;
 
 fn port(port: u16, address: &str) -> Port {
-    Port { port, address: address.parse().unwrap() }
+    Port::at(port, address.parse().unwrap())
 }
 
 #[test]
@@ -30,4 +30,14 @@ fn one_process_is_watched_for_each_port_the_lowest_holding_it() {
         Held { port: port(5000, "::"), pid: 12 },
     ];
     assert_eq!(watched(&held), BTreeSet::from([4, 12]));
+}
+
+#[test]
+fn deduplication_keeps_program_name_from_lowest_pid_holding_the_port() {
+    let mut p1 = port(8765, "127.0.0.1");
+    p1.program = Some(Program { name: "python3".into(), script: None });
+    let mut p2 = port(8765, "127.0.0.1");
+    p2.program = Some(Program { name: "worker".into(), script: None });
+    let held = [Held { port: p2, pid: 20 }, Held { port: p1.clone(), pid: 10 }];
+    assert_eq!(told(&held), [p1]);
 }

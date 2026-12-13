@@ -98,7 +98,8 @@ fn port_of(p: wire::Port) -> Result<Port> {
         16 => IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(p.address.as_slice())?)),
         n => bail!("a port's address of {n} bytes: neither IPv4's 4 nor IPv6's 16"),
     };
-    Ok(Port { port, address })
+    let program = p.program.and_then(|name| crate::Program { name, script: p.script }.cleaned());
+    Ok(Port { port, address, program })
 }
 
 fn wire_port(p: &Port) -> wire::Port {
@@ -106,5 +107,7 @@ fn wire_port(p: &Port) -> wire::Port {
         IpAddr::V4(a) => a.octets().to_vec(),
         IpAddr::V6(a) => a.octets().to_vec(),
     };
-    wire::Port { port: p.port.into(), address }
+    let program = p.program.as_ref().map(|pr| pr.name.clone());
+    let script = p.program.as_ref().and_then(|pr| pr.script.clone());
+    wire::Port { port: p.port.into(), address, program, script }
 }

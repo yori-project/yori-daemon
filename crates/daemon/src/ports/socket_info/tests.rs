@@ -23,13 +23,13 @@ fn v4(a: [u8; 4]) -> [u8; 16] {
 #[test]
 fn a_listening_ipv4_socket_says_its_port_and_address() {
     let port = listening(&info(AF_INET, LISTENING, 5173, 0x1, v4([127, 0, 0, 1])));
-    assert_eq!(port, Some(Port { port: 5173, address: "127.0.0.1".parse().unwrap() }));
+    assert_eq!(port, Some(Port::at(5173, "127.0.0.1".parse().unwrap())));
 }
 
 #[test]
 fn a_listening_ipv6_socket_says_its_address_whatever_ipv4_it_takes_too() {
     let port = listening(&info(AF_INET6, LISTENING, 8080, 0x1 | 0x2, [0; 16]));
-    assert_eq!(port, Some(Port { port: 8080, address: "::".parse().unwrap() }));
+    assert_eq!(port, Some(Port::at(8080, "::".parse().unwrap())));
 }
 
 #[test]

@@ -324,6 +324,13 @@ pub struct Port {
     /// 4 bytes for IPv4, 16 for IPv6; all zeros for every address.
     #[prost(bytes = "vec", tag = "2")]
     pub address: ::prost::alloc::vec::Vec<u8>,
+    /// The short process name listening on this port (cleaned as `Program.name`),
+    /// when known.
+    #[prost(string, optional, tag = "3")]
+    pub program: ::core::option::Option<::prost::alloc::string::String>,
+    /// The script it runs, when `program` is an interpreter (`Program.script`).
+    #[prost(string, optional, tag = "4")]
+    pub script: ::core::option::Option<::prost::alloc::string::String>,
 }
 impl ::prost::Name for Port {
     const NAME: &'static str = "Port";

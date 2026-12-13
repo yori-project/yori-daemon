@@ -764,7 +764,7 @@ fn big_structures_waiting_for_a_subscriber_or_kept_for_resuming_are_bounded_by_w
 #[test]
 fn a_terminals_ports_are_told_to_an_owner_of_the_machine_alone() {
     let e = Events::new();
-    let port = yori_proto::Port { port: 5173, address: std::net::Ipv4Addr::LOCALHOST.into() };
+    let port = || yori_proto::Port::at(5173, std::net::Ipv4Addr::LOCALHOST.into());
     let listening = |ports: Vec<yori_proto::Port>| TerminalFacts { ports, ..facts(100, 1) };
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[3]));
@@ -774,13 +774,13 @@ fn a_terminals_ports_are_told_to_an_owner_of_the_machine_alone() {
     let (kai, _) = e.subscribe(3, Grant::sessions([(10, Role::Editor)]), None, None);
     let (_, at) = e.now();
 
-    e.terminal(10, listening(vec![port]));
-    let told = Change::Ports { session: 10, terminal: 100, ports: vec![port] };
+    e.terminal(10, listening(vec![port()]));
+    let told = Change::Ports { session: 10, terminal: 100, ports: vec![port()] };
     assert_eq!(drain(&e, 1, &alice), [(at + 1, told)]);
     // An Owner's client that doesn't read them is told the terminal's
     // listing in their place, so its seqs have no gap; with the ports,
     // which it skips.
-    let listing = Change::Terminal { session: 10, terminal: TerminalInfo { ports: vec![port], ..info(100, 1) } };
+    let listing = Change::Terminal { session: 10, terminal: TerminalInfo { ports: vec![port()], ..info(100, 1) } };
     assert_eq!(drain(&e, 2, &old), [(at + 1, listing)], "a client that doesn't read ports");
     assert_eq!(drain(&e, 3, &kai), [], "a member");
     // A snapshot says them to an owner, and never to a member.
@@ -788,7 +788,7 @@ fn a_terminals_ports_are_told_to_an_owner_of_the_machine_alone() {
         Begun::Snapshot { sessions, .. } => sessions[0].terminals[0].ports.clone(),
         other => panic!("{other:?}"),
     };
-    assert_eq!(ports_in(e.subscribe(4, Grant::Machine, None, None).1), [port]);
+    assert_eq!(ports_in(e.subscribe(4, Grant::Machine, None, None).1), [port()]);
     assert_eq!(ports_in(e.subscribe(5, Grant::sessions([(10, Role::Editor)]), None, None).1), []);
 
     // Gone: told too; the same again, nothing.
@@ -801,15 +801,15 @@ fn a_terminals_ports_are_told_to_an_owner_of_the_machine_alone() {
 #[test]
 fn a_terminal_listed_with_ports_after_a_change_is_told_them_with_it() {
     let e = Events::new();
-    let port = yori_proto::Port { port: 8080, address: std::net::Ipv6Addr::UNSPECIFIED.into() };
+    let port = yori_proto::Port::at(8080, std::net::Ipv6Addr::UNSPECIFIED.into());
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[]));
     let (alice, _) = e.subscribe(1, Grant::Machine, None, None);
     let (_, at) = e.now();
     // Its listing and its ports change together: the listing says both.
-    e.terminal(10, TerminalFacts { ports: vec![port], ..edited(|i| i.title = Some("dev".into())) });
+    e.terminal(10, TerminalFacts { ports: vec![port.clone()], ..edited(|i| i.title = Some("dev".into())) });
     let changes = drain(&e, 1, &alice);
     let Some((_, Change::Terminal { terminal, .. })) = changes.first() else { panic!("{changes:?}") };
-    assert_eq!((terminal.title.as_deref(), terminal.ports.as_slice()), (Some("dev"), &[port][..]));
+    assert_eq!((terminal.title.as_deref(), terminal.ports.as_slice()), (Some("dev"), &[port.clone()][..]));
     assert_eq!(changes[1], (at + 2, Change::Ports { session: 10, terminal: 100, ports: vec![port] }));
 }

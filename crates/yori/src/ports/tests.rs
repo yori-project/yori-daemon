@@ -35,7 +35,7 @@ fn session(name: &str, terminals: Vec<Terminal>) -> Session {
 }
 
 fn port(port: u16, address: &str) -> Port {
-    Port { port, address: address.parse().unwrap() }
+    Port::at(port, address.parse().unwrap())
 }
 
 #[test]

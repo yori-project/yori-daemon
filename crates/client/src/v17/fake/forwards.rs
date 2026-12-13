@@ -172,7 +172,7 @@ async fn a_fresh_connection_beside_a_lost_one_keeps_the_forwards_it_told_before_
 async fn a_terminals_ports_come_with_its_listing_and_change_with_its_event() {
     let (core, mut d) = connected_in_major_one().await;
     let mut sessions = core.sessions.subscribe();
-    let web = Port { port: 3000, address: IpAddr::V4(Ipv4Addr::LOCALHOST) };
+    let web = Port::at(3000, IpAddr::V4(Ipv4Addr::LOCALHOST));
     let terminal = TerminalInfo {
         id: 5,
         number: 1,
@@ -191,7 +191,7 @@ async fn a_terminals_ports_come_with_its_listing_and_change_with_its_event() {
         agent: None,
         parent: None,
         conversation: None,
-        ports: vec![web],
+        ports: vec![web.clone()],
     };
     let session = SessionInfo {
         id: 7,
@@ -205,11 +205,17 @@ async fn a_terminals_ports_come_with_its_listing_and_change_with_its_event() {
     let ports = |s: &Vec<crate::Session>| s.first().and_then(|s| s.terminals.first()).map(|t| t.ports.clone());
     d.send(0, &ServerMsg::Event { seq: 1, change: Change::SessionAdded(session) }).await;
     let listed = tokio::time::timeout(WAIT, sessions.wait_for(|s| ports(s).is_some())).await.unwrap().unwrap();
-    assert_eq!(ports(&listed), Some(vec![web]));
+    assert_eq!(ports(&listed), Some(vec![web.clone()]));
     drop(listed);
-    let api = Port { port: 8080, address: IpAddr::V6(Ipv6Addr::UNSPECIFIED) };
-    d.send(0, &ServerMsg::Event { seq: 2, change: Change::Ports { session: 7, terminal: 5, ports: vec![web, api] } })
-        .await;
+    let api = Port::at(8080, IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+    d.send(
+        0,
+        &ServerMsg::Event {
+            seq: 2,
+            change: Change::Ports { session: 7, terminal: 5, ports: vec![web.clone(), api.clone()] },
+        },
+    )
+    .await;
     let changed = tokio::time::timeout(WAIT, sessions.wait_for(|s| ports(s).is_some_and(|p| p.len() == 2)));
     assert_eq!(ports(&changed.await.unwrap().unwrap()), Some(vec![web, api]));
 }

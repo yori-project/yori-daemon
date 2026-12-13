@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// A terminal's **foreground program**: the leader of the
 /// process group in its PTY's foreground, by name only, so the app can
 /// match it to the catalog. Never its arguments: they can hold secrets.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The file name it was started as (`vim`, `sleep`, `zsh`), at most
     /// [`MAX_PROGRAM_NAME`] bytes, with no control characters.

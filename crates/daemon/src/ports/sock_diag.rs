@@ -93,7 +93,7 @@ fn socket(body: &[u8]) -> std::io::Result<Option<Listening>> {
         return Ok(None);
     }
     let (uid, inode) = (u32_at(body, 64), u32_at(body, 68));
-    Ok(Some(Listening { inode: inode.into(), uid, port: Port { port, address } }))
+    Ok(Some(Listening { inode: inode.into(), uid, port: Port::at(port, address) }))
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {

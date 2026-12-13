@@ -30,3 +30,11 @@ fn the_same_failure_is_said_again_once_a_while_has_passed() {
     assert!(says_again(Some(&last), "another", at));
     assert!(says_again(None, "no netlink", at));
 }
+
+#[test]
+fn attach_programs_fills_listening_process_name() {
+    let me = std::process::id();
+    let mut held = vec![Held { port: Port::at(8765, std::net::Ipv4Addr::LOCALHOST.into()), pid: me }];
+    attach_programs(&mut held);
+    assert!(held[0].port.program.as_ref().is_some_and(|p| !p.name.is_empty()), "{held:?}");
+}

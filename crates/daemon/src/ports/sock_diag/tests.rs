@@ -55,8 +55,8 @@ fn an_answer_lists_each_listening_socket_with_its_owner_and_inode() {
     assert_eq!(
         a.sockets,
         [
-            Listening { inode: 42, uid: 1000, port: Port { port: 5173, address: "127.0.0.1".parse().unwrap() } },
-            Listening { inode: 43, uid: 0, port: Port { port: 8080, address: "::1".parse().unwrap() } },
+            Listening { inode: 42, uid: 1000, port: Port::at(5173, "127.0.0.1".parse().unwrap()) },
+            Listening { inode: 43, uid: 0, port: Port::at(8080, "::1".parse().unwrap()) },
         ]
     );
 }

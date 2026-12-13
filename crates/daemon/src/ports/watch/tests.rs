@@ -49,13 +49,13 @@ async fn until(what: &str, holds: impl Fn() -> bool) {
 #[tokio::test]
 async fn a_failed_lookup_keeps_what_was_told_and_the_end_watched() {
     let mut server = Server(Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap());
-    let port = Port { port: 5173, address: std::net::Ipv4Addr::LOCALHOST.into() };
-    let held = Held { port, pid: server.0.id() };
+    let port = Port::at(5173, std::net::Ipv4Addr::LOCALHOST.into());
+    let held = Held { port: port.clone(), pid: server.0.id() };
     let failed = Err(std::io::Error::other("the kernel's socket diagnostics stopped"));
     let lookups = answering(vec![Ok(vec![held]), failed, Ok(Vec::new())]);
     let t = terminal();
     t.watch_ports(Processes::Token("unused".into()), lookups.clone(), Why::Taken);
-    until("its port told", || t.ports() == [port]).await;
+    until("its port told", || t.ports() == [port.clone()]).await;
 
     // Output: the next lookup fails, and tells nothing.
     t.output(0, b"ready\r\n");

@@ -7,7 +7,7 @@ use yori_proto::Port;
 
 /// A listening TCP socket, as the system lists it: by the inode a process
 /// holds it by, with the user who made it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Listening {
     pub(super) inode: u64,
     pub(super) uid: u32,
@@ -17,14 +17,17 @@ pub(super) struct Listening {
 /// The listening sockets of user `uid`, by inode: only those can be a
 /// process of theirs' (another user's process can't be one of a terminal).
 pub(super) fn of_user(listening: &[Listening], uid: u32) -> BTreeMap<u64, Port> {
-    listening.iter().filter(|l| l.uid == uid).map(|l| (l.inode, l.port)).collect()
+    listening.iter().filter(|l| l.uid == uid).map(|l| (l.inode, l.port.clone())).collect()
 }
 
 /// The ports `sockets` (by inode) name, each with the process `(pid,
 /// inode)` says holds it: a socket held by no process given isn't one of
 /// theirs.
 pub(super) fn held(sockets: &BTreeMap<u64, Port>, holding: impl IntoIterator<Item = (u32, u64)>) -> Vec<Held> {
-    holding.into_iter().filter_map(|(pid, inode)| sockets.get(&inode).map(|&port| Held { port, pid })).collect()
+    holding
+        .into_iter()
+        .filter_map(|(pid, inode)| sockets.get(&inode).map(|port| Held { port: port.clone(), pid }))
+        .collect()
 }
 
 /// The socket inode a link in `/proc/<pid>/fd/` names (`socket:[1234]`),

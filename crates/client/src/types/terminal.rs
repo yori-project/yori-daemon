@@ -3,6 +3,7 @@
 
 use super::{Member, Person, SessionId, Size, TerminalId, Watcher};
 use std::path::PathBuf;
+pub use yori_proto::Program;
 use yori_proto::{AgentNeeds, AgentState, Conversation, Port};
 
 /// Where a terminal is in its life.
@@ -161,16 +162,4 @@ impl Agent {
     pub fn shown(&self) -> crate::agents::State {
         crate::agents::State::of(self)
     }
-}
-
-/// A terminal's **foreground program** (product.md): what runs in its
-/// foreground, by name only, never its arguments. The app matches it to
-/// the catalog.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Program {
-    /// The file name it was started as (`vim`, `zsh`, `python3.12`).
-    pub name: String,
-    /// When it is an interpreter (`node`, `python3`, `bun`, `deno`,
-    /// `ruby`), the file name of the script it runs, if it runs one.
-    pub script: Option<String>,
 }
