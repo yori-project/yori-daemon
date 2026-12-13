@@ -5,18 +5,20 @@
 use crate::Daemon;
 use crate::adopt::{restore, running_first};
 use crate::adopt_on_start::Unanswered;
-use crate::link::{Handshake, Introduced, Link, Unspoken};
+use crate::link::{Handshake, Link, Spoken, Unspoken};
 use crate::log::log;
+use crate::ports::Taken;
 use crate::task_guard::TaskGuard;
 use crate::terminal::Terminal;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::AsyncRead;
+use yori_proto as proto;
 use yori_proto::holder::Held;
-use yori_proto::{self as proto, HolderInfo};
 
 /// The first wait before trying a holder again; each try that fails
 /// doubles it, up to `holder_retry_most` ([`proto::timers`], 5 s).
@@ -42,7 +44,7 @@ impl Daemon {
     /// are unreachable and that has been said.
     pub(crate) fn start_reaching(&self, path: PathBuf, wait: Duration, failed: bool) {
         let daemon = self.me.clone();
-        let mut reaching = self.reaching.lock().unwrap();
+        let mut reaching = self.holders.reaching.lock().unwrap();
         reaching.retain(|_, t| !t.is_finished());
         let task = TaskGuard::spawn(Self::reach(daemon, path.clone(), wait, failed));
         // Never two at one holder: a task still there is finishing (its
@@ -58,20 +60,20 @@ impl Daemon {
                 tokio::time::sleep(wait).await;
             }
             let Some(d) = daemon.upgrade() else { return };
-            if !d.handing_over.load(Ordering::SeqCst) {
-                let (introduced, why, never) = match tokio::net::UnixStream::connect(&path).await {
+            if !d.handover.under_way.load(Ordering::SeqCst) {
+                let unspoken = match tokio::net::UnixStream::connect(&path).await {
                     Err(e)
                         if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) =>
                     {
                         return d.holder_died(&path, &e.to_string()).await;
                     }
-                    Err(e) => (None, format!("it can't be reached: {e}"), false),
+                    Err(e) => Unspoken { introduced: None, why: format!("it can't be reached: {e}"), never: false },
                     Ok(stream) => {
                         match d.connect_holder(&path, stream).await {
-                            Handshake::Spoken(link, held, rd) => {
-                                link.set_backoff(next_retry(wait));
-                                link.delay_watches(d.config.watch_delay);
-                                if d.answered(&path, link, held, rd, failed).await {
+                            Handshake::Spoken(spoken) => {
+                                spoken.link.set_backoff(next_retry(wait));
+                                spoken.link.delay_watches(d.config.watch_delay);
+                                if d.answered(&path, spoken, failed).await {
                                     return;
                                 }
                                 // Handing over meanwhile: not the holder's
@@ -81,11 +83,11 @@ impl Daemon {
                                 wait = next_retry(wait);
                                 continue;
                             }
-                            Handshake::Unspoken(Unspoken { introduced, why, never }) => (introduced, why, never),
+                            Handshake::Unspoken(unspoken) => unspoken,
                         }
                     }
                 };
-                if d.still_not_answering(&path, introduced, why, never, !failed) {
+                if d.still_not_answering(&path, unspoken, !failed) {
                     d.never_answers().await;
                 }
                 failed = true;
@@ -95,20 +97,15 @@ impl Daemon {
         }
     }
 
-    /// A try at the holder on `path` failed: say so the first time, and
-    /// then its terminals are unreachable. Once it answers as no holder
-    /// this daemon can speak to (`never`), the terminals no record names,
-    /// held for whichever holder may have them, aren't held for it: true
-    /// when that has just become so ([`Daemon::never_answers`]).
-    fn still_not_answering(
-        &self,
-        path: &Path,
-        introduced: Option<Introduced>,
-        why: String,
-        never: bool,
-        first: bool,
-    ) -> bool {
-        let mut unanswered = self.unanswered.lock().unwrap();
+    /// A try at the holder on `path` failed, `unspoken` saying why: say so
+    /// the first time, and then its terminals are unreachable. Once it
+    /// answers as no holder this daemon can speak to (`never`), the
+    /// terminals no record names, held for whichever holder may have them,
+    /// aren't held for it: true when that has just become so
+    /// ([`Daemon::never_answers`]).
+    fn still_not_answering(&self, path: &Path, unspoken: Unspoken, first: bool) -> bool {
+        let Unspoken { introduced, why, never } = unspoken;
+        let mut unanswered = self.holders.unanswered.lock().unwrap();
         let Some(u) = unanswered.get_mut(path) else { return false };
         let now_never = never && !u.never;
         u.never = never;
@@ -142,7 +139,7 @@ impl Daemon {
     /// that lock, until its terminals (those no record names among them)
     /// are back, so none of them is let go here.
     async fn never_answers(&self) {
-        let _one = self.adopting.lock().await;
+        let _one = self.holders.adopting.lock().await;
         self.release_held(None, "no holder that may have it is left");
     }
 
@@ -154,17 +151,16 @@ impl Daemon {
     async fn answered<R: AsyncRead + Unpin + Send + 'static>(
         &self,
         path: &Path,
-        link: Arc<Link>,
-        held: Vec<Held>,
-        rd: yori_proto::holder::Reader<R>,
+        spoken: Spoken<R>,
         failed: bool,
     ) -> bool {
-        let _one = self.adopting.lock().await;
-        if self.handing_over.load(Ordering::SeqCst) {
+        let Spoken { link, held, rd } = spoken;
+        let _one = self.holders.adopting.lock().await;
+        if self.handover.under_way.load(Ordering::SeqCst) {
             link.release();
             return false;
         }
-        let Some(u) = self.unanswered.lock().unwrap().remove(path) else {
+        let Some(u) = self.holders.unanswered.lock().unwrap().remove(path) else {
             link.release();
             return true;
         };
@@ -201,8 +197,8 @@ impl Daemon {
     /// The holder on `path` no longer accepts connections: it died, and its
     /// terminals (with it) are lost.
     async fn holder_died(&self, path: &Path, why: &str) {
-        let _one = self.adopting.lock().await;
-        let Some(u) = self.unanswered.lock().unwrap().remove(path) else { return };
+        let _one = self.holders.adopting.lock().await;
+        let Some(u) = self.holders.unanswered.lock().unwrap().remove(path) else { return };
         crate::holder::remove_dead(path);
         for s in &u.terminals {
             log!(self.config.log, "yori: terminal {} was lost: its holder is gone ({why})", s.address());
@@ -227,7 +223,7 @@ impl Daemon {
         let terminals = link.gone();
         // So the holder sees this connection end and takes the next one.
         link.close_writer();
-        self.holders.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
+        self.holders.links.lock().unwrap().retain(|l| !Arc::ptr_eq(l, link));
         if terminals.is_empty() {
             return;
         }
@@ -255,29 +251,19 @@ impl Daemon {
                 proto::timers::get().holder_retry_most.as_secs_f64()
             );
         }
-        self.reach_later(link, path, terminals, wait, format!("its connection broke ({why}); reaching it again"));
+        let problem = format!("its connection broke ({why}); reaching it again");
+        self.reach_later(path, Unanswered::of(link, terminals, problem), wait);
     }
 
-    /// Reach the holder of `link` (on `path`) again after `wait`, for
-    /// `terminals`, saying `problem` until it answers.
-    pub(crate) fn reach_later(
-        &self,
-        link: &Arc<Link>,
-        path: PathBuf,
-        terminals: Vec<Arc<Terminal>>,
-        wait: Duration,
-        problem: String,
-    ) {
-        let info = HolderInfo { terminals: 0, problem: Some(problem), ..link.holder_info() };
-        let mut unanswered = self.unanswered.lock().unwrap();
-        let u = unanswered.entry(path.clone()).or_insert(Unanswered {
-            info,
-            terminals: Vec::new(),
-            instance: Some(link.hello.instance),
-            never: false,
-        });
-        u.terminals.extend(terminals);
-        drop(unanswered);
+    /// Reach `holder` (on `path`) again after `wait`: its terminals join
+    /// those that wait for it already, if it is waited for.
+    pub(crate) fn reach_later(&self, path: PathBuf, holder: Unanswered, wait: Duration) {
+        match self.holders.unanswered.lock().unwrap().entry(path.clone()) {
+            Entry::Occupied(mut waited) => waited.get_mut().terminals.extend(holder.terminals),
+            Entry::Vacant(new) => {
+                new.insert(holder);
+            }
+        }
         self.start_reaching(path, wait, false);
     }
 
@@ -315,6 +301,8 @@ impl Daemon {
                 s.reached();
                 // An end sent on the link that broke is forgotten: saved below.
                 self.keep_ending(&s);
+                // Its record may only now be made again.
+                self.watch_ports_of(&s, (link.hello.instance, h.id), Taken::Running { program: h.pid });
             }
         }
         // Not in the holder any more: gone with no exit status.
@@ -331,7 +319,7 @@ impl Daemon {
         link.start(rd, self.me.clone());
         let current = link.build() == self.config.build.build;
         if link.terminal_count() > 0 || (current && link.is_open()) {
-            self.holders.lock().unwrap().push(link);
+            self.holders.links.lock().unwrap().push(link);
         } else if link.is_open() {
             link.retire();
         }

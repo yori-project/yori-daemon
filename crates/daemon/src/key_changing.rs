@@ -31,8 +31,8 @@ impl Daemon {
     /// and kept until every connection with the key has been told.
     pub(crate) fn changing_key(&self, key: &PublicKey) -> KeyChanging {
         let key = *key.as_bytes();
-        self.changing_keys.lock().unwrap().insert(key);
-        let changing = KeyChanging { keys: self.changing_keys.clone(), key };
+        self.trust.changing_keys.lock().unwrap().insert(key);
+        let changing = KeyChanging { keys: self.trust.changing_keys.clone(), key };
         self.stops.while_changing_key();
         changing
     }

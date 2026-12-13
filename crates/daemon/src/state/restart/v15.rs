@@ -72,6 +72,7 @@ impl From<Restart> for super::Restart {
             saved_by: super::SavedBy { release: r.saved_by.version, build: r.saved_by.build },
             screens: r.screens.into_iter().map(super::SavedScreen::from).collect(),
             events: r.events.map(|c| super::Carried { epoch: c.epoch, seq: c.seq }),
+            forwards: Vec::new(),
         }
     }
 }

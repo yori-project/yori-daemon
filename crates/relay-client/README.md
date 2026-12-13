@@ -48,7 +48,9 @@ it as a value), in words true of that case:
 - it refused the proof for a reason this release doesn't know;
 - and the rest.
 
-The daemon and the client crate reach a relay with it. It doesn't put
+The daemon and the client crate reach a relay with it, and both dial a
+machine as this crate's `Dialed` says: at its addresses, and through
+its home relay while the home has the relay on for it. It doesn't put
 Yori's QUIC over a relay or choose between a relay and a direct path:
 that is `crates/net`'s, which asks for a relay through a trait of its own
 (`yori_net::relay::Relay`). This crate's `RelayAt` is one: given an

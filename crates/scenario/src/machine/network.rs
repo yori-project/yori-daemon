@@ -162,6 +162,24 @@ pub(super) fn udp_sockets_of(pid: u32) -> Result<Vec<SocketAddr>> {
     Ok(udp_table(|inode| inodes.contains(inode)))
 }
 
+/// Every TCP socket on this host listening at `port`, by its local
+/// address, as `/proc/net/tcp` and `tcp6` say. Linux only: none elsewhere.
+pub(crate) fn tcp_listening_on(port: u16) -> Vec<SocketAddr> {
+    /// A listening socket's state in the table.
+    const LISTEN: &str = "0A";
+    let mut found = Vec::new();
+    for (table, v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
+        let Ok(text) = std::fs::read_to_string(table) else { continue };
+        for line in text.lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() > 3 && fields[3] == LISTEN {
+                found.extend(proc_address(fields[1], v6).filter(|at| at.port() == port));
+            }
+        }
+    }
+    found
+}
+
 /// An address as `/proc/net/udp` prints it: hex words of the address, each
 /// in this machine's byte order, a colon, the port in hex.
 pub(super) fn proc_address(text: &str, v6: bool) -> Option<SocketAddr> {

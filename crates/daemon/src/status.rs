@@ -102,12 +102,13 @@ impl Daemon {
         let mine = &self.config.build.build;
         let mut holders: Vec<HolderInfo> = self
             .holders
+            .links
             .lock()
             .unwrap()
             .iter()
             .map(|l| HolderInfo { current: l.build() == mine && l.is_open(), ..l.holder_info() })
             .collect();
-        holders.extend(self.unanswered.lock().unwrap().values().map(|u| HolderInfo {
+        holders.extend(self.holders.unanswered.lock().unwrap().values().map(|u| HolderInfo {
             terminals: u32::try_from(u.terminals.len()).unwrap_or(u32::MAX),
             problem: u.info.problem.as_ref().map(|why| format!("it isn't answering ({why}); the daemon keeps trying")),
             ..u.info.clone()
@@ -128,12 +129,12 @@ impl Daemon {
     /// The limits in force (protocol 3, after `Status`): the memory guard,
     /// each holder's cap, and each terminal's, as its holder last said.
     pub(crate) async fn limits_status(&self) -> LimitsStatus {
-        let links: Vec<Arc<Link>> = self.holders.lock().unwrap().clone();
+        let links: Vec<Arc<Link>> = self.holders.links.lock().unwrap().clone();
         let mut holders: Vec<HolderLimits> = links
             .iter()
             .map(|l| HolderLimits { build: l.build().into(), pid: Some(l.hello.pid), cap: l.limits().map(|x| x.cap) })
             .collect();
-        holders.extend(self.unanswered.lock().unwrap().values().map(|u| HolderLimits {
+        holders.extend(self.holders.unanswered.lock().unwrap().values().map(|u| HolderLimits {
             build: u.info.build.clone(),
             pid: u.info.pid,
             cap: None,

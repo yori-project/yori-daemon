@@ -2,7 +2,7 @@
 //! sockets, the seed variable, delays that overflow, and counts.
 
 use super::link::within_delay;
-use super::seed::seed_from;
+use super::seed::{Rng, seed_from};
 use super::*;
 
 #[test]
@@ -77,4 +77,32 @@ fn counts_add_up() {
     assert!(c.settled());
     assert_eq!(c.dropped(), 7);
     assert!(!Counts { arrived: 1, ..Counts::default() }.settled());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_with_a_rate_passes_datagrams_one_after_another_at_it() {
+    let net = Net::new(1);
+    let link = net.link("a", "b").unwrap();
+    let b = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    link.listens_at("b", b.local_addr().unwrap()).unwrap();
+    // 1 Mbit/s: ten datagrams of 972 bytes and their 28 of headers take
+    // 80 ms to pass, one every 8 ms.
+    link.rate(1_000_000).unwrap();
+    assert_eq!(link.waits_at_the_bottleneck("a").unwrap(), Duration::ZERO, "nothing sent yet");
+    let a = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let front = link.address_of("b").unwrap();
+    let sent = Instant::now();
+    for _ in 0..10 {
+        a.send_to(&[0; 972], front).await.unwrap();
+    }
+    link.until("a", Duration::from_secs(10), |c| c.arrived == 10).await.unwrap();
+    let waits = link.waits_at_the_bottleneck("a").unwrap();
+    assert!(waits > Duration::from_millis(40) && waits <= Duration::from_millis(80), "{waits:?}");
+    assert_eq!(link.waits_at_the_bottleneck("b").unwrap(), Duration::ZERO, "the other way");
+    let mut buf = [0; 2048];
+    for _ in 0..10 {
+        b.recv_from(&mut buf).await.unwrap();
+    }
+    let took = sent.elapsed();
+    assert!(took >= Duration::from_millis(79), "all ten passed in {took:?}");
 }

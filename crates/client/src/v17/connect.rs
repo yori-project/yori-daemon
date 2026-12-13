@@ -139,6 +139,7 @@ impl Core {
             capabilities: welcome.capabilities,
             build: Mutex::new(build),
             files_not_read: Mutex::new(None),
+            forwards: Mutex::new(None),
             out,
             waiting: Mutex::new(HashMap::new()),
             routes: Mutex::new(HashMap::new()),

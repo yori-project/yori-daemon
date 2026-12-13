@@ -1,0 +1,20 @@
+// The forward connection in major 1 (docs/protocol.md, "Forwards"): each
+// stream the dialer opens carries one TCP connection to a port on the
+// loopback of the machine it dialed. Each way the stream begins with one
+// message in a frame (a big-endian `u32` length, then the message), and
+// the TCP connection's bytes follow it as they are.
+syntax = "proto3";
+
+package yori.forward.m1;
+
+// First on each stream, from the dialer: the port on the machine's
+// loopback the TCP connection is for, 1 to 65535. Nothing else can be
+// named: a forward reaches the machine's loopback alone.
+message Open {
+  uint32 port = 1;
+}
+
+// First on each stream back, once a program listening at that port took
+// the TCP connection. A stream it couldn't be carried on is reset
+// instead, with a code that says why.
+message Opened {}

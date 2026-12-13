@@ -105,6 +105,16 @@ fn a_machine_is_named_by_name_key_or_fingerprint_prefix_and_never_guessed() {
 }
 
 #[tokio::test]
+async fn a_machine_whose_relay_cant_be_read_is_offline_as_the_daemon_cant_be_reached() {
+    let mut m = machine("kai-box", [1; 8], *yori_net::DeviceKey::generate().unwrap().public().as_bytes());
+    let unreadable = yori_proto::relay::MachineRelay { relay: "https://relay".into(), on: true, relay_only: false };
+    m.relay = Some(Ok(unreadable));
+    let dialer = Dialer::new(yori_net::DeviceKey::generate().unwrap(), Timers::default());
+    let Check::Offline(why) = check(dialer, m, Duration::from_millis(300)).await else { panic!("dialed") };
+    assert!(why.starts_with("can't reach the daemon: kai-box's relay can't be read: "), "{why}");
+}
+
+#[tokio::test]
 async fn a_connection_to_another_machine_let_go_of_is_closed_and_its_end_told_before_anything_after() {
     // S-035's cli kind: `yori join` let go of its first connection to
     // studio, which stayed open (the task telling this home of it kept

@@ -40,14 +40,11 @@ async fn a_holder_of_major_one_is_adopted_and_driven_after_a_restart() {
         bob.until_screen_shows("said-42").await;
         bob.until_screen_shows("30 100").await;
         // A record a crash lost is made again from its holder's word, in
-        // the background.
-        let recorded: &[u32] = match known {
-            Known::Record | Known::MajorFile => &[1],
-            // The older holder's record is kept, as any is whose holder
-            // hasn't answered.
-            Known::MajorFileOverAnOlderRecord => &[state::LEGACY_MAJOR, 1],
-        };
-        eventually(WAIT, async || holds(holder_majors(&home.0) == recorded))
+        // the background. The older holder's record goes too, once what
+        // carried its token is swept: its holder is gone, another answering
+        // at its socket. Until then it is kept, so a check for both at
+        // once would race the sweep.
+        eventually(WAIT, async || holds(holder_majors(&home.0) == [1]))
             .await
             .unwrap_or_else(|()| panic!("{known:?}: recorded {:?}", holder_majors(&home.0)));
         let status = bob.status().await;

@@ -4,7 +4,7 @@
 
 use crate::grant::MadeFrom;
 use crate::link::{Link, Speaks};
-use crate::terminal::{Terminal, new_screen};
+use crate::terminal::{FirstScreen, InHolder, Terminal, new_screen};
 use crate::{Conn, Daemon, Grant, Peer};
 use futures_util::FutureExt as _;
 use std::sync::Arc;
@@ -43,7 +43,13 @@ fn running(d: &Daemon) -> (Arc<Terminal>, UnboundedReceiver<ToHolder>) {
     let mut sessions = d.sessions.lock().unwrap();
     let place = sessions.begin_new("api", None).unwrap();
     let screen = new_screen(80, 24).unwrap();
-    let t = Terminal::new(place, crate::grant::RecordedStarter::Unnamed, "sh".into(), link, 1, screen, 0, None);
+    let t = Terminal::new(
+        place,
+        crate::grant::RecordedStarter::Unnamed,
+        "sh".into(),
+        InHolder { link, id: 1 },
+        FirstScreen { screen, applied: 0, approximate: None },
+    );
     sessions.started(t.clone());
     (t, outbox)
 }

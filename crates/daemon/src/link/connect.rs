@@ -19,9 +19,17 @@ use yori_proto::send_frame;
 
 /// How a handshake went.
 pub enum Handshake<R> {
-    Spoken(Arc<Link>, Vec<Held>, hp::Reader<R>),
+    Spoken(Spoken<R>),
     /// Not a holder this daemon can speak to. It is left running.
     Unspoken(Unspoken),
+}
+
+/// A holder this daemon speaks to: the link to it, the terminals it
+/// holds, and what reads it.
+pub struct Spoken<R> {
+    pub link: Arc<Link>,
+    pub held: Vec<Held>,
+    pub rd: hp::Reader<R>,
 }
 
 /// A holder this daemon couldn't speak to, and why. It is left running.
@@ -150,7 +158,7 @@ impl Link {
             limits: Mutex::new(None),
             watch_delay: Mutex::new(Duration::ZERO),
         });
-        Handshake::Spoken(link, held, rd)
+        Handshake::Spoken(Spoken { link, held, rd })
     }
 
     /// No connection: the holder on `socket` listens but hasn't answered

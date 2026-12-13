@@ -208,6 +208,7 @@ fn listing(id: u64, state: proto::TerminalState) -> Vec<proto::SessionInfo> {
         agent: None,
         parent: None,
         conversation: None,
+        ports: Vec::new(),
     };
     vec![proto::SessionInfo {
         id: 1,

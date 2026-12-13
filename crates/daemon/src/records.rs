@@ -4,7 +4,7 @@
 
 use crate::file_body::say_replaced;
 use crate::grant::{RecordedStarter, Starter};
-use crate::log::log;
+use crate::log::{Log, log};
 use crate::state::{InSession, TerminalRecord};
 use crate::terminal::Terminal;
 use crate::{Daemon, holder, platform, state, terminal, test_hooks};
@@ -28,12 +28,12 @@ impl Daemon {
                 for why in kept.skipped() {
                     log!(self.config.log, "yori: a terminal's record this release can't hold is kept as it is: {why}");
                 }
-                *self.records_kept.lock().unwrap() = kept;
+                *self.state_files.records.kept.lock().unwrap() = kept;
                 // A legacy format 4 file held the sessions themselves.
                 migrated = sessions;
             }
             Ok(state::Loaded::LeftAlone(file)) => {
-                self.records_left_alone.store(true, Ordering::SeqCst);
+                self.state_files.records.left_alone.store(true, Ordering::SeqCst);
                 let why = self.note_left_alone(file);
                 log!(
                     self.config.log,
@@ -56,7 +56,7 @@ impl Daemon {
                 }
                 Err(moving) => {
                     self.note_set_aside(&state::terminals_kind().kind, None);
-                    self.records_left_alone.store(true, Ordering::SeqCst);
+                    self.state_files.records.left_alone.store(true, Ordering::SeqCst);
                     log!(
                         self.config.log,
                         "yori: the terminals' records can't be read ({e:#}) nor moved aside ({moving:#}); they \
@@ -110,8 +110,8 @@ impl Daemon {
     pub(crate) fn reconcile_records(&self, home: &Path, holding: &BTreeSet<(u64, u64)>) {
         let all = self.sessions.lock().unwrap().running();
         let live: BTreeSet<(u64, u64)> = all.iter().map(|t| (t.link().hello.instance, t.holder_id())).collect();
-        let answered: BTreeSet<u64> = self.holders.lock().unwrap().iter().map(|l| l.hello.instance).collect();
-        let waiting: BTreeSet<PathBuf> = self.unanswered.lock().unwrap().keys().cloned().collect();
+        let answered: BTreeSet<u64> = self.holders.links.lock().unwrap().iter().map(|l| l.hello.instance).collect();
+        let waiting: BTreeSet<PathBuf> = self.holders.unanswered.lock().unwrap().keys().cloned().collect();
         let dir = holder::dir(home);
         let waits = |r: &TerminalRecord| r.socket.as_ref().is_some_and(|n| waiting.contains(&dir.join(n)));
         let kept = |key: &(u64, u64), r: &TerminalRecord| live.contains(key) || holding.contains(key) || waits(r);
@@ -254,52 +254,41 @@ impl Daemon {
         if swept.is_empty() {
             return;
         }
-        let mut spare: Vec<u32> = self.holders.lock().unwrap().iter().map(|l| l.hello.pid).collect();
-        spare.extend(self.unanswered.lock().unwrap().values().filter_map(|u| u.info.pid));
+        let mut spare: Vec<u32> = self.holders.links.lock().unwrap().iter().map(|l| l.hello.pid).collect();
+        spare.extend(self.holders.unanswered.lock().unwrap().values().filter_map(|u| u.info.pid));
         let (me, log) = (self.me.clone(), self.config.log.clone());
         tokio::task::spawn_blocking(move || {
             for r in &swept {
-                // Its cgroup first, which nothing in it can escape or
-                // outrun; then whatever left it, by token and session.
-                if let Some(cgroup) = &r.cgroup {
-                    match platform::limits::kill_terminal_cgroup(cgroup) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            log!(log, "yori: terminal {}'s cgroup still had processes after it was killed", r.name)
-                        }
-                        Err(why) => log!(log, "yori: terminal {}'s cgroup wasn't killed: {why}", r.name),
-                    }
-                }
-                let ended = holder::sweep::end(Some(&r.token), r.program_session, &spare);
-                if ended > 0 {
-                    log!(log, "yori: terminal {}'s holder is gone; ended {ended} process(es) it had started", r.name);
-                }
+                end_what_it_started(r, &spare, &log);
             }
             let Some(d) = me.upgrade() else { return };
             d.stops.before_sweeping_records();
             for r in &swept {
                 d.ended_token(r);
             }
-            let mut records = d.records.lock().unwrap();
-            for r in &swept {
-                // Only the record swept: a start since may have taken its
-                // key, with a token of its own.
-                let key = (r.instance, r.terminal);
-                if records.get(&key).is_some_and(|now| now.token == r.token) {
-                    records.remove(&key);
-                }
-            }
-            drop(records);
+            d.forget_swept(&swept);
             d.save_records_now();
             d.stops.records_swept();
         });
+    }
+
+    /// Drop the records of `swept`: only those swept, as a start since
+    /// may have taken one's key, with a token of its own.
+    fn forget_swept(&self, swept: &[TerminalRecord]) {
+        let mut records = self.records.lock().unwrap();
+        for r in swept {
+            let key = (r.instance, r.terminal);
+            if records.get(&key).is_some_and(|now| now.token == r.token) {
+                records.remove(&key);
+            }
+        }
     }
 
     /// Write the terminals' records (off the async threads), unless this
     /// daemon has no home or the file is a later release's.
     pub(crate) fn save_records(&self) {
         if self.config.home.is_none()
-            || self.records_left_alone.load(Ordering::SeqCst)
+            || self.state_files.records.left_alone.load(Ordering::SeqCst)
             || !test_hooks::settings::background_writes(&self.config)
         {
             return;
@@ -328,12 +317,12 @@ impl Daemon {
     /// [`Daemon::save_records_now`], saying why it couldn't write them.
     /// Refused once this daemon has handed over.
     fn write_records(&self) -> Result<()> {
-        if self.config.home.is_none() || self.records_left_alone.load(Ordering::SeqCst) {
+        if self.config.home.is_none() || self.state_files.records.left_alone.load(Ordering::SeqCst) {
             return Ok(());
         }
         let _writing = self.writes.begin().context("the daemon has stopped writing its state")?;
-        let _one = self.writing_records.lock().unwrap();
-        if self.records_sealed.load(Ordering::SeqCst) {
+        let _one = self.state_files.records.writing.lock().unwrap();
+        if self.state_files.records.sealed.load(Ordering::SeqCst) {
             bail!("this daemon has handed over to the next one, which keeps the terminals' records now");
         }
         self.write_records_locked()
@@ -346,11 +335,11 @@ impl Daemon {
     /// before this writes on.
     pub(crate) fn seal_records(&self) {
         let Some(_writing) = self.writes.begin() else { return };
-        let _one = self.writing_records.lock().unwrap();
-        if !self.records_left_alone.load(Ordering::SeqCst) {
+        let _one = self.state_files.records.writing.lock().unwrap();
+        if !self.state_files.records.left_alone.load(Ordering::SeqCst) {
             let _ = self.write_records_locked();
         }
-        self.records_sealed.store(true, Ordering::SeqCst);
+        self.state_files.records.sealed.store(true, Ordering::SeqCst);
     }
 
     /// The newest records written; the caller holds the write lock.
@@ -362,7 +351,7 @@ impl Daemon {
             ended: self.ended_tokens.lock().unwrap().iter().cloned().collect(),
             token_key_fingerprint: Some(self.token_key.fingerprint()),
         };
-        let saved = state::save_terminals(home, &records, &mut self.records_kept.lock().unwrap());
+        let saved = state::save_terminals(home, &records, &mut self.state_files.records.kept.lock().unwrap());
         match saved {
             Ok(replaced) => {
                 say_replaced(&self.config.log, "the terminals' records", &replaced);
@@ -378,3 +367,20 @@ impl Daemon {
 
 /// The most tokens of ended terminals a daemon keeps ([`Daemon::ended_token`]).
 const MAX_ENDED_TOKENS: usize = 4096;
+
+/// End every process terminal `r` started, never one of `spare`'s: its
+/// cgroup first, which nothing in it can escape or outrun; then whatever
+/// left it, by token and session.
+fn end_what_it_started(r: &TerminalRecord, spare: &[u32], log: &Log) {
+    if let Some(cgroup) = &r.cgroup {
+        match platform::limits::kill_terminal_cgroup(cgroup) {
+            Ok(true) => {}
+            Ok(false) => log!(log, "yori: terminal {}'s cgroup still had processes after it was killed", r.name),
+            Err(why) => log!(log, "yori: terminal {}'s cgroup wasn't killed: {why}", r.name),
+        }
+    }
+    let ended = holder::sweep::end(Some(&r.token), r.program_session, spare);
+    if ended > 0 {
+        log!(log, "yori: terminal {}'s holder is gone; ended {ended} process(es) it had started", r.name);
+    }
+}

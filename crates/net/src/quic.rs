@@ -33,7 +33,10 @@
 //!   what waits goes at once ([`Path::send_again`], and [`Reopening`] on
 //!   its own at the end that polls nothing), and that while nothing is
 //!   heard for that long a packet at a time may go past a full window
-//!   ([`Path::probe`]).
+//!   ([`Path::probe`]). A forward connection's congestion control yields
+//!   instead ([`Yields`]): it keeps the queue it adds at the bottleneck
+//!   near [`YIELDING_TARGET`], so a forward never fills a buffer a
+//!   keystroke waits in.
 //!
 //! Nothing here maps ports or publishes an address: a connection uses exactly
 //! the address it dialed, or the relay it was dialed through ([`Dialer::dial_through`],
@@ -60,6 +63,7 @@ mod dial_error;
 mod dial_on;
 mod dialer;
 pub(crate) mod ended;
+pub mod forward;
 pub(crate) mod going_direct;
 mod hearing;
 mod listen;
@@ -69,6 +73,7 @@ mod movable;
 pub(crate) mod moving;
 mod path;
 mod race;
+mod receive_window;
 mod remote;
 mod reopen;
 mod reopening;
@@ -79,10 +84,12 @@ mod stream;
 mod through;
 mod unreached;
 mod via;
+mod yielding;
 
 use accepting::{Counts, accept};
 pub use alpn::{
-    ALPN, ALPN_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR, ALPN_PAIR_1, Alpn,
+    ALPN, ALPN_1, ALPN_FORWARD_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR,
+    ALPN_PAIR_1, Alpn,
 };
 use alpn::{agreed_to_move, alpn_of};
 pub use connection::{Closer, Connection};
@@ -104,6 +111,7 @@ pub use said::Said;
 use slot::Slot;
 pub use through::Through;
 pub use via::Via;
+pub use yielding::{YIELDING_TARGET, Yields};
 
 /// The UDP port every machine listens on unless its `config.toml` says
 /// otherwise, so a machine can be dialed by host name
@@ -133,9 +141,20 @@ pub const MAJORS_CONNECTIONS: usize = 8;
 /// The most of those from one address, so one stranger can't take them all.
 pub const MAJORS_PER_ADDRESS: usize = 2;
 /// Receive windows: per stream, and per connection; and the send window.
+/// A dialer's on the client protocol; a forward connection's are
+/// [`forward`]'s, and so is every accepting end's per stream.
 pub const STREAM_WINDOW: u32 = 4 << 20;
 pub const CONNECTION_WINDOW: u32 = 8 << 20;
 pub const SEND_WINDOW: u64 = 8 << 20;
+
+/// An accepting end's receive window per connection, until a forward
+/// connection's machine end lets the forwards in
+/// ([`Connection::let_forwards_in`]): one stream's. Its window per stream
+/// is the forward connection's, set before its handshake names what it
+/// carries, so this holds the one stream of a connection on the client
+/// protocol, pairing or `yori-majors`, a stranger's included, to what a
+/// dialer's stream holds ([`STREAM_WINDOW`]).
+pub const ACCEPTED_WINDOW: u32 = STREAM_WINDOW;
 
 /// How long after one address the next is tried.
 pub const STAGGER: Duration = Duration::from_millis(250);
@@ -184,24 +203,51 @@ impl Default for Timers {
 /// The transport both ends use: one bidirectional stream (the dialer's),
 /// on the dialer's end one unidirectional stream too (the listener's
 /// majors frame, on a connection settled on `yori-majors`, which no other
-/// connection opens), nothing else, and bounded windows.
+/// connection opens), nothing else, and bounded windows. A forward
+/// connection widens it ([`forward`]).
 ///
-/// `asks` is what the accepting end's controllers ask for a probe through
-/// ([`Asks`]): one for each connection, so its transport is made for each
-/// too.
-fn transport(timers: Timers, accepting: bool, asks: Option<Asks>) -> Result<quinn::TransportConfig> {
+/// `reopens` builds its controllers: on the accepting end, with what they
+/// ask for a probe through ([`Asks`]), one for each connection, so its
+/// transport is made for each too. An accepting end's window for each
+/// stream is set before its handshake names what the connection carries,
+/// so it is the forward connection's for every connection, and the
+/// connection's window holds the one stream of any other to a stream's
+/// ([`ACCEPTED_WINDOW`]). For the
+/// same reason every connection asks the other end to acknowledge each
+/// packet at once ([`acknowledging_at_once`]), which a forward
+/// connection's controller needs.
+fn transport(timers: Timers, accepting: bool, reopens: Reopens) -> Result<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
     let idle = quinn::IdleTimeout::try_from(timers.idle_timeout).context("the idle timeout is too long")?;
+    let (stream_window, window) =
+        if accepting { (forward::STREAM_WINDOW, ACCEPTED_WINDOW) } else { (STREAM_WINDOW, CONNECTION_WINDOW) };
     t.max_idle_timeout(Some(idle))
         .keep_alive_interval(Some(timers.keepalive))
         .max_concurrent_bidi_streams(quinn::VarInt::from_u32(u32::from(accepting)))
         .max_concurrent_uni_streams(quinn::VarInt::from_u32(u32::from(!accepting)))
-        .stream_receive_window(quinn::VarInt::from_u32(STREAM_WINDOW))
-        .receive_window(quinn::VarInt::from_u32(CONNECTION_WINDOW))
+        .stream_receive_window(quinn::VarInt::from_u32(stream_window))
+        .receive_window(quinn::VarInt::from_u32(window))
         .send_window(SEND_WINDOW)
         .datagram_receive_buffer_size(None)
-        .congestion_controller_factory(Arc::new(Reopens { asks }));
+        .congestion_controller_factory(Arc::new(reopens))
+        .ack_frequency_config(Some(acknowledging_at_once()));
     Ok(t)
+}
+
+/// Asking the other end, with QUIC's acknowledgement frequency extension
+/// (which quinn speaks, and advertises, at both ends), to acknowledge every
+/// packet as it comes. By default an end waits up to 25 ms for a second
+/// packet before it acknowledges the first; a forward connection's
+/// controller ([`Yields`]) reads the round trips that wait lengthens as a
+/// queue, and through a relay carried less, and less evenly, without it
+/// (gate M8f, Open during build row 2). It costs the other way an
+/// acknowledgement for each packet rather than each second one: some 2% of
+/// the bytes that come during bulk output. An older peer acknowledges as
+/// asked.
+fn acknowledging_at_once() -> quinn::AckFrequencyConfig {
+    let mut acknowledging = quinn::AckFrequencyConfig::default();
+    acknowledging.ack_eliciting_threshold(quinn::VarInt::from_u32(0));
+    acknowledging
 }
 
 /// After an outage, how many bytes past its congestion window a

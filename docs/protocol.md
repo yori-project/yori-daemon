@@ -396,7 +396,9 @@ else; **updates** (`updates`): `Update`, how the last update went
 (`LastUpdateReport`, when it started in milliseconds since 1970)
 and the newest signed release the daemon knows of (`LatestRelease`); and
 leaving a session for good (`leaving`). These take the envelope's fields
-310 to 359. Every request, answer and event of this release is carried
+310 to 359, and **ports** (`ports`, 0.1.7): `Ports`, its answer
+`PortList` and the change `TerminalPorts`, 410 to 459. Every request,
+answer and event of this release is carried
 then, but what is legacy's alone, which no client or daemon of this
 flow says: the hand-over in 0.1.1's words, which client a connection is
 (`Instance`), the daemon's words for an invite's end (`InviteEnded`) and
@@ -1248,6 +1250,7 @@ Pairing (The pairing exchange, below):
 | `WatchNearby { id }` | Owner of the machine only (version 30, `"nearby-pushed"`). Watches the machines announcing on the LAN, on a channel of its own: `WatchingNearby { id }` first, once the daemon looks, then a `NearbyFound` for each machine as it is found (those the daemon knows of already at once) and a `NearbyGone` as each goes (A watch of the machines nearby, below). The daemon looks for as long as some watch lasts and no longer: a watch ends when its channel is closed (`Close`, answered `Closed`) or its connection ends. A connection may watch more than once (one ended and another begun needn't wait for the first one's `Closed`); every watch shares the one looking. At most 64 machines at once, this machine's own key left out. Refused on channel 0, as `Nearby` is: by a daemon whose `lan` is off (`lan = false` in config.toml), and by one running inside another program. Sent only to a daemon that says `"nearby-pushed"`. |
 | `Worktrees { id }` | Owner of the machine only (version 34, `"worktrees"`; A machine's worktrees, below). Reply `WorktreeList { id, searched_at, cut, now, generation, repositories }` (`"worktree-sizes"`): the linked worktrees of the repositories the daemon found under its home, each one's facts read with git as it answers and its size on disk where measured, and once more under the same `id` when any size was lacking. |
 | `RemoveWorktree { id, path, force, delete_branch }` | Owner of the machine only (version 34, `"worktrees"`). Removes the linked worktree at `path`, one the daemon lists, never a main checkout; `force` is git's `--force`, once; with `delete_branch` its branch is then deleted if git finds it merged. Reply `WorktreeRemoved { id, branch, generation }`, or an `Error` in git's words with nothing changed. |
+| `Ports { id }` | Owner of the machine only (0.1.7, `"ports"`, major 1 alone; A terminal's ports, above). Every TCP port this user's processes on the machine listen on, looked up now: reply `PortList { id, ports }`. A member is refused: `only an owner of this machine is told the ports its programs listen on`. |
 | `ChatWatch { id, session }` | Anyone with a role in `session` (version 39, `"chat"`; Chat in a session, below). Watches the session's chat as this connection's device, on a channel of its own: `ChatWatching { id, status, session, held }` there, then `ChatItem`, `ChatNews` and, as its last, `ChatEnded`. One asked for as its session ends is refused `NoSession` or ends `ChatEnded(SessionEnded)`, never left waiting. Refused on channel 0. |
 | `ChatOpen { id, session, public_state }` | Anyone with a role (version 39). Opens the session's chat with the public state of a chat this device made, naming this machine's relay identity: `Done`, or `ChatRefused` (`AlreadyOpen`, `Invalid`, `TooBig`, `OwnersOnly`, `NotNext` for an id not beginning with the session's `next`, `NotKept`, `Waits`). |
 | `ChatPost { id, session, post }` | A device in the session's chat (version 39): `ChatPost::ToChat(bytes)`, `Add { commit, welcome }` or `History { to, piece }`. `ChatPosted { id, order, at }` once it is held for every device it is for, or `ChatRefused` with nothing passed on: a message while the relay's request to remove a device waits for its commit `CommitFirst { epoch }`, a commit that adds, removes and carries nothing `EmptyCommit`, a message or piece of history the machine has no room for `MachineFull { most }` (Held and kept, below). |
@@ -1320,6 +1323,7 @@ Invites (Joining with a key code, below):
 | `NearbyEnded { why }` | Version 30, on a watch's channel, its last message but `Closed`: the daemon's looking ended by itself, and why in its words (what looks on the network for it stopped: the mDNS responder went, or stopped telling a looking that fell too far behind). None of the machines it told is known any more. The client closes the channel (`Close`, answered `Closed`), and may watch again: the daemon then looks afresh, with a fresh responder if the old one went. |
 | `WorktreeList { id, searched_at, cut, now, generation, repositories }` | Version 34, `"worktrees"`: the answer to `Worktrees` (A machine's worktrees, below). From version 35 (`"worktree-sizes"`) it holds linked worktrees only, each with its `size`, and is sent a second time with the same `id`, unasked, when the first lacked a size. |
 | `WorktreeRemoved { id, branch, generation }` | Version 34, `"worktrees"`: the answer to `RemoveWorktree`: the worktree is removed, and `branch` (`BranchOutcome`) says what became of its branch: `NotAsked`, `Deleted { branch }` or `Kept { branch, reason }`. `generation` places it among the daemon's lists (A machine's worktrees, "Lists and removals in order"). |
+| `PortList { id, ports }` | 0.1.7, `"ports"`, major 1 alone: the answer to `Ports`, every port as `Port { port, address }`, by port then address, at most 256. |
 | `ChatWatching { id, status, session, held }` | Version 39, `"chat"`: the answer to `ChatWatch`, on the watch's new channel: `ChatStatus { chat }`, `chat` a `ChatNow`: `Open { relay, info }`, `None { relay, next }` or `Waits { why, waited }` (Chat in a session, below), the session's id however the request named it (what a client keeps the chat by), and `held`, the order of the newest item held for this device that it hasn't taken (0 for none). |
 | `ChatItem(ChatItem { order, at, what })` | Version 39, on a chat's watch: something held for this device: `ChatPassed::ToChat`, `Welcome` or `History`. It comes again on the device's next watch until said taken (`ChatTaken`). |
 | `ChatNews(status)` | Version 39, on a chat's watch: the chat's status for this device changed. |
@@ -1758,6 +1762,125 @@ list.
   the session with no terminals. Legacy carries none of it: its bytes are
   unchanged.
 
+### Forwards
+
+A **forward** opens a port of one of this home's machines on this
+device: this device's daemon listens on its own loopback and carries each
+TCP connection to the machine's (The forward connection, below). A
+forward is the daemon's, so it outlives the client that asked for it.
+
+- **Asked on this machine's socket, by an Owner**: in major 1 only,
+  `Forward { machine, port, local }`, `StopForward { machine, port }` and
+  `Forwards {}` (`yori.client.m1`, numbers 360 to 362). A connection
+  from the network is refused (`forwards are opened by an owner of this
+  machine, on it, never over the network`), as is a member. While the
+  daemon hands over, `Forward` and `StopForward` are refused (`the daemon
+  is restarting; try again in a moment`), as every request that changes
+  what it holds is.
+- **`Forward`**: `machine` is a name or fingerprint as `yori machines`
+  takes it; `port` 1 to 65535. The daemon binds `127.0.0.1` and `::1`
+  here (each it can; never another address): at `local` when given
+  (taken there is refused: `port 8080 is taken here: <what the system
+  said>`), else at `port` when free here, else at a port the system
+  picks. A port another program listens at on any address of this
+  device, the wildcard address too, is taken. It then tries the machine's port once over the forward
+  connection, and serves what arrives only once that answered. The try
+  is a TCP connection as any the forward carries, ended as a client with
+  nothing to say ends one: this end's stream finished as soon as the
+  machine answered, so its server sees a half-close, and whatever it
+  sends (a greeting) read and let go until it closes too, within 10 s
+  and 16 KiB, or the try is reset then: a port that streams as soon as
+  it is connected (a camera's, a log's) costs the link 16 KiB, not 10 s
+  of its bytes. Its server sees an ordinary close, never a
+  reset (one some servers log, or die of writing to). Answered
+  `Forwarded { forward, elsewhere }`, `elsewhere` saying why it listens
+  at another port than the machine's when no `local` was asked for. A
+  forward held already, or opened by another request meanwhile, is given
+  as it is, with no `elsewhere` (`build:3000 is forwarded at port 3001
+  here already` if `local` names another).
+- **Refusals**, each in the daemon's words: `no machine is called
+  "build"`, `nothing listens on build:3000`, `build:3000 can't be
+  reached: …`, `build refused the forward: only an owner of this machine
+  can open its ports`, `build isn't answering: …`, and the local port's.
+- **`StopForward`**: `machine` as the forward's list names it, or as
+  `Forward` takes it. It stops listening and resets its TCP connections
+  at both ends, so a transfer it cuts short never looks finished;
+  answered `Done`, or refused `build:3000 isn't forwarded here`.
+- **A machine this home dials no more** (`MachineRemove`): its forwards
+  are stopped, as `StopForward` stops them, before the removal is
+  answered.
+- **`Forwards`**: answered `ForwardList { forwards }`, each a
+  `ForwardInfo { machine, key, port, local, listening }`: the machine's
+  name in this home (its short fingerprint when it has none), its key,
+  the port there and here, and whether the port listened when the
+  machine last answered a TCP connection to it: found as each answer
+  comes (the machine took it, or refused it with nothing listening
+  there), in the order they come, however long each connection lasts
+  after, so one that lasts (a websocket, a keep-alive) taken after a
+  server restarted says it listens at once, and a connection to a server
+  that has gone ending later changes nothing. A forward whose port doesn't listen stays,
+  and each TCP connection to it is reset at once, so a server that
+  restarts is reached at the same address.
+- **Told**: `forwards_changed` (a `ForwardList`, no id) to every
+  connection of an Owner on this socket whose hello listed `forward`,
+  once after its `Welcome`, then each time the list differs from the
+  last one told: a forward opened or stopped, or its port found
+  listening or not.
+- **Restart in place**: the forwards are saved in the restart state
+  (`restart.state`'s `forwards`), and the next daemon listens at the
+  same ports again (one taken by then at a port the system picks, said
+  in its log). A daemon that stops ends them.
+- **Capability**: `forward` (release 0.1.7), registered for the client
+  protocol.
+
+### A terminal's ports
+
+The daemon tells an Owner of the machine the TCP ports each terminal's
+programs listen on, so a client offers them without asking on a timer
+(D27). Nothing of them is told to a member, nor looked up for one.
+
+- **What is told.** Each listed terminal's `ports`: every TCP port a
+  process of the terminal listens on, IPv4 or IPv6, with the address it
+  listens at (`Port { port, address }`, the address 4 or 16 bytes, all
+  zeros for every address), by port then address, at most 256. A
+  terminal's processes are those in its cgroup (at most 4096, its cap),
+  else its program and every process descended from it, its program as
+  the daemon started it or its holder says it; else, while neither says
+  it, those carrying its terminal token (sessions.md, Lifetime); none
+  once its program has ended. A lookup that finds more than 4096 fails
+  rather than tell part. Never told: a server run under `sudo` (another
+  user's process), a port Docker publishes (its daemon's), a process
+  that leaves the program's tree without a cgroup (its parent ended, as
+  `(server &)` and `setsid` leave it), and one moved out of the
+  terminal's cgroup (`systemd-run --scope`). In each snapshot and
+  listing to an Owner of the machine;
+  when they change, as `TerminalPorts` to an Owner's subscription whose
+  hello listed `"ports"` (another Owner's client is sent the terminal's
+  listing in its place, below).
+- **When it looks.** A quarter of a second after its program starts or
+  writes output (a server says it is ready as it starts listening); at
+  once as the daemon takes a running one over (adopted across a restart,
+  or its holder reached again); and at once when a process holding
+  one of its ports ends; at most once a quarter second for each terminal (`timers`'
+  `ports_look_after`). Never on a timer: an idle machine looks nothing
+  up. On Linux it reads the listening sockets through the kernel's socket
+  diagnostics (netlink `sock_diag`) and matches their inodes to the
+  terminal's processes' open descriptors (`/proc/<pid>/fd`); on macOS it
+  reads each process's sockets through libproc. Every descriptor of the
+  terminal's processes is read. A lookup that fails tells nothing: the
+  ports told stand, the processes holding them stay watched, and the
+  next look tries again. Failures are said in the daemon's log, a
+  different one at once, the same one again at most once a minute.
+- **`Ports { id }`.** An Owner of the machine only (a member is refused:
+  `only an owner of this machine is told the ports its programs listen
+  on`): every TCP port this user's processes on the machine listen on,
+  in a terminal or not, looked up as it is asked: `PortList { id, ports }`.
+- **A peer that doesn't know them.** A client that doesn't list `"ports"`
+  is never sent `TerminalPorts`. An Owner's is sent, under its `seq`, the
+  terminal's `Terminal` change in its place (its listing as it is then),
+  so its numbering has no gap: a client of 0.1.6 or earlier skips the listing's
+  `ports`, and legacy carries none.
+
 ### Capabilities
 
 `Welcome` lists **capabilities**, feature strings a client checks for
@@ -1837,9 +1960,13 @@ files a daemon didn't read, above), told only to a client that lists it,
 `"checked-end"` (0.1.4: `EndChecked` and what it answers, A checked
 end, above; a daemon lists it, and what it adds to the listing, the
 removal and the history is sent to every client of major 1, which an
-older one skips), and `"not-there"` (0.1.4: `Refusal { not_there }`,
+older one skips), `"not-there"` (0.1.4: `Refusal { not_there }`,
 nothing at a listing's or a read's path, Exec, files and put, below),
-sent only to a client that lists it; any other is told the same in words.
+sent only to a client that lists it (any other is told the same in words),
+`"forward"` (0.1.7: the forward requests and their news, Forwards,
+above), and `"ports"` (0.1.7: `TerminalInfo::ports`, the change
+`TerminalPorts`, and `Ports`; A terminal's ports, above), whose change is
+told only to a client that lists it.
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate
@@ -2989,7 +3116,7 @@ on, in order, instead of asking again and again.
   (Structure, below), kept current by `Change::Shared`, and `terminals:
   [TerminalInfo]` in start order: `{ id, number, name?, command, folder?,
   title?, cols, rows, state, approximate, cap_hit, keep, program?,
-  started_by?, agent?, parent?, conversation? }`. `folder` is the one
+  started_by?, agent?, parent?, conversation?, ports }`. `folder` is the one
   the program last reported (OSC 7), else the one its foreground process
   is in as the system says (`/proc/<pid>/cwd` on Linux, `proc_pidinfo`'s
   `PROC_PIDVNODEPATHINFO` on macOS; read by its holder with its
@@ -3022,7 +3149,10 @@ on, in order, instead of asking again and again.
   once it has ended or was lost. The daemon keeps it with the terminal's
   record across a planned restart; a kept terminal that comes back as a
   shell comes back without it. A client tells from it, never by itself,
-  whether a conversation runs on the machine. `agent` (version 23) is its
+  whether a conversation runs on the machine. `ports` (0.1.7, major 1
+  alone) are the TCP ports its processes listen on, to an Owner of the
+  machine only, and empty to anyone else (A terminal's ports, above).
+  `agent` (version 23) is its
   program's own status record, as `AgentStatus` has it and more, for
   everyone who may see the terminal, attached or not: `AgentInfo { state,
   needs?, app?, title?, msg?, progress?, turn, since, seen, asked_at?,
@@ -3090,7 +3220,11 @@ on, in order, instead of asking again and again.
   only when what `Machines` answers changed (a store written with the
   same machines sends none; nor does one in which only when a machine
   was last reached moved, `seen_ago`, version 28). It takes a `seq` and is kept for resuming
-  like any other change. That who has access to this machine changed
+  like any other change. `TerminalPorts { session, terminal, ports }`
+  (0.1.7, `"ports"`, major 1 alone): a listed terminal's ports changed,
+  whole; only to a subscription of an Owner of the machine whose hello
+  listed `"ports"`, taking a `seq` like `Machines` (A terminal's ports,
+  above). That who has access to this machine changed
   is no change and takes no `seq` (version 20, `"access-news"`):
   `AccessChanged`, sent on channel 0 by the subscription's sender, as
   `Trust` and `Invites` would answer it (a device or member added, removed
@@ -3596,11 +3730,12 @@ relay", "Who is at a relay, and who is dialed through one").
     and takes no early data, so every connection is a full handshake.
   - **ALPN**: `yori` for the client protocol, `yori-pair` for
     pairing and joining (The pairing exchange, below), `yori-move` for a
-    move (Direct paths, below). The major is in each name: `yori/1`,
+    move (Direct paths, below), `yori-forward/1` for a forward connection
+    (The forward connection, below; major 1 alone). The major is in each name: `yori/1`,
     `yori-movable/1`, `yori-pair/1` and `yori-move/1` are major 1's,
     `yori`, `yori-movable`, `yori-pair` and `yori-move` legacy's. A
     listener lists `yori-movable/1, yori/1, yori-movable, yori,
-    yori-pair/1, yori-pair, yori-move/1, yori-move, yori-majors`, and its
+    yori-pair/1, yori-pair, yori-move/1, yori-move, yori-forward/1, yori-majors`, and its
     order decides (the first of its names the dialer offered), so the
     newest major both speak wins with no retry. A dialer offers one
     purpose's names, newest first, then `yori-majors`, settled on only
@@ -3671,7 +3806,11 @@ relay", "Who is at a relay, and who is dialed through one").
     go direct, never passed on: "Going direct", below; on those
     connections `crates/net` also frames the stream beneath the
     protocol's frames); receive windows 4 MiB per stream and 8 MiB
-    per connection, send window 8 MiB.
+    per connection at the dialer, 16 MiB per stream and 4 MiB per
+    connection at the listener (whose stream window is a forward
+    connection's, set before the handshake names the protocol: Forwards,
+    Its transport), so the one stream holds at most 4 MiB unread either
+    way; send window 8 MiB.
   - **Limits**: at most 32 handshakes in progress and 4 from one
     address; past 8 in all, or past 4 from one address, a dialer whose
     address isn't proved must first prove it (QUIC's Retry), so Initials
@@ -3861,6 +4000,95 @@ relay", "Who is at a relay, and who is dialed through one").
       once it has, or at quinn's own loss probe, not yet backed off, if that
       is sooner (1.2 s after the client heard the daemon again, written 1 s
       before the heal).
+  - **A forward connection yields** (gate M8f, Q4): its congestion
+    control is the daemon's own, `yori_net::quic::Yields`, delay-based
+    in the shape of the IETF's LEDBAT++, so a forward uses what the path
+    has spare and leaves no queue at the bottleneck for a keystroke to
+    wait in. It keeps the queueing delay it adds near a 5 ms target
+    (`YIELDING_TARGET`):
+    - **What it measures.** Each acknowledgement's round trip. The
+      *base* is the least of the current slowdown cycle and the one
+      before it. A *measurement* is the least round trip from a moment
+      on, over a quarter round trip and 32 samples; less the base, the
+      queue. Noise only adds to a round trip, so the least of enough
+      samples is what the queue adds; a busy machine's scheduling (a
+      median 4.5 ms a sample at load 24 on 12 CPUs, 1.4 ms the least of
+      32) passes for little queue. Fewer samples, over a whole round
+      trip, tell only room (a queue under a quarter of the target, which
+      noise can't make up) or a queue over twice the target (acted on at
+      once); a queue between waits for 32, however many round trips that
+      takes. Through a relay the least of one round trip's few samples
+      read 1 to 7 ms with nothing queued, and a forward deciding on them
+      crawled (gate M8f, Open during build row 1).
+    - **Every decision on a fresh measurement.** After each change of
+      the window it measures again from a round trip on, once what is
+      sent under the new window comes back: it never acts twice on the
+      queue one window built. On a path of a millisecond, deciding on
+      each round trip's samples instead grew the window from 2 to 655
+      packets before the queue it built showed, by then the whole 200 ms
+      buffer.
+    - **Probing**, from the start and whenever the queue reads empty
+      twice with no bigger window known: half the window more each
+      measurement while it is full, measured once the queue that growth
+      builds is all there (a round trip and three quarters on), until the
+      queue reads a quarter of the target; then what is over the target
+      goes at once.
+    - **Steady**, toward the target: above it, the window loses the
+      excess queue's share of it (at most half); under it and full, it
+      gains half the room left's share; with the queue empty (under a
+      quarter of the target), it goes back at once to the biggest window
+      measured to queue nothing since the last loss (a flow that shared
+      the path has gone), or gains all the room.
+    - **A queue not its own**: when the window is at its least, or a cut
+      by the excess leaves most of a queue over twice the target, the
+      queue is another flow's, or the path grew longer. It slows down to
+      measure the base again, keeping the window it knew, and goes back
+      to it once the queue reads empty: once the other flow has gone, or
+      after two slowdowns in a row, which learn a longer path.
+    - **Slowdowns**: two round trips after probing ends, the window
+      drops to two packets for two round trips, emptying its own queue
+      so the base is measured again (it never creeps up on its own
+      queue), then doubles back to the window that queued nothing. The
+      next comes 19 times as long after the last one ended as it lasted
+      (LEDBAT++ waits 9: 19 keeps a lone forward over nine tenths of the
+      link).
+    - **Loss** halves the window, once for what was in flight, and
+      forgets the window it knew; persistent congestion takes it to two
+      packets.
+    - **After an outage** it is let nothing past its window: not the
+      128 KiB a session's connection is let send once the other end is
+      heard again (After an outage, above), which went into the path's
+      bottleneck as the terminals' keys went again (at 2 Mbit/s, a
+      keystroke waited 195 ms behind it after a 15 s outage, against 5 ms
+      without it). Its probes still go, two datagrams as quinn's own loss
+      probe sends past the window, only sooner: with none, a forward sent
+      nothing for as long again as the outage lasted, until that loss
+      probe's backed-off timer fired.
+    - **Every packet acknowledged at once.** By default an end waits up
+      to 25 ms to acknowledge a lone packet, and once the window is small
+      every round trip measured would be that much longer; through a
+      relay a forward carried less, and less evenly, without it (gate
+      M8f, Open during build row 2). So each end asks the other, with
+      QUIC's acknowledgement frequency extension (which quinn speaks,
+      and advertises, at both ends), to acknowledge every packet as it
+      comes. A listener chooses its transport before the handshake names
+      the protocol, so every connection of Yori's asks, at both ends: a
+      session's connection then acknowledges each packet rather than
+      each second one, some 2% more bytes the other way during bulk
+      output.
+
+    Against a bulk flow under the usual controller on a shaped link
+    (20 Mbit/s, a 200 ms buffer), a keystroke waits a median 2 to 6 ms
+    and at most some 13 ms behind a forward at round trips of 1 to 60 ms,
+    direct and through a relay (where what waits on the device's own
+    connection to the relay counts too), rather than 160 and 200 ms; and
+    on a simulated bottleneck of the same rate a lone forward carries
+    over nine tenths of what a plain connection does, and the link again
+    within two seconds of a route growing longer or a second of another
+    flow ending (the measurements: gate M8f, Open during build rows 1 and
+    4; the tests: `yori-net`'s `yielding` tests, in `just slow-tests`,
+    and the controller's own). An older peer needs nothing new: it acknowledges as
+    asked, and a forward connection is new in itself.
   - **Where it listens**: one UDP port, `network.port` (4710), on
     `[::]` dual-stack (or `0.0.0.0` where IPv6 isn't there), or only on
     `network.listen`'s addresses; only while someone may be let in (a
@@ -4007,7 +4235,7 @@ relay", "Who is at a relay, and who is dialed through one").
       "on": true }`. With `on`, everything that dials the machine with
       the home's key (the app's clients, `yori … --on`, `yori
       machines`) dials its addresses and its relay at once, expecting
-      its key (`yori_client::reach::dial`); without, only its addresses, as
+      its key (`yori_relay_client::Dialed`); without, only its addresses, as
       before relays. A client already connected reads the home's
       listing again before its next dial, and dials so from then on.
       `on` is set when the machine was added with a
@@ -4769,6 +4997,62 @@ relay", "Who is at a relay, and who is dialed through one").
     scenario harness's sets it; a `lan` that can't be read is off, and so
     is the LAN when `config.toml` itself can't be read or its `network`
     isn't a table (fail closed, as `listen`).
+
+### The forward connection (`yori-forward/1`)
+
+A forward (Forwards, above) is carried daemon to daemon on a QUIC
+connection of its own, from the device that holds it to the machine:
+never inside a connection on the client protocol, so what it carries
+never waits behind a terminal's bytes, or theirs behind it.
+
+- **Dialed as any dial to that machine**: at its addresses, raced with
+  its home relay while this home has the relay on for it, offering
+  `yori-forward/1` alone. One per machine, shared by every forward to
+  it, dialed when a forward is opened or a TCP connection arrives and
+  none is up. It never moves: when it ends (its network went, the
+  machine's daemon restarted), its TCP connections end with it, and the
+  next TCP connection dials a new one. The relay passes its packets as it
+  passes every connection's.
+- **Who is let in**: the key the handshake proved, as on `yori`, and then
+  only an Owner of the machine; any other is closed with code 1 and
+  `only an owner of this machine can open its ports`. One whose
+  ownership is taken away while connected is closed the same way, at
+  once, before the change that took it is answered.
+- **Its transport**: its own loss recovery and congestion window, its
+  controller chosen in one place at both ends
+  (`yori_net::quic::forward::congestion`): the one that yields to the
+  other connections on the path (A forward connection yields, above),
+  whichever end sends, a download from the machine or an upload to it;
+  receive windows of 16 MiB a stream and 64 MiB the
+  connection, and at most 1024 streams open at once. A listener can't
+  tell a forward connection from another before its handshake, so every
+  connection it accepts allows 16 MiB a stream, and 4 MiB the
+  connection until the machine lets a forward connection's key in,
+  which raises it to 64 MiB: the one stream of a connection on `yori`,
+  `yori-pair` or `yori-majors`, a stranger's included, holds at most
+  4 MiB unread, as before forwards. Asking the other end for an
+  acknowledgement after an outage (a `MAX_DATA` of one byte more, After
+  an outage, above) leaves each connection's window as it is.
+- **One bidirectional stream per TCP connection**, opened by the
+  dialer. It starts with a frame, a 4-byte big-endian length and a
+  `yori.forward.m1.Open { port }` (at most 64 bytes), naming a port from
+  1 to 65535 on the machine's loopback. The machine connects to
+  `127.0.0.1` and then `::1` at that port, never another address, and
+  answers `Opened {}` in a frame of the same shape; then each side's
+  stream carries the TCP connection's bytes as they are. A TCP
+  half-close is the stream's finish, and a TCP reset the stream's reset,
+  each way. A TCP connection given up before both ways finished (its
+  forward stopped, the forward connection ended or closed) is reset at
+  both ends, never finished, whatever it was waiting on.
+- **A port refused**: the machine resets the stream at once, before any
+  answer, with code 1 (nothing listens there: both addresses refused),
+  2 (it couldn't be reached otherwise) or 3 (the frame couldn't be
+  read, or named port 0); 0 is a TCP connection reset. The device then
+  resets its TCP connection, so the program that opened it is refused at
+  once.
+- **What is recorded**: each end's log counts forward connections, the
+  TCP connections each carried and their bytes, never an address, a
+  port or what was carried.
 
 ## The pairing exchange (`yori-pair`)
 

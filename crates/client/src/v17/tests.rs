@@ -30,6 +30,7 @@ fn terminal(id: u64, number: u32, name: Option<&str>) -> TerminalInfo {
         agent: None,
         parent: None,
         conversation: None,
+        ports: Vec::new(),
     }
 }
 

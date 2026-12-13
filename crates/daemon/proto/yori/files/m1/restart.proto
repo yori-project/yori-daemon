@@ -1,6 +1,6 @@
 // What a daemon saves for the next one as it hands over,
-// `state/restart.state`: every terminal's screen, and where its events
-// were.
+// `state/restart.state`: every terminal's screen, where its events
+// were, and the forwards it held.
 syntax = "proto3";
 
 package yori.files.m1;
@@ -16,6 +16,21 @@ message RestartFile {
   repeated HolderScreens holders = 3;
   // Present when the next daemon carries the events on.
   Carried events = 4;
+  // The forwards the daemon held, by machine: the next one listens for
+  // them again.
+  repeated ForwardedMachine forwards = 5;
+
+  // One machine's forwards, by its key (32 bytes).
+  message ForwardedMachine {
+    bytes key = 1 [(yori.key) = true];
+    repeated ForwardedPort ports = 2;
+
+    // One of its ports, 1 to 65535, and the port here it listened at.
+    message ForwardedPort {
+      uint32 port = 1 [(yori.key) = true];
+      uint32 local = 2;
+    }
+  }
 
   // The build that saved the file.
   message Build {

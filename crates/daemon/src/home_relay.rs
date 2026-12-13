@@ -179,15 +179,17 @@ impl Daemon {
     /// What an Owner of the machine is told by itself as it connects,
     /// before anything it asks is answered: the files this daemon didn't
     /// read (first, when its client asked for them), the latest release
-    /// and, on this machine, whether direct paths are on, each kept current
-    /// for as long as what this returns is kept; and this machine's home
-    /// relay.
+    /// and, on this machine, whether direct paths are on and its forwards
+    /// (when its client asked for them), each kept current for as long as
+    /// what this returns is kept; and this machine's home relay.
     pub(crate) async fn tell_what_owners_are_told(self: &Arc<Self>, conn: &Conn) -> Vec<crate::TaskGuard> {
         let telling_files = self.tell_files_not_read(conn).await;
         let telling_release = crate::release_check::tell(&self.latest_release, conn).await;
         self.tell_home_relay(conn).await;
         let telling_paths = self.tell_direct_paths(conn).await;
-        telling_files.into_iter().chain(telling_release).chain(telling_paths).collect()
+        let telling_forwards = self.tell_forwards(conn).await;
+        let telling = telling_files.into_iter().chain(telling_release).chain(telling_paths);
+        telling.chain(telling_forwards).collect()
     }
 
     /// Tell `conn` this machine's home relay, before anything it asks is
@@ -221,7 +223,7 @@ impl Daemon {
             bail!("how a machine is dialed is set by an owner of this machine, on it, never over the network");
         }
         let change = Change::read(change)?;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
         if self.store(|t| change.clone().apply(&mut t.clone(), &key))?? {
             self.write_trust(move |t| change.apply(t, &key).map(drop)).await?;
@@ -233,6 +235,17 @@ impl Daemon {
     /// another machine, in through this machine's home relay, or no
     /// longer.
     pub(crate) async fn reach_me(&self, conn: &Conn, on: bool) -> Result<()> {
+        let key = self.may_reach_me(conn, on)?;
+        let _one = self.trust.changing.lock().await;
+        if self.store(|t| t.clone().reach_through_relay(&key, on))?? {
+            self.write_trust(move |t| t.reach_through_relay(&key, on).map(drop)).await?;
+        }
+        Ok(())
+    }
+
+    /// The key of `conn`, which asks to reach this machine through its
+    /// home relay (`on`) or no longer: refused, saying why, unless it may.
+    fn may_reach_me(&self, conn: &Conn, on: bool) -> Result<PublicKey> {
         if !conn.grant.owns_machine() {
             bail!("only an owner of this machine can turn its relay on for their device");
         }
@@ -253,18 +266,14 @@ impl Daemon {
                  way here: turn it off from a network this machine can be reached on at its addresses"
             );
         }
-        let _one = self.changing_trust.lock().await;
-        if self.store(|t| t.clone().reach_through_relay(&key, on))?? {
-            self.write_trust(move |t| t.reach_through_relay(&key, on).map(drop)).await?;
-        }
-        Ok(())
+        Ok(key)
     }
 
     /// Whether `conn` reaches this machine through its relay: it came
     /// through it, and needs it even while its packets go direct, since its
     /// direct path is found through the relay and ends with it.
     fn reaches_through_relay(&self, conn: &Conn) -> bool {
-        let trusted = self.trusted.lock().unwrap();
+        let trusted = self.trust.let_in.lock().unwrap();
         let path = trusted.get(&conn.id).and_then(|trusted| trusted.path.as_ref());
         path.is_some_and(|path| matches!(path.remote(), Remote::Relayed { .. }))
     }

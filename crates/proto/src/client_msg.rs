@@ -7,7 +7,7 @@ mod request;
 
 use crate::{
     Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PersonId,
-    PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, relay,
+    PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, forwards, relay,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -963,5 +963,19 @@ pub enum ClientMsg {
         id: u64,
         terminal: String,
         others: Vec<PersonId>,
+    },
+    /// What a daemon is asked about forwards ([`forwards::ForwardAsk`]).
+    /// Major 1's alone: legacy can't say it, so it comes after every
+    /// variant legacy numbers.
+    #[serde(skip_serializing)]
+    Forwarding(forwards::ForwardAsk),
+
+    // Channel 0: ports, in major 1 alone.
+    /// Owner of the machine only. Every TCP port the user's programs on
+    /// the machine listen on, looked up now: reply `PortList`. A member is
+    /// refused.
+    #[serde(skip_serializing)]
+    Ports {
+        id: u64,
     },
 }

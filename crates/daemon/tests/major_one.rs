@@ -9,9 +9,9 @@
 //! before attaching (`history`) and each session's history
 //! (`session_history`); exec, files and put (`files`); what an agent
 //! asks, updates and leaving a session for good (`orchestration`); who
-//! is told the files not read (`files_not_read`); and nothing at a path a
-//! listing or a read named, told as a value (`not_there`). Every home a
-//! scratch one.
+//! is told the files not read (`files_not_read`), nothing at a path a
+//! listing or a read named, told as a value (`not_there`), and forwards
+//! between two daemons (`forwards`). Every home a scratch one.
 
 use bytes::Bytes;
 use std::sync::Arc;
@@ -35,6 +35,7 @@ mod build;
 mod checked_end;
 mod files;
 mod files_not_read;
+mod forwards;
 mod history;
 mod not_there;
 mod orchestration;

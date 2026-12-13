@@ -149,6 +149,20 @@ fn a_format_5_file_carries_no_events_and_its_screens_load_as_they_were() {
 }
 
 #[test]
+fn the_forwards_a_daemon_held_load_back_by_machine_and_port() {
+    let home = scratch();
+    let forward = |key, port, local| super::SavedForward { key: [key; 32], port, local };
+    let forwards = vec![forward(1, 3000, 3000), forward(2, 3000, 49152), forward(1, 8080, 8081)];
+    let held = Restart { forwards: forwards.clone(), ..restart() };
+    save_restart(&home, &held, &mut RestartKept::default()).unwrap();
+    let mut read = read_value(load_restart(&home)).forwards;
+    read.sort_by_key(|f| (f.key, f.port));
+    let mut wanted = forwards;
+    wanted.sort_by_key(|f| (f.key, f.port));
+    assert_eq!(read, wanted);
+}
+
+#[test]
 fn saved_screens_load_back_and_are_private() {
     use std::os::unix::fs::PermissionsExt as _;
     let home = scratch();

@@ -8,8 +8,8 @@ use crate::{
     Again, AgentStatus, AskOutcome, BranchOutcome, Change, ChatEnd, ChatItem, ChatRefusal, ChatStatus, ControlMove,
     DaemonStatus, DirectPaths, EndedSession, Entry, ExecEnd, FileInfo, FilesNotRead, Fingerprint, HistoryEntry,
     InviteEnd, InviteInfo, JoinOutcome, KeyInfo, LimitsStatus, MachineInfo, NearbyMachine, NetStatus, Notice, PairCode,
-    PairEnd, PairingInfo, Person, Pins, Placed, Presence, Refusal, Repository, ScreenText, SessionInfo, Stream,
-    TrustInfo, TrustedDevice, Untrusted, UpdateReport, relay,
+    PairEnd, PairingInfo, Person, Pins, Placed, Port, Presence, Refusal, Repository, ScreenText, SessionInfo, Stream,
+    TrustInfo, TrustedDevice, Untrusted, UpdateReport, forwards, relay,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -422,4 +422,13 @@ pub enum ServerMsg {
     /// [`FilesNotRead`] says. Major 1's alone: legacy can't say it.
     #[serde(skip_serializing)]
     FilesNotRead(FilesNotRead),
+    /// What a daemon tells about forwards ([`forwards::ForwardTold`]).
+    /// Major 1's alone: legacy can't say it.
+    #[serde(skip_serializing)]
+    Forwarding(forwards::ForwardTold),
+    /// The answer to `Ports`: every TCP port the user's programs on the
+    /// machine listen on, by port, at most [`MAX_PORTS`](crate::MAX_PORTS).
+    /// Major 1's alone: legacy can't say it.
+    #[serde(skip_serializing)]
+    PortList { id: u64, ports: Vec<Port> },
 }

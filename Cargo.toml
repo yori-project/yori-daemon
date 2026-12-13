@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema", "crates/golden"]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
@@ -15,7 +15,7 @@ yori-version = { path = "crates/version", version = "0.1" }
 yori-proto = { path = "crates/proto", version = "0.1" }
 yori-net = { path = "crates/net", version = "0.1" }
 yori-chat = { path = "crates/chat", version = "0.1" }
-yori-relay-protocol = { version = "0.2" }
+yori-relay-protocol = { version = "0.2.1" }
 yori-relay-client = { path = "crates/relay-client", version = "0.1" }
 yori-test-relay = { path = "crates/test-relay" }
 yori-release = { path = "crates/release", version = "0.1" }
@@ -139,3 +139,13 @@ debug = false
 # builds too.
 [profile.dev.package.yori-build-id]
 opt-level = 3
+
+# QUIC framing and TLS/AEAD crypto run on every packet in the shaped-link
+# and relayed tests: unoptimised debug builds add several milliseconds of
+# per-packet CPU latency across relayed hops (and shift by ~7 ms when an
+# idle VM downclocks), which a 5 ms yielding controller reads as a queue.
+[profile.dev.package.quinn-proto]
+opt-level = 2
+
+[profile.dev.package.ring]
+opt-level = 2

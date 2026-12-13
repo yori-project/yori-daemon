@@ -6,9 +6,9 @@ use crate::Conn;
 use anyhow::{Context as _, Result, bail};
 use std::time::Duration;
 use yori_client::Dials;
-use yori_client::reach::dial::Dialed;
 use yori_net::quic::{ALPN, Connection, Dialer, Ended, Timers};
 use yori_proto::{ClientMsg, MachineInfo};
+use yori_relay_client::Dialed;
 
 /// Dial `m` with this home's key and say hello there. A refusal is kept
 /// by this home's daemon (`told`), and so is getting in, which it keeps as

@@ -22,6 +22,7 @@ fn terminal(id: u64, number: u32) -> TerminalInfo {
         agent: None,
         parent: None,
         conversation: None,
+        ports: Vec::new(),
     }
 }
 

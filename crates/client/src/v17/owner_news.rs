@@ -2,8 +2,9 @@
 //! `Welcome` and as it changes: the files it didn't read
 //! ([`super::files_not_read`]), the latest release ([`super::release`]),
 //! its home relay ([`super::home_relay`]) and, on this machine, whether
-//! it goes direct ([`super::direct_paths`]). Kept here as it was told,
-//! but the files, which go with the connection that said them
+//! it goes direct ([`super::direct_paths`]) and the forwards it holds
+//! ([`super::forwards`]). Kept here as it was told, but the files and the
+//! forwards, which go with the connection that said them
 //! ([`super::said`]).
 
 use super::Core;
@@ -39,6 +40,7 @@ impl Core {
         self.told_of_a_release(msg);
         self.told_its_home_relay(msg);
         self.told_its_direct_paths(msg);
+        self.told_of_forwards(link, msg);
         self.told_files_not_read(link, msg);
     }
 }

@@ -2,7 +2,7 @@
 //! own, each `yori-pair` connection that arrives taken through the window's
 //! limits one attempt at a time, and the window's end.
 
-use super::accept::Reached;
+use super::accept::{Arrived, Reached};
 use super::unfinished::Unfinished;
 use super::{
     Arrival, Arriving, FAILURES, MAX_RECENT, Telling, WINDOW, Window, WindowGuard, close_wait, pairing_owner_only,
@@ -242,7 +242,7 @@ async fn run_window(
         };
         let Some(d) = daemon.upgrade() else { return };
         let from = conn.remote();
-        let attempt = d.accept_attempt(&conn, read, since, &telling, &mut answers).await;
+        let attempt = d.accept_attempt(&conn, Arrived { read, since }, &telling, &mut answers).await;
         let reached = attempt.as_ref().err().map(|(reached, _)| *reached);
         let closes = d.attempt_done(guard.serial, source, reached);
         // The connection is closed once the other end has read the last

@@ -1,0 +1,31 @@
+// Ports: the TCP ports a machine's programs listen on, as its daemon reads
+// them from its own system and tells an Owner of the machine alone: each
+// terminal's in its listing (`TerminalInfo.ports`) and as they change
+// (`Change.ports`), and every port the user's programs listen on when asked.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// A TCP port a program listens on, at the address it listens at.
+message Port {
+  // From 1 to 65535.
+  uint32 port = 1;
+  // 4 bytes for IPv4, 16 for IPv6; all zeros for every address.
+  bytes address = 2;
+}
+
+// Owner of the machine only. Every TCP port the user's programs on the
+// machine listen on, looked up now: answered `PortList`.
+message Ports {}
+
+// The answer to `Ports`.
+message PortList {
+  repeated Port ports = 1;
+}
+
+// A terminal's ports are these now, whole.
+message TerminalPorts {
+  uint64 session = 1;
+  uint64 terminal = 2;
+  repeated Port ports = 3;
+}

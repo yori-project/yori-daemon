@@ -116,7 +116,7 @@ impl Daemon {
         let Proved { invite, waiter, join, name } = proved;
         let join = *join;
         let (peer, came) = (joiner.peer(), PeerRelay::of(joiner, None));
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         // Until every connection with the key has been told.
         let changing = self.changing_key(&peer);
         let (id, key, called) = (invite.id, peer, name.to_string());
@@ -133,7 +133,8 @@ impl Daemon {
             }
         };
         let trusted = self.identity.trusted(&peer);
-        let live: Vec<TrustedConn> = self.trusted.lock().unwrap().values().filter(|c| c.key == peer).cloned().collect();
+        let live: Vec<TrustedConn> =
+            self.trust.let_in.lock().unwrap().values().filter(|c| c.key == peer).cloned().collect();
         futures_util::future::join_all(live.into_iter().map(|c| self.apply_trust(c, trusted.as_ref()))).await;
         drop(changing);
         drop(_one);

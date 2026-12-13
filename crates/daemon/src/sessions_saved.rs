@@ -114,7 +114,7 @@ impl Daemon {
         let me = self.me.upgrade().context("the daemon is stopping")?;
         tokio::task::spawn_blocking(move || {
             let _writing = me.writes.begin().context("the daemon has stopped writing its state")?;
-            let _one = me.writing_sessions.lock().unwrap();
+            let _one = me.state_files.sessions.writing.lock().unwrap();
             me.stops.before_writing();
             me.write_sessions(patch)?;
             me.stops.before_applying();
@@ -134,10 +134,10 @@ impl Daemon {
     /// when the file is a later release's (or couldn't be moved aside).
     fn write_sessions(&self, patch: impl FnOnce(&mut state::SessionsFile)) -> Result<()> {
         let Some(home) = &self.config.home else { return Ok(()) };
-        if self.sessions_sealed.load(Ordering::SeqCst) {
+        if self.state_files.sessions.sealed.load(Ordering::SeqCst) {
             bail!("this daemon has handed over to the next one, which keeps the sessions now");
         }
-        if self.sessions_left_alone.load(Ordering::SeqCst) {
+        if self.state_files.sessions.left_alone.load(Ordering::SeqCst) {
             bail!(
                 "{} is left as it is (a later release wrote it, or it couldn't be read), so sessions can't change now",
                 state::sessions_file(home).display()
@@ -152,7 +152,7 @@ impl Daemon {
         if left_out > 0 {
             log!(self.config.log, "yori: the sessions file is full: {left_out} terminal(s) aren't kept in it");
         }
-        let replaced = state::save_sessions(home, &file, &mut self.sessions_kept.lock().unwrap())
+        let replaced = state::save_sessions(home, &file, &mut self.state_files.sessions.kept.lock().unwrap())
             .context("the sessions couldn't be written down")?;
         say_replaced(&self.config.log, "the sessions file", &replaced);
         Ok(())
@@ -163,7 +163,7 @@ impl Daemon {
     /// has no terminal of it: after the others, in the order read, with
     /// its name, and none of this release's terminals.
     fn hold_later_releases_sessions(&self, file: &mut state::SessionsFile) {
-        let holding = self.sessions_kept.lock().unwrap().sessions_holding_kept_whole().clone();
+        let holding = self.state_files.sessions.kept.lock().unwrap().sessions_holding_kept_whole().clone();
         let read = self.kept_sessions.lock().unwrap();
         let mut held: Vec<_> = holding
             .into_iter()
@@ -181,13 +181,13 @@ impl Daemon {
     /// screens are saved, so a handover that fails before this writes on.
     pub(crate) fn seal_sessions(&self) {
         let Some(_writing) = self.writes.begin() else { return };
-        let _one = self.writing_sessions.lock().unwrap();
-        if !self.sessions_left_alone.load(Ordering::SeqCst)
+        let _one = self.state_files.sessions.writing.lock().unwrap();
+        if !self.state_files.sessions.left_alone.load(Ordering::SeqCst)
             && let Err(e) = self.write_sessions(|_| {})
         {
             log!(self.config.log, "yori: the sessions couldn't be kept: {e:#}");
         }
-        self.sessions_sealed.store(true, Ordering::SeqCst);
+        self.state_files.sessions.sealed.store(true, Ordering::SeqCst);
     }
 
     /// Write the sessions (off the async threads), unless this daemon has
@@ -196,18 +196,18 @@ impl Daemon {
     /// newest.
     pub(crate) fn save_sessions(&self) {
         if self.config.home.is_none()
-            || self.sessions_left_alone.load(Ordering::SeqCst)
+            || self.state_files.sessions.left_alone.load(Ordering::SeqCst)
             || !test_hooks::settings::background_writes(&self.config)
         {
             return;
         }
-        if self.sessions_due.swap(true, Ordering::SeqCst) {
+        if self.state_files.sessions.due.swap(true, Ordering::SeqCst) {
             return;
         }
         let me = self.me.clone();
         tokio::task::spawn_blocking(move || {
             if let Some(d) = me.upgrade() {
-                d.sessions_due.store(false, Ordering::SeqCst);
+                d.state_files.sessions.due.store(false, Ordering::SeqCst);
                 d.save_sessions_now();
             }
         });
@@ -218,14 +218,14 @@ impl Daemon {
     /// or once the daemon has stopped writing.
     pub(crate) fn save_sessions_now(&self) {
         if self.config.home.is_none()
-            || self.sessions_left_alone.load(Ordering::SeqCst)
-            || self.sessions_sealed.load(Ordering::SeqCst)
+            || self.state_files.sessions.left_alone.load(Ordering::SeqCst)
+            || self.state_files.sessions.sealed.load(Ordering::SeqCst)
         {
             return;
         }
         let Some(_writing) = self.writes.begin() else { return };
-        let _one = self.writing_sessions.lock().unwrap();
-        if self.sessions_sealed.load(Ordering::SeqCst) {
+        let _one = self.state_files.sessions.writing.lock().unwrap();
+        if self.state_files.sessions.sealed.load(Ordering::SeqCst) {
             return;
         }
         if let Err(e) = self.write_sessions(|_| {}) {
@@ -244,11 +244,11 @@ impl Daemon {
     /// those whose terminals still run, which came back through their
     /// records.
     pub(crate) fn sessions_there(&self) -> Option<BTreeSet<u64>> {
-        if self.sessions_of_a_later_release.load(Ordering::SeqCst) {
+        if self.state_files.sessions.of_a_later_release.load(Ordering::SeqCst) {
             return None;
         }
         let mut there: BTreeSet<u64> = self.sessions.lock().unwrap().iter().map(|s| s.id).collect();
-        there.extend(self.sessions_kept.lock().unwrap().sessions_holding_kept_whole());
+        there.extend(self.state_files.sessions.kept.lock().unwrap().sessions_holding_kept_whole());
         Some(there)
     }
 
@@ -277,12 +277,12 @@ impl Daemon {
             Ok(state::Loaded::None) => migrated,
             Ok(state::Loaded::Read { value, kept, .. }) => {
                 self.say_not_understood(&state::sessions_file(home), kept.not_understood());
-                *self.sessions_kept.lock().unwrap() = kept;
+                *self.state_files.sessions.kept.lock().unwrap() = kept;
                 if value.sessions.is_empty() { migrated } else { value.sessions }
             }
             Ok(state::Loaded::LeftAlone(file)) => {
-                self.sessions_left_alone.store(true, Ordering::SeqCst);
-                self.sessions_of_a_later_release.store(true, Ordering::SeqCst);
+                self.state_files.sessions.left_alone.store(true, Ordering::SeqCst);
+                self.state_files.sessions.of_a_later_release.store(true, Ordering::SeqCst);
                 let why = self.note_left_alone(file);
                 log!(
                     self.config.log,
@@ -334,7 +334,7 @@ impl Daemon {
                 self.note_set_aside(state::sessions_kind(), Some(&aside));
             }
             Err(moving) => {
-                self.sessions_left_alone.store(true, Ordering::SeqCst);
+                self.state_files.sessions.left_alone.store(true, Ordering::SeqCst);
                 log!(
                     self.config.log,
                     "yori: {} is damaged ({e:#}) and can't be moved aside ({moving:#}), so it is left as it is and \

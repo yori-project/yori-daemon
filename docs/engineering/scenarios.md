@@ -443,6 +443,11 @@ link does is what the network did:
 - `link.loss(percent)?` drops that share of each way's datagrams, at
   random from the run's seed (the same datagrams of the same traffic for
   a given seed).
+- `link.rate(bits_per_second)?` puts a bottleneck on each way: datagrams
+  pass it one after another at that rate, with their IP and UDP headers,
+  before their latency, and what comes faster waits in the way's queue.
+  `link.waits_at_the_bottleneck(&studio)?` says how long what studio
+  sends now would wait there: exact, however busy the host is.
 - `link.partition()?` cuts both ways and `link.partition_from(&studio)?`
   only what studio sends; `link.heal()?` lets datagrams through again
   (latency and loss stay), and `link.clear()?` takes everything off.
@@ -912,6 +917,20 @@ Tagged `restart`, `released`, `protocol`; milestone M9d.
     holds, kept across the crossing, joins this story in the round that
     finishes it, with the structure and pins task.
 
+**S-147 notes.** In `scenarios/ports.rs`, tagged `fast`, `ports` and
+`protocol`. Alice owns the in-process studio and starts `dev`, a shell;
+Kai joins it as an editor; both attach. Neither is told a port. Alice
+starts `yori-fake-server` in the shell: its port is told to her within a
+second (the promise; the story waits five times it), in her
+subscription's listing. Then nothing happens for two seconds, and the
+daemon's count of lookups (`Daemon::port_lookups`, for tests only, in no
+protocol) stays put, though the server's end is watched; the count is
+read after two lookups' delay, for the lookups the server's output began.
+Kai is told no ports, in his listing or a fresh one, and his `Ports` is
+refused in the daemon's words; Alice's `Ports` lists the server's port.
+She ends it from a second terminal (`kill <pid>`, so nothing is typed
+into `dev`'s shell): it is told gone within a second.
+
 **S-140 notes.** In `scenarios/legacy_together.rs` and
 `scenarios/legacy_connect.rs`, tagged `released` and `cli` (skipped where
 no release runs, as S-137), and each run as its parts need: `network`,
@@ -981,6 +1000,72 @@ Run five times:
     update` can't be pointed at this build (it takes only the real
     release key), and with `--force` it runs exactly the `yori restart
     --force` refused here; 0.1.1's `yori connect` passes no `--force`.
+
+**S-142 to S-146, S-148 and S-149 notes.** In `scenarios/forwards.rs`,
+with `person/forwards.rs` in the harness's core; tagged `network` and
+`cli` (S-146 `restart` too). Every machine of a run is on this host, so
+a machine's servers (`WebServer`, served by the harness at `127.0.0.1`
+or `::1` on a port the system picks) are reached at the host's loopback,
+which every machine shares, and a run's daemons listen for their
+forwards at one address alone (`forwards_listen_at`, set with
+`YORI_TEST_FORWARD_ADDRESS`): `127.0.0.2` on Linux, so a machine's port
+is free here as it is on a device of its own; elsewhere `127.0.0.1`,
+where a server at `::1` leaves its port free (S-145 and S-148 use those). A browser
+is a TCP connection to that address: a request, half-closed, and the
+page read to its end. Studio and the laptop pair on the run's LAN
+(S-144: through the run's relay alone), Bob at studio's command line,
+Alice at the laptop's.
+- **S-149.** Alice forwards studio's server and opens its page, listed
+  as listening. Kai joins a session on studio with a key code from the
+  desk (a member there), and his forward is refused in studio's words,
+  `only an owner of this machine can open its ports`; none is listed at
+  the desk. (A member's port listing is the ports' task's, S-147.)
+- **S-142.** Servers at `127.0.0.1` and `::1`, on ports of their own:
+  each is forwarded and its page opened.
+- **S-143.** The link between the two is a hotel's Wi-Fi, as gate M8f's
+  shaped link is: 20 Mbit/s and 30 ms each way. Alice, at the laptop,
+  also connects to studio across it with the protocol (`alice at
+  laptop`) and types into a shell there for 10 s, a short word at a
+  time, each waited for on her screen, the link idle; then Bob's agent
+  serves a 1 GiB file on studio, Alice forwards it and her browser
+  downloads it, and she types for 10 s more beside the download, which
+  goes the way her echoes come. The download carries at least a quarter
+  of the link meanwhile, and, at the 99th percentile, nothing waits
+  ahead of an echo at the link's bottleneck more than 25 ms and no echo
+  takes more than 70 ms longer than alone (gate M8f, Q4: the slow tests'
+  bounds). With the forward on the usual congestion control it fails
+  (574 ms waited, an echo of 643 ms against 70 alone).
+- **S-144.** Through the relay, the page is opened; studio's daemon
+  restarts in place, which closes every connection to it, the forward's
+  too; once it is at its relay again, the next page is served on a new
+  forward connection. Each page goes through the relay: it passes packets
+  between the two as it is opened, the forward connection being all that
+  goes between them. Neither daemon's log holds the forward's machine
+  and port, where it listens here, or the page, nor a line about
+  forwards that holds either port, even bare.
+- **S-145.** A free port is forwarded at the same port here; another
+  program here holds the next server's port on every IPv4 address (the
+  wildcard address, as many a dev server binds; bound without listening,
+  so studio, on this host too, finds nothing at `127.0.0.1` there and
+  reaches its server at `::1`), so its forward listens at
+  one the system picks and `yori forward` says that port is taken. Every
+  socket listening at either port here is on loopback, as the system
+  says (`/proc/net/tcp`, `tcp6`; Linux only).
+- **S-146.** `yori forward` has returned, so the forward is the laptop
+  daemon's from the start. The server stops: a page is refused at once
+  (a reset well under a connection's idle timeout) and the list says
+  not listening; it starts again at its port and is reached. The
+  laptop's daemon, started by its service manager from the `yori`
+  installed there, takes another build installed as `yori update` does
+  and restarts in place onto it (keeping its pid): the forward is listed
+  at the same port here and serves the page. `--stop` ends it: nothing listens
+  there, and none is listed.
+- **S-148.** Each refused in the daemon's words, none held after:
+  `nothing listens on studio:<port>` (the server stopped), `port <port>
+  is taken here` (`--local` at a port another program holds on every
+  IPv4 address), `no
+  machine is called "nowhere"`, and `studio isn't answering` once
+  studio's daemon has crashed. A member's refusal is S-149's.
 
 **S-115, S-117, S-118 and S-121 notes.** In `scenarios/worktrees.rs`, with `person/worktrees.rs` and
 `person/worktree_sizes.rs`: the protocol's part of each story, what the
@@ -2193,6 +2278,14 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-139 | A machine on release 0.1.1 takes this build as an update and keeps every session, member, history, invite and running terminal | protocol | M9d |
 | S-140 | Release 0.1.1 and this build work together, in pairing, joining, each one's command line with the other's daemon and yori connect to a 0.1.1 server; going back to 0.1.1 is refused plainly while this build's daemon runs | cli | M9d |
 | S-141 | A checked end is refused while someone it doesn't name watches or drives the terminal, naming who is on it now, and ends the terminal once they are named; everyone on it is told who ended it and who removed it | protocol | M5q |
+| S-142 | A server listening at `127.0.0.1` and one at `::1` are both reached | cli | M8f |
+| S-143 | A terminal driven while a forward downloads on the same machine pair echoes its keys as promptly as with the link idle | cli | M8f |
+| S-144 | A forward through a relay; a forward whose connection ended serves the next request on a new one | cli | M8f |
+| S-145 | A forward listens at the machine's port when it is free here, at another when it is taken, said, and on loopback alone | cli | M8f |
+| S-146 | A forward outlives its server's restart, the command that opened it and its daemon's restart in place; `--stop` ends it | cli | M8f |
+| S-147 | A server started in a terminal is told to the machine's owner within a second, and told gone when it stops; a member is told no ports and refused the list of them; no lookup runs while the terminal is idle | protocol | M8f |
+| S-148 | Each refusal, in the daemon's words: nothing listens there, the port here is taken, no such machine, and the machine isn't answering | cli | M8f |
+| S-149 | An owner's device forwards a machine's port; a member's forward is refused | cli | M8f |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.
@@ -2259,6 +2352,11 @@ Scenarios don't depend on real agents or the user's shell config:
   line each time, in `<home>/editor.opened` (`EDITOR_OPENED`), and ends.
   Every app person's `settings.toml` names it as the `editor`, and the test
   catalog lists it; nothing starts a real editor.
+- `yori-fake-server`: a server that listens, beside the agent in
+  `<home>/.bin/`: Perl's own `IO::Socket::INET` listening on a TCP port
+  of `127.0.0.1` the system picks, printing "fake server <pid> listening
+  on 127.0.0.1:<port>", then closing each connection made to it,
+  until it is ended. S-147 runs it.
 - `node`: the stand-in for Node.js, a tool with a packaged mark, beside the
   agent in `<home>/.bin/` and made as it is: `node <secs>` runs that long,
   `sleep` its child, or until Ctrl-C. S-132 runs it; nothing runs a real

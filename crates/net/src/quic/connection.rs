@@ -1,6 +1,7 @@
 //! A connection between two machines, what it and its paths share, and
 //! what closes it from elsewhere.
 
+use super::receive_window::ReceiveWindow;
 use super::{Alpn, BUSY, MAX_REASON, Path, REFUSED, Remote, Slot};
 use super::{moving, via};
 use crate::key::PublicKey;
@@ -35,9 +36,11 @@ pub struct Connection {
 }
 
 /// What a connection and its paths share.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Told {
     pub(super) ending: Ending,
+    /// What it lets the other end send that it hasn't read.
+    pub(super) receive_window: ReceiveWindow,
     /// Its machine said nothing listens there, and nobody has been told
     /// yet ([`Path::said_not_listening`]). Never, for a connection a
     /// listener accepted.
@@ -48,6 +51,20 @@ pub(super) struct Told {
     /// For one that can move from path to path, whichever it came by:
     /// its session, which says which way its packets go now.
     pub(super) session: Option<Arc<moving::session::Session>>,
+}
+
+impl Told {
+    /// What a connection whose transport gave it `receive_window` is told
+    /// at first: nothing.
+    pub(super) fn new(receive_window: u32) -> Told {
+        Told {
+            ending: Ending::default(),
+            receive_window: ReceiveWindow::new(receive_window),
+            not_listening: tokio::sync::Notify::new(),
+            relayed: None,
+            session: None,
+        }
+    }
 }
 
 /// Which came first, for a connection this end closed: its owner closing
@@ -120,6 +137,14 @@ impl Connection {
 
     pub fn rtt(&self) -> Duration {
         self.current().rtt()
+    }
+
+    /// Tests: whether this end's congestion control yields, as a forward
+    /// connection's does at both ends ([`super::forward::congestion`]).
+    #[cfg(feature = "test-hooks")]
+    pub fn yields(&self) -> bool {
+        let controller = self.inner.congestion_state().into_any();
+        controller.downcast::<super::Reopening>().is_ok_and(|reopening| reopening.yields())
     }
 
     /// [`crate::pair::EXPORTED`] bytes exported from its TLS session under

@@ -13,7 +13,7 @@ daemon`), protocol people (the daemon's protocol, through `yori-proto`)
 and command-line people (the real `yori` in a PTY, read through
 `yori-vt`), condition waits, the network shim and the LAN between a run's
 machines, servers reached by SSH (its sshd fixtures compiled in, with no
-`curl` or `wget`), a stand-in release host, the run's release host (every
+`curl` or `wget`), web servers on a machine's loopback for its forwards, a stand-in release host, the run's release host (every
 process of a run fetches releases there, `YORI_RELEASES`), the fetching of
 a published release, the transcript,
 `story.md` and reports, and the runner each end's binary is

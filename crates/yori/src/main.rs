@@ -12,6 +12,7 @@ mod conn;
 mod connect;
 mod direct_paths;
 mod failed_why;
+mod forward;
 #[cfg(test)]
 mod golden;
 mod history;
@@ -24,6 +25,7 @@ mod machines;
 mod newer_release;
 mod orchestrate;
 mod pair;
+mod ports;
 mod release;
 mod remote;
 mod restart;

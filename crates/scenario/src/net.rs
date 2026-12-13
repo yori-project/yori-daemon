@@ -25,6 +25,10 @@
 //!   dropped, and so is anything still queued that falls due while it is,
 //!   as a cable pulled out would lose what was on it. Healing lets the
 //!   next datagram through; nothing dropped comes back.
+//! - **rate**: a bottleneck each way passes datagrams through one after
+//!   another at the given bits a second, each with its IP and UDP headers,
+//!   before their latency; what comes faster waits in the way's queue, and
+//!   how long one would wait now is told ([`Link::waits_at_the_bottleneck`]).
 //! - **a bounded queue**: at most [`QUEUE_DATAGRAMS`] datagrams or
 //!   [`QUEUE_BYTES`] bytes waiting per way; past that a datagram is
 //!   dropped, as a router's full queue drops.
@@ -70,17 +74,18 @@ mod link_end;
 mod records;
 mod seed;
 mod shared;
+mod way;
 
 pub use link_end::LinkEnd;
 pub use records::{Counts, LinkRecord, NetRecord};
 pub(crate) use seed::run_seed;
 
 use front::Front;
-use seed::Rng;
+use way::{Conditions, Queued, Way};
 
 use crate::transcript::Steps;
 use anyhow::{Result, bail};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -337,37 +342,6 @@ enum Out {
     /// The front of this end, back to a sender: from its address,
     /// whichever socket has it when the datagram falls due.
     Front(usize),
-}
-
-#[derive(Clone, Copy, Default)]
-struct Conditions {
-    latency: Duration,
-    jitter: Duration,
-    /// The chance of losing a datagram, 0 to 1.
-    loss: f64,
-    cut: bool,
-}
-
-struct Way {
-    conditions: Conditions,
-    losing: Rng,
-    jittering: Rng,
-    queue: VecDeque<Queued>,
-    bytes: usize,
-    /// When the last datagram queued falls due: none may come before it.
-    last_due: Option<Instant>,
-    counts: Counts,
-}
-
-struct Queued {
-    due: Instant,
-    /// A refusal instead of a datagram: the end that sends on this way
-    /// answered "port unreachable" from `to`. Nothing of `out` and
-    /// `bytes` is sent for one.
-    refusal: bool,
-    out: Out,
-    to: SocketAddr,
-    bytes: Vec<u8>,
 }
 
 const LOOPBACK_V4: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);

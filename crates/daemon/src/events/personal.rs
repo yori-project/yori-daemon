@@ -45,7 +45,7 @@ pub(super) fn personal_session(mut s: SessionInfo, log: Told<'_>, viewer: Viewer
         personal_member(m, shape, log, viewer);
     }
     for t in &mut s.terminals {
-        personal_terminal(t, log, viewer);
+        personal_terminal(t, log, viewer, grant);
     }
     s.role = grant.role_in(s.id);
     s
@@ -77,14 +77,20 @@ pub(super) fn personal_person(by: &mut yori_proto::Person, viewer: Viewer, machi
     by.you = if owners { viewer_owns } else { by.this_device };
 }
 
-/// Terminal `t`'s listing as `viewer` is told it: who
+/// Terminal `t`'s listing as `viewer` (with `grant`) is told it: who
 /// started it marked `you` where that is their own person, who ended it
-/// as [`personal_person`] has them, and how long its
-/// agent's state has held, by the clock as it is sent. The log keeps when
-/// that state began in `since` ([`crate::agent::Records::info`]); only
-/// what is sent says how long.
-pub(super) fn personal_terminal(t: &mut TerminalInfo, log: Told<'_>, viewer: Viewer) {
+/// as [`personal_person`] has them, how long its agent's state has held
+/// by the clock as it is sent, and, to an Owner of the machine only, the
+/// ports its processes listen on. The log keeps when that state began in
+/// `since` ([`crate::agent::Records::info`]); only what is sent says how
+/// long.
+pub(super) fn personal_terminal(t: &mut TerminalInfo, log: Told<'_>, viewer: Viewer, grant: &Grant) {
     let (facts, person) = (log.facts.get(&t.id), viewer.person);
+    if grant.owns_machine()
+        && let Some(f) = facts
+    {
+        t.ports.clone_from(&f.ports);
+    }
     if let TerminalState::Exited { ended_by: Some(by), .. } = &mut t.state {
         personal_person(by, viewer, log.machine);
     }

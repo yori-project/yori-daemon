@@ -5,7 +5,10 @@
 //! length first), which every later release of the major must read alike:
 //! in the folder of the release that added it ([`ADDED`]), else of the
 //! major's first, and the samples a later release added inside it (a new
-//! case of an enum it holds) in that release's folder ([`kept`]).
+//! case of an enum it holds) in that release's folder ([`kept`]); an
+//! event telling a change added later is parted out by change
+//! (`daemon/Event-<change>.bin`, [`CHANGES_ADDED`]), since `Change`
+//! cycles across earlier turns of its inner enums.
 
 use super::{FIRST, golden_of};
 use crate::m1::areas;
@@ -18,18 +21,27 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 2] = [("FilesNotRead", "0.1.3"), ("EndChecked", "0.1.4")];
+const ADDED: [(&str, &str); 5] = [
+    ("FilesNotRead", "0.1.3"),
+    ("EndChecked", "0.1.4"),
+    ("Forwarding", "0.1.7"),
+    ("Ports", "0.1.7"),
+    ("PortList", "0.1.7"),
+];
+
+/// Each change an event tells that was added to the major after its first
+/// release, and the release that added it.
+const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 3] = [FIRST, "0.1.3", "0.1.4"];
+const RELEASES: [&str; 4] = [FIRST, "0.1.3", "0.1.4", "0.1.7"];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
 /// release from the one that added the message on: each holds the samples
 /// that release added (the message's own, then those of each case a later
 /// release added inside it), after the earlier ones, which never change.
 /// The frames they hold, one after another.
-fn kept(name: &str, file: &str, frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
-    let added = ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release);
+fn kept(added: &str, file: &str, frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
     let from = RELEASES.iter().position(|r| *r == added).expect("a release of the major");
     let (earlier, building) = RELEASES[from..].split_at(RELEASES.len() - from - 1);
     let mut held: Vec<Vec<u8>> = Vec::new();
@@ -58,7 +70,8 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
         }
         assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
         let file = format!("client/{name}.bin");
-        let read: Vec<ClientMsg> = kept(name, &file, &frames).iter().map(|frame| asked(&file, frame)).collect();
+        let read: Vec<ClientMsg> =
+            kept(release_of(name), &file, &frames).iter().map(|frame| asked(&file, frame)).collect();
         assert_eq!(read, samples, "{file}: read otherwise");
         carried.push(*name);
     }
@@ -71,16 +84,17 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
     for (number, name) in variant_names::<ServerMsg>().iter().enumerate() {
         let samples: Vec<ServerMsg> =
             samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect();
-        let frames: Vec<Vec<u8>> =
-            samples.iter().filter_map(|msg| encode_server(channel(msg.id().is_some()), msg)).collect();
-        if frames.is_empty() {
+        if samples.iter().all(|msg| encode_server(channel(msg.id().is_some()), msg).is_none()) {
             continue;
         }
-        assert_eq!(frames.len(), samples.len(), "{name}: major 1 carries only some");
-        let file = format!("daemon/{name}.bin");
-        let read: Vec<ServerMsg> = kept(name, &file, &frames).iter().map(|frame| told(&file, frame)).collect();
-        let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
-        assert_eq!(read, said, "{file}: read otherwise");
+        for (added, file, samples) in parts_of(name, samples) {
+            let frames: Vec<Vec<u8>> =
+                samples.iter().filter_map(|msg| encode_server(channel(msg.id().is_some()), msg)).collect();
+            assert_eq!(frames.len(), samples.len(), "{file}: major 1 carries only some");
+            let read: Vec<ServerMsg> = kept(added, &file, &frames).iter().map(|frame| told(&file, frame)).collect();
+            let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
+            assert_eq!(read, said, "{file}: read otherwise");
+        }
         carried.push(*name);
     }
     assert_eq!(sorted(carried), sorted(areas::carried().1));
@@ -99,6 +113,34 @@ fn an_event_of_a_change_this_release_doesnt_know_or_unset_is_read_as_unread() {
         let frame = [&[0x62, event.len() as u8][..], &event].concat();
         assert!(matches!(decode_told(&frame), Ok(Told::ChangeUnread { seq: 3, .. })), "{change:?}");
     }
+}
+
+/// The release that added message `name`.
+fn release_of(name: &str) -> &'static str {
+    ADDED.iter().find(|(added, _)| *added == name).map_or(FIRST, |(_, release)| release)
+}
+
+/// The golden file parts of daemon message `name`: one file for most, or
+/// an event parted by the release that added each change.
+fn parts_of(name: &str, samples: Vec<ServerMsg>) -> Vec<(&'static str, String, Vec<ServerMsg>)> {
+    if name != "Event" {
+        return vec![(release_of(name), format!("daemon/{name}.bin"), samples)];
+    }
+    let added = |msg: &ServerMsg| match msg {
+        ServerMsg::Event { change, .. } => {
+            let change = format!("{change:?}");
+            CHANGES_ADDED.iter().find(|(added, _)| change.split([' ', '(', '{']).next() == Some(*added)).copied()
+        }
+        _ => None,
+    };
+    let (later, first): (Vec<ServerMsg>, Vec<ServerMsg>) = samples.into_iter().partition(|msg| added(msg).is_some());
+    let mut parts = vec![(FIRST, "daemon/Event.bin".to_string(), first)];
+    for (change, release) in CHANGES_ADDED {
+        let told: Vec<ServerMsg> =
+            later.iter().filter(|msg| added(msg).is_some_and(|(c, _)| c == change)).cloned().collect();
+        parts.push((release, format!("daemon/Event-{change}.bin"), told));
+    }
+    parts
 }
 
 fn sorted(mut names: Vec<&str>) -> Vec<&str> {

@@ -4,6 +4,7 @@
 
 mod access_command;
 mod file_command;
+mod forward_command;
 mod invite_command;
 mod new_command;
 mod orchestrate_command;

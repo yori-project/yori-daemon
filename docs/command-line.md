@@ -520,7 +520,7 @@ interface.
   it stops keeping a machine).
 - **A machine's relay** (protocol 38).
   Everything that dials a machine with the home's key goes through one
-  rule, `yori_client::reach::dial::Dialed`: its addresses, and its home relay
+  rule, `yori_relay_client::Dialed`: its addresses, and its home relay
   at once when this home has the relay on for it, keeping the first
   path whose handshake finishes; only the machine's own key may answer.
   A client of another machine reads how its home lists that machine
@@ -916,6 +916,27 @@ daemon decides. `Feature::Worktrees` says the daemon can
 daemon answers them as any request (`fake::client`:
 `ClientMsg::Worktrees` with `ServerMsg::WorktreeList`, once or twice
 under one id, `RemoveWorktree` with `WorktreeRemoved`).
+**Forwards and ports** (protocol.md, Forwards and A terminal's ports; on
+a client of this machine's daemon, an Owner of it: the daemon decides,
+and says every refusal in its words, nothing checked first).
+`client.forward(machine, port, local)` asks this device's daemon to
+forward `port` on `machine` (a name, or a fingerprint prefix of at least
+8 hex digits) and gives `Forwarded { forward, elsewhere }` once it
+listens: `forward` a `forwards::Forward { machine, fingerprint, port,
+local, listening }`, and `elsewhere` why it listens at another port than
+the machine's when no `local` was asked for. `client.stop_forward(machine,
+port)` stops one, `client.forwards()` asks for every one held, and
+`client.forward_list()` gives `ForwardList`, the list the daemon tells
+its owners after its welcome and each time it changes (`now()`, `None`
+until told; `next()`). The forwards end with the daemon that holds
+them, so the list is `None` while there is no connection, as
+`client.build()` is, and the next daemon's own once one answers again;
+nothing is polled. `yori forward` asks through these, as the app does.
+Each listed `Terminal` has `ports`, the TCP ports its programs listen on
+(`Port { port, address }`), kept current from the daemon's events and
+empty for anyone who isn't an Owner of the machine;
+`client.ports()` asks for every port the user's programs there listen
+on, looked up as it is asked (`yori ports --all`).
 **Chat's plumbing** (`yori_client::chat`): what a
 client's chat is built on, with no cryptography (the chat itself,
 below, does it with `crates/chat`). Everything is
@@ -1740,6 +1761,15 @@ falls back to the current thing: each refusal says why and changes nothing.
   it reports (`agent Working (working, turn 3)`, `agent Needs you
   (blocked (permission), turn 2)`, `agent Finished (done, turn 4)`), and
   `helper of api/1` for a helper, its id).
+- `yori ports [--on <machine>] [--all]`: the TCP ports each terminal's
+  programs listen on, one a line: the terminal's address, a tab, and the
+  address and port (`127.0.0.1:5173`, `[::]:8080`), as the daemon tells
+  an owner of the machine (protocol.md, A terminal's ports); with `--on
+  <machine>` on another machine this home dials. With none it says so,
+  and that only an owner of the machine is told them: a member is told
+  none. `--all`: every TCP port your programs there listen on, in a
+  terminal or not, one a line (`0.0.0.0:5432`), looked up when asked;
+  refused to a member.
 - `yori kill <session>/<terminal>`: end one; `yori kill <session>` when it
   has one. With several it is refused, listing them; `yori kill <session>
   --all` ends every running one and says how many (`ended 3 terminals in
@@ -2242,7 +2272,7 @@ home keeps for it; its daemon decides everything by the key it proved.
   ssh build -- -oProxyCommand=…`), or port 0 is refused saying why,
   changing nothing. `yori connect` sets it too, and so does the app's SSH
   address card.
-- **`--on <machine>`** on `new`, `attach`, `ls`, `kill`, `rm`,
+- **`--on <machine>`** on `new`, `attach`, `ls`, `ports`, `kill`, `rm`,
   `keep`, `exec`, `file` and `put` and `holders`: the same command on
   another machine (by its name here, or a fingerprint prefix; an unknown
   one is refused, listing the machines there are). Without it, this
@@ -2329,6 +2359,44 @@ home keeps for it; its daemon decides everything by the key it proved.
   that doesn't answer says what was tried and that its UDP port must be
   reachable. Before it exits, `yori` closes each connection to
   another machine, so that machine knows at once.
+
+## The command line: forwards
+
+Status: **Built** (protocol.md, Forwards). A forward opens one of a
+machine's ports on this device: this device's daemon listens on its own
+loopback and carries each TCP connection to the machine's loopback, so a
+dev server an agent started on `build` opens here in a browser at
+`localhost:3000`. Only an Owner of the machine; the daemon holds each
+forward, so it lasts after the command returns, until it is stopped or
+the daemon stops (a restart in place keeps it). Each command asks this
+device's daemon on its socket (starting it if none runs) and says the
+daemon's words when refused, exit 1.
+
+- `yori forward <machine>:<port> [--local <port>]`: forward `port` on
+  `machine` (as `yori machines` names it), and return once it listens:
+  `build:3000 is forwarded here at localhost:3000`. Without `--local` it
+  listens at the machine's port when that is free here, else at one the
+  system picks, and says why (`build:3000 is forwarded here at
+  localhost:49152 (port 3000 is taken here: Address already in use (os
+  error 98))`); with it, at exactly that port, refused when taken (`port
+  8080 is taken here: …`). Refused too: `nothing listens on
+  build:3000`, `build isn't answering: …`, `build refused the forward:
+  only an owner of this machine can open its ports`, `no machine is
+  called "bulid" (…)`. One held already is said as it is.
+- `yori forward --list [--json]`: each forward this daemon holds,
+  `build:3000 at localhost:3000`, with `(nothing listened there when last
+  tried)` for one whose port refused its last TCP connection (it stays,
+  and each connection to it is refused at once until something listens
+  again), or `no forwards`. With `--json`, an array of `{ machine, port,
+  local, listening }`.
+- `yori forward --stop <machine>:<port>`: `machine` as `--list` names
+  it. It listens here no more, and its TCP connections are reset, so a
+  download it cuts short fails rather than looking complete: `build:3000
+  is forwarded no more`; refused `build:3000 isn't forwarded here`.
+  `yori machines remove` stops the machine's forwards too.
+
+What the port here opens to is said in sharing-and-security.md (A
+forwarded port).
 
 ## The command line: servers by SSH
 

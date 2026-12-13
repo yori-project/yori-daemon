@@ -142,7 +142,7 @@ async fn a_member_that_reads_nothing_has_ended_before_its_untrust_is_answered() 
     d.trust_member(&key.public(), "ben", d.session_id("api").unwrap(), Role::Editor).await.unwrap();
     let _ben = Link::connect_buffered(&d, Some(d.admit(&key.public()).unwrap()), 64).await;
     let ben = named(&d, "ben").unwrap();
-    let ended = d.trusted.lock().unwrap().get(&ben.id).unwrap().ended.clone();
+    let ended = d.trust.let_in.lock().unwrap().get(&ben.id).unwrap().ended.clone();
     let _never = slow_chat_watch(&d);
     let filler = || (0, ServerMsg::Error { id: None, message: "something he never reads".into() });
     // Full once its writer is stuck writing to him: filled, then filled

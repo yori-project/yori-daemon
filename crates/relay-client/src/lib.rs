@@ -11,6 +11,7 @@
 mod answering;
 mod checked;
 mod cut;
+mod dialed;
 mod dials;
 mod events;
 mod first;
@@ -22,6 +23,7 @@ mod task;
 mod tcp;
 mod udp;
 
+pub use dialed::Dialed;
 pub use events::{Event, Events};
 pub use open::{RelayAt, Transport, UDP_PATIENCE};
 pub use take_over::NotTakenOver;
@@ -273,6 +275,16 @@ impl Connection {
     /// from, over TCP: its socket's own address. `None` over UDP.
     pub fn local_address(&self) -> Option<SocketAddr> {
         self.shared.now.lock().unwrap().cut.as_ref().and_then(cut::Cut::tcp_local)
+    }
+
+    /// The room left, in bytes, for datagrams waiting to go out on the
+    /// transport connection that reaches the relay now: over QUIC;
+    /// `None` over TCP.
+    pub fn datagram_room(&self) -> Option<usize> {
+        match &self.shared.now.lock().unwrap().cut {
+            Some(cut::Cut::Quic(connection)) => Some(connection.datagram_send_buffer_space()),
+            _ => None,
+        }
     }
 
     /// This machine's address as the relay sees it: the

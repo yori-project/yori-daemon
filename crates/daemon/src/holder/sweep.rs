@@ -251,6 +251,11 @@ pub fn marked(token: Option<&str>, session: Option<Session>, spare: &[u32]) -> V
     Mark::new(token, session).map(|m| m.find(spare)).unwrap_or_default()
 }
 
+/// Every process of this user. Bounded ([`MAX_PROCESSES`]).
+pub fn of_this_user() -> Vec<u32> {
+    platform::pids().into_iter().filter(|&pid| platform::same_user(pid)).collect()
+}
+
 /// End every process carrying `token` (see the module docs).
 pub fn sweep(token: &str, spare: &[u32]) -> usize {
     end(Some(token), None, spare)
@@ -373,6 +378,8 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "sweep/platform_macos.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+pub use platform::parent_of;
 
 pub mod program_token;
 

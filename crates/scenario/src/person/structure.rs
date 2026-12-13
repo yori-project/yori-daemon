@@ -260,7 +260,7 @@ impl Person {
 impl Person {
     /// Their connection to `t`'s machine, subscribed (once: from then on it
     /// follows every event, as an app does).
-    async fn watching_on(&self, t: &Terminal) -> Result<Arc<Client>> {
+    pub(super) async fn watching_on(&self, t: &Terminal) -> Result<Arc<Client>> {
         let c = self.client_for(t)?;
         self.0.machine.grant(&c, &t.session)?;
         self.subscribed(c).await

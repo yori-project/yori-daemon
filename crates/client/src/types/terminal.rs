@@ -3,7 +3,7 @@
 
 use super::{Member, Person, SessionId, Size, TerminalId, Watcher};
 use std::path::PathBuf;
-use yori_proto::{AgentNeeds, AgentState, Conversation};
+use yori_proto::{AgentNeeds, AgentState, Conversation, Port};
 
 /// Where a terminal is in its life.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -81,6 +81,11 @@ pub struct Terminal {
     /// terminal, and once its program has ended. Only one terminal of a
     /// machine runs a conversation at a time.
     pub conversation: Option<Conversation>,
+    /// The TCP ports its programs listen on, by port then address, as its
+    /// machine's daemon tells an Owner of the machine, kept current as they
+    /// change: empty for anyone else, and once its program has ended
+    /// (product.md, Port).
+    pub ports: Vec<Port>,
 }
 
 /// A terminal's **agent status** in the listing (product.md, Agent): what its

@@ -76,7 +76,7 @@ impl Listener {
         let tls = tls::server(key, listed).context("setting up TLS")?;
         let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).context("setting up QUIC's TLS")?;
         let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
-        server.transport_config(Arc::new(transport(timers, true, None)?));
+        server.transport_config(Arc::new(transport(timers, true, Default::default())?));
         // Nothing kept for a later connection to present.
         server.validation_token_config({
             let mut v = quinn::ValidationTokenConfig::default();

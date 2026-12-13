@@ -1,6 +1,7 @@
 //! What a connection said of its daemon: its build ([`crate::Client::build`])
 //! and, to an Owner of the machine, the files it didn't read
-//! ([`crate::Client::files_not_read`]). Each connection keeps what it said
+//! ([`crate::Client::files_not_read`]) and, on its own socket, the forwards
+//! it holds ([`crate::Client::forward_list`]), which end with it. Each connection keeps what it said
 //! ([`Link`]), and the client knows only what its connection now said:
 //! what one says before it is the client's waits until it is, and what a
 //! lost one said goes with it.
@@ -16,6 +17,7 @@ use super::Core;
 use super::link::Link;
 use super::speech::Speech;
 use crate::Error;
+use crate::forwards::Forward;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use yori_proto::{Build, ClientMsg, DaemonStatus, FilesNotRead, ServerMsg, capability};
@@ -26,11 +28,13 @@ pub(super) struct Said {
     pub build: watch::Sender<Option<Build>>,
     /// The files it didn't read: `None` until said.
     pub files_not_read: watch::Sender<Option<FilesNotRead>>,
+    /// The forwards it holds: `None` until told.
+    pub forwards: watch::Sender<Option<Vec<Forward>>>,
 }
 
 impl Default for Said {
     fn default() -> Said {
-        Said { build: watch::channel(None).0, files_not_read: watch::channel(None).0 }
+        Said { build: watch::channel(None).0, files_not_read: watch::channel(None).0, forwards: watch::channel(None).0 }
     }
 }
 
@@ -50,6 +54,7 @@ impl Core {
     pub(super) fn installed_what_it_said(self: &Arc<Self>, link: &Arc<Link>) {
         self.publish_if_current(link, &link.build, &self.said.build);
         self.publish_if_current(link, &link.files_not_read, &self.said.files_not_read);
+        self.publish_if_current(link, &link.forwards, &self.said.forwards);
         if let Some(asked) = asked_of(link) {
             self.ask_status_once(link, asked);
         }
@@ -60,11 +65,17 @@ impl Core {
         self.link_said(link, &link.files_not_read, Some(files), &self.said.files_not_read);
     }
 
+    /// `link` told the forwards the daemon holds.
+    pub(super) fn link_told_forwards(&self, link: &Arc<Link>, forwards: Vec<Forward>) {
+        self.link_said(link, &link.forwards, Some(forwards), &self.said.forwards);
+    }
+
     /// The connection was lost, or closed for good: what it said goes with
     /// it.
     pub(super) fn forget_what_it_said(&self) {
         keep(&self.said.build, None);
         keep(&self.said.files_not_read, None);
+        keep(&self.said.forwards, None);
     }
 
     /// Ask `link`'s daemon its `Status` once, keeping what `asked` wants of

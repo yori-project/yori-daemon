@@ -26,7 +26,7 @@ impl Daemon {
         if !has {
             return;
         }
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         // It goes on listening until the members cut off have been told
         // why, as `Untrust` does (#231): stopping first would close their
         // connections with nothing said, and their clients would dial
@@ -43,7 +43,7 @@ impl Daemon {
         for key in &forgotten.members {
             let now = self.identity.trusted(key);
             let live: Vec<TrustedConn> =
-                self.trusted.lock().unwrap().values().filter(|c| c.key == *key).cloned().collect();
+                self.trust.let_in.lock().unwrap().values().filter(|c| c.key == *key).cloned().collect();
             futures_util::future::join_all(live.into_iter().map(|c| self.apply_trust(c, now.as_ref()))).await;
         }
         drop(_one);
@@ -83,7 +83,7 @@ impl Daemon {
         if !self.identity.read(|t| t.invites.iter().any(|i| !i.is_live(now))).unwrap_or(false) {
             return Ok(());
         }
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         // Each one's session, for its history.
         let sessions: std::collections::BTreeMap<u64, u64> =
             self.identity.read(|t| t.invites.iter().map(|i| (i.id, i.session)).collect()).unwrap_or_default();
@@ -104,7 +104,7 @@ impl Daemon {
     /// task this returns is kept.
     pub(crate) fn expire_invites(self: &Arc<Self>) -> TaskGuard {
         let me = Arc::downgrade(self);
-        let mut changed = self.trust_changed.subscribe();
+        let mut changed = self.trust.changed.subscribe();
         TaskGuard::spawn(async move {
             loop {
                 let Some(daemon) = me.upgrade() else { return };

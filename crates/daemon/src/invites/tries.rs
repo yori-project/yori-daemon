@@ -26,7 +26,7 @@ impl Daemon {
     /// What it waits for before it changes anything, it waits for until `by`.
     pub(super) async fn take_a_join(&self, invite: u64, by: Instant) -> Result<bool, String> {
         let left = by.saturating_duration_since(Instant::now());
-        let Ok(_one) = tokio::time::timeout(left, self.changing_trust.lock()).await else {
+        let Ok(_one) = tokio::time::timeout(left, self.trust.changing.lock()).await else {
             return Err(BUSY.into());
         };
         let now = identity::now();
@@ -47,7 +47,7 @@ impl Daemon {
     /// calls this, so one that ended never takes it from one under way.
     pub(super) async fn last_join_failed(&self, invite: &Invite) {
         let id = invite.id;
-        let _one = self.changing_trust.lock().await;
+        let _one = self.trust.changing.lock().await;
         let there = self.identity.read(|t| t.invite(id).is_some()).unwrap_or(false);
         if !there {
             return;

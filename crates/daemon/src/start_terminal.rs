@@ -6,9 +6,10 @@ use crate::conn::Conn;
 use crate::conversation;
 use crate::grant::RecordedStarter;
 use crate::link::{self, Link};
+use crate::ports::Taken;
 use crate::session::Sessions;
 use crate::starts_in_flight::StartInFlight;
-use crate::terminal::{Place, Terminal, new_screen};
+use crate::terminal::{FirstScreen, InHolder, Place, Terminal, new_screen};
 use crate::{Daemon, MEMBER_TERMINALS, holder, state, terminal};
 use anyhow::{Result, bail};
 use std::path::PathBuf;
@@ -164,7 +165,8 @@ impl Daemon {
         };
         self.stops.before_recording_start();
         let Spawned { shown, screen, folder, run } = spawned;
-        let t = Terminal::new(place, started_by, shown, run.link.clone(), run.id, screen, 0, None);
+        let in_holder = InHolder { link: run.link.clone(), id: run.id };
+        let t = Terminal::new(place, started_by, shown, in_holder, FirstScreen::fresh(screen));
         t.set_token_hash(Some(holder::sweep::TokenHash::of(run.start.token())));
         if let Some((parent, outlive)) = parent {
             t.set_parent(Some(parent.id()), outlive);
@@ -232,6 +234,7 @@ impl Daemon {
             self.unstarted(t);
             return Err(e);
         }
+        self.watch_ports_of(t, (link.hello.instance, id), Taken::Started);
         Ok(())
     }
 

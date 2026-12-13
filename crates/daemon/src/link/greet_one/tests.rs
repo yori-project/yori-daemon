@@ -3,7 +3,7 @@
 //! list past the bound refused.
 
 use super::*;
-use crate::link::{Approach, Handshake, Link};
+use crate::link::{Approach, Handshake, Link, Spoken};
 use crate::log::Log;
 use std::time::Duration;
 use tokio::io::DuplexStream;
@@ -67,7 +67,7 @@ async fn a_list_in_several_pieces_is_adopted_whole() {
     let list: Vec<Held> = (1..=300).map(long).collect();
     let pieces = pieces(list.clone());
     assert!(pieces.len() > 1, "it needs several frames");
-    let Handshake::Spoken(_, held, _) = reach(frames(pieces)).await else { panic!("not adopted") };
+    let Handshake::Spoken(Spoken { held, .. }) = reach(frames(pieces)).await else { panic!("not adopted") };
     assert_eq!(held, list);
 }
 

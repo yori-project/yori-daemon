@@ -15,7 +15,8 @@
 //!   release added, every one set, which no sample made from the types'
 //!   shape sets (legacy has no place for them), written and read back the
 //!   same, and read as their `Debug` golden shows for as long as the file
-//!   major lasts (`release_writes_who_ended_a_terminal`).
+//!   major lasts (`release_writes_who_ended_a_terminal`,
+//!   `release_writes_forwards_in_restart_state`).
 //!
 //! With `YORI_GOLDEN=write`, the golden files are written instead.
 
@@ -113,6 +114,23 @@ fn reads_restart_state_of_0_1_2() {
 /// reads them.
 fn restart_samples() -> Vec<Restart> {
     samples::<v15::Restart>().into_iter().map(Restart::from).collect()
+}
+
+/// A restart file carrying the forwards a daemon held: written, held to
+/// its golden file, read back the same, and read as its `Debug` golden
+/// shows.
+#[test]
+fn release_writes_forwards_in_restart_state() {
+    let golden = GoldenFolder::new(concat!(env!("CARGO_MANIFEST_DIR"), "/golden/0.1.7"));
+    let forward = |key, port, local| SavedForward { key: [key; 32], port, local };
+    let forwards = vec![forward(0xa5, 3000, 3000), forward(0x5a, 65535, 49152)];
+    let sample = Restart { forwards, ..restart_samples().pop().expect("a sample") };
+    let home = home();
+    save_restart(home.path(), &sample, &mut RestartKept::default()).unwrap();
+    golden.check("restart/forwards.state", &std::fs::read(restart_file(home.path())).unwrap());
+    let (read_back, _) = read(load_restart(home.path()).unwrap(), "restart/forwards.state");
+    assert_eq!(read_back, sample, "restart: read back otherwise");
+    golden.check("restart/forwards.txt", format!("{read_back:#?}\n").as_bytes());
 }
 
 #[test]

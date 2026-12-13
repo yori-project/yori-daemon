@@ -25,6 +25,7 @@ mod cleanable;
 mod found;
 mod generations;
 mod git;
+mod kept;
 mod listed;
 mod read;
 mod remove;
@@ -39,6 +40,7 @@ mod terminals;
 mod until;
 
 pub(crate) use generations::Generations;
+pub(crate) use kept::Kept;
 pub(crate) use remove::Asked;
 pub(crate) use repositories::Repositories;
 pub(crate) use search::Bounds;
@@ -65,7 +67,7 @@ impl Daemon {
         let searched = self.found_for_an_owner(conn, "list").await?;
         // Before anything is read: a removal that ends while this reads
         // is after it.
-        let generation = self.worktree_generations.take();
+        let generation = self.worktrees_kept.generations.take();
         let reads = Reads::new(READ_AT_ONCE);
         let listed = self.checkouts_of(&reads, searched.repositories).await?;
         let mut repositories = join_all(listed.into_iter().map(|checkouts| read::repository(&reads, checkouts))).await;
@@ -85,7 +87,7 @@ impl Daemon {
     async fn answer_cleanable(&self, conn: &Conn, list: List, listed: Vec<Repository>) -> Result<()> {
         let asked = cleanable::asked(&listed);
         let mut repositories = cleanable::only_linked(listed);
-        let known = self.worktree_sizes.of(asked.clone()).await?;
+        let known = self.worktrees_kept.sizes.of(asked.clone()).await?;
         let unsized_yet = cleanable::sized(&mut repositories, &known);
         let lacking: Vec<Wanted> =
             asked.worktrees.into_iter().filter(|wanted| unsized_yet.contains(&wanted.folder)).collect();
@@ -96,7 +98,7 @@ impl Daemon {
         // Only now, with the first answer queued: however soon they are
         // measured, the second comes after it.
         let out = conn.out.clone();
-        self.worktree_sizes.tell_once_measured(lacking, move |measured| async move {
+        self.worktrees_kept.sizes.tell_once_measured(lacking, move |measured| async move {
             cleanable::sized(&mut repositories, &measured);
             // Its connection may have gone meanwhile.
             let _ = out.send((0, list.of(repositories))).await;
@@ -116,10 +118,10 @@ impl Daemon {
         };
         let (root, worktree) = linked_at(&listed, path)?;
         let branch = remove::remove(Path::new(root.path()), worktree, asked).await?;
-        self.worktree_sizes.forget(path).await?;
+        self.worktrees_kept.sizes.forget(path).await?;
         // Once it is removed: only a list begun after this shows it gone
         // for certain.
-        let generation = self.worktree_generations.take_for_a_removal().await?;
+        let generation = self.worktrees_kept.generations.take_for_a_removal().await?;
         Ok(ServerMsg::WorktreeRemoved { id, branch, generation })
     }
 
@@ -131,7 +133,7 @@ impl Daemon {
             bail!("only an owner of this machine can {ask} worktrees");
         }
         self.not_handing_over()?;
-        self.repositories.found().await
+        self.worktrees_kept.repositories.found().await
     }
 
     /// Git's list of worktrees for each repository the search `found`, by
@@ -158,7 +160,7 @@ impl Daemon {
                 Err(e) => log!(self.config.log, "worktrees: a repository wasn't listed: {e:#}"),
             }
         }
-        self.repositories.forget(sorted.gone).await?;
+        self.worktrees_kept.repositories.forget(sorted.gone).await?;
         Ok(by_root.into_values().collect())
     }
 

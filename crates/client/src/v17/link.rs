@@ -107,6 +107,9 @@ pub(crate) struct Link {
     /// connection. Each is published only while this is the client's
     /// connection.
     pub(super) files_not_read: Mutex<Option<yori_proto::FilesNotRead>>,
+    /// The forwards the daemon holds, as it told them on this connection:
+    /// published, as the files are, only while this is the client's.
+    pub(super) forwards: Mutex<Option<Vec<crate::forwards::Forward>>>,
     /// How its frames are said and read.
     pub(super) speech: Speech,
     pub(super) out: mpsc::Sender<Bytes>,

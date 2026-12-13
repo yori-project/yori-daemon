@@ -36,6 +36,11 @@ pub fn same_user(pid: u32) -> bool {
     uids(pid) == Some((mine, mine))
 }
 
+/// The parent of `pid`.
+pub fn parent_of(pid: u32) -> Option<u32> {
+    info(pid).map(|i| i.pbi_ppid)
+}
+
 /// The real and effective uid of `pid`.
 pub fn uids(pid: u32) -> Option<(libc::uid_t, libc::uid_t)> {
     info(pid).map(|i| (i.pbi_ruid, i.pbi_uid))

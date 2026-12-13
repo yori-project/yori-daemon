@@ -40,7 +40,8 @@ mod updates;
 mod yori_command;
 
 pub(crate) use builds::{Preparing, salted_again, time_preparing, write_executable};
-pub use reachable::a_client_on_loopback;
+pub(crate) use network::tcp_listening_on;
+pub use reachable::{a_client_on_loopback, forwards_listen_at};
 pub(crate) use settings::{NEVER_CHECKS, Settings, path_for};
 use settings::{RELEASES_VAR, from_the_run};
 use starting::StartedBy;

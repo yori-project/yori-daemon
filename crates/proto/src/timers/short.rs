@@ -129,6 +129,9 @@ impl Table {
         network_settle: ms(200),
         // Looks on loopback read in a moment.
         network_look_least: ms(50),
+        // The real quarter second: a story waits for a port within a
+        // second, and counts the looks an idle machine makes over several.
+        ports_look_after: ms(250),
         // A pacing, bounding no work: each try is a loopback request of
         // milliseconds, and the machine is asked again only once it said so.
         chat_again_first: ms(200),

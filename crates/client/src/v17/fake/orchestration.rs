@@ -27,6 +27,7 @@ fn orchestrated(agent: Option<proto::AgentInfo>, state: proto::TerminalState) ->
         agent,
         parent: None,
         conversation: None,
+        ports: Vec::new(),
     };
     proto::SessionInfo {
         id: 7,

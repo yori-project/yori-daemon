@@ -40,11 +40,13 @@ impl ServerMsg {
             ServerMsg::Ran { id, .. } | ServerMsg::Text { id, .. } | ServerMsg::Caller { id, .. } => Some(*id),
             ServerMsg::MovedPrivate { id, .. } | ServerMsg::WatchingNearby { id } => Some(*id),
             ServerMsg::WorktreeList { id, .. } | ServerMsg::WorktreeRemoved { id, .. } => Some(*id),
+            ServerMsg::PortList { id, .. } => Some(*id),
             ServerMsg::ChatWatching { id, .. }
             | ServerMsg::ChatPosted { id, .. }
             | ServerMsg::ChatKeyPackage { id, .. }
             | ServerMsg::ChatRefused { id, .. } => Some(*id),
             ServerMsg::Error { id, .. } | ServerMsg::Snapshot { id, .. } => *id,
+            ServerMsg::Forwarding(told) => told.id(),
             ServerMsg::Event { .. }
             | ServerMsg::Missed
             | ServerMsg::Output(_)
@@ -98,7 +100,8 @@ impl ServerMsg {
     /// Something the daemon tells an Owner of the machine by itself, right
     /// after its `Welcome` and as it changes, never an answer to anything
     /// asked: the latest release, its home relay, on its own socket
-    /// whether it goes direct, and the files it didn't read.
+    /// whether it goes direct and its forwards, and the files it didn't
+    /// read.
     pub fn is_owners_news(&self) -> bool {
         matches!(
             self,
@@ -106,6 +109,7 @@ impl ServerMsg {
                 | ServerMsg::HomeRelay { .. }
                 | ServerMsg::DirectPaths { .. }
                 | ServerMsg::FilesNotRead(_)
+                | ServerMsg::Forwarding(crate::forwards::ForwardTold::Changed { .. })
         )
     }
 

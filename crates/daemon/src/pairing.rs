@@ -33,6 +33,7 @@
 //! sent after letting go.
 
 mod accept;
+mod asking;
 mod at;
 mod dial;
 mod greeting;
@@ -240,8 +241,9 @@ impl Daemon {
         })
     }
 
-    /// The timers a pairing connection runs with: this machine's.
-    fn pairing_timers(&self) -> Timers {
+    /// The timers a connection this daemon dials runs with, a pairing's
+    /// or a forward's: this machine's.
+    pub(crate) fn dial_timers(&self) -> Timers {
         let n = &self.identity.settings().network;
         Timers { idle_timeout: n.idle_timeout, keepalive: n.keepalive }
     }

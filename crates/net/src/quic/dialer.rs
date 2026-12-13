@@ -2,6 +2,7 @@
 
 use super::alpn::majors_offered;
 use super::answered::answered;
+use super::forward::Carries;
 use super::majors;
 use super::movable::dialed_straight;
 use super::race::{self, Attempt};
@@ -54,6 +55,9 @@ pub struct Dialer {
     /// whose connection can move offers.
     pub(super) offering: Option<&'static [&'static [u8]]>,
     pub(super) offering_movable: Option<&'static [&'static [u8]]>,
+    /// Tests: the connections it dials yield as a forward connection's
+    /// do ([`Dialer::yielding`]).
+    pub(super) yields: Option<super::Yields>,
 }
 
 /// What a dial wants of the other end: whose key, and which protocols,
@@ -62,6 +66,8 @@ pub struct Dialer {
 pub(super) struct Wanted<'a> {
     pub(super) expect: Expect,
     pub(super) alpns: &'a [&'a [u8]],
+    /// What the connection is to carry, which shapes its transport.
+    pub(super) carries: Carries,
 }
 
 impl std::fmt::Debug for Dialer {
@@ -75,8 +81,8 @@ impl Dialer {
         let telling = crate::relay::direct::OwnAddresses::of_this_process();
         let (bind, places, patience): (Binder, _, _) = (Arc::new(bind_for), Default::default(), handshake_time());
         let place_sockets = crate::relay::place::place_sockets();
-        let (offering, offering_movable) = (None, None);
-        Dialer { key, timers, bind, place_sockets, patience, places, telling, offering, offering_movable }
+        let (offering, offering_movable, yields) = (None, None, None);
+        Dialer { key, timers, bind, place_sockets, patience, places, telling, offering, offering_movable, yields }
     }
 
     /// Tests: every dial offers `names` alone, whatever it is for, as a
@@ -96,6 +102,24 @@ impl Dialer {
         const MOVABLE: &[&[u8]] = &[super::ALPN_MOVABLE, super::ALPN];
         (self.offering, self.offering_movable) = (Some(STRAIGHT), Some(MOVABLE));
         self
+    }
+
+    /// Tests: every connection it dials yields as a forward connection
+    /// does, under `yields` ([`super::Yields::onto`]), in place of the
+    /// daemon's usual congestion control: to measure what a forward does
+    /// beside a terminal.
+    #[cfg(feature = "test-hooks")]
+    pub fn yielding(mut self, yields: super::Yields) -> Dialer {
+        self.yields = Some(yields);
+        self
+    }
+
+    /// `transport`, yielding where a test said so ([`Dialer::yielding`]).
+    pub(super) fn controlled(&self, mut transport: quinn::TransportConfig) -> quinn::TransportConfig {
+        if let Some(yields) = self.yields {
+            yields.onto(&mut transport);
+        }
+        transport
     }
 
     /// Give each handshake at most `patience` (tests: an address nobody
@@ -127,7 +151,7 @@ impl Dialer {
         alpn: &[u8],
     ) -> std::result::Result<Connection, DialError> {
         let alpns = self.offers(&alpn);
-        self.dial_racing(name, addresses, None, Wanted { expect, alpns }).await
+        self.dial_racing(name, addresses, None, Wanted { expect, alpns, carries: Carries::of(alpn) }).await
     }
 
     /// Dial `name` at `addresses` and by `at_once`, an attempt by another
@@ -217,13 +241,14 @@ impl Dialer {
         let (tls, seen) = tls::client(&self.key, expect, wanted.alpns).map_err(|e| fail(format!("TLS: {e}")))?;
         let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).map_err(|e| fail(format!("{e}")))?;
         let mut config = quinn::ClientConfig::new(Arc::new(crypto));
-        config.transport_config(Arc::new(transport(self.timers, false, None).map_err(|e| fail(format!("{e:#}")))?));
+        let transport = transport(self.timers, false, wanted.carries.reopens()).map_err(|e| fail(format!("{e:#}")))?;
+        config.transport_config(Arc::new(self.controlled(wanted.carries.shape(transport))));
         let connecting = endpoint.connect_with(config, addr, tls::SERVER_NAME).map_err(|e| fail(format!("{e}")))?;
         let result = tokio::select! {
             result = tokio::time::timeout(self.patience, connecting) => result,
             // A fact, where patience is only a guess: given up on now.
             _ = listening.said() => return Err(fail(NOT_LISTENING.into())),
         };
-        Ok(dialed_straight(answered(result, expect, &seen)?, endpoint, listening))
+        Ok(dialed_straight(answered(result, expect, &seen)?, endpoint, listening, wanted.carries))
     }
 }

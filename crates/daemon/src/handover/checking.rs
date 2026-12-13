@@ -24,10 +24,12 @@ impl Daemon {
     pub(super) async fn checked(&self, successor: &Successor, home: &Path) -> Result<state::Restart> {
         let all = self.sessions.lock().unwrap().running();
         let saved_by = state::SavedBy::from(&self.config.build);
+        let forwards = self.forwards.saved();
         // Snapshots (whole scrollbacks), and the file they make: off the
         // async threads.
         let (restart, on_disk) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let restart = state::Restart { saved_by, screens: all.iter().map(|t| t.saved()).collect(), events: None };
+            let screens = all.iter().map(|t| t.saved()).collect();
+            let restart = state::Restart { saved_by, screens, events: None, forwards };
             let on_disk = state::restart_on_disk(&restart)?;
             Ok((restart, on_disk))
         })
@@ -56,7 +58,7 @@ impl Daemon {
     /// the major it speaks; and the terminals still starting, which a
     /// holder of this build's runs once they have.
     async fn running_holders(&self) -> Vec<RunningHolder> {
-        let links = self.holders.lock().unwrap().clone();
+        let links = self.holders.links.lock().unwrap().clone();
         let mut holders: Vec<RunningHolder> = links
             .iter()
             .map(|link| RunningHolder {
@@ -64,8 +66,14 @@ impl Daemon {
                 terminals: addresses(&link.terminals()),
             })
             .collect();
-        let unanswered: Vec<(PathBuf, Vec<Arc<Terminal>>)> =
-            self.unanswered.lock().unwrap().iter().map(|(path, u)| (path.clone(), u.terminals.clone())).collect();
+        let unanswered: Vec<(PathBuf, Vec<Arc<Terminal>>)> = self
+            .holders
+            .unanswered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(path, u)| (path.clone(), u.terminals.clone()))
+            .collect();
         for (socket, terminals) in unanswered {
             let major = match self.holder_major(&socket).await {
                 Ok(major) => HolderMajor::Told(major),

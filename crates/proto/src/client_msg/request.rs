@@ -72,6 +72,7 @@ impl ClientMsg {
             ClientMsg::WatchNearby { id } => Some(*id),
             ClientMsg::Worktrees { id } | ClientMsg::RemoveWorktree { id, .. } => Some(*id),
             ClientMsg::Relay(ask) => Some(ask.id()),
+            ClientMsg::Forwarding(ask) => Some(ask.id()),
             ClientMsg::ChatWatch { id, .. }
             | ClientMsg::ChatOpen { id, .. }
             | ClientMsg::ChatPost { id, .. }
@@ -82,7 +83,8 @@ impl ClientMsg {
             | ClientMsg::ChatDrop { id, .. }
             | ClientMsg::ChatRead { id, .. }
             | ClientMsg::Handover { id, .. }
-            | ClientMsg::HandoverInPlace { id, .. } => Some(*id),
+            | ClientMsg::HandoverInPlace { id, .. }
+            | ClientMsg::Ports { id } => Some(*id),
             ClientMsg::Input(_)
             | ClientMsg::Credit { .. }
             | ClientMsg::Close
@@ -157,6 +159,7 @@ impl ClientMsg {
                 | ClientMsg::Worktrees { .. }
                 | ClientMsg::RemoveWorktree { .. }
                 | ClientMsg::Relay(_)
+                | ClientMsg::Forwarding(_)
                 | ClientMsg::ChatWatch { .. }
                 | ClientMsg::ChatOpen { .. }
                 | ClientMsg::ChatPost { .. }
@@ -168,6 +171,7 @@ impl ClientMsg {
                 | ClientMsg::ChatRead { .. }
                 | ClientMsg::Handover { .. }
                 | ClientMsg::HandoverInPlace { .. }
+                | ClientMsg::Ports { .. }
         )
     }
 }

@@ -17,6 +17,9 @@ yori-client.workspace = true
 yori-daemon.workspace = true
 yori-version.workspace = true
 yori-net.workspace = true
+# Where another machine is dialed: the rule the client crate and the
+# daemon follow too.
+yori-relay-client.workspace = true
 futures-util.workspace = true
 anyhow.workspace = true
 bytes.workspace = true

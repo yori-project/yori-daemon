@@ -5,11 +5,12 @@
 use crate::adopt::restore_image;
 use crate::file_body::say_replaced;
 use crate::grant::RecordedStarter;
-use crate::link::{Handshake, Introduced, Link, Unspoken};
+use crate::link::{Handshake, Introduced, Link, Spoken, Unspoken};
 use crate::log::log;
+use crate::ports::Taken;
 use crate::reaching::FIRST_RETRY;
 use crate::state::SavedScreen;
-use crate::terminal::{self, Terminal, new_screen};
+use crate::terminal::{self, FirstScreen, InHolder, Terminal, new_screen};
 use crate::{Daemon, holder, state};
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,53 +20,103 @@ use std::sync::atomic::Ordering;
 use yori_proto::HolderInfo;
 use yori_proto::holder::Hello;
 
+/// What became of a holder found on start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Adopted,
+    /// Nothing listens: it is gone, and so are its programs.
+    Gone,
+    /// It listens but doesn't answer: tried again once all are seen.
+    NotAnswering,
+}
+
 impl Daemon {
     /// On start: adopt every holder in `home/holders/` and restore its
     /// terminals' screens.
     pub(crate) async fn adopt_all(&self, home: &Path) -> Result<()> {
         self.load_records(home).await;
         let (had_file, mut saved) = self.load_saved_screens(home).await?;
-        let sockets = holder_sockets(&holder::dir(home))?;
         // Those that listen but don't answer: tried again once all are seen.
         let mut waiting = Vec::new();
         // The running terminals of the holders that answered.
         let mut holding: BTreeSet<(u64, u64)> = BTreeSet::new();
-        for path in sockets {
-            let stream = match tokio::net::UnixStream::connect(&path).await {
-                Ok(s) => s,
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
-                    // Nobody listens: its holder is gone (and so are its programs).
-                    holder::remove_dead(&path);
-                    continue;
-                }
-                Err(e) => {
-                    self.not_answering(&path, None, format!("it can't be reached: {e}"), false);
-                    waiting.push(path);
-                    continue;
-                }
-            };
-            match self.connect_holder(&path, stream).await {
-                Handshake::Unspoken(Unspoken { introduced, why, never }) => {
-                    self.not_answering(&path, introduced, why, never);
-                    waiting.push(path);
-                }
-                Handshake::Spoken(link, held, rd) => {
-                    link.delay_watches(self.config.watch_delay);
-                    // Its running terminals, shown or not: their records stay.
-                    let running = held.iter().filter(|h| h.exited.is_none());
-                    holding.extend(running.map(|h| (link.hello.instance, h.id)));
-                    self.adopt(link, held, rd, &mut saved).await
-                }
+        for path in holder_sockets(&holder::dir(home))? {
+            if self.adopt_at(&path, &mut saved, &mut holding).await == Found::NotAnswering {
+                waiting.push(path);
             }
         }
-        // A saved screen whose holder listens but isn't answering is kept,
-        // and its terminal listed as unreachable until the holder answers;
-        // one whose holder is gone is a lost terminal.
+        let kept = self.kept_for_unanswered(home, saved);
+        self.keep_unreachable(kept).await;
+        if had_file {
+            self.write_unreachable_screens(&[]).await;
+        }
+        self.bring_back().await;
+        self.reconcile_records(home, &holding);
+        self.state_written_at_start().await;
+        self.prune_builds();
+        self.log_adopted();
+        for path in waiting {
+            self.start_reaching(path, FIRST_RETRY, true);
+        }
+        Ok(())
+    }
+
+    /// Adopt the holder listening at `path`, its terminals' screens taken
+    /// from `saved` and its running terminals added to `holding`. One that
+    /// listens but doesn't answer is said to.
+    async fn adopt_at(
+        &self,
+        path: &Path,
+        saved: &mut BTreeMap<(u64, u64), SavedScreen>,
+        holding: &mut BTreeSet<(u64, u64)>,
+    ) -> Found {
+        let stream = match tokio::net::UnixStream::connect(path).await {
+            Ok(s) => s,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
+                // Nobody listens: its holder is gone (and so are its programs).
+                holder::remove_dead(path);
+                return Found::Gone;
+            }
+            Err(e) => {
+                self.not_answering(path, None, format!("it can't be reached: {e}"), false);
+                return Found::NotAnswering;
+            }
+        };
+        match self.connect_holder(path, stream).await {
+            Handshake::Unspoken(Unspoken { introduced, why, never }) => {
+                self.not_answering(path, introduced, why, never);
+                Found::NotAnswering
+            }
+            Handshake::Spoken(Spoken { link, held, rd }) => {
+                link.delay_watches(self.config.watch_delay);
+                // Its running terminals, shown or not: their records stay.
+                let running = held.iter().filter(|h| h.exited.is_none());
+                holding.extend(running.map(|h| (link.hello.instance, h.id)));
+                self.adopt(link, held, rd, saved).await;
+                Found::Adopted
+            }
+        }
+    }
+
+    /// Of the screens `saved` that no holder took: one whose holder in
+    /// `home` listens but isn't answering is kept, with that holder's
+    /// socket, and its terminal listed as unreachable until the holder
+    /// answers; one whose holder is gone is a lost terminal.
+    fn kept_for_unanswered(
+        &self,
+        home: &Path,
+        saved: BTreeMap<(u64, u64), SavedScreen>,
+    ) -> Vec<(PathBuf, SavedScreen)> {
         let mut kept = Vec::new();
         for s in saved.into_values() {
             let path = s.socket.as_ref().map(|name| holder::dir(home).join(name));
             let waiting = path.filter(|p| {
-                self.unanswered.lock().unwrap().get(p).is_some_and(|u| u.instance.is_none_or(|i| i == s.instance))
+                self.holders
+                    .unanswered
+                    .lock()
+                    .unwrap()
+                    .get(p)
+                    .is_some_and(|u| u.instance.is_none_or(|i| i == s.instance))
             });
             match waiting {
                 Some(path) => kept.push((path, s)),
@@ -75,29 +126,21 @@ impl Daemon {
                 }
             }
         }
-        self.keep_unreachable(kept).await;
-        if had_file {
-            self.write_unreachable_screens(&[]).await;
-        }
-        self.bring_back().await;
-        self.reconcile_records(home, &holding);
-        self.state_written_at_start().await;
-        self.prune_builds();
+        kept
+    }
+
+    fn log_adopted(&self) {
         let (sessions, terminals) = {
             let s = self.sessions.lock().unwrap();
             (s.iter().count(), s.terminals().len())
         };
-        let holders = self.holders.lock().unwrap().len();
+        let holders = self.holders.links.lock().unwrap().len();
         if terminals > 0 || holders > 0 {
             log!(
                 self.config.log,
                 "yori: adopted {holders} holder(s) with {terminals} terminal(s) in {sessions} session(s)"
             );
         }
-        for path in waiting {
-            self.start_reaching(path, FIRST_RETRY, true);
-        }
-        Ok(())
     }
 
     /// On start: the screens the last daemon saved, by holder instance and
@@ -109,11 +152,11 @@ impl Daemon {
             Ok(state::Loaded::None) => return Ok((false, BTreeMap::new())),
             Ok(state::Loaded::Read { value, kept, .. }) => {
                 self.say_not_understood(&state::restart_file(home), kept.not_understood());
-                *self.restart_kept.lock().unwrap() = kept;
+                *self.state_files.restart.kept.lock().unwrap() = kept;
                 value
             }
             Ok(state::Loaded::LeftAlone(file)) => {
-                self.restart_left_alone.store(true, Ordering::SeqCst);
+                self.state_files.restart.left_alone.store(true, Ordering::SeqCst);
                 let why = self.note_left_alone(file);
                 let path = state::restart_file(home);
                 let rebuilt = "screens are rebuilt from the holders' output";
@@ -130,6 +173,7 @@ impl Daemon {
         if let Some(c) = r.events {
             self.events.carry_on(c.epoch, c.seq);
         }
+        self.reopen_forwards(r.forwards);
         Ok((true, r.screens.into_iter().map(|s| ((s.instance, s.terminal), s)).collect()))
     }
 
@@ -161,7 +205,8 @@ impl Daemon {
             problem: Some(why),
         };
         let instance = introduced.map(|h| h.hello.instance);
-        self.unanswered
+        self.holders
+            .unanswered
             .lock()
             .unwrap()
             .insert(path.to_path_buf(), Unanswered { info, terminals: Vec::new(), instance, never });
@@ -196,26 +241,21 @@ impl Daemon {
             // Its status records go with the screen they were saved with.
             let agent = if image.is_ok() { s.agent.clone() } else { Default::default() };
             let Some((screen, from, approximate)) = self.unreachable_screen(&s, image) else { continue };
-            let link = links.entry(path.clone()).or_insert_with(|| {
-                let pid = path.file_stem().and_then(|p| p.to_string_lossy().parse().ok()).unwrap_or(0);
-                let hello = Hello { pid, instance: s.instance, ..Hello::new("?", &s.holder) };
-                Link::unanswered(hello, path.clone())
-            });
+            let link = links.entry(path.clone()).or_insert_with(|| unanswered_link(&path, &s));
             let (place, kept) = self.adopted_place(s.instance, s.terminal, &s.name);
             // Until its holder answers, as the sessions file says, or nobody
             // known with no entry; then its holder's word on its token
             // checks it ([`Daemon::adopted_starter`]).
             let starter = kept.as_ref().map_or(RecordedStarter::Unknown, |e| e.started_by);
-            let t = Terminal::new(place, starter, s.command, link.clone(), s.terminal, screen, from, approximate);
-            t.set_token_hash(self.adopted_token_hash((s.instance, s.terminal), kept.as_ref()));
-            if let Some(e) = &kept {
-                t.set_parent(e.parent, e.outlive);
-            }
-            t.show_starter(self.starter_shown(starter, kept.as_ref().and_then(|e| e.started_name.clone())));
-            self.knows_program_of(&t, s.instance, s.terminal);
+            let t = Terminal::new(
+                place,
+                starter,
+                s.command,
+                InHolder { link: link.clone(), id: s.terminal },
+                FirstScreen { screen, applied: from, approximate },
+            );
             t.restore_agent(agent);
-            self.restore_seen_of(&t, s.instance, s.terminal);
-            self.restore_conversation_of(&t, s.instance, s.terminal, kept.as_ref());
+            self.restore_kept(&t, (s.instance, s.terminal), kept.as_ref(), starter);
             self.as_kept(&t, kept);
             t.unreachable();
             log!(
@@ -224,13 +264,21 @@ impl Daemon {
                 t.address()
             );
             self.sessions.lock().unwrap().started(t.clone());
+            self.watch_ports_of(&t, (s.instance, s.terminal), Taken::Unreachable);
             self.rerecord(std::slice::from_ref(&t));
-            if let Some(u) = self.unanswered.lock().unwrap().get_mut(&path) {
-                u.terminals.push(t);
-                u.instance = Some(s.instance);
-                if u.info.build == "?" {
-                    u.info.build = s.holder.clone();
-                }
+            self.waits_for_its_holder(&path, t, (s.instance, &s.holder));
+        }
+    }
+
+    /// Unreachable terminal `t` waits for its holder on `path` to answer,
+    /// which then says what it is: the holder its saved screen names (its
+    /// instance, and its build).
+    fn waits_for_its_holder(&self, path: &Path, t: Arc<Terminal>, (instance, build): (u64, &str)) {
+        if let Some(u) = self.holders.unanswered.lock().unwrap().get_mut(path) {
+            u.terminals.push(t);
+            u.instance = Some(instance);
+            if u.info.build == "?" {
+                u.info.build = build.to_string();
             }
         }
     }
@@ -265,7 +313,8 @@ impl Daemon {
     /// understand: its screens are the ones read.
     pub(crate) async fn write_unreachable_screens(&self, reached: &[Arc<Terminal>]) {
         let Some(home) = self.config.home.clone() else { return };
-        if self.handing_over.load(Ordering::SeqCst) || self.restart_left_alone.load(Ordering::SeqCst) {
+        if self.handover.under_way.load(Ordering::SeqCst) || self.state_files.restart.left_alone.load(Ordering::SeqCst)
+        {
             return;
         }
         let all = self.sessions.lock().unwrap().terminals();
@@ -278,13 +327,13 @@ impl Daemon {
             if unreachable.is_empty() {
                 state::consumed_restart(&home);
                 // Gone with the file: the next one is a new file.
-                *me.restart_kept.lock().unwrap() = state::RestartKept::default();
+                *me.state_files.restart.kept.lock().unwrap() = state::RestartKept::default();
                 return Ok(());
             }
             let screens = unreachable.iter().map(|s| s.saved()).collect();
             // Not the events: a daemon that starts after this one crashed
             // starts a new epoch.
-            me.save_restart(&home, &state::Restart { saved_by, screens, events: None })
+            me.save_restart(&home, &state::Restart { saved_by, screens, events: None, forwards: Vec::new() })
         })
         .await;
         if let Err(e) = written.map_err(anyhow::Error::from).and_then(|r| r) {
@@ -295,7 +344,7 @@ impl Daemon {
     /// Save `restart` in `home`, carrying what the file read held, and say
     /// each item kept whole that one of this release's replaced.
     fn save_restart(&self, home: &Path, restart: &state::Restart) -> Result<()> {
-        let replaced = state::save_restart(home, restart, &mut self.restart_kept.lock().unwrap())?;
+        let replaced = state::save_restart(home, restart, &mut self.state_files.restart.kept.lock().unwrap())?;
         say_replaced(&self.config.log, "the restart file", &replaced);
         Ok(())
     }
@@ -314,6 +363,23 @@ pub(crate) struct Unanswered {
     /// (`Handshake::Unspoken`'s `never`): it can't be the one that has a
     /// terminal no record names.
     pub(crate) never: bool,
+}
+
+impl Unanswered {
+    /// The holder of `link`, which ran `terminals`, saying `problem` until
+    /// it answers.
+    pub(crate) fn of(link: &Link, terminals: Vec<Arc<Terminal>>, problem: String) -> Unanswered {
+        let info = HolderInfo { terminals: 0, problem: Some(problem), ..link.holder_info() };
+        Unanswered { info, terminals, instance: Some(link.hello.instance), never: false }
+    }
+}
+
+/// The link to a holder on `path` that isn't answering, as saved screen
+/// `s` knew it, its pid from its socket's name.
+fn unanswered_link(path: &Path, s: &SavedScreen) -> Arc<Link> {
+    let pid = path.file_stem().and_then(|p| p.to_string_lossy().parse().ok()).unwrap_or(0);
+    let hello = Hello { pid, instance: s.instance, ..Hello::new("?", &s.holder) };
+    Link::unanswered(hello, path.to_path_buf())
 }
 
 /// The holder sockets in `dir`, in order. A major file with no socket

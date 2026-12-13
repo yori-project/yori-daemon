@@ -230,6 +230,7 @@ short in tests (testing.md, "Timers in tests") by one mechanism:
 | `blink_for` (the app's cursor) | 30 s | 2.5 s |
 | `release_check` (between a daemon's checks for a new release) | 5 min | 1 s |
 | `worktree_search_age` (how old the daemon's last search of the home may be before an ask for the worktrees starts another, and how old a worktree's size on disk may be before an ask has it measured again) | 5 min | 1 s |
+| `ports_look_after` (how long after a terminal's program writes output the daemon looks up its ports, and the least time between two lookups of one terminal) | 250 ms | 250 ms |
 | `relay_retry_first` (how long after its relay is lost, or can't be listened at, a listener tries it again the first time; twice as long each time after) | 1 s | 100 ms |
 | `relay_retry_most` (the longest a listener waits between two tries of its relay) | 60 s | 800 ms |
 | `relay_stable` (a connection to a relay that lasted this long was working: after it is lost the waits start again from the first) | 30 s | 3 s |
@@ -261,7 +262,12 @@ a daemon so marked takes the settings for tests: `YORI_TEST_ANY_PORT`,
 `YORI_TEST_LAN`, `YORI_TEST_TIMERS=short`, `YORI_TEST_CHAT_BOUNDS`,
 `YORI_TEST_ADDRESSES` (the addresses it tells the machines that reach it
 through a relay; a daemon a person started tells the addresses it finds,
-`yori_net::relay::tell_found_addresses`), and
+`yori_net::relay::tell_found_addresses`),
+`YORI_TEST_FORWARD_ADDRESS` (`yori_proto::test_started::FORWARD_ADDRESS_VAR`:
+the one loopback address its forwards listen at, in place of `127.0.0.1`
+and `::1`, so the machines of one host each have their own ports; the
+scenario harness gives `127.0.0.2` on Linux, `forwards_listen_at`; an
+address that isn't loopback stops the daemon at start), and
 `YORI_TEST_HOLDS` (`yori_daemon::HOLDS_VAR`: it holds before it says it
 listens, and before it restarts in place, each time until a line comes
 on its stdin or it ends, so `yori`'s tests signal a daemon in those
@@ -340,7 +346,7 @@ makes it a contract:
   base32, the relay `host:port#<pin>`).
 - **The settings for tests** (testing.md, "Settings for tests"): `YORI_TEST_STARTED`,
   `YORI_TEST_ANY_PORT`, `YORI_TEST_TIMERS`, `YORI_PUT_BASE`, `YORI_SLICE`,
-  `YORI_TEST_ADDRESSES`, `YORI_TEST_LAN` and the LAN's messages it names
+  `YORI_TEST_ADDRESSES`, `YORI_TEST_FORWARD_ADDRESS`, `YORI_TEST_LAN` and the LAN's messages it names
   (`yori_net::nearby`), `YORI_SSH`, `YORI_RELEASES` and `YORI_BIN`.
 - **An install's steps:** `yori check-install [--real] -- <install
   folder>`, then `yori restart --check`, then `yori restart`
@@ -535,7 +541,24 @@ check`: every scenario (`just scenarios`) and the tests too slow for
 three sweeps. So far the slow tests are the put folders' swap
 races in `yori-daemon`'s `files` tests (2000 tries each, about 6
 minutes on the Mac, where they were 390 s of the 663 s the tests
-took). And the tests that need root (`just root-tests`, through
+took), and `yori-net`'s `yielding` tests (about eight minutes): typing
+beside the forward connection itself, uploading and then downloading,
+direct and through a relay, clean and with 1% loss,
+and direct on round trips of 1, 2 and 5 ms, across a link shaped in the
+test process (`tests/shaped_link.rs`: 20 Mbit/s, a 60 ms round trip, a
+200 ms buffer; loopback only). They judge what a keystroke or its echo
+waits in the link's queue the forward sends into, which the link counts
+exactly however busy the machine
+is, and through a relay what waits on the device's own connection to
+the relay too (QUIC's datagrams waiting there, counted by
+`RelayPlaces::datagram_room`); the echo's round trip with room for a
+busy machine; and a floor under what the forward carries that a
+forward crawling fails. The same file's `measure_` tests print the
+measurements the forward connection's target was chosen from, a lone
+forward's throughput among them, and are run by hand (a busy machine's
+scheduling reads to the controller as a queue, so gate M8f's 90% is
+judged on a simulated bottleneck in the controller's own unit tests,
+in `just check`). And the tests that need root (`just root-tests`, through
 passwordless sudo, which the dev server has): so far the Linux check
 of a real address that disappears while a connection is direct
 (`yori-net`'s `namespace` tests), which makes two network namespaces of

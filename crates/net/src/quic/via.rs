@@ -52,8 +52,8 @@ impl Path {
     }
 
     /// For one that moves: told each time a move to a direct path begins
-    /// or is over.
-    pub(super) fn moving_changes(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+    /// or is over ([`Path::moving_to_direct`]), however briefly.
+    pub fn moving_changes(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
         self.1.session().map(|session| session.moving_to_direct_changes())
     }
 

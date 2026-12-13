@@ -29,7 +29,7 @@ impl Daemon {
     /// New terminals, changes to the sessions file, execs, file requests
     /// and puts are refused while handing over: the next daemon has them.
     pub(crate) fn not_handing_over(&self) -> Result<()> {
-        if self.handing_over.load(Ordering::SeqCst) {
+        if self.handover.under_way.load(Ordering::SeqCst) {
             bail!("the daemon is restarting; try again in a moment");
         }
         Ok(())

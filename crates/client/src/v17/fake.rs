@@ -10,6 +10,7 @@ mod checked_end;
 mod connection;
 mod exec;
 mod files_not_read;
+mod forwards;
 mod keys;
 mod major_one;
 mod nearby;
@@ -286,5 +287,6 @@ fn running_terminal(id: u64, number: u32) -> proto::TerminalInfo {
         agent: None,
         parent: None,
         conversation: None,
+        ports: Vec::new(),
     }
 }
