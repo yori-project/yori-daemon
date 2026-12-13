@@ -1,117 +1,121 @@
-# yori-daemon
+<div align="center">
 
-Yori runs terminals that keep going on every machine and lets people
-share them, one driver per terminal. This repository is its **daemon**,
-one per machine, and `yori`, the command line.
+<a href="https://yori-project.github.io">
+  <img src="https://raw.githubusercontent.com/yori-project/yori/main/crates/app/assets/icons/yori.svg" width="72" height="72" alt="Yori" />
+</a>
 
-A terminal keeps running whether or not anyone is attached, and any
-number of people can be in it at once: one drives, everyone watches, and
-control is handed over explicitly. The daemon owns the truth: each
-terminal's screen, its session and its members, who may see and drive it,
-and the machines it trusts. Programs run in holders, which outlive the
-daemon, so restarting it onto a new build keeps every terminal running.
-Clients are views: they can crash, update or disconnect without losing
-anything.
+<h1>yori-daemon</h1>
 
-The desktop app and the relay are built in repositories of their own,
-`yori` and `yori-relay`.
+<p><strong>The persistent terminal daemon, CLI, and core Rust crates behind Yori.</strong></p>
 
-## What it ships
+<p>
+  <a href="https://yori-project.github.io">Website</a> ·
+  <a href="https://github.com/yori-project/yori/releases/latest">Releases</a> ·
+  <a href="docs/README.md">Docs</a> ·
+  <a href="docs/command-line.md">CLI Reference</a> ·
+  <a href="https://github.com/yori-project/yori">Desktop App</a> ·
+  <a href="https://github.com/yori-project/yori-relay">Relay</a>
+</p>
 
-- **`yori`**, the program that is both the daemon (`yori daemon`) and the
-  command line, in each release of Yori: a build for each system, their
-  SHA-256s in `SHA256SUMS`, and that list signed with the release key.
-  `yori update` installs one, checked against the key built into `yori`.
-  [Releases](docs/engineering/releases.md) says how one is made and
-  checked.
-- **Crates on crates.io**, the contracts other parts of Yori build on:
-  `yori-proto` (the protocol between clients and the daemon),
-  `yori-client` (a client's only way to a daemon), `yori-vt` (the terminal
-  core, over libghostty-vt), the crates they depend on, and the scenario
-  harness's core (`yori-scenario`, its macro and `yori-release`), which
-  the app's scenarios build on; and `yori-schema`, the Protocol Buffers
-  tooling every Yori repository generates and checks its schemas with
-  ([schemas](docs/engineering/schemas.md)).
+<p>
+  <a href="https://github.com/yori-project/yori/releases/latest"><img src="https://img.shields.io/github/v/release/yori-project/yori?style=flat-square&color=F2A93B&labelColor=161719" alt="Latest release" /></a>
+  <a href="https://crates.io/crates/yori-client"><img src="https://img.shields.io/crates/v/yori-client?style=flat-square&color=D7F25A&labelColor=161719&label=crates.io" alt="crates.io" /></a>
+  <img src="https://img.shields.io/badge/Linux-static%20musl%20x86__64%20%7C%20ARM64-161719?style=flat-square&logo=linux&logoColor=F2F2EF" alt="Static Linux builds" />
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-161719?style=flat-square&logo=apple&logoColor=F2F2EF" alt="macOS Apple Silicon" />
+  <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-4CC38A?style=flat-square&labelColor=161719" alt="MIT or Apache-2.0" /></a>
+</p>
 
-## Try it
+</div>
+
+---
+
+`yori-daemon` is the per-machine engine and command-line tool (`yori`) that keeps terminals running across disconnects, app restarts, and daemon upgrades — with live multiplayer sharing, end-to-end encrypted QUIC networking, automatic lowest-latency relay selection, and yielding port forwarding.
+
+### How It Works
+
+- **Holders outlive the daemon** — Each terminal's processes run inside a lightweight holder. Upgrading or restarting `yori daemon` hands running holders over in place with zero downtime.
+- **The daemon owns the truth** — Screen state (`libghostty-vt`), sessions, roles, trust store, and listening ports live in the daemon; desktop apps and CLI attachments are stateless views.
+- **Explicit single-driver sharing** — Any number of people can attach to a terminal simultaneously: one drives, everyone else watches, and control is handed over explicitly.
+- **Direct QUIC + automatic relay** — Reaches paired machines directly over LAN/Tailscale when possible, or automatically probes and routes through the lowest-latency relay with end-to-end TLS between device keys.
+
+---
+
+## What It Ships
+
+### 1. The `yori` binary
+Published in every joint release at [yori-project/yori/releases](https://github.com/yori-project/yori/releases/latest) with signed `SHA256SUMS` (`minisign`):
+- Static Linux binaries (`yori-linux-x86_64`, `yori-linux-aarch64`) — zero runtime dependencies, ideal for remote servers
+- macOS Apple Silicon binary (`yori-macos-aarch64`)
+- Self-verified upgrades via `yori update` and one-command server setup via `yori connect user@host`
+
+### 2. Core Rust Crates on `crates.io`
+
+| Crate | Purpose |
+| :--- | :--- |
+| **`yori-proto`** | Protocol Buffers major-1 + legacy wire protocol between clients and daemons |
+| **`yori-client`** | Async client SDK used by both `yori-app` and the `yori` CLI |
+| **`yori-vt`** | Terminal emulation core built over `libghostty-vt` |
+| **`yori-net`** | Direct QUIC + relay transport with device-key mutual TLS |
+| **`yori-relay-client`** | Machine-side relay connection and multi-region latency probing |
+| **`yori-chat`** | End-to-end encrypted session chat |
+| **`yori-release`** | Release download, SHA-256 and minisign signature verification |
+| **`yori-schema`** | Protocol Buffers codegen and backwards-compatibility baseline checker ([schemas](docs/engineering/schemas.md)) |
+
+---
+
+## Quick CLI Tour
+
+Try it locally in an isolated scratch `YORI_HOME` (never touches your real terminals):
 
 ```sh
 cargo build
 export PATH="$PWD/target/debug:$PATH"
-export YORI_HOME=$(mktemp -d /tmp/yori-XXXX)   # a scratch home: your real terminals stay untouched
+export YORI_HOME=$(mktemp -d /tmp/yori-XXXX)
+
 cd ~/src/demo
-yori new                               # start session demo (after this folder) with one terminal, and attach (starts the daemon)
-yori attach demo                       # from another terminal: join it
-yori new --in demo tests               # another terminal in demo, called tests, and attach
-yori attach demo/tests                 # a terminal by name, or by number: demo/2
-yori ls                                # every session, with its terminals and their ids
-yori kill demo --all                   # end every terminal in a session
-yori restart                           # restart the daemon onto this build; terminals keep running
-yori holders                           # the processes that keep programs running across restarts
+yori new                        # start session "demo" and attach (auto-starts daemon)
+yori attach demo                # join from another terminal
+yori new --in demo tests        # add a second terminal to the session
+yori ls                         # list sessions, terminals, and agent states
+yori ports                      # list TCP ports each terminal's processes listen on
+yori forward dev:3000           # forward port 3000 from a paired machine to localhost
+yori connect user@my-server     # install yori on a remote Linux host and pair it
+yori restart                    # upgrade/restart the daemon in place; terminals keep running
+yori update                     # fetch, verify signature, and upgrade in place
 ```
 
-In a terminal, keys after **Ctrl-]** are yori's: `t` drive (or ask the
-driver), `r` stop driving, `y` hand over to whoever asked, `d` detach,
-`?` keys. `YORI_HOME` moves everything (default `~/.yori`). Every command
-is in [the command line](docs/command-line.md).
+Inside an attached terminal, prefix keys with **`Ctrl-]`**: `t` drive (or ask driver), `r` release control, `y` hand over, `d` detach, `?` help. See [docs/command-line.md](docs/command-line.md) for every subcommand.
 
-## Building and checking
+---
 
-The Rust toolchain is pinned (`rust-toolchain.toml`), and rustup fetches
-it. You also need just, cargo-deny and cargo-nextest at their pinned
-versions:
-`cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0`.
-sccache and cargo-sweep are recommended (`cargo install --locked sccache
-cargo-sweep@0.8.0`). Ghostty's source is a git submodule
-(`vendor/ghostty`): clone with `--recursive`, or run `git submodule
-update --init`. `just build` installs the pinned Zig into
-`~/.cache/yori/zig` the first time ([toolchain](docs/engineering/toolchain.md)).
+## Building &amp; Checking
+
+The Rust toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml). Ghostty's source is a git submodule (`vendor/ghostty`): clone with `--recursive` or run `git submodule update --init`. `just build` automatically installs the pinned Zig compiler into `~/.cache/yori/zig` ([toolchain](docs/engineering/toolchain.md)).
+
+```sh
+cargo install --locked cargo-deny@0.20.2 cargo-nextest@0.9.151 just@1.45.0
+# Optional:
+cargo install --locked sccache cargo-sweep@0.8.0
+```
+
+Common recipes (`just` lists all):
 
 ```sh
 just build          # debug build
 just test           # unit and integration tests
-just quick          # while working: fmt, clippy and tests for the crates changed since main
-just check          # once before merging: fmt check, clippy, tests, cargo deny, the pins, what each crate may reach
-just scenarios      # end-to-end scenarios in scratch homes (`just scenarios fast`: only the fast ones)
-just install        # release build of yori, installed, your daemon restarted onto it
+just quick          # fmt, clippy and tests for crates changed since main
+just check          # full PR gate: fmt, clippy, tests, cargo-deny, schema check, pins
+just scenarios      # end-to-end scenarios in scratch homes (`just scenarios fast`)
+just server-builds  # static musl Linux builds for x86_64 and aarch64
+just install        # release build installed to ~/.local/bin + in-place daemon restart
 ```
 
-`just` alone lists every recipe. The scenarios meet a relay as machines
-do: the `yori-relay` that `YORI_RELAY_BIN` names, else a published
-release's. What runs when, and how tests share the machine, is
-[testing](docs/engineering/testing.md); the daemon's own tests are
-[testing the daemon](docs/engineering/daemon-testing.md) and
-[scenarios](docs/engineering/scenarios.md).
+> **Install safety:** `just install` atomically replaces `~/.local/bin/yori` and restarts the daemon in place, refusing incompatible downgrades. Trial installs into custom folders require setting both `YORI_HOME` and `install_dir` to scratch paths (`just install --real` overrides for custom real setups). See [AGENTS.md](AGENTS.md) for isolated testing.
 
-`just install` replaces the `yori` in `~/.local/bin` atomically and
-restarts your daemon onto it, every terminal kept. The running daemon
-refuses a build that can't take over (one that doesn't speak a running
-holder's protocol or read a file it reads), naming what blocks it, and
-`--force` doesn't move it: nothing is installed then.
-An install into another folder, with another `YORI_HOME`, or with `HOME`
-set to somewhere other than your home, is a trial install: it must set
-both `YORI_HOME` and the install folder to absolute folders that aren't
-your real ones (nor inside them, nor holding your home), or nothing is
-written; `yori` checks them itself before anything else.
-`just install --real`: The folders given are your real setup, not a
-trial install: install there even outside the defaults (a relative or
-empty folder is still refused); for a `YORI_HOME` you keep elsewhere, or
-`yori` in `/usr/local/bin`.
-[AGENTS.md](AGENTS.md) says how to try it in scratch places instead.
+---
 
-## Docs
+## Docs, Security &amp; Licence
 
-[docs/README.md](docs/README.md) maps them: what Yori is and its
-vocabulary, the architecture, the protocol, sessions, sharing and
-security, the command line, the roadmap, the decisions, and the
-engineering standards. Agents start with [AGENTS.md](AGENTS.md). The
-project's contributing guide and security policy are shown on every one
-of its repositories: report a security problem privately, never in an
-issue.
-
-## Licence
-
-`MIT OR Apache-2.0`, at your choice: [LICENSE-MIT](LICENSE-MIT) and
-[LICENSE-APACHE](LICENSE-APACHE). What a build ships of others' work
-(libghostty-vt, and musl in the static Linux builds) is in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Docs:** [docs/README.md](docs/README.md) maps the architecture, protocol, sessions, sharing &amp; security model, CLI reference, roadmap, and engineering standards.
+- **Contributing &amp; Security:** [CONTRIBUTING.md](https://github.com/yori-project/.github/blob/main/CONTRIBUTING.md) · [SECURITY.md](https://github.com/yori-project/.github/blob/main/SECURITY.md) (report vulnerabilities privately).
+- **Licence:** `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE)). Third-party notices (`libghostty-vt`, `musl`) are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
