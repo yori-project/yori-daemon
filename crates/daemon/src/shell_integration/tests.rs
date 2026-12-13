@@ -30,51 +30,66 @@ fn get<'a>(env: &'a [(OsString, OsString)], key: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn zsh_default_shell_gets_zdotdir_and_preserves_original() {
-    let mut env = env_of(&[("HOME", "/home/a"), ("YORI_ZSH_DIR", "/yori/shell/zsh")]);
-    apply_zsh_env(&mut env, Path::new("/bin/zsh"), true);
+fn zsh_and_bash_default_shells_get_integration_and_strip_handoff_vars() {
+    let mut env =
+        env_of(&[("HOME", "/home/a"), ("YORI_ZSH_DIR", "/yori/shell/zsh"), ("YORI_BASH_RC", "/yori/init.bash")]);
+    assert_eq!(apply_shell_env(&mut env, Path::new("/bin/zsh"), true), None);
     assert_eq!(get(&env, "ZDOTDIR"), Some("/yori/shell/zsh"));
     assert_eq!(get(&env, "YORI_ORIG_ZDOTDIR"), None);
     assert_eq!(get(&env, "YORI_ZSH_DIR"), None);
+    assert_eq!(get(&env, "YORI_BASH_RC"), None);
 
     let mut with_orig = env_of(&[("HOME", "/home/a"), ("ZDOTDIR", "/custom/zsh"), ("YORI_ZSH_DIR", "/yori/shell/zsh")]);
-    apply_zsh_env(&mut with_orig, Path::new("/usr/bin/zsh"), true);
+    assert_eq!(apply_shell_env(&mut with_orig, Path::new("/usr/bin/zsh"), true), None);
     assert_eq!(get(&with_orig, "ZDOTDIR"), Some("/yori/shell/zsh"));
     assert_eq!(get(&with_orig, "YORI_ORIG_ZDOTDIR"), Some("/custom/zsh"));
-    assert_eq!(get(&with_orig, "YORI_ZSH_DIR"), None);
+
+    let mut bash =
+        env_of(&[("HOME", "/home/a"), ("YORI_ZSH_DIR", "/yori/shell/zsh"), ("YORI_BASH_RC", "/yori/init.bash")]);
+    assert_eq!(apply_shell_env(&mut bash, Path::new("/bin/bash"), true), Some(OsString::from("/yori/init.bash")));
+    assert_eq!(get(&bash, "YORI_ZSH_DIR"), None);
+    assert_eq!(get(&bash, "YORI_BASH_RC"), None);
 }
 
 #[test]
-fn non_zsh_explicit_commands_and_opt_out_leave_zdotdir_alone() {
+fn non_integrated_shells_explicit_commands_and_opt_out_leave_env_alone() {
     for (shell, default_shell, extra) in [
-        ("/bin/bash", true, None),
+        ("/bin/sh", true, None),
         ("/bin/zsh", false, None),
+        ("/bin/bash", false, None),
         ("/bin/zsh", true, Some(("YORI_SHELL_INTEGRATION", "0"))),
+        ("/bin/bash", true, Some(("YORI_SHELL_INTEGRATION", "0"))),
     ] {
-        let mut pairs = vec![("ZDOTDIR", "/keep"), ("YORI_ZSH_DIR", "/yori/shell/zsh")];
+        let mut pairs =
+            vec![("ZDOTDIR", "/keep"), ("YORI_ZSH_DIR", "/yori/shell/zsh"), ("YORI_BASH_RC", "/yori/init.bash")];
         if let Some(pair) = extra {
             pairs.push(pair);
         }
         let mut env = env_of(&pairs);
-        apply_zsh_env(&mut env, Path::new(shell), default_shell);
+        assert_eq!(apply_shell_env(&mut env, Path::new(shell), default_shell), None, "{shell} default={default_shell}");
         assert_eq!(get(&env, "ZDOTDIR"), Some("/keep"), "{shell} default={default_shell}");
         assert_eq!(get(&env, "YORI_ORIG_ZDOTDIR"), None);
         assert_eq!(get(&env, "YORI_ZSH_DIR"), None);
+        assert_eq!(get(&env, "YORI_BASH_RC"), None);
     }
 }
 
 #[test]
-fn ensure_zsh_dir_writes_scripts_and_is_idempotent() {
+fn ensure_shell_scripts_write_and_are_idempotent() {
     let home = Scratch::new("idempotent");
-    let dir = ensure_zsh_dir(home.path()).unwrap();
-    assert_eq!(std::fs::read_to_string(dir.join(".zshenv")).unwrap(), ZSHENV);
-    assert_eq!(std::fs::read_to_string(dir.join("shift-select.zsh")).unwrap(), SHIFT_SELECT);
-    // Calling a second time succeeds and keeps the same files.
-    assert_eq!(ensure_zsh_dir(home.path()).unwrap(), dir);
+    let zsh_dir = ensure_zsh_dir(home.path()).unwrap();
+    assert_eq!(std::fs::read_to_string(zsh_dir.join(".zshenv")).unwrap(), ZSHENV);
+    assert_eq!(std::fs::read_to_string(zsh_dir.join("shift-select.zsh")).unwrap(), SHIFT_SELECT);
+    assert_eq!(std::fs::read_to_string(zsh_dir.join("prompt-marks.zsh")).unwrap(), ZSH_PROMPT_MARKS);
+    assert_eq!(ensure_zsh_dir(home.path()).unwrap(), zsh_dir);
+
+    let bash_rc = ensure_bash_rc(home.path()).unwrap();
+    assert_eq!(std::fs::read_to_string(&bash_rc).unwrap(), BASH_INIT);
+    assert_eq!(ensure_bash_rc(home.path()).unwrap(), bash_rc);
 }
 
 #[test]
-fn shift_option_arrow_selects_and_deletes_words_in_real_zsh() {
+fn shift_select_and_osc_133_work_in_real_zsh() {
     let Some(zsh) = ["/usr/bin/zsh", "/bin/zsh"].into_iter().find(|p| Path::new(p).is_file()) else {
         return;
     };
@@ -85,31 +100,68 @@ fn shift_option_arrow_selects_and_deletes_words_in_real_zsh() {
     std::fs::write(home.join(".zshrc"), "PS1='P> '\nbindkey -e\n").unwrap();
 
     let out = run_zsh_pty(zsh, &home, &yori_dir, &[b"echo one two three", b"\x1b[1;4D", b"\x1b[1;4D", b"\x7f", b"\r"]);
-    assert!(out.contains("\r\none\r\n"), "expected two words deleted, got:\n{out}");
+    assert!(out.contains("\x1b]133;C\x07one\r\n"), "expected two words deleted after OSC 133;C, got:\n{out:?}");
+    assert!(out.contains("\x1b]133;D;0\x07"), "expected OSC 133;D;0 in zsh output, got:\n{out:?}");
+    assert!(out.contains("\x1b]133;A\x07P> \x1b]133;B\x07"), "expected wrapped prompt in zsh output, got:\n{out:?}");
 
     let out = run_zsh_pty(zsh, &home, &yori_dir, &[b"echo one two", b"\x1b[1;4D", b"ZZZ", b"\r"]);
-    assert!(out.contains("\r\none ZZZ\r\n"), "expected selected word replaced, got:\n{out}");
+    assert!(out.contains("\x1b]133;C\x07one ZZZ\r\n"), "expected selected word replaced, got:\n{out:?}");
 
     let out = run_zsh_pty(zsh, &home, &yori_dir, &[b"echo one two", b"\x1b[1;4D", b"\x1b[1;4C", b"\x7f", b"\r"]);
-    assert!(out.contains("\r\none tw\r\n"), "expected empty selection to exit cleanly, got:\n{out}");
+    assert!(out.contains("\x1b]133;C\x07one tw\r\n"), "expected empty selection to exit cleanly, got:\n{out:?}");
 
     let out = run_zsh_pty(zsh, &home, &yori_dir, &[b"echo \"Z=[${ZDOTDIR-UNSET}]\"\r"]);
     assert!(out.contains("Z=[UNSET]"), "expected ZDOTDIR restored to unset, got:\n{out}");
 }
 
-fn run_zsh_pty(zsh: &str, home: &Path, yori_dir: &Path, chunks: &[&[u8]]) -> String {
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-    use std::io::{Read as _, Write as _};
-    use std::time::Duration;
+#[test]
+fn osc_133_and_profile_loading_work_in_real_bash() {
+    let Some(bash) = ["/usr/bin/bash", "/bin/bash"].into_iter().find(|p| Path::new(p).is_file()) else {
+        return;
+    };
+    let tmp = Scratch::new("real-bash");
+    let bash_rc = ensure_bash_rc(tmp.path()).unwrap();
+    let home = tmp.path().join("user-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".bash_profile"), "export USER_PROF=loaded\nPS1='B> '\n").unwrap();
 
-    let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
-    let mut cmd = CommandBuilder::new(zsh);
+    let (initial, after) = run_bash_pty(bash, &home, &bash_rc, &[b"echo \"PROF=$USER_PROF\"\r"]);
+    assert!(initial.contains("\x1b]133;A\x07B> \x1b]133;B\x07"), "initial prompt wrapped, got:\n{initial:?}");
+    assert!(after.contains("PROF=loaded"), "expected .bash_profile sourced, got:\n{after:?}");
+    assert!(after.contains("\x1b]133;C\x07"), "expected OSC 133;C, got:\n{after:?}");
+    assert!(after.contains("\x1b]133;D;0\x07"), "expected OSC 133;D;0, got:\n{after:?}");
+    assert!(after.contains("\x1b]133;A\x07B> \x1b]133;B\x07"), "next prompt wrapped, got:\n{after:?}");
+}
+
+fn run_zsh_pty(zsh: &str, home: &Path, yori_dir: &Path, chunks: &[&[u8]]) -> String {
+    let mut cmd = portable_pty::CommandBuilder::new(zsh);
     cmd.args(["-l", "-i"]);
     cmd.env_clear();
     cmd.env("TERM", "xterm-256color");
     cmd.env("HOME", home);
     cmd.env("ZDOTDIR", yori_dir);
     cmd.env("PATH", "/usr/bin:/bin");
+    run_shell_pty(cmd, "P> ", chunks).1
+}
+
+fn run_bash_pty(bash: &str, home: &Path, bash_rc: &Path, chunks: &[&[u8]]) -> (String, String) {
+    let mut cmd = portable_pty::CommandBuilder::new(bash);
+    cmd.arg("--rcfile");
+    cmd.arg(bash_rc);
+    cmd.arg("-i");
+    cmd.env_clear();
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("HOME", home);
+    cmd.env("PATH", "/usr/bin:/bin");
+    run_shell_pty(cmd, "B> ", chunks)
+}
+
+fn run_shell_pty(cmd: portable_pty::CommandBuilder, prompt: &str, chunks: &[&[u8]]) -> (String, String) {
+    use portable_pty::{PtySize, native_pty_system};
+    use std::io::{Read as _, Write as _};
+    use std::time::Duration;
+
+    let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
     let mut child = pair.slave.spawn_command(cmd).unwrap();
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().unwrap();
@@ -125,7 +177,6 @@ fn run_zsh_pty(zsh: &str, home: &Path, yori_dir: &Path, chunks: &[&[u8]]) -> Str
             let _ = tx.send(buf[..n].to_vec());
         }
     });
-    let mut buf = String::new();
     let wait_for = |buf: &mut String, needle: &str, limit: Duration| {
         let deadline = std::time::Instant::now() + limit;
         while !buf.contains(needle) {
@@ -138,18 +189,19 @@ fn run_zsh_pty(zsh: &str, home: &Path, yori_dir: &Path, chunks: &[&[u8]]) -> Str
         }
     };
 
-    wait_for(&mut buf, "P> ", Duration::from_secs(5));
-    buf.clear();
+    let mut initial = String::new();
+    wait_for(&mut initial, &format!("{prompt}\x1b]133;B\x07"), Duration::from_secs(5));
+    let mut after = String::new();
     for chunk in chunks {
         writer.write_all(chunk).unwrap();
         writer.flush().unwrap();
         std::thread::sleep(Duration::from_millis(40));
     }
-    wait_for(&mut buf, "P> ", Duration::from_secs(5));
+    wait_for(&mut after, &format!("{prompt}\x1b]133;B\x07"), Duration::from_secs(5));
     let _ = child.kill();
     let _ = child.wait();
     drop(writer);
     drop(pair.master);
     let _ = pump.join();
-    buf
+    (initial, after)
 }

@@ -79,7 +79,7 @@ fn lookup(env: &[(OsString, OsString)], key: &str) -> Option<OsString> {
 /// and the folder it runs in.
 pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std::process::Child, PathBuf)> {
     let (mut env, shell) = environment(program.env);
-    crate::shell_integration::apply_zsh_env(&mut env, &shell, program.argv.is_none());
+    let bash_rc = crate::shell_integration::apply_shell_env(&mut env, &shell, program.argv.is_none());
     let get = |key: &str| lookup(&env, key);
     let cwd = program
         .cwd
@@ -88,12 +88,7 @@ pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std:
         .or_else(|| get("HOME").map(PathBuf::from).filter(|d| d.is_dir()))
         .unwrap_or_else(|| PathBuf::from("/"));
     let mut cmd = match program.argv {
-        None => {
-            let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
-            let mut cmd = crate::platform::command::new(&shell);
-            cmd.arg0(format!("-{name}"));
-            cmd
-        }
+        None => default_shell_command(&shell, bash_rc),
         Some(argv) => {
             let Some((first, rest)) = argv.split_first() else { bail!("the command is empty") };
             let mut cmd = crate::platform::command::new(resolve(first, &cwd, get("PATH").as_deref())?);
@@ -135,6 +130,17 @@ pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std:
     Ok((child, cwd))
 }
 
+fn default_shell_command(shell: &Path, bash_rc: Option<OsString>) -> std::process::Command {
+    let mut cmd = crate::platform::command::new(shell);
+    if let Some(rc) = bash_rc {
+        cmd.arg("--rcfile").arg(rc).arg("-i");
+    } else {
+        let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
+        cmd.arg0(format!("-{name}"));
+    }
+    cmd
+}
+
 /// What an exec runs.
 pub struct ExecProgram {
     /// The command and its arguments; never empty.
@@ -158,7 +164,7 @@ pub fn spawn_exec(program: ExecProgram, before: BeforeExec, stdio: Stdio) -> Res
         bail!("the command is empty");
     }
     let (mut env, shell) = environment(program.env);
-    crate::shell_integration::apply_zsh_env(&mut env, &shell, false);
+    let _ = crate::shell_integration::apply_shell_env(&mut env, &shell, false);
     let cwd = match program.cwd {
         Some(dir) => PathBuf::from(dir),
         None => lookup(&env, "HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")),

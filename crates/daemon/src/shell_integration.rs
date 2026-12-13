@@ -1,15 +1,19 @@
 //! Shell integration for interactive login shells Yori starts.
 //!
-//! For `zsh`, Yori prepares `<home>/shell/zsh/` with a `.zshenv` shim and a
-//! `shift-select.zsh` script. The holder points `ZDOTDIR` there only when
-//! spawning an interactive login `zsh` (never for explicit commands or execs),
-//! saving any existing `ZDOTDIR` in `YORI_ORIG_ZDOTDIR`. The shim immediately
-//! restores `ZDOTDIR`, sources the user's own `.zshenv`, and installs a
-//! one-shot `precmd` hook so Shift+Arrow / Shift+Option+Arrow selection binds
-//! after `.zshrc` and `.zlogin` finish (without touching vi-mode or any key
-//! the user already bound). Set `YORI_SHELL_INTEGRATION=0` to disable it.
+//! - For `zsh`, Yori prepares `<home>/shell/zsh/` with a `.zshenv` shim,
+//!   `shift-select.zsh`, and `prompt-marks.zsh` (OSC 133 A/B/C/D). The holder
+//!   points `ZDOTDIR` there only when spawning an interactive default `zsh`,
+//!   saving any existing `ZDOTDIR` in `YORI_ORIG_ZDOTDIR`.
+//! - For `bash`, Yori prepares `<home>/shell/bash/init.bash` which sources the
+//!   user's login profile and installs OSC 133 A/B/C/D hooks, passed via
+//!   `--rcfile` when spawning an interactive default `bash`.
+//!
+//! Set `YORI_SHELL_INTEGRATION=0` to disable shell integration.
+
+mod scripts;
 
 use anyhow::{Context as _, Result};
+use scripts::{BASH_INIT, SHIFT_SELECT, ZSH_PROMPT_MARKS, ZSHENV};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -18,168 +22,61 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Internal hand-off variable carrying `<home>/shell/zsh` from the daemon to
 /// the holder; always stripped before the child process starts.
 pub(crate) const ZSH_DIR_VAR: &str = "YORI_ZSH_DIR";
+/// Internal hand-off variable carrying `<home>/shell/bash/init.bash` from the
+/// daemon to the holder; always stripped before the child process starts.
+pub(crate) const BASH_RC_VAR: &str = "YORI_BASH_RC";
 /// Preserves the caller's original `ZDOTDIR` across the `.zshenv` shim.
 const ORIG_ZDOTDIR_VAR: &str = "YORI_ORIG_ZDOTDIR";
 /// Setting this to `"0"` turns off Yori's shell integration.
 const DISABLE_VAR: &str = "YORI_SHELL_INTEGRATION";
 
-const ZSHENV: &str = r#"# Yori zsh startup shim: restores ZDOTDIR, runs the user .zshenv, and
-# installs shift-select once .zshrc and .zlogin have finished.
-if [[ -n ${YORI_ORIG_ZDOTDIR+x} ]]; then
-  builtin export ZDOTDIR=$YORI_ORIG_ZDOTDIR
-  builtin unset YORI_ORIG_ZDOTDIR
-else
-  builtin unset ZDOTDIR
-fi
-
-{
-  builtin typeset _yori_user_zshenv="${ZDOTDIR:-$HOME}/.zshenv"
-  [[ -r $_yori_user_zshenv ]] && builtin source -- "$_yori_user_zshenv"
-} always {
-  builtin unset _yori_user_zshenv
-  if [[ -o interactive ]]; then
-    builtin typeset -g _yori_shell_dir="${${(%):-%x}:A:h}"
-    builtin typeset -ga precmd_functions
-    _yori_shell_init() {
-      precmd_functions=(${precmd_functions:#_yori_shell_init})
-      builtin unfunction -- _yori_shell_init 2>/dev/null
-      builtin typeset _yori_script="$_yori_shell_dir/shift-select.zsh"
-      builtin unset _yori_shell_dir
-      [[ -r $_yori_script ]] && builtin source -- "$_yori_script"
-    }
-    precmd_functions+=(_yori_shell_init)
-  fi
-}
-"#;
-
-const SHIFT_SELECT: &str = r#"# Shift+Arrow / Shift+Option+Arrow text selection for zsh emacs mode.
-[[ $(builtin bindkey -lL main 2>/dev/null) == *emacs* ]] || return 0
-builtin bindkey -l shiftselect >/dev/null 2>&1 && return 0
-
-_yori_shift_move() {
-  emulate -L zsh
-  if (( !REGION_ACTIVE )); then
-    zle set-mark-command
-    zle -K shiftselect
-  fi
-  zle "${WIDGET#_yori_shift_}"
-  if (( MARK == CURSOR )); then
-    REGION_ACTIVE=0
-    zle -K main
-  fi
-}
-
-_yori_shift_delete() {
-  emulate -L zsh
-  if (( MARK == CURSOR )); then
-    REGION_ACTIVE=0
-    zle -K main
-    zle -U -- "$KEYS"
-  else
-    zle kill-region -w
-    zle -K main
-  fi
-}
-
-_yori_shift_replace() {
-  emulate -L zsh
-  zle kill-region -w
-  zle -K main
-  zle -U -- "$KEYS"
-}
-
-_yori_shift_deselect() {
-  emulate -L zsh
-  REGION_ACTIVE=0
-  zle -K main
-  zle -U -- "$KEYS"
-}
-
-_yori_shift_cancel() {
-  emulate -L zsh
-  REGION_ACTIVE=0
-  zle -K main
-}
-
-_yori_shift_paste() {
-  emulate -L zsh
-  zle kill-region -w
-  zle -K main
-  zle bracketed-paste
-}
-
-builtin bindkey -N shiftselect
-builtin bindkey -M shiftselect -R "^@"-"^Z" _yori_shift_deselect
-builtin bindkey -M shiftselect -R "^\\"-"^_" _yori_shift_deselect
-builtin bindkey -M shiftselect -R " "-"~" _yori_shift_replace
-builtin bindkey -M shiftselect -R "\M-^@"-"\M-^?" _yori_shift_replace
-builtin bindkey -M shiftselect "^?" _yori_shift_delete
-builtin bindkey -M shiftselect "^H" _yori_shift_delete
-builtin bindkey -M shiftselect "\e[3~" _yori_shift_delete
-builtin bindkey -M shiftselect "\e^?" _yori_shift_delete
-builtin bindkey -M shiftselect "\e^H" _yori_shift_delete
-builtin bindkey -M shiftselect "\ed" _yori_shift_delete
-builtin bindkey -M shiftselect "\e[3;3~" _yori_shift_delete
-builtin bindkey -M shiftselect "\e[200~" _yori_shift_paste
-builtin bindkey -M shiftselect "^[" _yori_shift_cancel
-builtin bindkey -M shiftselect "^G" _yori_shift_cancel
-for _yori_k in "\e[D" "\e[C" "\e[A" "\e[B" "\eOD" "\eOC" "\eOA" "\eOB" "\eb" "\ef" "\e[H" "\e[F" "\eOH" "\eOF"; do
-  builtin bindkey -M shiftselect "$_yori_k" _yori_shift_deselect
-done
-
-zle -N _yori_shift_delete
-zle -N _yori_shift_replace
-zle -N _yori_shift_deselect
-zle -N _yori_shift_cancel
-zle -N _yori_shift_paste
-
-builtin typeset -a _yori_shift_keys
-_yori_shift_keys=(
-  "\e[1;2D" backward-char
-  "\e[1;2C" forward-char
-  "\e[1;2A" up-line
-  "\e[1;2B" down-line
-  "\e[1;4D" backward-word
-  "\e[1;4C" forward-word
-  "\e[1;6D" backward-word
-  "\e[1;6C" forward-word
-  "\e[1;2H" beginning-of-line
-  "\e[1;2F" end-of-line
-)
-builtin typeset _yori_seq _yori_target
-for _yori_seq _yori_target in "${_yori_shift_keys[@]}"; do
-  zle -N "_yori_shift_${_yori_target}" _yori_shift_move
-  builtin bindkey -M shiftselect "$_yori_seq" "_yori_shift_${_yori_target}"
-  if [[ $(builtin bindkey -M emacs "$_yori_seq" 2>/dev/null) == *"undefined-key"* ]]; then
-    builtin bindkey -M emacs "$_yori_seq" "_yori_shift_${_yori_target}"
-  fi
-done
-builtin unset _yori_k _yori_seq _yori_target _yori_shift_keys
-"#;
-
-/// Prepare the `zsh` startup directory env entry for an interactive default
-/// shell when the daemon has a home directory; `None` for explicit commands,
-/// in-memory daemons, or if writing fails (shell startup still proceeds).
-pub(crate) async fn env_for_spawn(home: &Option<PathBuf>, command: &Option<Vec<String>>) -> Option<(String, String)> {
-    let (None, Some(home)) = (command, home) else { return None };
+/// Prepare the shell integration env entries for an interactive default shell
+/// when the daemon has a home directory; empty for explicit commands, in-memory
+/// daemons, or if writing fails (shell startup still proceeds).
+pub(crate) async fn env_for_spawn(home: &Option<PathBuf>, command: &Option<Vec<String>>) -> Vec<(String, String)> {
+    let (None, Some(home)) = (command, home) else { return Vec::new() };
     let h = home.clone();
-    let dir = tokio::task::spawn_blocking(move || ensure_zsh_dir(&h)).await.ok()?.ok()?;
-    Some((ZSH_DIR_VAR.into(), dir.to_string_lossy().into_owned()))
+    tokio::task::spawn_blocking(move || ensure_shell_env(&h)).await.ok().unwrap_or_default()
 }
 
-/// Ensure `<home>/shell/zsh/` holds the current startup shim and shift-select
-/// script, returning the directory path to hand to `zsh` as `ZDOTDIR`.
+fn ensure_shell_env(home: &Path) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if let Ok(dir) = ensure_zsh_dir(home) {
+        env.push((ZSH_DIR_VAR.into(), dir.to_string_lossy().into_owned()));
+    }
+    if let Ok(rc) = ensure_bash_rc(home) {
+        env.push((BASH_RC_VAR.into(), rc.to_string_lossy().into_owned()));
+    }
+    env
+}
+
+/// Ensure `<home>/shell/zsh/` holds the current startup shim, shift-select, and
+/// OSC 133 prompt-marks scripts, returning the directory path for `ZDOTDIR`.
 pub(crate) fn ensure_zsh_dir(home: &Path) -> Result<PathBuf> {
-    let dir = home.join("shell").join("zsh");
+    let dir = ensure_private_dir(&home.join("shell").join("zsh"))?;
+    write_if_changed(&dir.join(".zshenv"), ZSHENV.as_bytes())?;
+    write_if_changed(&dir.join("shift-select.zsh"), SHIFT_SELECT.as_bytes())?;
+    write_if_changed(&dir.join("prompt-marks.zsh"), ZSH_PROMPT_MARKS.as_bytes())?;
+    Ok(dir)
+}
+
+/// Ensure `<home>/shell/bash/init.bash` holds the current bash OSC 133 startup
+/// script, returning its path for `bash --rcfile`.
+pub(crate) fn ensure_bash_rc(home: &Path) -> Result<PathBuf> {
+    let dir = ensure_private_dir(&home.join("shell").join("bash"))?;
+    let rc = dir.join("init.bash");
+    write_if_changed(&rc, BASH_INIT.as_bytes())?;
+    Ok(rc)
+}
+
+fn ensure_private_dir(dir: &Path) -> Result<PathBuf> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&dir)
+        .create(dir)
         .with_context(|| format!("creating {}", dir.display()))?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-    write_if_changed(&dir.join(".zshenv"), ZSHENV.as_bytes())?;
-    write_if_changed(&dir.join("shift-select.zsh"), SHIFT_SELECT.as_bytes())?;
-    Ok(dir)
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(dir.to_path_buf())
 }
 
 /// Atomically write `content` to `path` (mode `0600`) when missing or stale.
@@ -208,16 +105,32 @@ fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Apply Yori's `zsh` `ZDOTDIR` shim to `env` when spawning an interactive
-/// default `zsh` shell, and always strip the internal hand-off variable.
-pub(crate) fn apply_zsh_env(env: &mut Vec<(OsString, OsString)>, shell: &Path, is_default_shell: bool) {
+/// Apply Yori's shell integration to `env` when spawning an interactive default
+/// `zsh` or `bash` shell, always stripping internal hand-off variables.
+/// Returns the `--rcfile` path when spawning an integrated `bash` shell.
+pub(crate) fn apply_shell_env(
+    env: &mut Vec<(OsString, OsString)>,
+    shell: &Path,
+    is_default_shell: bool,
+) -> Option<OsString> {
     let zsh_dir = take(env, ZSH_DIR_VAR);
+    let bash_rc = take(env, BASH_RC_VAR);
     let disabled = env.iter().rev().find(|(k, _)| k == DISABLE_VAR).is_some_and(|(_, v)| v == "0");
-    let is_zsh = shell.file_name().and_then(OsStr::to_str).is_some_and(|name| name.trim_start_matches('-') == "zsh");
-    if !is_default_shell || !is_zsh || disabled {
-        return;
+    if !is_default_shell || disabled {
+        return None;
     }
-    let Some(zsh_dir) = zsh_dir else { return };
+    let name = shell.file_name().and_then(OsStr::to_str)?.trim_start_matches('-');
+    match name {
+        "zsh" => {
+            apply_zsh(env, zsh_dir?);
+            None
+        }
+        "bash" => bash_rc,
+        _ => None,
+    }
+}
+
+fn apply_zsh(env: &mut Vec<(OsString, OsString)>, zsh_dir: OsString) {
     let orig = take(env, "ZDOTDIR");
     take(env, ORIG_ZDOTDIR_VAR);
     if let Some(orig) = orig {
