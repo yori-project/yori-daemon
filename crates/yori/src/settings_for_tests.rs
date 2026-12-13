@@ -85,6 +85,9 @@ pub fn take(config: &mut Config) -> ForTests {
     if started.takes(TEST_ADDRESSES_VAR, listed).is_none() {
         tell_found_addresses();
     }
+    if started == StartedBy::Person {
+        config.hosted_relays = yori_daemon::settings::hosted_relays();
+    }
     let holds = std::env::var_os(yori_daemon::HOLDS_VAR).map(|_| ());
     ForTests { started, holds: Holds(started.takes(yori_daemon::HOLDS_VAR, holds).is_some()) }
 }

@@ -71,7 +71,7 @@ pub use address::{DEFAULT_PORT, RelayAddress};
 pub use connect_failed::{ConnectFailed, Why, Words};
 #[cfg(feature = "test-hooks")]
 pub use direct::OwnAddresses;
-pub use direct::system_networks::SystemNetworks;
+pub use direct::system_networks::{NetworkChanges, SystemNetworks};
 pub use direct::{TEST_ADDRESSES_VAR, tell_found_addresses};
 pub use keeping::AtRelay;
 pub use key_address::KeyAddress;

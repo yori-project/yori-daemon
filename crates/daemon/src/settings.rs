@@ -21,7 +21,7 @@
 
 mod relay;
 
-pub use relay::{HOSTED_RELAY, HomeRelay};
+pub use relay::{HOSTED_RELAY, HOSTED_RELAYS, HomeRelay, hosted_relays};
 
 use std::net::IpAddr;
 use std::path::Path;

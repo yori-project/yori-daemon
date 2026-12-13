@@ -15,8 +15,27 @@ use yori_proto::relay::NoRelay;
 /// Yori's hosted relay, the default home relay. Its name isn't chosen
 /// yet: until it is, this is a name
 /// under the reserved `.invalid` domain, which never resolves, so a
-/// machine left at the default reaches no relay.
+/// machine left at the default reaches no relay when no regional hosted
+/// relays are configured.
 pub const HOSTED_RELAY: &str = "relay.yori.invalid";
+
+/// Yori's built-in hosted regional relays. The daemon measures latency to
+/// each and picks the closest reachable region as its home relay unless
+/// `network.relay` is set explicitly in `config.toml`.
+pub const HOSTED_RELAYS: &[&str] = &[
+    // Tokyo (asia-northeast1)
+    "35.213.15.137#sha256:da69a4200afb42faa8867ff36f64f6865e9947c68a54bc8388142a8244d2d37b",
+    // London (europe-west2)
+    "35.214.93.24#sha256:c6b0277e8c1032163e194763a2fed34c31cb4bfd55354cf971e658c7099bdf32",
+];
+
+/// Parse [`HOSTED_RELAYS`] into typed [`RelayAddress`] values.
+pub fn hosted_relays() -> Vec<RelayAddress> {
+    HOSTED_RELAYS
+        .iter()
+        .map(|entry| RelayAddress::parse(entry).expect("built-in hosted relay entry must parse"))
+        .collect()
+}
 
 /// What `network.relay` says for a machine reachable through no relay,
 /// in any case.
@@ -156,5 +175,12 @@ mod tests {
             assert!(why.ends_with("reads as a switch, not a relay"), "{switch:?}: {why}");
         }
         assert!(read("relay-on-the-lan").is_ok(), "a host with such a word in it is a host");
+    }
+
+    #[test]
+    fn built_in_hosted_relays_all_parse_and_have_pins() {
+        let relays = hosted_relays();
+        assert_eq!(relays.len(), 2);
+        assert!(relays.iter().all(|r| r.pin.is_some()));
     }
 }

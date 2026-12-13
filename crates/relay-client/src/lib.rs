@@ -17,6 +17,7 @@ mod events;
 mod first;
 mod net;
 mod open;
+mod probe;
 mod prove;
 mod take_over;
 mod task;
@@ -26,6 +27,7 @@ mod udp;
 pub use dialed::Dialed;
 pub use events::{Event, Events};
 pub use open::{RelayAt, Transport, UDP_PATIENCE};
+pub use probe::{ProbeResult, probe_rtt};
 pub use take_over::NotTakenOver;
 
 /// Tests only (the `by-hand` feature): a connection to a relay opened as

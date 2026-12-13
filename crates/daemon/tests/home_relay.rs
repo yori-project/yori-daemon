@@ -580,3 +580,32 @@ async fn the_home_relay_of_a_machine_this_home_isnt_an_owner_of_is_refused_and_n
     assert!(refused, "{told:?}");
     assert_eq!(listed(&mut owner, studio).await.relay, None, "kept all the same");
 }
+
+#[tokio::test]
+async fn a_daemon_with_hosted_relays_probes_them_picks_a_reachable_region_and_tells_owners() {
+    let live = relay().await;
+    let live_addr = yori_net::relay::RelayAddress::parse(&written(&live)).unwrap();
+    // An unreachable loopback port alongside the live relay proves probing
+    // skips dead regions and selects the reachable one automatically.
+    let dead_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dead_addr = yori_net::relay::RelayAddress::parse(&format!("127.0.0.1:{dead_port}#{}", live.pin())).unwrap();
+
+    let studio = machine_in(Scratch::new(), move |config| {
+        config.hosted_relays = vec![dead_addr, live_addr.clone()];
+    })
+    .await;
+    let mut owner = Local::new(&studio).await;
+
+    let selected = eventually(WAIT, async || {
+        let _ = owner.key().await;
+        let told = owner.kept(0);
+        holds(told.iter().any(|m| matches!(m, ServerMsg::HomeRelay { relay: Ok(h) } if h.relay == written(&live))))
+    })
+    .await;
+    assert!(selected.is_ok(), "owner was never told the selected hosted relay; log:\n{}", log_of(&studio));
+
+    let (_window, address) = opens_a_window_for_anywhere(&mut owner).await;
+    let key = yori_net::PublicKey::from_bytes(owner.key().await.key).unwrap();
+    assert_eq!(address, format!("y1:{key}@{}", written(&live)));
+    listened_for(&live, 1).await;
+}

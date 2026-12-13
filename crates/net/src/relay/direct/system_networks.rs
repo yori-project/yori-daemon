@@ -45,6 +45,20 @@ use tokio::sync::watch;
 #[derive(Clone)]
 pub struct SystemNetworks(Arc<Shared>);
 
+/// Handle that wakes when the machine's networks change, keeping the network
+/// watcher alive until dropped.
+pub struct NetworkChanges {
+    _looks: Arc<Looks>,
+    rx: watch::Receiver<u64>,
+}
+
+impl NetworkChanges {
+    /// Wait until the next network snapshot differs from the previous one.
+    pub async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
+        self.rx.changed().await
+    }
+}
+
 impl std::fmt::Debug for SystemNetworks {
     /// Never waits.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -63,6 +77,8 @@ pub(super) struct Shared {
     /// The last look couldn't read the networks: told to whoever follows
     /// it as it changes ([`SystemNetworks::unreadable_changes`]).
     unreadable: watch::Sender<bool>,
+    /// Incremented whenever a look sees a new network snapshot.
+    changes: watch::Sender<u64>,
     /// Each interface's NAT64 prefix, for its epoch.
     nat64: Mutex<nat64::Prefixes>,
 }
@@ -111,7 +127,8 @@ impl SystemNetworks {
     fn of(source: Source, say: Log) -> SystemNetworks {
         let (looks, said, nat64) = (Mutex::new(Weak::new()), SaidOnce::default(), Mutex::default());
         let unreadable = watch::channel(false).0;
-        SystemNetworks(Arc::new(Shared { say, source, looks, said, unreadable, nat64 }))
+        let changes = watch::channel(0).0;
+        SystemNetworks(Arc::new(Shared { say, source, looks, said, unreadable, changes, nat64 }))
     }
 
     /// Whether the last look couldn't read this machine's networks (the
@@ -127,6 +144,14 @@ impl SystemNetworks {
     /// [`SystemNetworks::unreadable`] now, and each time it changes.
     pub fn unreadable_changes(&self) -> watch::Receiver<bool> {
         self.0.unreadable.subscribe()
+    }
+
+    /// Wake whenever the machine's network interfaces or reachability change.
+    /// Keeps the OS network watcher alive while the returned handle is held.
+    pub fn watch_changes(&self) -> NetworkChanges {
+        let looks = self.looks();
+        let rx = self.0.changes.subscribe();
+        NetworkChanges { _looks: looks, rx }
     }
 
     /// Whether `ip` is on one of this machine's local networks: a private

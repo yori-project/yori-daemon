@@ -155,6 +155,10 @@ pub struct Config {
     /// listener and dialers: `yori daemon` makes it; `None` (tests, in-process
     /// daemons) leaves them to look every few seconds.
     pub networks: Option<yori_net::relay::SystemNetworks>,
+    /// Hosted regional relays probed by latency when `network.relay` is left
+    /// at the default. Empty for in-process and test daemons so tests never
+    /// contact external relays unless they opt in.
+    pub hosted_relays: Vec<yori_net::relay::RelayAddress>,
 }
 
 /// Where the daemon's file requests and puts find things. Tests and in-process
@@ -327,6 +331,7 @@ impl Config {
             ask_wait: proto::timers::get().ask_wait,
             holder_hello_wait: link::hello_wait(),
             networks: None,
+            hosted_relays: Vec::new(),
         }
     }
 }

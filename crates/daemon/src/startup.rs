@@ -139,6 +139,7 @@ impl Daemon {
             said: Mutex::new(said),
             latest_release: release_check::Latest::default(),
             networks_bound: watch::channel(0).0,
+            hosted_relay: watch::channel(None).0,
             stops: Default::default(),
             writes: Writes::default(),
             config,

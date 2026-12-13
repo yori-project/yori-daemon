@@ -89,6 +89,8 @@ pub struct OnTheNetwork {
     _task: TaskGuard,
     /// Takes invites away as they expire.
     _expiring: TaskGuard,
+    /// Measures latency to hosted relay regions and tracks the closest one.
+    _hosted_relay: Option<TaskGuard>,
 }
 
 /// One bound endpoint and the task taking what arrives on it.
@@ -129,7 +131,11 @@ impl Daemon {
                 }
             }
         });
-        OnTheNetwork { _task: task, _expiring: self.expire_invites() }
+        OnTheNetwork {
+            _task: task,
+            _expiring: self.expire_invites(),
+            _hosted_relay: crate::home_relay::picker::spawn(self),
+        }
     }
 
     /// What the daemon is told to do now; `true` if a bind failed and

@@ -190,7 +190,7 @@ async fn look(shared: &Arc<Shared>, looking: Looking<'_>, advertised: &[(Adverti
     let epoch_of = |index: u32| interfaces.iter().find(|tracked| tracked.index == index).map(|tracked| tracked.epoch);
     shared.nat64.lock().unwrap().looked(advertised, epoch_of);
     evaluate(shared, filters, Snapshot { interfaces: interfaces.clone(), ..Snapshot::default() }).await;
-    publish(telling, Snapshot { interfaces, ..Snapshot::default() });
+    publish(shared, telling, Snapshot { interfaces, ..Snapshot::default() });
     looked.due.map(Instant::from_std)
 }
 
@@ -210,13 +210,13 @@ fn unreadable(shared: &Arc<Shared>, filters: &Filters, telling: &Telling, why: &
         ));
     }
     live(filters).iter().for_each(|filter| filter.unreadable());
-    publish(telling, Snapshot::unreadable(0));
+    publish(shared, telling, Snapshot::unreadable(0));
 }
 
 /// Publish `seen` as the next snapshot, numbered after the last, unless it
 /// is what the last one said.
-fn publish(telling: &Telling, seen: Snapshot) {
-    telling.snapshot.send_if_modified(|snapshot| {
+fn publish(shared: &Arc<Shared>, telling: &Telling, seen: Snapshot) {
+    let changed = telling.snapshot.send_if_modified(|snapshot| {
         let same = |last: &Arc<Snapshot>| last.interfaces == seen.interfaces && last.unreadable == seen.unreadable;
         if snapshot.as_ref().is_some_and(same) {
             return false;
@@ -225,6 +225,9 @@ fn publish(telling: &Telling, seen: Snapshot) {
         *snapshot = Some(Arc::new(Snapshot { number, ..seen }));
         true
     });
+    if changed {
+        shared.changes.send_modify(|n| *n += 1);
+    }
 }
 
 /// Evaluate the send rule for what every live filter holds or queued, on
