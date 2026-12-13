@@ -52,4 +52,5 @@ capability = [
     { name = "forward", protocol = "client", release = "0.1.7" },
     { name = "ports", protocol = "client", release = "0.1.7" },
     { name = "home-relay-setting", protocol = "client", release = "0.1.9" },
+    { name = "input-mode", protocol = "client", release = "0.1.11" },
 ]
