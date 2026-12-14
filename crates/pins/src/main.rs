@@ -27,6 +27,9 @@ mod source;
 #[path = "../../vt/build/stamp.rs"]
 mod stamp;
 #[cfg(test)]
+#[path = "../../vt/build/tree_from_archive.rs"]
+mod tree_from_archive;
+#[cfg(test)]
 #[path = "../../vt/build/tree_from_folder.rs"]
 mod tree_from_folder;
 #[path = "../../vt/build/tree_hash.rs"]

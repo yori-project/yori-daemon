@@ -39,6 +39,8 @@ mod sha256;
 mod source;
 #[path = "build/stamp.rs"]
 mod stamp;
+#[path = "build/tree_from_archive.rs"]
+mod tree_from_archive;
 #[path = "build/tree_from_folder.rs"]
 mod tree_from_folder;
 #[path = "build/tree_hash.rs"]

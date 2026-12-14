@@ -8,6 +8,7 @@ use crate::cache_entry::{locked, rename_into_place, work_folder};
 use crate::download::{download_file, offline};
 use crate::pins::Pins;
 use crate::source::SOURCE_SETTING;
+use crate::tree_from_archive::tree_from_archive;
 use crate::tree_from_folder::tree_from_folder;
 use crate::tree_hash::tree_sha256;
 use crate::unpack::unpack;
@@ -39,19 +40,28 @@ pub fn fetched_source(cache: &Path, pins: &Pins) -> Result<PathBuf, String> {
     eprintln!("downloading Ghostty {}, about 40 MB, from {url}", &commit[..7]);
     let fetched = download_file(&url, &archive)
         .map_err(|e| format!("{e}\n(or set {SOURCE_SETTING} to a copy of Ghostty's source at {commit})"))
-        .and_then(|_| unpack(&archive, &unpacked))
-        .and_then(|()| check_pinned_tree(&unpacked, pins))
+        .and_then(|_| check_pinned_archive(&archive, pins))
+        .and_then(|()| unpack(&archive, &unpacked))
         .and_then(|()| rename_into_place(&unpacked, &tree, Path::is_dir));
     let _ = std::fs::remove_dir_all(&work);
     fetched?;
     Ok(tree)
 }
 
+/// Refuse `archive` unless its tar entries match the pinned tree (including
+/// POSIX execute bits on platforms without them, such as Windows).
+pub fn check_pinned_archive(archive: &Path, pins: &Pins) -> Result<(), String> {
+    check_tree_hash(archive, &tree_sha256(tree_from_archive(archive)?), pins)
+}
+
 /// Refuse `folder` unless it holds exactly the pinned tree, saying both
 /// SHA-256s and how to make a copy that does.
 pub fn check_pinned_tree(folder: &Path, pins: &Pins) -> Result<(), String> {
+    check_tree_hash(folder, &tree_sha256(tree_from_folder(folder)?), pins)
+}
+
+fn check_tree_hash(subject: &Path, got: &str, pins: &Pins) -> Result<(), String> {
     let (commit, want) = (&pins.ghostty_commit, &pins.ghostty_tree_sha256);
-    let got = tree_sha256(tree_from_folder(folder)?);
     if got == *want {
         return Ok(());
     }
@@ -60,6 +70,6 @@ pub fn check_pinned_tree(folder: &Path, pins: &Pins) -> Result<(), String> {
          Make a copy from GitHub's archive of the commit, unchanged \
          (https://github.com/ghostty-org/ghostty/archive/{commit}.tar.gz), or else with \
          `git -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null archive {commit}`",
-        folder.display()
+        subject.display()
     ))
 }

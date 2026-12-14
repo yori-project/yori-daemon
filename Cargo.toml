@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema", "crates/golden"]
 
 [workspace.package]
-version = "0.1.18"
+version = "0.1.19"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
@@ -34,6 +34,7 @@ crossterm = "0.29"
 data-encoding = "2"
 # Device keys: Ed25519, read and written as PKCS#8 PEM.
 ed25519-dalek = { version = "3", features = ["pem"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", features = ["sink"] }
 # The OS's random numbers.
 getrandom = "0.4"
@@ -58,6 +59,7 @@ prost-build = "0.14"
 prost-reflect = "0.16"
 prost-types = "0.14"
 protox = "0.10"
+tar = { version = "0.4", default-features = false }
 # Chat's group cryptography: MLS (RFC 9420) by mls-rs with
 # its RustCrypto provider. Pinned exactly, as the QUIC stack is. Without
 # the thread pool for large groups and X.509 identities
