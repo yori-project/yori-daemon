@@ -51,6 +51,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # `.cargo/config.toml` sets `build.rustc-wrapper = "scripts/rustc-wrapper.sh"`,
+  # which is a POSIX shell script and cannot be executed directly on Windows.
+  RUSTC_WRAPPER: ""
 
 jobs:
   windows-client:
@@ -71,8 +74,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ${{ env.LOCALAPPDATA }}\yori\zig
-            ${{ env.LOCALAPPDATA }}\yori\ghostty-vt
+            ~/AppData/Local/yori/zig
+            ~/AppData/Local/yori/ghostty-vt
           key: zig-ghostty-win-1-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
       - name: Cargo crates
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
