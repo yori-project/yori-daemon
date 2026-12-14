@@ -104,7 +104,9 @@ gSEAbnoc3Smwt4/ROvTFWY/v9O8qlxZuPKby5Pv8zYBQW/E=
 ";
 
 fn device_key() -> DeviceKey {
-    let home = std::env::temp_dir().join(format!("yori-chat-golden-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let home = std::env::temp_dir().join(format!("yori-chat-golden-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&home).expect("a scratch home");
     std::fs::write(yori_net::key::key_file(&home), DEVICE_KEY).expect("writing device.key");
     let key = yori_net::key::load(&home).expect("the fixed device key");
