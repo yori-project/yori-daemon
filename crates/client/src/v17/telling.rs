@@ -36,6 +36,9 @@ impl Core {
     /// `key`, on a connection of its own that ends here: never one that
     /// starts the daemon, nor one this client keeps ([`home_socket::tell_home_at`]).
     async fn tell_home(&self, key: [u8; 32], told: crate::reach::Told) -> Result<(), Error> {
+        if let Some(home) = &self.local_home {
+            return home.tell_reach(key, told).await;
+        }
         home_socket::tell_home_at(&self.daemon.socket(), &self.name, key, told).await
     }
 

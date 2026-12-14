@@ -49,9 +49,16 @@ pub fn entry_name(stamp: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// The static library's file name for `target`.
+/// The static library's file name in `static/`, as Cargo links it for `target`.
 pub fn static_lib_name(target: &str) -> &'static str {
     if target.contains("-windows-msvc") { "ghostty-vt.lib" } else { "libghostty-vt.a" }
+}
+
+/// The static library's file name that Ghostty's `build.zig` installs into
+/// `lib/`. On Windows, Ghostty names the static archive `ghostty-vt-static.lib`
+/// so it doesn't collide with the DLL import library (`ghostty-vt.lib`).
+pub fn ghostty_static_lib_name(target: &str) -> &'static str {
+    if target.contains("-windows-") { "ghostty-vt-static.lib" } else { "libghostty-vt.a" }
 }
 
 /// Zig's name for a Rust target triple, for cross builds.

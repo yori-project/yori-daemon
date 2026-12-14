@@ -26,8 +26,14 @@ const INDEX_URL: &str = "https://ziglang.org/download/index.json";
 
 /// The systems Zig is pinned for, in `std::env::consts`' words, in the
 /// order `zig.env` lists them.
-const PINNED_SYSTEMS: [(&str, &str); 4] =
-    [("x86_64", "linux"), ("aarch64", "linux"), ("x86_64", "macos"), ("aarch64", "macos")];
+const PINNED_SYSTEMS: [(&str, &str); 6] = [
+    ("x86_64", "linux"),
+    ("aarch64", "linux"),
+    ("x86_64", "macos"),
+    ("aarch64", "macos"),
+    ("x86_64", "windows"),
+    ("aarch64", "windows"),
+];
 
 /// Print `zig.env`'s lines for `version`, only once every tarball is
 /// verified.

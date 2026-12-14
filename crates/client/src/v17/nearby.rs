@@ -37,6 +37,10 @@ impl Core {
 /// dropped (`events` closes: its channel is closed first) or the daemon
 /// refuses (said, then nothing more).
 pub(crate) async fn run(core: Arc<Core>, events: mpsc::Sender<NearbyEvent>) {
+    if let Some(home) = core.home_way() {
+        crate::home::pairing::watch_nearby(home, events).await;
+        return;
+    }
     let mut old: Option<Arc<Link>> = None;
     loop {
         // The connection now, or the next one after the one that ended.
@@ -44,56 +48,15 @@ pub(crate) async fn run(core: Arc<Core>, events: mpsc::Sender<NearbyEvent>) {
             asked = ask(&core, &mut old) => asked,
             () = events.closed() => return,
         };
-        let (link, mut opened) = match asked {
+        let (link, opened) = match asked {
             Ok(opened) => opened,
             Err(why) => {
                 let _ = events.send(NearbyEvent::Ended(why)).await;
                 return;
             }
         };
-        let key = format!("nearby on channel {}", opened.channel);
-        if events.send(NearbyEvent::Watching).await.is_err() {
-            link.close(opened.channel, &key).await;
+        if !pump_opened(&link, opened, &events).await {
             return;
-        }
-        // The machines told on this connection: one never told isn't said gone.
-        let mut told: BTreeSet<Fingerprint> = BTreeSet::new();
-        loop {
-            let msg = tokio::select! {
-                msg = opened.inbox.recv() => msg,
-                () = events.closed() => {
-                    link.close(opened.channel, &key).await;
-                    return;
-                }
-            };
-            let event = match msg {
-                Some(ServerMsg::NearbyFound(m)) => {
-                    let fingerprint = Fingerprint(m.fingerprint.0);
-                    told.insert(fingerprint);
-                    NearbyEvent::Found(Nearby { name: m.name, fingerprint, addresses: m.addresses })
-                }
-                Some(ServerMsg::NearbyGone { fingerprint }) => {
-                    let fingerprint = Fingerprint(fingerprint.0);
-                    if !told.remove(&fingerprint) {
-                        continue;
-                    }
-                    NearbyEvent::Gone(fingerprint)
-                }
-                // The daemon's looking ended by itself: said, with its
-                // reason, and nothing follows.
-                Some(ServerMsg::NearbyEnded { why }) => {
-                    let _ = events.send(NearbyEvent::Ended(why)).await;
-                    link.close(opened.channel, &key).await;
-                    return;
-                }
-                Some(_) => continue,
-                // The connection ended: nothing it told is known any more.
-                None => break,
-            };
-            if events.send(event).await.is_err() {
-                link.close(opened.channel, &key).await;
-                return;
-            }
         }
         // Said: the daemon looks no longer (for all this side knows), and
         // nothing it found is known, so nobody reads the silence as
@@ -102,6 +65,50 @@ pub(crate) async fn run(core: Arc<Core>, events: mpsc::Sender<NearbyEvent>) {
             return;
         }
         old = Some(link);
+    }
+}
+
+/// Forward events from one opened nearby-watch channel until the link drops
+/// (`true`) or the watch ends / closes (`false`).
+async fn pump_opened(link: &Arc<Link>, mut opened: Opened, events: &mpsc::Sender<NearbyEvent>) -> bool {
+    let key = format!("nearby on channel {}", opened.channel);
+    if events.send(NearbyEvent::Watching).await.is_err() {
+        link.close(opened.channel, &key).await;
+        return false;
+    }
+    // The machines told on this connection: one never told isn't said gone.
+    let mut told: BTreeSet<Fingerprint> = BTreeSet::new();
+    loop {
+        let msg = tokio::select! {
+            msg = opened.inbox.recv() => msg,
+            () = events.closed() => {
+                link.close(opened.channel, &key).await;
+                return false;
+            }
+        };
+        let Some(msg) = msg else { return true };
+        let Some(event) = translate_nearby(msg, &mut told) else { continue };
+        let ended = matches!(event, NearbyEvent::Ended(_));
+        if events.send(event).await.is_err() || ended {
+            link.close(opened.channel, &key).await;
+            return false;
+        }
+    }
+}
+
+fn translate_nearby(msg: ServerMsg, told: &mut BTreeSet<Fingerprint>) -> Option<NearbyEvent> {
+    match msg {
+        ServerMsg::NearbyFound(m) => {
+            let fingerprint = Fingerprint(m.fingerprint.0);
+            told.insert(fingerprint);
+            Some(NearbyEvent::Found(Nearby { name: m.name, fingerprint, addresses: m.addresses }))
+        }
+        ServerMsg::NearbyGone { fingerprint } => {
+            let fingerprint = Fingerprint(fingerprint.0);
+            told.remove(&fingerprint).then_some(NearbyEvent::Gone(fingerprint))
+        }
+        ServerMsg::NearbyEnded { why } => Some(NearbyEvent::Ended(why)),
+        _ => None,
     }
 }
 

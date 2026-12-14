@@ -6,15 +6,24 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-/// Where caches live: `${XDG_CACHE_HOME:-~/.cache}`.
+/// Where caches live: `${XDG_CACHE_HOME:-~/.cache}`, or on Windows
+/// `%LOCALAPPDATA%` (falling back to `%USERPROFILE%\.cache`).
 pub fn cache_home() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("XDG_CACHE_HOME").filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(dir));
     }
-    match std::env::var_os("HOME").filter(|d| !d.is_empty()) {
-        Some(home) => Ok(PathBuf::from(home).join(".cache")),
-        None => Err("neither XDG_CACHE_HOME nor HOME is set, so there is no cache folder".into()),
+    if let Some(home) = std::env::var_os("HOME").filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(home).join(".cache"));
     }
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty()) {
+            return Ok(PathBuf::from(local));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|d| !d.is_empty()) {
+            return Ok(PathBuf::from(profile).join(".cache"));
+        }
+    }
+    Err("neither XDG_CACHE_HOME nor HOME is set, so there is no cache folder".into())
 }
 
 /// Take the lock at `path`, waiting for whoever holds it; it is held until

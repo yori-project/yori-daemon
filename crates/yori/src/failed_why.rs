@@ -8,9 +8,12 @@ use yori_client::Error;
 pub fn failed_why(e: &Error) -> &'static str {
     match e {
         Error::NotTrusted(_) => "not_trusted",
-        Error::NotInstalled | Error::NoDaemon(_) | Error::NoAnswer(_) | Error::Disconnected | Error::Closed => {
-            "no_daemon"
-        }
+        Error::NotInstalled
+        | Error::NoDaemon(_)
+        | Error::NoAnswer(_)
+        | Error::Disconnected
+        | Error::Closed
+        | Error::NoLocalDaemon => "no_daemon",
         Error::Refused(_) | Error::NotThere(_) | Error::NotAnswered(_) | Error::Busy | Error::KeysNotSent => "refused",
     }
 }

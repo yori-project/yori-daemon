@@ -28,11 +28,12 @@ pub fn zig_for(pins: &ZigPins, system: &ZigSystem) -> Result<PathBuf, String> {
         return checked_version(path, version);
     }
     let root = zig_root()?;
+    let bin = system.binary_name();
     let mut candidates = Vec::new();
     if let Some(preinstalled) = env::var_os("YORI_ZIG_PREINSTALLED").filter(|p| !p.is_empty()) {
-        candidates.push(PathBuf::from(preinstalled).join(version).join("zig"));
+        candidates.push(PathBuf::from(preinstalled).join(version).join(bin));
     }
-    candidates.push(root.join(version).join("zig"));
+    candidates.push(root.join(version).join(bin));
     if let Some(found) = candidates.iter().find(|p| p.is_file()) {
         return checked_version(found.clone(), version);
     }
@@ -79,20 +80,21 @@ fn zig_root() -> Result<PathBuf, String> {
 fn install(pins: &ZigPins, system: &ZigSystem, root: &Path) -> Result<PathBuf, String> {
     let version = &pins.version;
     let _lock = locked(&root.join(format!("{version}.lock")))?;
+    let bin = system.binary_name();
     let dest = root.join(version);
-    if dest.join("zig").is_file() {
-        return Ok(dest.join("zig"));
+    if dest.join(bin).is_file() {
+        return Ok(dest.join(bin));
     }
     let want = pins.sha256(&system.checksum_key())?;
     let tarball = system.tarball(version);
     let work = work_folder(root, version, "download")?;
     let fetched = fetch_tarball(version, &tarball, &want, &work.join(&tarball))
         .and_then(|()| unpack(&work.join(&tarball), &work.join("zig")))
-        .and_then(|()| rename_into_place(&work.join("zig"), &dest, |d| d.join("zig").is_file()));
+        .and_then(|()| rename_into_place(&work.join("zig"), &dest, |d| d.join(bin).is_file()));
     let _ = std::fs::remove_dir_all(&work);
     fetched?;
     eprintln!("installed Zig {version} in {}", dest.display());
-    Ok(dest.join("zig"))
+    Ok(dest.join(bin))
 }
 
 /// Download `tarball` into `to` from the first server whose copy has the

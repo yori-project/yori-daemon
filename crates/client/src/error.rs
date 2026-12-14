@@ -53,6 +53,9 @@ pub enum Error {
     /// as many keys since as it takes then (64 KiB): these weren't sent. The
     /// pane says so.
     KeysNotSent,
+    /// This client holds a daemonless home directly (no local `yori daemon`
+    /// runs on this device), so local-daemon-only actions are unavailable.
+    NoLocalDaemon,
 }
 
 impl fmt::Display for Error {
@@ -67,6 +70,7 @@ impl fmt::Display for Error {
             Error::Closed => f.write_str("the client has shut down"),
             Error::NotTrusted(why) => f.write_str(why),
             Error::KeysNotSent => f.write_str("not connected: keys not sent"),
+            Error::NoLocalDaemon => f.write_str("this device runs no local daemon"),
         }
     }
 }

@@ -9,9 +9,14 @@ use super::speech::Speech;
 use super::{Halves, Rd, Wr};
 use crate::Error;
 use bytes::Bytes;
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use tokio::net::UnixStream;
-use yori_proto::major::{Major, SPOKEN_AFTER_LEGACY};
+use yori_proto::major::Major;
+#[cfg(unix)]
+use yori_proto::major::SPOKEN_AFTER_LEGACY;
+#[cfg(unix)]
 use yori_proto::settle::dial::{Settled, settle_on_socket};
 use yori_proto::{self as proto, Build, Greeting, Hello, Welcome, m1};
 
@@ -21,11 +26,34 @@ pub(super) struct Opened {
     pub(super) major: Major,
 }
 
+/// A reader that counts the bytes read through it.
+pub(super) struct Counted {
+    pub(super) inner: Rd,
+    pub(super) read: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl tokio::io::AsyncRead for Counted {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+        let got = buf.filled().len() - before;
+        if got > 0 {
+            self.read.fetch_add(got as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        polled
+    }
+}
+
 /// Settle the major with the daemon on `stream`, this machine's socket at
 /// `socket`, nothing said on it yet. A daemon of 0.1.1 is reached again
 /// at `socket`, for legacy. A connection lost meanwhile is
 /// [`Error::Disconnected`], to be reached again; its refusal, in its
 /// words, and an answer that can't be read are no daemon for this client.
+#[cfg(unix)]
 pub(super) async fn opened_here(stream: UnixStream, socket: &Path) -> Result<Opened, Error> {
     let settled = settle_on_socket(stream, socket, SPOKEN_AFTER_LEGACY).await.map_err(|e| {
         match e.downcast_ref::<std::io::Error>() {

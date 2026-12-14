@@ -6,16 +6,23 @@
 //! ([`Core::list_again`]); and the machines a session's chat reads from
 //! it, as it keeps them now ([`Core::machines_dialed_now`]).
 
+#[cfg(unix)]
 use super::greeting::{self, Opened};
+#[cfg(unix)]
 use super::speech::{Read, Speech};
-use super::{Core, Rd, Remote, Wr};
+use super::{Core, Remote};
+#[cfg(unix)]
+use super::{Rd, Wr};
 use crate::Error;
 use yori_net::PublicKey;
+use yori_proto::MachineInfo;
 use yori_proto::relay::NoRelay;
-use yori_proto::{self as proto, ClientMsg, Greeting, MachineInfo, ServerMsg};
+#[cfg(unix)]
+use yori_proto::{self as proto, ClientMsg, Greeting, ServerMsg};
 
 /// The id of the one request each connection here asks (as
 /// [`crate::reach::Told::ask`] makes its requests too).
+#[cfg(unix)]
 const ASKED: u64 = 1;
 
 /// Another machine as this home's daemon lists it, for dialing it.
@@ -49,8 +56,11 @@ impl Core {
     /// client can't read; what it last could read still says where the
     /// machine was.
     pub(super) async fn list_again(&self, remote: &Remote) {
-        let listing = listed_at(&self.daemon.socket(), &self.name, &remote.key).await;
-        let Ok(Some(machine)) = listing else { return };
+        let machine = match &self.local_home {
+            Some(home) => home.machine_info_of(&remote.key),
+            None => listed_at(&self.daemon.socket(), &self.name, &remote.key).await.ok().flatten(),
+        };
+        let Some(machine) = machine else { return };
         if let Ok(listed) = Listed::of(&machine) {
             *remote.listed.lock().unwrap() = listed;
         }
@@ -61,10 +71,20 @@ impl Core {
     /// keeps that. Asked each time, never kept from before; `None` when it
     /// can't be asked, or doesn't answer.
     pub(crate) async fn machines_dialed_now(&self) -> Option<Vec<MachineInfo>> {
-        let mut home = greeted(&self.daemon.socket(), &self.name).await.ok()?;
-        match home.answer(&ClientMsg::Machines { id: ASKED }).await.ok()? {
-            ServerMsg::Machines { machines, .. } => Some(machines),
-            _ => None,
+        if let Some(home) = &self.local_home {
+            return Some(home.machines_info());
+        }
+        #[cfg(unix)]
+        {
+            let mut home = greeted(&self.daemon.socket(), &self.name).await.ok()?;
+            match home.answer(&ClientMsg::Machines { id: ASKED }).await.ok()? {
+                ServerMsg::Machines { machines, .. } => Some(machines),
+                _ => None,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            None
         }
     }
 }
@@ -79,9 +99,17 @@ pub(crate) async fn tell_home_at(
     key: [u8; 32],
     told: crate::reach::Told,
 ) -> Result<(), Error> {
-    let mut home = greeted(socket, name).await?;
-    let ask = told.ask(key)?;
-    home.answer(&ask).await.map(drop)
+    #[cfg(unix)]
+    {
+        let mut home = greeted(socket, name).await?;
+        let ask = told.ask(key)?;
+        home.answer(&ask).await.map(drop)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (socket, name, key, told);
+        Err(Error::NoDaemon("this system runs no local daemon".into()))
+    }
 }
 
 /// How the daemon at `socket` (asked as client `name`) lists the machine
@@ -91,15 +119,24 @@ pub(super) async fn listed_at(
     name: &str,
     key: &PublicKey,
 ) -> Result<Option<MachineInfo>, Error> {
-    let mut home = greeted(socket, name).await?;
-    match home.answer(&ClientMsg::Machines { id: ASKED }).await? {
-        ServerMsg::Machines { machines, .. } => Ok(machines.into_iter().find(|m| m.key == *key.as_bytes())),
-        other => Err(Error::NotAnswered(format!("this home's daemon answered {other:?} for its machines"))),
+    #[cfg(unix)]
+    {
+        let mut home = greeted(socket, name).await?;
+        match home.answer(&ClientMsg::Machines { id: ASKED }).await? {
+            ServerMsg::Machines { machines, .. } => Ok(machines.into_iter().find(|m| m.key == *key.as_bytes())),
+            other => Err(Error::NotAnswered(format!("this home's daemon answered {other:?} for its machines"))),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (socket, name, key);
+        Err(Error::NoDaemon("this system runs no local daemon".into()))
     }
 }
 
 /// A connection to this home's daemon, said hello on: its two ends, and
 /// how it is spoken.
+#[cfg(unix)]
 struct Home {
     rd: proto::Reader<Rd>,
     wr: proto::Writer<Wr>,
@@ -108,6 +145,7 @@ struct Home {
 
 /// A connection to the daemon at `socket`, its major settled as every
 /// client's is, said hello on as client `name`.
+#[cfg(unix)]
 async fn greeted(socket: &std::path::Path, name: &str) -> Result<Home, Error> {
     let stream = tokio::net::UnixStream::connect(socket).await.map_err(|e| Error::NoDaemon(format!("{e:#}")))?;
     let Opened { halves: (r, w), major } = greeting::opened_here(stream, socket).await?;
@@ -122,6 +160,7 @@ async fn greeted(socket: &std::path::Path, name: &str) -> Result<Home, Error> {
     }
 }
 
+#[cfg(unix)]
 impl Home {
     /// Send `ask`, request [`ASKED`], and read until it is answered: its
     /// answer, its refusal in the daemon's words, or why it was left not
@@ -145,11 +184,12 @@ impl Home {
     }
 }
 
+#[cfg(unix)]
 fn lost(e: impl std::fmt::Display) -> Error {
     Error::NoDaemon(e.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::path::PathBuf;

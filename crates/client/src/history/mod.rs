@@ -5,6 +5,7 @@
 //! when): nothing here is worked out or worded (D27). The app's history
 //! tab and `yori history` both word these.
 
+mod local_offset;
 pub mod words;
 
 use crate::sharing::{InviteEnd, InviteId};

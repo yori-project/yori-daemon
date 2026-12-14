@@ -38,6 +38,9 @@ pub struct Options {
     /// The protocol majors it offers (default: every one this build
     /// speaks; tests: [`Options::offering_legacy_alone`]).
     pub(crate) offers: Offers,
+    /// When dialing remote machines from a daemonless home
+    /// ([`crate::Client::connect_home`]), the in-process home store.
+    pub(crate) local_home: Option<Arc<crate::home::LocalHome>>,
 }
 
 impl Options {
@@ -45,7 +48,17 @@ impl Options {
     pub fn new(home: impl Into<PathBuf>) -> Options {
         let dials = Dials::default();
         let (home, offers) = (home.into(), Offers::EveryMajor);
-        Options { home, name: None, yori: None, env: None, dialing: None, start_again: true, dials, offers }
+        Options {
+            home,
+            name: None,
+            yori: None,
+            env: None,
+            dialing: None,
+            start_again: true,
+            dials,
+            offers,
+            local_home: None,
+        }
     }
 
     /// Tests only: a client as 0.1.1's is, offering legacy alone: no

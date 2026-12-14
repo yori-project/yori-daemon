@@ -3,18 +3,18 @@
 //! ([`Core::connect_remote`]), saying hello on each connection and
 //! subscribing before it becomes the client's.
 
-use super::greeting::{self, Opened};
+use super::greeting::{self, Counted, Opened};
 use super::hearing::hear;
 use super::link::{Link, write};
 use super::reader::read;
 use super::{Core, Rd, Remote, Transport, Way, Wr};
+#[cfg(unix)]
 use crate::daemon::Patience;
 use crate::{Error, Options};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::AsyncRead;
 use tokio::sync::{mpsc, watch};
 use yori_proto::major::Major;
 use yori_proto::{self as proto, Build, ClientMsg, Greeting, Resume, ServerMsg, Welcome};
@@ -33,28 +33,6 @@ fn answer_wait() -> Duration {
 /// 0.1.1: it can't hand its terminals over, so only stopping it helps.
 const OLDER_DAEMON_HERE: &str = "the running daemon is older than 0.1.1 and can't hand its terminals over to this one: \
                                  stop it (its terminals end with it), and it starts again as this one";
-
-/// A reader that counts the bytes read through it.
-struct Counted {
-    inner: Rd,
-    read: Arc<AtomicU64>,
-}
-
-impl AsyncRead for Counted {
-    fn poll_read(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-        buf: &mut tokio::io::ReadBuf<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        let before = buf.filled().len();
-        let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
-        let got = buf.filled().len() - before;
-        if got > 0 {
-            self.read.fetch_add(got as u64, Ordering::Relaxed);
-        }
-        polled
-    }
-}
 
 /// The most frames waiting to be written to the daemon.
 pub(super) const OUT: usize = 1024;
@@ -79,6 +57,7 @@ impl Core {
     }
 
     /// [`Core::connect`], for `core`, made and not yet connected.
+    #[cfg(unix)]
     pub(super) async fn connect_as(core: Core) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
         let core = Arc::new(core);
         let mut reach = core.daemon.reach(Patience::LAUNCH);
@@ -95,9 +74,16 @@ impl Core {
         Ok((core, task))
     }
 
+    /// [`Core::connect`], for `core`, made and not yet connected.
+    #[cfg(not(unix))]
+    pub(super) async fn connect_as(_core: Core) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
+        Err(Error::NoDaemon("this system runs no local daemon".into()))
+    }
+
     /// Say hello on `opened`, start its reader and writer, and subscribe
     /// (resuming where the last connection got to). Only then is it the
     /// connection requests go on.
+    #[cfg(unix)]
     pub(super) async fn establish(
         self: &Arc<Self>,
         opened: Opened,

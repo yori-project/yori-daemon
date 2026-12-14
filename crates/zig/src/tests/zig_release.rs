@@ -3,22 +3,25 @@ use super::*;
 #[test]
 fn each_pinned_systems_file_and_key() {
     let cases = [
-        ("x86_64", "linux", "zig-x86_64-linux-0.17.0.tar.xz", "ZIG_SHA256_X86_64_LINUX"),
-        ("aarch64", "linux", "zig-aarch64-linux-0.17.0.tar.xz", "ZIG_SHA256_AARCH64_LINUX"),
-        ("x86_64", "macos", "zig-x86_64-macos-0.17.0.tar.xz", "ZIG_SHA256_X86_64_MACOS"),
-        ("aarch64", "macos", "zig-aarch64-macos-0.17.0.tar.xz", "ZIG_SHA256_AARCH64_MACOS"),
+        ("x86_64", "linux", "zig-x86_64-linux-0.17.0.tar.xz", "ZIG_SHA256_X86_64_LINUX", "zig"),
+        ("aarch64", "linux", "zig-aarch64-linux-0.17.0.tar.xz", "ZIG_SHA256_AARCH64_LINUX", "zig"),
+        ("x86_64", "macos", "zig-x86_64-macos-0.17.0.tar.xz", "ZIG_SHA256_X86_64_MACOS", "zig"),
+        ("aarch64", "macos", "zig-aarch64-macos-0.17.0.tar.xz", "ZIG_SHA256_AARCH64_MACOS", "zig"),
+        ("x86_64", "windows", "zig-x86_64-windows-0.17.0.zip", "ZIG_SHA256_X86_64_WINDOWS", "zig.exe"),
+        ("aarch64", "windows", "zig-aarch64-windows-0.17.0.zip", "ZIG_SHA256_AARCH64_WINDOWS", "zig.exe"),
     ];
-    for (arch, os, file, key) in cases {
+    for (arch, os, file, key, bin) in cases {
         let system = ZigSystem::new(arch, os).unwrap();
         assert_eq!(system.tarball("0.17.0"), file);
         assert_eq!(system.checksum_key(), key);
+        assert_eq!(system.binary_name(), bin);
     }
 }
 
 #[test]
 fn an_unpinned_system_is_refused() {
     assert!(ZigSystem::new("riscv64", "linux").is_err());
-    assert!(ZigSystem::new("x86_64", "windows").is_err());
+    assert!(ZigSystem::new("x86_64", "freebsd").is_err());
 }
 
 #[test]

@@ -29,12 +29,20 @@ fn stand_in_or_user_database(stand_in: Option<std::ffi::OsString>) -> Option<Pat
 /// This user owns `folder`: a `HOME` someone else owns may be their real
 /// home, whatever this user may write there.
 pub(crate) fn owned_by_this_user(folder: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    // SAFETY: getuid has no preconditions and can't fail.
-    let me = unsafe { libc::getuid() };
-    std::fs::metadata(folder).is_ok_and(|found| found.uid() == me)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // SAFETY: getuid has no preconditions and can't fail.
+        let me = unsafe { libc::getuid() };
+        std::fs::metadata(folder).is_ok_and(|found| found.uid() == me)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::metadata(folder).is_ok()
+    }
 }
 
+#[cfg(unix)]
 fn user_database_home() -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt as _;
     // A first buffer of the usual size, then one for very long entries.
@@ -58,6 +66,12 @@ fn user_database_home() -> Option<PathBuf> {
         return dir.is_absolute().then_some(dir);
     }
     None
+}
+
+#[cfg(not(unix))]
+fn user_database_home() -> Option<PathBuf> {
+    let dir = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()).map(PathBuf::from)?;
+    dir.is_absolute().then_some(dir)
 }
 
 #[cfg(test)]

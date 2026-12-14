@@ -40,8 +40,10 @@ pub(crate) mod files_not_read;
 mod forwards;
 mod greeting;
 mod hearing;
+#[cfg(unix)]
 mod here;
 pub(crate) mod history;
+pub(crate) mod home_mode;
 pub(crate) mod home_relay;
 pub(crate) mod home_socket;
 mod joined;
@@ -96,6 +98,7 @@ struct Transport {
 /// Another machine's connection says the same when this home is one of
 /// its devices, as this home's own trust store records what that machine
 /// gives it: never from `Welcome`.
+#[cfg(unix)]
 const LOCAL: Transport = Transport { owns_machine: true };
 
 /// What a connection reads from and writes to: this machine's socket, or
@@ -110,6 +113,8 @@ type Halves = (Rd, Wr);
 enum Way {
     /// This machine's, through its socket.
     Local,
+    /// An in-process daemonless home (no local daemon process).
+    Home(Arc<crate::home::LocalHome>),
     /// Another machine's, over QUIC: dialed with this
     /// home's key, at the addresses this home keeps for it, by its key.
     Remote(Box<Remote>),
@@ -165,10 +170,15 @@ pub(crate) struct Core {
     dials_with: crate::Dials,
     /// Start this machine's daemon again once none comes back after a
     /// connection ended ([`Options::start_again`]).
+    #[cfg_attr(not(unix), allow(dead_code))]
     start_again: bool,
     /// The majors it offers ([`Options::offers`]).
+    #[cfg_attr(not(unix), allow(dead_code))]
     offers: crate::options::Offers,
     way: Way,
+    /// When dialing remote machines from a daemonless home, the in-process
+    /// home store (`None` when a local daemon owns `YORI_HOME`).
+    local_home: Option<Arc<crate::home::LocalHome>>,
     /// The name this client says hello with.
     name: String,
     /// The connection now, while there is one.
@@ -254,9 +264,17 @@ impl Core {
     /// A client of the daemon `options` say, reached `way`, not yet
     /// connected: [`Core::connect`], [`Core::connect_remote`].
     fn new(options: Options, way: Way) -> Core {
+        let local_home = match &way {
+            Way::Home(h) => Some(h.clone()),
+            _ => options.local_home.clone(),
+        };
         let state = match way {
-            Way::Local => crate::MachineState::Local,
+            Way::Local | Way::Home(_) => crate::MachineState::Local,
             Way::Remote(_) => crate::MachineState::Connecting,
+        };
+        let why = match way {
+            Way::Home(_) => Error::NoLocalDaemon,
+            _ => Error::Disconnected,
         };
         Core {
             daemon: Daemon::new(options.home, options.yori, options.env),
@@ -264,10 +282,11 @@ impl Core {
             start_again: options.start_again,
             offers: options.offers,
             way,
+            local_home,
             name: options.name.unwrap_or_else(default_name),
             link: watch::channel(None).0,
             connection: watch::channel(connection_told::Connections::default()).0,
-            why: Mutex::new(Error::Disconnected),
+            why: Mutex::new(why),
             capabilities: Mutex::new(Vec::new()),
             listing: Mutex::new(None),
             sessions: watch::channel(Vec::new()).0,
@@ -360,7 +379,11 @@ impl Core {
 
 /// Who this client says it is: the user's name, as the command line says.
 fn default_name() -> String {
-    std::env::var("USER").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "yori".into())
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "yori".into())
 }
 
 pub(crate) fn role(role: proto::Role) -> Role {

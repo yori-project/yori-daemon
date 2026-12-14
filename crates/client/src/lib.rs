@@ -62,6 +62,7 @@ pub mod find;
 pub mod forwards;
 pub mod git;
 pub mod history;
+pub(crate) mod home;
 mod key_address;
 #[expect(dead_code, reason = "frozen ahead of the client's readers of format 1, which are built next and use it")]
 pub(crate) mod legacy;
@@ -266,11 +267,17 @@ impl Client {
 
     /// [`Client::connect_to`], with everything that can be chosen.
     pub async fn connect_to_with(options: Options, machine: &str) -> Result<Client, Error> {
-        let here = Client::connect_with(options.clone()).await?;
-        let core = here.core.clone();
-        let all = here.runtime.run(async move { core.machines_as_kept().await }).await??;
+        let all = match &options.local_home {
+            Some(home) => home.machines_info(),
+            None => {
+                let here = Client::connect_with(options.clone()).await?;
+                let core = here.core.clone();
+                let all = here.runtime.run(async move { core.machines_as_kept().await }).await??;
+                drop(here);
+                all
+            }
+        };
         let found = pick(&all, machine)?.clone();
-        drop(here);
         let runtime = Arc::new(Runtime::new()?);
         let (core, task) = runtime.run(async move { v17::Core::connect_remote(options, &found).await }).await??;
         runtime.tasks.lock().unwrap().push(task);

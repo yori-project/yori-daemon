@@ -5,6 +5,7 @@
 use super::telling::TELL_WAIT;
 use super::{Core, Remote, Way};
 use crate::Error;
+#[cfg(unix)]
 use crate::daemon::Patience;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -36,10 +37,14 @@ impl Core {
             }
             let reached = match &self.way {
                 Way::Remote(remote) => self.redial(remote).await,
+                Way::Home(_) => ControlFlow::Break(()),
+                #[cfg(unix)]
                 Way::Local => {
                     self.reach_local_again().await;
                     ControlFlow::Continue(())
                 }
+                #[cfg(not(unix))]
+                Way::Local => ControlFlow::Break(()),
             };
             if reached.is_break() {
                 return;
@@ -150,6 +155,7 @@ impl Core {
     }
 
     /// Reach this machine's daemon again, however long it takes.
+    #[cfg(unix)]
     async fn reach_local_again(self: &Arc<Self>) {
         let patience = if self.start_again { Patience::RECONNECT } else { Patience::WAIT };
         let mut reach = self.daemon.reach(patience);

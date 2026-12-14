@@ -1,8 +1,8 @@
 //! Unpacking a downloaded archive with the system's tar: GNU tar on Linux,
-//! bsdtar on macOS. Both take the compression from the file, refuse
-//! absolute paths and `..`, and never write through a link the archive
-//! made. Zig's `.tar.xz` needs `xz`, which GNU tar runs and bsdtar has
-//! built in.
+//! bsdtar on macOS and Windows 10/11 (which also unpacks `.zip` natively).
+//! All take the format from the file, refuse absolute paths and `..`, and
+//! never write through a link the archive made. Zig's `.tar.xz` needs `xz`,
+//! which GNU tar runs and bsdtar has built in.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -11,8 +11,12 @@ use std::process::{Command, Stdio};
 /// stripped.
 pub fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     std::fs::create_dir_all(into).map_err(|e| format!("creating {}: {e}", into.display()))?;
-    let out = Command::new("tar")
-        .args(["--no-same-owner", "--strip-components=1", "-xf"])
+    let mut cmd = Command::new("tar");
+    if !cfg!(windows) {
+        cmd.arg("--no-same-owner");
+    }
+    let out = cmd
+        .args(["--strip-components=1", "-xf"])
         .arg(archive)
         .arg("-C")
         .arg(into)

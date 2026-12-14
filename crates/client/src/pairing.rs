@@ -36,6 +36,9 @@ impl Client {
     /// machine paired is let in as an owner of this one. Dropping the
     /// [`Pairing`] closes the window.
     pub async fn open_pairing(&self) -> Result<Pairing, Error> {
+        if self.core.is_daemonless() {
+            return Err(Error::NoLocalDaemon);
+        }
         self.open_window(|id| ClientMsg::PairOpen { id }).await
     }
 
@@ -45,6 +48,9 @@ impl Client {
     /// [`Pairing::anywhere`] address is what the other machine pairs with.
     /// Refused by a machine that uses no relay.
     pub async fn open_pairing_anywhere(&self) -> Result<Pairing, Error> {
+        if self.core.is_daemonless() {
+            return Err(Error::NoLocalDaemon);
+        }
         self.open_window(|id| ClientMsg::Relay(yori_proto::relay::RelayAsk::PairOpen { id })).await
     }
 
@@ -53,8 +59,7 @@ impl Client {
         let core = self.core.clone();
         let (link, opened) = self.runtime.run(async move { core.pairing(open).await }).await??;
         Ok(Pairing {
-            link,
-            channel: opened.channel,
+            end: PairingEnd::Daemon { link, channel: opened.channel },
             inbox: opened.inbox,
             anywhere: opened.anywhere,
             ends: opened.ends,
@@ -72,6 +77,21 @@ impl Client {
     /// once both people have confirmed the same code, dials it from then on
     /// as one of its owners.
     pub async fn pair(&self, address: &str, with: PairWith) -> Result<Pairing, Error> {
+        if let Some(home) = self.core.home_way() {
+            let address = address.to_string();
+            let started =
+                self.runtime.run(async move { crate::home::pairing::start_pair(home, address, with) }).await??;
+            return Ok(Pairing {
+                end: PairingEnd::Home { answers: started.answers, task: started.task },
+                inbox: started.inbox,
+                anywhere: None,
+                ends: None,
+                attempt: AtomicU64::new(0),
+                chat: session_chat::pairings::PairedLetIn::dial(&self.core),
+                chat_notice: None,
+                _runtime: self.runtime.clone(),
+            });
+        }
         let key = match &with.key {
             Some(k) => {
                 Some(*yori_net::PublicKey::parse(k).map_err(|e| Error::NotAnswered(format!("{e:#}")))?.as_bytes())
@@ -83,8 +103,7 @@ impl Client {
         let dial = move |id| ClientMsg::PairDial { id, address, key, fingerprint, both: with.both, name: with.name };
         let (link, opened) = self.runtime.run(async move { core.pairing(dial).await }).await??;
         Ok(Pairing {
-            link,
-            channel: opened.channel,
+            end: PairingEnd::Daemon { link, channel: opened.channel },
             inbox: opened.inbox,
             anywhere: opened.anywhere,
             ends: opened.ends,
@@ -111,12 +130,16 @@ impl NearbyWatch {
     }
 }
 
+enum PairingEnd {
+    Daemon { link: Arc<v17::link::Link>, channel: u16 },
+    Home { answers: mpsc::UnboundedSender<(u64, bool)>, task: tokio::task::AbortHandle },
+}
+
 /// A pairing window, or a pairing with another machine: its events, and
 /// the person's answer. Dropping it closes it (a window closes; a dial
 /// that hasn't finished records nothing).
 pub struct Pairing {
-    link: Arc<v17::link::Link>,
-    channel: u16,
+    end: PairingEnd,
     inbox: mpsc::UnboundedReceiver<yori_proto::ServerMsg>,
     /// A window for anywhere: the `y1:` address the other machine pairs
     /// with.
@@ -191,12 +214,18 @@ impl Pairing {
         if attempt == 0 {
             return Err(Error::NotAnswered("no code has been shown yet: there is nothing to confirm".into()));
         }
-        self.link.send_now(self.channel, &ClientMsg::PairConfirm { attempt, yes })
+        match &self.end {
+            PairingEnd::Daemon { link, channel } => link.send_now(*channel, &ClientMsg::PairConfirm { attempt, yes }),
+            PairingEnd::Home { answers, .. } => answers.send((attempt, yes)).map_err(|_| Error::Closed),
+        }
     }
 }
 
 impl Drop for Pairing {
     fn drop(&mut self) {
-        self.link.close_soon(self.channel);
+        match &self.end {
+            PairingEnd::Daemon { link, channel } => link.close_soon(*channel),
+            PairingEnd::Home { task, .. } => task.abort(),
+        }
     }
 }

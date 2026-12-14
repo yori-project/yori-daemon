@@ -17,33 +17,42 @@
 //! has been free for [`Patience::RECONNECT`]'s `free_for` (a daemon that was
 //! stopped for good).
 
+#[cfg(unix)]
 use crate::Error;
 use std::ffi::OsString;
-use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Stdio;
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Duration;
+#[cfg(unix)]
 use tokio::net::UnixStream;
+#[cfg(unix)]
 use tokio::time::Instant;
 
 /// The first wait between tries to reach a daemon that isn't answering;
 /// it doubles up to [`MAX_WAIT`] (as `yori attach`).
+#[cfg(unix)]
 pub(crate) const FIRST_WAIT: Duration = Duration::from_millis(100);
 
 /// The longest wait between tries.
+#[cfg(unix)]
 pub(crate) const MAX_WAIT: Duration = Duration::from_secs(2);
 
 /// How long `yori ls` may take to start the daemon and list: it waits up
 /// to 10 s for a daemon it started to listen.
+#[cfg(unix)]
 const START_WAIT: Duration = Duration::from_secs(30);
 
 /// The wait after `wait`.
+#[cfg(unix)]
 pub(crate) fn next_wait(wait: Duration) -> Duration {
     (wait * 2).min(MAX_WAIT)
 }
 
 /// How to treat a daemon that isn't answering.
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Patience {
     /// Start a daemon once the home's lock has been free this long.
@@ -53,6 +62,7 @@ pub(crate) struct Patience {
     pub held_for: Option<Duration>,
 }
 
+#[cfg(unix)]
 impl Patience {
     /// Connecting at launch: start a daemon at once if none holds the
     /// lock, as the command line does.
@@ -78,13 +88,16 @@ pub(crate) struct Daemon {
 
 /// How to start a daemon: what [`Daemon::start`]'s task needs.
 struct Starter {
+    #[cfg_attr(not(unix), allow(dead_code))]
     home: PathBuf,
     /// The `yori` to start it with, when the app was told (tests).
     yori: Option<PathBuf>,
     /// The whole environment `yori` is started with, when the app was told
     /// (tests give a clean one); otherwise this process's.
+    #[cfg_attr(not(unix), allow(dead_code))]
     env: Option<Vec<(OsString, OsString)>>,
     /// One start at a time.
+    #[cfg_attr(not(unix), allow(dead_code))]
     one: tokio::sync::Mutex<()>,
 }
 
@@ -109,6 +122,7 @@ impl Daemon {
     }
 
     /// Tries to reach it, with `patience`.
+    #[cfg(unix)]
     pub fn reach(&self, patience: Patience) -> Reach<'_> {
         Reach { daemon: self, patience, next_at: None, wait: FIRST_WAIT, free_since: None, held_since: None }
     }
@@ -116,6 +130,7 @@ impl Daemon {
     /// Start it if nobody else has meanwhile; returns once it listens.
     /// The start runs in a task of its own: dropping this future leaves it
     /// to finish, so `yori ls` is never left half done with the lock let go.
+    #[cfg(unix)]
     async fn start(&self) -> Result<(), Error> {
         let starter = self.starter.clone();
         let task = tokio::spawn(async move { starter.start().await });
@@ -137,6 +152,7 @@ impl Drop for Daemon {
 }
 
 impl Starter {
+    #[cfg(unix)]
     async fn start(&self) -> Result<(), Error> {
         let _one = self.one.lock().await;
         if UnixStream::connect(self.home.join("daemon.sock")).await.is_ok() {
@@ -177,17 +193,25 @@ impl Starter {
     /// `~/.local/bin/yori` (where `just install` puts it), then the login
     /// shell's `PATH`.
     pub(crate) async fn find_yori(&self) -> Option<PathBuf> {
-        if let Some(yori) = &self.yori {
-            return Some(yori.clone());
+        #[cfg(unix)]
+        {
+            if let Some(yori) = &self.yori {
+                return Some(yori.clone());
+            }
+            if let Some(found) = look_for_yori(std::env::var_os("YORI_BIN"), std::env::var_os("HOME")) {
+                return Some(found);
+            }
+            in_login_shell(self.env.as_deref()).await
         }
-        if let Some(found) = look_for_yori(std::env::var_os("YORI_BIN"), std::env::var_os("HOME")) {
-            return Some(found);
+        #[cfg(not(unix))]
+        {
+            self.yori.clone()
         }
-        in_login_shell(self.env.as_deref()).await
     }
 }
 
 /// `YORI_BIN` if it names a file, else `$HOME/.local/bin/yori` if it is one.
+#[cfg(unix)]
 fn look_for_yori(yori_bin: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
     let named = yori_bin.map(PathBuf::from).filter(|p| p.is_file());
     named.or_else(|| home.map(|h| Path::new(&h).join(".local/bin/yori")).filter(|p| p.is_file()))
@@ -198,6 +222,7 @@ fn look_for_yori(yori_bin: Option<OsString>, home: Option<OsString>) -> Option<P
 /// names, `YORI_BIN` and `~/.local/bin`. The shell gets the environment
 /// `yori` would be started with (`env`, when the app gave one: without the
 /// variables it keeps to itself), else this process's.
+#[cfg(unix)]
 async fn in_login_shell(env: Option<&[(OsString, OsString)]>) -> Option<PathBuf> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
     // How long looking for `yori` in the login shell's `PATH` may take:
@@ -209,6 +234,7 @@ async fn in_login_shell(env: Option<&[(OsString, OsString)]>) -> Option<PathBuf>
 /// `env` (or this process's environment). The shell runs in a process
 /// group of its own, and the whole group is killed if it takes longer, so
 /// nothing a slow profile started is left behind.
+#[cfg(unix)]
 async fn ask_login_shell(shell: &Path, wait: Duration, env: Option<&[(OsString, OsString)]>) -> Option<PathBuf> {
     let mut cmd = tokio::process::Command::new(shell);
     if let Some(env) = env {
@@ -239,24 +265,23 @@ async fn ask_login_shell(shell: &Path, wait: Duration, env: Option<&[(OsString, 
 /// Is `home`'s daemon lock held: is a daemon running, starting or handing
 /// over there? Asked without taking it: a shared lock is refused while a
 /// daemon holds it exclusively, and closing the file lets go at once.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn lock_is_held(home: &Path) -> bool {
     let Ok(file) = std::fs::File::open(home.join("daemon.lock")) else { return false };
     loop {
-        // SAFETY: flock on a descriptor we own; no memory is touched.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
-            return false;
-        }
-        match std::io::Error::last_os_error().raw_os_error() {
-            Some(libc::EINTR) => continue,
+        match file.try_lock_shared() {
+            Ok(()) => return false,
+            Err(std::fs::TryLockError::Error(e)) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             // Anything but "it is free" counts as held: never start a
             // second daemon on a guess.
-            _ => return true,
+            Err(_) => return true,
         }
     }
 }
 
 /// Tries to reach a daemon: each [`Reach::next`] returns a connected
 /// socket, waiting (and starting a daemon) as its [`Patience`] says.
+#[cfg(unix)]
 pub(crate) struct Reach<'a> {
     daemon: &'a Daemon,
     patience: Patience,
@@ -268,6 +293,7 @@ pub(crate) struct Reach<'a> {
     held_since: Option<Instant>,
 }
 
+#[cfg(unix)]
 impl Reach<'_> {
     /// The next connection to the daemon. Cancel-safe: dropped while it
     /// waits, the next call carries on with the same waits. An error says

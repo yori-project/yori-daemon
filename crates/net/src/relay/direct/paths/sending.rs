@@ -94,7 +94,16 @@ fn is_lost_by_a_network(failed: &io::Error) -> bool {
     if failed.kind() == io::ErrorKind::WouldBlock {
         return true;
     }
+    #[cfg(unix)]
     let lost = [libc::ENETUNREACH, libc::EHOSTUNREACH, libc::ENETDOWN, libc::EHOSTDOWN, libc::EADDRNOTAVAIL];
+    #[cfg(windows)]
+    let lost = [
+        10051, // WSAENETUNREACH
+        10065, // WSAEHOSTUNREACH
+        10050, // WSAENETDOWN
+        10064, // WSAEHOSTDOWN
+        10049, // WSAEADDRNOTAVAIL
+    ];
     failed.raw_os_error().is_some_and(|code| lost.contains(&code))
 }
 

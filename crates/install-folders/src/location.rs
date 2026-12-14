@@ -3,21 +3,48 @@
 //! symbolic links, macOS firmlinks, bind mounts, a case-insensitive volume.
 
 use std::ffi::OsString;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-/// What a file system says a folder is: its device and inode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Identity {
-    device: u64,
-    inode: u64,
+/// What a file system says a folder is: its device and inode on Unix, or
+/// its canonical path (folded to lowercase) elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Identity {
+    #[cfg(unix)]
+    Unix { device: u64, inode: u64 },
+    #[cfg(not(unix))]
+    Path(String),
 }
 
 impl Identity {
     fn of(path: &Path) -> Option<Identity> {
-        let found = std::fs::metadata(path).ok()?;
-        Some(Identity { device: found.dev(), inode: found.ino() })
+        #[cfg(unix)]
+        {
+            let found = std::fs::metadata(path).ok()?;
+            Some(Identity::Unix { device: found.dev(), inode: found.ino() })
+        }
+        #[cfg(not(unix))]
+        {
+            let canonical = std::fs::canonicalize(path).ok()?;
+            Some(Identity::Path(canonical.to_string_lossy().to_ascii_lowercase()))
+        }
     }
+}
+
+fn root_of(path: &Path) -> PathBuf {
+    let mut root = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::Prefix(p) => root.push(p.as_os_str()),
+            Component::RootDir => {
+                root.push(part.as_os_str());
+                break;
+            }
+            _ => break,
+        }
+    }
+    if root.as_os_str().is_empty() { PathBuf::from("/") } else { root }
 }
 
 /// A folder as its deepest existing part (the anchor, with every folder
@@ -40,7 +67,7 @@ impl Located {
     /// back, as making the folders would.
     pub(crate) fn of(path: &Path) -> Located {
         debug_assert!(path.is_absolute(), "only an absolute folder is located: {}", path.display());
-        let mut walk = Walk { anchor: PathBuf::from("/"), tail: Vec::new(), links_left: LINKS_FOLLOWED };
+        let mut walk = Walk { anchor: root_of(path), tail: Vec::new(), links_left: LINKS_FOLLOWED };
         let mut to_walk = parts_of(path);
         while let Some(part) = to_walk.pop() {
             match part {
@@ -129,7 +156,7 @@ impl Walk {
             Ok(target) if self.links_left > 0 => {
                 self.links_left -= 1;
                 if target.is_absolute() {
-                    self.anchor = PathBuf::from("/");
+                    self.anchor = root_of(&target);
                 }
                 Some(target)
             }

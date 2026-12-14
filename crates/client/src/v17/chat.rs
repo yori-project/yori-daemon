@@ -111,6 +111,7 @@ impl Core {
                 let key = yori_net::key::load(self.daemon.home()).map_err(|e| Error::NotAnswered(format!("{e:#}")))?;
                 Ok(*key.public().as_bytes())
             }
+            Way::Home(home) => Ok(*home.device_key().public().as_bytes()),
             Way::Remote(remote) => Ok(*remote.key.as_bytes()),
         }
     }

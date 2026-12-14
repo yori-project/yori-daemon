@@ -15,6 +15,9 @@ use yori_proto::{ClientMsg, ServerMsg};
 impl Core {
     /// `Forward`: the forward, once its daemon listens.
     pub async fn forward(&self, machine: String, port: u16, local: Option<u16>) -> Result<Forwarded, Error> {
+        if let Some(home) = self.home_way() {
+            return home.forwards().open(&home, &machine, port, local).await;
+        }
         match self.ask(|id| ClientMsg::Forwarding(ForwardAsk::Forward { id, machine, port, local })).await? {
             ServerMsg::Forwarding(ForwardTold::Forwarded { forward: f, elsewhere, .. }) => {
                 Ok(Forwarded { forward: forward(&f), elsewhere })
@@ -25,11 +28,17 @@ impl Core {
 
     /// `StopForward`.
     pub async fn stop_forward(&self, machine: String, port: u16) -> Result<(), Error> {
+        if let Some(home) = self.home_way() {
+            return home.forwards().stop(&home, &machine, port);
+        }
         self.ask(|id| ClientMsg::Forwarding(ForwardAsk::StopForward { id, machine, port })).await.map(|_| ())
     }
 
     /// `Forwards`.
     pub async fn forwards(&self) -> Result<Vec<Forward>, Error> {
+        if let Some(home) = self.home_way() {
+            return Ok(home.forwards().list(&home));
+        }
         match self.ask(|id| ClientMsg::Forwarding(ForwardAsk::Forwards { id })).await? {
             ServerMsg::Forwarding(ForwardTold::Forwards { forwards, .. }) => Ok(forwards.iter().map(forward).collect()),
             other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
@@ -38,6 +47,9 @@ impl Core {
 
     /// The forwards as the connection now told them, kept current.
     pub fn forwards_told(&self) -> watch::Receiver<Option<Vec<Forward>>> {
+        if let Some(home) = self.home_way() {
+            return home.forwards().subscribe();
+        }
         self.said.forwards.subscribe()
     }
 

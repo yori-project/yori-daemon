@@ -15,6 +15,7 @@ pub(crate) const LISTED_INDEX: u32 = 1;
 const LISTED_LOOPBACK: u32 = 2;
 
 /// The most bytes of a hardware address kept: more than any link has.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 const HARDWARE_MOST: usize = 32;
 
 /// What one look read.
@@ -76,6 +77,7 @@ pub(crate) struct Address {
 }
 
 /// What an address may be used for now.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AddressState {
     /// For anything.
@@ -114,6 +116,7 @@ pub(crate) struct Hardware(Vec<u8>);
 impl Hardware {
     /// `bytes` as a hardware address: `None` when empty or longer than
     /// any link's.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     pub(crate) fn of(bytes: &[u8]) -> Option<Hardware> {
         (!bytes.is_empty() && bytes.len() <= HARDWARE_MOST).then(|| Hardware(bytes.to_vec()))
     }

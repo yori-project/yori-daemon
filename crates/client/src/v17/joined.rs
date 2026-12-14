@@ -19,6 +19,9 @@ impl Core {
     /// adds it (the relay's `MachineAdd`) when the join named its relay, else
     /// at its address alone.
     pub async fn record_joined(&self, joined: &Joined, at: &str) -> Result<crate::Machine, Error> {
+        if let Some(home) = self.home_way() {
+            return home.record_joined(joined, at).await;
+        }
         let role = match joined.role {
             yori_net::trust::TrustRole::Viewer => proto::Role::Viewer,
             yori_net::trust::TrustRole::Editor => proto::Role::Editor,

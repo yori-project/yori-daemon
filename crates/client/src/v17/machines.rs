@@ -12,6 +12,9 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 impl Core {
     /// The machines this home dials, as its daemon keeps them.
     pub async fn machines(&self) -> Result<Vec<crate::Machine>, Error> {
+        if let Some(home) = self.home_way() {
+            return Ok(home.machines());
+        }
         match self.ask(|id| ClientMsg::Machines { id }).await? {
             ServerMsg::Machines { machines, .. } => Ok(machines.iter().map(machine).collect()),
             other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
@@ -20,6 +23,9 @@ impl Core {
 
     /// The machines this home dials, as the daemon's own types.
     pub async fn machines_as_kept(&self) -> Result<Vec<proto::MachineInfo>, Error> {
+        if let Some(home) = self.home_way() {
+            return Ok(home.machines_info());
+        }
         match self.ask(|id| ClientMsg::Machines { id }).await? {
             ServerMsg::Machines { machines, .. } => Ok(machines),
             other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
@@ -29,6 +35,9 @@ impl Core {
     /// Dial the machine with `key` as `name` at `addresses` from now on,
     /// as an owner of it (`MachineAdd`, `yori machines add`).
     pub async fn add_machine(&self, key: [u8; 32], name: &str, addresses: &[String]) -> Result<crate::Machine, Error> {
+        if let Some(home) = self.home_way() {
+            return home.add_machine(key, name, addresses).await;
+        }
         let (name, addresses) = (name.to_string(), addresses.to_vec());
         let ask =
             move |id| ClientMsg::MachineAdd { id, key, name, addresses, gives: proto::Gives::Owner, let_in_by: None };
@@ -40,17 +49,26 @@ impl Core {
 
     /// Give machine `who` the SSH address `ssh`, or take it away (`MachineSsh`).
     pub async fn set_ssh(&self, who: &str, ssh: Option<crate::SshAddress>) -> Result<(), Error> {
+        if let Some(home) = self.home_way() {
+            return home.set_ssh(who, ssh).await;
+        }
         let ssh = ssh.map(|s| proto::SshAddress { address: s.address, port: s.port });
         self.ask(|id| ClientMsg::MachineSsh { id, who: who.into(), ssh }).await.map(|_| ())
     }
 
     /// Call machine `who` `name` here (`MachineName`).
     pub async fn name_machine(&self, who: &str, name: &str) -> Result<(), Error> {
+        if let Some(home) = self.home_way() {
+            return home.name_machine(who, name).await;
+        }
         self.ask(|id| ClientMsg::MachineName { id, who: who.into(), name: name.into() }).await.map(|_| ())
     }
 
     /// Dial machine `who` no more (`MachineRemove`).
     pub async fn forget(&self, who: &str) -> Result<(), Error> {
+        if let Some(home) = self.home_way() {
+            return home.forget(who).await;
+        }
         self.ask(|id| ClientMsg::MachineRemove { id, who: who.into() }).await.map(|_| ())
     }
 
@@ -165,7 +183,7 @@ fn a_machines_last_reach_read_again_a_moment_later_is_no_change() {
 }
 
 /// A machine as the app's types.
-pub(super) fn machine(m: &proto::MachineInfo) -> crate::Machine {
+pub(crate) fn machine(m: &proto::MachineInfo) -> crate::Machine {
     let gives = match &m.gives {
         proto::Gives::Owner => crate::Gives::Owner,
         proto::Gives::Sessions(given) => crate::Gives::Sessions(

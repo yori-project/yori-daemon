@@ -11,6 +11,9 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 impl Core {
     /// The machines announcing on the LAN.
     pub async fn nearby(&self) -> Result<Vec<crate::Nearby>, Error> {
+        if let Some(home) = self.home_way() {
+            return crate::home::pairing::nearby(&home).await;
+        }
         match self.ask(|id| ClientMsg::Nearby { id }).await? {
             ServerMsg::Nearby { machines, .. } => Ok(machines
                 .into_iter()
@@ -68,6 +71,9 @@ impl Core {
 
     /// This machine's name and fingerprint.
     pub async fn key(&self) -> Result<crate::ThisMachine, Error> {
+        if let Some(home) = self.home_way() {
+            return Ok(home.key_info());
+        }
         match self.ask(|id| ClientMsg::Key { id, new: false }).await? {
             ServerMsg::Key { key, .. } => {
                 Ok(crate::ThisMachine { name: key.name, fingerprint: Fingerprint(key.fingerprint.0) })

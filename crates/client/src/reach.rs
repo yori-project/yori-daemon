@@ -17,7 +17,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio::time::Instant;
 use yori_net::quic::{Ended, Hearing, Path, not_answering};
+#[cfg(unix)]
 use yori_proto::ClientMsg;
+#[cfg(unix)]
 use yori_proto::relay::{MachineRelayChange, RelayAsk};
 
 /// How often a client tells its home's daemon that a machine it holds a
@@ -46,6 +48,7 @@ pub enum Told {
 
 impl Told {
     /// What tells a daemon this of the machine with `key`, as request 1.
+    #[cfg(unix)]
     pub(crate) fn ask(self, key: [u8; 32]) -> Result<ClientMsg, crate::Error> {
         match self {
             Told::Refused(why) => Ok(ClientMsg::MachineReached { id: 1, key, refused: Some(why) }),
@@ -58,6 +61,7 @@ impl Told {
 }
 
 /// What tells a daemon `change` to the relay of the machine with `key`.
+#[cfg(unix)]
 fn about_its_relay(key: [u8; 32], change: MachineRelayChange) -> Result<ClientMsg, crate::Error> {
     let who = yori_net::PublicKey::from_bytes(key).map_err(|e| crate::Error::NotAnswered(format!("{e:#}")))?;
     Ok(ClientMsg::Relay(RelayAsk::MachineRelay { id: 1, who: who.to_string(), change }))

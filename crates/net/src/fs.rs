@@ -16,7 +16,6 @@ fn temp_for(path: &Path) -> Result<PathBuf> {
 
 /// Write `bytes` to a new private temp file beside `path`, flushed to disk.
 fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
-    use std::os::unix::fs::OpenOptionsExt as _;
     let dir = path.parent().context("a file needs a folder")?;
     if !dir.is_dir() {
         bail!("{} is gone, so {} isn't written", dir.display(), path.display());
@@ -25,7 +24,14 @@ fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let written = (|| -> std::io::Result<()> {
         // Made anew: a temp left by a write that died is replaced, never reused.
         let _ = std::fs::remove_file(&tmp);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()
     })();
@@ -37,9 +43,15 @@ fn write_temp(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
 }
 
 fn sync_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
     match path.parent() {
         Some(dir) => std::fs::File::open(dir)?.sync_all(),
         None => Ok(()),
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
     }
 }
 
@@ -88,18 +100,20 @@ pub enum Read {
 /// holds a daemon up) and without becoming anyone's controlling terminal,
 /// then checked to be a regular file before anything is read.
 pub fn read_capped(path: &Path, max: u64) -> Read {
-    read_opened(path, max, libc::O_NOFOLLOW)
+    read_opened(path, max, false)
 }
 
 /// As [`read_capped`], but a symlink is followed, to a regular file of at
 /// most `max` bytes: for a file that holds no secret and that dotfile
 /// managers link (`config.toml`).
 pub fn read_capped_following(path: &Path, max: u64) -> Read {
-    read_opened(path, max, 0)
+    read_opened(path, max, true)
 }
 
-fn read_opened(path: &Path, max: u64, follow: libc::c_int) -> Read {
+#[cfg(unix)]
+fn read_opened(path: &Path, max: u64, follow_links: bool) -> Read {
     use std::os::unix::fs::OpenOptionsExt as _;
+    let follow = if follow_links { 0 } else { libc::O_NOFOLLOW };
     let opened =
         std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | follow).open(path);
     let file = match opened {
@@ -110,6 +124,34 @@ fn read_opened(path: &Path, max: u64, follow: libc::c_int) -> Read {
         }
         Err(e) => return Read::Unreadable(format!("it can't be opened: {e}")),
     };
+    read_regular_file(file, max)
+}
+
+#[cfg(windows)]
+fn read_opened(path: &Path, max: u64, follow_links: bool) -> Read {
+    use std::os::windows::fs::MetadataExt as _;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    if !follow_links {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta)
+                if meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 =>
+            {
+                return Read::Unreadable("it is a symbolic link, which isn't followed".into());
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Read::Missing,
+            Err(e) => return Read::Unreadable(format!("it can't be opened: {e}")),
+        }
+    }
+    let file = match std::fs::OpenOptions::new().read(true).open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Read::Missing,
+        Err(e) => return Read::Unreadable(format!("it can't be opened: {e}")),
+    };
+    read_regular_file(file, max)
+}
+
+fn read_regular_file(file: std::fs::File, max: u64) -> Read {
     match file.metadata() {
         Ok(m) if !m.is_file() => return Read::Unreadable("it isn't a regular file".into()),
         Ok(m) if m.len() > max => {
@@ -174,11 +216,31 @@ fn writer_of(file: &str, name: &str) -> Option<u32> {
 }
 
 /// Whether process `pid` exists (another user's included).
+#[cfg(unix)]
 fn runs(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: signal 0 is never sent; kill only says whether `pid` exists.
     let asked = unsafe { libc::kill(pid, 0) };
     asked == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Whether process `pid` exists on Windows.
+#[cfg(windows)]
+fn runs(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: Win32 OpenProcess with query-only access; handle is closed if non-null.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        // Access denied means another user's or elevated process exists with this PID.
+        return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
+    }
+    let mut exit_code: u32 = 0;
+    // SAFETY: `handle` is valid and `exit_code` points to a valid u32.
+    let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+    // SAFETY: closing the handle we just opened.
+    unsafe { CloseHandle(handle) };
+    ok != 0 && exit_code == STILL_ACTIVE as u32
 }
 
 #[cfg(test)]

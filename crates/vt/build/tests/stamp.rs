@@ -36,4 +36,6 @@ fn an_unknown_target_is_refused() {
 fn the_library_file_name() {
     assert_eq!(static_lib_name("x86_64-unknown-linux-musl"), "libghostty-vt.a");
     assert_eq!(static_lib_name("x86_64-pc-windows-msvc"), "ghostty-vt.lib");
+    assert_eq!(ghostty_static_lib_name("x86_64-unknown-linux-musl"), "libghostty-vt.a");
+    assert_eq!(ghostty_static_lib_name("x86_64-pc-windows-msvc"), "ghostty-vt-static.lib");
 }

@@ -1,4 +1,5 @@
 use super::*;
+use std::os::fd::AsRawFd as _;
 
 /// How long a test waits for what it needs before it fails.
 const WAIT: Duration = Duration::from_secs(10);

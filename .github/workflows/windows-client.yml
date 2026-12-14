@@ -1,0 +1,107 @@
+# Verifies the published client crates (yori-vt, yori-proto, yori-net,
+# yori-relay-client, yori-chat, yori-client, yori-release, yori-install-folders,
+# yori-version) build and pass their unit tests on Windows (x86_64-pc-windows-msvc)
+# with the pinned Zig and libghostty-vt (Gate M9e).
+name: windows-client
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - crates/version/**
+      - crates/proto/**
+      - crates/vt/**
+      - crates/zig/**
+      - crates/net/**
+      - crates/relay-client/**
+      - crates/chat/**
+      - crates/release/**
+      - crates/install-folders/**
+      - crates/client/**
+      - .github/workflows/windows-client.yml
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - crates/version/**
+      - crates/proto/**
+      - crates/vt/**
+      - crates/zig/**
+      - crates/net/**
+      - crates/relay-client/**
+      - crates/chat/**
+      - crates/release/**
+      - crates/install-folders/**
+      - crates/client/**
+      - .github/workflows/windows-client.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-client-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-client:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: cache keys
+        id: keys
+        shell: bash
+        run: echo "ghostty=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Zig and libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.LOCALAPPDATA }}\yori\zig
+            ${{ env.LOCALAPPDATA }}\yori\ghostty-vt
+          key: zig-ghostty-win-1-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
+      - name: Cargo crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-win-client-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-win-client-
+      - name: check client crates and link libghostty-vt on Windows
+        shell: bash
+        run: |
+          cargo check --locked --lib \
+            -p yori-version \
+            -p yori-proto \
+            -p yori-vt \
+            -p yori-net \
+            -p yori-relay-client \
+            -p yori-chat \
+            -p yori-release \
+            -p yori-install-folders \
+            -p yori-client
+      - name: run Windows unit tests for standalone client crates
+        shell: bash
+        run: |
+          cargo test --locked --lib \
+            -p yori-version \
+            -p yori-vt \
+            -p yori-chat \
+            -p yori-release

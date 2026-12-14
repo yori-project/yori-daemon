@@ -5,9 +5,12 @@ use super::preamble::encode_preamble;
 use crate::major::{Major, Majors};
 use crate::{Reader, Writer, reader, writer};
 use anyhow::{Result, bail};
+#[cfg(unix)]
 use std::path::Path;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
+#[cfg(unix)]
 use tokio::net::UnixStream;
+#[cfg(unix)]
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 /// What settling came to.
@@ -59,6 +62,7 @@ where
 /// [`settle`] with the daemon on this machine's socket at `socket`:
 /// `stream`, a connection to it with nothing said on it yet, first, and a
 /// new connection there for legacy.
+#[cfg(unix)]
 pub async fn settle_on_socket(
     stream: UnixStream,
     socket: &Path,

@@ -57,6 +57,7 @@ struct Inner {
 type Inner = std::convert::Infallible;
 
 /// What a wait for the system came to.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Waited {
     /// It said something: a look is to be woken, the NAT64 prefixes routers

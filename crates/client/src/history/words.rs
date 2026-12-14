@@ -369,15 +369,7 @@ impl Local {
 
 /// This machine's time zone's offset from UTC at `secs`, in seconds east.
 fn offset_at(secs: i64) -> i64 {
-    // SAFETY: a zeroed `tm` is valid, and localtime_r writes only into it.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    // `secs` as the C time it is: 64 bits on every target Yori builds for,
-    // so no cast (and libc's `time_t` alias, deprecated on musl while its
-    // width changes, isn't named); a target with another would refuse to
-    // compile here rather than cut times short.
-    // SAFETY: both pointers are valid for the call.
-    let ok = unsafe { !libc::localtime_r(&secs, &mut tm).is_null() };
-    if ok { tm.tm_gmtoff } else { 0 }
+    super::local_offset::offset_at(secs)
 }
 
 /// One entry as `yori history` prints it: its time, then its line.

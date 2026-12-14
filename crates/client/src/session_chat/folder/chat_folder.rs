@@ -8,6 +8,7 @@
 
 use crate::session_chat::events::{ChatFileKind, Failure, Replaced};
 use std::fs::File;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -16,7 +17,9 @@ use yori_proto::keeping::NotUnderstood;
 /// The folder's name in the home.
 const FOLDER: &str = "chat";
 const LOCK_FILE: &str = "lock";
+#[cfg(unix)]
 const PRIVATE_FOLDER: u32 = 0o700;
+#[cfg(unix)]
 const PRIVATE_FILE: u32 = 0o600;
 /// The most one file of the folder is read as: more than a chat's state
 /// or one step's kept entries come to.
@@ -54,8 +57,11 @@ impl ChatFolder {
     pub(crate) fn open(home: &Path) -> Result<ChatFolder, Failure> {
         let root = folder(home);
         make_private(&root)?;
-        let private = std::fs::Permissions::from_mode(PRIVATE_FOLDER);
-        std::fs::set_permissions(&root, private).map_err(|e| failed("making private", &root, e))?;
+        #[cfg(unix)]
+        {
+            let private = std::fs::Permissions::from_mode(PRIVATE_FOLDER);
+            std::fs::set_permissions(&root, private).map_err(|e| failed("making private", &root, e))?;
+        }
         Ok(ChatFolder { root })
     }
 
@@ -63,14 +69,10 @@ impl ChatFolder {
     pub(crate) fn lock(&self) -> Result<Locked, Failure> {
         let (path, lock) = self.lock_file()?;
         loop {
-            // SAFETY: `lock` is an open file for the whole call.
-            let held = unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) };
-            if held == 0 {
-                return Ok(Locked::held(self.root.clone(), lock));
-            }
-            let why = std::io::Error::last_os_error();
-            if why.kind() != std::io::ErrorKind::Interrupted {
-                return Err(failed("locking", &path, why));
+            match lock.lock() {
+                Ok(()) => return Ok(Locked::held(self.root.clone(), lock)),
+                Err(why) if why.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(why) => return Err(failed("locking", &path, why)),
             }
         }
     }
@@ -88,9 +90,7 @@ impl ChatFolder {
     /// The file whose lock is the folder's, and where it is.
     fn lock_file(&self) -> Result<(PathBuf, File), Failure> {
         let path = self.root.join(LOCK_FILE);
-        let opened =
-            std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(PRIVATE_FILE).open(&path);
-        let lock = opened.map_err(|e| failed("opening", &path, e))?;
+        let lock = open_private_write(&path)?;
         Ok((path, lock))
     }
 }
@@ -175,9 +175,7 @@ impl Locked {
         if let Some(folder) = path.parent() {
             make_private(folder)?;
         }
-        let opened =
-            std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(PRIVATE_FILE).open(&path);
-        let file = opened.map_err(|e| failed("opening", &path, e))?;
+        let file = open_private_write(&path)?;
         match try_lock(&file) {
             Ok(true) => Ok(file),
             Ok(false) => Err(Failure::Folder(format!("{} is held by another client", path.display()))),
@@ -269,20 +267,27 @@ pub(crate) fn unhex(name: &str) -> Option<Vec<u8>> {
 
 /// Takes `file`'s exclusive lock if nobody holds it: whether it did.
 fn try_lock(file: &File) -> std::io::Result<bool> {
-    // SAFETY: `file` is an open file for the whole call.
-    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(file), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(true);
-    }
-    let why = std::io::Error::last_os_error();
-    match why.kind() {
-        std::io::ErrorKind::WouldBlock => Ok(false),
-        _ => Err(why),
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(why)) => Err(why),
     }
 }
 
+fn open_private_write(path: &Path) -> Result<File, Failure> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    opts.mode(PRIVATE_FILE);
+    opts.open(path).map_err(|e| failed("opening", path, e))
+}
+
 fn make_private(folder: &Path) -> Result<(), Failure> {
-    let made = std::fs::DirBuilder::new().recursive(true).mode(PRIVATE_FOLDER).create(folder);
-    made.map_err(|e| failed("making", folder, e))
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(PRIVATE_FOLDER);
+    builder.create(folder).map_err(|e| failed("making", folder, e))
 }
 
 fn failed(doing: &str, path: &Path, why: std::io::Error) -> Failure {

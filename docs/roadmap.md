@@ -83,3 +83,20 @@ The app's part and the relay's are in their own roadmaps.
   stale static build whose protocol the app couldn't speak).
 - Signed auto-update, packaging for macOS, Linux, Windows.
 - Security review of every network path.
+
+### M9e: Windows client crates and daemonless home ([gate](gates/M9e.md), locked 2026-12-14)
+
+The client crates (`yori-vt`, `yori-proto`, `yori-net`, `yori-relay-client`,
+`yori-chat`, `yori-client`, `yori-version`) compile on Windows and support a
+daemonless home so the Windows app can connect to Linux servers without a
+local Windows daemon.
+
+- **T9e.1 Windows Zig & `yori-vt` build**: pin Windows Zig `.zip` archives
+  in `crates/zig/zig.env`, add `.zip` unpacking and Windows host detection
+  in `crates/zig` and `crates/vt/build.rs`.
+- **T9e.2 Windows portability in `yori-proto`, `yori-net`, and `yori-client`**:
+  portable file/lock/time/error primitives and `cfg(unix)` gating for local
+  Unix sockets.
+- **T9e.3 Daemonless home in `yori-client`**: in-process home holding
+  `daemon.lock`, `device.key`, `trust.json`, pairing/mDNS/invite join, and
+  local loopback TCP forwards (`yori_net::quic::forward`).

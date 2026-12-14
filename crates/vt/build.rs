@@ -60,7 +60,7 @@ use std::process::Command;
 use cache_entry::{cache_home, locked, rename_into_place, work_folder};
 use pins::Pins;
 use source::{SOURCE_SETTING, Source};
-use stamp::{STATIC_DIR, entry_name, stamp_text, static_lib_name, zig_options};
+use stamp::{STATIC_DIR, entry_name, ghostty_static_lib_name, stamp_text, static_lib_name, zig_options};
 use zig_pins::ZigPins;
 
 /// Settings that change what is built, so a change reruns this script.
@@ -75,6 +75,8 @@ const SETTINGS: &[&str] = &[
     "YORI_VT_CACHE",
     "XDG_CACHE_HOME",
     "HOME",
+    "LOCALAPPDATA",
+    "USERPROFILE",
     SOURCE_SETTING,
     "DOCS_RS",
 ];
@@ -151,7 +153,13 @@ fn built_library(source: &Source, pinned: &Pinned, commit: &str) -> Result<PathB
     let stamp = stamp_text(commit, &pinned.zig.version, &target, &options);
     let cache = cache_root()?;
     let dir = cache.join(&target).join(entry_name(&stamp));
-    let entry = Entry { dir, options, stamp, archive: static_lib_name(&target) };
+    let entry = Entry {
+        dir,
+        options,
+        stamp,
+        ghostty_archive: ghostty_static_lib_name(&target),
+        archive: static_lib_name(&target),
+    };
     if !is_built(&entry.dir, entry.archive, &entry.stamp) {
         build_under_lock(&entry, source, pinned, &cache, &host)?;
     }
@@ -165,6 +173,7 @@ struct Entry {
     dir: PathBuf,
     options: Vec<String>,
     stamp: String,
+    ghostty_archive: &'static str,
     archive: &'static str,
 }
 
@@ -216,6 +225,8 @@ fn host_system(host: &str) -> Result<zig_release::ZigSystem, String> {
         "macos"
     } else if host.contains("-linux-") {
         "linux"
+    } else if host.contains("-windows-") {
+        "windows"
     } else {
         host
     };
@@ -285,8 +296,8 @@ fn arrange(work: &Path, entry: &Entry) -> Result<(), String> {
     }
     let only_static = work.join(STATIC_DIR);
     fs::create_dir_all(&only_static)
-        .and_then(|()| fs::rename(work.join("lib").join(entry.archive), only_static.join(entry.archive)))
-        .map_err(|e| format!("moving {} into {}: {e}", entry.archive, only_static.display()))?;
+        .and_then(|()| fs::rename(work.join("lib").join(entry.ghostty_archive), only_static.join(entry.archive)))
+        .map_err(|e| format!("moving {} into {}: {e}", entry.ghostty_archive, only_static.display()))?;
     fs::write(work.join("stamp"), &entry.stamp).map_err(|e| format!("writing the build stamp: {e}"))
 }
 

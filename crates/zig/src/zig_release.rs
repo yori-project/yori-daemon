@@ -27,14 +27,22 @@ impl ZigSystem {
         let os = match os {
             "linux" => "linux",
             "macos" => "macos",
+            "windows" => "windows",
             other => return Err(format!("Zig isn't pinned for {other}: set YORI_ZIG to a Zig binary")),
         };
         Ok(ZigSystem { arch, os })
     }
 
-    /// The tarball's file name, as ziglang.org and every mirror name it.
+    /// The archive's file name, as ziglang.org and every mirror name it
+    /// (`.zip` on Windows, `.tar.xz` on Linux and macOS).
     pub fn tarball(&self, version: &str) -> String {
-        format!("zig-{}-{}-{version}.tar.xz", self.arch, self.os)
+        let ext = if self.os == "windows" { "zip" } else { "tar.xz" };
+        format!("zig-{}-{}-{version}.{ext}", self.arch, self.os)
+    }
+
+    /// The Zig executable's file name inside the unpacked archive.
+    pub fn binary_name(&self) -> &'static str {
+        if self.os == "windows" { "zig.exe" } else { "zig" }
     }
 
     /// The key its SHA-256 is pinned under in `zig.env`.
