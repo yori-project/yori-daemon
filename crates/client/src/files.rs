@@ -1,5 +1,6 @@
-//! A machine's folders and files, read through its daemon: what
-//! [`crate::Client::list_folder`] and [`crate::Client::read_file`] give. Only
+//! A machine's folders and files, read and written through its daemon: what
+//! [`crate::Client::list_folder`], [`crate::Client::read_file`] and
+//! [`crate::Client::write_file`] give. Only
 //! an Owner of the machine may (the daemon decides, D18): anyone else is
 //! refused, in its words. Nothing at the path is [`Error::NotThere`], as the
 //! daemon tells it where it lists `not-there`; never read from words.
@@ -12,6 +13,8 @@ use std::path::PathBuf;
 pub const MAX_LISTED: usize = yori_proto::MAX_LISTED;
 /// The most bytes a read gives (`cut` past it).
 pub const MAX_READ: u64 = yori_proto::MAX_READ;
+/// The most bytes a write takes.
+pub const MAX_WRITE: u64 = yori_proto::MAX_WRITE;
 
 /// What a folder's entry is, symlinks followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,6 +86,17 @@ pub struct File {
     pub cut: bool,
 }
 
+/// A file written atomically on its machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    /// Its path there, as resolved (absolute, symlinks followed).
+    pub path: PathBuf,
+    /// Its size, in bytes.
+    pub size: u64,
+    /// Its stamp as written.
+    pub stamp: Stamp,
+}
+
 /// A stamp of its own for tests elsewhere (`n` its size and inode).
 #[doc(hidden)]
 pub fn test_stamp(n: u64) -> Stamp {
@@ -108,5 +122,19 @@ impl Client {
     pub async fn read_file(&self, path: impl Into<PathBuf>) -> Result<File, Error> {
         let (core, path) = (self.core.clone(), path.into());
         self.runtime.run(async move { core.read_file(&path).await }).await?
+    }
+
+    /// Write `bytes` (at most [`MAX_WRITE`]) to `path` on this client's machine
+    /// atomically (temporary file, flushed, renamed over it, keeping its mode).
+    /// When `unchanged` is given, the daemon refuses if the file changed since
+    /// that stamp. Only an Owner of the machine may.
+    pub async fn write_file(
+        &self,
+        path: impl Into<PathBuf>,
+        bytes: impl Into<Bytes>,
+        unchanged: Option<Stamp>,
+    ) -> Result<Written, Error> {
+        let (core, path, bytes) = (self.core.clone(), path.into(), bytes.into());
+        self.runtime.run(async move { core.write_file(&path, bytes, unchanged).await }).await?
     }
 }

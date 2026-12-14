@@ -30,6 +30,8 @@ pub(super) enum Waiter {
     Pairing { reply: oneshot::Sender<Result<Opened, Error>> },
     /// A `ReadFile`: the read's channel, or why not.
     Read { reply: oneshot::Sender<Result<files::ReadOpening, Error>> },
+    /// A `WriteFile`: the write's channel, or why not.
+    Write { reply: oneshot::Sender<Result<files::WriteOpening, Error>> },
     /// An `Exec`: its channel, or why not.
     Exec { reply: oneshot::Sender<Result<exec::ExecOpening, Error>> },
     /// A `Worktrees`: its list, and the same list once more when the
@@ -51,6 +53,7 @@ impl Waiter {
             Waiter::Attach { reply, .. } => drop(reply.send(Err(error))),
             Waiter::Invite { reply } => drop(reply.send(Err(error))),
             Waiter::Read { reply } => drop(reply.send(Err(error))),
+            Waiter::Write { reply } => drop(reply.send(Err(error))),
             Waiter::Exec { reply } => drop(reply.send(Err(error))),
         }
     }

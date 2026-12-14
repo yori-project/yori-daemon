@@ -6,8 +6,8 @@
 use super::Core;
 use super::link::Waiter;
 use crate::Error;
-use crate::files::{Entry, EntryKind, File, Listing, Stamp};
-use bytes::BytesMut;
+use crate::files::{Entry, EntryKind, File, Listing, Stamp, Written};
+use bytes::{Bytes, BytesMut};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
@@ -17,6 +17,12 @@ use yori_proto::{self as proto, ClientMsg, ServerMsg};
 pub(crate) struct ReadOpening {
     pub channel: u16,
     pub file: proto::FileInfo,
+    pub inbox: mpsc::UnboundedReceiver<ServerMsg>,
+}
+
+/// A write's channel, just opened: what comes on the channel from now on.
+pub(crate) struct WriteOpening {
+    pub channel: u16,
     pub inbox: mpsc::UnboundedReceiver<ServerMsg>,
 }
 
@@ -39,6 +45,29 @@ fn stamp(f: &proto::FileInfo) -> Stamp {
         modified: (f.modified.secs, f.modified.nanos),
         inode: f.inode,
         changed: (f.changed.secs, f.changed.nanos),
+    }
+}
+
+fn proto_stamp(s: Stamp) -> proto::Stamp {
+    proto::Stamp {
+        size: s.size,
+        modified: proto::Modified { secs: s.modified.0, nanos: s.modified.1 },
+        inode: s.inode,
+        changed: proto::Modified { secs: s.changed.0, nanos: s.changed.1 },
+    }
+}
+
+/// Closes a transfer channel when dropped, whether it finished, failed or was cancelled.
+struct Closing {
+    link: std::sync::Arc<super::Link>,
+    channel: u16,
+    key: String,
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.link.mark_closing(&self.key);
+        self.link.close_soon(self.channel);
     }
 }
 
@@ -87,18 +116,6 @@ impl Core {
         }
         let ReadOpening { channel, file, mut inbox } = opened.await.map_err(|_| Error::Disconnected)??;
         let key = format!("read on channel {channel}");
-        // Closed however this ends: at the end, on a failure, or dropped.
-        struct Closing {
-            link: std::sync::Arc<super::Link>,
-            channel: u16,
-            key: String,
-        }
-        impl Drop for Closing {
-            fn drop(&mut self) {
-                self.link.mark_closing(&self.key);
-                self.link.close_soon(self.channel);
-            }
-        }
         let _closing = Closing { link: link.clone(), channel, key };
         let mut bytes = BytesMut::new();
         loop {
@@ -130,4 +147,78 @@ impl Core {
             }
         }
     }
+
+    /// `WriteFile`: write `bytes` to `path` atomically, only if `unchanged`
+    /// matches when given. Bytes stream within the channel's granted credit.
+    pub async fn write_file(
+        &self,
+        path: &std::path::Path,
+        bytes: Bytes,
+        unchanged: Option<Stamp>,
+    ) -> Result<Written, Error> {
+        let size = bytes.len() as u64;
+        if size > proto::MAX_WRITE {
+            return Err(Error::NotAnswered(format!("file is bigger than {} bytes", proto::MAX_WRITE)));
+        }
+        let path = wire_path(path)?;
+        let link = self.current()?;
+        let id = self.id();
+        let (reply, opened) = oneshot::channel();
+        link.waiting.lock().unwrap().insert(id, Waiter::Write { reply });
+        let ask = ClientMsg::WriteFile { id, path, size, unchanged: unchanged.map(proto_stamp) };
+        if let Err(e) = link.send(0, &ask).await {
+            link.waiting.lock().unwrap().remove(&id);
+            return Err(e);
+        }
+        let WriteOpening { channel, inbox } = opened.await.map_err(|_| Error::Disconnected)??;
+        let key = format!("write on channel {channel}");
+        let _closing = Closing { link: link.clone(), channel, key };
+        stream_upload(&link, channel, inbox, &bytes).await
+    }
+}
+
+/// Stream `bytes` over `channel` within flow-control credit until `Written`.
+async fn stream_upload(
+    link: &super::Link,
+    channel: u16,
+    mut inbox: mpsc::UnboundedReceiver<ServerMsg>,
+    bytes: &Bytes,
+) -> Result<Written, Error> {
+    let mut credit = i64::from(proto::CHANNEL_CREDIT);
+    let mut offset = 0usize;
+    loop {
+        send_within_credit(link, channel, bytes, &mut offset, &mut credit).await?;
+        let Some(msg) = inbox.recv().await else { return Err(Error::Disconnected) };
+        match msg {
+            ServerMsg::Credit { bytes: granted } => credit += i64::from(granted),
+            ServerMsg::Written { file } => {
+                return Ok(Written { path: PathBuf::from(&file.path), size: file.size, stamp: stamp(&file) });
+            }
+            ServerMsg::Failed { message } => return Err(Error::Refused(message)),
+            ServerMsg::Closed => return Err(Error::Disconnected),
+            ServerMsg::Error { id: None, message } => return Err(Error::NotAnswered(message)),
+            _ => {}
+        }
+    }
+}
+
+/// Send as many chunks of `bytes` from `offset` as `credit` allows.
+async fn send_within_credit(
+    link: &super::Link,
+    channel: u16,
+    bytes: &Bytes,
+    offset: &mut usize,
+    credit: &mut i64,
+) -> Result<(), Error> {
+    while *offset < bytes.len() {
+        let end = (*offset + proto::DATA_CHUNK).min(bytes.len());
+        let cost = i64::try_from(proto::credit_for(end - *offset)).unwrap_or(i64::MAX);
+        if cost > *credit {
+            break;
+        }
+        *credit -= cost;
+        link.send(channel, &ClientMsg::Data(bytes.slice(*offset..end))).await?;
+        *offset = end;
+    }
+    Ok(())
 }

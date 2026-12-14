@@ -185,11 +185,20 @@ fn answer_waiter(link: &Arc<Link>, msg: ServerMsg) {
         Waiter::Answer(reply) => drop(reply.send(Ok(msg))),
         Waiter::Worktrees(waiting) => waiting.answered(link, id, msg),
         Waiter::Chat { reply } => chat::not_opened(reply, msg),
+        other => answer_channel_refusal(other, msg),
+    }
+}
+
+/// Refuse a waiter that expected a transfer/session channel of its own.
+fn answer_channel_refusal(waiter: Waiter, msg: ServerMsg) {
+    match waiter {
         Waiter::Pairing { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a pairing")))),
         Waiter::Attach { reply, .. } => drop(reply.send(Err(refused_on_channel_0(msg, "an attach")))),
         Waiter::Invite { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an invite")))),
         Waiter::Read { reply } => drop(reply.send(Err(read_refused(msg)))),
+        Waiter::Write { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a write")))),
         Waiter::Exec { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an exec")))),
+        Waiter::Answer(_) | Waiter::Worktrees(_) | Waiter::Chat { .. } => {}
     }
 }
 
@@ -221,6 +230,7 @@ fn on_channel(link: &Arc<Link>, channel: u16, msg: ServerMsg) {
         msg @ (ServerMsg::Pairing { .. } | ServerMsg::WatchingNearby { .. }) => pairing_opened(link, channel, msg),
         ServerMsg::Inviting { id, invite, code } => invite_opened(link, channel, id, invite, code),
         ServerMsg::Reading { id, file } => read_opened(link, channel, id, file),
+        ServerMsg::Ready { id } => write_opened(link, channel, id),
         msg @ ServerMsg::Attached { .. } => attached(link, channel, msg),
         msg => route(link, channel, msg),
     }
@@ -274,6 +284,19 @@ fn read_opened(link: &Arc<Link>, channel: u16, id: u64, file: proto::FileInfo) {
     link.routes.lock().unwrap().insert(channel, Route { key: key.clone(), tx });
     if reply.send(Ok(files::ReadOpening { channel, file, inbox })).is_err() {
         // Nobody waits for it any more: cancel it.
+        link.mark_closing(&key);
+        link.close_soon(channel);
+    }
+}
+
+/// A write's channel, opened.
+fn write_opened(link: &Arc<Link>, channel: u16, id: u64) {
+    let waiter = link.waiting.lock().unwrap().remove(&id);
+    let Some(Waiter::Write { reply }) = waiter else { return };
+    let (tx, inbox) = mpsc::unbounded_channel();
+    let key = format!("write on channel {channel}");
+    link.routes.lock().unwrap().insert(channel, Route { key: key.clone(), tx });
+    if reply.send(Ok(files::WriteOpening { channel, inbox })).is_err() {
         link.mark_closing(&key);
         link.close_soon(channel);
     }
