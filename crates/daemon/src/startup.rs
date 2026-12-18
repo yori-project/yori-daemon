@@ -100,6 +100,7 @@ impl Daemon {
         let join_log = config.log.clone();
         let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
         let relay_device_key = identity.device_key();
+        let worktrees_kept = worktrees::Kept::of(&config, identity.settings().worktrees.clone());
         let initial_home_relay = identity.settings().network.relay.clone();
         Arc::new_cyclic(|me: &Weak<Daemon>| Daemon {
             me: me.clone(),
@@ -125,7 +126,7 @@ impl Daemon {
             holders: HolderLinks::default(),
             chat_relays: chat_relay::ChatRelays::of(me.clone(), &config, relay_device_key),
             chat_tending: Mutex::new(None),
-            worktrees_kept: worktrees::Kept::of(&config),
+            worktrees_kept,
             left_alone: Mutex::new(left_alone),
             set_aside: Mutex::new(Vec::new()),
             lost: Mutex::new(Vec::new()),

@@ -4,7 +4,7 @@
 //! thread of its own, only when an ask finds the last one too old (or
 //! none yet): never on a timer.
 
-use super::search::{Bounds, search};
+use super::search::{Bounds, Scope, search};
 use crate::log::{Log, log};
 use crate::state::write_atomic;
 use anyhow::{Context as _, Result};
@@ -32,11 +32,19 @@ fn file(home: &Path) -> PathBuf {
     home.join("state").join("worktrees.json")
 }
 
-fn load(home: &Path) -> Option<Searched> {
-    serde_json::from_slice(&std::fs::read(file(home)).ok()?).ok()
+#[derive(Serialize, Deserialize)]
+struct Cached {
+    scope: Scope,
+    #[serde(flatten)]
+    result: Searched,
 }
 
-fn save(home: &Path, searched: &Searched) -> Result<()> {
+fn load(home: &Path, scope: &Scope) -> Option<Searched> {
+    let cached: Cached = serde_json::from_slice(&std::fs::read(file(home)).ok()?).ok()?;
+    (cached.scope == *scope).then_some(cached.result)
+}
+
+fn save(home: &Path, searched: &Cached) -> Result<()> {
     write_atomic(&file(home), &serde_json::to_vec(searched).context("encoding the repositories found")?)
 }
 
@@ -47,8 +55,7 @@ pub(super) fn now() -> u64 {
 
 /// The repositories known, and the search that finds them.
 pub(crate) struct Repositories {
-    /// The folder searched: the user's home.
-    searched: PathBuf,
+    pub(crate) scope: Scope,
     /// The daemon's home, whose state folder keeps the last search; a
     /// daemon without one keeps it in memory only.
     home: Option<PathBuf>,
@@ -70,11 +77,11 @@ struct Known {
 
 impl Repositories {
     /// Those the daemon before this one found, if it kept any.
-    pub(crate) fn new(searched: PathBuf, home: Option<PathBuf>, bounds: Bounds, log: Log) -> Arc<Repositories> {
-        let last = home.as_deref().and_then(load);
+    pub(crate) fn new(scope: Scope, home: Option<PathBuf>, bounds: Bounds, log: Log) -> Arc<Repositories> {
+        let last = home.as_deref().and_then(|path| load(path, &scope));
         let known = Mutex::new(Known { last, searching: false });
         let (writing, ended) = (Mutex::new(()), watch::Sender::new(0));
-        Arc::new(Repositories { searched, home, bounds, log, known, writing, ended })
+        Arc::new(Repositories { scope, home, bounds, log, known, writing, ended })
     }
 
     /// What the last search found, at once; a new search starts behind it
@@ -109,7 +116,7 @@ impl Repositories {
     /// One search, on its own thread: found, kept, and told to whoever
     /// waits.
     fn search(&self) {
-        let found = search(&self.searched, self.bounds);
+        let found = search(&self.scope, self.bounds);
         let searched = Searched { at: now(), cut: found.cut, repositories: found.repositories };
         *self.known.lock().unwrap() = Known { last: Some(searched), searching: false };
         self.keep();
@@ -138,7 +145,7 @@ impl Repositories {
         let Some(home) = &self.home else { return };
         let _writing = self.writing.lock().unwrap();
         let Some(last) = self.known.lock().unwrap().last.clone() else { return };
-        if let Err(e) = save(home, &last) {
+        if let Err(e) = save(home, &Cached { scope: self.scope.clone(), result: last }) {
             log!(self.log, "worktrees: the repositories found aren't kept for the next daemon: {e:#}");
         }
     }
@@ -151,7 +158,7 @@ mod tests {
 
     fn repositories(scratch: &Scratch, bounds: Bounds) -> Arc<Repositories> {
         let home = scratch.folder("yori/state").parent().unwrap().to_path_buf();
-        Repositories::new(scratch.folder("home"), Some(home), bounds, Log::stderr())
+        Repositories::new(Scope::new(scratch.folder("home"), Default::default()), Some(home), bounds, Log::stderr())
     }
 
     #[tokio::test]
@@ -165,8 +172,12 @@ mod tests {
         assert_eq!((found.repositories.len(), found.cut), (5, true));
         assert!(found.at > 0);
         // Within its bounds, nothing is cut.
-        let known =
-            Repositories::new(scratch.folder("home"), None, Bounds { folders: 50, repositories: 7 }, Log::stderr());
+        let known = Repositories::new(
+            Scope::new(scratch.folder("home"), Default::default()),
+            None,
+            Bounds { folders: 50, repositories: 7 },
+            Log::stderr(),
+        );
         let found = known.found().await.unwrap();
         assert_eq!((found.repositories.len(), found.cut), (7, false));
     }
@@ -194,7 +205,10 @@ mod tests {
         let scratch = Scratch::new();
         scratch.folder("home/api/.git");
         let ahead = now() + 365 * 24 * 3600 * 1000;
-        scratch.file("yori/state/worktrees.json", &format!("{{\"at\":{ahead},\"cut\":false,\"repositories\":[]}}"));
+        let scope = Scope::new(scratch.folder("home"), Default::default());
+        let result = Searched { at: ahead, cut: false, repositories: vec![] };
+        scratch.folder("yori/state");
+        save(&scratch.path().join("yori"), &Cached { scope, result }).unwrap();
         let known = repositories(&scratch, Bounds::REAL);
         // Answered from what was kept, and searched again behind it.
         assert_eq!(known.found().await.unwrap().at, ahead);
@@ -203,6 +217,15 @@ mod tests {
         searched.expect("no search was started").unwrap();
         let found = known.found().await.unwrap();
         assert!(found.at < ahead && found.repositories.len() == 1, "{found:?}");
+    }
+
+    #[tokio::test]
+    async fn a_search_from_before_exclusions_is_never_reused() {
+        let scratch = Scratch::new();
+        scratch.folder("home/Desktop/api/.git");
+        scratch.file("yori/state/worktrees.json", &format!(r#"{{"at":{},"cut":false,"repositories":["old"]}}"#, now()));
+        let found = repositories(&scratch, Bounds::REAL).found().await.unwrap();
+        assert!(found.repositories.is_empty());
     }
 
     #[tokio::test]

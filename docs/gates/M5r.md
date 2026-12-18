@@ -1,6 +1,6 @@
 # Gate M5r — Worktree discovery on each machine
 
-Status **Locked** (2026-12-19)
+Status: **Locked** (2026-12-19)
 
 Owner approved both proposals on 2026-12-19.
 
@@ -47,10 +47,10 @@ or scheduled searches.
 
 ## Acceptance
 
-- [ ] Independent design review before implementation.
-- [ ] The discovery and Git read tests and the four worktree scenarios pass.
-- [ ] The machine settings are documented with examples.
-- [ ] Demonstrate the new defaults, override and change in Git work.
+- [x] Independent design review before implementation.
+- [x] The discovery and Git read tests and the four worktree scenarios pass.
+- [x] The machine settings are documented with examples.
+- [x] Demonstrate the new defaults, override and change in Git work.
 
 ## Open during build
 

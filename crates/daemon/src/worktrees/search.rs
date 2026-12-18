@@ -8,9 +8,41 @@
 //! bounded by how many folders it looks at and how many repositories it
 //! finds, never by depth.
 
+use crate::settings::Worktrees;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+
+/// The whole policy kept with the search, including the home it refers to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Scope {
+    home: PathBuf,
+    folders: Worktrees,
+}
+
+impl Scope {
+    pub(crate) fn new(home: PathBuf, folders: Worktrees) -> Self {
+        // Git names worktrees under the physical home (for example, a
+        // system temporary directory can itself be a symbolic link).
+        let home = std::fs::canonicalize(&home).unwrap_or(home);
+        Self { home, folders }
+    }
+
+    /// Git may report links outside every search root, even outside home.
+    pub(crate) fn excluded(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.home).is_ok_and(|relative| self.folders.excluded(relative))
+    }
+
+    fn visit(&self, folder: &Path) -> bool {
+        let relative = folder.strip_prefix(&self.home).expect("walking from home");
+        !self.folders.excluded(relative) && (self.folders.under_root(relative) || self.folders.leads_to_root(relative))
+    }
+
+    fn eligible(&self, folder: &Path) -> bool {
+        self.folders.under_root(folder.strip_prefix(&self.home).expect("walking from home"))
+    }
+}
 
 /// The most folders one search looks at.
 pub(crate) const MAX_FOLDERS: usize = 100_000;
@@ -48,30 +80,35 @@ pub(crate) struct Found {
     pub cut: bool,
 }
 
-/// Search `home` and every folder below it, nearest first, so what a bound
+/// Search the selected folders nearest first, so what a bound
 /// cuts off is the deepest. Blocking: it runs on a thread of its own.
-pub(crate) fn search(home: &Path, bounds: Bounds) -> Found {
-    walk(home, bounds, |folder| Some(std::fs::symlink_metadata(folder).ok()?.dev()))
+pub(crate) fn search(scope: &Scope, bounds: Bounds) -> Found {
+    walk(scope, bounds, |folder| Some(std::fs::symlink_metadata(folder).ok()?.dev()))
 }
 
 /// [`search`], told how to read the id of the file system a folder is on
 /// (`None`: it can't be read).
-fn walk(home: &Path, bounds: Bounds, device_of: impl Fn(&Path) -> Option<u64>) -> Found {
-    let home_is_on = device_of(home);
+fn walk(scope: &Scope, bounds: Bounds, device_of: impl Fn(&Path) -> Option<u64>) -> Found {
     let mut found = Found { repositories: Vec::new(), cut: false };
+    let home = &scope.home;
+    if !scope.visit(home) {
+        return found;
+    }
+    let home_is_on = device_of(home);
     let mut waiting = VecDeque::from([home.to_path_buf()]);
     // How many more folders may join those waiting: the home is the first
     // it looks at.
     let mut room = bounds.folders.saturating_sub(1);
     while let Some(folder) = waiting.pop_front() {
         match look_at(&folder) {
+            Looked::Repository if !scope.eligible(&folder) => continue,
             Looked::Repository if found.repositories.len() == bounds.repositories => {
                 found.cut = true;
                 break;
             }
             Looked::Repository => found.repositories.extend(folder.to_str().map(str::to_string)),
             Looked::Folders(mut inside) => {
-                inside.retain(|folder| device_of(folder) == home_is_on);
+                inside.retain(|folder| scope.visit(folder) && device_of(folder) == home_is_on);
                 found.cut |= inside.len() > room;
                 let joining = inside.len().min(room);
                 room -= joining;
@@ -117,8 +154,12 @@ mod tests {
     use super::*;
     use crate::worktrees::scratch::Scratch;
 
+    fn scope(home: &Scratch) -> Scope {
+        Scope::new(home.path().to_owned(), Worktrees::default())
+    }
+
     fn found_in(home: &Scratch, bounds: Bounds) -> (Vec<String>, bool) {
-        let found = search(home.path(), bounds);
+        let found = search(&scope(home), bounds);
         let home = format!("{}/", home.path().display());
         let names = found.repositories.iter().map(|r| r.strip_prefix(&home).unwrap().to_string()).collect();
         (names, found.cut)
@@ -153,6 +194,54 @@ mod tests {
     }
 
     #[test]
+    fn exclusions_match_gits_resolved_paths_when_the_home_has_an_alias() {
+        let scratch = Scratch::new();
+        let home = scratch.folder("actual");
+        let alias = scratch.path().join("alias");
+        std::os::unix::fs::symlink(&home, &alias).unwrap();
+        let scope = Scope::new(alias, Worktrees::default());
+        assert!(scope.excluded(&home.join("Desktop/topic")));
+        assert!(!scope.excluded(&home.join("projects/Desktop/topic")));
+    }
+
+    #[test]
+    fn personal_folders_are_pruned_before_the_device_check_only_at_home() {
+        let home = Scratch::new();
+        let personal = ["Desktop", "Downloads", "Photos", "Pictures", "Music", "Movies", "Videos", "Library"];
+        for folder in personal {
+            home.folder(&format!("{folder}/private/.git"));
+        }
+        home.folder("Documents/Photos/.git");
+        home.folder("DesktopTools/.git");
+        let found = walk(&scope(&home), Bounds { folders: 4, repositories: 2 }, |folder| {
+            let relative = folder.strip_prefix(home.path()).unwrap();
+            assert!(!personal.iter().any(|name| relative.starts_with(name)));
+            Some(1)
+        });
+        let wanted = ["DesktopTools", "Documents/Photos"].map(|path| home.path().join(path).display().to_string());
+        assert_eq!(found.repositories, wanted);
+        assert!(!found.cut);
+    }
+
+    #[test]
+    fn roots_share_the_walk_and_cannot_bypass_checkout_or_symlink_boundaries() {
+        let home = Scratch::new();
+        for path in
+            ["earlier/.git", "work/code/api/.git", "work/extra/.git", "other/.git", "outer/.git", "outer/sub/.git"]
+        {
+            home.folder(path);
+        }
+        std::os::unix::fs::symlink(home.path().join("other"), home.path().join("via")).unwrap();
+        let (settings, warnings) = crate::settings::Settings::parse(
+            "[worktrees]\nroots = ['work/code', './work/code/api', 'via', 'outer/sub', 'absent']",
+        );
+        assert!(warnings.is_empty());
+        let scope = Scope::new(home.path().to_owned(), settings.worktrees);
+        let found = search(&scope, Bounds::REAL);
+        assert_eq!(found.repositories, [home.path().join("work/code/api").display().to_string()]);
+    }
+
+    #[test]
     fn a_folder_on_another_file_system_than_the_homes_isnt_walked() {
         let home = Scratch::new();
         for folder in ["here/api/.git", "mount/far/.git", "here/deep/mount/.git", "odd/.git"] {
@@ -165,11 +254,11 @@ mod tests {
             "odd" => None,
             _ => Some(1),
         };
-        let found = walk(home.path(), Bounds::REAL, device_of);
+        let found = walk(&scope(&home), Bounds::REAL, device_of);
         assert_eq!(found.repositories, [home.path().join("here/api").display().to_string()]);
         assert!(!found.cut);
         // The real ids: one file system here, so everything is found.
-        assert_eq!(search(home.path(), Bounds::REAL).repositories.len(), 4);
+        assert_eq!(search(&scope(&home), Bounds::REAL).repositories.len(), 4);
     }
 
     #[test]
@@ -177,7 +266,7 @@ mod tests {
         let home = Scratch::new();
         home.folder(".git");
         home.folder("inside/.git");
-        let found = search(home.path(), Bounds::REAL);
+        let found = search(&scope(&home), Bounds::REAL);
         assert_eq!(found.repositories, [home.path().display().to_string()]);
     }
 

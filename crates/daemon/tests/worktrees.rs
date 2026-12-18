@@ -8,4 +8,5 @@ mod harness;
 mod listing;
 mod order;
 mod removal;
+mod scope;
 mod sizes;

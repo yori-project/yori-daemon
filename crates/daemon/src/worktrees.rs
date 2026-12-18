@@ -69,11 +69,16 @@ impl Daemon {
         // is after it.
         let generation = self.worktrees_kept.generations.take();
         let reads = Reads::new(READ_AT_ONCE);
-        let listed = self.checkouts_of(&reads, searched.repositories).await?;
+        let mut listed = self.checkouts_of(&reads, searched.repositories).await?;
+        let boundaries = terminals::boundaries(&listed);
+        let scope = &self.worktrees_kept.repositories.scope;
+        for repository in &mut listed {
+            repository.linked.retain(|link| !scope.excluded(Path::new(&link.path)));
+        }
         let mut repositories = join_all(listed.into_iter().map(|checkouts| read::repository(&reads, checkouts))).await;
         let working = self.terminals_working();
         let placing = tokio::task::spawn_blocking(move || {
-            terminals::place(working, &mut repositories);
+            terminals::place(working, &mut repositories, &boundaries);
             repositories
         });
         let repositories = placing.await.context("placing terminals in worktrees")?;
@@ -109,6 +114,9 @@ impl Daemon {
     /// `RemoveWorktree`: answered on channel 0.
     pub(crate) async fn remove_worktree(&self, conn: &Conn, id: u64, path: &str, asked: Asked) -> Result<ServerMsg> {
         let searched = self.found_for_an_owner(conn, "remove").await?;
+        if self.worktrees_kept.repositories.scope.excluded(Path::new(path)) {
+            bail!("{path} is excluded from worktree discovery");
+        }
         let reads = Reads::new(READ_AT_ONCE);
         // Where git lists nothing at the path (its folder is gone), it
         // may still be a worktree of a repository found: each is asked.

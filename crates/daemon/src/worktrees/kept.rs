@@ -2,8 +2,10 @@
 //! found and the search that finds them, the order of its lists and
 //! removals, and the size on disk of each linked worktree.
 
+use super::search::Scope;
 use super::{Bounds, Generations, Repositories, Sizes};
 use crate::config::Config;
+use crate::settings::Worktrees;
 use std::sync::Arc;
 
 /// The daemon's worktrees, as it keeps them between answers.
@@ -20,10 +22,10 @@ pub(crate) struct Kept {
 
 impl Kept {
     /// Nothing found or measured yet, for the daemon `config` makes.
-    pub(crate) fn of(config: &Config) -> Kept {
+    pub(crate) fn of(config: &Config, folders: Worktrees) -> Kept {
         Kept {
             repositories: Repositories::new(
-                config.places.home.clone(),
+                Scope::new(config.places.home.clone(), folders),
                 config.home.clone(),
                 Bounds::REAL,
                 config.log.clone(),

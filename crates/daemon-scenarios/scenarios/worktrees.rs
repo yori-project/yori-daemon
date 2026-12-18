@@ -29,6 +29,9 @@ async fn the_daemon_lists_the_linked_worktrees_under_its_home(w: &mut World) -> 
     let links = "$G worktree add -q -b feat/links \"$HOME/folders/links\" && cd \"$HOME/folders/links\" \
                  && printf 'a\\nb\\n' > links.rs && $G add -A && $G commit -q -m links && echo more >> README.md";
     alice.sets_up_repositories(&studio, &format!("{API}\n{links}")).await?;
+    let desktop = "cd src/api && $G worktree add -q -b private \"$HOME/Desktop/private\"";
+    alice.sets_up_repositories(&studio, desktop).await?;
+    alice.sees_no_worktree(&studio, "Desktop/private").await?;
     // A terminal working in the worktree.
     let shell = alice.start(&studio, "links", Program::Shell).await?;
 

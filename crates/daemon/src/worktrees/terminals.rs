@@ -1,6 +1,8 @@
 //! Which terminals work in which worktree: a fact only the
 //! daemon has, since it alone knows every terminal's folder.
 
+use super::listed::{Checkouts, Root};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use yori_proto::Repository;
 
@@ -10,16 +12,31 @@ pub(crate) struct Working {
     pub folder: PathBuf,
 }
 
+/// Even a main or excluded checkout nested in a visible worktree owns its
+/// terminals. Remember its path before filtering out those checkouts.
+pub(crate) fn boundaries(listed: &[Checkouts]) -> BTreeSet<PathBuf> {
+    listed
+        .iter()
+        .flat_map(|repository| {
+            let main = match &repository.root {
+                Root::Main(checkout) => Some(checkout),
+                Root::Bare(_) => None,
+            };
+            main.into_iter().chain(&repository.linked).map(|checkout| PathBuf::from(&checkout.path))
+        })
+        .collect()
+}
+
 /// Give each terminal to the worktree its folder is in: the innermost,
 /// where one worktree's folder holds another's. Folders are compared as
 /// git names worktrees', symbolic links resolved. Blocking: it reads the
 /// file system.
-pub(crate) fn place(working: Vec<Working>, repositories: &mut [Repository]) {
+pub(crate) fn place(working: Vec<Working>, repositories: &mut [Repository], boundaries: &BTreeSet<PathBuf>) {
     for Working { terminal, folder } in working {
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
-        let worktrees = repositories.iter_mut().flat_map(|repository| &mut repository.worktrees);
-        let inside = worktrees.filter(|worktree| folder.starts_with(&worktree.path));
-        if let Some(innermost) = inside.max_by_key(|worktree| Path::new(&worktree.path).components().count()) {
+        let mut worktrees = repositories.iter_mut().flat_map(|repository| &mut repository.worktrees);
+        let Some(path) = folder.ancestors().find(|path| boundaries.contains(*path)) else { continue };
+        if let Some(innermost) = worktrees.find(|worktree| path == Path::new(&worktree.path)) {
             innermost.terminals.push(terminal);
         }
     }
@@ -51,10 +68,18 @@ mod tests {
         let worktrees = paths.iter().map(|path| worktree(path)).collect();
         let mut repositories =
             vec![Repository { path: "/gone/api".into(), bare: false, default_branch: None, worktrees }];
-        let folders = ["/gone/api/src", "/gone/api/.trees/fix", "/gone/api-links/docs", "/gone/api-other", "/gone"];
+        let folders = [
+            "/gone/api/src",
+            "/gone/api/.trees/fix",
+            "/gone/api-links/docs",
+            "/gone/api-other",
+            "/gone",
+            "/gone/api/hidden/src",
+        ];
         let working = folders.iter().zip(1..).map(|(folder, terminal)| Working { terminal, folder: folder.into() });
-        place(working.collect(), &mut repositories);
+        let boundaries = paths.into_iter().chain(["/gone/api/hidden"]).map(PathBuf::from).collect();
+        place(working.collect(), &mut repositories, &boundaries);
         let placed: Vec<&[u64]> = repositories[0].worktrees.iter().map(|w| w.terminals.as_slice()).collect();
-        assert_eq!(placed, [&[1][..], &[2], &[3]], "4 and 5 are in no worktree");
+        assert_eq!(placed, [&[1][..], &[2], &[3]], "4 and 5 are outside and 6 belongs to a hidden checkout");
     }
 }

@@ -34,43 +34,33 @@ const DIFF: [&str; 6] = ["-c", "diff.autoRefreshIndex=false", "diff", "--shortst
 /// Untracked files count whatever the user's config says of showing them.
 const STATUS: [&str; 4] = ["status", "--porcelain=v1", "-z", "--untracked-files=normal"];
 
-/// A repository with every worktree's facts, its worktrees read at once.
+/// Read the visible linked worktrees' facts together.
 /// No terminals yet: the daemon adds those it knows of.
 pub(crate) async fn repository(reads: &Reads, checkouts: Checkouts) -> Repository {
-    let root = PathBuf::from(checkouts.root.path());
-    // A main checkout has no record: git never made it as a worktree.
-    let main = match &checkouts.root {
-        Root::Main(checkout) => Some(checkout.clone()),
-        Root::Bare(_) => None,
-    };
-    let commits: Vec<&str> =
-        main.iter().chain(&checkouts.linked).filter_map(|listed| listed.commit.as_deref()).collect();
+    let root = Path::new(checkouts.root.path());
+    let bare = matches!(checkouts.root, Root::Bare(_));
+    let mut repository =
+        Repository { path: checkouts.root.path().to_owned(), bare, default_branch: None, worktrees: Vec::new() };
+    // An empty repository still tells the size cache its last link is gone.
+    if checkouts.linked.is_empty() {
+        return repository;
+    }
+    let commits: Vec<&str> = checkouts.linked.iter().filter_map(|listed| listed.commit.as_deref()).collect();
     let (base, made, committed) =
-        tokio::join!(default_branch(reads, &root), made_times(reads, &root), commit_times(reads, &root, &commits));
+        tokio::join!(default_branch(reads, root), made_times(reads, root), commit_times(reads, root, &commits));
     // What can't be told of the repository as a whole is each worktree's
     // reason for being unreadable.
     let base = base.map_err(|e| e.to_string());
     // No made time is told where none can be read.
     let made = made.unwrap_or_default();
-    let reader = Reader { reads, root: &root, base: &base, committed: &committed };
-    let of_main = async {
-        match &main {
-            Some(checkout) => Some(Worktree { main: true, ..reader.worktree(checkout.clone(), None).await }),
-            None => None,
-        }
-    };
-    let of_linked = join_all(checkouts.linked.iter().map(|linked| {
+    let reader = Reader { reads, root, base: &base, committed: &committed };
+    repository.worktrees = join_all(checkouts.linked.into_iter().map(|linked| {
         let made_at = made.get(Path::new(&linked.path)).copied();
-        reader.worktree(linked.clone(), made_at)
-    }));
-    let (of_main, of_linked) = tokio::join!(of_main, of_linked);
-    let bare = matches!(checkouts.root, Root::Bare(_));
-    Repository {
-        path: checkouts.root.path().to_string(),
-        bare,
-        default_branch: base.ok().flatten(),
-        worktrees: of_main.into_iter().chain(of_linked).collect(),
-    }
+        reader.worktree(linked, made_at)
+    }))
+    .await;
+    repository.default_branch = base.ok().flatten();
+    repository
 }
 
 /// The branch `origin/HEAD` names (`origin/main`), else the first of
@@ -280,6 +270,24 @@ fn status_entries(status: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::FutureExt;
+    use yori_proto::Head;
+
+    #[test]
+    fn no_visible_links_needs_no_git_commands_after_listing() {
+        let main = Listed {
+            path: "/example".into(),
+            head: Head::Branch("main".into()),
+            commit: None,
+            locked: false,
+            gone: false,
+        };
+        let checkouts = Checkouts { root: Root::Main(main), linked: Vec::new() };
+        // With no available permits, even one Git read would leave this pending.
+        let listed = repository(&Reads::new(0), checkouts).now_or_never().expect("tried to read Git details");
+        assert_eq!(listed.path, "/example");
+        assert!(listed.worktrees.is_empty());
+    }
 
     #[test]
     fn the_default_branch_is_what_origin_names_else_main_else_master_among_the_refs_asked_for() {
