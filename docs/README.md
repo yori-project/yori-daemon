@@ -31,6 +31,8 @@ writing code and update them in the same change when behaviour changes.
 
 Each crate's own README says what it holds.
 
+See [Worktree search](worktree-search.md) to configure the folders the daemon searches on each machine.
+
 ## Status words
 
 Until a locked gate confirms them, all docs are proposals.

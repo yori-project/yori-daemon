@@ -32,6 +32,11 @@ released as crates before the app's tasks that use them.
   refusal carries a structured "not there" reason. Protocol addition, with
   a capability.
 
+### M5r: Worktree discovery on each machine ([gate](gates/M5r.md), locked 2026-12-19)
+
+- **T5r.1 Worktree discovery**: Give the owner control of the folders
+  searched on each machine and avoid reading details for main checkouts.
+
 ## M8: Anywhere, and the cloud tier (optional for users)
 
 Reshaped by the owner on 2026-11-17. The base app keeps working with no
