@@ -109,3 +109,4 @@ local Windows daemon.
 ## M10a — Release throughput ([gate](gates/M10a.md))
 
 - **T10a.1** Run independent release work in parallel and reuse build inputs.
+- **T10a.2** Reduce verification and macOS cache costs.
