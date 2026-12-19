@@ -66,6 +66,17 @@ impl Daemon {
         conversation: Option<Conversation>,
         begin: impl FnOnce(&mut Sessions) -> Result<(Place, T)>,
     ) -> Result<(Place, T, Begun, Option<Start>)> {
+        self.reserve_conversation(conversation, None, begin)
+    }
+
+    /// A dead terminal's own record survives until reconciliation. It
+    /// cannot conflict with itself, but all other records still count.
+    pub(crate) fn reserve_conversation<T>(
+        &self,
+        conversation: Option<Conversation>,
+        lost: Option<(u64, crate::holder::sweep::TokenHash)>,
+        begin: impl FnOnce(&mut Sessions) -> Result<(Place, T)>,
+    ) -> Result<(Place, T, Begun, Option<Start>)> {
         let mut sessions = self.sessions.lock().unwrap();
         let Some(conversation) = conversation else {
             let (place, held) = begin(&mut sessions)?;
@@ -81,6 +92,12 @@ impl Daemon {
             .lock()
             .unwrap()
             .values()
+            .filter(|r| {
+                !lost.is_some_and(|(id, hash)| {
+                    r.session.as_ref().is_some_and(|s| s.id == id)
+                        && crate::holder::sweep::TokenHash::of(&r.token) == hash
+                })
+            })
             .filter_map(|r| Some((r.conversation.clone()?, r.name.clone())))
             .collect();
         if let Some((_, at)) = running.chain(starting).chain(recorded).find(|(c, _)| *c == conversation) {

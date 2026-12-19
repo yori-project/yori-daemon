@@ -6,6 +6,9 @@ Coding agents are the main thing people run in Yori. The daemon knows
 whether each agent is working, needs a person, or has finished, because the
 agent says so. Yori never guesses status from screen text.
 
+For kept panes, see [reopening a chat after reboot](kept-chats.md)
+and the optional local `yori remember-chat` hook.
+
 ## Status reporting
 
 Status: **Built** (`crates/vt/src/status.rs`, `crates/daemon/src/agent.rs`):

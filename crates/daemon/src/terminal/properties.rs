@@ -173,6 +173,10 @@ impl Terminal {
         *self.started_by.lock().unwrap() = by;
     }
 
+    pub(crate) fn token_hash(&self) -> Option<TokenHash> {
+        self.state.lock().unwrap().token_hash
+    }
+
     /// Its program carries the token whose hash is `hash`, if known: the
     /// sessions file keeps it with its entry.
     pub fn set_token_hash(&self, hash: Option<TokenHash>) {

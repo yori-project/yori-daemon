@@ -209,7 +209,7 @@ struct State {
     /// second and says only when it changes.
     program: Option<yori_proto::Program>,
     /// Kept: if its program is gone without ending by
-    /// itself, it comes back as a fresh login shell.
+    /// itself, it returns as a shell or resumed chat.
     keep: bool,
     /// Its program's status reports and turns.
     agent: crate::agent::Records,

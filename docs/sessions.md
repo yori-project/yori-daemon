@@ -46,7 +46,7 @@ Settled on 2026-11-04. Each stays **Draft** here until built.
   the last 1024 events are kept; a crash starts a new epoch.
   **Built**: see Sessions.
 - **Keep:** a kept terminal whose program is gone without ending by itself
-  comes back as a login shell or [resumed chat](gates/M10b.md) in its last known folder when the
+  comes back as a login shell or [resumed chat](kept-chats.md) in its last known folder when the
   daemon next starts. **Built**: see Exited and kept
   terminals.
 - **exec, files, put** as in "Other machines" below, with its bounds.
@@ -1325,14 +1325,14 @@ Built:
   or the Editor who started it) is listed `keep`, until its program exits
   (an exited terminal never comes back, so it is no longer kept). When a daemon starts,
   once it has tried every holder, each kept terminal that no holder has
-  (after a reboot, or its holder died) comes back as a shell or [resumed chat](gates/M10b.md)
+  (after a reboot, or its holder died) comes back as a shell or [resumed chat](kept-chats.md)
   in its last known folder, with its id, number and name, at 80×24 until
   someone attaches; its old command is never run again. A planned restart
   or a crash finds it in its holder, so nothing comes back then; there is
   no boot id. One whose holder listens but isn't answering waits for it.
   One lost while the daemon runs is listed **lost (kept)**
   (`TerminalState::LostKept`, `yori ls` says `lost (kept): comes back
-  as a shell when the daemon next starts`): read-only with its last
+  when the daemon next starts`): read-only with its last
   screen, as an exited one is, and it comes back when the daemon next
   starts. Removing it (`yori rm`), or no longer keeping it (`yori keep
   --off`), takes it off the list and out of the sessions file, so it

@@ -16,7 +16,7 @@ pub(crate) struct NewArgs {
     #[arg(long = "in", value_name = "SESSION")]
     session: Option<String>,
     /// Keep it: if its program is gone without ending by itself (a
-    /// reboot, or its holder died), it comes back as a fresh login shell
+    /// reboot, or its holder died), it comes back as a login shell or resumed chat
     /// in its last folder when the daemon next starts. Without it (or
     /// --no-keep), `keep_by_default` in the daemon's config.toml says.
     #[arg(long, conflicts_with = "no_keep")]

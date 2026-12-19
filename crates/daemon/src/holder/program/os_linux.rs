@@ -20,6 +20,10 @@ pub fn session_of(pid: u32) -> Option<u32> {
     u32::try_from(unsafe { libc::getsid(raw) }).ok()
 }
 
+pub fn parent_of(pid: u32) -> Option<u32> {
+    Some(Stat::of(pid)?.parent)
+}
+
 /// When it started, in clock ticks since boot.
 pub fn started(pid: u32) -> Option<u64> {
     Some(Stat::of(pid)?.started)

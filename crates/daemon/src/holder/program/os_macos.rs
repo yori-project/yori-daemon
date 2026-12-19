@@ -2,6 +2,7 @@
 //! `proc_pidpath` (the executable) and `sysctl` `KERN_PROCARGS2` (the
 //! arguments).
 
+pub use crate::holder::sweep::parent_of;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 

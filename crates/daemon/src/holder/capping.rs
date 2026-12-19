@@ -115,10 +115,15 @@ pub struct Limiting {
     pub cgroup: std::result::Result<(), String>,
 }
 
+pub(super) struct Origin<'a> {
+    pub(super) version: &'a str,
+    pub(super) build: &'a str,
+    pub(super) home: Option<std::path::PathBuf>,
+}
+
 impl Holder {
     pub(super) fn capped(
-        version: &str,
-        build: &str,
+        origin: Origin<'_>,
         cap: u32,
         cgroups: std::result::Result<Cgroups, String>,
         tasks: Tasks,
@@ -149,8 +154,9 @@ impl Holder {
             });
             Holder {
                 prober,
-                version: version.into(),
-                build: build.into(),
+                home: origin.home,
+                version: origin.version.into(),
+                build: origin.build.into(),
                 log,
                 instance: random_instance(),
                 terminals: Mutex::new(BTreeMap::new()),

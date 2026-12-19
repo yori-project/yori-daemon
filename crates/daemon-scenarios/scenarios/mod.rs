@@ -14,6 +14,7 @@ mod events;
 mod forwards;
 mod going_direct;
 mod invites;
+mod kept_chats;
 mod legacy_connect;
 mod legacy_together;
 mod legacy_update;
@@ -53,7 +54,7 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
 
 /// Sessions on one machine: sharing, control, events, what persists and
 /// limits.
-fn on_one_machine() -> [&'static Scenario; 15] {
+fn on_one_machine() -> [&'static Scenario; 16] {
     [
         &sharing::FIRST_OWNER_DRIVES_AND_A_LATE_JOINER_SEES_THE_SCREEN,
         &control::A_VIEWER_ONLY_WATCHES,
@@ -67,6 +68,7 @@ fn on_one_machine() -> [&'static Scenario; 15] {
         &sharing::THE_WINDOW_TITLE_SHOWS_WHO_DRIVES_AND_WHOS_HERE,
         &sharing::A_SLOW_SUBSCRIBER_IS_REDRAWN_NEVER_SHOWN_TORN_OUTPUT,
         &events::EVENTS_ARRIVE_IN_ORDER_ACROSS_RECONNECTS,
+        &kept_chats::KEPT_CHATS_RESUME_IN_THEIR_OWN_PANES,
         &persist::STATE_SURVIVES_A_DAEMON_RESTART,
         &persist::A_KEPT_TERMINAL_RETURNS_AS_A_SHELL_AFTER_A_SIMULATED_REBOOT,
         &limits::A_TERMINAL_STOPS_AT_ITS_PROCESS_CAP,

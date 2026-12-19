@@ -30,10 +30,21 @@ const ORIG_ZDOTDIR_VAR: &str = "YORI_ORIG_ZDOTDIR";
 /// Setting this to `"0"` turns off Yori's shell integration.
 const DISABLE_VAR: &str = "YORI_SHELL_INTEGRATION";
 
+/// An automatic resume must fail if its original folder disappeared.
+/// Only interpreted in the daemon's extra environment and stripped by the holder.
+pub(crate) const REQUIRE_FOLDER: &str = "YORI_REQUIRE_FOLDER";
+
 /// Prepare the shell integration env entries for an interactive default shell
 /// when the daemon has a home directory; empty for explicit commands, in-memory
 /// daemons, or if writing fails (shell startup still proceeds).
-pub(crate) async fn env_for_spawn(home: &Option<PathBuf>, command: &Option<Vec<String>>) -> Vec<(String, String)> {
+pub(crate) async fn env_for_spawn(
+    home: &Option<PathBuf>,
+    command: &Option<Vec<String>>,
+    by: Option<&yori_proto::Person>,
+) -> Vec<(String, String)> {
+    if by.is_none() && command.is_some() {
+        return vec![(REQUIRE_FOLDER.into(), "1".into())];
+    }
     let (None, Some(home)) = (command, home) else { return Vec::new() };
     let h = home.clone();
     tokio::task::spawn_blocking(move || ensure_shell_env(&h)).await.ok().unwrap_or_default()

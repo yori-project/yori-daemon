@@ -124,6 +124,10 @@ async fn run(
     match cli.command {
         Command::Daemon(daemon) => daemon.run(crossed, dials).await,
         Command::New(new) => new.run(dials, saying).await,
+        Command::RememberChat => {
+            tokio::task::spawn_blocking(|| yori_daemon::holder::remember_chat(&home::path()?, std::io::stdin().lock()))
+                .await?
+        }
         Command::Orchestrate(asked) => asked.run(dials).await,
         Command::Terminal(asked) => asked.run(dials, saying).await,
         Command::Upkeep(asked) => asked.run(dials).await,

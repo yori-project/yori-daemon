@@ -78,15 +78,20 @@ fn lookup(env: &[(OsString, OsString)], key: &str) -> Option<OsString> {
 /// terminal device), applying `before` between fork and exec: the child,
 /// and the folder it runs in.
 pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std::process::Child, PathBuf)> {
+    let strict = program.env.iter().any(|(k, _)| k == crate::shell_integration::REQUIRE_FOLDER);
     let (mut env, shell) = environment(program.env);
+    env.retain(|(key, _)| key != crate::shell_integration::REQUIRE_FOLDER);
     let bash_rc = crate::shell_integration::apply_shell_env(&mut env, &shell, program.argv.is_none());
     let get = |key: &str| lookup(&env, key);
-    let cwd = program
-        .cwd
-        .map(PathBuf::from)
-        .filter(|d| d.is_dir())
-        .or_else(|| get("HOME").map(PathBuf::from).filter(|d| d.is_dir()))
-        .unwrap_or_else(|| PathBuf::from("/"));
+    let asked = program.cwd.map(PathBuf::from);
+    let cwd = if strict {
+        asked.filter(|p| p.is_absolute()).context("resuming needs an absolute folder")?
+    } else {
+        asked
+            .filter(|d| d.is_dir())
+            .or_else(|| get("HOME").map(PathBuf::from).filter(|d| d.is_dir()))
+            .unwrap_or_else(|| PathBuf::from("/"))
+    };
     let mut cmd = match program.argv {
         None => default_shell_command(&shell, bash_rc),
         Some(argv) => {
@@ -252,6 +257,21 @@ fn shell(from_env: Option<&OsStr>) -> PathBuf {
         }
     }
     PathBuf::from("/bin/sh")
+}
+
+/// Resolve only on absolute search paths. A relative PATH entry could
+/// otherwise select a program supplied by the project being reopened.
+pub(crate) fn agent_executable(name: &str) -> Option<String> {
+    let local = std::env::var_os("HOME").map(|d| PathBuf::from(d).join(".local/bin"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(local)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|p| executable(p))?
+        .into_os_string()
+        .into_string()
+        .ok()
 }
 
 fn executable(p: &Path) -> bool {

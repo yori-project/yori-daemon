@@ -52,6 +52,7 @@ impl Daemon {
         }
         self.bring_back().await;
         self.reconcile_records(home, &holding);
+        self.prune_kept_chats(home).await;
         self.state_written_at_start().await;
         self.prune_builds();
         self.log_adopted();

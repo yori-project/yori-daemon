@@ -142,6 +142,7 @@ impl Held {
             folder: Mutex::new(None),
             started_in: started_in.into_os_string().into_string().ok().filter(|f| f.len() <= hp::MAX_FOLDER),
             token: descendants.token.clone(),
+            chat_files: holder.chat_files(descendants.token.as_deref()),
             program_wanted: AtomicBool::new(false),
             held_back: AtomicU64::new(0),
             prober: holder.prober.clone(),
@@ -212,8 +213,7 @@ impl Held {
             if ended > 0 {
                 log!(this.log, "yori holder: terminal {id}'s program ended; so did {ended} process(es) it started");
             }
-            let mut wake = wake;
-            let _ = wake.write_all(b"x");
+            this.program_ended(wake);
         })?;
         let this = held.clone();
         std::thread::Builder::new()
@@ -222,6 +222,15 @@ impl Held {
         // What it runs is read in a moment, even if it never prints.
         held.prober.started(&held);
         Ok(held)
+    }
+
+    fn program_ended(&self, mut wake: std::io::PipeWriter) {
+        if let Some(files) = &self.chat_files
+            && files.clear().is_err()
+        {
+            log!(self.log, "yori holder: could not clear chat recovery for terminal {}", self.id);
+        }
+        let _ = wake.write_all(b"x");
     }
 }
 

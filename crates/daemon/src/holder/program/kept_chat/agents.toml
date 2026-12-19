@@ -1,0 +1,24 @@
+# Fixed interactive entry points. Only named ID options take a UUID.
+[[agent]]
+id = "claude-code"
+command = "claude"
+resume = "--resume"
+picker = true
+with_id = ["--session-id", "-r"]
+interactive = ["-r", "--continue", "-c"]
+
+[[agent]]
+id = "codex"
+command = "codex"
+resume = "resume"
+picker = true
+with_id = []
+interactive = []
+
+[[agent]]
+id = "antigravity"
+command = "agy"
+resume = "--resume"
+picker = false
+with_id = ["--conversation", "-r"]
+interactive = ["--continue", "-c"]

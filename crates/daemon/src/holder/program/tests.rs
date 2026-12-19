@@ -256,10 +256,10 @@ fn a_slow_read_is_given_up_and_none_is_made_until_it_is_done() {
 }
 
 /// A scratch folder for one test, removed on drop.
-struct Scratch(std::path::PathBuf);
+pub(super) struct Scratch(pub(super) std::path::PathBuf);
 
 impl Scratch {
-    fn new(what: &str) -> Scratch {
+    pub(super) fn new(what: &str) -> Scratch {
         let dir = std::env::temp_dir().join(format!("yori-program-{what}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

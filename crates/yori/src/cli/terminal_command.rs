@@ -57,8 +57,8 @@ pub(crate) enum TerminalCommand {
         on: On,
     },
     /// Keep a running terminal: if its program is gone without ending by
-    /// itself (a reboot, or its holder died), it comes back as a fresh login
-    /// shell in its last folder. With --off, it no longer is.
+    /// itself (a reboot, or its holder died), it comes back as a shell or
+    /// resumed chat in its last folder. With --off, it no longer is.
     Keep {
         terminal: String,
         /// Stop keeping it.
@@ -103,7 +103,7 @@ async fn keep(terminal: String, off: bool, on: On, dials: &yori_client::Dials) -
     if off {
         println!("{terminal} is no longer kept");
     } else {
-        println!("{terminal} is kept: it comes back as a fresh shell if its program is gone");
+        println!("{terminal} is kept: it returns as a shell or resumed chat after reboot");
     }
     Ok(())
 }

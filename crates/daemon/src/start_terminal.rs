@@ -156,7 +156,7 @@ impl Daemon {
     ) -> Result<Arc<Terminal>> {
         let (session, begun) = (place.session, place.id);
         let asked = cwd.clone();
-        let spawned = match self.spawn_program(&place, started_by, command, cwd, (cols, rows)).await {
+        let spawned = match self.spawn_program(&place, (started_by, by.as_ref()), command, cwd, (cols, rows)).await {
             Ok(s) => s,
             Err(e) => {
                 self.sessions.lock().unwrap().abandoned(session, begun);
@@ -251,7 +251,7 @@ impl Daemon {
     async fn spawn_program(
         &self,
         place: &Place,
-        starter: RecordedStarter,
+        (starter, by): (RecordedStarter, Option<&proto::Person>),
         command: Option<Vec<String>>,
         cwd: Option<String>,
         (cols, rows): (u16, u16),
@@ -262,7 +262,7 @@ impl Daemon {
         let token = self.token_key.new_token()?;
         let shown = shown(&command);
         let terminal = place.name.clone().unwrap_or_else(|| place.number.to_string());
-        let shell_env = crate::shell_integration::env_for_spawn(&self.config.home, &command).await;
+        let shell_env = crate::shell_integration::env_for_spawn(&self.config.home, &command, by).await;
         let spawn = |token: &str| ToHolder::Spawn {
             id: 0,
             name: place.address(),

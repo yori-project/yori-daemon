@@ -59,6 +59,8 @@ pub(super) enum Command {
     /// you're in (its repository's name, else the folder's; `api`, then
     /// `api-2`). Names are set once and never change.
     New(NewArgs),
+    /// Remember a foreground agent's conversation ID from hook JSON on stdin.
+    RememberChat,
     #[command(flatten)]
     Orchestrate(OrchestrateCommand),
     #[command(flatten)]

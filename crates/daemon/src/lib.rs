@@ -99,6 +99,7 @@ mod records;
 mod relay_asks;
 pub mod release_check;
 mod request;
+mod resume_chat;
 mod serve;
 mod served;
 pub mod session;

@@ -1741,7 +1741,7 @@ falls back to the current thing: each refusal says why and changes nothing.
   numbered, and attach.
 - `yori new --keep …` (either form): the terminal is kept: if its program
   is gone without ending by itself (a reboot, or its holder died), it
-  comes back as a fresh login shell in its last folder when the daemon
+  returns as a shell or [resumed chat](kept-chats.md) when the daemon
   next starts. `--no-keep`: it isn't. With neither,
   `keep_by_default` in the daemon's `config.toml` says (false unless set;
   sessions.md, Settings).
@@ -1750,7 +1750,7 @@ falls back to the current thing: each refusal says why and changes nothing.
 - `yori ls`: each session (how many terminals, who is in it with their
   roles, its id), then each of its terminals indented under it (address,
   command, size, who drives and how many are attached, unreachable,
-  exited with its code or lost if so, `lost (kept): comes back as a shell
+  exited with its code or lost if so, `lost (kept): comes back
   when the daemon next starts` for a kept one lost, `kept`
   if kept, what runs in its foreground (`vim`, a script with its
   interpreter `agent.py (python3.12)`, or `-` when that isn't known, as

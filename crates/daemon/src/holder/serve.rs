@@ -234,9 +234,12 @@ pub async fn run_process(home: &Path, version: &str, build: &str, limiting: Limi
     }
     // Off the async threads: without cgroups it counts the user's processes.
     let (version, build) = (version.to_string(), build.to_string());
-    let holder =
-        tokio::task::spawn_blocking(move || Holder::capped(&version, &build, cap, cgroups, limits::user_tasks, log))
-            .await?;
+    let home = Some(home.to_owned());
+    let holder = tokio::task::spawn_blocking(move || {
+        let origin = super::capping::Origin { version: &version, build: &build, home };
+        Holder::capped(origin, cap, cgroups, limits::user_tasks, log)
+    })
+    .await?;
     let served = holder.serve_unix(listener).await;
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(major_file(&path));
