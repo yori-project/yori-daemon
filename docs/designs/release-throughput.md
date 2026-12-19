@@ -78,3 +78,16 @@ dependency graph, compare the schema commands and run a branch build.
 
 Independent review, 2026-12-19. Keep both baseline checks, full history
 and the clean-tree test. Both release jobs must depend on schema directly.
+
+## T10a.3 — Joint packaging inputs
+
+A clean, committed version can export the packages and index from
+`cargo publish --workspace --locked --dry-run --no-verify` in a fresh
+target directory. This is an extra local preparation step. Keep the
+tag's full dry run, separate clean publication, draft and approval
+unchanged. No credentials are needed for this export. A failed export
+is discarded. Before signing, the release must independently confirm
+the publication of the matching packages from the exact daemon tag.
+
+Independent review, 2026-12-19. Bind the publication check to the
+successful release workflow tag push, the exact commit and the draft.
