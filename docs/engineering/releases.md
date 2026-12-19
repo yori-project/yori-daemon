@@ -100,7 +100,9 @@ No machine sees a draft: `yori update` fetches only published releases.
 The Linux builds run in parallel on separate x86_64 runners, each using
 `YORI_SERVER_ARCHES` to select one static target and an independent cache.
 The x86_64 job also runs the schema and Linux version checks. Verification
-uses its own native Linux library cache.
+uses its own native Linux library cache. Verification reuses third-party
+dev dependencies in an isolated cache. Yori outputs, staging and packaged
+source are excluded. The publishing job never restores these caches.
 
 What doesn't change between releases is cached (actions/cache): the
 pinned Zig, libghostty-vt (built once per Ghostty commit, Zig version and
@@ -126,8 +128,12 @@ Yori's own crates are kept too. Cargo rebuilds a workspace crate when a
 source file of it is newer than the build it kept, and a fresh checkout
 makes every file new, so each run records every tracked file's SHA-256
 and time beside its build (`scripts/ci-mtimes.py record`), and the next
-puts back the time of each file whose content is the same (`restore`):
-only crates whose sources changed are rebuilt. Content is compared, never
+puts back the time of each file whose content is the same (`restore`).
+Links use the link text and their own timestamps. The Rust pins tool
+also records and restores the directories and Git metadata watched by
+the native build. It checks sorted entries and their contents. A missing
+record leaves the fresh checkout untouched. The Mac build obtains the
+pinned Zig through the native build script only on a library miss. Content is compared, never
 git's dates, which a merge or rebase can make older than the build. The
 build cache is saved by every run on `main` or by hand (its commit in the
 key) so the next restores the newest; a tag's run only restores it

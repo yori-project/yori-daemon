@@ -37,3 +37,26 @@ disk formats, or recovery of a partial publication.
 Independent reviewer, 2026-12-19. Preserve architecture-specific checks,
 keep publishing jobs behind all prerequisites and run branch tests without
 release credentials. No open questions.
+
+## Reuse after a fresh checkout
+
+A warm Linux or Mac job must still run Cargo. The existing timestamp
+helper misses directories under `crates/vt/build` and Git metadata the
+native build watches. Equal file contents alone left the daemon building
+again. Use the existing Rust pins tool and the native build's Git watch
+list. Match only current paths with identical contents or directory
+entries. Preserve ordinary source hashing, never trust paths supplied by
+cache data. A missing stamp leaves inputs fresh. Edits, additions,
+removals and submodule movement must still invalidate builds.
+
+On Mac the native build script already locates and validates the pinned
+Zig when needed. Avoid installing it separately on a warm build. Linux
+still needs Zig for linking. Reuse third-party dev dependencies in a
+separate verification cache, excluding all Yori outputs, packaged source
+and staging. Always run the full locked publish dry run. Keep every
+release check, permission and profile. Compare fresh and warm branch
+jobs and verify fresh compilation of packaged Yori crates.
+
+Independent review approved separate verification caches and the pins
+helper subject to matching real inputs, respecting link boundaries and
+checking every packaged crate on a warm run.

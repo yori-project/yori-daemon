@@ -15,19 +15,15 @@ unchanged).
     scripts/ci-mtimes.py record target/source-stamps.tsv
     scripts/ci-mtimes.py restore target/source-stamps.tsv
 
-`record` writes, for each file git tracks (and the Ghostty submodule's
-HEAD, which libghostty-vt's build script watches), the SHA-256 of its
-content and its modification time; `restore` puts back the times of those whose content
-is the same now. A missing record restores nothing.
+`record` writes the SHA-256 and modification time of each tracked file.
+`restore` puts back the times of those whose content is the same now.
+The pins tool handles directories and Git metadata watched by Cargo. A missing record restores nothing.
 """
 
 import hashlib
 import os
 import subprocess
 import sys
-
-# Files outside `git ls-files` that a build script watches.
-EXTRA = [".git/modules/vendor/ghostty/HEAD"]
 
 
 def tracked():
@@ -39,12 +35,15 @@ def tracked():
         if not entry:
             continue
         meta, path = entry.split(b"\t", 1)
-        # Submodules (gitlinks) aren't files here.
         if meta.split(b" ")[0] == b"160000":
             continue
         paths.append(os.fsdecode(path))
-    for path in paths + EXTRA:
+    for path in paths:
         try:
+            # Cargo watches the link itself. Its target is tracked separately.
+            if os.path.islink(path):
+                yield path, hashlib.sha256(b"link\0" + os.fsencode(os.readlink(path))).hexdigest()
+                continue
             with open(path, "rb") as f:
                 yield path, hashlib.sha256(f.read()).hexdigest()
         except OSError:
@@ -57,7 +56,7 @@ def record(stamps):
     with open(tmp, "w", encoding="utf-8") as out:
         for path, content in tracked():
             try:
-                mtime = os.stat(path).st_mtime_ns
+                mtime = os.lstat(path).st_mtime_ns
             except OSError:
                 continue
             out.write(f"{content}\t{mtime}\t{path}\n")
@@ -78,7 +77,7 @@ def restore(stamps):
     for path, content in tracked():
         was = kept.get(path)
         if was and was[0] == content:
-            os.utime(path, ns=(was[1], was[1]))
+            os.utime(path, ns=(was[1], was[1]), follow_symlinks=False)
             same += 1
         else:
             differs += 1

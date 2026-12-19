@@ -1,28 +1,6 @@
-# The daemon's part of a joint release: pushing a version tag (`v0.2.0`,
-# the workspace's version in Cargo.toml) builds `yori` for Linux (static,
-# x86_64 and aarch64) and macOS (Apple silicon) and puts the three in the
-# draft of release v0.2.0 in `yori-project/yori`'s releases, made if there
-# is none, with this commit in its notes. The app's repository adds the
-# app to that draft with the same tag, and its last job signs the ten
-# files as this commit's; publishing is a separate step with no key, once
-# the signed draft is checked. The same tag publishes this repository's
-# crates, on the owner's approval. How and why: docs/engineering/releases.md.
-#
-# Every build here says it was released (`yori 0.2.0 (a1b2c3d)`,
-# YORI_RELEASE, which must be the workspace's version); any other build
-# says `local build`.
-#
-# The secret RELEASES_TOKEN is the owner's fine-grained token that may
-# write `yori-project/yori`'s contents, and only the draft job sees it.
-#
-# Caching: the pinned Zig, libghostty-vt (built once per Ghostty commit,
-# Zig version and target into ~/.cache/yori/ghostty-vt/<triple>, see
-# crates/vt/build.rs), and Cargo's crates and compiled dependencies,
-# keyed on what they are built from. A tag's run restores only caches
-# saved on main (or by that tag), so a push to main that changes one of
-# those inputs runs the builds without drafting anything, saving them for
-# the next tag; a tag's run never saves Cargo's. A key's number moves when
-# what a cache holds moves.
+# Tags draft the daemon binaries and publish crates after approval.
+# Only draft gets RELEASES_TOKEN. The app signs the complete release.
+# Main warms Cargo caches for tags. See docs/engineering/releases.md.
 name: release
 
 on:
@@ -178,7 +156,9 @@ jobs:
       # Each unchanged file gets back the time the cached build saw, so
       # Cargo rebuilds only the crates whose sources changed.
       - name: unchanged sources keep their times
-        run: python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+        run: |
+          python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+          cargo run --locked --quiet -p yori-pins -- restore-watches
       - name: static builds
         run: |
           scripts/static-builds.sh yori
@@ -199,7 +179,9 @@ jobs:
       - name: record the sources' times
         id: stamps
         if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.cargo.outputs.cache-hit != 'true' }}
-        run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+        run: |
+          python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+          cargo run --locked --quiet -p yori-pins -- record-watches
       - if: steps.stamps.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -261,11 +243,11 @@ jobs:
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: unchanged sources keep their times
-        run: python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+        run: |
+          python3 -I scripts/ci-mtimes.py restore target/source-stamps.tsv
+          cargo run --locked --quiet -p yori-pins -- restore-watches
       - name: yori
         run: |
-          YORI_ZIG="$(cargo run --locked --quiet --bin yori-zig -- zig)"
-          export YORI_ZIG
           cargo build --release --locked -p yori
           mkdir -p out
           cp target/release/yori out/yori-macos-aarch64
@@ -280,7 +262,9 @@ jobs:
       - name: record the sources' times
         id: stamps
         if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.cargo.outputs.cache-hit != 'true' }}
-        run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+        run: |
+          python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
+          cargo run --locked --quiet -p yori-pins -- record-watches
       - if: steps.stamps.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -302,6 +286,13 @@ jobs:
 
   # Check the exact source to publish without access to the release environment.
   verify:
+    env:
+      VERIFY_DEPS: |
+        target/debug/deps/*
+        target/debug/build/*
+        target/debug/.fingerprint/*
+        !target/debug/**/*yori*
+        !target/debug/**/*yori*/**
     needs: plan
     if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -323,8 +314,23 @@ jobs:
             ~/.cache/yori/zig
             ~/.cache/yori/ghostty-vt
           key: zig-ghostty-3-Linux-native-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
+      # Always compile every Yori crate from its newly unpacked package.
+      - name: verification dependencies
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VERIFY_DEPS }}
+          key: verify-1-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: verify-1-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: packaged and built as crates.io will hold them
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: cargo publish --workspace --locked --dry-run
+      - if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.deps.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VERIFY_DEPS }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}
 
   crates:
     if: startsWith(github.ref, 'refs/tags/v')
