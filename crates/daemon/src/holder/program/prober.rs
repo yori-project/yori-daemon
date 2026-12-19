@@ -71,6 +71,18 @@ struct Entry {
     seen: Option<Seen>,
 }
 
+impl Entry {
+    fn observe_chat(&self, held: &Held, group: Option<u32>, seen: Option<&Seen>, slow: &Slow) {
+        let Some(files) = &held.chat_files else { return };
+        if group == self.group && seen.is_none_or(|s| Some(s) == self.seen.as_ref()) {
+            return;
+        }
+        if super::kept_chat::changed(files, group, self.seen.as_ref(), seen, slow).is_err() {
+            crate::log::log!(held.log, "yori holder: could not update chat recovery for terminal {}", held.id);
+        }
+    }
+}
+
 /// The prober thread: until every sender (the holder and its terminals)
 /// has gone.
 fn run(rx: &mpsc::Receiver<Wake>) {
@@ -134,6 +146,7 @@ fn probe(held: &Held, entry: &mut Entry, slow: &Slow) -> bool {
     };
     let seen = group.and_then(|g| read(held.pid, g, slow, entry.seen.as_ref()));
     let read = seen.as_ref().map(|s| s.program.clone());
+    entry.observe_chat(held, group, seen.as_ref(), slow);
     if seen.is_some() || group != entry.group {
         entry.seen = seen;
     }

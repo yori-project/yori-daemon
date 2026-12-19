@@ -111,7 +111,7 @@ fn push_state(who: &mut String, state: &TerminalState) {
         TerminalState::Exited { code: Some(code), .. } => who.push_str(&format!(", exited with code {code}")),
         TerminalState::Exited { code: None, .. } => who.push_str(", exited"),
         TerminalState::Lost => who.push_str(", lost (its holder stopped)"),
-        TerminalState::LostKept => who.push_str(", lost (kept): comes back as a shell when the daemon next starts"),
+        TerminalState::LostKept => who.push_str(", lost (kept): comes back when the daemon next starts"),
     }
 }
 

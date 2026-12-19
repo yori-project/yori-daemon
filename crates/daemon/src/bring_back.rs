@@ -24,8 +24,8 @@ impl Daemon {
     /// On start, once every holder has been tried: the exited terminals
     /// the sessions file kept are listed again with their last screens, and
     /// each kept terminal whose program is gone without ending by itself (no
-    /// holder had it: a reboot, or its holder died) comes back as a fresh login
-    /// shell in its last known folder, with its id, number and name. Its old
+    /// holder had it: a reboot, or its holder died) comes back as a resumed
+    /// chat or login shell with its id, number and name. Its old
     /// command is never run again. One that may be in a holder that listens but
     /// isn't answering yet, kept or not, is held by its session meanwhile. Any
     /// other is gone.
@@ -85,7 +85,9 @@ impl Daemon {
         if !entry.keep || entry.pending {
             return;
         }
-        self.come_back(kept, entry).await;
+        if !self.resume_kept_chat(&kept, &entry, home).await {
+            self.come_back(kept, entry).await;
+        }
     }
 
     /// At most 32 exited terminals a session, whatever came back.

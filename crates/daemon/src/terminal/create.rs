@@ -61,7 +61,7 @@ impl Terminal {
 
     /// A kept terminal at `place` whose program is gone (no holder has it),
     /// listed `lost (kept)` with `screen`, as one lost while
-    /// the daemon runs: it comes back as a fresh shell when the daemon
+    /// the daemon runs: it comes back when the daemon
     /// next starts.
     pub fn lost_kept_at(place: Place, started_by: RecordedStarter, command: String, last: FirstScreen) -> Arc<Self> {
         let t = Terminal::new(place, started_by, command, InHolder { link: Link::ended(), id: 0 }, last);

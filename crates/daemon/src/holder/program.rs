@@ -10,7 +10,8 @@
 //! executable is an interpreter on [`INTERPRETERS`], the file name of the
 //! script it runs: the first argument that isn't an option, if it names a
 //! file (so `-c` and `-e` code, or an option's value, is never taken for
-//! one). Nothing else of the command line ever leaves here: arguments can
+//! one). For a supported interactive agent the private recovery record can
+//! also hold a validated conversation UUID. Other arguments can
 //! hold secrets. The command name is cut at its first space: a program may
 //! set it to a title with its arguments (npm does). Only a leader in the
 //! terminal's own session is read (its program leads one; anything else in
@@ -33,6 +34,7 @@
 //! terminal runs changes.
 
 mod interpreter;
+pub(crate) mod kept_chat;
 mod prober;
 mod slow;
 

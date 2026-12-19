@@ -36,10 +36,12 @@ use capping::{Capping, IN_PROCESS, Program};
 pub use capping::{Limiting, Tasks};
 pub use major_file::{THIS_MAJOR, listen, major_file, read_major, remove_dead, remove_strays};
 pub use output::adopt_hold;
+pub use program::kept_chat::remember_chat;
 pub use ring::{RING_BYTES, Ring};
 use serve::Spare;
 pub(crate) use serve::peer_pid;
 pub use serve::run_process;
+pub(crate) use spawn::agent_executable;
 
 use crate::TaskGuard;
 use crate::log::Log;
@@ -96,6 +98,7 @@ pub fn make_dir(home: &Path) -> Result<PathBuf> {
 
 /// The terminals of one daemon version.
 pub struct Holder {
+    home: Option<PathBuf>,
     version: String,
     build: String,
     /// Where it logs: stderr, or its daemon's log when it runs in the
@@ -181,6 +184,7 @@ struct Held {
     /// The token its program was started with ([`Descendants`]), said with
     /// it to every daemon that takes it over.
     token: Option<String>,
+    chat_files: Option<program::kept_chat::Files>,
     /// Output came since its program was last read.
     program_wanted: AtomicBool,
     /// How many times its program's output had to wait for a watching
@@ -238,6 +242,10 @@ fn random_instance() -> u64 {
 }
 
 impl Holder {
+    fn chat_files(&self, token: Option<&str>) -> Option<program::kept_chat::Files> {
+        Some(program::kept_chat::Files::new(self.home.as_deref()?, sweep::TokenHash::of(token?)))
+    }
+
     /// A holder with no terminals for daemon version `version`, build
     /// `build`, inside this process, logging to stderr: its programs get
     /// `RLIMIT_NPROC` at [`limits::PROCESS_CAP`] (no cgroups: it isn't in
@@ -262,7 +270,7 @@ impl Holder {
     /// at `cap` (or lower) unless `tasks` says the user is already near it,
     /// logging to `log`: the one a daemon runs in its own process.
     pub fn in_process(version: &str, build: &str, cap: u32, tasks: Tasks, log: Log) -> Arc<Holder> {
-        Holder::capped(version, build, cap, Err(IN_PROCESS.into()), tasks, log)
+        Holder::capped(capping::Origin { version, build, home: None }, cap, Err(IN_PROCESS.into()), tasks, log)
     }
 
     /// Tests only: ending a terminal's program waits `grace` (instead of

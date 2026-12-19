@@ -58,7 +58,7 @@ pub struct TerminalEntry {
     /// Its command, as listings show it.
     pub command: String,
     /// Kept: if its program is gone without ending by
-    /// itself, it comes back as a fresh login shell in `folder`.
+    /// itself, it returns as a shell or resumed chat in `folder`.
     pub keep: bool,
     /// Its last known folder: the one its program last reported (OSC 7),
     /// else the one it started in.

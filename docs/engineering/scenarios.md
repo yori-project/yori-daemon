@@ -101,8 +101,7 @@ named after it in upper case (`EDITOR_ASKS_AND_DRIVER_HANDS_OVER`); one
 that isn't listed is dead code, which `just check` refuses. Tags are lower
 case. One of them is the client kind the scenario uses (`protocol`, `cli`
 or `app`), which the catalog sync test checks against the row. `fast`
-marks the quick ones, `just scenarios fast`; all of them run
-in the coordinator's soak (testing.md, "Where tests run"). A `fast`
+marks quick cases for `just scenarios fast`. All run in the coordinator's soak (testing.md, "Where tests run"). A `fast`
 scenario takes under 5 s (`yori_scenario::runner::FAST_BUDGET`): one
 that takes longer is flagged by the runner (see "Running"); make it
 quicker or drop the tag.
@@ -2286,6 +2285,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-147 | A server started in a terminal is told to the machine's owner within a second, and told gone when it stops; a member is told no ports and refused the list of them; no lookup runs while the terminal is idle | protocol | M8f |
 | S-148 | Each refusal, in the daemon's words: nothing listens there, the port here is taken, no such machine, and the machine isn't answering | cli | M8f |
 | S-149 | An owner's device forwards a machine's port; a member's forward is refused | cli | M8f |
+| S-150 | Kept chats resume in their own panes after reboot | protocol | M10b |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.

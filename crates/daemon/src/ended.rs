@@ -21,7 +21,7 @@ impl Daemon {
     /// no holder that may answer is left ([`Daemon::may_have_unrecorded`]).
     /// One not kept, or still pending, is gone; a kept one is listed
     /// `lost (kept)`, as one lost while the daemon runs,
-    /// and comes back as a fresh shell when the daemon next starts.
+    /// and comes back when the daemon next starts.
     pub(crate) fn release_held(&self, path: Option<&Path>, why: &str) {
         let name = path.map(|p| p.file_name().map(PathBuf::from));
         let others = self.may_have_unrecorded();
@@ -59,7 +59,7 @@ impl Daemon {
             {
                 log!(
                     self.config.log,
-                    "yori: kept terminal {address} was lost ({why}): it comes back as a fresh shell when the daemon next starts"
+                    "yori: kept terminal {address} was lost ({why}): it comes back when the daemon next starts"
                 );
                 gone.push(address);
             }
