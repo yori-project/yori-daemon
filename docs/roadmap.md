@@ -105,3 +105,7 @@ local Windows daemon.
 - **T9e.3 Daemonless home in `yori-client`**: in-process home holding
   `daemon.lock`, `device.key`, `trust.json`, pairing/mDNS/invite join, and
   local loopback TCP forwards (`yori_net::quic::forward`).
+
+## M10a — Release throughput ([gate](gates/M10a.md))
+
+- **T10a.1** Run independent release work in parallel and reuse build inputs.
