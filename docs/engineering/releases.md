@@ -111,7 +111,9 @@ and compiled dependencies, each keyed on what it's built from
 `scripts/static-builds.sh` and the Zig wrappers in `scripts/zig-cc/`; for
 libghostty-vt, `crates/vt/pins.env`, the Ghostty submodule,
 `crates/vt/build.rs`, its modules in `crates/vt/build/` and `crates/zig/`),
-so a cache can't be stale. GitHub lets a tag's run restore only caches
+with a fallback across lockfiles. On macOS that fallback stays within
+one architecture, Rust toolchain and Cargo configuration. This avoids
+carrying old compiler outputs forward. A tag's run restores only caches
 saved on `main` (or by that tag), so a push to `main` that changes any of
 those files, or the workflow, runs the builds without drafting anything,
 saving them for the next tag. A push changing only Yori versions and
