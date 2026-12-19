@@ -46,7 +46,7 @@ Settled on 2026-11-04. Each stays **Draft** here until built.
   the last 1024 events are kept; a crash starts a new epoch.
   **Built**: see Sessions.
 - **Keep:** a kept terminal whose program is gone without ending by itself
-  comes back as a fresh login shell in its last known folder when the
+  comes back as a login shell or [resumed chat](gates/M10b.md) in its last known folder when the
   daemon next starts. **Built**: see Exited and kept
   terminals.
 - **exec, files, put** as in "Other machines" below, with its bounds.
@@ -603,7 +603,7 @@ it types or is resized while looked at.
   generation): it leaves it running, reports it (`yori holders`) and its
   terminals as unreachable.
 - **Machine reboot**: programs are gone. A terminal marked **keep** comes
-  back as a fresh login shell in its last known folder (OSC 7, else
+  back as a login shell or resumed chat in its last known folder (OSC 7, else
   where its foreground process was, else where it started), when the daemon next starts (any `yori` command starts
   one; on a server `yori connect` installed, its user unit or launch agent
   starts it at login, and at boot with lingering on: command-line.md,
@@ -1325,7 +1325,7 @@ Built:
   or the Editor who started it) is listed `keep`, until its program exits
   (an exited terminal never comes back, so it is no longer kept). When a daemon starts,
   once it has tried every holder, each kept terminal that no holder has
-  (after a reboot, or its holder died) comes back as a fresh login shell
+  (after a reboot, or its holder died) comes back as a shell or [resumed chat](gates/M10b.md)
   in its last known folder, with its id, number and name, at 80×24 until
   someone attaches; its old command is never run again. A planned restart
   or a crash finds it in its holder, so nothing comes back then; there is
@@ -1712,7 +1712,7 @@ the daemon. At most 64 KiB is read.
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | the host name | What this machine calls itself: offered when pairing or joining, shown by `yori key`. Made fit to be a name (no `/`, `:` or control characters, at most 64 characters). |
-| `keep_by_default` | false | A terminal started without saying is kept: it comes back as a shell after a reboot. |
+| `keep_by_default` | false | A terminal started without saying is kept: it comes back as a shell or resumed chat after a reboot. |
 | `check_for_updates` | true | The daemon looks for a new release when it starts and every 5 minutes, and tells its owners (`yori --version`, the app's Update pill; protocol.md, New releases). `false`: it never contacts the releases' host by itself (`yori update` still does, when you run it), and says so in its log. One that can't be read is ignored as any other is, saying so (`config.toml: check_for_updates must be true or false; true is used`), and a `config.toml` that can't be read leaves it on. |
 | `network.listen` | true | `false` never listens; a list of IP addresses (`["100.64.0.2"]`) listens only there (built: only while someone may be let in). An empty list is `false`. Fail closed: a value that can't be read, a `network` that isn't a table, or a `config.toml` that can't be read at all means nothing is listened on until it is fixed, saying why. |
 | `network.port` | 4710 | The UDP port, the same on every machine (whether IANA has it is still open). 1 to 65535: `0` is refused. A port in use is said in `yori net` and tried again every 2 s, never swapped for another. The scenario harness and tests alone set `YORI_TEST_ANY_PORT`, taken only by a daemon a test started (`YORI_TEST_STARTED`, testing.md "Settings for tests"), which makes the daemon bind a port the OS picks on each listen address, said in `yori net`. |

@@ -110,3 +110,7 @@ local Windows daemon.
 
 - **T10a.1** Run independent release work in parallel and reuse build inputs.
 - **T10a.2** Reduce verification and macOS cache costs.
+
+## M10b — Kept conversations ([gate](gates/M10b.md))
+
+- **T10b.1** Resume the active chat in its own kept terminal after reboot.
