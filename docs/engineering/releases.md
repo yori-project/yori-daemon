@@ -100,12 +100,16 @@ No machine sees a draft: `yori update` fetches only published releases.
 The Linux builds run in parallel on separate x86_64 runners, each using
 `YORI_SERVER_ARCHES` to select one static target and an independent cache.
 The x86_64 job also runs the schema and Linux version checks. Verification
-uses its own native Linux library cache. Verification reuses third-party
-dev dependencies in an isolated cache. Yori outputs, staging and packaged
+uses a native Linux library cache. Like macOS, it restores only installed
+headers, archives and stamps. A miss installs the pinned Zig. The macOS
+Cargo cache distinguishes an initial native build from a subsequent hit
+so a fresh archive can invalidate the first build only once. Verification
+reuses third-party dev dependencies in an isolated cache without debug
+symbols or incremental state. Yori outputs, staging and packaged
 source are excluded. The publishing job never restores these caches.
 
 What doesn't change between releases is cached (actions/cache): the
-pinned Zig, libghostty-vt (built once per Ghostty commit, Zig version and
+pinned Zig for Linux cross builds, libghostty-vt (built once per Ghostty commit, Zig version and
 target into `~/.cache/yori/ghostty-vt/<target>/`, the same shared cache a
 developer's machine keeps, see `crates/vt/build.rs`), and Cargo's crates
 and compiled dependencies, each keyed on what it's built from

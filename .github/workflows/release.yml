@@ -34,6 +34,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  NATIVE_VT: |
+    ~/.cache/yori/ghostty-vt/*-*-*/*/stamp
+    ~/.cache/yori/ghostty-vt/*-*-*/*/static
+    ~/.cache/yori/ghostty-vt/*-*-*/*/include
   # Set only for a version tag: a warming run's builds say `local build`.
   YORI_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
   YORI_COMMIT: ${{ github.sha }}
@@ -118,7 +122,6 @@ jobs:
             echo "::error::the committed schema baseline isn't this tag's schemas and capabilities: run \`just schema-baseline\`, commit it, and tag again"
             exit 1
           fi
-      # The Ghostty commit, for the caches' keys.
       - name: cache keys
         id: keys
         run: echo "ghostty=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -147,8 +150,6 @@ jobs:
             target/release/build
             target/release/.fingerprint
             target/source-stamps.tsv
-          # Saved with its commit in the key, so the next run restores the
-          # newest: its unchanged crates aren't rebuilt.
           key: cargo-static-${{ matrix.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-${{ github.sha }}
           restore-keys: |
             cargo-static-${{ matrix.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/static-builds.sh', 'scripts/zig-cc/**') }}-
@@ -219,13 +220,12 @@ jobs:
       - name: cache keys
         id: keys
         run: echo "ghostty=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Zig and libghostty-vt
+      - name: libghostty-vt
+        id: native
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/yori/zig
-            ~/.cache/yori/ghostty-vt
-          key: zig-ghostty-3-${{ runner.os }}-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
+          path: ${{ env.NATIVE_VT }}
+          key: ghostty-vt-4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
       - name: Cargo's crates and dependencies
         id: cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -238,8 +238,9 @@ jobs:
             target/release/build
             target/release/.fingerprint
             target/source-stamps.tsv
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}-${{ steps.native.outputs.cache-hit == 'true' }}
           restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: unchanged sources keep their times
@@ -276,7 +277,7 @@ jobs:
             target/release/build
             target/release/.fingerprint
             target/source-stamps.tsv
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}-${{ steps.native.outputs.cache-hit == 'true' }}
       - if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -287,6 +288,9 @@ jobs:
   # Check the exact source to publish without access to the release environment.
   verify:
     env:
+      # These dry-run artifacts are never shipped or debugged.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
       VERIFY_DEPS: |
         target/debug/deps/*
         target/debug/build/*
@@ -307,21 +311,19 @@ jobs:
       - name: cache keys
         id: keys
         run: echo "ghostty=$(git -C vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Zig and libghostty-vt
+      - name: libghostty-vt
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/yori/zig
-            ~/.cache/yori/ghostty-vt
-          key: zig-ghostty-3-Linux-native-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
+          path: ${{ env.NATIVE_VT }}
+          key: ghostty-vt-4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
       # Always compile every Yori crate from its newly unpacked package.
       - name: verification dependencies
         id: deps
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.VERIFY_DEPS }}
-          key: verify-1-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: verify-1-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
+          key: verify-2-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: verify-2-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: packaged and built as crates.io will hold them
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
