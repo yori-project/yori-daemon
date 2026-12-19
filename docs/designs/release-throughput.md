@@ -60,3 +60,34 @@ jobs and verify fresh compilation of packaged Yori crates.
 Independent review approved separate verification caches and the pins
 helper subject to matching real inputs, respecting link boundaries and
 checking every packaged crate on a warm run.
+
+## Independent schema validation
+
+The previous-tag schema comparison and committed-baseline check took
+21 seconds on the x86_64 build for v0.1.26. Start them on a separate
+read-only Linux runner with full history, on the exact same commit,
+with the same pinned toolchain and checks. Both static builds need only
+the checked-out tag and its submodule. This also allows the native and
+Cargo caches to restore immediately after toolchain installation.
+
+Run the schema job for manual builds and tags. A failed, skipped or
+cancelled schema job must prevent both drafting and publishing, including
+on a retry. Neither static build nor any other job consumes files from
+the schema job. Keep the warm-only push behaviour. Check the expanded
+dependency graph, compare the schema commands and run a branch build.
+
+Independent review, 2026-12-19. Keep both baseline checks, full history
+and the clean-tree test. Both release jobs must depend on schema directly.
+
+## T10a.3 — Joint packaging inputs
+
+A clean, committed version can export the packages and index from
+`cargo publish --workspace --locked --dry-run --no-verify` in a fresh
+target directory. This is an extra local preparation step. Keep the
+tag's full dry run, separate clean publication, draft and approval
+unchanged. No credentials are needed for this export. A failed export
+is discarded. Before signing, the release must independently confirm
+the publication of the matching packages from the exact daemon tag.
+
+Independent review, 2026-12-19. Bind the publication check to the
+successful release workflow tag push, the exact commit and the draft.

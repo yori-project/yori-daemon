@@ -110,6 +110,7 @@ local Windows daemon.
 
 - **T10a.1** Run independent release work in parallel and reuse build inputs.
 - **T10a.2** Reduce verification and macOS cache costs.
+- **T10a.3** Start joint builds together and verify published crate identity before signing.
 
 ## M10b — Kept conversations ([gate](gates/M10b.md))
 
