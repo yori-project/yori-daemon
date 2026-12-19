@@ -62,10 +62,11 @@ fails those runs, naming it.
    It refuses a published release, and a draft that holds `SHA256SUMS`
    (signed: a later change would go unsigned).
 
-   The same tag publishes this repository's crates, once the builds pass,
-   in the environment `release` (the owner's approval, version tags
-   only): `cargo publish --workspace --dry-run` packages each and builds
-   it as crates.io will hold it, then crates.io gives the job a token for
+   A read-only job verifies all publishable crates with
+   `cargo publish --workspace --locked --dry-run` while the binaries build.
+   Both draft creation and publication require all three binaries and
+   verification. After owner approval, the release job checks out the same
+   commit and obtains a short-lived token for
    30 minutes, which it gives only this workflow in that environment
    (trusted publishing), and `cargo publish --workspace` uploads them in
    the order they build on each other. The token is revoked when the job
@@ -96,10 +97,10 @@ No machine sees a draft: `yori update` fetches only published releases.
 
 ## Caching
 
-The Linux builds (`yori` for x86_64 and aarch64, by
-`scripts/static-builds.sh`) run one after the other in one job, side by
-side with the macOS one: one checkout and one cache to restore and save,
-and the build scripts and proc macros they share built once.
+The Linux builds run in parallel on separate x86_64 runners, each using
+`YORI_SERVER_ARCHES` to select one static target and an independent cache.
+The x86_64 job also runs the schema and Linux version checks. Verification
+uses its own native Linux library cache.
 
 What doesn't change between releases is cached (actions/cache): the
 pinned Zig, libghostty-vt (built once per Ghostty commit, Zig version and
@@ -113,7 +114,9 @@ libghostty-vt, `crates/vt/pins.env`, the Ghostty submodule,
 so a cache can't be stale. GitHub lets a tag's run restore only caches
 saved on `main` (or by that tag), so a push to `main` that changes any of
 those files, or the workflow, runs the builds without drafting anything,
-saving them for the next tag. A cache unused for 7 days expires: the next
+saving them for the next tag. A push changing only Yori versions and
+checksums among those inputs skips warming. Tags and manual builds always
+run. A cache unused for 7 days expires: the next
 tag then builds cold, saving none. `workflow_dispatch` warms them by hand
 (`gh workflow run release.yml --ref main`).
 
