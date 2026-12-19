@@ -49,12 +49,12 @@ fails those runs, naming it.
 ## The pipeline
 
 1. **This repository's tag** (`v0.2.0`, the workspace's version: the
-   build refuses any other) first checks its schemas and capabilities
+   build refuses any other) checks its schemas and capabilities
    against the previous release's baseline (`yori-schema check` with
    that tag's `crates/proto/released/`: every change since it an addition
    within its major) and refuses a tag whose committed baseline isn't its
    own (`yori-schema baseline` written again must change nothing;
-   [schemas](schemas.md), "At a release"), then builds `yori` for Linux (static, x86_64 and
+   [schemas](schemas.md), "At a release"). In parallel it builds `yori` for Linux (static, x86_64 and
    aarch64) and macOS (Apple silicon), each checked to say the tagged
    version and this commit. Its last job puts the three in the draft of
    release `v0.2.0` in `yori-project/yori`, made if there is none, with
@@ -64,7 +64,7 @@ fails those runs, naming it.
 
    A read-only job verifies all publishable crates with
    `cargo publish --workspace --locked --dry-run` while the binaries build.
-   Both draft creation and publication require all three binaries and
+   Both draft creation and publication require schema checks, all three binaries and
    verification. After owner approval, the release job checks out the same
    commit and obtains a short-lived token for
    30 minutes, which it gives only this workflow in that environment
@@ -99,7 +99,7 @@ No machine sees a draft: `yori update` fetches only published releases.
 
 The Linux builds run in parallel on separate x86_64 runners, each using
 `YORI_SERVER_ARCHES` to select one static target and an independent cache.
-The x86_64 job also runs the schema and Linux version checks. Verification
+The x86_64 job checks its version. A separate Linux runner checks schemas. Verification
 uses a native Linux library cache. Like macOS, it restores only installed
 headers, archives and stamps. A miss installs the pinned Zig. The macOS
 Cargo cache distinguishes an initial native build from a subsequent hit
