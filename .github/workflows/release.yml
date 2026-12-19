@@ -155,6 +155,7 @@ jobs:
       # Restored by every run, saved only by a push to main or a run by
       # hand (below): a cache a tag saves only that tag could use.
       - name: Cargo's crates and dependencies
+        id: cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -196,8 +197,10 @@ jobs:
             exit 1
           fi
       - name: record the sources' times
+        id: stamps
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.cargo.outputs.cache-hit != 'true' }}
         run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
-      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - if: steps.stamps.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -242,6 +245,7 @@ jobs:
             ~/.cache/yori/ghostty-vt
           key: zig-ghostty-3-${{ runner.os }}-${{ hashFiles('crates/vt/pins.env', 'crates/vt/build.rs', 'crates/vt/build/**', 'crates/zig/**') }}-${{ steps.keys.outputs.ghostty }}
       - name: Cargo's crates and dependencies
+        id: cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -274,8 +278,10 @@ jobs:
             exit 1
           fi
       - name: record the sources' times
+        id: stamps
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.cargo.outputs.cache-hit != 'true' }}
         run: python3 -I scripts/ci-mtimes.py record target/source-stamps.tsv
-      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - if: steps.stamps.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
