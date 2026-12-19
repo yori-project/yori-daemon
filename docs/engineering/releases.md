@@ -196,12 +196,25 @@ Run these yourself (they change things outside this repository).
    become what every later change is compared with ([schemas](schemas.md)).
    Commit both, and push `main`. Each tag must be its
    repository's version: the build refuses any other.
-2. Tag the commit here and push the tag (`git tag v0.2.0 && git push
-   origin v0.2.0`). Watch it (`gh run watch`) and approve its crates job.
-3. Once the crates are on crates.io, set the same version in the app
-   repository, lock the new crates there (`cargo update` of each), commit,
-   push `main`, and tag it the same. Watch it, and approve its signing
-   job.
+2. For a joint version-only release, export the packages from that clean
+   commit with its pinned submodules. This extra local command writes
+   archives and index records. The tag still runs full verification.
+
+   ```sh
+   out="$(mktemp -d /tmp/yori-XXXX)"
+   cargo publish --workspace --locked --dry-run --no-verify --target-dir "$out"
+   ```
+
+   Pass `$out/package/tmp-registry` to the desktop's
+   `just prepare-release 0.2.0` as its second argument. Review the desktop
+   version and checksum changes, commit them and push the desktop branch.
+   If the dependency graph changed, use sequential preparation instead.
+3. Push the daemon tag first (`git tag v0.2.0 && git push origin v0.2.0`).
+   Push the matching prepared desktop tag immediately afterwards. For
+   sequential preparation, wait for publication on crates.io before
+   preparing the desktop without a package directory. Watch both runs.
+   Approve the crates job here. Desktop signing requires a matching
+   successful daemon run, published crates and its own approval.
 4. Check the signed draft and publish it (The pipeline, step 4). Then
    `yori update` on any machine (or Update in Settings → Machines)
    installs it. Every machine's daemon notices it within 5 minutes (it
@@ -210,10 +223,10 @@ Run these yourself (they change things outside this repository).
    "Yori 0.2.0 is out". A machine with `check_for_updates = false` in its
    `config.toml` never asks.
 
-A failed run publishes nothing: fix it, delete the draft (`gh release
-delete v0.2.0 --repo yori-project/yori`) and the tags, and tag again. A
-published release is never replaced: publish the next patch version
-instead.
+A failed run can leave an unsigned draft, tags or published crates.
+Check both runs before cleanup. Retry transient failures on the same
+commits. Never replace a published crate or release. If published
+content must change, use the next patch version.
 
 ## Changing the key
 
