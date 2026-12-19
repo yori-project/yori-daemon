@@ -108,6 +108,12 @@ pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std:
         .open(slave)
         .with_context(|| format!("opening {}", slave.display()))?;
     cmd.env_clear().envs(env).current_dir(&cwd).stdin(tty.try_clone()?).stdout(tty.try_clone()?).stderr(tty);
+    prepare_terminal(&mut cmd, before);
+    let child = cmd.spawn().with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
+    Ok((child, cwd))
+}
+
+fn prepare_terminal(cmd: &mut std::process::Command, before: BeforeExec) {
     let masks = crate::platform::command::Masks::new();
     // SAFETY: everything below is async-signal-safe system calls on values
     // made before the fork; nothing allocates.
@@ -131,8 +137,6 @@ pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std:
             Ok(())
         });
     }
-    let child = cmd.spawn().with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
-    Ok((child, cwd))
 }
 
 fn default_shell_command(shell: &Path, bash_rc: Option<OsString>) -> std::process::Command {

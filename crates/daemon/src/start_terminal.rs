@@ -46,13 +46,10 @@ impl Daemon {
         // sessions file, written in the background for one not kept, adds
         // nothing to that). For one not kept, a record that can't be
         // written is only logged: it was written down before it started,
-        // and is found there by its address. A kept one is answered only
-        // once its record is written and then the sessions file says it
-        // started (no longer pending), so a reboot after the answer brings
-        // it back, and a crash finds it in its holder rather than bringing
-        // it back as a shell too. If either can't be written, it is ended
-        // and taken off the list, as if it had never started: memory and
-        // the files agree.
+        // and is found there by its address. For a kept terminal, write
+        // its record before clearing pending in the sessions file. This
+        // lets a reboot recover it and a crash adopt it exactly once.
+        // If either write fails, end and unlist it so memory agrees with disk.
         let recorded = self.records_written().await;
         if !keep {
             self.save_sessions();
@@ -156,7 +153,8 @@ impl Daemon {
     ) -> Result<Arc<Terminal>> {
         let (session, begun) = (place.session, place.id);
         let asked = cwd.clone();
-        let spawned = match self.spawn_program(&place, (started_by, by.as_ref()), command, cwd, (cols, rows)).await {
+        let launch = Launch { starter: started_by, by: by.as_ref(), command, cwd, cols, rows };
+        let spawned = match self.spawn_program(&place, launch).await {
             Ok(s) => s,
             Err(e) => {
                 self.sessions.lock().unwrap().abandoned(session, begun);
@@ -246,16 +244,9 @@ impl Daemon {
         self.remove_terminal(t);
     }
 
-    /// Start the program for the terminal at `place`, started by
-    /// `starter` ([`Spawned`]).
-    async fn spawn_program(
-        &self,
-        place: &Place,
-        (starter, by): (RecordedStarter, Option<&proto::Person>),
-        command: Option<Vec<String>>,
-        cwd: Option<String>,
-        (cols, rows): (u16, u16),
-    ) -> Result<Spawned> {
+    /// Start the terminal's program at its reserved place.
+    async fn spawn_program(&self, place: &Place, launch: Launch<'_>) -> Result<Spawned> {
+        let Launch { starter, by, command, cwd, cols, rows } = launch;
         // Before the program starts, so a failure here leaves nothing running.
         let screen = new_screen(cols, rows)?;
         // Everything the program starts inherits it, and ends with it.
@@ -334,6 +325,15 @@ impl Daemon {
 /// A command as listings show it: its words, or `shell` for the default.
 pub(crate) fn shown(command: &Option<Vec<String>>) -> String {
     command.as_ref().map(|c| c.join(" ")).unwrap_or_else(|| "shell".into())
+}
+
+struct Launch<'a> {
+    starter: RecordedStarter,
+    by: Option<&'a proto::Person>,
+    command: Option<Vec<String>>,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
 }
 
 /// A program [`Daemon::spawn_program`] started.

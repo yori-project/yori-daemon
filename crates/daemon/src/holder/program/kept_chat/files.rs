@@ -110,16 +110,17 @@ pub(crate) fn prune(home: &Path, hashes: Vec<TokenHash>) -> std::io::Result<()> 
     };
     for entry in entries {
         let path = entry?.path();
-        let Some(stem) = path.file_stem().and_then(|n| n.to_str()) else { continue };
-        if is_record(&path, stem) && !live.contains(stem) {
+        if is_orphan(&path, &live) {
             remove(&path)?;
         }
     }
     Ok(())
 }
 
-fn is_record(path: &Path, stem: &str) -> bool {
-    stem.len() == 64
+fn is_orphan(path: &Path, live: &BTreeSet<String>) -> bool {
+    let Some(stem) = path.file_stem().and_then(|n| n.to_str()) else { return false };
+    !live.contains(stem)
+        && stem.len() == 64
         && stem.bytes().all(|b| b.is_ascii_hexdigit())
         && matches!(path.extension().and_then(|x| x.to_str()), Some("active" | "report"))
 }
