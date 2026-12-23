@@ -108,8 +108,8 @@ local Windows daemon.
 
 ### M9f: A usage ID for each machine ([gate](gates/M9f.md), locked 2026-12-23)
 
-- **T9f.3 The usage ID**: random, kept in the home and told to the
-  machine's owners, so the app's anonymous usage counts count it once.
+- **T9f.3 The usage ID**: random, kept in the home and given to the
+  machine's owners when asked, so the app's anonymous usage counts count it once.
 
 ## M10a — Release throughput ([gate](gates/M10a.md))
 
