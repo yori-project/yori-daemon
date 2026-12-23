@@ -1,11 +1,12 @@
 //! Updates, each way: updating a machine through its daemon, how its last
-//! update went, and the newest signed release its daemon knows of.
+//! update went, the newest signed release its daemon knows of, and the machine's
+//! usage ID.
 
 use super::areas::{Area, Taken};
 use super::checked::required;
 use super::times::{ms_of, seconds_of};
 use crate::wire::yori::client::m1 as wire;
-use crate::{ClientMsg, ServerMsg, UpdateEnd, UpdateReport};
+use crate::{ClientMsg, ServerMsg, UpdateEnd, UpdateReport, UsageId};
 use anyhow::Result;
 use wire::from_daemon::Message as FromDaemon;
 use wire::to_daemon::Message as ToDaemon;
@@ -17,7 +18,10 @@ pub(super) const AREA: Area = Area {
     told,
     tell,
     #[cfg(test)]
-    carries: super::areas::Carries { requests: &["Update", "LastUpdate"], to_clients: &["LastUpdate", "Release"] },
+    carries: super::areas::Carries {
+        requests: &["Update", "LastUpdate", "UsageId"],
+        to_clients: &["LastUpdate", "Release", "UsageId"],
+    },
     ..Area::BARE
 };
 
@@ -25,6 +29,7 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
     Taken::Mine(Ok(match case {
         ToDaemon::Update(u) => ClientMsg::Update { id, version: u.version },
         ToDaemon::LastUpdate(_) => ClientMsg::LastUpdate { id },
+        ToDaemon::GetUsageId(_) => ClientMsg::UsageId { id },
         other => return Taken::Not(other),
     }))
 }
@@ -33,6 +38,7 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
     Some(match msg {
         ClientMsg::Update { version, .. } => ToDaemon::Update(wire::Update { version: version.clone() }),
         ClientMsg::LastUpdate { .. } => ToDaemon::LastUpdate(wire::LastUpdate {}),
+        ClientMsg::UsageId { .. } => ToDaemon::GetUsageId(wire::GetUsageId {}),
         _ => return None,
     })
 }
@@ -43,6 +49,10 @@ fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
             l.update.map(report_of).transpose().map(|update| ServerMsg::LastUpdate { id, update })
         }
         FromDaemon::Release(r) => Ok(ServerMsg::Release { latest: r.latest }),
+        FromDaemon::UsageId(r) => {
+            let usage_id = r.id.and_then(|bytes| Some(UsageId(bytes.as_slice().try_into().ok()?)));
+            Ok(ServerMsg::UsageId { id, usage_id })
+        }
         other => return Taken::Not(other),
     };
     Taken::Mine(read)
@@ -62,6 +72,9 @@ fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
             FromDaemon::LastUpdate(wire::LastUpdateReport { update: update.as_ref().map(wire_report) })
         }
         ServerMsg::Release { latest } => FromDaemon::Release(wire::LatestRelease { latest: latest.clone() }),
+        ServerMsg::UsageId { usage_id, .. } => {
+            FromDaemon::UsageId(wire::UsageIdReport { id: usage_id.map(|usage_id| usage_id.0.into()) })
+        }
         _ => return None,
     })
 }

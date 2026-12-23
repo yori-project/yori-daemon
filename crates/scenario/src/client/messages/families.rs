@@ -109,6 +109,7 @@ macro_rules! answers {
             | ServerMsg::WorktreeList { .. }
             | ServerMsg::WorktreeRemoved { .. }
             | ServerMsg::PortList { .. }
+            | ServerMsg::UsageId { .. }
             | ServerMsg::Key { .. }
             | ServerMsg::Net { .. }
             | ServerMsg::Trust { .. }

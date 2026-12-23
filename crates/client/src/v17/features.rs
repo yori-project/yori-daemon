@@ -37,6 +37,7 @@ impl Core {
             Feature::Relays => has("relay"),
             Feature::Chat => has("chat"),
             Feature::CheckedEnd => has(proto::capability::CHECKED_END),
+            Feature::UsageId => has(proto::capability::USAGE_ID),
         }
     }
 }

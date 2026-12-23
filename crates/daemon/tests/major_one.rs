@@ -44,6 +44,7 @@ mod pairing;
 mod roles;
 mod session_history;
 mod structure;
+mod usage_id;
 
 const WAIT: Duration = Duration::from_secs(30);
 

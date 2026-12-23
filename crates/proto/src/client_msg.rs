@@ -978,4 +978,10 @@ pub enum ClientMsg {
     Ports {
         id: u64,
     },
+    /// Owner of the machine only. The machine's usage ID, made the first
+    /// time it is asked for: reply `UsageId`. Major 1 only.
+    #[serde(skip_serializing)]
+    UsageId {
+        id: u64,
+    },
 }

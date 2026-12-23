@@ -50,6 +50,11 @@ nothing. Its terminals keep running in their holders either way.
   of this (its `chat/` holds at most the devices its invites let in).
   After `yori key --new` the chat key is made anew and the old one's
   state deleted.
+- **Usage ID** (`YORI_HOME/usage.id`, 0600). 16 random bytes for the app's
+  anonymous usage counts, made the first time an owner's client asks. It
+  isn't an identity: it proves nothing, is made from nothing (the device key
+  included), and is told only to the machine's owners, so nobody the machine
+  is shared with can match a report to it. The daemon sends it to no host.
 - **Fingerprint.** The first 8 bytes of SHA-256 over a fixed label and the
   public key, shown to people as four groups of four hex digits
   (`4f2c 91d0 77ab a91e`), or first and last four (`4f2c…a91e`). Shown by

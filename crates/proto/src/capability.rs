@@ -222,6 +222,11 @@ pub const INPUT_MODE: &str = "input-mode";
 /// The release [`INPUT_MODE`] came in.
 pub const INPUT_MODE_SINCE: &str = "0.1.11";
 
+/// `usage-id`: the client protocol's, since 0.1.29.
+pub const USAGE_ID: &str = "usage-id";
+/// The release [`USAGE_ID`] came in.
+pub const USAGE_ID_SINCE: &str = "0.1.29";
+
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[
     SESSIONS,
@@ -268,4 +273,5 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     PORTS,
     HOME_RELAY_SETTING,
     INPUT_MODE,
+    USAGE_ID,
 ];

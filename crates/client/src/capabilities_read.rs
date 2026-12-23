@@ -53,4 +53,5 @@ pub const CAPABILITIES_READ: &[&str] = &[
     PORTS,
     HOME_RELAY_SETTING,
     INPUT_MODE,
+    USAGE_ID,
 ];

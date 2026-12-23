@@ -7911,6 +7911,38 @@ impl ::prost::Name for LatestRelease {
         "/yori.client.m1.LatestRelease".into()
     }
 }
+/// Owner of the machine only. The machine's usage ID, made the first time it
+/// is asked for: answered `UsageIdReport`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetUsageId {}
+impl ::prost::Name for GetUsageId {
+    const NAME: &'static str = "GetUsageId";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.GetUsageId".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.GetUsageId".into()
+    }
+}
+/// The answer to `GetUsageId`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct UsageIdReport {
+    /// 16 random bytes, the same until its file is lost: none if this machine
+    /// can't keep one. One of another length is read as none.
+    #[prost(bytes = "vec", optional, tag = "1")]
+    pub id: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+}
+impl ::prost::Name for UsageIdReport {
+    const NAME: &'static str = "UsageIdReport";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.UsageIdReport".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.UsageIdReport".into()
+    }
+}
 /// Owner of the machine only. List the git worktrees under the daemon's
 /// home: answered `WorktreeList`, and once more under the same id when a
 /// worktree in it has no size yet.
@@ -8270,7 +8302,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 360, 361, 362, 410"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8462,6 +8494,8 @@ pub mod to_daemon {
         Update(super::Update),
         #[prost(message, tag = "325")]
         LastUpdate(super::LastUpdate),
+        #[prost(message, tag = "327")]
+        GetUsageId(super::GetUsageId),
         /// Leaving a session for good: a request on channel 0.
         #[prost(message, tag = "326")]
         LeaveForGood(super::LeaveForGood),
@@ -8497,7 +8531,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 360, 361, 362, 410"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -8716,6 +8750,8 @@ pub mod from_daemon {
         LastUpdate(super::LastUpdateReport),
         #[prost(message, tag = "328")]
         Release(super::LatestRelease),
+        #[prost(message, tag = "329")]
+        UsageId(super::UsageIdReport),
         /// Forwards: channel 0; `forwards_changed` with no id, news to an Owner
         /// of the machine on its own socket.
         #[prost(message, tag = "360")]

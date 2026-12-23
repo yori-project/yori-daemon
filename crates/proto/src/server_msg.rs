@@ -430,4 +430,7 @@ pub enum ServerMsg {
     /// Terminal PTY input mode (`InputMode`). Major 1 only.
     #[serde(skip_serializing)]
     InputMode(InputMode),
+    /// Answer to `UsageId`: `None` if this machine can't keep one. Major 1 only.
+    #[serde(skip_serializing)]
+    UsageId { id: u64, usage_id: Option<crate::UsageId> },
 }

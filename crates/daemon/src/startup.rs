@@ -113,6 +113,7 @@ impl Daemon {
             ended_tokens: Mutex::new(std::collections::VecDeque::new()),
             unknown_programs: Mutex::new(BTreeMap::new()),
             token_key,
+            usage_id: Default::default(),
             starts_in_flight: Default::default(),
             conns: Mutex::new(BTreeMap::new()),
             moving: tokio::sync::Mutex::new(()),

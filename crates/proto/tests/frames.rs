@@ -1175,7 +1175,7 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::Handover { .. } => 84,
         ClientMsg::HandoverInPlace { .. } => 85,
         ClientMsg::EndChecked { .. } => 86,
-        ClientMsg::Forwarding(_) | ClientMsg::Ports { .. } => {
+        ClientMsg::Forwarding(_) | ClientMsg::Ports { .. } | ClientMsg::UsageId { .. } => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }
@@ -1274,6 +1274,7 @@ fn server_variant(m: &ServerMsg) -> usize {
         ServerMsg::FilesNotRead(_)
         | ServerMsg::Forwarding(_)
         | ServerMsg::PortList { .. }
+        | ServerMsg::UsageId { .. }
         | ServerMsg::InputMode(_) => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }

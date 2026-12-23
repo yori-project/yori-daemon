@@ -1,5 +1,5 @@
-// Updating a machine through its daemon, how its last update went, and the
-// newest signed release its daemon knows of.
+// Updating a machine through its daemon, how its last update went, the
+// newest signed release its daemon knows of, and the machine's usage ID.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -46,4 +46,15 @@ message UpdateEnd {
 // knows of; none until a check has succeeded.
 message LatestRelease {
   optional string latest = 1;
+}
+
+// Owner of the machine only. The machine's usage ID, made the first time it
+// is asked for: answered `UsageIdReport`.
+message GetUsageId {}
+
+// The answer to `GetUsageId`.
+message UsageIdReport {
+  // 16 random bytes, the same until its file is lost: none if this machine
+  // can't keep one. One of another length is read as none.
+  optional bytes id = 1;
 }

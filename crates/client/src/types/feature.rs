@@ -99,4 +99,7 @@ pub enum Feature {
     /// but those named ([`crate::Client::end_checked`]), and who ended or
     /// removed each terminal. Without it a checked end is never sent.
     CheckedEnd,
+    /// The machine's usage ID, for the app's anonymous usage counts
+    /// ([`crate::Client::usage_id`]). Without it none is asked for.
+    UsageId,
 }

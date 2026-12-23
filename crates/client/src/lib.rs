@@ -129,7 +129,7 @@ pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktree
 pub use yori_proto::relay::{HomeRelay, NoRelay};
 pub use yori_proto::{
     AgentNeeds, AgentState, AgentStatus, Build, Conversation, FileLeftAlone, FileSetAside, FilesNotRead, InputMode,
-    LeftAlone, MAX_PORTS, Made, Port, UpdateEnd, UpdateReport,
+    LeftAlone, MAX_PORTS, Made, Port, UpdateEnd, UpdateReport, UsageId,
 };
 // How a program's own text is cleaned and bounded, the same for a status
 // report's (the daemon's) and a notification sequence's (the app's).

@@ -20,6 +20,7 @@ mod reattaching;
 mod removals;
 mod sharing;
 mod starting;
+mod usage_id;
 mod versions;
 
 use super::attachment::{self, Command, MERGED_INPUT};

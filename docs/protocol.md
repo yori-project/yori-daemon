@@ -393,8 +393,9 @@ file's times exact, seconds and nanoseconds, before 1970 too, so a stamp
 compares alike (nanoseconds past a second's refuse the message); a
 folder's entry of a kind this release doesn't know read as anything
 else; **updates** (`updates`): `Update`, how the last update went
-(`LastUpdateReport`, when it started in milliseconds since 1970)
-and the newest signed release the daemon knows of (`LatestRelease`); and
+(`LastUpdateReport`, when it started in milliseconds since 1970),
+the newest signed release the daemon knows of (`LatestRelease`) and the
+machine's usage ID (`GetUsageId`, answered `UsageIdReport`, 0.1.29); and
 leaving a session for good (`leaving`). These take the envelope's fields
 310 to 359, and **ports** (`ports`, 0.1.7): `Ports`, its answer
 `PortList` and the change `TerminalPorts`, 410 to 459. Every request,
@@ -1251,6 +1252,7 @@ Pairing (The pairing exchange, below):
 | `Worktrees { id }` | Owner of the machine only (version 34, `"worktrees"`; A machine's worktrees, below). Reply `WorktreeList { id, searched_at, cut, now, generation, repositories }` (`"worktree-sizes"`): the linked worktrees of the repositories the daemon found under its home, each one's facts read with git as it answers and its size on disk where measured, and once more under the same `id` when any size was lacking. |
 | `RemoveWorktree { id, path, force, delete_branch }` | Owner of the machine only (version 34, `"worktrees"`). Removes the linked worktree at `path`, one the daemon lists, never a main checkout; `force` is git's `--force`, once; with `delete_branch` its branch is then deleted if git finds it merged. Reply `WorktreeRemoved { id, branch, generation }`, or an `Error` in git's words with nothing changed. |
 | `Ports { id }` | Owner of the machine only (0.1.7, `"ports"`, major 1 alone; A terminal's ports, above). Every TCP port this user's processes on the machine listen on, looked up now: reply `PortList { id, ports }`. A member is refused: `only an owner of this machine is told the ports its programs listen on`. |
+| `UsageId { id }` | Owner of the machine only (0.1.29, `"usage-id"`, major 1 alone; `GetUsageId` on the wire). The machine's usage ID, made the first time it is asked for: reply `UsageId { id, usage_id? }`. A member is refused, and none is made. The app asks only when it is about to report usage. |
 | `ChatWatch { id, session }` | Anyone with a role in `session` (version 39, `"chat"`; Chat in a session, below). Watches the session's chat as this connection's device, on a channel of its own: `ChatWatching { id, status, session, held }` there, then `ChatItem`, `ChatNews` and, as its last, `ChatEnded`. One asked for as its session ends is refused `NoSession` or ends `ChatEnded(SessionEnded)`, never left waiting. Refused on channel 0. |
 | `ChatOpen { id, session, public_state }` | Anyone with a role (version 39). Opens the session's chat with the public state of a chat this device made, naming this machine's relay identity: `Done`, or `ChatRefused` (`AlreadyOpen`, `Invalid`, `TooBig`, `OwnersOnly`, `NotNext` for an id not beginning with the session's `next`, `NotKept`, `Waits`). |
 | `ChatPost { id, session, post }` | A device in the session's chat (version 39): `ChatPost::ToChat(bytes)`, `Add { commit, welcome }` or `History { to, piece }`. `ChatPosted { id, order, at }` once it is held for every device it is for, or `ChatRefused` with nothing passed on: a message while the relay's request to remove a device waits for its commit `CommitFirst { epoch }`, a commit that adds, removes and carries nothing `EmptyCommit`, a message or piece of history the machine has no room for `MachineFull { most }` (Held and kept, below). |
@@ -1324,6 +1326,7 @@ Invites (Joining with a key code, below):
 | `WorktreeList { id, searched_at, cut, now, generation, repositories }` | Version 34, `"worktrees"`: the answer to `Worktrees` (A machine's worktrees, below). From version 35 (`"worktree-sizes"`) it holds linked worktrees only, each with its `size`, and is sent a second time with the same `id`, unasked, when the first lacked a size. |
 | `WorktreeRemoved { id, branch, generation }` | Version 34, `"worktrees"`: the answer to `RemoveWorktree`: the worktree is removed, and `branch` (`BranchOutcome`) says what became of its branch: `NotAsked`, `Deleted { branch }` or `Kept { branch, reason }`. `generation` places it among the daemon's lists (A machine's worktrees, "Lists and removals in order"). |
 | `PortList { id, ports }` | 0.1.7, `"ports"`, major 1 alone: the answer to `Ports`, every port as `Port { port, address }`, by port then address, at most 256. |
+| `UsageId { id, usage_id? }` | 0.1.29, `"usage-id"`, major 1 alone: the answer to `UsageId` (`UsageIdReport` on the wire): 16 random bytes, or `None` if this machine can't keep one. One of another length is read as `None`. |
 | `ChatWatching { id, status, session, held }` | Version 39, `"chat"`: the answer to `ChatWatch`, on the watch's new channel: `ChatStatus { chat }`, `chat` a `ChatNow`: `Open { relay, info }`, `None { relay, next }` or `Waits { why, waited }` (Chat in a session, below), the session's id however the request named it (what a client keeps the chat by), and `held`, the order of the newest item held for this device that it hasn't taken (0 for none). |
 | `ChatItem(ChatItem { order, at, what })` | Version 39, on a chat's watch: something held for this device: `ChatPassed::ToChat`, `Welcome` or `History`. It comes again on the device's next watch until said taken (`ChatTaken`). |
 | `ChatNews(status)` | Version 39, on a chat's watch: the chat's status for this device changed. |
@@ -1967,7 +1970,8 @@ sent only to a client that lists it (any other is told the same in words),
 `"forward"` (0.1.7: the forward requests and their news, Forwards,
 above), and `"ports"` (0.1.7: `TerminalInfo::ports`, the change
 `TerminalPorts`, and `Ports`; A terminal's ports, above), whose change is
-told only to a client that lists it.
+told only to a client that lists it, and `"usage-id"` (0.1.29: `UsageId`
+and its answer, Requests and answers, below).
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate

@@ -1,6 +1,6 @@
 # Design T9f.3: the usage ID
 
-Gate: [M9f](../gates/M9f.md) · Status: **Reviewed** (2026-12-23)
+Gate: [M9f](../gates/M9f.md) · Status: **Built** (2026-12-23)
 
 The daemon keeps one random ID for its machine and gives it to the
 machine's owners when their app asks, so the app's usage counts can count the machine once.

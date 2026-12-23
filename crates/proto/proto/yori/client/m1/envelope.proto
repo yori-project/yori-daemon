@@ -155,6 +155,7 @@ message ToDaemon {
     // Updates: requests on channel 0.
     Update update = 324;
     LastUpdate last_update = 325;
+    GetUsageId get_usage_id = 327;
     // Leaving a session for good: a request on channel 0.
     LeaveForGood leave_for_good = 326;
     // Forwards: requests on channel 0.
@@ -298,6 +299,7 @@ message FromDaemon {
     // the machine.
     LastUpdateReport last_update = 327;
     LatestRelease release = 328;
+    UsageIdReport usage_id = 329;
     // Forwards: channel 0; `forwards_changed` with no id, news to an Owner
     // of the machine on its own socket.
     Forwarded forwarded = 360;

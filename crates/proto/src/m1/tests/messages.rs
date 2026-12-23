@@ -21,13 +21,14 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 6] = [
+const ADDED: [(&str, &str); 7] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
     ("Ports", "0.1.7"),
     ("PortList", "0.1.7"),
     ("InputMode", "0.1.11"),
+    ("UsageId", "0.1.29"),
 ];
 
 /// Each change an event tells that was added to the major after its first
@@ -35,7 +36,7 @@ const ADDED: [(&str, &str); 6] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 6] = [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9", "0.1.11"];
+const RELEASES: [&str; 7] = [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9", "0.1.11", "0.1.29"];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
 /// release from the one that added the message on: each holds the samples

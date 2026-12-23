@@ -18,6 +18,7 @@ impl Daemon {
             }
             ClientMsg::Update { id, version } => answer(self.update_machine(conn, id, version).await),
             ClientMsg::LastUpdate { id } => answer(self.last_update_reply(conn, id)),
+            ClientMsg::UsageId { id } => answer(self.usage_id_reply(conn, id)),
             ClientMsg::Handover { id, successor, check, .. } => {
                 let restarted = self.restart_by_handover(conn, &successor, check).await;
                 answer(restarted.map(|terminals| ServerMsg::HandoverOk { id, terminals }))
@@ -49,6 +50,15 @@ impl Daemon {
         }
         let update = self.config.home.as_deref().and_then(update::last);
         Ok(ServerMsg::LastUpdate { id, update })
+    }
+
+    /// The machine's usage ID, for an owner of it.
+    fn usage_id_reply(&self, conn: &Conn, id: u64) -> Result<ServerMsg> {
+        if !conn.grant.owns_machine() {
+            bail!("only an owner of this machine is told its usage ID");
+        }
+        let usage_id = self.usage_id.get_or_make(self.config.home.as_deref(), &self.config.log);
+        Ok(ServerMsg::UsageId { id, usage_id })
     }
 
     /// The sessions that ended, whose histories are kept, for an owner of
