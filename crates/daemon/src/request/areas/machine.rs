@@ -18,7 +18,7 @@ impl Daemon {
             }
             ClientMsg::Update { id, version } => answer(self.update_machine(conn, id, version).await),
             ClientMsg::LastUpdate { id } => answer(self.last_update_reply(conn, id)),
-            ClientMsg::UsageId { id } => answer(self.usage_id_reply(conn, id)),
+            ClientMsg::UsageId { id } => answer(self.usage_id_reply(conn, id).await),
             ClientMsg::Handover { id, successor, check, .. } => {
                 let restarted = self.restart_by_handover(conn, &successor, check).await;
                 answer(restarted.map(|terminals| ServerMsg::HandoverOk { id, terminals }))
@@ -52,12 +52,14 @@ impl Daemon {
         Ok(ServerMsg::LastUpdate { id, update })
     }
 
-    /// The machine's usage ID, for an owner of it.
-    fn usage_id_reply(&self, conn: &Conn, id: u64) -> Result<ServerMsg> {
+    /// The machine's usage ID, for an owner of it. Read or made off the async
+    /// threads: a slow disk holds up this answer alone.
+    async fn usage_id_reply(&self, conn: &Conn, id: u64) -> Result<ServerMsg> {
         if !conn.grant.owns_machine() {
             bail!("only an owner of this machine is told its usage ID");
         }
-        let usage_id = self.usage_id.get_or_make(self.config.home.as_deref(), &self.config.log);
+        let (kept, home, log) = (self.usage_id.clone(), self.config.home.clone(), self.config.log.clone());
+        let usage_id = tokio::task::spawn_blocking(move || kept.get_or_make(home.as_deref(), &log)).await?;
         Ok(ServerMsg::UsageId { id, usage_id })
     }
 

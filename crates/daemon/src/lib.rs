@@ -280,7 +280,7 @@ pub struct Daemon {
     /// What its terminals' tokens are signed with ([`terminal_token`]).
     token_key: terminal_token::TokenKey,
     /// Its machine's usage ID, once an owner asked for it ([`usage_id`]).
-    usage_id: usage_id::Kept,
+    usage_id: Arc<usage_id::Kept>,
     /// The records of terminals being started, from before their holder
     /// is asked until they are listed or given up.
     starts_in_flight: starts_in_flight::StartsInFlight,

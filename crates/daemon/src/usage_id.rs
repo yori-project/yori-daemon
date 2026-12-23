@@ -34,7 +34,7 @@ enum Known {
 impl Kept {
     /// The ID kept in `home`, made there if it has none. `None` with no
     /// home, or while it can't be read or kept: `log` says why the first
-    /// time, and each later ask tries again.
+    /// time, and each later ask tries again. Blocks on the disk.
     pub(crate) fn get_or_make(&self, home: Option<&Path>, log: &Log) -> Option<UsageId> {
         let home = home?;
         // Held while the file is read or made, so two owners asking at once

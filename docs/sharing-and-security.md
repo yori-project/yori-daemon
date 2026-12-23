@@ -53,8 +53,10 @@ nothing. Its terminals keep running in their holders either way.
 - **Usage ID** (`YORI_HOME/usage.id`, 0600). 16 random bytes for the app's
   anonymous usage counts, made the first time an owner's client asks. It
   isn't an identity: it proves nothing, is made from nothing (the device key
-  included), and is told only to the machine's owners, so nobody the machine
-  is shared with can match a report to it. The daemon sends it to no host.
+  included), and the daemon tells it only to the machine's owners, and sends
+  it to no host. As with everything in the home, someone who can type in a
+  terminal shared with them runs commands as you, so can read the file: they
+  could then tell this machine's reports from others', or send false ones.
 - **Fingerprint.** The first 8 bytes of SHA-256 over a fixed label and the
   public key, shown to people as four groups of four hex digits
   (`4f2c 91d0 77ab a91e`), or first and last four (`4f2c…a91e`). Shown by

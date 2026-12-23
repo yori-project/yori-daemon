@@ -53,6 +53,8 @@ are unchanged: a legacy client's request can't carry it.
    file): left as it is, the log says why, the answer is none.
 
 One lock covers steps 1 to 5, so two owners asking at once get the same ID.
+They run off the daemon's async threads: a slow disk holds up this answer
+alone.
 
 ## How it fails
 
@@ -64,6 +66,10 @@ One lock covers steps 1 to 5, so two owners asking at once get the same ID.
   is made, and never over one that is there, so both agree.
 - **A hostile owner's client:** it can learn the ID, which is meant for it,
   and make false reports with it. The collector's totals are estimates.
+- **A member who can type in a shared terminal:** the daemon refuses them,
+  but they run commands as the machine's user, so can read `usage.id`, as
+  they can anything in the home. They can do with it what a hostile owner's
+  client can.
 - **A home copied to another machine** (a disk image, a restored backup):
   both have the same ID and count as one machine, and their owners as
   one person. Not covered: telling them
