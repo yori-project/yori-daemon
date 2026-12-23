@@ -87,7 +87,7 @@ Yori is written from these docs. Don't copy code, text, names, icons or
 visual design from other products. Learning from how other tools behave
 is fine; reproducing their implementation is not.
 
-**D13. Usage reporting is opt-in** (accepted, 2026-11-03).
+**D13. Usage reporting is opt-in** (superseded by D35; accepted, 2026-11-03).
 Off until the user turns it on, and it shows exactly what it sends.
 
 **D14. libghostty-vt is the terminal core, in the app and the daemon** (owner decision, 2026-11-03).
@@ -705,3 +705,10 @@ rather than a second endpoint and quinn's own migration: quinn moves a
 connection only when the dialer's address changes, so a listener couldn't
 move one; here the path is the socket's choice at both ends. A relayed
 connection that goes direct is a new connection on that path (D30).
+
+**D35. Usage reporting is anonymous, and on until turned off** (owner decision, 2026-12-23).
+Supersedes D13. Only the app reports, to Yori's own private collector, and
+its setting turns that off. The daemon reports nothing: it keeps one random
+usage ID for its machine and tells it to the machine's owners, so a machine
+reported by several installs counts once ([M9f](gates/M9f.md)). The ID is
+never made from, or linked to, a name, address or key.

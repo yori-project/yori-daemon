@@ -106,6 +106,11 @@ local Windows daemon.
   `daemon.lock`, `device.key`, `trust.json`, pairing/mDNS/invite join, and
   local loopback TCP forwards (`yori_net::quic::forward`).
 
+### M9f: A usage ID for each machine ([gate](gates/M9f.md), locked 2026-12-23)
+
+- **T9f.3 The usage ID**: random, kept in the home and told to the
+  machine's owners, so the app's anonymous usage counts count it once.
+
 ## M10a — Release throughput ([gate](gates/M10a.md))
 
 - **T10a.1** Run independent release work in parallel and reuse build inputs.
