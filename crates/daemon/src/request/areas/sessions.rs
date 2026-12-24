@@ -19,6 +19,9 @@ impl Daemon {
                 let new = NewTerminal { name, command, cwd, cols, rows, keep, conversation };
                 answer(self.create_session(conn, id, new).await)
             }
+            ClientMsg::ForkConversation { id, terminal, cols, rows, keep } => {
+                answer(self.fork_conversation(conn, id, &terminal, ((cols, rows), keep)).await)
+            }
             ClientMsg::Start { id, session, name, command, cwd, cols, rows, keep, conversation } => {
                 let new = NewTerminal { name, command, cwd, cols, rows, keep, conversation };
                 answer(self.start_terminal(conn, id, &session, new).await)

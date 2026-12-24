@@ -29,6 +29,11 @@ pub fn started(pid: u32) -> Option<u64> {
     Some(Stat::of(pid)?.started)
 }
 
+/// A stopped foreground job still owns its group but cannot supply a live chat.
+pub fn running(pid: u32) -> bool {
+    Stat::of(pid).is_some_and(|stat| !stat.has_exited() && !matches!(stat.state, 'T' | 't'))
+}
+
 /// The foreground process group of `pid`'s controlling terminal, if
 /// it has one.
 pub fn foreground_group(pid: u32) -> Option<u32> {
@@ -60,11 +65,30 @@ pub fn arguments(pid: u32) -> Option<Vec<Vec<u8>>> {
     Some(super::split_nul(&bytes))
 }
 
+pub(super) fn checked_arguments(pid: u32) -> Option<Vec<Vec<u8>>> {
+    let limit = super::source::image::MAX_CHECKED_ARGUMENTS;
+    let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64).read_to_end(&mut bytes).ok()?;
+    super::source::image::complete_arguments(&bytes)
+}
+
+pub(super) fn checked_executable(pid: u32) -> Option<super::source::image::FileIdentity> {
+    super::source::image::FileIdentity::capture(Path::new(&format!("/proc/{pid}/exe")))
+}
+
 /// Its folder (`/proc/<pid>/cwd`), as it was if it has since been removed.
 pub fn folder(pid: u32) -> Option<Vec<u8>> {
     let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
     let bytes = path.as_os_str().as_bytes();
     Some(bytes.strip_suffix(b" (deleted)").unwrap_or(bytes).to_vec())
+}
+
+/// Follow the process's cwd itself, even when its former name has been reused.
+pub fn folder_identity(pid: u32) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let cwd = std::fs::metadata(format!("/proc/{pid}/cwd")).ok()?;
+    Some((cwd.dev(), cwd.ino()))
 }
 
 /// Whether `path` (as `pid` sees it: from its folder, if relative) is a file.

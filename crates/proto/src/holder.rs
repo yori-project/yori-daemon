@@ -15,6 +15,7 @@
 //! the daemon also speaks legacy's revisions 1 to 9 to the holders of
 //! 0.1.1 and older still running, through [`crate::legacy::holder`].
 
+pub mod checked;
 pub mod m1;
 pub mod settling;
 
@@ -90,9 +91,7 @@ impl Hello {
             build: build.into(),
             pid: std::process::id(),
             instance: 0,
-            // The holder protocol has no capability past its first
-            // release's yet.
-            capabilities: Vec::new(),
+            capabilities: crate::capability::HOLDER_PROTOCOL.iter().map(|name| (*name).to_owned()).collect(),
         }
     }
 }
@@ -152,6 +151,8 @@ pub enum ToHolder {
     Exec { id: u64, argv: Vec<String>, cwd: Option<String>, env: Vec<(String, String)>, stdin: bool },
     /// An exec's input is all sent: close its stdin.
     EndInput { id: u64 },
+    /// Strict direct spawn, only to holders advertising checked-spawn.
+    SpawnChecked { spawn: checked::Spawn, checks: Box<checked::CheckedSpawn> },
 }
 
 /// Holder → daemon.

@@ -79,4 +79,7 @@ pub struct AddedStart {
     pub home: PathBuf,
     /// The run's LAN, which its daemon announces and browses on.
     pub lan: Option<SocketAddr>,
+    /// Explicit fixture shell, when selected by `MachineBuilder::shell`.
+    /// An added kind must honor it without global environment mutation or refuse.
+    pub shell: Option<PathBuf>,
 }

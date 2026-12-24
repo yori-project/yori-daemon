@@ -100,6 +100,8 @@ macro_rules! of_a_terminal {
 macro_rules! answers {
     () => {
         ServerMsg::Notice(_)
+            | ServerMsg::ForkCreated { .. }
+            | ServerMsg::ForkUncertain { .. }
             | ServerMsg::Refused { .. }
             | ServerMsg::Error { .. }
             | ServerMsg::Ran { .. }

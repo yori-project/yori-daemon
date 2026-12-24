@@ -79,6 +79,7 @@ message ToDaemon {
     HandBack hand_back = 32;
     Seen seen = 33;
     EndChecked end_checked = 34;
+    ForkConversation fork_conversation = 35;
 
     // Machines, trust and invites: requests on channel 0.
     Key key = 60;
@@ -307,5 +308,7 @@ message FromDaemon {
     ForwardList forwards_changed = 362;
     // Ports: channel 0.
     PortList port_list = 410;
+    ForkCreated fork_created = 426;
+    ForkUncertain fork_uncertain = 427;
   }
 }

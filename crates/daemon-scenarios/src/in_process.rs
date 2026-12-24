@@ -105,24 +105,11 @@ impl RealHolders {
 impl InProcessDaemon {
     /// Start one in `added`'s home, with real holders capped at `cap`.
     async fn start(added: AddedStart, cap: Option<u32>) -> Result<InProcessDaemon> {
-        let AddedStart { name, home, lan } = added;
+        let AddedStart { name, home, lan, shell } = added;
+        anyhow::ensure!(shell.is_none() || cap.is_some(), "a fixture shell needs separate holder processes");
         let log = tagged_log(&name, &home.join("daemon.log"))?;
-        let (mut config, holders) = match cap {
-            None => (
-                Config::new(
-                    None,
-                    None,
-                    version::info("in-process"),
-                    Launch::InProcess,
-                    yori_client::session_chat::file_kinds(),
-                ),
-                None,
-            ),
-            Some(cap) => {
-                let (config, holders) = capped_config(&name, &home, cap).await?;
-                (config, Some(holders))
-            }
-        };
+        let (mut config, holders) = holder_config(&name, &home, cap).await?;
+        config.holder_shell = shell;
         config.log = log.clone();
         // Its device key, trust store and `config.toml` (loopback only) are
         // in its scratch home, as a process machine's are, though nothing
@@ -336,6 +323,21 @@ pub(crate) fn tagged_log(machine: &str, path: &Path) -> Result<Log> {
             let _ = file.write_all(text.as_bytes());
         }
     }))
+}
+
+async fn holder_config(name: &str, home: &Path, cap: Option<u32>) -> Result<(Config, Option<RealHolders>)> {
+    if let Some(cap) = cap {
+        let (config, holders) = capped_config(name, home, cap).await?;
+        return Ok((config, Some(holders)));
+    }
+    let config = Config::new(
+        None,
+        None,
+        version::info("in-process"),
+        Launch::InProcess,
+        yori_client::session_chat::file_kinds(),
+    );
+    Ok((config, None))
 }
 
 /// The config of an in-process daemon whose holders are real processes,

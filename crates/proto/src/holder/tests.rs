@@ -23,10 +23,10 @@ async fn the_largest_frame_is_read() {
 }
 
 #[test]
-fn a_daemons_hello_lists_no_capability_yet_and_no_instance() {
+fn a_daemons_hello_lists_registered_holder_capabilities_and_no_instance() {
     let hello = Hello::new("0.1.2", "0123456789ab");
     assert_eq!((hello.instance, hello.pid), (0, std::process::id()));
-    assert!(hello.capabilities.is_empty());
+    assert_eq!(hello.capabilities, crate::capability::HOLDER_PROTOCOL);
 }
 
 #[test]

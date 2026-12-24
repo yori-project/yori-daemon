@@ -26,8 +26,17 @@ pub(super) const AREA: Area = Area {
     wire_change,
     #[cfg(test)]
     carries: super::areas::Carries {
-        requests: &["Subscribe", "Create", "Join", "Leave", "KillAll"],
-        to_clients: &["Snapshot", "Resumed", "Event", "Missed", "Joined", "LetInNoMore"],
+        requests: &["Subscribe", "Create", "ForkConversation", "Join", "Leave", "KillAll"],
+        to_clients: &[
+            "Snapshot",
+            "Resumed",
+            "Event",
+            "Missed",
+            "Joined",
+            "LetInNoMore",
+            "ForkCreated",
+            "ForkUncertain",
+        ],
     },
     ..Area::BARE
 };
@@ -40,6 +49,7 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
             after: s.after.map(|r| Resume { epoch: r.epoch, seq: r.seq }),
         }),
         ToDaemon::Create(c) => create_of(id, c),
+        ToDaemon::ForkConversation(fork) => fork_conversation_of(id, fork),
         ToDaemon::Join(j) => Ok(ClientMsg::Join { id, session: j.session }),
         ToDaemon::Leave(l) => Ok(ClientMsg::Leave { id, session: l.session }),
         ToDaemon::KillAll(k) => Ok(ClientMsg::KillAll { id, session: k.session }),
@@ -61,6 +71,16 @@ fn create_of(id: u64, c: wire::Create) -> Result<ClientMsg> {
     })
 }
 
+fn fork_conversation_of(id: u64, fork: wire::ForkConversation) -> Result<ClientMsg> {
+    Ok(ClientMsg::ForkConversation {
+        id,
+        terminal: fork.terminal,
+        cols: u16_of("cols", fork.cols)?,
+        rows: u16_of("rows", fork.rows)?,
+        keep: fork.keep,
+    })
+}
+
 fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
     Some(match msg {
         ClientMsg::Subscribe { session, after, .. } => ToDaemon::Subscribe(wire::Subscribe {
@@ -78,6 +98,14 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
                 conversation: conversation.as_ref().map(wire_conversation),
             })
         }
+        ClientMsg::ForkConversation { terminal, cols, rows, keep, .. } => {
+            ToDaemon::ForkConversation(wire::ForkConversation {
+                terminal: terminal.clone(),
+                cols: (*cols).into(),
+                rows: (*rows).into(),
+                keep: *keep,
+            })
+        }
         ClientMsg::Join { session, .. } => ToDaemon::Join(wire::Join { session: session.clone() }),
         ClientMsg::Leave { session, .. } => ToDaemon::Leave(wire::Leave { session: session.clone() }),
         ClientMsg::KillAll { session, .. } => ToDaemon::KillAll(wire::KillAll { session: session.clone() }),
@@ -88,6 +116,10 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
 fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
     let read = match case {
         FromDaemon::Snapshot(s) => snapshot_of(id, s),
+        FromDaemon::ForkCreated(fork) => {
+            Ok(ServerMsg::ForkCreated { id, session: fork.session, terminal: fork.terminal })
+        }
+        FromDaemon::ForkUncertain(_) => Ok(ServerMsg::ForkUncertain { id }),
         FromDaemon::Resumed(r) => Ok(ServerMsg::Resumed { id, seq: r.seq }),
         FromDaemon::Event(e) => event_of(e),
         FromDaemon::Missed(_) => Ok(ServerMsg::Missed),
@@ -145,6 +177,12 @@ fn change(change: Case) -> Taken<Change, Case> {
 }
 
 fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
+    if let ServerMsg::ForkCreated { session, terminal, .. } = msg {
+        return Some(FromDaemon::ForkCreated(wire::ForkCreated { session: *session, terminal: *terminal }));
+    }
+    if matches!(msg, ServerMsg::ForkUncertain { .. }) {
+        return Some(FromDaemon::ForkUncertain(wire::ForkUncertain {}));
+    }
     Some(match msg {
         ServerMsg::Snapshot { epoch, seq, sessions, pins, .. } => {
             let sessions = sessions.iter().map(wire_session).collect();

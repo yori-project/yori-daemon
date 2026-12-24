@@ -2286,6 +2286,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-148 | Each refusal, in the daemon's words: nothing listens there, the port here is taken, no such machine, and the machine isn't answering | cli | M8f |
 | S-149 | An owner's device forwards a machine's port; a member's forward is refused | cli | M8f |
 | S-150 | Kept chats resume in their own panes after reboot | protocol | M10b |
+| S-182 | An owner forks a conversation in the same folder and keeps both agents running privately | protocol | M10c |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.
@@ -2314,15 +2315,13 @@ Scenarios don't depend on real agents or the user's shell config:
   line it reads ("fake agent heard: …"), and on Ctrl-C prints "fake agent
   ended" and exits 130 (a story waits for that before typing to the shell
   again: a Ctrl-C drops what's typed after it until then).
-  `Program::FakeAgent` makes it a terminal's own program. Every app person's
-  app is given a test catalog (`YORI_TEST_CATALOG`, `app::TEST_CATALOG`)
-  naming it after the shipped entries. It is the only "agent" scenarios use.
-  Started as `yori-fake-agent status` (`Program::ReportingAgent`) it speaks
-  the status protocol: it asks whether the terminal takes reports (`ESC ]
-  7501 ; ? ST`) and prints "fake agent status: answered" (then reports
-  itself idle) or "… unanswered"; `report <body>` sends `ESC ] 7501 ; <body>
-  ST` and prints "fake agent reported: <body>". `bell` rings the bell,
-  either way. In `status` mode every other line it hears
+  `Program::FakeAgent` runs it directly; the app's test catalog
+  (`YORI_TEST_CATALOG`, `app::TEST_CATALOG`) names it after shipped entries.
+  S-150/S-182 use Rust native-chat stand-ins. Started as
+  `yori-fake-agent status` (`Program::ReportingAgent`), it asks for reports with `ESC ] 7501 ; ? ST`.
+  It prints "fake agent status: answered" (then reports idle) or "… unanswered".
+  `report <body>` sends `ESC ] 7501 ; <body> ST` and prints "fake agent reported: <body>".
+  `bell` rings either way. In `status` mode every other line it hears
   starts a turn (it reports `working`, prints "fake agent heard: …", and
   after its delay, 0.2 s, reports `done` and prints "fake agent done:
   …"); `slow <secs>` sets the delay; `ask permission|question|auth`

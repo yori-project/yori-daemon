@@ -46,6 +46,9 @@ pub struct Config {
     /// first, to widen the gap before it watches. Zero for `yori`.
     #[doc(hidden)]
     pub watch_delay: Duration,
+    /// Tests only: an explicitly validated shell for separately spawned holders.
+    #[cfg(feature = "test-hooks")]
+    pub holder_shell: Option<PathBuf>,
     /// Tests only: no screen can be made for any terminal it adopts, as if
     /// the terminal library had failed, so it shows none of them.
     #[cfg(feature = "test-hooks")]
@@ -300,6 +303,8 @@ impl Config {
             limits: Limits::default(),
             log: Log::stderr(),
             watch_delay: Duration::ZERO,
+            #[cfg(feature = "test-hooks")]
+            holder_shell: None,
             #[cfg(feature = "test-hooks")]
             no_screens: false,
             #[cfg(feature = "test-hooks")]

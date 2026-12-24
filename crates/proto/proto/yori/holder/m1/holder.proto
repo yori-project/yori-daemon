@@ -7,6 +7,8 @@
 syntax = "proto3";
 
 package yori.holder.m1;
+import "yori/holder/m1/launch.proto";
+import "yori/holder/m1/checked.proto";
 
 // A frame a daemon sends its holder.
 message ToHolder {
@@ -24,6 +26,7 @@ message ToHolder {
     Release release = 10;
     Exec exec = 11;
     EndInput end_input = 12;
+    CheckedSpawn checked_spawn = 13;
   }
 }
 
@@ -64,30 +67,6 @@ message HolderHello {
   // when it starts, never 0. 0 from a daemon.
   uint64 instance = 4;
   repeated string capabilities = 5;
-}
-
-// An environment variable a program is started with.
-message Variable {
-  bytes name = 1;
-  bytes value = 2;
-}
-
-// A program's arguments, its program first.
-message Argv {
-  repeated bytes args = 1;
-}
-
-// Start a program in a new PTY, as terminal `id` (unique in the holder).
-// Answered `started` or `spawn_failed`. No `argv`: the user's shell.
-message Spawn {
-  uint64 id = 1;
-  string name = 2;
-  string command = 3;
-  Argv argv = 4;
-  optional bytes cwd = 5;
-  repeated Variable env = 6;
-  uint32 cols = 7;
-  uint32 rows = 8;
 }
 
 // Bytes for terminal or exec `id`'s program.

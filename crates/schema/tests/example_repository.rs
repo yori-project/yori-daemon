@@ -66,6 +66,20 @@ fn the_checked_in_generated_files_are_what_the_example_s_schemas_make() {
 }
 
 #[test]
+fn selected_payloads_can_own_redacted_debug_without_patching_generated_rust() {
+    let copy = example_copy();
+    edit(
+        &copy.path().join(CONFIG_FILE),
+        "generated = \"generated\"",
+        "generated = \"generated\"\nredacted_debug = [\".yori.files.m1.Page\"]",
+    );
+    yori_schema::generate(&config(copy.path())).unwrap();
+    let generated = std::fs::read_to_string(copy.path().join("generated/yori.files.m1.rs")).unwrap();
+    assert!(generated.contains("#[prost(skip_debug)]\npub struct Page"));
+    assert!(yori_schema::check(&config(copy.path())).unwrap().is_empty());
+}
+
+#[test]
 fn the_generated_code_round_trips_a_file_body() {
     use generated::yori::files::m1::{Notebook, Page};
     let notebook = Notebook { required: vec![], pages: vec![Page { id: 7, text: "first".into() }] };

@@ -1166,15 +1166,15 @@ from the terminals' channels, whose messages (input, credit, control,
 `Close`) are handled as they come: a slow request (`Create` starting a
 holder, `Handover`, `Status`) holds up no channel.
 
-As built now, with sessions: a terminal is named by its address,
-`<session>/<terminal>`, `<session>` when that session has one terminal, or
-an id (`#` and 16 hex digits).
+A terminal address is `<session>/<terminal>`, `<session>` for a session with one
+terminal, or an id (`#` and 16 hex digits). A fork requires the id.
 
 | Client → daemon, channel 0 | Effect |
 |---|---|
 | `Subscribe { id, session?, after? }` | Reply `Snapshot { id, epoch, seq, sessions }`: the sessions the connection may see (or only `session`), then an `Event` for every change after it (Events and snapshots, below). With `after` (`Resume { epoch, seq }`): `Resumed { id, seq }` and the events since, if still kept; otherwise `Missed`, then the `Snapshot`. Replaces any subscription the connection had. |
 | `Create { id, name?, command?, cwd?, cols, rows, keep?, conversation? }` | Owner of the machine only. Starts a new session, named after its folder (`cwd`, a full path: a relative one is refused with `Error`, never taken for another folder; else the daemon's home; its repository's name, else the folder's; `api`, then `api-2`), with one terminal running the program (the user's shell by default), called `name` or only numbered, and kept if `keep` says so, or, with no `keep`, if the daemon's `keep_by_default` does (sessions.md, Exited and kept terminals, and Settings). With `conversation` (version 37: `Conversation { program, id }`), its program runs that agent's conversation: refused with an `Error` in the daemon's words when the id is longer than 64 characters or isn't printable ASCII without spaces, when `program` isn't a catalog id (lower-case letters, digits and `-`, at most 32), when the id isn't one whole argument of `command`, and while that conversation runs in a terminal on the machine or is being started (`that conversation is running in api/2`), checked and its place taken in one step, so of two starts at once one starts. Reply `Created { id, terminal }`, its address (`api/1`, `api/build`). |
 | `Start { id, session, name?, command?, cwd?, cols, rows, keep?, conversation? }` | Owners and Editors of the session (Viewers get `Error`). Start another terminal in it, with the next number and `name` if given (unique in the session, never a number, not starting with `#`, no `/`), kept as `Create`'s `keep` says, in `cwd` (a full path, as for `Create`). A member (a grant of some sessions) may run at most 16 terminals they started in one session (`MEMBER_TERMINALS`), counting those running, those lost and kept (they come back) and their starts in progress, all checked and held in one step: the 17th is refused (`you already run 16 terminals in pair`). Its `conversation` (version 37) is checked as `Create`'s, in the same step. Reply `Created`. |
+| `ForkConversation { id, terminal, cols, rows, keep }` | Major 1, `fork-conversation` only. An Owner asks to fork an exact live terminal's saved conversation. The daemon checks current ownership, private source and native chat/folder facts through checked holder spawn, refusing helpers. The original stays running. Reply `ForkCreated { id, session, terminal }` contains exact new IDs; `Error` is a pre-dispatch refusal; `ForkUncertain { id }` means a child may exist. No listing lookup or automatic retry. Neither request nor reply carries the conversation ID. See [the fork design](designs/fork-conversation.md). |
 | `Join { id, session }` | Become a member of the session, with the role the grant gives there. Reply `Joined { id, session }`. (Attaching to, starting or creating a terminal joins its session too; a connection stays a member until it leaves or hangs up.) |
 | `Leave { id, session }` | Stop being a member of the session: every channel this connection has open on one of its terminals is closed, each answered `Closed` (its last message, its number free again), so it stops watching and driving all of them, and it leaves the session's member list (subscribers are sent `MemberLeft`); then `Done`. Leaving a session it may see but isn't in is `Done` too, and changes nothing. A session that is gone (its last terminal ended, its channels still waiting for `Close`) is named as it was, by name or id: those channels are closed the same way, then `Done`; with none left to close it is refused as any session that doesn't exist. Hanging up leaves every session it is in the same way. |
 | `Attach { id, terminal, cols, rows }` | Watch the terminal at that address, joining its session, on a channel of its own (above): `Attached` comes there. Refused on channel 0 if the screen is too big to send in one frame (sessions.md, Screens). |
@@ -1969,10 +1969,13 @@ older one skips), `"not-there"` (0.1.4: `Refusal { not_there }`,
 nothing at a listing's or a read's path, Exec, files and put, below),
 sent only to a client that lists it (any other is told the same in words),
 `"forward"` (0.1.7: the forward requests and their news, Forwards,
-above), and `"ports"` (0.1.7: `TerminalInfo::ports`, the change
+above), `"ports"` (0.1.7: `TerminalInfo::ports`, the change
 `TerminalPorts`, and `Ports`; A terminal's ports, above), whose change is
-told only to a client that lists it, and `"usage-id"` (0.1.29: `UsageId`
-and its answer, Requests and answers, below).
+told only to a client that lists it, `"usage-id"` (0.1.29: `UsageId`
+and its answer, Requests and answers, below), and `"fork-conversation"`
+(0.1.34: `ForkConversation`, `ForkCreated`, `ForkUncertain`). Without
+`"fork-conversation"` in a major 1 welcome, a client prompts for an update
+without sending a fork, and never retries a fork after losing the answer.
 **Display facts**
 (a client's colours and cell size, so the daemon answers programs' colour
 and size queries the same whoever is attached) wait for a later gate
@@ -3030,8 +3033,8 @@ sessions (a member's key). Every request is decided by it. A session the
 grant gives no role in is refused exactly as one that doesn't exist (`no
 session called "x"`, or by id `no terminal or session "#…"`), in every
 request that names it, and never listed. `Status` and `Handover` need
-Owner of the machine (`Status` lists every terminal); so does `Create`,
-which makes a new session. Messages never carry a role.
+Owner of the machine (`Status` lists every terminal), as do `Create` and
+`ForkConversation` to start sessions. Messages never carry a role.
 
 **Who a connection is** comes from the transport
 too: this machine's own socket, or a device key the transport proved

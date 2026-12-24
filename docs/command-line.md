@@ -632,17 +632,17 @@ interface.
   `PinItem::Group`), returning on the daemon's answer, after `pins()` has
   the change. Ids read back what
   they print (`TabId::parse`), for this device's own files.
-- **`client.start(StartTerminal { session, folder, command, size, keep })`**
-  (a new session named after its folder when `session` is `None`, else
-  another terminal in that one; returns once it is listed),
-  **`client.end(terminal)`** (returns once the list says it ended),
-  **`client.remove(terminal)`** (an exited one; a running one is refused;
-  returns once it has left the list), **`client.keep(terminal, keep)`**
-  and **`client.leave(session)`** (every attachment there ends, without an
-  exit; its terminals keep running). While the daemon is away
-  (restarting), a request is answered at once with why (`Disconnected`,
-  or the last error reaching it, such as "`yori` isn't installed"), never
-  held until it is back.
+- **`client.start(StartTerminal { session, folder, command, size, keep, conversation })`**
+  starts a terminal in `session` or a new folder-named session, returning `Started` once listed.
+- **`client.fork_conversation(terminal, size, keep)`** takes a stable `TerminalId` and starts a
+  native fork in a new private session in the same folder, returning exact `Started` IDs immediately.
+  Its `ForkError` distinguishes refusal from uncertainty; without the capability it asks for an update.
+- **`client.end(terminal)`** waits for the list to show it ended.
+  **`client.remove(terminal)`** refuses a running terminal and waits for an exited one
+  to leave the list. **`client.keep(terminal, keep)`** changes whether it is kept.
+  **`client.leave(session)`** ends every attachment there and leaves the terminals running.
+  While the daemon is away, requests fail at once with `Disconnected` or the last error reaching it.
+  A fork is never retried after a lost answer.
 - **`client.attach(terminal, size)`** gives an `Attachment`; a terminal is
   attached at most once per client at a time. Its events, in order: the
   terminal's `Size` and a `Redraw` first, then `Output`, `Driver` (who

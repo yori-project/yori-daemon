@@ -54,4 +54,6 @@ capability = [
     { name = "home-relay-setting", protocol = "client", release = "0.1.9" },
     { name = "input-mode", protocol = "client", release = "0.1.11" },
     { name = "usage-id", protocol = "client", release = "0.1.29" },
+    { name = "fork-conversation", protocol = "client", release = "0.1.34" },
+    { name = "checked-spawn", protocol = "holder", release = "0.1.34" },
 ]

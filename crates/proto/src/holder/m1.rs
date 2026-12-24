@@ -11,6 +11,7 @@
 //! and the connection carries on. Bytes that aren't an envelope, or a
 //! second hello, end it.
 
+mod checked;
 mod from_holder;
 mod to_holder;
 

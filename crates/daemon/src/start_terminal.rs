@@ -5,35 +5,28 @@
 use crate::conn::Conn;
 use crate::conversation;
 use crate::grant::RecordedStarter;
-use crate::link::{self, Link};
+pub(crate) mod checked;
+mod program;
+pub(crate) mod source;
+
+use crate::link::Link;
 use crate::ports::Taken;
 use crate::session::Sessions;
-use crate::starts_in_flight::StartInFlight;
-use crate::terminal::{FirstScreen, InHolder, Place, Terminal, new_screen};
+use crate::terminal::{FirstScreen, InHolder, Place, Terminal};
 use crate::{Daemon, MEMBER_TERMINALS, holder, state, terminal};
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
-use yori_proto::holder::ToHolder;
 use yori_proto::{self as proto, Role};
 
 impl Daemon {
     /// Start a terminal at `place` (just begun in its session) for `conn`,
     /// who is a member of that session from now on.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn start_for(
-        &self,
-        place: Place,
-        conn: &Conn,
-        command: Option<Vec<String>>,
-        cwd: Option<String>,
-        cols: u16,
-        rows: u16,
-        keep: bool,
-    ) -> Result<Arc<Terminal>> {
-        let (session, written) = (place.session, place.id);
+    pub(crate) async fn start_for(&self, place: Place, conn: &Conn, program: StartProgram) -> Result<Arc<Terminal>> {
+        let (session, written, keep) = (place.session, place.id, program.keep);
         let starter = (RecordedStarter::Named(conn.starter()), Some(conn.name.clone()));
-        let t = match self.spawn_terminal(place, starter, Some(conn.told()), command, cwd, cols, rows, keep).await {
+        let origin = StartOrigin { starter, person: Some(conn.told()) };
+        let t = match self.spawn_configured(place, origin, program, None).await {
             Ok(t) => t,
             Err(e) => {
                 self.unwrite(written).await;
@@ -151,9 +144,22 @@ impl Daemon {
         keep: bool,
         parent: Option<(&Terminal, bool)>,
     ) -> Result<Arc<Terminal>> {
+        let program = StartProgram::new(command, cwd, (cols, rows), keep);
+        let origin = StartOrigin { starter: (started_by, started_name), person: by };
+        self.spawn_configured(place, origin, program, parent).await
+    }
+
+    pub(crate) async fn spawn_configured(
+        &self,
+        place: Place,
+        origin: StartOrigin,
+        program: StartProgram,
+        parent: Option<(&Terminal, bool)>,
+    ) -> Result<Arc<Terminal>> {
+        let StartOrigin { starter: (started_by, started_name), person: by } = origin;
         let (session, begun) = (place.session, place.id);
-        let asked = cwd.clone();
-        let launch = Launch { starter: started_by, by: by.as_ref(), command, cwd, cols, rows };
+        let (asked, keep) = (program.cwd.clone(), program.keep);
+        let launch = program::Launch { starter: started_by, by: by.as_ref(), program };
         let spawned = match self.spawn_program(&place, launch).await {
             Ok(s) => s,
             Err(e) => {
@@ -243,97 +249,47 @@ impl Daemon {
         self.removed_by_daemon(t);
         self.remove_terminal(t);
     }
-
-    /// Start the terminal's program at its reserved place.
-    async fn spawn_program(&self, place: &Place, launch: Launch<'_>) -> Result<Spawned> {
-        let Launch { starter, by, command, cwd, cols, rows } = launch;
-        // Before the program starts, so a failure here leaves nothing running.
-        let screen = new_screen(cols, rows)?;
-        // Everything the program starts inherits it, and ends with it.
-        let token = self.token_key.new_token()?;
-        let shown = shown(&command);
-        let terminal = place.name.clone().unwrap_or_else(|| place.number.to_string());
-        let shell_env = crate::shell_integration::env_for_spawn(&self.config.home, &command, by).await;
-        let spawn = |token: &str| ToHolder::Spawn {
-            id: 0,
-            name: place.address(),
-            command: shown.clone(),
-            argv: command.clone(),
-            cwd: cwd.clone(),
-            env: [
-                ("TERM".into(), "xterm-256color".into()),
-                ("YORI_SESSION".into(), place.session_name.clone()),
-                ("YORI_TERMINAL".into(), terminal.clone()),
-                (holder::sweep::TOKEN_VAR.into(), token.into()),
-            ]
-            .into_iter()
-            .chain(shell_env.clone())
-            .collect(),
-            cols,
-            rows,
-        };
-        let (link, id, answer, start) = self.ask_holder(place, &token, starter, &spawn).await?;
-        let link::Begun { started, folder } = match answer.await {
-            Ok(Ok(begun)) => begun,
-            Ok(Err(reason)) => {
-                start.refused();
-                bail!("{reason}");
-            }
-            Err(_) => {
-                start.holder_gone();
-                bail!("the holder stopped while starting {shown}");
-            }
-        };
-        // The program leads a session of its own, whose id is its pid. A
-        // holder that couldn't read when it started (a program that ended at
-        // once) doesn't say: read now.
-        let program = match started.started {
-            Some(at) => holder::sweep::Session { id: started.pid, started: Some(at) },
-            None => holder::sweep::Session::of_program(started.pid),
-        };
-        let run = ProgramRun { link, id, start, program, cgroup: started.cgroup };
-        Ok(Spawned { shown, screen, folder, run })
-    }
-
-    /// Ask the current holder (a new one, if the current one is closing:
-    /// its last terminal just ended) to start the program `spawn` asks for
-    /// with a token, the terminal at `place`, with `token` (or a fresh one,
-    /// if another terminal has that: the start's), started by `starter`.
-    /// Its record is written down first ([`Daemon::record_start`]), so a call
-    /// its program makes, a crash or a hand-over always finds it. Returns
-    /// its holder, its id there, the answer to come, and its start in
-    /// flight.
-    async fn ask_holder(
-        &self,
-        place: &Place,
-        token: &str,
-        starter: RecordedStarter,
-        spawn: &(dyn Fn(&str) -> ToHolder + Sync),
-    ) -> Result<(Arc<Link>, u64, link::Answer, StartInFlight)> {
-        loop {
-            let link = self.current_holder().await?;
-            let Ok(id) = link.reserve() else { continue };
-            let Some(mut start) = self.record_start(&link, id, place, token, starter).await? else { continue };
-            if let Ok(answer) = self.ask_spawn(&link, id, spawn(start.token())) {
-                start.sent();
-                return Ok((link, id, answer, start));
-            }
-        }
-    }
 }
 
 /// A command as listings show it: its words, or `shell` for the default.
 pub(crate) fn shown(command: &Option<Vec<String>>) -> String {
-    command.as_ref().map(|c| c.join(" ")).unwrap_or_else(|| "shell".into())
+    command
+        .as_ref()
+        .map(|command| holder::program::kept_chat::fork_command_shown(command).unwrap_or_else(|| command.join(" ")))
+        .unwrap_or_else(|| "shell".into())
 }
 
-struct Launch<'a> {
-    starter: RecordedStarter,
-    by: Option<&'a proto::Person>,
-    command: Option<Vec<String>>,
-    cwd: Option<String>,
-    cols: u16,
-    rows: u16,
+pub(crate) struct StartOrigin {
+    pub(crate) starter: (RecordedStarter, Option<String>),
+    pub(crate) person: Option<proto::Person>,
+}
+
+pub(crate) struct StartProgram {
+    pub(crate) command: Option<Vec<String>>,
+    pub(crate) cwd: Option<String>,
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
+    pub(crate) keep: bool,
+    pub(crate) source: Option<source::StartSource>,
+    pub(crate) checked_folder: Option<holder::checked_folder::CheckedFolder>,
+    pub(crate) chat_exclusion: Option<holder::program::kept_chat::ForkOrigin>,
+    dispatch: Option<checked::Dispatch>,
+}
+
+impl StartProgram {
+    pub(crate) fn new(command: Option<Vec<String>>, cwd: Option<String>, size: (u16, u16), keep: bool) -> Self {
+        Self {
+            command,
+            cwd,
+            cols: size.0,
+            rows: size.1,
+            keep,
+            source: None,
+            checked_folder: None,
+            chat_exclusion: None,
+            dispatch: None,
+        }
+    }
 }
 
 /// A program [`Daemon::spawn_program`] started.
@@ -356,7 +312,7 @@ struct ProgramRun {
     link: Arc<Link>,
     id: u64,
     /// Its start, in flight until its terminal is listed.
-    start: StartInFlight,
+    start: crate::starts_in_flight::StartInFlight,
     /// Its Unix session, and its own cgroup's directory, if it has one.
     program: holder::sweep::Session,
     cgroup: Option<PathBuf>,

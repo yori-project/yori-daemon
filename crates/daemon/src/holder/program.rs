@@ -37,6 +37,7 @@ mod interpreter;
 pub(crate) mod kept_chat;
 mod prober;
 mod slow;
+pub(crate) mod source;
 
 use interpreter::{framework_name, framework_python, interpreter, script};
 pub(super) use prober::Prober;
@@ -70,6 +71,15 @@ pub struct Image {
 impl Image {
     fn of(pid: u32) -> Image {
         Image { started: os::started(pid), comm: os::command_name(pid), exe: os::executable(pid) }
+    }
+
+    fn fingerprint(&self) -> Option<[u8; 32]> {
+        use sha2::{Digest as _, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(self.exe.as_ref()?);
+        hash.update([0]);
+        hash.update(self.comm.as_ref()?);
+        Some(hash.finalize().into())
     }
 }
 

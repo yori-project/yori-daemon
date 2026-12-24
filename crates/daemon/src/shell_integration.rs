@@ -42,7 +42,7 @@ pub(crate) async fn env_for_spawn(
     command: &Option<Vec<String>>,
     by: Option<&yori_proto::Person>,
 ) -> Vec<(String, String)> {
-    if by.is_none() && command.is_some() {
+    if command.is_some() && by.is_none() {
         return vec![(REQUIRE_FOLDER.into(), "1".into())];
     }
     let (None, Some(home)) = (command, home) else { return Vec::new() };

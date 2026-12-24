@@ -50,7 +50,8 @@ fn what_a_daemon_says_to_a_holder_of_legacy_converts_to_its_golden_bytes() {
         let file = format!("holder/ToHolder/{name}.bin");
         let kept = golden().read(&file);
         let samples: Vec<holder::ToHolder> = decode_in_a_row(&kept).expect("0.1.1's samples");
-        let converted: Vec<holder::ToHolder> = samples.into_iter().map(|s| holder::ToHolder::from(own_of(s))).collect();
+        let converted: Vec<holder::ToHolder> =
+            samples.into_iter().map(|s| holder::ToHolder::try_from(own_of(s)).unwrap()).collect();
         assert_eq!(encode_in_a_row(&converted), kept, "{file}");
     }
 }

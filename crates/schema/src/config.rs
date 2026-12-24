@@ -29,6 +29,8 @@ pub struct SchemaFolder {
     pub source: PathBuf,
     /// The folder of generated Rust and `descriptors.binpb`.
     pub generated: PathBuf,
+    /// Fully qualified message names whose Debug implementation is supplied by their crate.
+    pub redacted_debug: Vec<String>,
 }
 
 /// The capability registry and the Rust file of its constants.
@@ -54,6 +56,8 @@ struct ConfigFile {
 struct SchemaFolderFile {
     source: PathBuf,
     generated: PathBuf,
+    #[serde(default)]
+    redacted_debug: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -89,7 +93,11 @@ impl Config {
         let schemas = file
             .schemas
             .into_iter()
-            .map(|folder| SchemaFolder { source: root.join(folder.source), generated: root.join(folder.generated) })
+            .map(|folder| SchemaFolder {
+                source: root.join(folder.source),
+                generated: root.join(folder.generated),
+                redacted_debug: folder.redacted_debug,
+            })
             .collect();
         Config {
             released: root.join(file.released),

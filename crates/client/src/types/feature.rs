@@ -87,6 +87,9 @@ pub enum Feature {
     /// ([`Terminal::conversation`](crate::Terminal::conversation)) and recorded on its history's start.
     /// Without it, no conversation is started.
     Conversation,
+    /// Start a native fork of a live agent's conversation in a new private
+    /// session ([`crate::Client::fork_conversation`]).
+    ForkConversation,
     /// Machines' relays: joining at a `y1:` address, recording a machine
     /// reached through its relay, and turning a machine's relay on or off
     /// ([`crate::Client::set_relay`]; protocol 38).

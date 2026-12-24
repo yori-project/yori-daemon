@@ -219,7 +219,7 @@ impl Machine {
             .envs(reachable::on_the_runs_network(&self.0.home))
             .env("PATH", path_for(&self.0.home))
             .envs(GIT_ISOLATION)
-            .env("SHELL", "/bin/sh")
+            .env("SHELL", self.shell())
             .env("USER", &self.0.name);
         // So it starts the new daemon in the machine's slice too.
         if let Some(slice) = &self.process()?.slice {
@@ -261,7 +261,7 @@ impl Machine {
             bail!("{}'s daemon is already running", self.0.name);
         }
         let bin = p.binary.lock().unwrap().path.clone();
-        let launch = Launch { bin: &bin, by: p.started_by };
+        let launch = Launch { bin: &bin, by: p.started_by, shell: self.shell() };
         let running =
             start_daemon(&self.0.name, &self.0.home, launch, &p.watchdog, p.slice.as_ref(), self.given_by_the_run())
                 .await?;

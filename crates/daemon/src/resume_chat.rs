@@ -5,6 +5,7 @@ use crate::grant::{RecordedStarter, Starter};
 use crate::holder::{self, program::kept_chat, sweep::TokenHash};
 use crate::log::log;
 use crate::session::Kept;
+use crate::start_terminal::{StartOrigin, StartProgram};
 use crate::state::TerminalEntry;
 use std::path::Path;
 use yori_net::PublicKey;
@@ -20,14 +21,17 @@ impl Daemon {
         let root = home.to_owned();
         let original = folder.clone();
         let plan = tokio::task::spawn_blocking(move || plan(&root, hash, &original)).await;
-        let Ok(Some(Resume { command, conversation })) = plan else { return false };
+        let Ok(Some(Resume { command, conversation, exclusion })) = plan else { return false };
         let reserve = |sessions: &mut crate::session::Sessions| Ok(sessions.begin_adopted(Some(kept), ""));
         let lost = Some((entry.id, hash));
         let Ok((place, _, _begun, _conversation)) = self.reserve_conversation(conversation, lost, reserve) else {
             return false;
         };
         let starter = (entry.started_by, entry.started_name.clone());
-        match self.spawn_terminal(place, starter, None, Some(command), Some(folder), 80, 24, true).await {
+        let mut program = StartProgram::new(Some(command), Some(folder), (80, 24), true);
+        program.chat_exclusion = exclusion;
+        let origin = StartOrigin { starter, person: None };
+        match self.spawn_configured(place, origin, program, None).await {
             Ok(_) => true,
             Err(_) => {
                 log!(self.config.log, "yori: could not start the kept chat, opening a shell");
@@ -70,10 +74,15 @@ impl Daemon {
 struct Resume {
     command: Vec<String>,
     conversation: Option<Conversation>,
+    exclusion: Option<kept_chat::ForkOrigin>,
 }
 
 fn plan(home: &Path, hash: TokenHash, folder: &str) -> Option<Resume> {
     let chat = kept_chat::saved(home, hash)?;
+    // A picker could reopen the excluded parent without a verified child.
+    if chat.exclusion.is_some() && chat.id.is_none() {
+        return None;
+    }
     if folder.ends_with('…') || !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
         return None;
     }
@@ -83,7 +92,7 @@ fn plan(home: &Path, hash: TokenHash, folder: &str) -> Option<Resume> {
         command.push(id.clone());
         Conversation { program: chat.agent.id.clone(), id }
     });
-    Some(Resume { command, conversation })
+    Some(Resume { command, conversation, exclusion: chat.exclusion })
 }
 
 #[cfg(test)]

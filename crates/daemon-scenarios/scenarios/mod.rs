@@ -11,6 +11,8 @@ mod chat_writers;
 mod checked_end;
 mod control;
 mod events;
+mod fixture_shell;
+mod fork_conversation;
 mod forwards;
 mod going_direct;
 mod invites;
@@ -99,12 +101,13 @@ fn between_machines() -> [&'static Scenario; 16] {
 }
 
 /// Agents, updates and worktrees.
-fn agents_updates_and_worktrees() -> [&'static Scenario; 12] {
+fn agents_updates_and_worktrees() -> [&'static Scenario; 13] {
     [
         &agents::THE_DAEMON_KEEPS_AN_AGENTS_STATUS,
         &agents::AN_AGENTS_HELPERS_BELONG_TO_IT_AND_END_WITH_IT,
         &agents::YORI_WAIT_RETURNS_WHEN_THE_TURN_OWED_HAS_ENDED,
         &agents::AN_AGENT_TYPES_ONLY_BETWEEN_PEOPLES_KEYS_AND_NEVER_TAKES_A_TERMINAL,
+        &fork_conversation::AN_OWNER_FORKS_A_CONVERSATION,
         &update::YORI_UPDATE_INSTALLS_A_SIGNED_RELEASE_AND_KEEPS_TERMINALS,
         &update::A_RELEASE_SIGNED_BY_ANOTHER_KEY_IS_REFUSED,
         &update::ANOTHER_MACHINE_IS_UPDATED_THROUGH_ITS_DAEMON,

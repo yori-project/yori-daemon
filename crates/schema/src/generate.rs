@@ -24,7 +24,7 @@ const MODULE_FILE: &str = "mod.rs";
 /// generated: a file the schemas no longer make is removed.
 pub(crate) fn write_generated(config: &Config, compiled: &[Compiled]) -> anyhow::Result<()> {
     for (folder, schemas) in config.schemas.iter().zip(compiled) {
-        let scratch = generate_in_scratch(schemas)?;
+        let scratch = generate_in_scratch(schemas, folder)?;
         replace_folder(scratch.path(), &folder.generated)?;
     }
     let constants = constants::render(&Registry::read(&config.capabilities.registry)?)?;
@@ -36,7 +36,7 @@ pub(crate) fn write_generated(config: &Config, compiled: &[Compiled]) -> anyhow:
 pub(crate) fn stale_generated(config: &Config, compiled: &[Compiled]) -> anyhow::Result<Vec<Breach>> {
     let mut breaches = Vec::new();
     for (folder, schemas) in config.schemas.iter().zip(compiled) {
-        let scratch = generate_in_scratch(schemas)?;
+        let scratch = generate_in_scratch(schemas, folder)?;
         breaches.extend(folder_differences(scratch.path(), folder)?);
     }
     let constants = constants::render(&Registry::read(&config.capabilities.registry)?)?;
@@ -51,12 +51,13 @@ pub(crate) fn stale_generated(config: &Config, compiled: &[Compiled]) -> anyhow:
 /// file, and their descriptors, in a scratch folder removed when dropped.
 /// Every message is given its full name (`prost::Name`), by which code
 /// finds its descriptor among the folder's.
-fn generate_in_scratch(schemas: &Compiled) -> anyhow::Result<tempfile::TempDir> {
+fn generate_in_scratch(schemas: &Compiled, folder: &SchemaFolder) -> anyhow::Result<tempfile::TempDir> {
     let scratch = tempfile::tempdir().context("making a scratch folder")?;
     prost_build::Config::new()
         .out_dir(scratch.path())
         .include_file(MODULE_FILE)
         .enable_type_names()
+        .skip_debug(&folder.redacted_debug)
         .compile_fds(schemas.for_code.clone())
         .context("generating Rust from the schemas")?;
     write_file(&scratch.path().join(DESCRIPTORS_FILE), &schemas.descriptors)?;

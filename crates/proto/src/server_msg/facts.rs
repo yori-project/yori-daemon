@@ -9,7 +9,17 @@ impl ServerMsg {
     /// The id of the request it answers, if it answers one.
     pub fn id(&self) -> Option<u64> {
         match self {
-            ServerMsg::Resumed { id, .. }
+            ServerMsg::Error { id, .. } | ServerMsg::Snapshot { id, .. } => *id,
+            ServerMsg::Forwarding(told) => told.id(),
+            other => other.reply_id(),
+        }
+    }
+
+    fn reply_id(&self) -> Option<u64> {
+        match self {
+            ServerMsg::ForkCreated { id, .. }
+            | ServerMsg::ForkUncertain { id }
+            | ServerMsg::Resumed { id, .. }
             | ServerMsg::Created { id, .. }
             | ServerMsg::Joined { id, .. }
             | ServerMsg::Status { id, .. }
@@ -36,65 +46,21 @@ impl ServerMsg {
             | ServerMsg::LastUpdate { id, .. }
             | ServerMsg::Refused { id, .. }
             | ServerMsg::SessionHistory { id, .. }
-            | ServerMsg::SessionsEnded { id, .. } => Some(*id),
-            ServerMsg::Ran { id, .. } | ServerMsg::Text { id, .. } | ServerMsg::Caller { id, .. } => Some(*id),
-            ServerMsg::MovedPrivate { id, .. } | ServerMsg::WatchingNearby { id } => Some(*id),
-            ServerMsg::WorktreeList { id, .. } | ServerMsg::WorktreeRemoved { id, .. } => Some(*id),
-            ServerMsg::PortList { id, .. } | ServerMsg::UsageId { id, .. } => Some(*id),
-            ServerMsg::ChatWatching { id, .. }
+            | ServerMsg::SessionsEnded { id, .. }
+            | ServerMsg::Ran { id, .. }
+            | ServerMsg::Text { id, .. }
+            | ServerMsg::Caller { id, .. }
+            | ServerMsg::MovedPrivate { id, .. }
+            | ServerMsg::WatchingNearby { id }
+            | ServerMsg::WorktreeList { id, .. }
+            | ServerMsg::WorktreeRemoved { id, .. }
+            | ServerMsg::PortList { id, .. }
+            | ServerMsg::UsageId { id, .. }
+            | ServerMsg::ChatWatching { id, .. }
             | ServerMsg::ChatPosted { id, .. }
             | ServerMsg::ChatKeyPackage { id, .. }
             | ServerMsg::ChatRefused { id, .. } => Some(*id),
-            ServerMsg::Error { id, .. } | ServerMsg::Snapshot { id, .. } => *id,
-            ServerMsg::Forwarding(told) => told.id(),
-            ServerMsg::Event { .. }
-            | ServerMsg::Missed
-            | ServerMsg::Output(_)
-            | ServerMsg::Screen(_)
-            | ServerMsg::Presence(_)
-            | ServerMsg::ControlRequested { .. }
-            | ServerMsg::ScreenApproximate
-            | ServerMsg::Exited { .. }
-            | ServerMsg::Lost
-            | ServerMsg::Closed
-            | ServerMsg::ExecOutput { .. }
-            | ServerMsg::Data(_)
-            | ServerMsg::Credit { .. }
-            | ServerMsg::ExecEnded(_)
-            | ServerMsg::ReadEnded { .. }
-            | ServerMsg::Written { .. }
-            | ServerMsg::Failed { .. }
-            | ServerMsg::PairCode(_)
-            | ServerMsg::PairConfirmed
-            | ServerMsg::PairEnded(_)
-            | ServerMsg::PairClosed { .. }
-            | ServerMsg::PairNotice { .. }
-            | ServerMsg::JoinAsked { .. }
-            | ServerMsg::JoinEnded { .. }
-            | ServerMsg::InviteEnded { .. }
-            | ServerMsg::History { .. }
-            | ServerMsg::AskEnded { .. }
-            | ServerMsg::AskWithdrawn { .. }
-            | ServerMsg::ControlMoved(_)
-            | ServerMsg::Notice(_)
-            | ServerMsg::InviteOver { .. }
-            | ServerMsg::AccessChanged
-            | ServerMsg::AgentStatus(_)
-            | ServerMsg::HistoryAdded { .. }
-            | ServerMsg::TakenPrivate { .. }
-            | ServerMsg::NearbyFound(_)
-            | ServerMsg::NearbyGone { .. }
-            | ServerMsg::NearbyEnded { .. }
-            | ServerMsg::Release { .. }
-            | ServerMsg::HomeRelay { .. }
-            | ServerMsg::ChatItem(_)
-            | ServerMsg::ChatNews(_)
-            | ServerMsg::ChatEnded(_)
-            | ServerMsg::ChatAgain(_)
-            | ServerMsg::LetInNoMore { .. }
-            | ServerMsg::DirectPaths { .. }
-            | ServerMsg::FilesNotRead(_)
-            | ServerMsg::InputMode(_) => None,
+            _ => None,
         }
     }
 

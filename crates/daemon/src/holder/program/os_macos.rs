@@ -41,6 +41,11 @@ pub fn started(pid: u32) -> Option<u64> {
     Some(i.pbi_start_tvsec * 1_000_000 + i.pbi_start_tvusec)
 }
 
+/// A stopped foreground job still owns its group but cannot supply a live chat.
+pub fn running(pid: u32) -> bool {
+    info(pid).is_some_and(|i| matches!(i.pbi_status, libc::SRUN | libc::SSLEEP))
+}
+
 /// The foreground process group of `pid`'s controlling terminal
 /// (`e_tpgid`), if it has one.
 pub fn foreground_group(pid: u32) -> Option<u32> {
@@ -105,19 +110,152 @@ pub fn arguments(pid: u32) -> Option<Vec<Vec<u8>>> {
     Some(args)
 }
 
+const PROC_PIDREGIONPATHINFO: libc::c_int = 8;
+const VM_PROT_EXECUTE: u32 = 0x04;
+const MAX_CHECKED_REGIONS: usize = 8192;
+
+/// Exact `<sys/proc_info.h>` layout (`struct proc_regioninfo`, matches `libc 0.2.192`).
+#[repr(C)]
+struct ProcRegionInfo {
+    pri_protection: u32,
+    pri_max_protection: u32,
+    pri_inheritance: u32,
+    pri_flags: u32,
+    pri_offset: u64,
+    pri_behavior: u32,
+    pri_user_wired_count: u32,
+    pri_user_tag: u32,
+    pri_pages_resident: u32,
+    pri_pages_shared_now_private: u32,
+    pri_pages_swapped_out: u32,
+    pri_pages_dirtied: u32,
+    pri_ref_count: u32,
+    pri_shadow_depth: u32,
+    pri_share_mode: u32,
+    pri_private_pages_resident: u32,
+    pri_shared_pages_resident: u32,
+    pri_obj_id: u32,
+    pri_depth: u32,
+    pri_address: u64,
+    pri_size: u64,
+}
+
+/// Exact `<sys/proc_info.h>` layout (`struct proc_regionwithpathinfo`).
+#[repr(C)]
+struct ProcRegionWithPathInfo {
+    prp_prinfo: ProcRegionInfo,
+    prp_vip: libc::vnode_info_path,
+}
+
+fn incarnation(pid: u32) -> Option<(u64, Vec<u8>)> {
+    Some((started(pid)?, executable(pid)?))
+}
+
+/// Complete, non-truncated `KERN_PROCARGS2` arguments bracketed by the
+/// process's start timestamp and loaded executable path.
+pub(super) fn checked_arguments(pid: u32) -> Option<Vec<Vec<u8>>> {
+    let before = incarnation(pid)?;
+    let raw = libc::c_int::try_from(pid).ok()?;
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, raw];
+    let mut size: usize = 0;
+    // SAFETY: size-only query with null output pointer.
+    let probe = unsafe { libc::sysctl(name.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) };
+    if probe != 0 || size == 0 || size > MOST_ARGUMENTS {
+        return None;
+    }
+    let mut buf = vec![0u8; size.saturating_add(4096).min(MOST_ARGUMENTS + 1)];
+    let mut len = buf.len();
+    // SAFETY: `name` has 3 entries; `buf` is valid for `len` bytes.
+    let read =
+        unsafe { libc::sysctl(name.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    if read != 0 || len == 0 || len >= buf.len() || incarnation(pid).as_ref() != Some(&before) {
+        return None;
+    }
+    super::source::image::parse_checked_procargs2(&buf[..len])
+}
+
+/// Loaded main-executable vnode metadata obtained directly from kernel
+/// `PROC_PIDREGIONPATHINFO` (matching `proc_pidpath` with `VM_PROT_EXECUTE`),
+/// bracketed by start timestamp and executable path without userspace `stat`.
+pub(super) fn checked_executable(pid: u32) -> Option<super::source::image::FileIdentity> {
+    let before = incarnation(pid)?;
+    let raw = libc::c_int::try_from(pid).ok()?;
+    let mut address: u64 = 0;
+    let mut matched: Option<super::source::image::FileIdentity> = None;
+    for _ in 0..MAX_CHECKED_REGIONS {
+        let Some(region) = next_region(raw, address) else { break };
+        if let Some(identity) = matching_exec_identity(&region, &before.1)? {
+            if matched.as_ref().is_some_and(|prev| prev != &identity) {
+                return None;
+            }
+            matched = Some(identity);
+        }
+        let next = region.prp_prinfo.pri_address.checked_add(region.prp_prinfo.pri_size).filter(|&n| n > address);
+        let Some(next) = next else { break };
+        address = next;
+    }
+    (incarnation(pid).as_ref() == Some(&before)).then_some(matched).flatten()
+}
+
+fn next_region(raw: libc::c_int, address: u64) -> Option<ProcRegionWithPathInfo> {
+    let size = libc::c_int::try_from(std::mem::size_of::<ProcRegionWithPathInfo>()).ok()?;
+    // SAFETY: zeroed plain-data struct for proc_pidinfo to populate.
+    let mut region: ProcRegionWithPathInfo = unsafe { std::mem::zeroed() };
+    // SAFETY: `region` is valid for `size` bytes.
+    let got = unsafe { libc::proc_pidinfo(raw, PROC_PIDREGIONPATHINFO, address, (&raw mut region).cast(), size) };
+    (got == size).then_some(region)
+}
+
+fn matching_exec_identity(
+    region: &ProcRegionWithPathInfo,
+    pidpath: &[u8],
+) -> Option<Option<super::source::image::FileIdentity>> {
+    if (region.prp_prinfo.pri_protection & VM_PROT_EXECUTE) == 0
+        || c_bytes(region.prp_vip.vip_path.as_flattened()) != pidpath
+    {
+        return Some(None);
+    }
+    Some(Some(vinfo_identity(&region.prp_vip.vip_vi.vi_stat)?))
+}
+
+fn vinfo_identity(stat: &libc::vinfo_stat) -> Option<super::source::image::FileIdentity> {
+    let is_regular = (u32::from(stat.vst_mode) & u32::from(libc::S_IFMT)) == u32::from(libc::S_IFREG);
+    if !is_regular || stat.vst_ino == 0 {
+        return None;
+    }
+    let len = u64::try_from(stat.vst_size).ok()?;
+    Some(super::source::image::FileIdentity::from_raw([
+        u64::from(stat.vst_dev),
+        stat.vst_ino,
+        len,
+        stat.vst_mtime as u64,
+        stat.vst_mtimensec as u64,
+        stat.vst_ctime as u64,
+        stat.vst_ctimensec as u64,
+        u64::from(stat.vst_mode),
+    ]))
+}
+
 /// Its folder (`PROC_PIDVNODEPATHINFO`).
 pub fn folder(pid: u32) -> Option<Vec<u8>> {
+    let path = c_bytes(current_directory(pid)?.vip_path.as_flattened());
+    (!path.is_empty()).then_some(path)
+}
+
+/// The cwd vnode itself, independently of the path it used to have.
+pub fn folder_identity(pid: u32) -> Option<(u64, u64)> {
+    let stat = current_directory(pid)?.vip_vi.vi_stat;
+    Some((u64::from(stat.vst_dev), stat.vst_ino))
+}
+
+fn current_directory(pid: u32) -> Option<libc::vnode_info_path> {
     let raw = libc::c_int::try_from(pid).ok()?;
     // SAFETY: a zeroed plain-data struct for proc_pidinfo to fill.
     let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
     let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_vnodepathinfo>()).ok()?;
     // SAFETY: `info` is valid for `size` bytes.
     let got = unsafe { libc::proc_pidinfo(raw, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut info).cast(), size) };
-    if got != size {
-        return None;
-    }
-    let path = c_bytes(info.pvi_cdir.vip_path.as_flattened());
-    (!path.is_empty()).then_some(path)
+    (got == size).then_some(info.pvi_cdir)
 }
 
 pub fn is_file(pid: u32, path: &[u8]) -> bool {

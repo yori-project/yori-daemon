@@ -36,6 +36,7 @@ pub(crate) struct Settings {
     pub binary: Option<std::path::PathBuf>,
     /// Who starts its daemon (`MachineBuilder::started_by_its_service_manager`).
     pub started_by: StartedBy,
+    pub shell: Option<std::path::PathBuf>,
 }
 
 /// The variable a `yori` reads the place it fetches releases from from.
@@ -59,6 +60,10 @@ pub(crate) fn path_for(home: &Path) -> String {
 }
 
 impl Settings {
+    pub(super) fn shell(&self) -> &Path {
+        self.shell.as_deref().unwrap_or(Path::new("/bin/sh"))
+    }
+
     pub(super) fn text(&self) -> String {
         let mut text = String::from(
             "# Written by the scenario harness: this machine's daemon listens on\n\

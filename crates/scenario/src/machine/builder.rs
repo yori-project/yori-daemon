@@ -23,6 +23,7 @@ impl<'w> MachineBuilder<'w> {
             without: Vec::new(),
             binary: None,
             started_by: StartedBy::Yori,
+            shell: None,
         }
     }
 
@@ -59,6 +60,13 @@ impl<'w> MachineBuilder<'w> {
         self
     }
 
+    /// Select an absolute executable fixture shell for this machine's processes.
+    /// The default is `/bin/sh`; the selection survives daemon restarts.
+    pub fn shell(mut self, shell: &Path) -> Self {
+        self.shell = Some(shell.to_owned());
+        self
+    }
+
     /// Its daemon is started as its service manager starts it (`yori daemon
     /// --service`, as the user unit or launch agent `yori connect` writes
     /// runs it), the first time and every time after: asked to restart,
@@ -81,7 +89,7 @@ impl<'w> IntoFuture for MachineBuilder<'w> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let MachineBuilder { world, name, added, idle_timeout, without, binary, started_by } = self;
+            let MachineBuilder { world, name, added, idle_timeout, without, binary, started_by, shell } = self;
             let mut what =
                 added.as_ref().map_or_else(|| "starts (yori daemon)".to_string(), |added| added.says.clone());
             if let Some(d) = idle_timeout {
@@ -98,7 +106,7 @@ impl<'w> IntoFuture for MachineBuilder<'w> {
             }
             let steps = world.steps();
             let settings =
-                Settings { idle_timeout, lan: None, without, relay: None, releases: None, binary, started_by };
+                Settings { idle_timeout, lan: None, without, relay: None, releases: None, binary, started_by, shell };
             steps.record(&name, what, world.add_machine(&name, added, settings)).await
         })
     }

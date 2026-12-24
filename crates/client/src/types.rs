@@ -235,7 +235,7 @@ pub struct StartTerminal {
     pub conversation: Option<Conversation>,
 }
 
-/// A terminal [`crate::Client::start`] started, and its session.
+/// The terminal and session listed after [`crate::Client::start`] or [`crate::Client::fork_conversation`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Started {
     /// The session it is in.

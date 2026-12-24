@@ -10,8 +10,22 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use yori_proto::holder::{self as hp, ToHolder};
 
+#[cfg(test)]
+mod tests;
+
 /// A holder's answer to come to a start: begun, or why not.
 pub type Answer = oneshot::Receiver<Result<Begun, String>>;
+
+pub(super) struct PendingStart {
+    answer: oneshot::Sender<Result<Begun, String>>,
+    _folder: Option<Arc<std::fs::File>>,
+}
+
+impl PendingStart {
+    pub(super) fn send(self, answer: Result<Begun, String>) -> Result<(), Result<Begun, String>> {
+        self.answer.send(answer)
+    }
+}
 
 impl Link {
     /// An id for a program to start here ([`Link::spawn_as`]), never
@@ -44,12 +58,23 @@ impl Link {
 
     /// Ask the holder to start a program as `id`, which [`Link::reserve`]
     /// gave; returns the answer to come.
-    pub fn spawn_as(&self, id: u64, mut spawn: ToHolder) -> Result<Answer> {
-        if let ToHolder::Spawn { id: slot, .. } = &mut spawn {
-            *slot = id;
+    pub fn spawn_as(&self, id: u64, spawn: ToHolder) -> Result<Answer> {
+        self.spawn_pinned(id, spawn, None)
+    }
+
+    pub(crate) fn spawn_pinned(
+        &self,
+        id: u64,
+        mut spawn: ToHolder,
+        folder: Option<Arc<std::fs::File>>,
+    ) -> Result<Answer> {
+        match &mut spawn {
+            ToHolder::Spawn { id: slot, .. } => *slot = id,
+            ToHolder::SpawnChecked { spawn, .. } => spawn.id = id,
+            _ => bail!("only a spawn request can start a terminal"),
         }
         let mut inner = self.inner.lock().unwrap();
-        let answer = Self::awaited(&mut inner, id)?;
+        let answer = Self::awaited(&mut inner, id, folder)?;
         let _ = self.out.send(spawn);
         Ok(answer)
     }
@@ -59,16 +84,16 @@ impl Link {
     /// connection that breaks before the holder reads a start.
     #[cfg(feature = "test-hooks")]
     pub fn spawn_lost(&self, id: u64) -> Result<Answer> {
-        Self::awaited(&mut self.inner.lock().unwrap(), id)
+        Self::awaited(&mut self.inner.lock().unwrap(), id, None)
     }
 
     /// The answer to come for program `id`, while the holder isn't closing.
-    fn awaited(inner: &mut Inner, id: u64) -> Result<Answer> {
+    fn awaited(inner: &mut Inner, id: u64, folder: Option<Arc<std::fs::File>>) -> Result<Answer> {
         if inner.closed {
             bail!("the holder is closing");
         }
         let (tx, rx) = oneshot::channel();
-        inner.pending.insert(id, tx);
+        inner.pending.insert(id, PendingStart { answer: tx, _folder: folder });
         Ok(rx)
     }
 
@@ -99,7 +124,7 @@ impl Link {
         }
         let (started, started_rx) = oneshot::channel();
         let (tx, rx) = mpsc::unbounded_channel();
-        inner.pending.insert(id, started);
+        inner.pending.insert(id, PendingStart { answer: started, _folder: None });
         inner.execs.insert(id, ExecRoute { tx, sent: [0; 2], cut: [false; 2] });
         let _ = self.out.send(exec);
         if let Some(stdin) = stdin {

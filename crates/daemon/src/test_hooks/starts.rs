@@ -32,11 +32,17 @@ pub(super) struct StartWaits {
     lose_next_spawn: AtomicBool,
     /// The next sweep of records stops before it takes them.
     before_sweeping: Mutex<Option<Arc<HoldEnded>>>,
+    before_checked_spawn: Mutex<Option<Arc<HoldEnded>>>,
     /// How many sweeps of records have finished.
     swept: watch::Sender<u64>,
 }
 
 impl Stops {
+    pub(crate) fn before_checked_spawn(&self) {
+        #[cfg(feature = "test-hooks")]
+        held(&self.starts.before_checked_spawn, HoldEnded::hold);
+    }
+
     /// A call from a terminal waits for its start to settle.
     pub(crate) fn caller_waits_for_start(&self) {
         #[cfg(feature = "test-hooks")]
@@ -68,14 +74,20 @@ impl Daemon {
     /// unless a test asked that the request be lost as the connection
     /// breaks, before the holder reads it
     /// ([`Daemon::lose_next_start_with_its_holder`]).
-    pub(crate) fn ask_spawn(&self, link: &Arc<Link>, id: u64, spawn: ToHolder) -> Result<link::Answer> {
+    pub(crate) fn ask_spawn(
+        &self,
+        link: &Arc<Link>,
+        id: u64,
+        spawn: ToHolder,
+        folder: Option<Arc<std::fs::File>>,
+    ) -> Result<link::Answer> {
         #[cfg(feature = "test-hooks")]
         if self.stops.starts.lose_next_spawn.swap(false, Ordering::SeqCst) {
             let answer = link.spawn_lost(id)?;
             self.holder_gone(link, "a test broke it before the holder read a start");
             return Ok(answer);
         }
-        link.spawn_as(id, spawn)
+        link.spawn_pinned(id, spawn, folder)
     }
 }
 
@@ -84,6 +96,11 @@ impl Daemon {
     /// How many calls from a terminal have waited for its start to settle.
     pub fn callers_waited_for_start(&self) -> watch::Receiver<u64> {
         self.stops.starts.waited.subscribe()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_before_checked_spawn(&self) -> Arc<HoldEnded> {
+        set(&self.stops.starts.before_checked_spawn)
     }
 
     /// How many calls from a terminal were refused at their greeting, their

@@ -1,6 +1,6 @@
 //! A separate pair of observations per launch. Only the holder writes the active one.
 
-use super::{Active, Report};
+use super::{Active, ForkOrigin, Report};
 use crate::holder::sweep::TokenHash;
 use anyhow::Result;
 use serde::{Serialize, de::DeserializeOwned};
@@ -11,8 +11,11 @@ use yori_net::fs::{Read, read_capped, write_private};
 
 const LIMIT: u64 = 1024;
 
+/// Private observation paths and the exclusion held for the lifetime of a launch.
 pub(crate) struct Files {
     base: PathBuf,
+    /// The launch's private parent, independent of the current foreground program.
+    pub(super) exclusion: Option<ForkOrigin>,
 }
 
 fn dir(home: &Path) -> PathBuf {
@@ -24,8 +27,19 @@ fn key(hash: TokenHash) -> String {
 }
 
 impl Files {
-    pub(crate) fn new(home: &Path, hash: TokenHash) -> Self {
-        Self { base: dir(home).join(key(hash)) }
+    /// Open a launch's observations for reading or hook reporting.
+    pub(super) fn new(home: &Path, hash: TokenHash) -> Self {
+        Self { base: dir(home).join(key(hash)), exclusion: None }
+    }
+
+    /// The holder's writer retains lineage even after the first program changes.
+    pub(crate) fn for_launch(
+        home: &Path,
+        hash: TokenHash,
+        command: &[String],
+        env: &[(String, String)],
+    ) -> Result<Self> {
+        Ok(Self { exclusion: ForkOrigin::launch(command, env)?, ..Self::new(home, hash) })
     }
 
     pub(super) fn active(&self) -> Option<Active> {

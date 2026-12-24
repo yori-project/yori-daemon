@@ -3,6 +3,7 @@
 
 use super::output::{Watching, pump};
 use super::{Descendants, Held, Holder, NUDGE_PAUSE, exec, size_ok, spawn, sweep};
+mod starting;
 use crate::TaskGuard;
 use anyhow::{Context as _, Result};
 use portable_pty::PtySize;
@@ -11,8 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use yori_proto::holder::{self as hp, FromHolder, ToHolder};
-use yori_vt::{MAX_COLS, MAX_ROWS};
+use yori_proto::holder::{FromHolder, ToHolder};
 
 impl Holder {
     pub(super) async fn handle(
@@ -21,49 +21,29 @@ impl Holder {
         conn: u64,
         out: &mpsc::Sender<FromHolder>,
         pumps: &mut BTreeMap<u64, TaskGuard>,
-        first: &mut BTreeMap<u64, Watching>,
+        first: &Arc<std::sync::Mutex<BTreeMap<u64, Watching>>>,
     ) -> Result<()> {
         match msg {
             ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows } => {
-                let reply = if !size_ok(cols, rows) {
-                    FromHolder::SpawnFailed {
-                        id,
-                        reason: format!("{cols}x{rows} is outside 1x1 to {MAX_COLS}x{MAX_ROWS}"),
-                    }
-                } else if self.terminals.lock().unwrap().contains_key(&id) || self.exec(id).is_some() {
-                    FromHolder::SpawnFailed { id, reason: format!("terminal {id} already exists") }
-                } else {
-                    let ending = Descendants { token: sweep::token_in(&env), spare: self.daemons.clone() };
-                    let holder = self.clone();
-                    let spawn = move || {
-                        let program = spawn::Program { argv, cwd, env };
-                        Held::spawn(id, name, command, program, cols, rows, ending, &holder)
-                    };
-                    match tokio::task::spawn_blocking(spawn).await.context("starting the program")? {
-                        Ok(held) => {
-                            let pid = held.pid;
-                            if let (Some(watch), Some(cgroup)) = (&self.capping.watch, &held.cgroup) {
-                                watch.watch(id, cgroup);
-                            }
-                            let started = hp::Started {
-                                id,
-                                pid,
-                                started: sweep::Session::of_program(pid).started,
-                                cgroup: held.cgroup.as_ref().map(|c| c.dir().to_path_buf()),
-                            };
-                            first.insert(id, Watching::spawned(&held));
-                            let folder = held.started_in.clone();
-                            self.terminals.lock().unwrap().insert(id, held);
-                            FromHolder::Started { started, folder }
-                        }
-                        Err(e) => FromHolder::SpawnFailed { id, reason: format!("{e:#}") },
-                    }
+                let program = spawn::Program { argv, cwd, env, checks: None };
+                let launch = spawn::Launch { id, name, command, program, size: (cols, rows) };
+                self.start_requested(launch, out, first).await?;
+            }
+            ToHolder::SpawnChecked { spawn, checks } => {
+                let program = spawn::Program {
+                    argv: Some(spawn.argv),
+                    cwd: Some(spawn.cwd),
+                    env: spawn.env,
+                    checks: Some(*checks),
                 };
-                let spawned = matches!(reply, FromHolder::Started { .. });
-                out.send(reply).await?;
-                if spawned {
-                    out.send(FromHolder::Limits(self.limits())).await?;
-                }
+                let launch = spawn::Launch {
+                    id: spawn.id,
+                    name: spawn.name,
+                    command: spawn.command,
+                    program,
+                    size: (spawn.cols, spawn.rows),
+                };
+                self.start_checked_background(launch, conn, out.clone(), first.clone()).await?;
             }
             ToHolder::Input { id, bytes } => {
                 if let Some(t) = self.get(id) {
@@ -81,38 +61,17 @@ impl Holder {
                     }
                 }
             }
-            ToHolder::Kill { id } => {
-                if let Some(t) = self.get(id) {
-                    let mut ending = t.ending.lock().unwrap();
-                    if ending.is_none() {
-                        let grace = *self.kill_grace.lock().unwrap();
-                        *ending = Some(TaskGuard::spawn(end(t.clone(), grace)));
-                    }
-                } else if let Some(e) = self.exec(id) {
-                    e.kill();
-                }
-            }
+            ToHolder::Kill { id } => self.kill_requested(id),
             ToHolder::Watch { id, from } => {
                 if let Some(t) = self.get(id) {
-                    let first = first.remove(&id);
+                    let first = first.lock().unwrap().remove(&id);
                     // Counted from this message on: what this connection
                     // sends after its `Watch` is told, every byte of it.
                     let written = t.written.load(Ordering::Acquire);
                     pumps.insert(id, TaskGuard::spawn(pump(t, from, out.clone(), first, written)));
                 }
             }
-            ToHolder::Forget { id } => {
-                pumps.remove(&id);
-                first.remove(&id);
-                let removed = self.terminals.lock().unwrap().remove(&id);
-                if let Some(t) = removed {
-                    // Normally it has ended already; if not, it ends now.
-                    t.signal(libc::SIGHUP);
-                }
-                if self.is_empty() {
-                    self.finished.send_replace(true);
-                }
-            }
+            ToHolder::Forget { id } => self.forget_requested(id, pumps, first),
             ToHolder::Retire => {
                 if self.is_empty() {
                     self.finished.send_replace(true);
@@ -129,7 +88,7 @@ impl Holder {
             ToHolder::Release { id } => {
                 // The daemon won't watch it: it runs on now. A pump (a
                 // `Watch` already sent) keeps its own flow control.
-                first.remove(&id);
+                first.lock().unwrap().remove(&id);
             }
             ToHolder::Exec { id, argv, cwd, env, stdin } => {
                 let reply = if self.terminals.lock().unwrap().contains_key(&id) || self.exec(id).is_some() {

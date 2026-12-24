@@ -6,6 +6,7 @@ use crate::conversation;
 use crate::grant_checks::{check_command, check_folder};
 use crate::session::Sessions;
 use crate::sessions_saved::StartedAs;
+use crate::start_terminal::StartProgram;
 use crate::terminal::held_size;
 use crate::{Daemon, session};
 use anyhow::{Result, bail};
@@ -42,7 +43,7 @@ impl Daemon {
         let started =
             StartedAs { by: conn.starter(), name: conn.name.clone(), parent: None, outlive: false, conversation };
         let _written = self.write_down(&place, &command, &cwd, keep, &started).await?;
-        let t = self.start_for(place, conn, command, cwd, cols, rows, keep).await?;
+        let t = self.start_for(place, conn, StartProgram::new(command, cwd, (cols, rows), keep)).await?;
         Ok(ServerMsg::Created { id, terminal: t.address() })
     }
 
@@ -68,7 +69,7 @@ impl Daemon {
         let started =
             StartedAs { by: conn.starter(), name: conn.name.clone(), parent: None, outlive: false, conversation };
         let _written = self.write_down(&place, &command, &cwd, keep, &started).await?;
-        let t = self.start_for(place, conn, command, cwd, cols, rows, keep).await?;
+        let t = self.start_for(place, conn, StartProgram::new(command, cwd, (cols, rows), keep)).await?;
         Ok(ServerMsg::Created { id, terminal: t.address() })
     }
 

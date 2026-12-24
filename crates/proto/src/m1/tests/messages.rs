@@ -11,6 +11,7 @@
 //! cycles across earlier turns of its inner enums.
 
 use super::{FIRST, golden_of};
+use crate::capability::FORK_CONVERSATION_SINCE;
 use crate::m1::areas;
 use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
 use crate::{ClientMsg, DaemonStatus, ServerMsg};
@@ -21,7 +22,7 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 7] = [
+const ADDED: [(&str, &str); 10] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
@@ -29,6 +30,9 @@ const ADDED: [(&str, &str); 7] = [
     ("PortList", "0.1.7"),
     ("InputMode", "0.1.11"),
     ("UsageId", "0.1.29"),
+    ("ForkConversation", FORK_CONVERSATION_SINCE),
+    ("ForkCreated", FORK_CONVERSATION_SINCE),
+    ("ForkUncertain", FORK_CONVERSATION_SINCE),
 ];
 
 /// Each change an event tells that was added to the major after its first
@@ -36,7 +40,7 @@ const ADDED: [(&str, &str); 7] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 7] = [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9", "0.1.11", "0.1.29"];
+const RELEASES: [&str; 8] = [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9", "0.1.11", "0.1.29", FORK_CONVERSATION_SINCE];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
 /// release from the one that added the message on: each holds the samples
@@ -62,9 +66,12 @@ fn kept(added: &str, file: &str, frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
 #[test]
 fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
     let mut carried = Vec::new();
-    for (number, name) in variant_names::<ClientMsg>().iter().enumerate() {
-        let samples: Vec<ClientMsg> =
-            samples_of_variant(number).into_iter().map(super::files::asked_within_a_second).collect();
+    let sampled = variant_names::<ClientMsg>().iter().enumerate().map(|(number, &name)| {
+        (name, samples_of_variant(number).into_iter().map(super::files::asked_within_a_second).collect::<Vec<_>>())
+    });
+    // Legacy must reject a fork in both directions, so serde cannot sample it.
+    let fork = ClientMsg::ForkConversation { id: 9, terminal: crate::id_address(41), cols: 132, rows: 43, keep: true };
+    for (name, samples) in sampled.chain([("ForkConversation", vec![fork])]) {
         let frames: Vec<Vec<u8>> =
             samples.iter().filter_map(|msg| encode_client(channel(msg.is_request()), msg)).collect();
         if frames.is_empty() {
@@ -78,7 +85,7 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
             let read: Vec<ClientMsg> = kept(added, &file, &frames).iter().map(|frame| asked(&file, frame)).collect();
             assert_eq!(read, samples, "{file}: read otherwise");
         }
-        carried.push(*name);
+        carried.push(name);
     }
     assert_eq!(sorted(carried), sorted(areas::carried().0));
 }
@@ -86,9 +93,14 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
 #[test]
 fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
     let mut carried = Vec::new();
-    for (number, name) in variant_names::<ServerMsg>().iter().enumerate() {
-        let samples: Vec<ServerMsg> =
-            samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect();
+    let sampled = variant_names::<ServerMsg>().iter().enumerate().map(|(number, &name)| {
+        (name, samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect::<Vec<_>>())
+    });
+    let added = [
+        ("ForkCreated", vec![ServerMsg::ForkCreated { id: 9, session: 21, terminal: 22 }]),
+        ("ForkUncertain", vec![ServerMsg::ForkUncertain { id: 9 }]),
+    ];
+    for (name, samples) in sampled.chain(added) {
         if samples.iter().all(|msg| encode_server(channel(msg.id().is_some()), msg).is_none()) {
             continue;
         }
@@ -100,7 +112,7 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
             let said: Vec<ServerMsg> = samples.into_iter().map(as_major_1_says).collect();
             assert_eq!(read, said, "{file}: read otherwise");
         }
-        carried.push(*name);
+        carried.push(name);
     }
     assert_eq!(sorted(carried), sorted(areas::carried().1));
 }

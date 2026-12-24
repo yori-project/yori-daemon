@@ -12,7 +12,7 @@ use super::Person;
 use crate::Machine;
 use crate::client::{self, Reply, Transfer, TransferEnd};
 use crate::wait::{Expect, PROCESS_TIMEOUT};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::Bytes;
 use yori_proto::{ClientMsg, ExecEnd, MAX_EXEC_OUTPUT};
 
@@ -33,15 +33,16 @@ impl std::fmt::Display for Run {
 }
 
 /// Every command a person runs gets a clean, known environment: the
-/// machine's scratch home and `/bin/sh` as its login shell, so nothing
+/// machine's scratch home and selected login shell, so nothing
 /// depends on whose machine runs the scenario.
-fn clean_env(machine: &Machine) -> Vec<(String, String)> {
+fn clean_env(machine: &Machine) -> Result<Vec<(String, String)>> {
     let home = machine.home().display().to_string();
-    vec![
+    let shell = machine.shell().to_str().context("remote exec needs a UTF-8 fixture shell path")?;
+    Ok(vec![
         ("HOME".into(), home),
-        ("SHELL".into(), "/bin/sh".into()),
+        ("SHELL".into(), shell.into()),
         ("PATH".into(), crate::machine::path_for(machine.home())),
-    ]
+    ])
 }
 
 // Steps.
@@ -72,11 +73,12 @@ impl Person {
         self.step(said, async {
             let c = self.client_on(machine)?;
             self.begin_step();
+            let environment = clean_env(machine)?;
             let exec = |id| ClientMsg::Exec {
                 id,
                 argv: argv.iter().map(|a| a.to_string()).collect(),
                 cwd: None,
-                env: clean_env(machine),
+                env: environment,
                 stdin: stdin.map(|s| Bytes::copy_from_slice(s.as_bytes())),
                 timeout,
             };
@@ -105,14 +107,8 @@ impl Person {
             let c = self.protocol()?;
             self.begin_step();
             let argv = argv.iter().map(|a| a.to_string()).collect();
-            c.send_request(|id| ClientMsg::Exec {
-                id,
-                argv,
-                cwd: None,
-                env: clean_env(machine),
-                stdin: None,
-                timeout: None,
-            })?;
+            let environment = clean_env(machine)?;
+            c.send_request(|id| ClientMsg::Exec { id, argv, cwd: None, env: environment, stdin: None, timeout: None })?;
             Ok(())
         })
         .await

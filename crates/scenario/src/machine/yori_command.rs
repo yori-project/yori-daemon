@@ -30,7 +30,7 @@ impl Machine {
             .env("YORI_HOME", home)
             .env("HOME", home)
             .env("PATH", "/usr/bin:/bin")
-            .env("SHELL", "/bin/sh")
+            .env("SHELL", self.shell())
             .current_dir(home)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -88,24 +88,7 @@ impl Machine {
             bail!("{}'s daemon isn't running, so the harness can't run yori there", self.name());
         }
         let bin = crate::paths::yori_binary().await?;
-        let home = self.home();
-        let run = tokio::process::Command::new(&bin)
-            .args(&args)
-            .env_clear()
-            // The short timers, as the harness (`yori_proto::timers`), and the mark
-            // of a test's daemon, which alone takes them.
-            .envs(yori_proto::timers::pass_on())
-            .env(yori_proto::test_started::TEST_STARTED_VAR, "1")
-            .envs(self.releases_env())
-            .envs(env)
-            .env("YORI_HOME", home)
-            .env("HOME", home)
-            .env("PATH", path_for(home))
-            .env("SHELL", "/bin/sh")
-            .current_dir(home)
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
+        let run = self.yori_command(&bin, &args, env).output();
         let shown = format!("yori {}", args.join(" "));
         let out = match tokio::time::timeout(within, run).await {
             Ok(out) => out.with_context(|| format!("running {shown} on {}", self.name()))?,
@@ -116,6 +99,33 @@ impl Machine {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         })
+    }
+
+    pub(super) fn yori_command(
+        &self,
+        bin: &std::path::Path,
+        args: &[String],
+        env: Vec<(String, String)>,
+    ) -> tokio::process::Command {
+        let home = self.home();
+        let mut command = tokio::process::Command::new(bin);
+        command
+            .args(args)
+            .env_clear()
+            // The short timers, as the harness (`yori_proto::timers`), and the mark
+            // of a test's daemon, which alone takes them.
+            .envs(yori_proto::timers::pass_on())
+            .env(yori_proto::test_started::TEST_STARTED_VAR, "1")
+            .envs(self.releases_env())
+            .envs(env)
+            .env("YORI_HOME", home)
+            .env("HOME", home)
+            .env("PATH", path_for(home))
+            .env("SHELL", self.shell())
+            .current_dir(home)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        command
     }
 }
 

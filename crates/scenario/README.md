@@ -22,6 +22,14 @@ here too (`crate_checks`), so the rules live once.
 
 ## The ends
 
+Process machines default to `/bin/sh`. Tests that must avoid login profiles can
+select an absolute executable with `w.machine("studio").shell(&fixture_path)`.
+The selection follows startup, restart and harness yori commands. Added machine
+kinds receive the explicit option in `AddedStart.shell` and must honor it or
+refuse it without mutating the process-global environment.
+This unpublished `AddedStart` field requires downstream exhaustive literals and
+patterns to be updated; it is not a Rust source-compatible struct extension.
+
 - **The daemon's end**, `crates/daemon-scenarios` (`yori-scenario` runner):
   in-process machines, the run's relay, and every scenario without app
   people.

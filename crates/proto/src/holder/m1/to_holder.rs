@@ -30,13 +30,25 @@ pub fn decode_to_holder(frame: &[u8]) -> Result<Received<ToHolder>> {
 
 /// `msg` as its envelope's case.
 fn message(msg: ToHolder) -> Message {
-    // One match, a line a case over flat enums: it reads clearest, and the compiler checks no case is missed.
     match msg {
+        ToHolder::SpawnChecked { spawn, checks } => Message::CheckedSpawn(super::checked::spawn_to(spawn, *checks)),
         ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows } => {
             let argv = argv.map(|args| wire::Argv { args: bytes_of_texts(&args) });
             let (cols, rows, env, cwd) = (cols.into(), rows.into(), variables(env), cwd.map(String::into_bytes));
             Message::Spawn(wire::Spawn { id, name, command, argv, cwd, env, cols, rows })
         }
+        ToHolder::Exec { id, argv, cwd, env, stdin } => {
+            let (argv, cwd) = (bytes_of_texts(&argv), cwd.map(String::into_bytes));
+            Message::Exec(wire::Exec { id, argv, cwd, env: variables(env), stdin })
+        }
+        ToHolder::EndInput { id } => Message::EndInput(wire::EndInput { id }),
+        ToHolder::Retire => Message::Retire(wire::Retire {}),
+        other => terminal_message(other),
+    }
+}
+
+fn terminal_message(msg: ToHolder) -> Message {
+    match msg {
         ToHolder::Input { id, bytes } => Message::Input(wire::Input { id, bytes }),
         ToHolder::Resize { id, cols, rows } => {
             Message::Resize(wire::Resize { id, cols: cols.into(), rows: rows.into() })
@@ -44,37 +56,39 @@ fn message(msg: ToHolder) -> Message {
         ToHolder::Kill { id } => Message::Kill(wire::Kill { id }),
         ToHolder::Watch { id, from } => Message::Watch(wire::Watch { id, from }),
         ToHolder::Forget { id } => Message::Forget(wire::Forget { id }),
-        ToHolder::Retire => Message::Retire(wire::Retire {}),
         ToHolder::Nudge { id } => Message::Nudge(wire::Nudge { id }),
         ToHolder::Release { id } => Message::Release(wire::Release { id }),
-        ToHolder::Exec { id, argv, cwd, env, stdin } => {
-            let (argv, cwd) = (bytes_of_texts(&argv), cwd.map(String::into_bytes));
-            Message::Exec(wire::Exec { id, argv, cwd, env: variables(env), stdin })
-        }
-        ToHolder::EndInput { id } => Message::EndInput(wire::EndInput { id }),
+        _ => unreachable!("non-terminal message handled by `message`"),
     }
 }
 
 /// The message an envelope's case holds, its sizes checked into range.
 fn own(message: Message) -> Result<ToHolder, String> {
-    // One match, a line a case over flat enums: it reads clearest, and the compiler checks no case is missed.
+    match message {
+        Message::CheckedSpawn(spawn) => super::checked::spawn_from(spawn),
+        Message::Hello(_) => Err("a hello after the first frame".into()),
+        Message::Spawn(s) => spawn(s),
+        Message::Exec(e) => exec(e),
+        Message::EndInput(e) => Ok(ToHolder::EndInput { id: e.id }),
+        Message::Retire(_) => Ok(ToHolder::Retire),
+        other => terminal_own(other),
+    }
+}
+
+fn terminal_own(message: Message) -> Result<ToHolder, String> {
     Ok(match message {
-        Message::Hello(_) => return Err("a hello after the first frame".into()),
-        Message::Spawn(s) => return spawn(s),
         Message::Input(i) => ToHolder::Input { id: i.id, bytes: i.bytes },
         Message::Resize(r) => ToHolder::Resize { id: r.id, cols: cols(r.cols)?, rows: rows(r.rows)? },
         Message::Kill(k) => ToHolder::Kill { id: k.id },
         Message::Watch(w) => ToHolder::Watch { id: w.id, from: w.from },
         Message::Forget(f) => ToHolder::Forget { id: f.id },
-        Message::Retire(_) => ToHolder::Retire,
         Message::Nudge(n) => ToHolder::Nudge { id: n.id },
         Message::Release(r) => ToHolder::Release { id: r.id },
-        Message::Exec(e) => return exec(e),
-        Message::EndInput(e) => ToHolder::EndInput { id: e.id },
+        _ => return Err("unexpected non-terminal holder message".into()),
     })
 }
 
-fn spawn(s: wire::Spawn) -> Result<ToHolder, String> {
+pub(super) fn spawn(s: wire::Spawn) -> Result<ToHolder, String> {
     Ok(ToHolder::Spawn {
         id: s.id,
         name: s.name,
@@ -97,7 +111,7 @@ fn exec(e: wire::Exec) -> Result<ToHolder, String> {
     })
 }
 
-fn variables(env: Vec<(String, String)>) -> Vec<wire::Variable> {
+pub(super) fn variables(env: Vec<(String, String)>) -> Vec<wire::Variable> {
     env.into_iter().map(|(name, value)| wire::Variable { name: name.into_bytes(), value: value.into_bytes() }).collect()
 }
 

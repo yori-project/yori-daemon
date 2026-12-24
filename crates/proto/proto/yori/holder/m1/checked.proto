@@ -1,0 +1,30 @@
+syntax = "proto3";
+package yori.holder.m1;
+
+import "yori/holder/m1/launch.proto";
+
+message SourceProcessCheck {
+  uint32 session = 1;
+  uint64 session_started = 2;
+  uint32 group = 3;
+  uint64 started = 4;
+  bytes image = 5;
+}
+message DirectoryIdentity { uint64 device = 1; uint64 inode = 2; }
+message InstalledCommandCheck {
+  uint64 device = 1;
+  uint64 inode = 2;
+  uint64 length = 3;
+  sint64 modified_seconds = 4;
+  sint64 modified_nanos = 5;
+  sint64 changed_seconds = 6;
+  sint64 changed_nanos = 7;
+  uint32 mode = 8;
+}
+message CheckedSpawn {
+  Spawn spawn = 1;
+  SourceProcessCheck source = 2;
+  DirectoryIdentity directory = 3;
+  InstalledCommandCheck command = 4;
+  optional bytes fork_observation = 5;
+}

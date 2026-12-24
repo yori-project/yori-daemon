@@ -14,7 +14,6 @@ mod speaks;
 
 use crate::TaskGuard;
 use crate::terminal::Terminal;
-use anyhow::Result;
 pub use connect::{Approach, Handshake, Introduced, Spoken, Unspoken};
 pub use input::InputTaken;
 use input::{Holding, Waiting, tell_let_go};
@@ -24,7 +23,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use yori_proto::holder::{self as hp, Hello, ToHolder};
 use yori_proto::{HolderInfo, Stream};
 
@@ -138,7 +137,7 @@ pub struct Link {
 #[derive(Default)]
 struct Inner {
     terminals: BTreeMap<u64, Arc<Terminal>>,
-    pending: BTreeMap<u64, oneshot::Sender<Result<Begun, String>>>,
+    pending: BTreeMap<u64, programs::PendingStart>,
     /// Terminals whose program started but which the daemon doesn't watch
     /// yet (between `Started` and [`Link::watch`]): still starting, so the
     /// holder isn't idle.

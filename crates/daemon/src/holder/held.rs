@@ -79,21 +79,16 @@ impl Held {
         true
     }
 
-    #[allow(clippy::too_many_arguments)] // one per field of `ToHolder::Spawn`, what ends it, and its holder
     pub(super) fn spawn(
-        id: u64,
-        name: String,
-        command: String,
-        program: spawn::Program,
-        cols: u16,
-        rows: u16,
+        launch: spawn::Launch,
         descendants: Descendants,
         holder: &Holder,
+        cancelled: &AtomicBool,
     ) -> Result<Arc<Held>> {
+        let spawn::Launch { id, name, command, program, size: (cols, rows) } = launch;
         let (capping, log) = (&holder.capping, holder.log.clone());
-        let size = PtySize { cols, rows, pixel_width: 0, pixel_height: 0 };
-        let pair = native_pty_system().openpty(size).context("opening a terminal")?;
-        let slave = pair.master.tty_name().context("the terminal has no device path")?;
+        let chat_files = holder.chat_files(descendants.token.as_deref(), &program)?;
+        let (pair, slave) = open_terminal(cols, rows)?;
         let (cap, cgroup, before) = capping.for_program(Program::Terminal, id, &log);
         // Our own close-on-exec copies of the master for reading and
         // writing (not portable-pty's reader and writer: its writer types EOF
@@ -102,7 +97,8 @@ impl Held {
         let (read_fd, write_fd) = (dup_cloexec(master_fd)?, dup_cloexec(master_fd)?);
         // Woken when the program has been waited for.
         let (woken, wake) = std::io::pipe().context("making a pipe")?;
-        let started = spawn::spawn(&slave, program, before).with_context(|| format!("starting {command}"));
+        let started = spawn::spawn(&slave, program, before, holder.home.as_deref(), cancelled)
+            .with_context(|| format!("starting {command}"));
         let (mut child, started_in) = match started {
             Ok(started) => started,
             Err(e) => {
@@ -142,7 +138,7 @@ impl Held {
             folder: Mutex::new(None),
             started_in: started_in.into_os_string().into_string().ok().filter(|f| f.len() <= hp::MAX_FOLDER),
             token: descendants.token.clone(),
-            chat_files: holder.chat_files(descendants.token.as_deref()),
+            chat_files,
             program_wanted: AtomicBool::new(false),
             held_back: AtomicU64::new(0),
             prober: holder.prober.clone(),
@@ -232,6 +228,13 @@ impl Held {
         }
         let _ = wake.write_all(b"x");
     }
+}
+
+fn open_terminal(cols: u16, rows: u16) -> Result<(portable_pty::PtyPair, std::path::PathBuf)> {
+    let size = PtySize { cols, rows, pixel_width: 0, pixel_height: 0 };
+    let pair = native_pty_system().openpty(size).context("opening a terminal")?;
+    let slave = pair.master.tty_name().context("the terminal has no device path")?;
+    Ok((pair, slave))
 }
 
 /// A close-on-exec copy of `fd`.

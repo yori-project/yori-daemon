@@ -33,6 +33,120 @@ fn unreadable(frame: &[u8], id: u64) -> String {
 }
 
 #[test]
+fn existing_messages_keep_their_channel_zero_classification() {
+    let requests = [
+        "Subscribe",
+        "Create",
+        "Start",
+        "Join",
+        "Leave",
+        "Attach",
+        "Kill",
+        "EndChecked",
+        "KillAll",
+        "Status",
+        "LegacyHandover",
+        "LegacyHandoverInPlace",
+        "Remove",
+        "Keep",
+        "Exec",
+        "ReadFile",
+        "WriteFile",
+        "EditFile",
+        "ListFolder",
+        "Put",
+        "Key",
+        "Net",
+        "Trust",
+        "Untrust",
+        "TrustName",
+        "TrustAdd",
+        "Machines",
+        "MachineAdd",
+        "MachineRemove",
+        "MachineName",
+        "Invite",
+        "InviteWait",
+        "Invites",
+        "InviteRemove",
+        "PairOpen",
+        "PairDial",
+        "Nearby",
+        "Arrange",
+        "EditPins",
+        "LeaveForGood",
+        "AttachWithHistory",
+        "MachineReached",
+        "MachineSsh",
+        "Update",
+        "LastUpdate",
+        "MemberRole",
+        "SessionHistory",
+        "SessionsEnded",
+        "Run",
+        "Send",
+        "Keys",
+        "Read",
+        "Caller",
+        "MovePrivate",
+        "ReachedMachine",
+        "WatchNearby",
+        "Worktrees",
+        "RemoveWorktree",
+        "Relay",
+        "Forwarding",
+        "ChatWatch",
+        "ChatOpen",
+        "ChatPost",
+        "ChatKeyPackages",
+        "ChatKeyPackage",
+        "ChatTaken",
+        "ChatCannotFollow",
+        "ChatDrop",
+        "ChatRead",
+        "Handover",
+        "HandoverInPlace",
+        "Ports",
+        "UsageId",
+    ];
+    let variants = yori_golden::variant_names::<crate::ClientMsg>();
+    for (number, name) in variants.iter().enumerate() {
+        for message in yori_golden::samples_of_variant::<crate::ClientMsg>(number) {
+            assert_eq!(message.is_request(), requests.contains(name), "{name}");
+        }
+    }
+    assert!(requests.iter().all(|name| variants.contains(name)));
+}
+
+#[test]
+fn a_fork_is_a_major_one_request_only() {
+    let msg =
+        crate::ClientMsg::ForkConversation { id: 9, terminal: crate::id_address(41), cols: 132, rows: 43, keep: true };
+    assert!(msg.is_request());
+    assert_eq!(msg.kind(), "ForkConversation");
+    assert_eq!(msg.id(), Some(9));
+    assert!(crate::encode_on(0, &msg).is_err());
+    // Legacy numbers cases by position. Even a peer writing the next case by
+    // hand must not be able to start a fork on a legacy connection.
+    let cases = yori_golden::variant_names::<crate::ClientMsg>();
+    let next = cases.iter().position(|&name| name == "Ports").unwrap() + 1;
+    let legacy = crate::encode_on(0, &(next, 9u64, crate::id_address(41), 132u16, 43u16, true)).unwrap();
+    assert!(crate::decode_on::<crate::ClientMsg>(&legacy).is_err());
+    let frame = crate::m1::encode_client(0, &msg).unwrap();
+    assert_eq!(decode_request(&frame).unwrap(), Request::Message { channel: 0, msg });
+}
+
+#[test]
+fn a_fork_refuses_oversized_dimensions_on_its_own_id() {
+    for (cols, rows, field) in [(70_000, 24, "cols"), (80, 70_000, "rows")] {
+        let fork = wire::ForkConversation { terminal: crate::id_address(41), cols, rows, keep: false };
+        let frame = request(5, ToDaemon::ForkConversation(fork));
+        let why = format!("{field} 70000 is past 65535");
+        assert_eq!(decode_request(&frame).unwrap(), Request::Refused(Refusal { id: 5, why }));
+    }
+}
+
+#[test]
 fn a_size_past_a_terminals_is_refused_on_its_id_naming_it() {
     let attach = wire::Attach { terminal: "api".into(), cols: 80, rows: 70_000, history: None };
     let Request::Refused(refusal) = decode_request(&request(4, ToDaemon::Attach(attach))).unwrap() else {

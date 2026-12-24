@@ -20,11 +20,23 @@
 //! so the user's `PATH` applies. Its folder must be one.
 
 use crate::platform::{fds, limits::BeforeExec};
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+pub(crate) mod cancellation;
+mod checked;
+mod login_environment;
+
+pub(super) struct Launch {
+    pub(super) id: u64,
+    pub(super) name: String,
+    pub(super) command: String,
+    pub(super) program: Program,
+    pub(super) size: (u16, u16),
+}
 
 /// What to run.
 pub struct Program {
@@ -33,6 +45,7 @@ pub struct Program {
     pub cwd: Option<String>,
     /// Added to (and over) the holder's own environment.
     pub env: Vec<(String, String)>,
+    pub checks: Option<yori_proto::holder::checked::CheckedSpawn>,
 }
 
 /// Never in a terminal's or an exec's environment, whatever the daemon or
@@ -43,7 +56,7 @@ pub struct Program {
 pub const NEVER_PASSED_ON: [&str; 2] = ["YORI_BIN", "YORI_APP_YORI"];
 
 fn passed_on(key: &OsStr) -> bool {
-    !NEVER_PASSED_ON.iter().any(|never| key == *never)
+    key != super::program::kept_chat::EXCLUSION_ENV && !NEVER_PASSED_ON.iter().any(|never| key == *never)
 }
 
 /// The holder's environment with `extra` added (and over it), and the
@@ -58,16 +71,24 @@ fn environment_from(
     base: impl IntoIterator<Item = (OsString, OsString)>,
     extra: Vec<(String, String)>,
 ) -> (Vec<(OsString, OsString)>, PathBuf) {
-    let mut env: Vec<(OsString, OsString)> = base.into_iter().filter(|(k, _)| passed_on(k)).collect();
-    for (k, v) in extra.into_iter().filter(|(k, _)| passed_on(OsStr::new(k))) {
-        env.retain(|(key, _)| key != k.as_str());
-        env.push((k.into(), v.into()));
-    }
+    let mut env = merge_environment(base, extra.into_iter().map(|(key, value)| (key.into(), value.into())));
     let shell = shell(lookup(&env, "SHELL").as_deref());
     if lookup(&env, "SHELL").is_none() {
         env.push(("SHELL".into(), shell.clone().into_os_string()));
     }
     (env, shell)
+}
+
+fn merge_environment(
+    base: impl IntoIterator<Item = (OsString, OsString)>,
+    extra: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let mut environment: Vec<_> = base.into_iter().filter(|(key, _)| passed_on(key)).collect();
+    for (key, value) in extra.into_iter().filter(|(key, _)| passed_on(key)) {
+        environment.retain(|(name, _)| name != &key);
+        environment.push((key, value));
+    }
+    environment
 }
 
 fn lookup(env: &[(OsString, OsString)], key: &str) -> Option<OsString> {
@@ -77,13 +98,20 @@ fn lookup(env: &[(OsString, OsString)], key: &str) -> Option<OsString> {
 /// Start `program` on the PTY whose slave side is `slave` (the path of the
 /// terminal device), applying `before` between fork and exec: the child,
 /// and the folder it runs in.
-pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std::process::Child, PathBuf)> {
-    let strict = program.env.iter().any(|(k, _)| k == crate::shell_integration::REQUIRE_FOLDER);
-    let (mut env, shell) = environment(program.env);
+pub fn spawn(
+    slave: &Path,
+    program: Program,
+    before: BeforeExec,
+    home: Option<&Path>,
+    cancelled: &AtomicBool,
+) -> Result<(std::process::Child, PathBuf)> {
+    let strict =
+        program.checks.is_some() || program.env.iter().any(|(k, _)| k == crate::shell_integration::REQUIRE_FOLDER);
+    let (mut env, shell) = environment(program.env.clone());
     env.retain(|(key, _)| key != crate::shell_integration::REQUIRE_FOLDER);
     let bash_rc = crate::shell_integration::apply_shell_env(&mut env, &shell, program.argv.is_none());
     let get = |key: &str| lookup(&env, key);
-    let asked = program.cwd.map(PathBuf::from);
+    let asked = program.cwd.as_ref().map(PathBuf::from);
     let cwd = if strict {
         asked.filter(|p| p.is_absolute()).context("resuming needs an absolute folder")?
     } else {
@@ -92,25 +120,45 @@ pub fn spawn(slave: &Path, program: Program, before: BeforeExec) -> Result<(std:
             .or_else(|| get("HOME").map(PathBuf::from).filter(|d| d.is_dir()))
             .unwrap_or_else(|| PathBuf::from("/"))
     };
-    let mut cmd = match program.argv {
+    let capture = login_environment::CheckedEnvironment { shell: &shell, path: &cwd, home, before, cancelled };
+    let env = login_environment::prepare(&program, env, capture)?;
+    let mut cmd = match program.argv.as_deref() {
         None => default_shell_command(&shell, bash_rc),
         Some(argv) => {
             let Some((first, rest)) = argv.split_first() else { bail!("the command is empty") };
-            let mut cmd = crate::platform::command::new(resolve(first, &cwd, get("PATH").as_deref())?);
+            let mut cmd = crate::platform::command::new(resolve(first, &cwd, lookup(&env, "PATH").as_deref())?);
             cmd.arg0(first).args(rest);
             cmd
         }
     };
+    attach_terminal(&mut cmd, slave, env, &cwd)?;
+    prepare_terminal(&mut cmd, before);
+    checked::configure(&mut cmd, program.argv.as_deref(), program.checks.as_ref(), &cwd, home)?;
+    ensure!(!cancelled.load(Ordering::Acquire), "the launch was cancelled");
+    let child = cmd.spawn().with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
+    Ok((child, cwd))
+}
+
+fn attach_terminal(
+    command: &mut std::process::Command,
+    slave: &Path,
+    environment: Vec<(OsString, OsString)>,
+    folder: &Path,
+) -> Result<()> {
     let tty = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .custom_flags(libc::O_NOCTTY)
         .open(slave)
         .with_context(|| format!("opening {}", slave.display()))?;
-    cmd.env_clear().envs(env).current_dir(&cwd).stdin(tty.try_clone()?).stdout(tty.try_clone()?).stderr(tty);
-    prepare_terminal(&mut cmd, before);
-    let child = cmd.spawn().with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
-    Ok((child, cwd))
+    command
+        .env_clear()
+        .envs(environment)
+        .current_dir(folder)
+        .stdin(tty.try_clone()?)
+        .stdout(tty.try_clone()?)
+        .stderr(tty);
+    Ok(())
 }
 
 fn prepare_terminal(cmd: &mut std::process::Command, before: BeforeExec) {
@@ -186,6 +234,11 @@ pub fn spawn_exec(program: ExecProgram, before: BeforeExec, stdio: Stdio) -> Res
     cmd.args(&args);
     let (stdin, stdout, stderr) = stdio;
     cmd.env_clear().envs(env).current_dir(&cwd).stdin(stdin).stdout(stdout).stderr(stderr);
+    prepare_exec(&mut cmd, before);
+    cmd.spawn().with_context(|| format!("starting {}", login.display()))
+}
+
+fn prepare_exec(cmd: &mut std::process::Command, before: BeforeExec) {
     let masks = crate::platform::command::Masks::new();
     // SAFETY: as in `spawn`: async-signal-safe system calls on values made
     // before the fork; nothing allocates.
@@ -206,7 +259,6 @@ pub fn spawn_exec(program: ExecProgram, before: BeforeExec, stdio: Stdio) -> Res
             Ok(())
         });
     }
-    cmd.spawn().with_context(|| format!("starting {}", login.display()))
 }
 
 /// Shells whose `-l -c` takes POSIX `"$@"`.
@@ -312,88 +364,4 @@ fn resolve(name: &str, cwd: &Path, path: Option<&OsStr>) -> Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn which_yori_to_run_is_never_passed_on_even_when_asked_for() {
-        let base =
-            [("PATH", "/usr/bin"), ("YORI_BIN", "/scratch/yori"), ("YORI_APP_YORI", "/app/yori"), ("SHELL", "/bin/sh")]
-                .map(|(k, v)| (OsString::from(k), OsString::from(v)));
-        let extra = vec![("YORI_BIN".to_string(), "/asked/yori".to_string()), ("A".into(), "b".into())];
-        let (env, shell) = environment_from(base, extra);
-        let keys: Vec<_> = env.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
-        assert_eq!(keys, ["PATH", "SHELL", "A"]);
-        assert_eq!(shell, Path::new("/bin/sh"));
-    }
-
-    #[test]
-    fn an_exec_runs_through_a_login_shell_that_can_take_its_arguments() {
-        let argv = vec!["printf".to_string(), "%s|".into(), "a b".into(), "$HOME".into()];
-        let built = |shell: &str| login_command(Path::new(shell), &argv);
-        let posix = |shell: &str, name: &str| {
-            let mut args: Vec<String> = vec!["-l".into(), "-c".into(), "exec \"$@\"".into(), name.into()];
-            args.extend(argv.iter().cloned());
-            (PathBuf::from(shell), args)
-        };
-        for (shell, name) in [("/bin/sh", "sh"), ("/usr/bin/bash", "bash"), ("/bin/zsh", "zsh"), ("/bin/dash", "dash")]
-        {
-            assert_eq!(built(shell), posix(shell, name), "{shell}");
-        }
-        let mut fish: Vec<String> = vec!["-l".into(), "-c".into(), "exec $argv".into()];
-        fish.extend(argv.iter().cloned());
-        assert_eq!(built("/usr/bin/fish"), (PathBuf::from("/usr/bin/fish"), fish));
-        // No "$@" in these: the system's sh runs it instead.
-        for other in ["/usr/bin/nu", "/bin/tcsh", "/bin/csh", "/opt/elvish", ""] {
-            assert_eq!(built(other), posix("/bin/sh", "sh"), "{other}");
-        }
-    }
-
-    /// Run `argv` through `shell` as an exec does, with a clean environment; its stdout.
-    fn run_through(shell: &Path, argv: &[&str]) -> String {
-        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
-        let (program, args) = login_command(shell, &argv);
-        let out = std::process::Command::new(program)
-            .args(args)
-            .env_clear()
-            .env("HOME", "/nonexistent")
-            .env("PATH", "/usr/bin:/bin")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-
-    #[test]
-    fn arguments_reach_the_command_whole_through_each_shell_here() {
-        let argv = ["printf", "%s|", "a b", "$HOME", "*", "'q'"];
-        let want = "a b|$HOME|*|'q'|";
-        assert_eq!(run_through(Path::new("/bin/sh"), &argv), want);
-        assert_eq!(run_through(Path::new("/no/such/csh"), &argv), want, "an unknown shell falls back to /bin/sh");
-        // fish only where it is installed.
-        for fish in ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish"] {
-            if Path::new(fish).exists() {
-                assert_eq!(run_through(Path::new(fish), &argv), want, "{fish}");
-            }
-        }
-    }
-
-    #[test]
-    fn programs_are_found_on_the_path_or_by_their_path() {
-        let path = OsStr::new("/nonexistent:/bin:/usr/bin");
-        let sh = resolve("sh", Path::new("/"), Some(path)).unwrap();
-        assert!(sh.ends_with("sh"), "{}", sh.display());
-        assert!(
-            resolve("no-such-program-here", Path::new("/"), Some(path)).unwrap_err().to_string().contains("on PATH")
-        );
-        assert!(resolve("./nope", Path::new("/"), Some(path)).unwrap_err().to_string().contains("doesn't exist"));
-        assert!(resolve("/", Path::new("/"), Some(path)).unwrap_err().to_string().contains("directory"));
-        assert!(resolve("/bin/sh", Path::new("/"), None).is_ok());
-    }
-
-    #[test]
-    fn the_shell_falls_back_when_shell_isnt_executable() {
-        assert_eq!(shell(Some(OsStr::new("/bin/sh"))), PathBuf::from("/bin/sh"));
-        assert!(executable(&shell(Some(OsStr::new("/nonexistent/shell")))));
-    }
-}
+mod tests;

@@ -213,6 +213,10 @@ impl Terminal {
         self.state.lock().unwrap().program_pid = Some(pid);
     }
 
+    pub(crate) fn program_session(&self) -> Option<u32> {
+        self.state.lock().unwrap().program_pid
+    }
+
     /// It was lost while kept: listed `lost (kept)` until it
     /// comes back at the next start, is removed, or is no longer kept.
     pub fn is_lost_kept(&self) -> bool {

@@ -197,6 +197,10 @@ impl Daemon {
         if let Some((k, v)) = proto::timers::pass_on() {
             cmd.env(k, v);
         }
+        #[cfg(feature = "test-hooks")]
+        if let Some(shell) = &self.config.holder_shell {
+            cmd.env("SHELL", shell);
+        }
         // The daemon holds the key and writes no core file; its holders (and
         // the programs they run) get the limit it had before.
         // SAFETY: setsid and setrlimit are async-signal-safe and touch no memory of ours.

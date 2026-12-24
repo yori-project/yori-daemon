@@ -161,6 +161,7 @@ impl Holder {
                 instance: random_instance(),
                 terminals: Mutex::new(BTreeMap::new()),
                 execs: Mutex::new(BTreeMap::new()),
+                starting: Mutex::new(BTreeMap::new()),
                 connections: AtomicU64::new(0),
                 finished: watch::channel(false).0,
                 connected: watch::channel(false).0,

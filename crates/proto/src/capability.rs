@@ -227,6 +227,16 @@ pub const USAGE_ID: &str = "usage-id";
 /// The release [`USAGE_ID`] came in.
 pub const USAGE_ID_SINCE: &str = "0.1.29";
 
+/// `fork-conversation`: the client protocol's, since 0.1.34.
+pub const FORK_CONVERSATION: &str = "fork-conversation";
+/// The release [`FORK_CONVERSATION`] came in.
+pub const FORK_CONVERSATION_SINCE: &str = "0.1.34";
+
+/// `checked-spawn`: the holder protocol's, since 0.1.34.
+pub const CHECKED_SPAWN: &str = "checked-spawn";
+/// The release [`CHECKED_SPAWN`] came in.
+pub const CHECKED_SPAWN_SINCE: &str = "0.1.34";
+
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[
     SESSIONS,
@@ -274,4 +284,10 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     HOME_RELAY_SETTING,
     INPUT_MODE,
     USAGE_ID,
+    FORK_CONVERSATION,
+];
+
+/// The holder protocol's capabilities, in the registry's order.
+pub const HOLDER_PROTOCOL: &[&str] = &[
+    CHECKED_SPAWN,
 ];

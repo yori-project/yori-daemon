@@ -15,6 +15,7 @@ mod conversation;
 mod cut_off;
 mod cut_off_through_relay;
 mod events;
+mod fork_conversation;
 mod history;
 mod holder;
 mod home_relay;

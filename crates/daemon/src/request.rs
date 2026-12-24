@@ -3,7 +3,9 @@
 //! to what does it.
 
 mod areas;
+pub(crate) mod checked_source;
 mod ending;
+pub(crate) mod forking;
 mod keeping;
 mod membership;
 mod removing;

@@ -20,6 +20,8 @@
 
 pub mod builds;
 mod capping;
+pub(crate) mod checked_command;
+pub(crate) mod checked_folder;
 mod claimed;
 mod exec;
 mod held;
@@ -111,6 +113,10 @@ pub struct Holder {
     /// same numbers as the terminals'). Taken after `terminals`, never
     /// before.
     execs: Mutex<BTreeMap<u64, Arc<exec::Exec>>>,
+    /// Checked spawns currently running off the holder connection loop, keyed
+    /// by terminal id so `Kill`, `Forget`, and disconnect cancel them cleanly.
+    /// Taken after `terminals`, never before.
+    starting: Mutex<BTreeMap<u64, StartingSpawn>>,
     /// Numbers its daemon connections, so each one's execs end with it.
     connections: AtomicU64,
     /// `true` once the last terminal was forgotten (and no exec runs): the
@@ -138,6 +144,13 @@ pub struct Holder {
     /// Reads each terminal's foreground program when output asks
     /// ([`program`]).
     prober: program::Prober,
+}
+
+/// An in-flight background checked spawn tracked for cancellation and cleanup.
+pub(super) struct StartingSpawn {
+    pub(super) conn: u64,
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) task: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// One program in a PTY: its output ring, its input, its size and how to end it.
@@ -242,8 +255,10 @@ fn random_instance() -> u64 {
 }
 
 impl Holder {
-    fn chat_files(&self, token: Option<&str>) -> Option<program::kept_chat::Files> {
-        Some(program::kept_chat::Files::new(self.home.as_deref()?, sweep::TokenHash::of(token?)))
+    fn chat_files(&self, token: Option<&str>, launch: &spawn::Program) -> Result<Option<program::kept_chat::Files>> {
+        let Some((home, token)) = self.home.as_deref().zip(token) else { return Ok(None) };
+        let command = launch.argv.as_deref().unwrap_or_default();
+        program::kept_chat::Files::for_launch(home, sweep::TokenHash::of(token), command, &launch.env).map(Some)
     }
 
     /// A holder with no terminals for daemon version `version`, build
@@ -346,10 +361,11 @@ impl Holder {
         }
     }
 
-    /// Whether it has nothing left to do: no terminal, and no exec running.
-    fn is_empty(&self) -> bool {
+    /// Whether it has nothing left to do: no terminal, no background spawn, and no exec running.
+    pub(super) fn is_empty(&self) -> bool {
         let terminals = self.terminals.lock().unwrap();
-        terminals.is_empty() && self.execs.lock().unwrap().is_empty()
+        let starting = self.starting.lock().unwrap();
+        terminals.is_empty() && starting.is_empty() && self.execs.lock().unwrap().is_empty()
     }
 
     fn exec(&self, id: u64) -> Option<Arc<exec::Exec>> {

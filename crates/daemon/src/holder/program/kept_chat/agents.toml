@@ -2,6 +2,7 @@
 [[agent]]
 id = "claude-code"
 command = "claude"
+fork = { option = "--resume", suffix = "--fork-session" }
 resume = "--resume"
 picker = true
 with_id = ["--session-id", "-r"]
@@ -10,6 +11,7 @@ interactive = ["-r", "--continue", "-c"]
 [[agent]]
 id = "codex"
 command = "codex"
+fork = { option = "fork" }
 resume = "resume"
 picker = true
 with_id = []

@@ -7029,6 +7029,30 @@ impl ::prost::Name for Create {
         "/yori.client.m1.Create".into()
     }
 }
+/// Owner of the machine only. Fork the live agent's saved conversation
+/// into a new private session. Only the daemon resolves the conversation.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForkConversation {
+    /// Stable terminal id.
+    #[prost(string, tag = "1")]
+    pub terminal: ::prost::alloc::string::String,
+    #[prost(uint32, tag = "2")]
+    pub cols: u32,
+    #[prost(uint32, tag = "3")]
+    pub rows: u32,
+    #[prost(bool, tag = "4")]
+    pub keep: bool,
+}
+impl ::prost::Name for ForkConversation {
+    const NAME: &'static str = "ForkConversation";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ForkConversation".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ForkConversation".into()
+    }
+}
 /// Become a member of `session` with the role this connection's grant
 /// gives there: answered `Joined`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -7353,6 +7377,37 @@ impl ::prost::Name for Change {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.Change".into()
+    }
+}
+/// A native conversation fork started in a new session and terminal.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForkCreated {
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    #[prost(uint64, tag = "2")]
+    pub terminal: u64,
+}
+impl ::prost::Name for ForkCreated {
+    const NAME: &'static str = "ForkCreated";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ForkCreated".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ForkCreated".into()
+    }
+}
+/// The fork was dispatched to the holder, but its outcome could not be confirmed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForkUncertain {}
+impl ::prost::Name for ForkUncertain {
+    const NAME: &'static str = "ForkUncertain";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.ForkUncertain".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.ForkUncertain".into()
     }
 }
 /// One session, as a listing tells it.
@@ -8307,7 +8362,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8370,6 +8425,8 @@ pub mod to_daemon {
         Seen(super::Seen),
         #[prost(message, tag = "34")]
         EndChecked(super::EndChecked),
+        #[prost(message, tag = "35")]
+        ForkConversation(super::ForkConversation),
         /// Machines, trust and invites: requests on channel 0.
         #[prost(message, tag = "60")]
         Key(super::Key),
@@ -8536,7 +8593,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 426, 427"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -8768,6 +8825,10 @@ pub mod from_daemon {
         /// Ports: channel 0.
         #[prost(message, tag = "410")]
         PortList(super::PortList),
+        #[prost(message, tag = "426")]
+        ForkCreated(super::ForkCreated),
+        #[prost(message, tag = "427")]
+        ForkUncertain(super::ForkUncertain),
     }
 }
 impl ::prost::Name for FromDaemon {

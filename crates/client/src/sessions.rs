@@ -3,9 +3,10 @@
 //! ([`SessionList`], [`PinList`]), and each session's history
 //! ([`HistoryNewsList`]).
 
+use crate::forking::ForkError;
 use crate::{
     Arrange, CheckedEnd, Client, EndedSession, Error, HistoryNews, HistoryPage, PersonId, PinEdit, Pins, Runtime,
-    Session, SessionId, StartTerminal, Started, Terminal, TerminalId, v17,
+    Session, SessionId, Size, StartTerminal, Started, Terminal, TerminalId, v17,
 };
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -84,6 +85,19 @@ impl Client {
     pub async fn start(&self, what: StartTerminal) -> Result<Started, Error> {
         let core = self.core.clone();
         self.runtime.run(async move { core.start(what).await }).await?
+    }
+
+    /// Ask the machine to fork the live agent's saved conversation in a new
+    /// private session in the same folder. The source keeps running. Returns
+    /// exact destination IDs immediately after confirmation, before listing delivery.
+    /// Without [`crate::Feature::ForkConversation`]
+    /// nothing is sent. A lost answer never triggers a retry.
+    pub async fn fork_conversation(&self, terminal: &TerminalId, size: Size, keep: bool) -> Result<Started, ForkError> {
+        let (core, terminal) = (self.core.clone(), terminal.as_str().to_string());
+        self.runtime
+            .run(async move { core.fork_conversation(terminal, size, keep).await })
+            .await
+            .map_err(ForkError::Unknown)?
     }
 
     /// End a terminal's program (product.md: ask the person first).

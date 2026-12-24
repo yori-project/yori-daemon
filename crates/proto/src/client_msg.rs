@@ -1,7 +1,4 @@
-//! What a client sends after the greeting. One file, past the usual
-//! length, because it is one type: the protocol's list of what a client
-//! sends, an enum Rust can't split across files (and nesting its cases in
-//! enums of their own would change legacy's bytes, which number them).
+//! Client messages, kept in legacy variant order for wire compatibility.
 
 mod request;
 
@@ -12,12 +9,9 @@ use crate::{
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-/// What a client sends after the greeting, each on a channel. Requests go
-/// on channel 0; the rest go on a terminal's channel. Every message with an
-/// `id` is answered exactly once, on the channel it came on (but for a
-/// successful `Attach`, answered by `Attached` on the new channel it opens):
-/// by its reply (`Done` if it has none of its own) or by an `Error` with
-/// that id.
+/// Requests go on channel 0 after greeting; other messages use a terminal's channel.
+/// Each `id` gets one reply (`Done` if no specific reply) or `Error` on its request
+/// channel, except successful `Attach`, answered by `Attached` on the new channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientMsg {
     // Channel 0.
@@ -34,18 +28,12 @@ pub enum ClientMsg {
         session: Option<String>,
         after: Option<Resume>,
     },
-    /// Owner of the machine only. Start a new session with one terminal
-    /// running `command` (the user's shell by default), and join it. The
-    /// session is named after the folder it starts in (`cwd`'s repository,
-    /// else the folder itself; `api`, then `api-2`); `name` names its
-    /// terminal (unique in the session, not a number), which is otherwise
-    /// only numbered. With `keep: Some(true)`, the terminal is **kept**: if its
-    /// program is gone without ending by itself, it comes back as a fresh login
-    /// shell when the daemon next starts; `None` takes the daemon's
-    /// `keep_by_default`. With a `conversation`, its program is that agent's
-    /// conversation: refused unless its id is one whole argument of `command`,
-    /// and while that conversation runs in a terminal on the machine. Reply
-    /// `Created`.
+    /// Machine Owner only. Start and join a session named after `cwd`'s repository or folder
+    /// (`api`, then `api-2`). Its terminal runs `command` or the user's shell and has a number
+    /// and optional unique, nonnumeric `name`. A kept terminal whose program disappears returns
+    /// as a fresh login shell on daemon startup. `keep` defaults to the daemon's `keep_by_default`.
+    /// A `conversation` must have its id as a whole argument of `command` and cannot already
+    /// be running on this machine. Reply `Created`.
     Create {
         id: u64,
         name: Option<String>,
@@ -54,14 +42,10 @@ pub enum ClientMsg {
         cols: u16,
         rows: u16,
         keep: Option<bool>,
-        /// The agent's conversation its program runs, if it was started
-        /// with one.
+        /// The agent's conversation its program runs, if it was started with one.
         conversation: Option<Conversation>,
     },
-    /// Start another terminal in `session` (its Owners and Editors), named
-    /// `name` (unique in the session, and not a number) or only numbered,
-    /// kept as `Create`'s `keep` says, its `conversation` checked as
-    /// `Create`'s is. Reply `Created`.
+    /// Owners and Editors may start another terminal in `session` on the same terms as `Create`. Reply `Created`.
     Start {
         id: u64,
         session: String,
@@ -983,5 +967,15 @@ pub enum ClientMsg {
     #[serde(skip_serializing)]
     UsageId {
         id: u64,
+    },
+    /// Machine Owner only. Fork the live agent at this stable terminal id into a new
+    /// private session in its folder. Major 1 only. Reply `ForkCreated` or `ForkUncertain`.
+    #[serde(skip)]
+    ForkConversation {
+        id: u64,
+        terminal: String,
+        cols: u16,
+        rows: u16,
+        keep: bool,
     },
 }

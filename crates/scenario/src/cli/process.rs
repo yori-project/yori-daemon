@@ -66,7 +66,7 @@ impl Cli {
         cmd.env("PATH", "/usr/bin:/bin");
         let (on_loopback, nothing) = crate::machine::a_client_on_loopback(home);
         cmd.env(on_loopback, nothing);
-        cmd.env("SHELL", "/bin/sh");
+        cmd.env("SHELL", self.machine.shell());
         cmd.env("TERM", "xterm-256color");
         cmd.env("USER", &self.person);
         // `yori connect` runs the run's ssh, which reads only the run's

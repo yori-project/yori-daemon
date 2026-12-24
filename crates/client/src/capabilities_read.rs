@@ -54,4 +54,5 @@ pub const CAPABILITIES_READ: &[&str] = &[
     HOME_RELAY_SETTING,
     INPUT_MODE,
     USAGE_ID,
+    FORK_CONVERSATION,
 ];

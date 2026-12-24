@@ -26,6 +26,7 @@ released = "crates/proto/released"
 [[schemas]]
 source = "crates/proto/proto"
 generated = "crates/proto/src/wire"
+redacted_debug = [] # fully qualified messages with crate-supplied redacted Debug
 
 # The capability registry, and the Rust file of its constants.
 [capabilities]

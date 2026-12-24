@@ -1,10 +1,11 @@
 //! Terminals and the sessions they are in: starting, ending, removing,
 //! keeping, moving to a private session and attaching a terminal, and
-//! leaving a session. Each answered once the list shows it.
+//! leaving a session. Native forks return exact IDs without waiting for a list.
 
 use super::Core;
 use super::link::{Link, Opening, Waiter};
 use super::sessions::{at_address, find};
+use crate::forking::ForkError;
 use crate::{Error, Feature, Session, SessionId, Size, StartTerminal, Started, TerminalState};
 use std::sync::Arc;
 use std::time::Duration;
@@ -83,6 +84,31 @@ impl Core {
                 },
             })
             .await?;
+        self.started(answer).await
+    }
+
+    pub async fn fork_conversation(&self, terminal: String, size: Size, keep: bool) -> Result<Started, ForkError> {
+        let link = self.current().map_err(ForkError::Unknown)?;
+        if !link.can_fork_conversation() {
+            return Err(ForkError::Refused("update yori on that machine to fork a conversation".into()));
+        }
+        let id = self.id();
+        let request = ClientMsg::ForkConversation { id, terminal, cols: size.cols, rows: size.rows, keep };
+        match link.ask(id, request).await {
+            Ok(ServerMsg::ForkCreated { session, terminal, .. }) if session != 0 && terminal != 0 => Ok(Started {
+                session: SessionId::new(proto::id_address(session)),
+                terminal: crate::TerminalId::new(proto::id_address(terminal)),
+            }),
+            Ok(ServerMsg::ForkUncertain { .. }) => {
+                Err(ForkError::Unknown(Error::NotAnswered("the machine could not confirm the fork outcome".into())))
+            }
+            Ok(_) => Err(ForkError::Unknown(Error::NotAnswered("the daemon did not confirm exact fork IDs".into()))),
+            Err(Error::Refused(reason)) => Err(ForkError::Refused(reason)),
+            Err(error) => Err(ForkError::Unknown(self.after_close(error))),
+        }
+    }
+
+    async fn started(&self, answer: ServerMsg) -> Result<Started, Error> {
         let ServerMsg::Created { terminal: address, .. } = answer else {
             return Err(Error::NotAnswered("the daemon didn't say it started the terminal".into()));
         };

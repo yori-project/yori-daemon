@@ -30,6 +30,7 @@ mod reachable;
 mod restarts;
 pub(crate) mod runtime;
 mod settings;
+mod shell;
 mod stand_in_app;
 pub(crate) mod starting;
 mod stopped;
@@ -83,6 +84,7 @@ pub struct Machine(pub(crate) Arc<Inner>);
 pub(crate) struct Inner {
     pub name: String,
     pub home: PathBuf,
+    shell: PathBuf,
     steps: Arc<Steps>,
     kind: Kind,
     /// Where its daemon listens for other machines, once it does: the
@@ -193,6 +195,7 @@ pub struct MachineBuilder<'w> {
     /// The `yori` its daemon runs, if not this build's: a release's.
     binary: Option<PathBuf>,
     started_by: StartedBy,
+    shell: Option<PathBuf>,
 }
 
 /// How long a daemon may take to say it listens, once started: far longer

@@ -72,6 +72,14 @@ impl Interpreter {
         }
     }
 
+    /// Short options known to take no value, accepted in checked mode.
+    fn flags_short(self) -> &'static [u8] {
+        match self {
+            Interpreter::Python => b"u",
+            Interpreter::Node | Interpreter::Bun | Interpreter::Deno | Interpreter::Ruby => b"",
+        }
+    }
+
     /// Short options whose value is the rest of the argument, else the next.
     fn value_short(self) -> &'static [u8] {
         match self {
@@ -180,28 +188,19 @@ enum Said {
     Nothing,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Display,
+    Checked,
+}
+
 /// What option argument `arg` (starting with `-`, not `-` or `--`) of
 /// `interpreter` says. Short options may be clustered (`-Bc`, `-ne`) and
 /// take their value joined (`-cCODE`, `-Ilib`); long ones may take theirs
 /// after `=`.
-fn option(interpreter: Interpreter, arg: &[u8]) -> Said {
+fn option(interpreter: Interpreter, arg: &[u8], purpose: Purpose) -> Said {
     if arg.starts_with(b"--") {
-        let (name, joined) = match arg.iter().position(|&b| b == b'=') {
-            Some(at) => (&arg[..at], true),
-            None => (arg, false),
-        };
-        if interpreter.no_script_long().contains(&name) {
-            return Said::NoScript;
-        }
-        if joined || interpreter.flags_long().contains(&name) {
-            return Said::Nothing;
-        }
-        if interpreter.value_long().contains(&name) {
-            return Said::TakesNext;
-        }
-        // Unknown: its value may be the next argument, which is then never
-        // taken for the script.
-        return Said::NoScript;
+        return long_option(interpreter, arg);
     }
     let letters = &arg[1..];
     for (at, letter) in letters.iter().enumerate() {
@@ -212,8 +211,30 @@ fn option(interpreter: Interpreter, arg: &[u8]) -> Said {
             // The rest of the argument is its value, if there is a rest.
             return if at + 1 < letters.len() { Said::Nothing } else { Said::TakesNext };
         }
+        if purpose == Purpose::Checked && !interpreter.flags_short().contains(letter) {
+            return Said::NoScript;
+        }
     }
     Said::Nothing
+}
+
+fn long_option(interpreter: Interpreter, arg: &[u8]) -> Said {
+    let (name, joined) = match arg.iter().position(|&b| b == b'=') {
+        Some(at) => (&arg[..at], true),
+        None => (arg, false),
+    };
+    if interpreter.no_script_long().contains(&name) {
+        return Said::NoScript;
+    }
+    if joined || interpreter.flags_long().contains(&name) {
+        return Said::Nothing;
+    }
+    if interpreter.value_long().contains(&name) {
+        return Said::TakesNext;
+    }
+    // Unknown: its value may be the next argument, which is then never
+    // taken for the script.
+    Said::NoScript
 }
 
 /// The script `interpreter` runs, from its arguments `args` (`argv[0]`
@@ -222,6 +243,19 @@ fn option(interpreter: Interpreter, arg: &[u8]) -> Said {
 /// `-e`, joined or clustered too), a module (`-m`), standard input, or
 /// anything else.
 pub(super) fn script(interpreter: Interpreter, args: &[Vec<u8>], is_file: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    parse_script(interpreter, args, is_file, Purpose::Display)
+}
+
+pub(super) fn checked_script(interpreter: Interpreter, args: &[Vec<u8>]) -> Option<Vec<u8>> {
+    parse_script(interpreter, args, |_| true, Purpose::Checked)
+}
+
+fn parse_script(
+    interpreter: Interpreter,
+    args: &[Vec<u8>],
+    is_file: impl Fn(&[u8]) -> bool,
+    purpose: Purpose,
+) -> Option<Vec<u8>> {
     let mut rest = args.iter().skip(1).take(MOST_LOOKED_AT);
     let mut first = true;
     while let Some(arg) = rest.next() {
@@ -233,11 +267,7 @@ pub(super) fn script(interpreter: Interpreter, args: &[Vec<u8>], is_file: impl F
             b"--" => rest.next()?.as_slice(),
             b"-" => return None,
             _ if arg.starts_with(b"-") => {
-                match option(interpreter, arg) {
-                    Said::NoScript => return None,
-                    Said::TakesNext => _ = rest.next()?,
-                    Said::Nothing => {}
-                }
+                skip_option_value(option(interpreter, arg, purpose), &mut rest)?;
                 continue;
             }
             _ => arg,
@@ -245,4 +275,12 @@ pub(super) fn script(interpreter: Interpreter, args: &[Vec<u8>], is_file: impl F
         return is_file(candidate).then(|| candidate.to_vec());
     }
     None
+}
+
+fn skip_option_value<'a>(said: Said, rest: &mut impl Iterator<Item = &'a Vec<u8>>) -> Option<()> {
+    match said {
+        Said::NoScript => None,
+        Said::TakesNext => rest.next().map(|_| ()),
+        Said::Nothing => Some(()),
+    }
 }

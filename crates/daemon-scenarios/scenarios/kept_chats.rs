@@ -23,7 +23,8 @@ async fn kept_chats_resume_in_their_own_panes(w: &mut World) -> Result<()> {
     check_second_reboot(w, &studio, &panes.direct).await
 }
 
-fn install_agents(studio: &Machine) -> Result<()> {
+/// Only the scratch machine's PATH sees these names for the Rust stand-in.
+pub(super) fn install_agents(studio: &Machine) -> Result<()> {
     for name in ["claude", "codex", "agy"] {
         std::os::unix::fs::symlink(std::env::current_exe()?, studio.home().join(".bin").join(name))?;
     }
@@ -125,7 +126,8 @@ async fn check_second_reboot(w: &mut World, studio: &Machine, direct: &Terminal)
     Ok(())
 }
 
-async fn wait_for_agents(studio: &Machine, expected: usize) -> Result<()> {
+/// Wait until the holder has observed the foreground changes on this machine.
+pub(super) async fn wait_for_agents(studio: &Machine, expected: usize) -> Result<()> {
     let dir = studio.home().join("state/kept-chats");
     poll(CHECK_TIMEOUT, || async {
         let files = std::fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;

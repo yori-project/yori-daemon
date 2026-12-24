@@ -53,7 +53,9 @@ impl Speaks {
     /// callers ask [`Speaks::has`] first.
     pub fn encode(self, msg: ToHolder) -> Result<Bytes> {
         let frame = match self {
-            Speaks::Legacy { .. } => postcard::to_stdvec(&legacy::ToHolder::from(msg)).context("encoding a message")?,
+            Speaks::Legacy { .. } => {
+                postcard::to_stdvec(&legacy::ToHolder::try_from(msg)?).context("encoding a message")?
+            }
             Speaks::One => encode_to_holder(msg),
         };
         if frame.len() > MAX_FRAME {

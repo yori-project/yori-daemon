@@ -33,24 +33,35 @@ impl From<Hello> for own::Hello {
     }
 }
 
-impl From<own::ToHolder> for ToHolder {
-    fn from(msg: own::ToHolder) -> ToHolder {
-        // One match, a line a case over flat enums: it reads clearest, and the compiler checks no case is missed.
-        match msg {
+impl TryFrom<own::ToHolder> for ToHolder {
+    type Error = anyhow::Error;
+
+    fn try_from(msg: own::ToHolder) -> anyhow::Result<ToHolder> {
+        Ok(match msg {
+            own::ToHolder::SpawnChecked { .. } => {
+                anyhow::bail!("legacy holders cannot perform a checked launch")
+            }
             own::ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows } => {
                 ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows }
             }
-            own::ToHolder::Input { id, bytes } => ToHolder::Input { id, bytes },
-            own::ToHolder::Resize { id, cols, rows } => ToHolder::Resize { id, cols, rows },
-            own::ToHolder::Kill { id } => ToHolder::Kill { id },
-            own::ToHolder::Watch { id, from } => ToHolder::Watch { id, from },
-            own::ToHolder::Forget { id } => ToHolder::Forget { id },
-            own::ToHolder::Retire => ToHolder::Retire,
-            own::ToHolder::Nudge { id } => ToHolder::Nudge { id },
-            own::ToHolder::Release { id } => ToHolder::Release { id },
             own::ToHolder::Exec { id, argv, cwd, env, stdin } => ToHolder::Exec { id, argv, cwd, env, stdin },
             own::ToHolder::EndInput { id } => ToHolder::EndInput { id },
-        }
+            own::ToHolder::Retire => ToHolder::Retire,
+            other => legacy_terminal_message(other),
+        })
+    }
+}
+
+fn legacy_terminal_message(msg: own::ToHolder) -> ToHolder {
+    match msg {
+        own::ToHolder::Input { id, bytes } => ToHolder::Input { id, bytes },
+        own::ToHolder::Resize { id, cols, rows } => ToHolder::Resize { id, cols, rows },
+        own::ToHolder::Kill { id } => ToHolder::Kill { id },
+        own::ToHolder::Watch { id, from } => ToHolder::Watch { id, from },
+        own::ToHolder::Forget { id } => ToHolder::Forget { id },
+        own::ToHolder::Nudge { id } => ToHolder::Nudge { id },
+        own::ToHolder::Release { id } => ToHolder::Release { id },
+        _ => unreachable!("non-terminal message handled by `TryFrom`"),
     }
 }
 

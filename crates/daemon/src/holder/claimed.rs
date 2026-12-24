@@ -50,7 +50,7 @@ impl Holder {
     async fn received(self: &Arc<Self>, frame: &[u8], claimed: &mut Claimed) -> Result<()> {
         match decode_to_holder(frame)? {
             Received::Message(msg) => {
-                self.handle(msg, claimed.conn, &claimed.out, &mut claimed.pumps, &mut claimed.first).await
+                self.handle(msg, claimed.conn, &claimed.out, &mut claimed.pumps, &claimed.first).await
             }
             // A later release's: what it sends a holder of this one is only
             // ever what this one's capabilities say it reads.
@@ -100,7 +100,7 @@ struct Claimed {
     /// terminals found on connecting, and each one this connection spawns
     /// (`Watching::spawned`). Dropped with the connection, which frees the
     /// programs.
-    first: BTreeMap<u64, Watching>,
+    first: Arc<std::sync::Mutex<BTreeMap<u64, Watching>>>,
     adopted: Vec<u64>,
     hold_ends: Option<Instant>,
 }
@@ -118,14 +118,15 @@ impl Claimed {
             holder.terminals.lock().unwrap().iter().map(|(id, t)| (*id, Watching::start(t, 0))).collect();
         let adopted: Vec<u64> = first.keys().copied().collect();
         let hold_ends = (!adopted.is_empty()).then(|| Instant::now() + adopt_hold());
-        Claimed { conn, out, pumps: BTreeMap::new(), first, adopted, hold_ends }
+        Claimed { conn, out, pumps: BTreeMap::new(), first: Arc::new(std::sync::Mutex::new(first)), adopted, hold_ends }
     }
 
     /// Terminals found on connecting that it hasn't watched by now run on
     /// without it.
     fn end_hold(&mut self) {
+        let mut first = self.first.lock().unwrap();
         for id in &self.adopted {
-            self.first.remove(id);
+            first.remove(id);
         }
         self.hold_ends = None;
     }
@@ -281,6 +282,18 @@ struct EndExecs {
 
 impl Drop for EndExecs {
     fn drop(&mut self) {
+        let abandoned: Vec<super::StartingSpawn> = {
+            let mut starting = self.holder.starting.lock().unwrap();
+            let ids: Vec<u64> =
+                starting.iter().filter_map(|(&id, entry)| (entry.conn == self.conn).then_some(id)).collect();
+            ids.into_iter().filter_map(|id| starting.remove(&id)).collect()
+        };
+        for entry in abandoned {
+            entry.cancel.store(true, Ordering::Release);
+            if let Some(task) = entry.task {
+                task.abort();
+            }
+        }
         let execs: Vec<Arc<exec::Exec>> =
             self.holder.execs.lock().unwrap().values().filter(|e| e.conn == self.conn).cloned().collect();
         for e in execs {

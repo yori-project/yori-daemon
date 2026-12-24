@@ -122,3 +122,7 @@ local Windows daemon.
 ## M10b — Kept conversations ([gate](gates/M10b.md))
 
 - **T10b.1** Resume the active chat in its own kept terminal after reboot.
+
+## M10c — Fork conversation ([gate](gates/M10c.md))
+
+- **T10c.1** Start a native fork in a new private tab on the same machine.

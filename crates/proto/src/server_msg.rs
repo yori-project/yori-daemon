@@ -1,6 +1,4 @@
-//! What the daemon sends after the greeting. One file, past the usual
-//! length, because it is one type: the protocol's list of what a daemon
-//! sends, an enum Rust can't split across files.
+//! Daemon messages, kept in legacy variant order for wire compatibility.
 
 mod facts;
 
@@ -15,18 +13,14 @@ use anyhow::Result;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-/// What the daemon sends after the greeting, each on a channel: answers to
-/// requests on channel 0, and everything about a terminal on its channel.
+/// Replies on channel 0, and terminal updates on their own channels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMsg {
     // Channel 0.
-    /// The sessions this connection may see (or the one it subscribed to),
-    /// as they are at `seq`, in daemon `epoch`: the answer to `Subscribe`
-    /// (with its id), or after `Missed` (without). Events after `seq`
-    /// follow. A client that kept another epoch's sessions drops them: it
-    /// never mixes the two. `pins`: the machine's pins and groups, for a
-    /// subscription of every session by an Owner of the machine; `None` for
-    /// anyone else.
+    /// Visible subscribed sessions at `seq` in daemon `epoch`: answers `Subscribe`
+    /// with its id, or follows `Missed` without one. Later events follow in order.
+    /// A client drops other epochs' sessions. `pins` is present only for a machine
+    /// Owner subscribing to every session, containing that machine's pins and groups.
     Snapshot { id: Option<u64>, epoch: u64, seq: u64, sessions: Vec<SessionInfo>, pins: Option<Pins> },
     /// The answer to `Subscribe` with an `after` whose events are still
     /// kept: they follow, up to `seq` (where the daemon is now), then live.
@@ -406,12 +400,9 @@ pub enum ServerMsg {
     /// may be asked again now: the client asks again what
     /// it was refused, paced. Never sent to a peer before chat.
     ChatAgain(Again),
-    /// On channel 0, to every connection of an Owner of the machine on its
-    /// own socket, right after its `Welcome`, and again each time it
-    /// changes: whether this machine goes direct to the machines it
-    /// reaches through a relay, as `Net`'s `direct_paths` says (what the app
-    /// shows). Version 39 ([`CHAT_SINCE`](crate::CHAT_SINCE)), in place, never
-    /// to an older client.
+    /// Channel 0 news for local machine Owners: `Net.direct_paths`, immediately
+    /// after `Welcome` and on changes. Version 39 ([`CHAT_SINCE`](crate::CHAT_SINCE))
+    /// in place; never sent to older clients.
     DirectPaths { direct_paths: DirectPaths },
     /// Files the daemon didn't read (`FilesNotRead`). Major 1 only.
     #[serde(skip_serializing)]
@@ -433,4 +424,9 @@ pub enum ServerMsg {
         #[serde(skip)]
         system: Option<crate::System>,
     },
+    #[serde(skip)]
+    ForkCreated { id: u64, session: u64, terminal: u64 },
+    /// Fork was dispatched but creation is uncertain; never retry automatically.
+    #[serde(skip)]
+    ForkUncertain { id: u64 },
 }

@@ -39,6 +39,8 @@ impl Machine {
         if !valid_name(name) {
             bail!("a machine name is up to 16 lower case letters, digits and dashes, not {name:?}");
         }
+        super::shell::validate(settings.shell())?;
+        let shell = settings.shell().to_owned();
         settings.write(&home, name).await?;
         install_stand_ins(&home, &paths::yori_binary().await?)?;
         if !settings.without.is_empty() {
@@ -46,7 +48,12 @@ impl Machine {
         }
         let kind = match added {
             Some(added) => {
-                let start = AddedStart { name: name.to_string(), home: home.clone(), lan: settings.lan };
+                let start = AddedStart {
+                    name: name.to_string(),
+                    home: home.clone(),
+                    lan: settings.lan,
+                    shell: settings.shell.clone(),
+                };
                 Kind::Added((added.start)(start).await?)
             }
             None => Kind::Process(Box::new(start_process(name, &home, &settings, watchdog, builds).await?)),
@@ -54,6 +61,7 @@ impl Machine {
         Ok(Machine(Arc::new(Inner {
             name: name.into(),
             home,
+            shell,
             steps,
             kind,
             endpoint: Endpoint::default(),
@@ -95,7 +103,7 @@ async fn start_process(
     let bin = ready.await.inspect_err(|_| remove_builds(&builds_dir))?;
     let slice = MachineSlice::make(home, name);
     let run = from_the_run(settings.lan, settings.releases.as_deref());
-    let launch = Launch { bin: &bin, by: settings.started_by };
+    let launch = Launch { bin: &bin, by: settings.started_by, shell: settings.shell() };
     let running = match start_daemon(name, home, launch, &watchdog, slice.as_ref(), run).await {
         Ok(running) => running,
         Err(e) => {
@@ -162,6 +170,7 @@ impl StartedBy {
 pub(super) struct Launch<'a> {
     pub bin: &'a Path,
     pub by: StartedBy,
+    pub shell: &'a Path,
 }
 
 /// Start `launch`'s daemon for `home`, in its own process group, guarded by
@@ -196,9 +205,9 @@ pub(super) async fn start_daemon(
         .envs(reachable::on_the_runs_network(home))
         .env("PATH", path_for(home))
         .envs(GIT_ISOLATION)
-        .env("SHELL", "/bin/sh")
         .env("USER", name)
-        .envs(from_run);
+        .envs(from_run)
+        .env("SHELL", launch.shell);
     if let Some(slice) = slice {
         cmd.envs(slice.env());
     }

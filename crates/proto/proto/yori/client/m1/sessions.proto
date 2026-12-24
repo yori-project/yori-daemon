@@ -39,6 +39,15 @@ message Create {
   Conversation conversation = 7;
 }
 
+// Owner of the machine only. Fork the live agent's saved conversation
+// into a new private session. Only the daemon resolves the conversation.
+message ForkConversation {
+  string terminal = 1; // Stable terminal id.
+  uint32 cols = 2;
+  uint32 rows = 3;
+  bool keep = 4;
+}
+
 // Become a member of `session` with the role this connection's grant
 // gives there: answered `Joined`.
 message Join {
@@ -160,6 +169,15 @@ message Change {
     bool shared = 2;
   }
 }
+
+// A native conversation fork started in a new session and terminal.
+message ForkCreated {
+  uint64 session = 1;
+  uint64 terminal = 2;
+}
+
+// The fork was dispatched to the holder, but its outcome could not be confirmed.
+message ForkUncertain {}
 
 // One session, as a listing tells it.
 message SessionInfo {
