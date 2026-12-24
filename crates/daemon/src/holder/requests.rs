@@ -4,7 +4,7 @@
 use super::output::{Watching, pump};
 use super::{Descendants, Held, Holder, NUDGE_PAUSE, exec, size_ok, spawn, sweep};
 mod starting;
-use crate::TaskGuard;
+use crate::{TaskGuard, log};
 use anyhow::{Context as _, Result};
 use portable_pty::PtySize;
 use std::collections::BTreeMap;
@@ -27,7 +27,7 @@ impl Holder {
             ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows } => {
                 let program = spawn::Program { argv, cwd, env, checks: None };
                 let launch = spawn::Launch { id, name, command, program, size: (cols, rows) };
-                self.start_requested(launch, out, first).await?;
+                self.start_requested(launch, out, first, conn).await?;
             }
             ToHolder::SpawnChecked { spawn, checks } => {
                 let program = spawn::Program {
@@ -45,13 +45,26 @@ impl Holder {
                 };
                 self.start_checked_background(launch, conn, out.clone(), first.clone()).await?;
             }
-            ToHolder::Input { id, bytes } => {
-                if let Some(t) = self.get(id) {
-                    let _ = t.input.send(Some(bytes));
-                } else if let Some(e) = self.exec(id) {
-                    e.input(bytes);
+            ToHolder::CheckedPaste(paste) => {
+                let request = paste.request;
+                let accepted = self
+                    .get(paste.terminal)
+                    .ok_or(yori_proto::agent_handover::Refusal::TargetUnavailable)
+                    .and_then(|terminal| terminal.checked_input(conn, paste, out.clone()));
+                if let Err(reason) = accepted {
+                    out.send(FromHolder::CheckedPasted {
+                        request,
+                        result: yori_proto::holder::checked::PasteResult::Refused(reason),
+                    })
+                    .await?;
                 }
             }
+            ToHolder::CancelCheckedPaste { request, caller } => {
+                for terminal in self.terminals.lock().unwrap().values() {
+                    terminal.admission.lock().unwrap().cancel(request, caller);
+                }
+            }
+            ToHolder::Input { id, bytes } => self.handle_input(id, bytes),
             ToHolder::Resize { id, cols, rows } => {
                 if let Some(t) = self.get(id).filter(|_| size_ok(cols, rows)) {
                     let size = PtySize { cols, rows, pixel_width: 0, pixel_height: 0 };
@@ -115,6 +128,22 @@ impl Holder {
         }
         Ok(())
     }
+
+    fn handle_input(&self, id: u64, bytes: Vec<u8>) {
+        if let Some(t) = self.get(id) {
+            if t.ordinary_input(bytes) == super::agent_handover::OrdinaryInput::BlockedByChecked {
+                log!(self.log, "yori holder: dropped ordinary input for terminal {id} during active checked paste");
+            }
+        } else if let Some(e) = self.exec(id) {
+            e.input(bytes);
+        }
+    }
+}
+
+fn remove_terminal(holder: &Holder, id: u64) -> Option<Arc<Held>> {
+    let mut terminals = holder.terminals.lock().unwrap();
+    terminals.get(&id)?.admission.lock().unwrap().revoke();
+    terminals.remove(&id)
 }
 
 /// Resize `t`'s PTY one row smaller and, after [`NUDGE_PAUSE`], back to

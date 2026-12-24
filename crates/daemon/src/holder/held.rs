@@ -40,6 +40,7 @@ impl Held {
     /// been reaped. Under the lock the waiter reaps under, so the pid is
     /// still the program's (alive, or a zombie). False if it has ended.
     pub(super) fn signal(&self, signal: libc::c_int) -> bool {
+        self.admission.lock().unwrap().revoke();
         let out = self.out.lock().unwrap();
         if out.reaped.is_some() {
             return false;
@@ -84,6 +85,7 @@ impl Held {
         descendants: Descendants,
         holder: &Holder,
         cancelled: &AtomicBool,
+        claimant: u64,
     ) -> Result<Arc<Held>> {
         let spawn::Launch { id, name, command, program, size: (cols, rows) } = launch;
         let (capping, log) = (&holder.capping, holder.log.clone());
@@ -99,7 +101,7 @@ impl Held {
         let (woken, wake) = std::io::pipe().context("making a pipe")?;
         let started = spawn::spawn(&slave, program, before, holder.home.as_deref(), cancelled)
             .with_context(|| format!("starting {command}"));
-        let (mut child, started_in) = match started {
+        let spawn::SpawnedChild { mut child, cwd: started_in, handover } = match started {
             Ok(started) => started,
             Err(e) => {
                 if let Some(cgroup) = &cgroup {
@@ -110,7 +112,7 @@ impl Held {
         };
         drop(pair.slave);
         let pid = child.id();
-        let (input, keys) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+        let (input, keys) = std::sync::mpsc::channel();
         let held = Arc::new(Held {
             id,
             name,
@@ -127,6 +129,8 @@ impl Held {
             changed: watch::channel(()).0,
             room: std::sync::Condvar::new(),
             input,
+            admission: Mutex::default(),
+            handover_process: Mutex::default(),
             written: AtomicU64::new(0),
             master: Mutex::new(Some(pair.master)),
             size: Mutex::new((cols, rows)),
@@ -144,23 +148,13 @@ impl Held {
             prober: holder.prober.clone(),
             log,
         });
+        bind_handover_or_abort(&held, handover, claimant, &mut child)?;
 
         // Input on its own thread: a program that doesn't read its input
         // blocks only this thread. `None` (the hangup) closes its copy.
         // Each write is counted, and its daemon told (`Wrote`), so the
         // daemon bounds what waits here.
-        let counted = Arc::downgrade(&held);
-        std::thread::Builder::new().name(format!("yori holder input {id}")).spawn(move || {
-            let mut writer = std::fs::File::from(write_fd);
-            while let Ok(Some(bytes)) = keys.recv() {
-                if writer.write_all(&bytes).is_err() {
-                    return;
-                }
-                let Some(t) = counted.upgrade() else { return };
-                t.written.fetch_add(bytes.len() as u64, Ordering::AcqRel);
-                t.changed.send_replace(());
-            }
-        })?;
+        held.start_writer(write_fd, keys)?;
         // The program is waited for on its own thread: a terminal is one
         // program, and it ends when the program does, even if something it
         // started still holds the PTY (so the PTY never says EOF). Then
@@ -228,6 +222,24 @@ impl Held {
         }
         let _ = wake.write_all(b"x");
     }
+}
+
+fn bind_handover_or_abort(
+    held: &Held,
+    handover: Option<(yori_proto::holder::checked::HandoverOrigin, super::agent_handover::Intended)>,
+    claimant: u64,
+    child: &mut std::process::Child,
+) -> Result<()> {
+    let Some((origin, intended)) = handover else { return Ok(()) };
+    if let Err(error) = held.bind_handover(claimant, origin, &intended) {
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Some(cgroup) = &held.cgroup {
+            cgroup.remove();
+        }
+        return Err(error.context("binding the handover destination"));
+    }
+    Ok(())
 }
 
 fn open_terminal(cols: u16, rows: u16) -> Result<(portable_pty::PtyPair, std::path::PathBuf)> {

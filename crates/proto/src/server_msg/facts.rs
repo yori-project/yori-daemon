@@ -17,7 +17,8 @@ impl ServerMsg {
 
     fn reply_id(&self) -> Option<u64> {
         match self {
-            ServerMsg::ForkCreated { id, .. }
+            ServerMsg::AgentHandover { id, .. }
+            | ServerMsg::ForkCreated { id, .. }
             | ServerMsg::ForkUncertain { id }
             | ServerMsg::Resumed { id, .. }
             | ServerMsg::Created { id, .. }

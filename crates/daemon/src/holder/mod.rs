@@ -18,6 +18,7 @@
 //! (at most 4096 processes), and ending the terminal ends that cgroup
 //! before the token sweep; otherwise each program gets `RLIMIT_NPROC`.
 
+mod agent_handover;
 pub mod builds;
 mod capping;
 pub(crate) mod checked_command;
@@ -166,7 +167,9 @@ struct Held {
     /// watching: the PTY reader may have room in the ring again.
     room: std::sync::Condvar,
     /// Bytes for the program; `None` closes the input side (the hangup).
-    input: std::sync::mpsc::Sender<Option<Vec<u8>>>,
+    input: std::sync::mpsc::Sender<Option<agent_handover::Job>>,
+    admission: Mutex<agent_handover::Admission>,
+    handover_process: Mutex<Option<agent_handover::Destination>>,
     /// How many bytes of input have been written to the PTY, in all: each
     /// watching daemon is told as it grows (`Wrote`), so it can bound what
     /// waits here.

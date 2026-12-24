@@ -978,4 +978,10 @@ pub enum ClientMsg {
         rows: u16,
         keep: bool,
     },
+    /// Checked private agent handover in major one only.
+    #[serde(skip)]
+    AgentHandover {
+        id: u64,
+        ask: crate::agent_handover::Ask,
+    },
 }

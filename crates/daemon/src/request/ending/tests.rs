@@ -18,6 +18,7 @@ use yori_proto::{Change, PersonId, Refusal, Role, ServerMsg};
 fn conn(id: u64, grant: Grant, peer: Peer) -> (Conn, mpsc::Receiver<(u16, ServerMsg)>) {
     let (out, told) = mpsc::channel(64);
     let conn = Conn {
+        checked_paste: Arc::default(),
         id,
         changing_keys: Arc::default(),
         name: "a test's".into(),

@@ -1,7 +1,11 @@
-use super::image::{FileIdentity, MAX_CHECKED_ARGUMENTS, NativeImage, complete_arguments};
-use crate::worktrees::scratch::Scratch;
+use super::{
+    ExpectedLaunch,
+    image::{FileIdentity, MAX_CHECKED_ARGUMENTS, NativeImage, complete_arguments},
+};
+use crate::{holder::checked_command, worktrees::scratch::Scratch};
 use std::{
     io::{Read as _, Write as _},
+    os::unix::fs::PermissionsExt as _,
     path::Path,
     process::{Child, Command, Stdio},
 };
@@ -73,6 +77,19 @@ impl Drop for Process {
 }
 
 #[test]
+fn expected_launch_matches_the_native_executable_and_every_literal_argument() {
+    let path = Path::new("/bin/cat");
+    let command = checked_command::capture(path).unwrap();
+    let argv = vec!["/bin/cat".into()];
+    let expected = ExpectedLaunch::capture(&argv, &command).unwrap();
+    let child = Process(Command::new(path).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap());
+    let mut observed = NativeImage::capture(child.0.id()).unwrap();
+    assert!(expected.verify(&observed).is_ok());
+    observed.arguments.push(b"different".to_vec());
+    assert!(expected.verify(&observed).is_err());
+}
+
+#[test]
 fn native_executable_identity_is_not_the_replacement_at_its_old_path() {
     let scratch = Scratch::new();
     let path = scratch.path().join("cat");
@@ -88,6 +105,55 @@ fn native_executable_identity_is_not_the_replacement_at_its_old_path() {
     std::fs::copy("/bin/cat", &path).unwrap();
     let observed = NativeImage::capture(child.0.id()).unwrap();
     assert!(observed.executable != FileIdentity::capture(&path).unwrap());
+    let argv = vec![path.to_str().unwrap().to_owned()];
+    let expected = ExpectedLaunch::capture(&argv, &checked_command::capture(&path).unwrap()).unwrap();
+    assert!(expected.verify(&observed).is_err());
+}
+
+#[test]
+fn ambiguous_interpreter_wrappers_do_not_receive_an_origin() {
+    let scratch = Scratch::new();
+    let path = scratch.path().join("program");
+    for header in ["#!/usr/bin/env node\n", "#!/bin/sh\n", "#!relative\n", "#!"] {
+        std::fs::write(&path, header).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let argv = vec![path.to_str().unwrap().to_owned()];
+        let command = checked_command::capture(&path).unwrap();
+        assert!(ExpectedLaunch::capture(&argv, &command).is_err());
+    }
+}
+
+#[test]
+fn env_interpreter_wrapper_resolves_strictly_on_absolute_path_and_matches_live_child() {
+    let scratch = Scratch::new();
+    let bin = scratch.folder("bin");
+    let fake_python = bin.join("python3");
+    std::fs::copy("/usr/bin/python3", &fake_python).unwrap();
+    let script = scratch.path().join("agent");
+    std::fs::write(&script, "#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let argv = vec![script.to_str().unwrap().to_owned()];
+    let command = checked_command::capture(&script).unwrap();
+
+    // Relative PATH entries must never be used to resolve env interpreters.
+    assert!(ExpectedLaunch::capture_with_path(&argv, &command, Some(std::ffi::OsStr::new("bin:."))).is_err());
+    // Unknown env targets (like sh/bash) still fail closed even with PATH.
+    let shell_script = scratch.path().join("shell-agent");
+    std::fs::write(&shell_script, "#!/usr/bin/env bash\nsleep 30\n").unwrap();
+    std::fs::set_permissions(&shell_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let shell_argv = vec![shell_script.to_str().unwrap().to_owned()];
+    let shell_cmd = checked_command::capture(&shell_script).unwrap();
+    assert!(ExpectedLaunch::capture_with_path(&shell_argv, &shell_cmd, Some(bin.as_os_str())).is_err());
+
+    // Absolute PATH resolves pinned interpreter + exec_argv and matches the live process.
+    let resolved = ExpectedLaunch::capture_with_path(&argv, &command, Some(bin.as_os_str())).unwrap();
+    let exec_argv = resolved.exec_argv.expect("env wrapper should yield direct interpreter exec_argv");
+    assert_eq!(exec_argv, vec![fake_python.to_str().unwrap().to_owned(), script.to_str().unwrap().to_owned()]);
+    let child = Process(
+        Command::new(&exec_argv[0]).args(&exec_argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap(),
+    );
+    let observed = NativeImage::capture(child.0.id()).unwrap();
+    assert!(resolved.expected.verify(&observed).is_ok());
 }
 
 #[test]

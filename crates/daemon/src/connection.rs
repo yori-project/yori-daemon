@@ -178,6 +178,7 @@ impl Daemon {
         let (hangup, hangup_rx) = watch::channel(None);
         let conn = Conn {
             id,
+            checked_paste: Arc::default(),
             changing_keys: self.trust.changing_keys.clone(),
             name,
             capabilities: capabilities.into(),
@@ -200,6 +201,7 @@ impl Daemon {
     /// (`hung_up`), else the ones it sent before hanging up answered first,
     /// as a reader handling them itself would have.
     async fn finish_requests(&self, conn: &Conn, worker: &mut TaskGuard, hung_up: bool) {
+        conn.checked_paste.close();
         match hung_up {
             true => self.stop_hung_up(conn, worker).await,
             false => worker.wait().await,
@@ -386,6 +388,8 @@ const OUT_QUEUE: usize = 256;
 /// reader waits too.
 const REQUEST_QUEUE: usize = 64;
 
+#[cfg(test)]
+mod agent_handover_tests;
 #[cfg(test)]
 mod tests;
 mod writing;

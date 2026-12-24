@@ -5,10 +5,9 @@
 use super::{INPUT_FLOOR, Inner, LetGo, Link, MAX_HELD_INPUT, MAX_HOLDER_INPUT, MAX_WAITING_INPUT};
 use yori_proto::holder::{self as hp, ToHolder};
 
-/// A bracketed paste's start and end. The daemon sends the end itself when
-/// it refuses input to a program inside one, so it never stays in paste mode.
-pub(super) const PASTE_START: &[u8] = b"\x1b[200~";
-pub(super) const PASTE_END: &[u8] = b"\x1b[201~";
+#[cfg(test)]
+pub(super) use crate::input_framing::PASTE_START;
+pub(super) use crate::input_framing::{PASTE_END, PasteScan};
 
 /// What became of a driver's input ([`Link::input`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +48,12 @@ pub(super) struct Waiting {
     paste: PasteScan,
 }
 
+impl Waiting {
+    pub(super) fn checked_idle(&self) -> bool {
+        self.bytes == 0 && !self.refusing && self.paste.idle()
+    }
+}
+
 /// Keys typed into one terminal while this connection is cut (it broke,
 /// or the daemon let go of it), held for the connection that reaches its
 /// holder again ([`Link::take_held`]). The same latch as [`Waiting`]'s,
@@ -85,55 +90,6 @@ impl HeldKeys {
     pub fn typists(&self) -> std::collections::BTreeSet<u64> {
         self.keys.iter().map(|(from, _)| *from).filter(|from| *from != 0).chain(self.told.iter().copied()).collect()
     }
-}
-
-/// Follows bracketed pastes through the input sent to one program, in
-/// whatever pieces it comes: inside one from `ESC [200~` until `ESC [201~`.
-#[derive(Debug, Default, Clone)]
-pub(super) struct PasteScan {
-    pub(super) open: bool,
-    /// The last bytes sent (fewer than a marker), for a marker split
-    /// between two pieces.
-    pub(super) tail: Vec<u8>,
-}
-
-impl PasteScan {
-    pub(super) fn feed(&mut self, bytes: &[u8]) {
-        // The last marker sent says: one wholly in `bytes` comes after any
-        // that crosses into it from before.
-        let keep = PASTE_END.len() - 1;
-        let across = || {
-            let mut joined = self.tail.clone();
-            joined.extend_from_slice(&bytes[..bytes.len().min(keep)]);
-            last_marker(&joined)
-        };
-        if let Some(open) = last_marker(bytes).or_else(across) {
-            self.open = open;
-        }
-        if bytes.len() >= keep {
-            self.tail = bytes[bytes.len() - keep..].to_vec();
-        } else {
-            self.tail.extend_from_slice(bytes);
-            let cut = self.tail.len().saturating_sub(keep);
-            self.tail.drain(..cut);
-        }
-    }
-}
-
-/// The last paste marker in `bytes`: `Some(true)` a start, `Some(false)` an end.
-fn last_marker(bytes: &[u8]) -> Option<bool> {
-    let mut end = bytes.len();
-    while let Some(at) = bytes[..end].iter().rposition(|&b| b == 0x1b) {
-        let rest = &bytes[at..];
-        if rest.starts_with(PASTE_START) {
-            return Some(true);
-        }
-        if rest.starts_with(PASTE_END) {
-            return Some(false);
-        }
-        end = at;
-    }
-    None
 }
 
 impl Inner {
@@ -236,6 +192,9 @@ impl Link {
 
     /// [`Link::input`] through this connection, under its lock.
     fn send_input(&self, inner: &mut Inner, id: u64, from: u64, bytes: &[u8]) -> InputTaken {
+        if inner.checked_pastes.values().any(|pending| pending.terminal == id) {
+            return InputTaken::RefusedOnce;
+        }
         if self.speaks.has(6) {
             let total = inner.input_total();
             let waiting = inner.input.entry(id).or_default();

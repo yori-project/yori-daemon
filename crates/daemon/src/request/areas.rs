@@ -42,6 +42,9 @@ const AREAS: [Area; 8] = [
 impl Daemon {
     /// `msg` offered to each area in turn, until one takes it.
     pub(super) async fn route(&self, conn: &Conn, msg: ClientMsg) -> Result<Routed> {
+        if let ClientMsg::AgentHandover { id, ask } = msg {
+            return answer(Ok(self.agent_handover(conn, id, ask).await));
+        }
         let mut routed = Routed::NotMine(Box::new(msg));
         for area in AREAS {
             let Routed::NotMine(msg) = routed else { break };

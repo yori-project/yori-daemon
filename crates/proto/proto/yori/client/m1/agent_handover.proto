@@ -1,0 +1,56 @@
+syntax = "proto3";
+package yori.client.m1;
+
+message HandoverSourceAddress {
+  uint64 session = 1;
+  uint64 terminal = 2;
+  bytes folder = 3;
+}
+message ObserveHandoverSource { HandoverSourceAddress source = 1; }
+message HandoverSource {
+  HandoverSourceAddress source = 1;
+  bytes observation = 2;
+}
+message HandoverCommand {
+  bytes executable = 1;
+  repeated string arguments = 2;
+}
+message StartHandover {
+  HandoverSource source = 1;
+  HandoverCommand command = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+  bool keep = 5;
+}
+message HandoverTarget {
+  uint64 session = 1;
+  uint64 terminal = 2;
+  bytes launch = 3;
+  HandoverSource source = 4;
+}
+message HandoverStarted { HandoverTarget target = 1; }
+message HandoverStartUncertain {}
+message PasteHandover {
+  HandoverTarget target = 1;
+  string brief = 2;
+}
+message HandoverPasted { uint32 bytes_written = 1; }
+message HandoverPasteIncomplete { optional uint32 bytes_written = 1; }
+message HandoverRefused { HandoverRefusal reason = 1; }
+enum HandoverRefusal {
+  HANDOVER_REFUSAL_UNSPECIFIED = 0;
+  HANDOVER_REFUSAL_UNSUPPORTED = 1;
+  HANDOVER_REFUSAL_NOT_OWNER = 2;
+  HANDOVER_REFUSAL_SOURCE_UNAVAILABLE = 3;
+  HANDOVER_REFUSAL_SOURCE_CHANGED = 4;
+  HANDOVER_REFUSAL_SHARED = 5;
+  HANDOVER_REFUSAL_STARTER_NOT_OWNER = 6;
+  HANDOVER_REFUSAL_FOLDER_CHANGED = 7;
+  HANDOVER_REFUSAL_COMMAND_CHANGED = 8;
+  HANDOVER_REFUSAL_INVALID_REQUEST = 9;
+  HANDOVER_REFUSAL_TARGET_UNAVAILABLE = 10;
+  HANDOVER_REFUSAL_INPUT_UNAVAILABLE = 11;
+  HANDOVER_REFUSAL_ALREADY_ATTEMPTED = 12;
+  HANDOVER_REFUSAL_RESTARTING = 13;
+  HANDOVER_REFUSAL_START_FAILED = 14;
+}

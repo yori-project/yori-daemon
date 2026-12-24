@@ -22,7 +22,7 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 10] = [
+const ADDED: [(&str, &str); 11] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
@@ -33,6 +33,7 @@ const ADDED: [(&str, &str); 10] = [
     ("ForkConversation", FORK_CONVERSATION_SINCE),
     ("ForkCreated", FORK_CONVERSATION_SINCE),
     ("ForkUncertain", FORK_CONVERSATION_SINCE),
+    ("AgentHandover", FORK_CONVERSATION_SINCE),
 ];
 
 /// Each change an event tells that was added to the major after its first
@@ -71,7 +72,9 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
     });
     // Legacy must reject a fork in both directions, so serde cannot sample it.
     let fork = ClientMsg::ForkConversation { id: 9, terminal: crate::id_address(41), cols: 132, rows: 43, keep: true };
-    for (name, samples) in sampled.chain([("ForkConversation", vec![fork])]) {
+    for (name, samples) in
+        sampled.chain([("ForkConversation", vec![fork]), ("AgentHandover", super::agent_handover_samples::requests())])
+    {
         let frames: Vec<Vec<u8>> =
             samples.iter().filter_map(|msg| encode_client(channel(msg.is_request()), msg)).collect();
         if frames.is_empty() {
@@ -97,6 +100,7 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
         (name, samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect::<Vec<_>>())
     });
     let added = [
+        ("AgentHandover", super::agent_handover_samples::replies()),
         ("ForkCreated", vec![ServerMsg::ForkCreated { id: 9, session: 21, terminal: 22 }]),
         ("ForkUncertain", vec![ServerMsg::ForkUncertain { id: 9 }]),
     ];

@@ -80,6 +80,7 @@ pub mod holder;
 mod holder_links;
 mod home_relay;
 pub mod identity;
+mod input_framing;
 mod invites;
 mod key_changing;
 mod launch;

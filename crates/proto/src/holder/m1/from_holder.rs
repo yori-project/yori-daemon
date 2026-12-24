@@ -76,6 +76,9 @@ fn message(msg: FromHolder) -> Message {
 
 fn message_terminal(msg: FromHolder) -> Message {
     match msg {
+        FromHolder::CheckedPasted { request, result } => {
+            Message::CheckedPasted(super::checked::pasted_to(request, result))
+        }
         FromHolder::Output { id, at, bytes } => Message::Output(wire::Output { id, at, bytes }),
         FromHolder::Exited { id, code } => Message::Exited(wire::Exited { id, code }),
         FromHolder::Wrote { id, bytes } => Message::Wrote(wire::Wrote { id, bytes }),
@@ -177,6 +180,7 @@ fn own(message: Message) -> Result<FromHolder, String> {
 
 fn own_terminal(message: Message) -> Result<FromHolder, String> {
     Ok(match message {
+        Message::CheckedPasted(pasted) => return super::checked::pasted_from(pasted),
         Message::Output(o) => FromHolder::Output { id: o.id, at: o.at, bytes: o.bytes },
         Message::Exited(e) => FromHolder::Exited { id: e.id, code: e.code },
         Message::Wrote(w) => FromHolder::Wrote { id: w.id, bytes: w.bytes },

@@ -78,6 +78,11 @@ impl CheckedSource {
     pub(crate) fn terminal(&self) -> &Arc<Terminal> {
         &self.terminal
     }
+
+    pub(crate) fn require_session(&self, session: u64) -> Result<()> {
+        ensure!(self.session == session, "the source terminal belongs to another session");
+        Ok(())
+    }
 }
 
 fn owner(daemon: &Daemon, conn: &Conn) -> Result<()> {

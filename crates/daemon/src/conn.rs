@@ -33,6 +33,7 @@ pub(crate) struct TrustedConn {
 #[derive(Clone)]
 pub(crate) struct Conn {
     pub(crate) id: u64,
+    pub(crate) checked_paste: Arc<crate::request::agent_handover::cancellation::ConnectionPaste>,
     /// The keys whose trust is being changed now ([`Daemon::changing_key`]).
     pub(crate) changing_keys: ChangingKeys,
     pub(crate) name: String,

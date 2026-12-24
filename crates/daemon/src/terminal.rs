@@ -26,6 +26,7 @@
 //! unanswered after its wait, or with the program, the asker, or nobody
 //! driving any more, and both sides are told how.
 
+mod agent_handover;
 mod agents;
 mod asks;
 mod control;

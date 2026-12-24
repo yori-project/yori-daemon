@@ -1178,7 +1178,8 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::Forwarding(_)
         | ClientMsg::Ports { .. }
         | ClientMsg::UsageId { .. }
-        | ClientMsg::ForkConversation { .. } => {
+        | ClientMsg::ForkConversation { .. }
+        | ClientMsg::AgentHandover { .. } => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }
@@ -1279,6 +1280,7 @@ fn server_variant(m: &ServerMsg) -> usize {
         | ServerMsg::PortList { .. }
         | ServerMsg::UsageId { .. }
         | ServerMsg::InputMode(_)
+        | ServerMsg::AgentHandover { .. }
         | ServerMsg::ForkCreated { .. }
         | ServerMsg::ForkUncertain { .. } => {
             unreachable!("major 1's alone: no legacy frame carries it")

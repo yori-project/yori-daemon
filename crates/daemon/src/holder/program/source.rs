@@ -1,4 +1,5 @@
 pub(super) mod image;
+mod launch;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
@@ -6,6 +7,7 @@ use super::{folder_of, os};
 use crate::holder::checked_folder::CheckedFolder;
 use anyhow::{Context as _, Result, ensure};
 use image::NativeImage;
+pub(crate) use launch::ExpectedLaunch;
 use std::path::Path;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -46,6 +48,13 @@ impl ProcessSnapshot {
         };
         ensure!(foreground(session, group), "the source process changed");
         Ok(snapshot)
+    }
+
+    pub(crate) fn verify_launch(&self, expected: &ExpectedLaunch) -> Result<()> {
+        let image = NativeImage::capture(self.group)?;
+        ensure!(image.fingerprint() == self.image, "the destination process changed");
+        expected.verify(&image)?;
+        self.recheck()
     }
 
     pub(crate) fn recheck(&self) -> Result<()> {

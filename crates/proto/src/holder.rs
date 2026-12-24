@@ -153,6 +153,10 @@ pub enum ToHolder {
     EndInput { id: u64 },
     /// Strict direct spawn, only to holders advertising checked-spawn.
     SpawnChecked { spawn: checked::Spawn, checks: Box<checked::CheckedSpawn> },
+    /// One-shot checked input, not ordinary input credit.
+    CheckedPaste(checked::CheckedPaste),
+    /// Stop remaining bytes for this client request, even while the holder link stays open.
+    CancelCheckedPaste { request: u64, caller: u64 },
 }
 
 /// Holder → daemon.
@@ -247,6 +251,11 @@ pub enum FromHolder {
     InputMode {
         id: u64,
         mode: crate::InputMode,
+    },
+    /// Completion of checked input, never an ordinary Wrote acknowledgement.
+    CheckedPasted {
+        request: u64,
+        result: checked::PasteResult,
     },
 }
 

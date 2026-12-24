@@ -232,10 +232,25 @@ pub const FORK_CONVERSATION: &str = "fork-conversation";
 /// The release [`FORK_CONVERSATION`] came in.
 pub const FORK_CONVERSATION_SINCE: &str = "0.1.34";
 
+/// `checked-agent-handover`: the client protocol's, since 0.1.34.
+pub const CHECKED_AGENT_HANDOVER: &str = "checked-agent-handover";
+/// The release [`CHECKED_AGENT_HANDOVER`] came in.
+pub const CHECKED_AGENT_HANDOVER_SINCE: &str = "0.1.34";
+
+/// `checked-handover-paste`: the client protocol's, since 0.1.34.
+pub const CHECKED_HANDOVER_PASTE: &str = "checked-handover-paste";
+/// The release [`CHECKED_HANDOVER_PASTE`] came in.
+pub const CHECKED_HANDOVER_PASTE_SINCE: &str = "0.1.34";
+
 /// `checked-spawn`: the holder protocol's, since 0.1.34.
 pub const CHECKED_SPAWN: &str = "checked-spawn";
 /// The release [`CHECKED_SPAWN`] came in.
 pub const CHECKED_SPAWN_SINCE: &str = "0.1.34";
+
+/// `checked-pty-paste`: the holder protocol's, since 0.1.34.
+pub const CHECKED_PTY_PASTE: &str = "checked-pty-paste";
+/// The release [`CHECKED_PTY_PASTE`] came in.
+pub const CHECKED_PTY_PASTE_SINCE: &str = "0.1.34";
 
 /// The client protocol's capabilities, in the registry's order.
 pub const CLIENT_PROTOCOL: &[&str] = &[
@@ -285,9 +300,12 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     INPUT_MODE,
     USAGE_ID,
     FORK_CONVERSATION,
+    CHECKED_AGENT_HANDOVER,
+    CHECKED_HANDOVER_PASTE,
 ];
 
 /// The holder protocol's capabilities, in the registry's order.
 pub const HOLDER_PROTOCOL: &[&str] = &[
     CHECKED_SPAWN,
+    CHECKED_PTY_PASTE,
 ];

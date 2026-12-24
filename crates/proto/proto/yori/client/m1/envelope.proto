@@ -17,6 +17,7 @@ syntax = "proto3";
 package yori.client.m1;
 
 import "yori/client/m1/answers.proto";
+import "yori/client/m1/agent_handover.proto";
 import "yori/client/m1/channel.proto";
 import "yori/client/m1/chat.proto";
 import "yori/client/m1/control.proto";
@@ -80,6 +81,9 @@ message ToDaemon {
     Seen seen = 33;
     EndChecked end_checked = 34;
     ForkConversation fork_conversation = 35;
+    ObserveHandoverSource observe_handover_source = 36;
+    StartHandover start_handover = 37;
+    PasteHandover paste_handover = 38;
 
     // Machines, trust and invites: requests on channel 0.
     Key key = 60;
@@ -308,6 +312,12 @@ message FromDaemon {
     ForwardList forwards_changed = 362;
     // Ports: channel 0.
     PortList port_list = 410;
+    HandoverSource handover_source = 420;
+    HandoverStarted handover_started = 421;
+    HandoverPasted handover_pasted = 422;
+    HandoverRefused handover_refused = 423;
+    HandoverPasteIncomplete handover_paste_incomplete = 424;
+    HandoverStartUncertain handover_start_uncertain = 425;
     ForkCreated fork_created = 426;
     ForkUncertain fork_uncertain = 427;
   }

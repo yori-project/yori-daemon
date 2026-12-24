@@ -210,7 +210,7 @@ pub(super) fn read_until_the_program_ends(t: &Arc<Held>, pty: std::os::fd::Owned
                 true
             }
             0 => false,
-            _ => std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted,
+            _ => retryable_read_error(),
         }
     };
     let mut eof = false;
@@ -259,6 +259,10 @@ pub(super) fn read_until_the_program_ends(t: &Arc<Held>, pty: std::os::fd::Owned
     drop(t.master.lock().unwrap().take());
     let _ = t.input.send(None);
     drop(pty);
+}
+
+fn retryable_read_error() -> bool {
+    matches!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock)
 }
 
 /// Append output to `t`'s ring. Flow control: never overwrite what a

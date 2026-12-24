@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
-use yori_proto::holder::checked::{CheckedSpawn, DirectoryIdentity};
+use yori_proto::holder::checked::{CheckedSpawn, DirectoryIdentity, Fingerprint, HandoverOrigin};
 
 #[test]
 fn prepare_restores_explicit_reserved_values_and_reviewed_pwd_after_profile_chdir() {
@@ -53,7 +53,8 @@ fn direct_target_starts_after_capture_without_touching_the_source() {
     let before = source.snapshot();
     let (pair, slave) = terminal();
     let program = source.destination(&fixture);
-    let (child, cwd) = spawn::spawn(&slave, program, BeforeExec::default(), None, &AtomicBool::new(false)).unwrap();
+    let spawn::SpawnedChild { child, cwd, .. } =
+        spawn::spawn(&slave, program, BeforeExec::default(), None, &AtomicBool::new(false)).unwrap();
     let mut target = OwnedChild(Some(child));
     assert!(target.0.as_mut().unwrap().wait().unwrap().success());
     target.0 = None;
@@ -121,7 +122,7 @@ fn capture_race(change: Change) {
         }
         std::fs::write(fixture.scratch.path().join("capture-release"), b"continue").unwrap();
         match started.join().unwrap() {
-            Ok((child, _)) => {
+            Ok(spawn::SpawnedChild { child, .. }) => {
                 let _child = OwnedChild(Some(child));
                 panic!("checked target started after relevant source facts changed");
             }
@@ -157,7 +158,8 @@ impl Source {
             env: text_environment(fixture),
             checks: None,
         };
-        let (child, _) = spawn::spawn(&slave, program, BeforeExec::default(), None, &AtomicBool::new(false)).unwrap();
+        let spawn::SpawnedChild { child, .. } =
+            spawn::spawn(&slave, program, BeforeExec::default(), None, &AtomicBool::new(false)).unwrap();
         Self { process: OwnedChild(Some(child)), _terminal: pair, folder }
     }
 
@@ -181,6 +183,7 @@ impl Source {
                 source: source.holder_check(),
                 directory: DirectoryIdentity { device, inode },
                 command: checked_command::capture(&fixture.binary).unwrap(),
+                handover: Some(HandoverOrigin { caller: 1, source: Fingerprint::read(&[1; 32]).unwrap() }),
                 fork_observation: None,
             }),
         }

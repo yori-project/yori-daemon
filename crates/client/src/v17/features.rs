@@ -13,6 +13,9 @@ impl Core {
         if feature == Feature::ForkConversation {
             return self.current().is_ok_and(|link| link.can_fork_conversation());
         }
+        if feature == Feature::AgentHandover {
+            return self.current().is_ok_and(|link| link.can_agent_handover());
+        }
         let Some(&(_, name)) = WELCOME_FEATURES.iter().find(|(offered, _)| *offered == feature) else {
             return false;
         };
@@ -23,6 +26,12 @@ impl Core {
 impl Link {
     pub(super) fn can_fork_conversation(&self) -> bool {
         matches!(self.speech, Speech::One) && self.capabilities.iter().any(|c| c == capability::FORK_CONVERSATION)
+    }
+
+    pub(super) fn can_agent_handover(&self) -> bool {
+        matches!(self.speech, Speech::One)
+            && self.capabilities.iter().any(|c| c == capability::CHECKED_AGENT_HANDOVER)
+            && self.capabilities.iter().any(|c| c == capability::CHECKED_HANDOVER_PASTE)
     }
 }
 

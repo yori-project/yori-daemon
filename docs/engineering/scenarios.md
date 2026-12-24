@@ -2286,6 +2286,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-148 | Each refusal, in the daemon's words: nothing listens there, the port here is taken, no such machine, and the machine isn't answering | cli | M8f |
 | S-149 | An owner's device forwards a machine's port; a member's forward is refused | cli | M8f |
 | S-150 | Kept chats resume in their own panes after reboot | protocol | M10b |
+| S-181 | An owner reviews a handover, opens a separate private agent and explicitly pastes without submitting | protocol, cli | M10e |
 | S-182 | An owner forks a conversation in the same folder and keeps both agents running privately | protocol | M10c |
 
 The app's scenarios have a catalog of their own, in the app's own

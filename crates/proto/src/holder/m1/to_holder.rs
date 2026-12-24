@@ -32,6 +32,10 @@ pub fn decode_to_holder(frame: &[u8]) -> Result<Received<ToHolder>> {
 fn message(msg: ToHolder) -> Message {
     match msg {
         ToHolder::SpawnChecked { spawn, checks } => Message::CheckedSpawn(super::checked::spawn_to(spawn, *checks)),
+        ToHolder::CheckedPaste(paste) => Message::CheckedPaste(super::checked::paste_to(paste)),
+        ToHolder::CancelCheckedPaste { request, caller } => {
+            Message::CancelCheckedPaste(wire::CancelCheckedPaste { request, caller })
+        }
         ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows } => {
             let argv = argv.map(|args| wire::Argv { args: bytes_of_texts(&args) });
             let (cols, rows, env, cwd) = (cols.into(), rows.into(), variables(env), cwd.map(String::into_bytes));
@@ -66,6 +70,10 @@ fn terminal_message(msg: ToHolder) -> Message {
 fn own(message: Message) -> Result<ToHolder, String> {
     match message {
         Message::CheckedSpawn(spawn) => super::checked::spawn_from(spawn),
+        Message::CheckedPaste(paste) => super::checked::paste_from(paste),
+        Message::CancelCheckedPaste(cancel) => {
+            Ok(ToHolder::CancelCheckedPaste { request: cancel.request, caller: cancel.caller })
+        }
         Message::Hello(_) => Err("a hello after the first frame".into()),
         Message::Spawn(s) => spawn(s),
         Message::Exec(e) => exec(e),

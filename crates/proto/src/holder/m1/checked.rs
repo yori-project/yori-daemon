@@ -1,13 +1,10 @@
 use super::to_holder;
-use crate::holder::{ToHolder, checked as own};
+use crate::agent_handover::{Command, Refusal, ReviewedBrief};
+use crate::holder::{FromHolder, ToHolder, checked as own};
 use crate::wire::yori::holder::m1 as wire;
 use std::fmt;
 
 type Read<Value> = Result<Value, String>;
-
-const MAX_PATH: usize = 4096;
-const MAX_ARGUMENTS: usize = 64;
-const MAX_COMMAND: usize = 16 << 10;
 
 #[cfg(test)]
 mod tests;
@@ -46,6 +43,7 @@ pub(super) fn spawn_to(spawn: own::Spawn, checks: own::CheckedSpawn) -> wire::Ch
         directory: Some(wire::DirectoryIdentity { device: checks.directory.device, inode: checks.directory.inode }),
         command: Some(command_to(checks.command)),
         fork_observation: checks.fork_observation.map(|binding| binding.bytes().to_vec()),
+        handover: checks.handover.map(origin_to),
     }
 }
 
@@ -55,11 +53,13 @@ pub(super) fn spawn_from(checked: wire::CheckedSpawn) -> Read<ToHolder> {
     let directory = required(checked.directory)?;
     let command = command_from(required(checked.command)?)?;
     let fork_observation = checked.fork_observation.map(|binding| fingerprint(&binding)).transpose()?;
+    let handover = checked.handover.map(origin_from).transpose()?;
     let checks = own::CheckedSpawn {
         source,
         directory: own::DirectoryIdentity { device: directory.device, inode: directory.inode },
         command,
         fork_observation,
+        handover,
     };
     Ok(ToHolder::SpawnChecked { spawn, checks: Box::new(checks) })
 }
@@ -84,28 +84,15 @@ fn program_from(program: wire::Spawn) -> Read<own::Spawn> {
     let argv = required(argv)?;
     let cwd = required(cwd)?;
     let (executable, arguments) = argv.split_first().ok_or_else(invalid)?;
-    if !valid_command(executable, arguments) || !valid_spawn_bounds(id, cols, rows, &cwd) {
+    Command::new(executable.clone(), arguments.to_vec()).map_err(|_| invalid())?;
+    if !valid_spawn_bounds(id, cols, rows, &cwd) {
         return Err(invalid());
     }
     Ok(own::Spawn { id, name, command, argv, cwd, env, cols, rows })
 }
 
 fn valid_spawn_bounds(id: u64, cols: u16, rows: u16, cwd: &str) -> bool {
-    id != 0 && cols != 0 && rows != 0 && absolute_path(cwd)
-}
-
-fn valid_command(executable: &str, arguments: &[String]) -> bool {
-    if !absolute_path(executable) || arguments.len() > MAX_ARGUMENTS {
-        return false;
-    }
-    if arguments.iter().any(|arg| arg.len() > MAX_PATH || arg.contains('\0')) {
-        return false;
-    }
-    executable.len() + arguments.iter().map(String::len).sum::<usize>() <= MAX_COMMAND
-}
-
-fn absolute_path(path: &str) -> bool {
-    path.starts_with('/') && path.len() <= MAX_PATH && !path.contains('\0')
+    id != 0 && cols != 0 && rows != 0 && cwd.starts_with('/') && cwd.len() <= 4096 && !cwd.contains('\0')
 }
 
 fn command_to(command: own::InstalledCommandCheck) -> wire::InstalledCommandCheck {
@@ -133,6 +120,71 @@ fn command_from(command: wire::InstalledCommandCheck) -> Read<own::InstalledComm
         changed: (command.changed_seconds, command.changed_nanos),
         mode: command.mode,
     })
+}
+
+pub(super) fn paste_to(paste: own::CheckedPaste) -> wire::CheckedPaste {
+    wire::CheckedPaste {
+        request: paste.request,
+        terminal: paste.terminal,
+        origin: Some(origin_to(paste.origin)),
+        launch: paste.launch.bytes().to_vec(),
+        observed_output: paste.observed_output,
+        brief: paste.brief.as_str().into(),
+    }
+}
+
+pub(super) fn paste_from(paste: wire::CheckedPaste) -> Read<ToHolder> {
+    if paste.request == 0 || paste.terminal == 0 {
+        return Err(invalid());
+    }
+    Ok(ToHolder::CheckedPaste(own::CheckedPaste {
+        request: paste.request,
+        terminal: paste.terminal,
+        origin: origin_from(required(paste.origin)?)?,
+        launch: fingerprint(&paste.launch)?,
+        observed_output: paste.observed_output,
+        brief: ReviewedBrief::new(paste.brief).map_err(|_| invalid())?,
+    }))
+}
+
+fn origin_to(origin: own::HandoverOrigin) -> wire::HandoverOrigin {
+    wire::HandoverOrigin { caller: origin.caller, source: origin.source.bytes().to_vec() }
+}
+
+fn origin_from(origin: wire::HandoverOrigin) -> Read<own::HandoverOrigin> {
+    if origin.caller == 0 {
+        return Err(invalid());
+    }
+    Ok(own::HandoverOrigin { caller: origin.caller, source: fingerprint(&origin.source)? })
+}
+
+pub(super) fn pasted_to(request: u64, result: own::PasteResult) -> wire::CheckedPasted {
+    use wire::checked_pasted::Result as Outcome;
+    let result = match result {
+        own::PasteResult::Complete { bytes_written } => Outcome::Complete(bytes_written),
+        own::PasteResult::Refused(reason) => Outcome::Refused(reason as i32),
+        own::PasteResult::Incomplete { bytes_written } => Outcome::Incomplete(wire::PasteIncomplete { bytes_written }),
+    };
+    wire::CheckedPasted { request, result: Some(result) }
+}
+
+pub(super) fn pasted_from(pasted: wire::CheckedPasted) -> Read<FromHolder> {
+    use wire::checked_pasted::Result as Outcome;
+    let result = match required(pasted.result)? {
+        Outcome::Complete(bytes_written) => own::PasteResult::Complete { bytes_written: receipt(bytes_written)? },
+        Outcome::Refused(reason) => own::PasteResult::Refused(Refusal::from_code(reason)),
+        Outcome::Incomplete(partial) => {
+            own::PasteResult::Incomplete { bytes_written: partial.bytes_written.map(receipt).transpose()? }
+        }
+    };
+    Ok(FromHolder::CheckedPasted { request: pasted.request, result })
+}
+
+fn receipt(written: u32) -> Read<u32> {
+    if written > 64 << 10 {
+        return Err(invalid());
+    }
+    Ok(written)
 }
 
 fn required<Value>(value: Option<Value>) -> Read<Value> {

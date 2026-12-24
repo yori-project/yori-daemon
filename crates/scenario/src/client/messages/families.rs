@@ -100,6 +100,7 @@ macro_rules! of_a_terminal {
 macro_rules! answers {
     () => {
         ServerMsg::Notice(_)
+            | ServerMsg::AgentHandover { .. }
             | ServerMsg::ForkCreated { .. }
             | ServerMsg::ForkUncertain { .. }
             | ServerMsg::Refused { .. }

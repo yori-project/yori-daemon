@@ -41,6 +41,7 @@ impl Link {
 
     pub(super) fn dispatch(self: &Arc<Self>, daemon: &Daemon, msg: FromHolder) {
         match msg {
+            FromHolder::CheckedPasted { request, result } => self.checked_pasted(request, result),
             FromHolder::Started { started, folder } => self.started(started, folder.filter(|f| is_folder(f))),
             FromHolder::SpawnFailed { id, reason } => {
                 let was_exec = {

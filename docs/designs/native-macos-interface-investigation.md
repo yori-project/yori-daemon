@@ -1,6 +1,6 @@
 # Checked macOS process identity: interface investigation
 
-Gate: [M10c](../gates/M10c.md).
+Gates: [M10c](../gates/M10c.md), [M10e](../gates/M10e.md).
 Status: **Draft — investigation complete; no adapter approved** (2026-12-20).
 
 ## Scope and result

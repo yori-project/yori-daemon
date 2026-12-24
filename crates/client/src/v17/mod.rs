@@ -20,6 +20,7 @@
 //!   goes to that attachment's own task, so a pane that can't keep up
 //!   holds up nobody else; its credit stops the daemon instead.
 
+mod agent_handover;
 pub(crate) mod attachment;
 pub(crate) mod blind;
 pub(crate) mod build_told;

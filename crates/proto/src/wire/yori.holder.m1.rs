@@ -134,6 +134,23 @@ impl ::prost::Name for InstalledCommandCheck {
         "/yori.holder.m1.InstalledCommandCheck".into()
     }
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HandoverOrigin {
+    #[prost(uint64, tag = "1")]
+    pub caller: u64,
+    #[prost(bytes = "vec", tag = "2")]
+    pub source: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for HandoverOrigin {
+    const NAME: &'static str = "HandoverOrigin";
+    const PACKAGE: &'static str = "yori.holder.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.holder.m1.HandoverOrigin".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.holder.m1.HandoverOrigin".into()
+    }
+}
 #[derive(Clone, PartialEq, ::prost::Message)]
 #[prost(skip_debug)]
 pub struct CheckedSpawn {
@@ -147,6 +164,8 @@ pub struct CheckedSpawn {
     pub command: ::core::option::Option<InstalledCommandCheck>,
     #[prost(bytes = "vec", optional, tag = "5")]
     pub fork_observation: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    #[prost(message, optional, tag = "6")]
+    pub handover: ::core::option::Option<HandoverOrigin>,
 }
 impl ::prost::Name for CheckedSpawn {
     const NAME: &'static str = "CheckedSpawn";
@@ -158,12 +177,99 @@ impl ::prost::Name for CheckedSpawn {
         "/yori.holder.m1.CheckedSpawn".into()
     }
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[prost(skip_debug)]
+pub struct CheckedPaste {
+    #[prost(uint64, tag = "1")]
+    pub request: u64,
+    #[prost(uint64, tag = "2")]
+    pub terminal: u64,
+    #[prost(message, optional, tag = "3")]
+    pub origin: ::core::option::Option<HandoverOrigin>,
+    #[prost(bytes = "vec", tag = "4")]
+    pub launch: ::prost::alloc::vec::Vec<u8>,
+    #[prost(uint64, tag = "5")]
+    pub observed_output: u64,
+    #[prost(string, tag = "6")]
+    pub brief: ::prost::alloc::string::String,
+}
+impl ::prost::Name for CheckedPaste {
+    const NAME: &'static str = "CheckedPaste";
+    const PACKAGE: &'static str = "yori.holder.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.holder.m1.CheckedPaste".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.holder.m1.CheckedPaste".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CancelCheckedPaste {
+    #[prost(uint64, tag = "1")]
+    pub request: u64,
+    #[prost(uint64, tag = "2")]
+    pub caller: u64,
+}
+impl ::prost::Name for CancelCheckedPaste {
+    const NAME: &'static str = "CancelCheckedPaste";
+    const PACKAGE: &'static str = "yori.holder.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.holder.m1.CancelCheckedPaste".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.holder.m1.CancelCheckedPaste".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CheckedPasted {
+    #[prost(uint64, tag = "1")]
+    pub request: u64,
+    #[prost(oneof = "checked_pasted::Result", tags = "2, 3, 4")]
+    pub result: ::core::option::Option<checked_pasted::Result>,
+}
+/// Nested message and enum types in `CheckedPasted`.
+pub mod checked_pasted {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Result {
+        #[prost(uint32, tag = "2")]
+        Complete(u32),
+        #[prost(int32, tag = "3")]
+        Refused(i32),
+        #[prost(message, tag = "4")]
+        Incomplete(super::PasteIncomplete),
+    }
+}
+impl ::prost::Name for CheckedPasted {
+    const NAME: &'static str = "CheckedPasted";
+    const PACKAGE: &'static str = "yori.holder.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.holder.m1.CheckedPasted".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.holder.m1.CheckedPasted".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PasteIncomplete {
+    #[prost(uint32, optional, tag = "1")]
+    pub bytes_written: ::core::option::Option<u32>,
+}
+impl ::prost::Name for PasteIncomplete {
+    const NAME: &'static str = "PasteIncomplete";
+    const PACKAGE: &'static str = "yori.holder.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.holder.m1.PasteIncomplete".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.holder.m1.PasteIncomplete".into()
+    }
+}
 /// A frame a daemon sends its holder.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToHolder {
     #[prost(
         oneof = "to_holder::Message",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15"
     )]
     pub message: ::core::option::Option<to_holder::Message>,
 }
@@ -198,6 +304,10 @@ pub mod to_holder {
         EndInput(super::EndInput),
         #[prost(message, tag = "13")]
         CheckedSpawn(super::CheckedSpawn),
+        #[prost(message, tag = "14")]
+        CheckedPaste(super::CheckedPaste),
+        #[prost(message, tag = "15")]
+        CancelCheckedPaste(super::CancelCheckedPaste),
     }
 }
 impl ::prost::Name for ToHolder {
@@ -215,7 +325,7 @@ impl ::prost::Name for ToHolder {
 pub struct FromHolder {
     #[prost(
         oneof = "from_holder::Message",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15"
     )]
     pub message: ::core::option::Option<from_holder::Message>,
 }
@@ -256,6 +366,8 @@ pub mod from_holder {
         Folder(super::Folder),
         #[prost(message, tag = "14")]
         InputMode(super::TerminalInputMode),
+        #[prost(message, tag = "15")]
+        CheckedPasted(super::CheckedPasted),
     }
 }
 impl ::prost::Name for FromHolder {

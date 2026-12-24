@@ -380,6 +380,7 @@ fn pending_ids(home: &Path) -> Vec<u64> {
 
 fn owner(key: PublicKey) -> Conn {
     Conn {
+        checked_paste: Arc::default(),
         id: 1,
         changing_keys: Arc::default(),
         name: "desk".into(),

@@ -1,6 +1,6 @@
 use super::super::output::Watching;
 use super::super::{Descendants, Held, Holder, StartingSpawn, spawn, sweep};
-use super::end;
+use super::{end, remove_terminal};
 use anyhow::{Context as _, Result};
 use std::{
     collections::BTreeMap,
@@ -32,14 +32,21 @@ impl Drop for StartingGuard {
     }
 }
 
+struct LaunchOwner {
+    claimant: u64,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
 impl Holder {
     pub(super) async fn start_requested(
         self: &Arc<Self>,
         launch: spawn::Launch,
         out: &mpsc::Sender<FromHolder>,
         first: &Arc<Mutex<BTreeMap<u64, Watching>>>,
+        claimant: u64,
     ) -> Result<()> {
-        self.send_launch_reply(launch, out, first, None).await
+        let owner = LaunchOwner { claimant, cancel: None };
+        self.send_launch_reply(launch, out, first, owner).await
     }
 
     /// Run a checked spawn off the holder connection loop so a slow login-shell
@@ -62,10 +69,10 @@ impl Holder {
         };
         let holder = self.clone();
         let guard_cancel = cancel.clone();
-        let task_cancel = cancel.clone();
+        let owner = LaunchOwner { claimant: conn, cancel: Some(cancel.clone()) };
         let task = tokio::spawn(async move {
             let _guard = StartingGuard { holder: holder.clone(), id, cancel: guard_cancel };
-            let _ = holder.send_launch_reply(launch, &out, &first, Some(task_cancel)).await;
+            let _ = holder.send_launch_reply(launch, &out, &first, owner).await;
         });
         let mut starting = self.starting.lock().unwrap();
         if let Some(entry) = starting.get_mut(&id).filter(|entry| Arc::ptr_eq(&entry.cancel, &cancel)) {
@@ -87,6 +94,7 @@ impl Holder {
     pub(super) fn kill_requested(&self, id: u64) {
         self.cancel_starting(id);
         if let Some(t) = self.get(id) {
+            t.admission.lock().unwrap().revoke();
             let mut ending = t.ending.lock().unwrap();
             if ending.is_none() {
                 let grace = *self.kill_grace.lock().unwrap();
@@ -106,7 +114,7 @@ impl Holder {
         self.cancel_starting(id);
         pumps.remove(&id);
         first.lock().unwrap().remove(&id);
-        let removed = self.terminals.lock().unwrap().remove(&id);
+        let removed = remove_terminal(self, id);
         if let Some(t) = removed {
             // Normally it has ended already; if not, it ends now.
             t.signal(libc::SIGHUP);
@@ -136,9 +144,9 @@ impl Holder {
         launch: spawn::Launch,
         out: &mpsc::Sender<FromHolder>,
         first: &Arc<Mutex<BTreeMap<u64, Watching>>>,
-        cancel: Option<Arc<AtomicBool>>,
+        owner: LaunchOwner,
     ) -> Result<()> {
-        let reply = self.start_launch(launch, first, cancel).await?;
+        let reply = self.start_launch(launch, first, owner).await?;
         let started = matches!(reply, FromHolder::Started { .. });
         out.send(reply).await?;
         if started {
@@ -151,7 +159,7 @@ impl Holder {
         self: &Arc<Self>,
         launch: spawn::Launch,
         first: &Arc<Mutex<BTreeMap<u64, Watching>>>,
-        background_cancel: Option<Arc<AtomicBool>>,
+        owner: LaunchOwner,
     ) -> Result<FromHolder> {
         let (id, (cols, rows)) = (launch.id, launch.size);
         if !super::super::size_ok(cols, rows) {
@@ -165,13 +173,16 @@ impl Holder {
         }
         let ending = Descendants { token: sweep::token_in(&launch.program.env), spare: self.daemons.clone() };
         let holder = self.clone();
-        let cancel_on_drop = background_cancel
+        let cancel_on_drop = owner
+            .cancel
             .clone()
             .map_or_else(spawn::cancellation::CancelOnDrop::default, |flag| spawn::cancellation::CancelOnDrop { flag });
         let cancelled = cancel_on_drop.flag.clone();
+        let claimant = owner.claimant;
         let spawn = move || {
-            let held = Held::spawn(launch, ending, &holder, &cancelled)?;
+            let held = Held::spawn(launch, ending, &holder, &cancelled, claimant)?;
             if cancelled.load(Ordering::Acquire) {
+                held.admission.lock().unwrap().revoke();
                 held.signal(libc::SIGHUP);
                 held.signal(libc::SIGKILL);
                 anyhow::bail!("launch cancelled");
@@ -182,7 +193,7 @@ impl Holder {
             Ok(held) => held,
             Err(error) => return Ok(FromHolder::SpawnFailed { id, reason: format!("{error:#}") }),
         };
-        self.commit_launch(id, held, first, background_cancel.as_ref())
+        self.commit_launch(id, held, first, owner.cancel.as_ref())
     }
 
     fn commit_launch(
@@ -200,6 +211,7 @@ impl Holder {
         if cancelled {
             drop(starting);
             drop(terminals);
+            held.admission.lock().unwrap().revoke();
             let grace = *self.kill_grace.lock().unwrap();
             tokio::spawn(end(held, grace));
             return Ok(FromHolder::SpawnFailed { id, reason: "launch cancelled".into() });

@@ -250,6 +250,7 @@ fn lane_of(msg: &FromHolder) -> LaneKey {
         | FromHolder::InputMode { id, .. } => LaneKey::Terminal(*id),
         FromHolder::ExecOutput { id, .. } | FromHolder::ExecEnded { id, .. } => LaneKey::Exec(*id),
         FromHolder::Terminals { .. }
+        | FromHolder::CheckedPasted { .. }
         | FromHolder::Busy
         | FromHolder::Started { .. }
         | FromHolder::SpawnFailed { .. }
@@ -262,6 +263,7 @@ fn is_interactive(msg: &FromHolder) -> bool {
         FromHolder::Output { bytes, .. } => bytes.len() <= INTERACTIVE_OUTPUT,
         FromHolder::ExecOutput { .. } | FromHolder::ExecEnded { .. } | FromHolder::Busy => false,
         FromHolder::Wrote { .. }
+        | FromHolder::CheckedPasted { .. }
         | FromHolder::Program { .. }
         | FromHolder::Folder { .. }
         | FromHolder::InputMode { .. }
@@ -293,6 +295,9 @@ impl Drop for EndExecs {
             if let Some(task) = entry.task {
                 task.abort();
             }
+        }
+        for terminal in self.holder.terminals.lock().unwrap().values() {
+            terminal.admission.lock().unwrap().revoke();
         }
         let execs: Vec<Arc<exec::Exec>> =
             self.holder.execs.lock().unwrap().values().filter(|e| e.conn == self.conn).cloned().collect();

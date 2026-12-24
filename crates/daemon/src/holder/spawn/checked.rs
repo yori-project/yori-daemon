@@ -28,6 +28,7 @@ pub(super) fn prepare(
     let argv = argv.context("a checked launch needs a direct command")?;
     let executable = Path::new(argv.first().context("the command is empty")?);
     ensure!(executable.is_absolute(), "a checked launch needs an absolute executable");
+    ensure!(checks.fork_observation.is_some() != checks.handover.is_some(), "invalid checked launch origin");
     let (source, directory) = source_directory(cwd, checks)?;
     if let Some(hash) = checks.fork_observation {
         check_fork(home, TokenHash(*hash.bytes()), &source, &directory, argv)?;

@@ -1,5 +1,6 @@
-//! Typed holder checks for direct private launches.
+//! Typed holder checks for direct private launches and one-shot PTY paste.
 
+use crate::agent_handover::{Refusal, ReviewedBrief};
 use std::fmt;
 
 /// Invalid fixed-size binding length.
@@ -35,13 +36,13 @@ pub struct Spawn {
     pub id: u64,
     /// Public terminal address.
     pub name: String,
-    /// Display command.
+    /// Display command, without any handover brief.
     pub command: String,
     /// Direct executable followed by literal arguments; no fallback shell.
     pub argv: Vec<String>,
     /// Absolute reviewed working directory.
     pub cwd: String,
-    /// Launch environment.
+    /// Launch environment without any handover brief.
     pub env: Vec<(String, String)>,
     /// Initial width.
     pub cols: u16,
@@ -96,6 +97,15 @@ pub struct InstalledCommandCheck {
     pub mode: u32,
 }
 
+/// Immutable origin created only by a checked handover spawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoverOrigin {
+    /// Original client connection; not an authority supplied by a client request.
+    pub caller: u64,
+    /// Original reviewed source descriptor binding.
+    pub source: Fingerprint,
+}
+
 /// Additional checks for a strict direct spawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSpawn {
@@ -105,6 +115,36 @@ pub struct CheckedSpawn {
     pub directory: DirectoryIdentity,
     /// Installed executable identity.
     pub command: InstalledCommandCheck,
-    /// Fork-only source launch observation.
+    /// Fork-only source launch observation; absent for agent handover.
     pub fork_observation: Option<Fingerprint>,
+    /// Present only when creating a one-shot handover destination.
+    pub handover: Option<HandoverOrigin>,
+}
+
+/// One no-Enter paste admitted only when no other input is queued or in progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedPaste {
+    /// Holder-link-local request ID, for cancellation and completion.
+    pub request: u64,
+    /// Exact holder terminal ID.
+    pub terminal: u64,
+    /// Immutable origin, also matched against the current transport claimant.
+    pub origin: HandoverOrigin,
+    /// Digest of the destination launch token; binding only, not authority.
+    pub launch: Fingerprint,
+    /// Output offset corresponding to the daemon's observed paste mode.
+    pub observed_output: u64,
+    /// Exact reviewed text, redacted from diagnostics.
+    pub brief: ReviewedBrief,
+}
+
+/// Separate checked-write completion; never credits ordinary input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasteResult {
+    /// Complete framing and all brief bytes were written, with no added Enter.
+    Complete { bytes_written: u32 },
+    /// No write was attempted and the one-shot marker remains unused.
+    Refused(Refusal),
+    /// Write attempted, possibly partial; the one-shot marker is consumed.
+    Incomplete { bytes_written: Option<u32> },
 }

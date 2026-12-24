@@ -99,6 +99,7 @@ impl ForkSource {
                 yori_proto::holder::checked::Fingerprint::read(&self.checked.token_hash().0)
                     .expect("fixed token fingerprint"),
             ),
+            handover: None,
         })
     }
 }

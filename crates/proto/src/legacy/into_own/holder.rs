@@ -38,8 +38,10 @@ impl TryFrom<own::ToHolder> for ToHolder {
 
     fn try_from(msg: own::ToHolder) -> anyhow::Result<ToHolder> {
         Ok(match msg {
-            own::ToHolder::SpawnChecked { .. } => {
-                anyhow::bail!("legacy holders cannot perform a checked launch")
+            own::ToHolder::SpawnChecked { .. }
+            | own::ToHolder::CheckedPaste(_)
+            | own::ToHolder::CancelCheckedPaste { .. } => {
+                anyhow::bail!("legacy holders cannot perform a checked launch or paste")
             }
             own::ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows } => {
                 ToHolder::Spawn { id, name, command, argv, cwd, env, cols, rows }

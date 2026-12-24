@@ -21,10 +21,30 @@ message InstalledCommandCheck {
   sint64 changed_nanos = 7;
   uint32 mode = 8;
 }
+message HandoverOrigin { uint64 caller = 1; bytes source = 2; }
 message CheckedSpawn {
   Spawn spawn = 1;
   SourceProcessCheck source = 2;
   DirectoryIdentity directory = 3;
   InstalledCommandCheck command = 4;
   optional bytes fork_observation = 5;
+  HandoverOrigin handover = 6;
 }
+message CheckedPaste {
+  uint64 request = 1;
+  uint64 terminal = 2;
+  HandoverOrigin origin = 3;
+  bytes launch = 4;
+  uint64 observed_output = 5;
+  string brief = 6;
+}
+message CancelCheckedPaste { uint64 request = 1; uint64 caller = 2; }
+message CheckedPasted {
+  uint64 request = 1;
+  oneof result {
+    uint32 complete = 2;
+    int32 refused = 3;
+    PasteIncomplete incomplete = 4;
+  }
+}
+message PasteIncomplete { optional uint32 bytes_written = 1; }

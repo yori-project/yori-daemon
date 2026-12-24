@@ -90,6 +90,10 @@ pub enum Feature {
     /// Start a native fork of a live agent's conversation in a new private
     /// session ([`crate::Client::fork_conversation`]).
     ForkConversation,
+    /// Checked private owner agent handover and one-shot bracketed paste
+    /// ([`crate::Client::observe_handover_source`],
+    /// [`crate::Client::start_handover`], [`crate::Client::paste_handover`]).
+    AgentHandover,
     /// Machines' relays: joining at a `y1:` address, recording a machine
     /// reached through its relay, and turning a machine's relay on or off
     /// ([`crate::Client::set_relay`]; protocol 38).

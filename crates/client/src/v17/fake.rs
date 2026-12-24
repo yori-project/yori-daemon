@@ -4,6 +4,7 @@
 //! (which messages, how many, in what order) and a machine that isn't
 //! answering can be had at will.
 
+mod agent_handover;
 mod asks;
 mod build_told;
 mod checked_end;

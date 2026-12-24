@@ -1,5 +1,5 @@
 use super::*;
-use crate::holder::m1::{Received, decode_to_holder, encode_to_holder};
+use crate::holder::m1::{Received, decode_from_holder, decode_to_holder, encode_from_holder, encode_to_holder};
 use prost::Message as _;
 
 fn launch() -> (own::Spawn, own::CheckedSpawn) {
@@ -30,16 +30,42 @@ fn launch() -> (own::Spawn, own::CheckedSpawn) {
             changed: (9, 10),
             mode: 0o100755,
         },
-        fork_observation: Some(own::Fingerprint::read(&[2; 32]).unwrap()),
+        fork_observation: None,
+        handover: Some(own::HandoverOrigin { caller: 9, source: own::Fingerprint::read(&[2; 32]).unwrap() }),
     };
     (spawn, checks)
 }
 
+fn paste() -> own::CheckedPaste {
+    own::CheckedPaste {
+        request: 9,
+        terminal: 1,
+        origin: launch().1.handover.unwrap(),
+        launch: own::Fingerprint::read(&[3; 32]).unwrap(),
+        observed_output: 12,
+        brief: ReviewedBrief::new("private-brief-sentinel λ\nstep".into()).unwrap(),
+    }
+}
+
 #[test]
-fn checked_spawn_roundtrips() {
+fn checked_holder_operations_and_separate_receipts_roundtrip() {
     let (spawn, checks) = launch();
-    let request = ToHolder::SpawnChecked { spawn, checks: Box::new(checks) };
-    assert_eq!(decode_to_holder(&encode_to_holder(request.clone())).unwrap(), Received::Message(request));
+    for request in [
+        ToHolder::SpawnChecked { spawn, checks: Box::new(checks) },
+        ToHolder::CheckedPaste(paste()),
+        ToHolder::CancelCheckedPaste { request: 9, caller: 9 },
+    ] {
+        assert_eq!(decode_to_holder(&encode_to_holder(request.clone())).unwrap(), Received::Message(request));
+    }
+    for result in [
+        own::PasteResult::Complete { bytes_written: 20 },
+        own::PasteResult::Refused(Refusal::TargetUnavailable),
+        own::PasteResult::Incomplete { bytes_written: Some(0) },
+        own::PasteResult::Incomplete { bytes_written: None },
+    ] {
+        let reply = FromHolder::CheckedPasted { request: 9, result };
+        assert_eq!(decode_from_holder(&encode_from_holder(reply.clone())).unwrap(), Received::Message(reply));
+    }
 }
 
 #[test]
@@ -55,6 +81,17 @@ fn checked_spawn_diagnostics_redact_nested_argv_and_environment() {
         assert!(!diagnostic.contains("private-parent-sentinel"));
         assert!(!diagnostic.contains("private-environment-sentinel"));
     }
+}
+
+#[test]
+fn malformed_raw_brief_never_appears_in_errors_or_nested_debug() {
+    let mut raw = paste_to(paste());
+    raw.brief.push('\u{1b}');
+    assert_eq!(format!("{raw:?}"), "CheckedPaste([redacted])");
+    let envelope = wire::ToHolder { message: Some(wire::to_holder::Message::CheckedPaste(raw)) };
+    assert!(!format!("{envelope:?}").contains("private-brief-sentinel"));
+    let read = decode_to_holder(&envelope.encode_to_vec()).unwrap();
+    assert_eq!(read, Received::Refused("invalid checked holder request".into()));
 }
 
 #[test]

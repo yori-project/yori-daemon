@@ -2,6 +2,7 @@
 //! belongs to, which checks it against the connection's grant and hands it
 //! to what does it.
 
+pub(crate) mod agent_handover;
 mod areas;
 pub(crate) mod checked_source;
 mod ending;

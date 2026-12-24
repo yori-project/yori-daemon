@@ -18,6 +18,7 @@ const CHANNEL: u16 = 1;
 fn conn() -> (Conn, mpsc::Receiver<(u16, ServerMsg)>) {
     let (out, told) = mpsc::channel(16);
     let conn = Conn {
+        checked_paste: Arc::default(),
         id: 1,
         changing_keys: Arc::default(),
         name: "a test's".into(),

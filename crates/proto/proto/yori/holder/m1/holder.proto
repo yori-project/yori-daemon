@@ -27,6 +27,8 @@ message ToHolder {
     Exec exec = 11;
     EndInput end_input = 12;
     CheckedSpawn checked_spawn = 13;
+    CheckedPaste checked_paste = 14;
+    CancelCheckedPaste cancel_checked_paste = 15;
   }
 }
 
@@ -52,6 +54,7 @@ message FromHolder {
     Program program = 12;
     Folder folder = 13;
     TerminalInputMode input_mode = 14;
+    CheckedPasted checked_pasted = 15;
   }
 }
 

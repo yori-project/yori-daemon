@@ -95,48 +95,79 @@ fn lookup(env: &[(OsString, OsString)], key: &str) -> Option<OsString> {
     env.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone())
 }
 
+pub(super) struct SpawnedChild {
+    pub(super) child: std::process::Child,
+    pub(super) cwd: PathBuf,
+    pub(super) handover: Option<(yori_proto::holder::checked::HandoverOrigin, super::agent_handover::Intended)>,
+}
+
 /// Start `program` on the PTY whose slave side is `slave` (the path of the
 /// terminal device), applying `before` between fork and exec: the child,
 /// and the folder it runs in.
-pub fn spawn(
+pub(super) fn spawn(
     slave: &Path,
     program: Program,
     before: BeforeExec,
     home: Option<&Path>,
     cancelled: &AtomicBool,
-) -> Result<(std::process::Child, PathBuf)> {
+) -> Result<SpawnedChild> {
     let strict =
         program.checks.is_some() || program.env.iter().any(|(k, _)| k == crate::shell_integration::REQUIRE_FOLDER);
     let (mut env, shell) = environment(program.env.clone());
     env.retain(|(key, _)| key != crate::shell_integration::REQUIRE_FOLDER);
     let bash_rc = crate::shell_integration::apply_shell_env(&mut env, &shell, program.argv.is_none());
-    let get = |key: &str| lookup(&env, key);
-    let asked = program.cwd.as_ref().map(PathBuf::from);
-    let cwd = if strict {
-        asked.filter(|p| p.is_absolute()).context("resuming needs an absolute folder")?
-    } else {
-        asked
-            .filter(|d| d.is_dir())
-            .or_else(|| get("HOME").map(PathBuf::from).filter(|d| d.is_dir()))
-            .unwrap_or_else(|| PathBuf::from("/"))
-    };
+    let cwd = resolve_cwd(&program, &env, strict)?;
     let capture = login_environment::CheckedEnvironment { shell: &shell, path: &cwd, home, before, cancelled };
     let env = login_environment::prepare(&program, env, capture)?;
-    let mut cmd = match program.argv.as_deref() {
-        None => default_shell_command(&shell, bash_rc),
-        Some(argv) => {
-            let Some((first, rest)) = argv.split_first() else { bail!("the command is empty") };
-            let mut cmd = crate::platform::command::new(resolve(first, &cwd, lookup(&env, "PATH").as_deref())?);
-            cmd.arg0(first).args(rest);
-            cmd
-        }
-    };
+    let (handover, exec_argv) = prepare_handover_launch(&program, lookup(&env, "PATH").as_deref())?;
+    let effective_argv = exec_argv.as_deref().or(program.argv.as_deref());
+    let mut cmd = build_command(effective_argv, &shell, bash_rc, &cwd, lookup(&env, "PATH").as_deref())?;
     attach_terminal(&mut cmd, slave, env, &cwd)?;
     prepare_terminal(&mut cmd, before);
     checked::configure(&mut cmd, program.argv.as_deref(), program.checks.as_ref(), &cwd, home)?;
     ensure!(!cancelled.load(Ordering::Acquire), "the launch was cancelled");
     let child = cmd.spawn().with_context(|| format!("starting {}", cmd.get_program().to_string_lossy()))?;
-    Ok((child, cwd))
+    Ok(SpawnedChild { child, cwd, handover })
+}
+
+fn resolve_cwd(program: &Program, env: &[(OsString, OsString)], strict: bool) -> Result<PathBuf> {
+    let asked = program.cwd.as_ref().map(PathBuf::from);
+    if strict {
+        return asked.filter(|p| p.is_absolute()).context("resuming needs an absolute folder");
+    }
+    Ok(asked
+        .filter(|d| d.is_dir())
+        .or_else(|| lookup(env, "HOME").map(PathBuf::from).filter(|d| d.is_dir()))
+        .unwrap_or_else(|| PathBuf::from("/")))
+}
+
+fn build_command(
+    argv: Option<&[String]>,
+    shell: &Path,
+    bash_rc: Option<OsString>,
+    cwd: &Path,
+    path: Option<&OsStr>,
+) -> Result<std::process::Command> {
+    let Some(argv) = argv else {
+        return Ok(default_shell_command(shell, bash_rc));
+    };
+    let Some((first, rest)) = argv.split_first() else { bail!("the command is empty") };
+    let mut cmd = crate::platform::command::new(resolve(first, cwd, path)?);
+    cmd.arg0(first).args(rest);
+    Ok(cmd)
+}
+
+type HandoverBinding = (yori_proto::holder::checked::HandoverOrigin, super::agent_handover::Intended);
+
+fn prepare_handover_launch(
+    program: &Program,
+    path_env: Option<&OsStr>,
+) -> Result<(Option<HandoverBinding>, Option<Vec<String>>)> {
+    let Some(checks) = program.checks.as_ref() else { return Ok((None, None)) };
+    let Some(origin) = checks.handover.clone() else { return Ok((None, None)) };
+    let argv = program.argv.as_deref().context("a checked handover launch needs a direct command")?;
+    let resolved = super::program::source::ExpectedLaunch::capture_with_path(argv, &checks.command, path_env)?;
+    Ok((Some((origin, super::agent_handover::Intended { launch: resolved.expected })), resolved.exec_argv))
 }
 
 fn attach_terminal(

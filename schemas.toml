@@ -12,7 +12,7 @@ released = "crates/proto/released"
 [[schemas]]
 source = "crates/proto/proto"
 generated = "crates/proto/src/wire"
-redacted_debug = [".yori.holder.m1.Spawn", ".yori.holder.m1.CheckedSpawn"]
+redacted_debug = [".yori.client.m1.PasteHandover", ".yori.holder.m1.CheckedPaste", ".yori.holder.m1.Spawn", ".yori.holder.m1.CheckedSpawn"]
 
 [[schemas]]
 source = "crates/net/proto"

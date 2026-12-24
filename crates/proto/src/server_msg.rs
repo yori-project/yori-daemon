@@ -424,6 +424,9 @@ pub enum ServerMsg {
         #[serde(skip)]
         system: Option<crate::System>,
     },
+    /// Checked private agent handover outcome, available only in major one.
+    #[serde(skip)]
+    AgentHandover { id: u64, reply: crate::agent_handover::Reply },
     #[serde(skip)]
     ForkCreated { id: u64, session: u64, terminal: u64 },
     /// Fork was dispatched but creation is uncertain; never retry automatically.

@@ -103,15 +103,21 @@ struct SpawnRequest<'a> {
 
 impl Launch<'_> {
     fn require_checked_holder(&self, holder: &Link) -> Result<()> {
-        if self.program.source.is_none() {
+        let Some(source) = &self.program.source else {
             return Ok(());
-        }
+        };
         ensure!(self.program.checked_folder.is_some(), "a checked launch needs a pinned source folder");
+        let caps = &holder.hello.capabilities;
         ensure!(
-            matches!(holder.speaks, link::Speaks::One)
-                && holder.hello.capabilities.iter().any(|capability| capability == "checked-spawn"),
+            matches!(holder.speaks, link::Speaks::One) && caps.iter().any(|capability| capability == "checked-spawn"),
             "the holder cannot perform a checked launch"
         );
+        if matches!(source, super::source::StartSource::Handover(_)) {
+            ensure!(
+                caps.iter().any(|capability| capability == yori_proto::capability::CHECKED_PTY_PASTE),
+                "the holder cannot perform a checked handover paste"
+            );
+        }
         Ok(())
     }
 

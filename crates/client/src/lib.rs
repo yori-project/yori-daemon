@@ -45,6 +45,7 @@
 #![warn(missing_docs)]
 
 mod access;
+pub mod agent_handover;
 pub mod agents;
 mod attachment;
 mod capabilities_read;

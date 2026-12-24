@@ -4,6 +4,7 @@
 //! by the holder protocol, and anything the daemon doesn't expect is
 //! ignored or ends the link.
 
+mod agent_handover;
 mod connect;
 mod dispatch;
 mod greet_legacy;
@@ -138,6 +139,7 @@ pub struct Link {
 struct Inner {
     terminals: BTreeMap<u64, Arc<Terminal>>,
     pending: BTreeMap<u64, programs::PendingStart>,
+    checked_pastes: BTreeMap<u64, agent_handover::PendingPaste>,
     /// Terminals whose program started but which the daemon doesn't watch
     /// yet (between `Started` and [`Link::watch`]): still starting, so the
     /// holder isn't idle.
@@ -309,6 +311,7 @@ impl Link {
         // Each start's answer ends unsaid, never as a refusal: the holder
         // may have read its request and started it.
         inner.pending.clear();
+        inner.checked_pastes.clear();
         // Its execs' tasks see their output end without an end: the holder
         // stopped (they end what the exec started themselves).
         inner.execs.clear();
@@ -326,6 +329,7 @@ impl Link {
         inner.gone = true;
         inner.closed = true;
         inner.pending.clear();
+        inner.checked_pastes.clear();
         inner.execs.clear();
         inner.starting.clear();
         std::mem::take(&mut inner.terminals).into_values().collect()

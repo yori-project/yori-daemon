@@ -14,7 +14,8 @@ impl ClientMsg {
 
     fn session_id(&self) -> Option<u64> {
         match self {
-            ClientMsg::Create { id, .. }
+            ClientMsg::AgentHandover { id, .. }
+            | ClientMsg::Create { id, .. }
             | ClientMsg::ForkConversation { id, .. }
             | ClientMsg::Subscribe { id, .. }
             | ClientMsg::Start { id, .. }

@@ -23,6 +23,7 @@ use wire::to_daemon::Message as ToDaemon;
 /// which no other area's change touches.
 #[rustfmt::skip]
 const AREAS: &[Area] = &[
+    super::agent_handover::AREA,
     answers::AREA,
     sessions::AREA,
     terminals::AREA,
