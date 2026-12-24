@@ -54,14 +54,10 @@ pub(super) async fn write_out<W: AsyncWrite + Unpin>(
         }
         sched.drain_ready(&mut queues.out);
         if let Some((channel, msg)) = sched.pop() {
-            if !write_one(&mut wr, (channel, &msg), speech, &who).await {
+            if channel == FLUSH {
+                tell_flushed(&queues.flushes, &msg);
+            } else if !write_one(&mut wr, (channel, &msg), speech, &who).await {
                 break;
-            }
-            continue;
-        }
-        if let Some(token) = sched.flush.take() {
-            if let Some(done) = queues.flushes.lock().unwrap().remove(&token) {
-                let _ = done.send(());
             }
             continue;
         }
@@ -80,6 +76,14 @@ pub(super) async fn write_out<W: AsyncWrite + Unpin>(
     }
 }
 
+/// Tell who waits for `mark` that everything queued before it is written.
+fn tell_flushed(flushes: &Flushes, mark: &ServerMsg) {
+    let waiting = mark.id().and_then(|token| flushes.lock().unwrap().remove(&token));
+    if let Some(done) = waiting {
+        let _ = done.send(());
+    }
+}
+
 /// Write any already-queued immediate reader answers before the next
 /// scheduled message. Returns `false` if writing failed.
 async fn drain_answers<W: AsyncWrite + Unpin>(wr: &mut proto::Writer<W>, answers: &mut mpsc::Receiver<Bytes>) -> bool {
@@ -91,74 +95,84 @@ async fn drain_answers<W: AsyncWrite + Unpin>(wr: &mut proto::Writer<W>, answers
     true
 }
 
-/// Per-channel FIFO scheduler with two round-robin tiers: interactive
-/// (control messages and small terminal output) ahead of bulk (`History`,
-/// `Screen`, `Data`, `ExecOutput`, and large output chunks). Preserves
-/// strict FIFO order within every channel and exact `FLUSH` barriers.
+/// The order queued messages are written in. A terminal's small output goes
+/// ahead of the bulk other channels have waiting, and those take turns.
+/// Each channel's own messages stay in order, and every message that isn't
+/// a stream's bytes ([`is_stream`]) keeps its place among all of them:
+/// nothing passes it, and it passes nothing. A client is told of a
+/// terminal's end in its sessions before the terminal's channel says it,
+/// and nothing follows why it was hung up on.
 #[derive(Default)]
 struct Scheduler {
     queues: BTreeMap<u16, VecDeque<ServerMsg>>,
     interactive: VecDeque<u16>,
     bulk: VecDeque<u16>,
     queued: usize,
-    flush: Option<u64>,
+    /// The message that keeps its place, once all queued before it is
+    /// written. Nothing after it is taken until then.
+    in_place: Option<(u16, ServerMsg)>,
 }
 
 impl Scheduler {
     fn drain_ready(&mut self, out: &mut mpsc::Receiver<(u16, ServerMsg)>) {
-        while self.flush.is_none() && self.queued < DRAIN_BATCH {
+        while self.in_place.is_none() && self.queued < DRAIN_BATCH {
             let Ok((channel, msg)) = out.try_recv() else { break };
             self.push(channel, msg);
         }
     }
 
+    /// Queue `msg`. Never called while one that keeps its place waits.
     fn push(&mut self, channel: u16, msg: ServerMsg) {
-        if channel == FLUSH {
-            self.flush = msg.id();
+        if !is_stream(&msg) {
+            self.in_place = Some((channel, msg));
             return;
         }
         let queue = self.queues.entry(channel).or_default();
-        let was_empty = queue.is_empty();
-        let interactive = was_empty && is_interactive(channel, &msg);
         queue.push_back(msg);
         self.queued += 1;
-        if was_empty {
-            self.enqueue_channel(channel, interactive);
+        if queue.len() == 1 {
+            self.enqueue_channel(channel);
         }
     }
 
     fn pop(&mut self) -> Option<(u16, ServerMsg)> {
+        self.pop_stream().or_else(|| self.in_place.take())
+    }
+
+    fn pop_stream(&mut self) -> Option<(u16, ServerMsg)> {
         let channel = self.interactive.pop_front().or_else(|| self.bulk.pop_front())?;
         let queue = self.queues.get_mut(&channel)?;
         let msg = queue.pop_front()?;
         self.queued -= 1;
-        if let Some(next) = queue.front() {
-            let interactive = is_interactive(channel, next);
-            self.enqueue_channel(channel, interactive);
-        } else {
+        if queue.is_empty() {
             self.queues.remove(&channel);
+        } else {
+            self.enqueue_channel(channel);
         }
         Some((channel, msg))
     }
 
-    fn enqueue_channel(&mut self, channel: u16, interactive: bool) {
-        if interactive {
-            self.interactive.push_back(channel);
-        } else {
-            self.bulk.push_back(channel);
+    /// Give `channel` its next turn, by what it has waiting first.
+    fn enqueue_channel(&mut self, channel: u16) {
+        let first = self.queues.get(&channel).and_then(VecDeque::front);
+        match first {
+            Some(ServerMsg::Output(bytes)) if bytes.len() <= INTERACTIVE_OUTPUT => self.interactive.push_back(channel),
+            _ => self.bulk.push_back(channel),
         }
     }
 }
 
-fn is_interactive(channel: u16, msg: &ServerMsg) -> bool {
-    if channel == 0 {
-        return true;
-    }
-    match msg {
-        ServerMsg::Output(bytes) => bytes.len() <= INTERACTIVE_OUTPUT,
-        ServerMsg::History { .. } | ServerMsg::Screen(_) | ServerMsg::Data(_) | ServerMsg::ExecOutput { .. } => false,
-        _ => true,
-    }
+/// Whether `msg` is only bytes of its channel's stream, which mean the same
+/// whatever other channels were sent before them.
+fn is_stream(msg: &ServerMsg) -> bool {
+    matches!(
+        msg,
+        ServerMsg::Output(_)
+            | ServerMsg::History { .. }
+            | ServerMsg::Screen(_)
+            | ServerMsg::Data(_)
+            | ServerMsg::ExecOutput { .. }
+    )
 }
 
 /// Write `msg` on `channel`: whether the connection is still there. One

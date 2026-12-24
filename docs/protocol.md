@@ -3255,7 +3255,11 @@ on, in order, instead of asking again and again.
   terminal's channel holds `Exited` until the connection's events have
   been sent as far as the one saying it ended, so it never overtakes it on
   the wire, however far behind the events are. Terminal bytes are never
-  events.
+  events. The daemon may send a terminal's small output (4 KiB or less)
+  ahead of the bulk other channels have waiting (large output, history,
+  redraws, files, what an exec prints), so an echo isn't held up; each
+  channel's own messages stay in order, and every other message keeps its
+  place among all of them.
 - **`seq`** grows by one with each change on the daemon, for its whole
   life and across planned restarts: the daemon that hands over saves its
   epoch and `seq` in `state/restart.state`, and the next carries on from

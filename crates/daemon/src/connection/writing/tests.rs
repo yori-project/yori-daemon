@@ -38,21 +38,46 @@ fn interactive_output_overtakes_queued_bulk_frames_while_keeping_per_channel_ord
     assert_eq!(ch3, vec![Bytes::from_static(b"hist-1"), Bytes::from_static(b"hist-2")]);
 }
 
-#[test]
-fn flush_barrier_stops_draining_until_everything_before_it_is_popped() {
-    let (tx, mut rx) = mpsc::channel(16);
-    tx.try_send((2, ServerMsg::History { bytes: Bytes::from_static(b"before"), last: true })).unwrap();
-    tx.try_send((FLUSH, ServerMsg::Done { id: 77 })).unwrap();
-    tx.try_send((1, ServerMsg::Output(Bytes::from_static(b"after")))).unwrap();
-
+/// `queued`, in the order the writer would write it.
+fn written(queued: Vec<(u16, ServerMsg)>) -> Vec<(u16, ServerMsg)> {
+    let (tx, mut rx) = mpsc::channel(queued.len());
+    for msg in queued {
+        tx.try_send(msg).unwrap();
+    }
     let mut sched = Scheduler::default();
-    sched.drain_ready(&mut rx);
-    assert_eq!(sched.flush, Some(77));
-    assert_eq!(sched.pop(), Some((2, ServerMsg::History { bytes: Bytes::from_static(b"before"), last: true })));
-    assert_eq!(sched.pop(), None, "nothing after the flush barrier is drained yet");
+    std::iter::from_fn(|| {
+        sched.drain_ready(&mut rx);
+        sched.pop()
+    })
+    .collect()
+}
 
-    // Once the flush fires, draining resumes for messages after it.
-    assert_eq!(sched.flush.take(), Some(77));
-    sched.drain_ready(&mut rx);
-    assert_eq!(sched.pop(), Some((1, ServerMsg::Output(Bytes::from_static(b"after")))));
+fn small(bytes: &'static [u8]) -> ServerMsg {
+    ServerMsg::Output(Bytes::from_static(bytes))
+}
+
+fn bulk() -> ServerMsg {
+    ServerMsg::Output(Bytes::from(vec![0; INTERACTIVE_OUTPUT + 1]))
+}
+
+#[test]
+fn what_isnt_a_streams_bytes_neither_passes_nor_is_passed() {
+    let ended = || ServerMsg::Error { id: None, message: "ended".into() };
+    for channel in [0, 1, 3] {
+        let queued = vec![(2, bulk()), (channel, ended()), (1, small(b"after"))];
+        assert_eq!(written(queued.clone()), queued, "on channel {channel}");
+    }
+}
+
+#[test]
+fn an_echo_still_passes_bulk_queued_after_what_keeps_its_place() {
+    let kept = (0, ServerMsg::Done { id: 1 });
+    let queued = vec![kept.clone(), (2, bulk()), (2, bulk()), (1, small(b"a"))];
+    assert_eq!(written(queued), [kept, (1, small(b"a")), (2, bulk()), (2, bulk())]);
+}
+
+#[test]
+fn a_flush_mark_comes_once_everything_before_it_is_written() {
+    let queued = vec![(2, bulk()), (FLUSH, ServerMsg::Done { id: 77 }), (1, small(b"after"))];
+    assert_eq!(written(queued.clone()), queued);
 }
