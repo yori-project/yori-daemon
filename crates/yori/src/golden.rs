@@ -38,6 +38,8 @@ fn release_prints_its_version() {
 /// as 0.1.1 printed them of a daemon that keeps what each person has
 /// seen, its golden file's first half. Its second, of a daemon that keeps
 /// none, is of a release older than 0.1.1, which this release doesn't list.
+/// A kept terminal's line no longer says what it comes back as: that may be
+/// its agent's conversation now, not only a shell. Nothing reads those words.
 #[test]
 fn release_prints_its_sessions() {
     let lists: Vec<Vec<SessionInfo>> = samples();
@@ -47,5 +49,7 @@ fn release_prints_its_sessions() {
         lines.push(String::new());
     }
     let made = text(lines);
-    assert!(folder().read("cli/ls.txt").starts_with(&made), "yori ls prints otherwise than 0.1.1 did");
+    let printed = String::from_utf8(folder().read("cli/ls.txt")).unwrap();
+    let printed = printed.replace("lost (kept): comes back as a shell when", "lost (kept): comes back when");
+    assert!(printed.as_bytes().starts_with(&made), "yori ls prints otherwise than 0.1.1 did");
 }
