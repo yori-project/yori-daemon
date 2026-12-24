@@ -3257,9 +3257,11 @@ on, in order, instead of asking again and again.
   the wire, however far behind the events are. Terminal bytes are never
   events. The daemon may send a terminal's small output (4 KiB or less)
   ahead of the bulk other channels have waiting (large output, history,
-  redraws, files, what an exec prints), so an echo isn't held up; each
-  channel's own messages stay in order, and every other message keeps its
-  place among all of them.
+  redraws, files, what an exec prints), so an echo isn't held up, and
+  channels with bulk waiting take turns. Each channel's own messages stay
+  in order, and every other message keeps its place among all of them, but
+  for the answer to a request the daemon doesn't know, which may come
+  sooner.
 - **`seq`** grows by one with each change on the daemon, for its whole
   life and across planned restarts: the daemon that hands over saves its
   epoch and `seq` in `state/restart.state`, and the next carries on from

@@ -12,9 +12,9 @@ use tokio::io::AsyncWrite;
 use tokio::sync::{mpsc, oneshot};
 use yori_proto::{self as proto, ServerMsg};
 
-/// Output payloads up to this size are scheduled ahead of bulk transfers
-/// and large output floods so interactive keystroke echoes never queue
-/// behind another channel's traffic.
+/// Output payloads up to this size go ahead of the bulk transfers and
+/// large output other channels have waiting, so a keystroke's echo waits
+/// only for what was queued before a message that keeps its place.
 const INTERACTIVE_OUTPUT: usize = 4 * 1024;
 
 /// Maximum frames drained into the per-channel scheduler before writing the
