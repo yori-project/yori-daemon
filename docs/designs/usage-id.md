@@ -4,6 +4,8 @@ Gate: [M9f](../gates/M9f.md) · Status: **Built** (2026-12-23)
 
 The daemon keeps one random ID for its machine and gives it to the
 machine's owners when their app asks, so the app's usage counts can count the machine once.
+The answer also says which system the daemon was built for (0.1.31), so they
+can count machines by system.
 
 ## Promises
 
@@ -17,6 +19,9 @@ machine's owners when their app asks, so the app's usage counts can count the ma
    member is refused, and no ID is made for them.
 5. A failure with it affects nothing but its own answer, which says there
    is none. The log says why, once.
+6. The system is one of three words, `macos`, `linux` or `windows`: never
+   its version, distribution, processor or the machine's model. The same
+   owners are told it, with the ID or without one.
 
 ## State
 
@@ -31,14 +36,20 @@ Major 1, additions only, shaped as `LastUpdate` and its report are.
 
 - Capability `usage-id` (`client`), registered with the release it ships in.
 - `GetUsageId {}`, from an owner's client.
-- `UsageIdReport { optional bytes id = 1; }`, its answer: none when the
-  daemon can't keep one. A receiver takes any length but 16 as none.
+- `UsageIdReport { optional bytes id = 1; optional string system = 2; }`,
+  its answer. `id`: none when the daemon can't keep one. A receiver takes
+  any length but 16 as none. `system` (0.1.31): the system the daemon was
+  built for, left out when it is none of the three. A receiver takes any
+  other word as none.
 - A client that isn't an owner is refused, as for `LastUpdate`.
-- `Client::usage_id()` asks, and gives the ID or none. It sends nothing to a
-  daemon that doesn't list `usage-id`.
+- `Client::usage_facts()` asks, and gives the ID or none and the system or
+  none. It sends nothing to a daemon that doesn't list `usage-id`.
+  `Client::usage_id()` gives the ID alone, by the same ask.
 
-An older daemon is never asked, and an older client never asks. Legacy bytes
-are unchanged: a legacy client's request can't carry it.
+A daemon before 0.1.29 is never asked, and an older client never asks. Legacy
+bytes are unchanged: a legacy client's request can't carry it. The system
+needs no capability of its own: a daemon of 0.1.29 or 0.1.30 leaves it out,
+which is none, and a client of those releases passes it over.
 
 ## Transitions
 
@@ -74,7 +85,10 @@ alone.
   both have the same ID and count as one machine, and their owners as
   one person. Not covered: telling them
   apart would mean making the ID from something about the machine.
-- **An in-process daemon with no home:** has no ID and answers none.
+- **An in-process daemon with no home:** has no ID and answers none, with
+  its system.
+- **A hostile daemon:** it can say another of the three words, but no text of
+  its own reaches the app.
 
 ## Tests
 
@@ -83,8 +97,11 @@ alone.
   file untouched, when it can't be read.
 - No file exists until an owner asks. A member is refused and none is made.
 - Two owners asking at once get one ID.
+- An owner is told the system, with an ID and when none can be kept. A word
+  that isn't one of the three is read as none, and the ID still read.
 - The client crate asks nothing of a daemon without `usage-id`.
-- The schema check passes; the older golden bytes are unchanged.
+- The schema check passes; the older golden bytes are unchanged, and an answer
+  with each system has its own, in 0.1.31's folder.
 
 ## Questions for the owner
 

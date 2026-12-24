@@ -396,4 +396,4 @@ pub(crate) fn role(role: proto::Role) -> Role {
 
 #[cfg(test)]
 mod tests;
-mod usage_id;
+pub(crate) mod usage_id;

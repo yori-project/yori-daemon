@@ -54,9 +54,11 @@ nothing. Its terminals keep running in their holders either way.
   anonymous usage counts, made the first time an owner's client asks. It
   isn't an identity: it proves nothing, is made from nothing (the device key
   included), and the daemon tells it only to the machine's owners, and sends
-  it to no host. As with everything in the home, someone who can type in a
-  terminal shared with them runs commands as you, so can read the file: they
-  could then tell this machine's reports from others', or send false ones.
+  it to no host. The same answer tells them the system the daemon was built
+  for (`macos`, `linux` or `windows`), never its version. As with everything
+  in the home, someone who can type in a terminal shared with them runs
+  commands as you, so can read the file: they could then tell this machine's
+  reports from others', or send false ones.
 - **Fingerprint.** The first 8 bytes of SHA-256 over a fixed label and the
   public key, shown to people as four groups of four hex digits
   (`4f2c 91d0 77ab a91e`), or first and last four (`4f2c…a91e`). Shown by

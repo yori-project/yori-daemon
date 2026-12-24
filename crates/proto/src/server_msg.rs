@@ -298,8 +298,7 @@ pub enum ServerMsg {
     /// The answer to `Caller`: the terminal this connection was made from,
     /// `None` when it was made outside every terminal of this machine.
     Caller { id: u64, caller: Option<Placed> },
-    // Version 27 ([`PRIVATE_MOVE_SINCE`]), never sent to
-    // an older client.
+    // Version 27 ([`PRIVATE_MOVE_SINCE`]), never sent to an older client.
     /// The answer to `MovePrivate`: the new session's id, and the
     /// terminal's address there (`api-2/3`, or `api-2` once it is the only
     /// one). The listing says the rest, as for any session.
@@ -311,8 +310,7 @@ pub enum ServerMsg {
     /// nothing, their channel only closes); kept in the format, read from
     /// a daemon built before that.
     TakenPrivate { by: Person },
-    // Version 30
-    // ([`NEARBY_PUSHED_SINCE`]), never sent to an older client.
+    // Version 30 ([`NEARBY_PUSHED_SINCE`]), never sent to an older client.
     /// The answer to `WatchNearby`, the first message on the watch's
     /// channel: the daemon looks for machines nearby from now until the
     /// channel closes. None is known to this watch yet: each one the
@@ -331,8 +329,7 @@ pub enum ServerMsg {
     /// more. The client closes the channel, and may watch again: the
     /// daemon then looks afresh.
     NearbyEnded { why: String },
-    // Version 33 ([`RELEASE_SINCE`]), never sent to an
-    // older client.
+    // Version 33 ([`RELEASE_SINCE`]), never sent to an older client.
     /// On channel 0, to every connection of an Owner of the machine, right
     /// after its `Welcome` and again whenever it changes: the newest
     /// signed release this daemon knows of, as its version (`0.4.18`), or
@@ -342,8 +339,7 @@ pub enum ServerMsg {
     /// than, or the same as, what the machine runs: a client compares.
     /// Nobody who isn't an owner is told (only an owner can update).
     Release { latest: Option<String> },
-    // Version 34 ([`WORKTREES_SINCE`]), never sent to an
-    // older client.
+    // Version 34 ([`WORKTREES_SINCE`]), never sent to an older client.
     /// The answer to `Worktrees`: only what can be cleaned up, each
     /// repository the daemon's last search of its home found that has a
     /// linked worktree, with its linked worktrees as git lists them now
@@ -370,8 +366,7 @@ pub enum ServerMsg {
     /// ([`relay::HomeRelay`]), or why it has none ([`relay::NoRelay`]).
     /// Version 38 ([`RELAY_SINCE`](crate::RELAY_SINCE)), never to an older client.
     HomeRelay { relay: Result<relay::HomeRelay, relay::NoRelay> },
-    // Version 39 ([`CHAT_SINCE`]), never sent to an older
-    // client.
+    // Version 39 ([`CHAT_SINCE`]), never sent to an older client.
     /// The answer to `ChatWatch`, on the watch's own channel: the
     /// session's chat as its chat relay knows it now, for this device, and
     /// the session's id, however the request named it: what a client keeps
@@ -430,7 +425,12 @@ pub enum ServerMsg {
     /// Terminal PTY input mode (`InputMode`). Major 1 only.
     #[serde(skip_serializing)]
     InputMode(InputMode),
-    /// Answer to `UsageId`: `None` if this machine can't keep one. Major 1 only.
+    /// Answer to `UsageId`: no ID if this machine can't keep one. Major 1 only.
     #[serde(skip_serializing)]
-    UsageId { id: u64, usage_id: Option<crate::UsageId> },
+    UsageId {
+        id: u64,
+        usage_id: Option<crate::UsageId>,
+        #[serde(skip)]
+        system: Option<crate::System>,
+    },
 }

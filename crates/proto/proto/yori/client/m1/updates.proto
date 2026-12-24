@@ -49,7 +49,7 @@ message LatestRelease {
 }
 
 // Owner of the machine only. The machine's usage ID, made the first time it
-// is asked for: answered `UsageIdReport`.
+// is asked for, and its system: answered `UsageIdReport`.
 message GetUsageId {}
 
 // The answer to `GetUsageId`.
@@ -57,4 +57,8 @@ message UsageIdReport {
   // 16 random bytes, the same until its file is lost: none if this machine
   // can't keep one. One of another length is read as none.
   optional bytes id = 1;
+  // The system the daemon was built for: `macos`, `linux` or `windows`, said
+  // even with no `id`. None from a daemon before 0.1.31 or built for another
+  // system; any other word is read as none.
+  optional string system = 2;
 }

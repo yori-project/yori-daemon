@@ -1,12 +1,12 @@
 //! Updates, each way: updating a machine through its daemon, how its last
 //! update went, the newest signed release its daemon knows of, and the machine's
-//! usage ID.
+//! usage ID and system.
 
 use super::areas::{Area, Taken};
 use super::checked::required;
 use super::times::{ms_of, seconds_of};
 use crate::wire::yori::client::m1 as wire;
-use crate::{ClientMsg, ServerMsg, UpdateEnd, UpdateReport, UsageId};
+use crate::{ClientMsg, ServerMsg, System, UpdateEnd, UpdateReport, UsageId};
 use anyhow::Result;
 use wire::from_daemon::Message as FromDaemon;
 use wire::to_daemon::Message as ToDaemon;
@@ -51,7 +51,8 @@ fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
         FromDaemon::Release(r) => Ok(ServerMsg::Release { latest: r.latest }),
         FromDaemon::UsageId(r) => {
             let usage_id = r.id.and_then(|bytes| Some(UsageId(bytes.as_slice().try_into().ok()?)));
-            Ok(ServerMsg::UsageId { id, usage_id })
+            let system = r.system.and_then(|word| System::from_word(&word));
+            Ok(ServerMsg::UsageId { id, usage_id, system })
         }
         other => return Taken::Not(other),
     };
@@ -72,9 +73,10 @@ fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
             FromDaemon::LastUpdate(wire::LastUpdateReport { update: update.as_ref().map(wire_report) })
         }
         ServerMsg::Release { latest } => FromDaemon::Release(wire::LatestRelease { latest: latest.clone() }),
-        ServerMsg::UsageId { usage_id, .. } => {
-            FromDaemon::UsageId(wire::UsageIdReport { id: usage_id.map(|usage_id| usage_id.0.into()) })
-        }
+        ServerMsg::UsageId { usage_id, system, .. } => FromDaemon::UsageId(wire::UsageIdReport {
+            id: usage_id.map(|usage_id| usage_id.0.into()),
+            system: system.map(|system| system.word().into()),
+        }),
         _ => return None,
     })
 }

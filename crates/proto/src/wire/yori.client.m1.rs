@@ -7912,7 +7912,7 @@ impl ::prost::Name for LatestRelease {
     }
 }
 /// Owner of the machine only. The machine's usage ID, made the first time it
-/// is asked for: answered `UsageIdReport`.
+/// is asked for, and its system: answered `UsageIdReport`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetUsageId {}
 impl ::prost::Name for GetUsageId {
@@ -7932,6 +7932,11 @@ pub struct UsageIdReport {
     /// can't keep one. One of another length is read as none.
     #[prost(bytes = "vec", optional, tag = "1")]
     pub id: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    /// The system the daemon was built for: `macos`, `linux` or `windows`, said
+    /// even with no `id`. None from a daemon before 0.1.31 or built for another
+    /// system; any other word is read as none.
+    #[prost(string, optional, tag = "2")]
+    pub system: ::core::option::Option<::prost::alloc::string::String>,
 }
 impl ::prost::Name for UsageIdReport {
     const NAME: &'static str = "UsageIdReport";

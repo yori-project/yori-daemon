@@ -5,7 +5,7 @@ use super::{Routed, answer, not_mine};
 use crate::conn::Conn;
 use crate::{Daemon, update};
 use anyhow::{Result, bail};
-use yori_proto::{ClientMsg, ServerMsg};
+use yori_proto::{ClientMsg, ServerMsg, System};
 
 impl Daemon {
     /// The machine's status, ports or last update asked for, it updated or
@@ -52,15 +52,16 @@ impl Daemon {
         Ok(ServerMsg::LastUpdate { id, update })
     }
 
-    /// The machine's usage ID, for an owner of it. Read or made off the async
-    /// threads: a slow disk holds up this answer alone.
+    /// The machine's usage ID, or none, and its system, for an owner of it.
+    /// The ID is read or made off the async threads: a slow disk holds up this
+    /// answer alone.
     async fn usage_id_reply(&self, conn: &Conn, id: u64) -> Result<ServerMsg> {
         if !conn.grant.owns_machine() {
             bail!("only an owner of this machine is told its usage ID");
         }
         let (kept, home, log) = (self.usage_id.clone(), self.config.home.clone(), self.config.log.clone());
         let usage_id = tokio::task::spawn_blocking(move || kept.get_or_make(home.as_deref(), &log)).await?;
-        Ok(ServerMsg::UsageId { id, usage_id })
+        Ok(ServerMsg::UsageId { id, usage_id, system: System::of_this_build() })
     }
 
     /// The sessions that ended, whose histories are kept, for an owner of
