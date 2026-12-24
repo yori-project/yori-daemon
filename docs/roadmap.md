@@ -110,6 +110,8 @@ local Windows daemon.
 
 - **T9f.3 The usage ID**: random, kept in the home and given to the
   machine's owners when asked, so the app's anonymous usage counts count it once.
+- **T9f.4 The system**: macOS, Linux or Windows, told with the ID, so the
+  counts can say how many machines run each.
 
 ## M10a — Release throughput ([gate](gates/M10a.md))
 

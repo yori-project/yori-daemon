@@ -14,6 +14,8 @@ it off in the app (owner, 2026-12-23).
 ## In scope
 
 - T9f.3 The usage ID: made, kept and told to the machine's owners.
+- T9f.4 The system: which of macOS, Linux and Windows the daemon was built
+  for, told with the ID (owner, 2026-12-24).
 
 ## Explicitly out
 
