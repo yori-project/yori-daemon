@@ -21,9 +21,12 @@ conversation. Quitting it ends that restored terminal.
 | `agy` | `agy --resume ID` | Shell |
 
 An explicit conversation UUID works without setup. This includes
-`claude --session-id ID` from the menu. Plain starts usually need a hook
-for the exact ID. Use hooks too if you change conversations in the same
-program. Only the interactive forms in the [built-in list](../crates/daemon/src/holder/program/kept_chat/agents.toml)
+`claude --session-id ID` from the menu, and guarded initial-prompt starts
+(such as `claude --session-id ID -- <prompt>`, `codex -- <prompt>`, or
+`agy --prompt-interactive <prompt>`), which resume without replaying the
+prompt. Plain starts usually need a hook for the exact ID. Use hooks too if
+you change conversations in the same program. Only the interactive forms in
+the [built-in list](../crates/daemon/src/holder/program/kept_chat/agents.toml)
 are recognised. Extra arguments, batch jobs and unknown commands fall
 back to a shell. The daemon looks for the command in absolute directories
 on its PATH and in `~/.local/bin`.

@@ -13,6 +13,8 @@ pub(crate) struct Agent {
     fork: Option<Fork>,
     with_id: Vec<String>,
     interactive: Vec<String>,
+    #[serde(default)]
+    prompt: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -73,25 +75,39 @@ impl Agent {
     }
 
     fn ordinary(&self, args: &[Vec<u8>]) -> Option<Interactive> {
-        match args {
+        let rest = self.strip_prompt(args).unwrap_or(args);
+        let with_prompt = rest.len() < args.len();
+        match rest {
             [] => Some(Interactive::Unidentified),
-            [arg] => {
-                let option = std::str::from_utf8(arg).ok()?;
-                let accepts = self.interactive.iter().any(|v| v == option) || (self.picker && option == self.resume);
-                accepts.then_some(Interactive::Unidentified)
-            }
-            [arg, value] => self.explicit_id(arg, value).map(Interactive::Exact),
+            [arg] if !with_prompt => self.accepts_solo_flag(flag(arg)?).then_some(Interactive::Unidentified),
+            [arg, value] => self.exact_id(flag(arg)?, flag(value)?, with_prompt).map(Interactive::Exact),
             _ => None,
         }
     }
 
-    fn explicit_id(&self, arg: &[u8], value: &[u8]) -> Option<String> {
-        let option = std::str::from_utf8(arg).ok()?;
-        if option != self.resume && !self.with_id.iter().any(|v| v == option) {
+    fn accepts_solo_flag(&self, option: &str) -> bool {
+        self.interactive.iter().any(|v| v == option) || (self.picker && option == self.resume)
+    }
+
+    fn exact_id(&self, option: &str, value: &str, with_prompt: bool) -> Option<String> {
+        let allowed = self.with_id.iter().any(|v| v == option) || (!with_prompt && option == self.resume);
+        allowed.then(|| uuid(value)).flatten()
+    }
+
+    /// Strip a trailing guarded initial prompt (`[...prompt, <non-empty>]`).
+    fn strip_prompt<'a>(&self, args: &'a [Vec<u8>]) -> Option<&'a [Vec<u8>]> {
+        let prefix = self.prompt.len();
+        if prefix == 0 || args.len() <= prefix {
             return None;
         }
-        uuid(std::str::from_utf8(value).ok()?)
+        let split = args.len() - prefix - 1;
+        let matches = self.prompt.iter().zip(&args[split..split + prefix]).all(|(want, got)| flag(got) == Some(want));
+        (matches && !args[args.len() - 1].is_empty()).then_some(&args[..split])
     }
+}
+
+fn flag(arg: &[u8]) -> Option<&str> {
+    std::str::from_utf8(arg).ok()
 }
 
 /// A canonical UUID is a single literal argument, never a flag or session name.

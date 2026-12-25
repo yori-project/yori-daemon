@@ -181,6 +181,36 @@ fn accepts_only_interactive_starts_and_whole_uuid_arguments() {
 }
 
 #[test]
+fn accepts_guarded_initial_prompts_and_rejects_extra_flags() {
+    let bytes = |items: &[&str]| -> Vec<Vec<u8>> { items.iter().map(|s| s.as_bytes().to_vec()).collect() };
+    let claude = agent::named("claude").unwrap();
+    assert!(matches!(
+        claude.interactive(&bytes(&["--session-id", FIRST, "--", "fix the tests"])),
+        Some(Interactive::Exact(id)) if id == FIRST
+    ));
+    assert!(matches!(claude.interactive(&bytes(&["--", "fix the tests"])), Some(Interactive::Unidentified)));
+    assert!(claude.interactive(&bytes(&["--resume", FIRST, "--", "fix the tests"])).is_none());
+    assert!(claude.interactive(&bytes(&["--print", "--", "fix the tests"])).is_none());
+    assert!(claude.interactive(&bytes(&["--session-id", FIRST, "--", ""])).is_none());
+    assert!(claude.interactive(&bytes(&["--session-id", FIRST, "--", "fix", "--print"])).is_none());
+
+    let codex = agent::named("codex").unwrap();
+    assert!(matches!(codex.interactive(&bytes(&["--", "fix the tests"])), Some(Interactive::Unidentified)));
+    assert!(codex.interactive(&bytes(&["--dangerously-skip-permissions", "--", "fix"])).is_none());
+
+    let agy = agent::named("agy").unwrap();
+    assert!(matches!(
+        agy.interactive(&bytes(&["--prompt-interactive", "fix the tests"])),
+        Some(Interactive::Unidentified)
+    ));
+    assert!(matches!(
+        agy.interactive(&bytes(&["--conversation", FIRST, "--prompt-interactive", "fix the tests"])),
+        Some(Interactive::Exact(id)) if id == FIRST
+    ));
+    assert!(agy.interactive(&bytes(&["--prompt", "fix the tests"])).is_none());
+}
+
+#[test]
 fn reads_only_top_level_unambiguous_hook_ids() {
     let read = |input| hook::reported(&serde_json::to_vec(&input).unwrap());
     for report in [
