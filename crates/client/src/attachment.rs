@@ -3,6 +3,10 @@
 //! on it.
 
 use crate::v17::attachment::{Command, Fed, Open};
+
+/// Owned future returned by [`Attachment::begin_mic_start`].
+pub type MicStartFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::mic::MicSession, Error>> + Send>>;
 use crate::{Client, Error, Event, MemberId, Runtime, Size, TerminalId, v17};
 use bytes::Bytes;
 use std::sync::Arc;
@@ -205,17 +209,32 @@ impl Attachment {
     /// Authorizes the stream on the terminal's channel and binds it to the
     /// machine's warm `yori-mic/1` QUIC transport (or local channel).
     pub async fn mic_start(&self) -> Result<crate::mic::MicSession, Error> {
+        self.begin_mic_start()?.await
+    }
+
+    /// Non-blocking start for callers running a `select!` loop on this
+    /// attachment: enqueues `Command::MicStart` immediately and returns an owned
+    /// future that completes once the daemon authorizes and binds `yori-mic/1`.
+    pub fn begin_mic_start(&self) -> Result<MicStartFuture, Error> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.send(Command::MicStart(tx))?;
         let core = self.core.clone();
         let commands = self.commands.clone();
-        self._runtime
-            .run(async move {
-                let started = rx.await.map_err(|_| Error::Closed)??;
-                let transport = core.attach_mic_transport(&started, commands).await?;
-                Ok(crate::mic::MicSession::new(started, transport))
-            })
-            .await?
+        let runtime = self._runtime.clone();
+        Ok(Box::pin(async move {
+            runtime
+                .run(async move {
+                    let started = rx.await.map_err(|_| Error::Closed)??;
+                    match core.attach_mic_transport(&started, commands.clone()).await {
+                        Ok(transport) => Ok(crate::mic::MicSession::new(started, transport)),
+                        Err(err) => {
+                            let _ = commands.try_send(Command::MicStop);
+                            Err(err)
+                        }
+                    }
+                })
+                .await?
+        }))
     }
 
     /// Stop passing microphone audio on this attached terminal.

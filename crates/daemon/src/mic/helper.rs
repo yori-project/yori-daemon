@@ -43,6 +43,8 @@ pub fn terminal_asoundrc(home: &Path, terminal_id: u64) -> PathBuf {
 
 struct RegisteredTerminal {
     bus: Arc<AudioBus>,
+    #[cfg(target_os = "linux")]
+    server: Arc<TerminalMicServer>,
     task: Option<tokio::task::JoinHandle<()>>,
     sock_path: PathBuf,
     alsa_path: PathBuf,
@@ -50,6 +52,9 @@ struct RegisteredTerminal {
 
 impl Drop for RegisteredTerminal {
     fn drop(&mut self) {
+        self.bus.stop_stream(0);
+        #[cfg(target_os = "linux")]
+        self.server.shutdown();
         if let Some(task) = self.task.take() {
             task.abort();
         }
@@ -119,27 +124,32 @@ async fn serve_daemon_conn(
 ) -> bool {
     let (mut rd, mut wr) = stream.into_split();
     let _ = write_frame(&mut wr, &FromHelper::Ready { pid: std::process::id() }).await;
+    let mut shutdown = false;
     loop {
         tokio::select! {
             incoming = read_frame::<_, ToHelper>(&mut rd) => {
                 match incoming {
-                    Ok(Some(ToHelper::Shutdown)) => return true,
-                    Ok(Some(cmd)) => handle_control(home, cmd, terminals, rec_tx),
-                    Ok(None) | Err(_) => {
-                        for reg in terminals.values() {
-                            reg.bus.stop_stream(0);
-                        }
-                        return false;
+                    Ok(Some(ToHelper::Shutdown)) => {
+                        shutdown = true;
+                        break;
                     }
+                    Ok(Some(cmd)) => handle_control(home, cmd, terminals, rec_tx),
+                    Ok(None) | Err(_) => break,
                 }
             }
             Some((terminal_id, recording)) = rec_rx.recv() => {
                 if write_frame(&mut wr, &FromHelper::RecordingState { terminal_id, recording }).await.is_err() {
-                    return false;
+                    break;
                 }
             }
         }
     }
+    // Always flush every terminal's AudioBus on disconnect/shutdown so zero
+    // buffered audio bleeds after daemon loss or handover.
+    for reg in terminals.values() {
+        reg.bus.stop_stream(0);
+    }
+    shutdown
 }
 
 fn handle_control(
@@ -188,6 +198,14 @@ fn sync_terminals(
             register_terminal(home, spec, terminals, rec_tx);
         }
     }
+    // Re-announce any surviving uncorked recordings to the newly connected daemon
+    // after `yori restart`.
+    #[cfg(target_os = "linux")]
+    for (&id, reg) in terminals.iter() {
+        if reg.server.is_recording() {
+            let _ = rec_tx.send((id, true));
+        }
+    }
 }
 
 fn register_terminal(
@@ -201,10 +219,10 @@ fn register_terminal(
     }
     let sock_path = terminal_socket(home, spec.terminal_id);
     let alsa_path = terminal_asoundrc(home, spec.terminal_id);
-    let _ = alsa::write_asoundrc(&alsa_path, &sock_path);
+    let _ = alsa::write_asoundrc(&alsa_path, &sock_path, spec.host_pulse.as_deref());
     let bus = Arc::new(AudioBus::default());
     #[cfg(target_os = "linux")]
-    let task = {
+    let (server, task) = {
         let srv = TerminalMicServer::new(
             spec.terminal_id,
             TokenHash(spec.token_hash),
@@ -212,14 +230,25 @@ fn register_terminal(
             bus.clone(),
             rec_tx.clone(),
         );
-        spawn_terminal_listener(&sock_path, srv).ok()
+        let task = spawn_terminal_listener(&sock_path, srv.clone()).ok();
+        (srv, task)
     };
     #[cfg(not(target_os = "linux"))]
     let task = {
         let _ = (rec_tx, TokenHash(spec.token_hash));
         None
     };
-    terminals.insert(spec.terminal_id, RegisteredTerminal { bus, task, sock_path, alsa_path });
+    terminals.insert(
+        spec.terminal_id,
+        RegisteredTerminal {
+            bus,
+            #[cfg(target_os = "linux")]
+            server,
+            task,
+            sock_path,
+            alsa_path,
+        },
+    );
 }
 
 fn ensure_private_dir(dir: &Path) -> Result<()> {

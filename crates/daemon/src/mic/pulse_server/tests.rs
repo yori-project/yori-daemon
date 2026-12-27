@@ -11,6 +11,7 @@ async fn pulse_client_captures_live_opus_tone_and_silence_after_cutoff() {
     let sock = dir.join("42.sock");
     let bus = Arc::new(AudioBus::default());
     let (rec_tx, mut rec_rx) = mpsc::unbounded_channel();
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let srv = TerminalMicServer {
         terminal_id: 42,
         expected_token: TokenHash([0; 32]),
@@ -19,7 +20,9 @@ async fn pulse_client_captures_live_opus_tone_and_silence_after_cutoff() {
         recording_tx: rec_tx,
         skip_peer_check: true,
         clients: AtomicUsize::new(0),
+        record_streams: AtomicUsize::new(0),
         uncorked_streams: AtomicUsize::new(0),
+        shutdown_tx,
     };
     let _task = spawn_terminal_listener(&sock, Arc::new(srv)).unwrap();
 

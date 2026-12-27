@@ -100,6 +100,9 @@ pub(super) fn sanitize_spec(mut spec: SampleSpec) -> SampleSpec {
     if spec.channels == 0 || spec.channels > 8 {
         spec.channels = 1;
     }
+    if !matches!(spec.format, SampleFormat::S16Le | SampleFormat::Float32Le | SampleFormat::S32Le | SampleFormat::U8) {
+        spec.format = SampleFormat::S16Le;
+    }
     spec
 }
 

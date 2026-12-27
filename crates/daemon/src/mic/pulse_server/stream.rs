@@ -27,6 +27,7 @@ pub(super) async fn delete_record_stream(
 ) -> Result<()> {
     if let Some(rec) = state.records.remove(&ch) {
         let _ = rec.stop.send(true);
+        server.record_streams.fetch_sub(1, Ordering::AcqRel);
         if !rec.corked {
             server.adjust_uncorked(-1);
         }
@@ -72,14 +73,37 @@ pub(super) async fn send_record_latency(
     send_reply(wr, seq, &reply, state.protocol_version).await
 }
 
+pub(super) async fn send_playback_request(
+    wr: &Arc<Mutex<tokio::net::unix::OwnedWriteHalf>>,
+    channel: u32,
+    length: u32,
+    protocol_version: u16,
+) -> Result<()> {
+    let cmd = protocol::Command::Request(protocol::Request { channel, length });
+    let mut frame = Vec::new();
+    protocol::write_command_message(&mut frame, u32::MAX, &cmd, protocol_version)?;
+    let mut guard = wr.lock().await;
+    guard.write_all(&frame).await?;
+    guard.flush().await?;
+    Ok(())
+}
+
+fn next_stream_channel(state: &mut ClientState) -> u32 {
+    let ch = state.next_channel;
+    state.next_channel = ch.wrapping_add(1);
+    if state.next_channel == u32::MAX {
+        state.next_channel = 0;
+    }
+    ch
+}
+
 pub(super) async fn create_playback_stream(
     state: &mut ClientState,
     wr: &Arc<Mutex<tokio::net::unix::OwnedWriteHalf>>,
     seq: u32,
     params: protocol::PlaybackStreamParams,
 ) -> Result<()> {
-    let ch = state.next_channel;
-    state.next_channel += 1;
+    let ch = next_stream_channel(state);
     let attr = BufferAttr {
         max_length: if params.buffer_attr.max_length == u32::MAX { 128 * 1024 } else { params.buffer_attr.max_length },
         target_length: if params.buffer_attr.target_length == u32::MAX {
@@ -119,14 +143,17 @@ pub(super) async fn create_record_stream(
     seq: u32,
     params: protocol::RecordStreamParams,
 ) -> Result<()> {
-    if state.records.len() >= MAX_RECORD_STREAMS_PER_TERMINAL {
+    if server.record_streams.fetch_add(1, Ordering::AcqRel) >= MAX_RECORD_STREAMS_PER_TERMINAL {
+        server.record_streams.fetch_sub(1, Ordering::AcqRel);
         return send_error(wr, seq, PulseError::TooLarge).await;
     }
-    let ch = state.next_channel;
-    state.next_channel += 1;
+    let ch = next_stream_channel(state);
     let spec = sanitize_spec(params.sample_spec);
     let reply = build_record_reply(ch, spec, params.buffer_attr);
-    send_reply(wr, seq, &reply, state.protocol_version).await?;
+    if let Err(e) = send_reply(wr, seq, &reply, state.protocol_version).await {
+        server.record_streams.fetch_sub(1, Ordering::AcqRel);
+        return Err(e);
+    }
 
     let corked = params.flags.start_corked;
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -183,15 +210,16 @@ impl RecordPump {
         let mut interval = tokio::time::interval(TICK);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_epoch = 0u64;
+        let mut cursor = 0u64;
         loop {
             interval.tick().await;
-            if *self.stop_rx.borrow() {
+            if *self.stop_rx.borrow() || self.stop_rx.has_changed().is_err() {
                 break;
             }
             if *self.cork_rx.borrow() {
                 continue;
             }
-            if !self.send_tick(&mut resampler, &mut host_fallback, &mut last_epoch).await {
+            if !self.send_tick(&mut resampler, &mut host_fallback, &mut last_epoch, &mut cursor).await {
                 break;
             }
         }
@@ -202,14 +230,23 @@ impl RecordPump {
         resampler: &mut BandLimitedResampler,
         host_fallback: &mut Option<super::format::HostFallback>,
         last_epoch: &mut u64,
+        cursor: &mut u64,
     ) -> bool {
-        let (live, epoch) = self.server.bus.take_live_frame();
+        let (live, epoch) = self.server.bus.read_live_frame(cursor);
         if epoch != *last_epoch {
             resampler.reset();
             *last_epoch = epoch;
+            *cursor = 0;
         }
-        let mono_48k = live.unwrap_or_else(|| take_host_or_silence(host_fallback));
-        let Ok(resampled) = resampler.process(&mono_48k) else { return true };
+        let fallback_buf;
+        let mono_48k: &[f32] = match &live {
+            Some(frame) => frame.as_ref(),
+            None => {
+                fallback_buf = take_host_or_silence(host_fallback);
+                &fallback_buf
+            }
+        };
+        let Ok(resampled) = resampler.process(mono_48k) else { return true };
         if resampled.is_empty() {
             return true;
         }

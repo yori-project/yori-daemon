@@ -84,7 +84,7 @@ impl MicSupervisor {
     }
 
     pub async fn sync_terminals(self: &Arc<Self>, live: Vec<TerminalSpec>) {
-        if live.is_empty() && UnixStream::connect(control_socket(&self.home)).await.is_err() {
+        if live.is_empty() && !control_socket(&self.home).exists() {
             return;
         }
         if let Ok(tx) = self.ensure_connected().await {
@@ -124,6 +124,7 @@ impl MicSupervisor {
         }
         if let Some(task) = self.in_process.lock().await.take() {
             task.abort();
+            let _ = std::fs::remove_file(control_socket(&self.home));
         }
     }
 
@@ -145,6 +146,7 @@ impl MicSupervisor {
 
     fn attach_stream(self: &Arc<Self>, stream: UnixStream) -> mpsc::Sender<ToHelper> {
         let (tx, mut rx) = mpsc::channel::<ToHelper>(128);
+        let my_tx = tx.clone();
         let (mut rd, mut wr) = stream.into_split();
         let sup = Arc::downgrade(self);
         tokio::spawn(async move {
@@ -165,9 +167,14 @@ impl MicSupervisor {
             }
             writer.abort();
             if let Some(sup) = sup.upgrade() {
-                let had = sup.tx.lock().await.take().is_some();
-                if had && let Some(ev) = sup.events.lock().unwrap().clone() {
-                    ev.on_helper_lost();
+                let mut guard = sup.tx.lock().await;
+                let was_current = guard.as_ref().is_some_and(|cur| cur.same_channel(&my_tx));
+                if was_current {
+                    *guard = None;
+                    drop(guard);
+                    if let Some(ev) = sup.events.lock().unwrap().clone() {
+                        ev.on_helper_lost();
+                    }
                 }
             }
         });

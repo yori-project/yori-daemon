@@ -140,7 +140,16 @@ impl MicHub {
         let mut token = [0u8; MIC_TOKEN_LEN];
         getrandom::fill(&mut token).map_err(|e| anyhow::anyhow!("generating mic token: {e}"))?;
 
-        sup.start_stream(terminal_id, stream_id).await?;
+        if let Err(err) = sup.start_stream(terminal_id, stream_id).await {
+            terminal.release_mic(conn.id);
+            return Err(err);
+        }
+        // Re-verify after awaiting the helper: if control moved or the caller
+        // detached while starting, immediately stop the stream and abort.
+        if terminal.mic_holder() != Some(conn.id) || terminal.control_generation() != claimed.control_generation {
+            sup.stop_stream(terminal_id, stream_id).await;
+            bail!("microphone start cancelled because control changed");
+        }
         let auth = AuthorizedStream {
             terminal_id,
             conn_id: conn.id,
@@ -269,5 +278,6 @@ fn random_u64() -> Result<u64> {
 }
 
 pub(super) fn ct_eq_32(a: &[u8; MIC_TOKEN_LEN], b: &[u8; MIC_TOKEN_LEN]) -> bool {
-    a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    let diff = a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | std::hint::black_box(*x ^ *y));
+    std::hint::black_box(diff) == 0
 }

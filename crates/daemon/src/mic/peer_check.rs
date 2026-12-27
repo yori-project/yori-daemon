@@ -25,12 +25,18 @@ pub fn verify_peer(_stream: &tokio::net::UnixStream, _expected: &TokenHash) -> R
     Ok(())
 }
 
+/// Cap `/proc/<pid>/environ` read to 1 MiB (matching `holder::sweep`).
+const MAX_ENVIRON_BYTES: u64 = 1 << 20;
+
 /// Check `/proc/<pid>/environ` for `YORI_TERMINAL_TOKEN=<tok>` whose SHA-256
 /// matches `expected`.
 #[cfg(target_os = "linux")]
 pub(crate) fn verify_pid_token(pid: i32, expected: &TokenHash) -> Result<(), String> {
+    use std::io::Read as _;
     let path = format!("/proc/{pid}/environ");
-    let raw = std::fs::read(&path).map_err(|e| format!("reading {path}: {e}"))?;
+    let file = std::fs::File::open(&path).map_err(|e| format!("reading {path}: {e}"))?;
+    let mut raw = Vec::new();
+    file.take(MAX_ENVIRON_BYTES).read_to_end(&mut raw).map_err(|e| format!("reading {path}: {e}"))?;
     let prefix = format!("{TOKEN_VAR}=");
     let prefix_bytes = prefix.as_bytes();
     for entry in raw.split(|&b| b == 0) {

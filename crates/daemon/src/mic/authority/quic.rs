@@ -23,7 +23,9 @@ impl MicHub {
         let active_stream = Arc::new(Mutex::new(first_id));
         let auth_task = self.spawn_reattach_loop(peer_key, sw, sr, active_stream.clone());
         while let Ok(raw) = conn.recv_mic_datagram().await {
-            if let Ok(audio) = decode_datagram(raw) {
+            if let Ok(audio) = decode_datagram(raw)
+                && audio.stream_id == *active_stream.lock().unwrap()
+            {
                 self.forward_quic_audio(&daemon, peer_key, audio);
             }
         }
@@ -96,9 +98,11 @@ impl MicHub {
         if let Some(auth) = lost_auth
             && matches!(auth.peer, Peer::Key { key, .. } if key == peer_key)
             && let Some(term) = daemon.terminal_by_id(auth.terminal_id)
-            && term.revoke_mic(MicStopReason::StreamLost).is_some()
         {
-            self.stop_terminal_stream(auth.terminal_id).await;
+            // Only revoke if this exact connection still holds the terminal's
+            // mic; `revoke_mic_if` fires `on_terminal_mic_revoked` with the
+            // exact stream id so no wildcard stop can kill a newer stream.
+            let _ = term.revoke_mic_if(auth.conn_id, MicStopReason::StreamLost);
         }
     }
 

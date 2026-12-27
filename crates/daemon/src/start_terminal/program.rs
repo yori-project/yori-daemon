@@ -27,10 +27,21 @@ impl Daemon {
         let mic_ready = self.prepare_mic_env(place.id, &token, &mut environment).await;
         let spawn = |token: &str| launch.message(place, token, &environment);
         let request = SpawnRequest { launch: &launch, spawn: &spawn };
-        let (link, id, answer, start) = self.ask_holder(place, &token, request).await?;
+        let (link, id, answer, start) = match self.ask_holder(place, &token, request).await {
+            Ok(v) => v,
+            Err(err) => {
+                if mic_ready {
+                    self.mic.unregister_terminal(place.id).await;
+                }
+                return Err(err);
+            }
+        };
         let link::Begun { started, folder } = match answer.await {
             Ok(Ok(begun)) => begun,
             Ok(Err(reason)) => {
+                if mic_ready {
+                    self.mic.unregister_terminal(place.id).await;
+                }
                 start.refused();
                 if let Some(dispatch) = &launch.program.dispatch {
                     dispatch.refused();
@@ -38,6 +49,9 @@ impl Daemon {
                 bail!("{reason}");
             }
             Err(_) => {
+                if mic_ready {
+                    self.mic.unregister_terminal(place.id).await;
+                }
                 start.holder_gone();
                 bail!("the holder stopped while starting {shown}");
             }

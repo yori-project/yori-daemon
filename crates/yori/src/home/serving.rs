@@ -97,7 +97,10 @@ pub(super) async fn serve(
             // The socket is the next daemon's now: leave it alone.
             _ = daemon.handed_over() => Ok(()),
             // Stopped, even if a restart in place was asked for meanwhile.
-            () = stopping.stopped() => return Ok(()),
+            () = stopping.stopped() => {
+                daemon.shutdown_mic().await;
+                return Ok(());
+            }
         };
         let Some((copy, successor)) = served.is_ok().then(|| daemon.in_place()).flatten() else {
             return served;

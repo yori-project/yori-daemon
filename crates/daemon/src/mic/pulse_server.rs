@@ -50,7 +50,9 @@ pub struct TerminalMicServer {
     pub recording_tx: mpsc::UnboundedSender<(u64, bool)>,
     pub skip_peer_check: bool,
     clients: AtomicUsize,
+    pub(super) record_streams: AtomicUsize,
     uncorked_streams: AtomicUsize,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl TerminalMicServer {
@@ -61,6 +63,7 @@ impl TerminalMicServer {
         bus: Arc<AudioBus>,
         recording_tx: mpsc::UnboundedSender<(u64, bool)>,
     ) -> Arc<Self> {
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         Arc::new(Self {
             terminal_id,
             expected_token,
@@ -69,8 +72,21 @@ impl TerminalMicServer {
             recording_tx,
             skip_peer_check: false,
             clients: AtomicUsize::new(0),
+            record_streams: AtomicUsize::new(0),
             uncorked_streams: AtomicUsize::new(0),
+            shutdown_tx,
         })
+    }
+
+    /// Signal all connected PulseAudio clients and record pumps for this
+    /// terminal to shut down immediately (called on `UnregisterTerminal`).
+    pub fn shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
+    }
+
+    /// Whether at least one uncorked capture stream is currently active.
+    pub fn is_recording(&self) -> bool {
+        self.uncorked_streams.load(Ordering::Acquire) > 0
     }
 
     pub(super) fn adjust_uncorked(&self, delta: isize) {
@@ -141,12 +157,38 @@ async fn serve_client(stream: UnixStream, client_id: u32, server: Arc<TerminalMi
         next_channel: 0,
         records: HashMap::new(),
     };
-    while let Some((channel, payload)) = read_pulse_packet(&mut rd).await? {
-        if channel == u32::MAX && !dispatch_packet(&server, &mut state, &wr, &payload).await? {
+    let mut shutdown_rx = server.shutdown_tx.subscribe();
+    let res = serve_client_loop(&server, &mut state, &mut rd, &wr, &mut shutdown_rx).await;
+    // Always release uncorked/record counters and stop pumps on every exit path.
+    cleanup_client_records(&server, &mut state);
+    res
+}
+
+async fn serve_client_loop(
+    server: &Arc<TerminalMicServer>,
+    state: &mut ClientState,
+    rd: &mut tokio::net::unix::OwnedReadHalf,
+    wr: &Arc<Mutex<tokio::net::unix::OwnedWriteHalf>>,
+    shutdown_rx: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<()> {
+    loop {
+        let packet = tokio::select! {
+            biased;
+            _ = shutdown_rx.changed() => break,
+            pkt = read_pulse_packet(rd) => pkt?,
+        };
+        let Some((channel, payload)) = packet else {
             break;
+        };
+        if channel == u32::MAX {
+            if !dispatch_packet(server, state, wr, &payload).await? {
+                break;
+            }
+        } else if !payload.is_empty() {
+            // Grant playback credit back so playback clients on Yori's socket do not stall.
+            let _ = stream::send_playback_request(wr, channel, payload.len() as u32, state.protocol_version).await;
         }
     }
-    cleanup_client_records(&server, &mut state);
     Ok(())
 }
 
@@ -186,6 +228,7 @@ async fn dispatch_packet(
 fn cleanup_client_records(server: &TerminalMicServer, state: &mut ClientState) {
     for (_, rec) in state.records.drain() {
         let _ = rec.stop.send(true);
+        server.record_streams.fetch_sub(1, Ordering::AcqRel);
         if !rec.corked {
             server.adjust_uncorked(-1);
         }

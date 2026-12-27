@@ -108,6 +108,20 @@ impl Terminal {
         self.revoke_mic_locked(&mut state, reason)
     }
 
+    /// Revoke the microphone stream only if `conn_id` currently holds it.
+    pub fn revoke_mic_if(&self, conn_id: u64, reason: MicStopReason) -> Option<u64> {
+        let mut state = self.state.lock().unwrap();
+        if state.mic_holder != Some(conn_id) {
+            return None;
+        }
+        self.revoke_mic_locked(&mut state, reason)
+    }
+
+    /// Connection id currently holding the live microphone, if any.
+    pub fn mic_holder(&self) -> Option<u64> {
+        self.state.lock().unwrap().mic_holder
+    }
+
     /// Internal locked revocation helper called whenever `state.driver` changes,
     /// a watcher detaches, or the terminal ends.
     pub(super) fn revoke_mic_locked(&self, state: &mut State, reason: MicStopReason) -> Option<u64> {

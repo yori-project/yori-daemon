@@ -7,7 +7,7 @@
 
 use crate::mic::codec::{OpusDecoder, i16_to_f32};
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use yori_proto::mic::MIC_FRAME_SAMPLES;
 
 /// Bounded jitter buffer: 5 × 20 ms = 100 ms max (M10i Q3).
@@ -20,9 +20,12 @@ struct Inner {
     active_stream_id: Option<u64>,
     decoder: Option<OpusDecoder>,
     last_seq: Option<u32>,
-    frames: VecDeque<Vec<f32>>,
-    /// Sequence counter bumped on every `stop_stream` so listeners can detect
-    /// cutoffs and flush their own resamplers.
+    /// Multi-consumer ring buffer of `(monotonic_index, 48 kHz mono frame)` so
+    /// 2..4 concurrent recorders on the same terminal all receive every frame.
+    frames: VecDeque<(u64, Arc<[f32]>)>,
+    next_index: u64,
+    /// Sequence counter bumped on every `start_stream`/`stop_stream` so
+    /// listeners can detect cutoffs and flush their own resamplers.
     flush_epoch: u64,
 }
 
@@ -39,6 +42,7 @@ impl Default for AudioBus {
                 decoder: None,
                 last_seq: None,
                 frames: VecDeque::with_capacity(MAX_JITTER_FRAMES),
+                next_index: 1,
                 flush_epoch: 0,
             }),
         }
@@ -85,21 +89,43 @@ impl AudioBus {
             if inner.frames.len() >= MAX_JITTER_FRAMES {
                 inner.frames.pop_front();
             }
-            inner.frames.push_back(frame);
+            let idx = inner.next_index;
+            inner.next_index = inner.next_index.wrapping_add(1);
+            inner.frames.push_back((idx, Arc::from(frame)));
         }
     }
 
-    /// Take the next 20 ms 48 kHz mono `f32` frame if a passed mic stream is
-    /// currently live. Returns `(Some(frame), flush_epoch)` when live (yielding
-    /// silence if temporarily jitter-empty while live), or `(None, flush_epoch)`
-    /// when no passed mic is active (allowing host fallback capture or silence).
+    /// Read the next unread 20 ms 48 kHz mono `f32` frame for a consumer
+    /// cursor `cursor`. Non-destructive so multiple concurrent record streams on
+    /// the same terminal all receive every frame cleanly.
+    pub fn read_live_frame(&self, cursor: &mut u64) -> (Option<Arc<[f32]>>, u64) {
+        let inner = self.inner.lock().unwrap();
+        let epoch = inner.flush_epoch;
+        if inner.active_stream_id.is_none() {
+            return (None, epoch);
+        }
+        let chosen = inner.frames.iter().find(|(idx, _)| *idx >= *cursor).or_else(|| {
+            // If cursor jumped far ahead (e.g. after flush reset), snap to oldest available.
+            (*cursor == 0).then(|| inner.frames.front()).flatten()
+        });
+        if let Some((idx, frame)) = chosen {
+            *cursor = idx.wrapping_add(1);
+            (Some(frame.clone()), epoch)
+        } else {
+            (Some(Arc::from(vec![0.0f32; MIC_FRAME_SAMPLES])), epoch)
+        }
+    }
+
+    /// Single-consumer convenience wrapper kept for tests.
+    #[cfg(test)]
     pub fn take_live_frame(&self) -> (Option<Vec<f32>>, u64) {
         let mut inner = self.inner.lock().unwrap();
         let epoch = inner.flush_epoch;
         if inner.active_stream_id.is_none() {
             return (None, epoch);
         }
-        let frame = inner.frames.pop_front().unwrap_or_else(|| vec![0.0f32; MIC_FRAME_SAMPLES]);
+        let frame =
+            inner.frames.pop_front().map(|(_, f)| f.to_vec()).unwrap_or_else(|| vec![0.0f32; MIC_FRAME_SAMPLES]);
         (Some(frame), epoch)
     }
 
@@ -111,7 +137,12 @@ impl AudioBus {
 fn next_seq_gap(last_seq: Option<u32>, seq: u32) -> Option<u32> {
     let Some(prev) = last_seq else { return Some(0) };
     let diff = seq.wrapping_sub(prev);
-    (diff != 0 && diff <= 1000).then_some(diff - 1)
+    if diff == 0 || diff > u32::MAX / 2 {
+        return None;
+    }
+    // Treat gaps > 1000 frames (>20 s) as a clean discontinuity rather than
+    // permanently dropping subsequent packets on the stream.
+    Some(if diff <= 1000 { diff - 1 } else { 0 })
 }
 
 fn decode_with_plc(decoder: &mut OpusDecoder, gap: u32, payload: &[u8]) -> Vec<Vec<f32>> {
