@@ -142,3 +142,20 @@ local Windows daemon.
 - **T10g.3 Shared agent setup engine (`yori setup-agents`)**: data-driven
   catalog, shared real-setup scratch guard, safe JSON/TOML/Markdown merging
   with env-var references, `--dry-run`, `--remove`, and per-agent reporting.
+
+## M10i — Microphone pass-through ([gate](gates/M10i.md), locked 2026-12-27)
+
+- **T10i.1 Protocol, capability and audio transport**: `"mic"` capability,
+  `yori/client/m1/mic.proto` (envelope block 510–559), dedicated `yori-mic/1`
+  QUIC connection with QUIC datagrams and its own per-key pool, Opus CBR
+  framing with band-limited resampling, TCP-relay drop-stale handling, and
+  `yori-client` streaming API.
+- **T10i.2 Isolated virtual microphone helper (`yori mic`) and Linux terminal
+  environment**: separate helper process serving per-terminal PulseAudio
+  sockets with host playback/capture bridging, `SO_PEERCRED` +
+  `YORI_TERMINAL_TOKEN` checks, generated `ALSA_CONFIG_PATH`, per-terminal
+  `mic_ready` reporting, and nested-Yori guard.
+- **T10i.3 Authority, control hand-off, presence and session history**:
+  per-terminal driver enforcement for Owners and driving Editors,
+  control-generation cutoff with immediate buffer flush, live-mic presence,
+  coalesced capability-gated session history, and read-only CLI status.
