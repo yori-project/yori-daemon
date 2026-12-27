@@ -76,13 +76,24 @@ impl Drop for Process {
     }
 }
 
+// The native argument snapshot can be unavailable during process startup.
+// Wait for the program itself to answer before inspecting it.
+fn ready_cat(path: &Path) -> Process {
+    let mut child = Process(Command::new(path).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    child.0.stdin.as_mut().unwrap().write_all(b"ready").unwrap();
+    let mut ready = [0; 5];
+    child.0.stdout.as_mut().unwrap().read_exact(&mut ready).unwrap();
+    assert_eq!(&ready, b"ready");
+    child
+}
+
 #[test]
 fn expected_launch_matches_the_native_executable_and_every_literal_argument() {
     let path = Path::new("/bin/cat");
     let command = checked_command::capture(path).unwrap();
     let argv = vec!["/bin/cat".into()];
     let expected = ExpectedLaunch::capture(&argv, &command).unwrap();
-    let child = Process(Command::new(path).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap());
+    let child = ready_cat(path);
     let mut observed = NativeImage::capture(child.0.id()).unwrap();
     assert!(expected.verify(&observed).is_ok());
     observed.arguments.push(b"different".to_vec());
@@ -94,11 +105,7 @@ fn native_executable_identity_is_not_the_replacement_at_its_old_path() {
     let scratch = Scratch::new();
     let path = scratch.path().join("cat");
     std::fs::copy("/bin/cat", &path).unwrap();
-    let mut child = Process(Command::new(&path).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
-    child.0.stdin.as_mut().unwrap().write_all(b"ready").unwrap();
-    let mut ready = [0; 5];
-    child.0.stdout.as_mut().unwrap().read_exact(&mut ready).unwrap();
-    assert_eq!(&ready, b"ready");
+    let child = ready_cat(&path);
     let original = scratch.path().join("original");
     std::fs::create_dir(&original).unwrap();
     std::fs::rename(&path, original.join("cat")).unwrap();
