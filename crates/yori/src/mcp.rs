@@ -39,35 +39,59 @@ pub(crate) async fn serve(dials: &Dials, orchestrate: bool) -> Result<()> {
     let mut line = Vec::new();
     let mut eof = false;
     while !eof || !pending.replies.is_empty() {
-        // fill_buf and next leave input and pending calls intact when the other wins.
         let response = tokio::select! {
-            bytes = input.fill_buf(), if !eof => {
-                let bytes = bytes?;
-                eof = bytes.is_empty();
-                let end = bytes.iter().position(|b| *b == b'\n');
-                let n = end.map_or(bytes.len(), |i| i + 1);
-                anyhow::ensure!(line.len() + n <= MAX_LINE, "MCP input exceeds one MiB");
-                line.extend_from_slice(&bytes[..n]);
-                input.consume(n);
-                if (!eof && end.is_none()) || line.is_empty() {
+            request = read_request(&mut input, &mut line), if !eof => match request? {
+                Some(request) => pending.accept(&server, request),
+                None => {
+                    eof = true;
                     continue;
                 }
-                let request = serde_json::from_slice(&line);
-                line.clear();
-                pending.accept(&server, request)
-            }
+            },
             Some((id, response)) = pending.replies.next(), if !pending.replies.is_empty() => {
                 pending.calls.remove(&id);
                 response
             }
         };
         if let Some(value) = response {
-            let mut bytes = serde_json::to_vec(&value)?;
-            bytes.push(b'\n');
-            output.write_all(&bytes).await?;
-            output.flush().await?;
+            write_response(&mut output, value).await?;
         }
     }
+    Ok(())
+}
+
+// A completed call can interrupt input at any await. Keep partial lines
+// in the caller so the next read resumes exactly where it left off.
+async fn read_request(
+    input: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+) -> Result<Option<serde_json::Result<Value>>> {
+    loop {
+        let bytes = input.fill_buf().await?;
+        if bytes.is_empty() {
+            if line.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        let end = bytes.iter().position(|b| *b == b'\n');
+        let n = end.map_or(bytes.len(), |i| i + 1);
+        anyhow::ensure!(line.len() + n <= MAX_LINE, "MCP input exceeds one MiB");
+        line.extend_from_slice(&bytes[..n]);
+        input.consume(n);
+        if end.is_some() {
+            break;
+        }
+    }
+    let request = serde_json::from_slice(line);
+    line.clear();
+    Ok(Some(request))
+}
+
+async fn write_response(output: &mut tokio::io::Stdout, value: Value) -> Result<()> {
+    let mut bytes = serde_json::to_vec(&value)?;
+    bytes.push(b'\n');
+    output.write_all(&bytes).await?;
+    output.flush().await?;
     Ok(())
 }
 
@@ -91,15 +115,10 @@ impl<'a> Pending<'a> {
             return Some(error(Value::Null, -32600, "invalid request"));
         }
         let Some(id) = request.get("id") else {
-            if request["method"] == "notifications/cancelled"
-                && let Some(call) = self.calls.get(&request["params"]["requestId"])
-            {
-                call.abort();
-            }
-            // notifications/initialized and unknown notifications have no answer.
+            self.notify(&request);
             return None;
         };
-        if !(id.is_string() || id.is_i64() || id.is_u64()) || self.calls.contains_key(id) {
+        if !self.available(id) {
             return Some(error(Value::Null, -32600, "invalid or duplicate request id"));
         }
         if self.calls.len() >= MAX_CALLS {
@@ -116,6 +135,19 @@ impl<'a> Pending<'a> {
             .boxed_local(),
         );
         None
+    }
+
+    fn notify(&self, request: &Value) {
+        // notifications/initialized and unknown notifications have no answer.
+        if request["method"] == "notifications/cancelled"
+            && let Some(call) = self.calls.get(&request["params"]["requestId"])
+        {
+            call.abort();
+        }
+    }
+
+    fn available(&self, id: &Value) -> bool {
+        (id.is_string() || id.is_i64() || id.is_u64()) && !self.calls.contains_key(id)
     }
 }
 

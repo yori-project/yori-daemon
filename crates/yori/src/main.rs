@@ -127,7 +127,6 @@ async fn run(
         Command::Daemon(daemon) => daemon.run(crossed, dials).await,
         Command::New(new) => new.run(dials, saying).await,
         Command::RememberChat => remember_chat().await,
-        Command::Orchestrate(asked) => asked.run(dials).await,
         Command::AgentTools(asked) => asked.run(dials).await,
         Command::Terminal(asked) => asked.run(dials, saying).await,
         Command::Upkeep(asked) => asked.run(dials).await,

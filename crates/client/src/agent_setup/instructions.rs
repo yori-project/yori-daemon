@@ -16,39 +16,61 @@ pub(super) fn merge(text: &str, action: Action) -> io::Result<String> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let block = format!("{BEGIN}\n{GUIDE}\n{END}").replace('\n', newline);
     let mut result = String::new();
-    let mut closing = None;
-    let mut installed = false;
-    for line in text.split_inclusive('\n') {
-        let mark = line.trim();
-        match (closing, mark) {
-            (None, BEGIN | OLD_BEGIN) => {
-                closing = Some(if mark == BEGIN { END } else { OLD_END });
-                if action == Action::Install && !installed {
-                    result.push_str(&block);
-                    installed = true;
-                }
+    let mut lines = text.split_inclusive('\n');
+    let mut install = action == Action::Install;
+    while let Some(line) = lines.next() {
+        let end = match marker(line)? {
+            Some(end) => end,
+            None => {
+                result.push_str(line);
+                continue;
             }
-            (Some(end), s) if s == end => {
-                closing = None;
-                if result.ends_with(END) && line.ends_with('\n') {
-                    result.push_str(newline);
-                }
+        };
+        let ending = skip_block(&mut lines, end)?;
+        if install {
+            result.push_str(&block);
+            if ending.ends_with('\n') {
+                result.push_str(newline);
             }
-            (_, BEGIN | END | OLD_BEGIN | OLD_END) => return Err(io::Error::other("conflicting instruction markers")),
-            (None, _) => result.push_str(line),
-            _ => {}
+            install = false;
         }
     }
-    if closing.is_some() {
-        return Err(io::Error::other("unclosed instruction block"));
-    }
-    if !installed && action == Action::Install {
-        // Keep an unterminated last line exactly reversible on removal.
-        if !result.is_empty() && !result.ends_with('\n') {
-            return Ok(format!("{block}{newline}{result}"));
-        }
-        result.push_str(&block);
-        result.push_str(newline);
+    if install {
+        return Ok(insert(&result, &block, newline));
     }
     Ok(result)
+}
+
+fn marker(line: &str) -> io::Result<Option<&'static str>> {
+    match line.trim() {
+        BEGIN => Ok(Some(END)),
+        OLD_BEGIN => Ok(Some(OLD_END)),
+        END | OLD_END => Err(conflicting()),
+        _ => Ok(None),
+    }
+}
+
+fn skip_block<'a>(lines: &mut impl Iterator<Item = &'a str>, end: &str) -> io::Result<&'a str> {
+    for line in lines {
+        if line.trim() == end {
+            return Ok(line);
+        }
+        if marker(line)?.is_some() {
+            return Err(conflicting());
+        }
+    }
+    Err(io::Error::other("unclosed instruction block"))
+}
+
+fn conflicting() -> io::Error {
+    io::Error::other("conflicting instruction markers")
+}
+
+fn insert(text: &str, block: &str, newline: &str) -> String {
+    // Keep an unterminated last line exactly reversible on removal.
+    if !text.is_empty() && !text.ends_with('\n') {
+        format!("{block}{newline}{text}")
+    } else {
+        format!("{text}{block}{newline}")
+    }
 }

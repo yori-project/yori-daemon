@@ -32,23 +32,23 @@ fn owned<'a>(command: &str, mut args: impl Iterator<Item = Option<&'a str>>) -> 
         && args.next().is_none()
 }
 
+fn skip_unmanaged<T>(entry: Option<&T>, recognizes: fn(&T) -> bool, action: Action, text: &str) -> Option<Edit> {
+    match entry {
+        Some(entry) if !recognizes(entry) => Some(FOREIGN),
+        None if action == Action::Remove => Some(Edit::Content(text.into())),
+        _ => None,
+    }
+}
+
 fn json_server(text: &str, action: Action, binary: &str) -> io::Result<Edit> {
     if comments(text) {
         return Ok(Edit::Skip("contains comments"));
     }
-    let mut doc: Value =
-        if text.trim().is_empty() { json!({}) } else { serde_json::from_str(text).map_err(|_| damaged())? };
+    let mut doc = parse_json(text)?;
     let before = doc.clone();
-    let root = doc.as_object_mut().ok_or_else(damaged)?;
-    let servers = root.entry("mcpServers").or_insert_with(|| json!({})).as_object_mut().ok_or_else(damaged)?;
-    if let Some(entry) = servers.get("yori") {
-        let command = entry["command"].as_str().unwrap_or_default();
-        let args = entry["args"].as_array().into_iter().flatten().map(|v| v.as_str());
-        if !owned(command, args) || entry.get("url").is_some() {
-            return Ok(FOREIGN);
-        }
-    } else if action == Action::Remove {
-        return Ok(Edit::Content(text.into()));
+    let servers = json_object(&mut doc, "mcpServers")?;
+    if let Some(edit) = skip_unmanaged(servers.get("yori"), owns_json, action, text) {
+        return Ok(edit);
     }
     match action {
         Action::Remove => {
@@ -56,20 +56,42 @@ fn json_server(text: &str, action: Action, binary: &str) -> io::Result<Edit> {
         }
         Action::Install => {
             let entry = servers.entry("yori").or_insert_with(|| json!({"command":binary,"args":["mcp"]}));
-            if !entry["command"].as_str().is_some_and(|s| Path::new(s).is_file()) {
-                entry["command"] = json!(binary);
-            }
-            let env = entry.as_object_mut().ok_or_else(damaged)?.entry("env").or_insert_with(|| json!({}));
-            let env = env.as_object_mut().ok_or_else(damaged)?;
-            for name in ENV {
-                env.insert(name.into(), Value::String(format!("${{{name}}}")));
-            }
+            update_json(entry, binary)?;
         }
     }
     if doc == before {
         return Ok(Edit::Content(text.into()));
     }
     Ok(Edit::Content(format_json(text, &doc)?))
+}
+
+fn parse_json(text: &str) -> io::Result<Value> {
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(text).map_err(|_| damaged())
+}
+
+fn json_object<'a>(parent: &'a mut Value, name: &str) -> io::Result<&'a mut serde_json::Map<String, Value>> {
+    let object = parent.as_object_mut().ok_or_else(damaged)?;
+    object.entry(name).or_insert_with(|| json!({})).as_object_mut().ok_or_else(damaged)
+}
+
+fn owns_json(entry: &Value) -> bool {
+    let command = entry["command"].as_str().unwrap_or_default();
+    let args = entry["args"].as_array().into_iter().flatten().map(Value::as_str);
+    owned(command, args) && entry.get("url").is_none()
+}
+
+fn update_json(entry: &mut Value, binary: &str) -> io::Result<()> {
+    if !entry["command"].as_str().is_some_and(|s| Path::new(s).is_file()) {
+        entry["command"] = json!(binary);
+    }
+    let env = json_object(entry, "env")?;
+    for name in ENV {
+        env.insert(name.into(), Value::String(format!("${{{name}}}")));
+    }
+    Ok(())
 }
 
 fn format_json(text: &str, doc: &Value) -> io::Result<String> {
@@ -112,34 +134,34 @@ fn comments(text: &str) -> bool {
 
 fn toml_server(text: &str, action: Action, binary: &str) -> io::Result<Edit> {
     let mut doc = text.parse::<DocumentMut>().map_err(|_| damaged())?;
-    if action == Action::Remove && !doc.contains_key("mcp_servers") {
-        return Ok(Edit::Content(text.into()));
-    }
     let original = doc.to_string();
     let mut parent = Table::new();
     parent.set_implicit(true);
     let item = doc.entry("mcp_servers").or_insert(Item::Table(parent));
     let inline = item.is_inline_table();
     let servers = item.as_table_like_mut().ok_or_else(damaged)?;
-    if let Some(entry) = servers.get("yori") {
-        let Some(table) = entry.as_table_like() else { return Ok(FOREIGN) };
-        let command = table.get("command").and_then(Item::as_str).unwrap_or_default();
-        let args = table.get("args").and_then(Item::as_array).into_iter().flatten().map(|v| v.as_str());
-        if !owned(command, args) || table.contains_key("url") {
-            return Ok(FOREIGN);
-        }
-    } else if action == Action::Remove {
-        return Ok(Edit::Content(text.into()));
+    if let Some(edit) = skip_unmanaged(servers.get("yori"), owns_toml, action, text) {
+        return Ok(edit);
     }
-    if action == Action::Remove {
-        servers.remove("yori");
-    } else {
-        let empty = if inline { value(InlineTable::new()) } else { Item::Table(Table::new()) };
-        let server = servers.entry("yori").or_insert(empty).as_table_like_mut().ok_or_else(damaged)?;
-        update_toml(server, binary)?;
+    match action {
+        Action::Remove => {
+            servers.remove("yori");
+        }
+        Action::Install => {
+            let empty = if inline { value(InlineTable::new()) } else { Item::Table(Table::new()) };
+            let server = servers.entry("yori").or_insert(empty).as_table_like_mut().ok_or_else(damaged)?;
+            update_toml(server, binary)?;
+        }
     }
     let updated = doc.to_string();
     Ok(Edit::Content(if updated == original { text.into() } else { updated }))
+}
+
+fn owns_toml(entry: &Item) -> bool {
+    let Some(table) = entry.as_table_like() else { return false };
+    let command = table.get("command").and_then(Item::as_str).unwrap_or_default();
+    let args = table.get("args").and_then(Item::as_array).into_iter().flatten().map(toml_edit::Value::as_str);
+    owned(command, args) && !table.contains_key("url")
 }
 
 fn update_toml(server: &mut dyn toml_edit::TableLike, binary: &str) -> io::Result<()> {

@@ -7,6 +7,8 @@ use yori_client::{Dials, OpenPlacement};
 
 #[derive(Subcommand)]
 pub(crate) enum AgentTools {
+    #[command(flatten)]
+    Orchestrate(super::orchestrate_command::OrchestrateCommand),
     /// Ask listening apps to open a file at an optional line, range and column.
     Open {
         #[arg(value_name = "PATH[:LINE[-END][:COL]]")]
@@ -54,27 +56,33 @@ pub(crate) struct Display {
 
 impl AgentTools {
     pub(crate) async fn run(self, dials: &Dials) -> Result<()> {
-        let (path, options, resolve) = match self {
-            Self::Open { path, options } => (path, options, crate::open::file as crate::open::Resolve),
-            Self::Diff { path, options } => (path, options, crate::open::changes as crate::open::Resolve),
+        match self {
+            Self::Orchestrate(ask) => ask.run(dials).await,
+            Self::Open { path, options } => options.show(path, crate::open::file, dials).await,
+            Self::Diff { path, options } => options.show(path, crate::open::changes, dials).await,
             Self::SetupAgents { dry_run, remove, json } => {
                 let action = if remove { Action::Remove } else { Action::Install };
-                return setup_agents(action, dry_run, json).await;
+                setup_agents(action, dry_run, json).await
             }
-            Self::Mcp { orchestrate } => return crate::mcp::serve(dials, orchestrate).await,
-        };
-        let placement = if options.split {
+            Self::Mcp { orchestrate } => crate::mcp::serve(dials, orchestrate).await,
+        }
+    }
+}
+
+impl Display {
+    async fn show(self, path: String, resolve: crate::open::Resolve, dials: &Dials) -> Result<()> {
+        let placement = if self.split {
             OpenPlacement::Split
-        } else if options.tab {
+        } else if self.tab {
             OpenPlacement::Tab
         } else {
             OpenPlacement::Unspecified
         };
-        let focus = (options.focus || options.background).then_some(options.focus);
+        let focus = (self.focus || self.background).then_some(self.focus);
         let ask = tokio::task::spawn_blocking(move || resolve(path, placement, focus)).await??;
         let client = yori_client::Client::connect_with(crate::attach::options(dials)?).await?;
         let count = client.open_in_app(ask).await?;
-        if options.json {
+        if self.json {
             println!("{}", crate::open::report(count));
         } else {
             println!("{}", crate::open::message(count));

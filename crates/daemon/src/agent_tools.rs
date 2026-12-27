@@ -51,16 +51,20 @@ impl Daemon {
             return Ok(ServerMsg::Refused { id, refusal });
         }
         let event = OpenAsked { terminal_id, target };
+        let delivered_to = u32::try_from(self.broadcast_open(conn.peer, event))?;
+        Ok(ServerMsg::OpenedInApp { id, delivered_to })
+    }
+
+    fn broadcast_open(&self, from: Peer, event: OpenAsked) -> usize {
         let listeners = self.app_actions.listeners.lock().unwrap();
-        let delivered_to = listeners
+        listeners
             .values()
             .filter(|listener| {
                 !listener.conn.out.is_closed()
                     && self.owner(&listener.conn).is_ok()
-                    && listener.queue.try_send((conn.peer, event.clone())).is_ok()
+                    && listener.queue.try_send((from, event.clone())).is_ok()
             })
-            .count();
-        Ok(ServerMsg::OpenedInApp { id, delivered_to: u32::try_from(delivered_to)? })
+            .count()
     }
 
     pub(crate) fn watch_app_actions(&self, conn: &Conn, id: u64) -> ServerMsg {

@@ -71,23 +71,14 @@ fn hint(value: Option<Placement>) -> OpenPlacement {
 }
 
 pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
-    let name = params["name"].as_str().context("expected a tool name")?;
-    let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    ensure!(args.is_object(), "expected tool arguments");
-    let call: Call = serde_json::from_value(json!({(name):args}))?;
-    match call {
+    match decode(params)? {
         Call::OpenFile { path, line, end_line, column, placement, focus } => {
-            absolute(&path)?;
-            let f = OpenFile { path, line, end_line, column, placement: hint(placement), focus };
-            Ok(crate::open::report(c.open_in_app(OpenInApp::File(f)).await?))
+            let file = OpenFile { path, line, end_line, column, placement: hint(placement), focus };
+            open(c, OpenInApp::File(file)).await
         }
         Call::OpenChanges { folder, file, placement, focus } => {
-            absolute(&folder)?;
-            if let Some(file) = &file {
-                absolute(file)?;
-            }
             let changes = OpenChanges { folder, file, placement: hint(placement), focus };
-            Ok(crate::open::report(c.open_in_app(OpenInApp::Changes(changes)).await?))
+            open(c, OpenInApp::Changes(changes)).await
         }
         Call::ListAgents {} => {
             let mut rows = agents::rows(&c.sessions_now(), None);
@@ -99,16 +90,29 @@ pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
     }
 }
 
+fn decode(params: &Value) -> Result<Call> {
+    let name = params["name"].as_str().context("expected a tool name")?;
+    let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    ensure!(args.is_object(), "expected tool arguments");
+    Ok(serde_json::from_value(json!({(name):args}))?)
+}
+
+async fn open(c: &Client, ask: OpenInApp) -> Result<Value> {
+    match &ask {
+        OpenInApp::File(file) => absolute(&file.path)?,
+        OpenInApp::Changes(changes) => {
+            absolute(&changes.folder)?;
+            if let Some(file) = &changes.file {
+                absolute(file)?;
+            }
+        }
+    }
+    Ok(crate::open::report(c.open_in_app(ask).await?))
+}
+
 async fn orchestrate(c: &Client, call: Call) -> Result<Value> {
     match call {
-        Call::RunHelper { command, name, cwd } => {
-            if let Some(path) = &cwd {
-                absolute(path)?;
-            }
-            let run = Run { command, name, folder: cwd.map(Into::into), outlive: false };
-            let ran = answer(operations::run(c, run).await, "")?;
-            Ok(json!({"address":ran.helper.address,"id":ran.helper.id.as_str(),"parent":ran.parent.address}))
-        }
+        Call::RunHelper { command, name, cwd } => run_helper(c, command, name, cwd).await,
         Call::ReadTerminal { terminal, history } => {
             let text = answer(operations::read(c, &terminal, history.unwrap_or_default()).await, &terminal)?;
             Ok(
@@ -123,16 +127,27 @@ async fn orchestrate(c: &Client, call: Call) -> Result<Value> {
             answer(operations::keys(c, &terminal, &keys).await, &terminal)?;
             Ok(json!({"sent":true}))
         }
-        Call::WaitTerminal { terminal, timeout } => {
-            let id = c.terminal(&terminal).context("terminal not found")?.id;
-            let seconds = timeout.unwrap_or(MAX_WAIT).min(MAX_WAIT);
-            ensure!(seconds > 0, "timeout must be positive");
-            let outcomes = operations::wait(c, &[id], seconds).await?;
-            let (_, result) = outcomes.first().context("missing wait result")?;
-            Ok(json!({"outcome":result.outcome(),"still_running":*result==Waited::TimedOut}))
-        }
+        Call::WaitTerminal { terminal, timeout } => wait_terminal(c, &terminal, timeout).await,
         _ => unreachable!("status and display tools dispatched separately"),
     }
+}
+
+async fn run_helper(c: &Client, command: Vec<String>, name: Option<String>, cwd: Option<String>) -> Result<Value> {
+    if let Some(path) = &cwd {
+        absolute(path)?;
+    }
+    let run = Run { command, name, folder: cwd.map(Into::into), outlive: false };
+    let ran = answer(operations::run(c, run).await, "")?;
+    Ok(json!({"address":ran.helper.address,"id":ran.helper.id.as_str(),"parent":ran.parent.address}))
+}
+
+async fn wait_terminal(c: &Client, terminal: &str, timeout: Option<u64>) -> Result<Value> {
+    let id = c.terminal(terminal).context("terminal not found")?.id;
+    let seconds = timeout.unwrap_or(MAX_WAIT).min(MAX_WAIT);
+    ensure!(seconds > 0, "timeout must be positive");
+    let outcomes = operations::wait(c, &[id], seconds).await?;
+    let (_, result) = outcomes.first().context("missing wait result")?;
+    Ok(json!({"outcome":result.outcome(),"still_running":*result==Waited::TimedOut}))
 }
 
 fn answer<T>(outcome: Outcome<T>, terminal: &str) -> Result<T> {

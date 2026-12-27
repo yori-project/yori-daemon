@@ -25,6 +25,11 @@ fn position<'a>(path: &'a str, file: &mut OpenFile) -> Result<&'a str> {
         _ if numeric(last) => (base, last),
         _ => return Ok(path),
     };
+    apply_range(file, range)?;
+    Ok(name)
+}
+
+fn apply_range(file: &mut OpenFile, range: &str) -> Result<()> {
     let line = if let Some((line, end)) = range.split_once('-') {
         file.end_line = Some(end.parse()?);
         line
@@ -32,7 +37,7 @@ fn position<'a>(path: &'a str, file: &mut OpenFile) -> Result<&'a str> {
         range
     };
     file.line = Some(line.parse()?);
-    Ok(name)
+    Ok(())
 }
 
 fn numeric(text: &str) -> bool {

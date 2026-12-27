@@ -19,7 +19,6 @@ mod upkeep_command;
 use access_command::AccessCommand;
 use clap::{Parser, Subcommand};
 use new_command::NewArgs;
-use orchestrate_command::OrchestrateCommand;
 pub(crate) use process_command::DaemonArgs;
 use process_command::ProcessCommand;
 use remote_command::RemoteCommand;
@@ -62,8 +61,6 @@ pub(super) enum Command {
     New(NewArgs),
     /// Remember a foreground agent's conversation ID from hook JSON on stdin.
     RememberChat,
-    #[command(flatten)]
-    Orchestrate(OrchestrateCommand),
     #[command(flatten)]
     AgentTools(agent_tools::AgentTools),
     #[command(flatten)]

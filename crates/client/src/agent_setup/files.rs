@@ -39,6 +39,7 @@ pub(super) fn change(path: &Path, root: Option<&Path>, setup: &Setup<'_>, kind: 
     Ok("changed".into())
 }
 
+#[derive(PartialEq)]
 struct Original {
     target: PathBuf,
     text: String,
@@ -48,16 +49,7 @@ struct Original {
 
 impl Original {
     fn read(path: &Path, root: Option<&Path>) -> io::Result<Self> {
-        let exists = match fs::symlink_metadata(path) {
-            Ok(_) => true,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e),
-        };
-        let target = if exists {
-            path.canonicalize()?
-        } else {
-            parent(path)?.canonicalize()?.join(path.file_name().ok_or_else(|| io::Error::other("missing file name"))?)
-        };
+        let (target, exists) = resolve(path)?;
         if root.is_some_and(|dir| !target.starts_with(dir)) {
             return Err(io::Error::other("file outside isolated home"));
         }
@@ -72,19 +64,19 @@ impl Original {
         Ok(Self { target, text, modified: Some(meta.modified()?), mode: Some(meta.permissions()) })
     }
 
-    fn replace(&self, path: &Path, root: Option<&Path>, content: &str) -> io::Result<()> {
+    fn stage(&self, content: &str) -> io::Result<NamedTempFile> {
         let mut temp = NamedTempFile::new_in(parent(&self.target)?)?;
         temp.write_all(content.as_bytes())?;
         if let Some(mode) = &self.mode {
             temp.as_file().set_permissions(mode.clone())?;
         }
         temp.as_file().sync_all()?;
-        let current = Self::read(path, root)?;
-        if current.target != self.target
-            || current.modified != self.modified
-            || current.text != self.text
-            || current.mode != self.mode
-        {
+        Ok(temp)
+    }
+
+    fn replace(&self, path: &Path, root: Option<&Path>, content: &str) -> io::Result<()> {
+        let temp = self.stage(content)?;
+        if Self::read(path, root)? != *self {
             return Err(io::Error::other("file changed during setup, retry"));
         }
         if self.modified.is_none() {
@@ -93,6 +85,19 @@ impl Original {
             temp.persist(&self.target).map_err(|e| e.error)?;
         }
         Ok(())
+    }
+}
+
+// A dangling symlink is an error. Only a missing directory entry may be created.
+fn resolve(path: &Path) -> io::Result<(PathBuf, bool)> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok((path.canonicalize()?, true)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let folder = parent(path)?.canonicalize()?;
+            let name = path.file_name().ok_or_else(|| io::Error::other("missing file name"))?;
+            Ok((folder.join(name), false))
+        }
+        Err(e) => Err(e),
     }
 }
 
