@@ -31,6 +31,10 @@ fn changes() -> OpenInApp {
     OpenInApp::Changes(OpenChanges { folder: "/".into(), ..Default::default() })
 }
 
+fn canonical_sh() -> String {
+    std::fs::canonicalize("/bin/sh").unwrap().to_string_lossy().into_owned()
+}
+
 #[tokio::test]
 async fn network_members_and_ended_callers_are_refused_before_broadcast() {
     let d = Daemon::new();
@@ -67,11 +71,9 @@ async fn full_listener_drops_without_missing_and_a_late_listener_has_no_backlog(
     assert_eq!(d.events.next(1, &wake), crate::events::Next::Wait);
     assert_eq!(d.watch_app_actions(&late, 1), ServerMsg::Done { id: 1 });
     let target = OpenInApp::File(OpenFile { path: "/bin/sh".into(), ..Default::default() });
-    assert_eq!(
-        d.open_in_app(&who, 2, target.clone()).await.unwrap(),
-        ServerMsg::OpenedInApp { id: 2, delivered_to: 1 }
-    );
-    assert_eq!(rx.recv().await, Some((0, ServerMsg::OpenAsked(OpenAsked { terminal_id: None, target }))));
+    let expected = OpenInApp::File(OpenFile { path: canonical_sh(), ..Default::default() });
+    assert_eq!(d.open_in_app(&who, 2, target).await.unwrap(), ServerMsg::OpenedInApp { id: 2, delivered_to: 1 });
+    assert_eq!(rx.recv().await, Some((0, ServerMsg::OpenAsked(OpenAsked { terminal_id: None, target: expected }))));
     drop(hold);
 }
 
@@ -119,9 +121,10 @@ async fn a_queued_open_is_withheld_when_its_starter_loses_ownership() {
     assert_eq!(d.open_in_app(&starter, 2, changes()).await.unwrap(), accepted);
     d.identity.change(|t| t.untrust(&key, None).map(|_| ())).unwrap();
     let target = OpenInApp::File(OpenFile { path: "/bin/sh".into(), ..Default::default() });
-    assert_eq!(d.open_in_app(&app, 2, target.clone()).await.unwrap(), accepted);
+    let expected = OpenInApp::File(OpenFile { path: canonical_sh(), ..Default::default() });
+    assert_eq!(d.open_in_app(&app, 2, target).await.unwrap(), accepted);
     drop(hold);
-    assert_eq!(heard.recv().await, Some((0, ServerMsg::OpenAsked(OpenAsked { terminal_id: None, target }))));
+    assert_eq!(heard.recv().await, Some((0, ServerMsg::OpenAsked(OpenAsked { terminal_id: None, target: expected }))));
 }
 
 #[tokio::test]
@@ -155,4 +158,52 @@ async fn an_exhausted_machine_refuses_the_open_as_busy() {
         }
     }
     assert_eq!(d.open_in_app(&who, 7, changes()).await.unwrap(), ServerMsg::Refused { id: 7, refusal: Refusal::Busy });
+}
+
+#[test]
+fn dot_dot_and_symlink_paths_are_canonicalized_before_delivery() {
+    let dir = std::env::temp_dir().join(format!("yori-agent-tools-canon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let file = dir.join("notes.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let link = dir.join("alias.rs");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+
+    let canonical_dir = std::fs::canonicalize(&dir).unwrap();
+    let canonical_file = std::fs::canonicalize(&file).unwrap();
+
+    let dot_dot_file = sub.join("../notes.rs").to_string_lossy().into_owned();
+    let OpenInApp::File(resolved_file) =
+        existing(OpenInApp::File(OpenFile { path: dot_dot_file, ..Default::default() })).unwrap()
+    else {
+        panic!("expected File");
+    };
+    assert_eq!(resolved_file.path, canonical_file.to_string_lossy());
+
+    #[cfg(unix)]
+    {
+        let OpenInApp::File(resolved_link) =
+            existing(OpenInApp::File(OpenFile { path: link.to_string_lossy().into_owned(), ..Default::default() }))
+                .unwrap()
+        else {
+            panic!("expected File");
+        };
+        assert_eq!(resolved_link.path, canonical_file.to_string_lossy());
+    }
+
+    let deleted = sub.join("../gone.rs").to_string_lossy().into_owned();
+    let OpenInApp::Changes(resolved_changes) = existing(OpenInApp::Changes(OpenChanges {
+        folder: sub.join("..").to_string_lossy().into_owned(),
+        file: Some(deleted),
+        ..Default::default()
+    }))
+    .unwrap() else {
+        panic!("expected Changes");
+    };
+    assert_eq!(resolved_changes.folder, canonical_dir.to_string_lossy());
+    assert_eq!(resolved_changes.file.as_deref(), Some(canonical_dir.join("gone.rs").to_string_lossy().as_ref()));
+    let _ = std::fs::remove_dir_all(&dir);
 }

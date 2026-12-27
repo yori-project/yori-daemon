@@ -31,8 +31,10 @@ async fn only_opted_in_apps_receive_live_requests_and_reconnects_opt_in_again() 
     }
     let said = m.yori(&["open", "/bin/sh:2-5:4", "--split", "--background", "--json"]);
     assert_eq!(serde_json::from_str::<serde_json::Value>(&said).unwrap()["delivered_to"], 2);
+    let sh = std::fs::canonicalize("/bin/sh").unwrap().to_string_lossy().into_owned();
+    let bin = std::fs::canonicalize("/bin").unwrap().to_string_lossy().into_owned();
     let file = OpenFile {
-        path: "/bin/sh".into(),
+        path: sh.clone(),
         line: Some(2),
         end_line: Some(5),
         column: Some(4),
@@ -42,12 +44,7 @@ async fn only_opted_in_apps_receive_live_requests_and_reconnects_opt_in_again() 
     assert_eq!(within("a file", first.next()).await.unwrap().target, OpenInApp::File(file));
     let said = m.yori(&["diff", "/bin/sh", "--tab", "--focus"]);
     assert!(said.contains("told 2 apps"));
-    let changes = OpenChanges {
-        folder: "/bin".into(),
-        file: Some("/bin/sh".into()),
-        placement: OpenPlacement::Tab,
-        focus: Some(true),
-    };
+    let changes = OpenChanges { folder: bin, file: Some(sh), placement: OpenPlacement::Tab, focus: Some(true) };
     assert_eq!(within("changes", first.next()).await.unwrap().target, OpenInApp::Changes(changes));
     let mut connection = app.connection();
     m.restart();

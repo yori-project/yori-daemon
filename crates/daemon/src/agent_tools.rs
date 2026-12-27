@@ -7,7 +7,7 @@ use crate::task_guard::TaskGuard;
 use crate::{Conn, Daemon};
 use anyhow::{Result, ensure};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -155,11 +155,68 @@ fn check_path(path: &str) -> Result<()> {
 }
 
 fn existing(ask: OpenInApp) -> Result<OpenInApp> {
-    match &ask {
-        OpenInApp::File(f) => ensure!(Path::new(&f.path).is_file(), "expected an existing regular file"),
-        OpenInApp::Changes(c) => ensure!(Path::new(&c.folder).is_dir(), "expected an existing folder"),
+    match ask {
+        OpenInApp::File(mut f) => {
+            let resolved = canonical_existing(&f.path)?;
+            ensure!(resolved.is_file(), "expected an existing regular file");
+            f.path = utf8_path(resolved)?;
+            Ok(OpenInApp::File(f))
+        }
+        OpenInApp::Changes(mut c) => {
+            let folder = canonical_existing(&c.folder)?;
+            ensure!(folder.is_dir(), "expected an existing folder");
+            c.folder = utf8_path(folder)?;
+            if let Some(file) = c.file.take() {
+                c.file = Some(utf8_path(canonical_with_missing(&file)?)?);
+            }
+            Ok(OpenInApp::Changes(c))
+        }
     }
-    Ok(ask)
+}
+
+fn canonical_existing(path: &str) -> Result<PathBuf> {
+    std::fs::canonicalize(path).map_err(|_| anyhow::anyhow!("path does not exist or cannot be resolved"))
+}
+
+fn canonical_with_missing(path: &str) -> Result<PathBuf> {
+    if let Ok(resolved) = std::fs::canonicalize(path) {
+        return Ok(resolved);
+    }
+    let lexical = normalize_lexical(Path::new(path));
+    let mut missing = Vec::new();
+    let mut cursor = lexical.as_path();
+    while let Some(name) = cursor.file_name() {
+        let Some(parent) = cursor.parent() else { break };
+        missing.push(name.to_os_string());
+        cursor = parent;
+        if let Ok(mut base) = std::fs::canonicalize(cursor) {
+            for part in missing.into_iter().rev() {
+                base.push(part);
+            }
+            return Ok(base);
+        }
+    }
+    Ok(lexical)
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn utf8_path(path: PathBuf) -> Result<String> {
+    let text = path.into_os_string().into_string().map_err(|_| anyhow::anyhow!("resolved path is not UTF-8"))?;
+    check_path(&text)?;
+    Ok(text)
 }
 
 #[cfg(test)]
