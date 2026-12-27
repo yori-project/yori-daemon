@@ -40,7 +40,6 @@ impl Core {
 
 /// A history entry in the client crate's types.
 pub(crate) fn entry(e: proto::HistoryEntry) -> HistoryEntry {
-    let terminal = |id: u64| TerminalId::new(proto::id_address(id));
     let what = match e.what {
         proto::Happened::Joined { who, role: r, invite } => {
             Happened::Joined { who: person(who), role: role(r), invite: invite.map(InviteId) }
@@ -58,6 +57,17 @@ pub(crate) fn entry(e: proto::HistoryEntry) -> HistoryEntry {
         proto::Happened::InviteEnded { invite, how, by } => {
             Happened::InviteEnded { invite: InviteId(invite), how: super::sharing::invite_end(how), by: by.map(person) }
         }
+        proto::Happened::Dropped { entries } => Happened::Dropped { entries },
+        proto::Happened::TypingDropped { entries } => Happened::TypingDropped { entries },
+        proto::Happened::SessionEnded => Happened::SessionEnded,
+        other => terminal_entry(other),
+    };
+    HistoryEntry { number: e.number, at: e.at, what }
+}
+
+fn terminal_entry(what: proto::Happened) -> Happened {
+    let terminal = |id: u64| TerminalId::new(proto::id_address(id));
+    match what {
         proto::Happened::Control { terminal: t, address, moved } => {
             Happened::Control { terminal: terminal(t), address, moved: control_move(moved) }
         }
@@ -83,8 +93,6 @@ pub(crate) fn entry(e: proto::HistoryEntry) -> HistoryEntry {
         proto::Happened::TerminalKept { terminal: t, address, keep, by } => {
             Happened::TerminalKept { terminal: terminal(t), address, keep, by: person(by) }
         }
-        proto::Happened::Dropped { entries } => Happened::Dropped { entries },
-        proto::Happened::SessionEnded => Happened::SessionEnded,
         proto::Happened::HelperStarted { terminal: t, address, parent, parent_address, by } => {
             Happened::HelperStarted {
                 terminal: terminal(t),
@@ -105,12 +113,14 @@ pub(crate) fn entry(e: proto::HistoryEntry) -> HistoryEntry {
                 last,
             }
         }
-        proto::Happened::TypingDropped { entries } => Happened::TypingDropped { entries },
         proto::Happened::TakenPrivate { terminal: t, address, to, by } => {
             Happened::TakenPrivate { terminal: terminal(t), address, to, by: person(by) }
         }
-    };
-    HistoryEntry { number: e.number, at: e.at, what }
+        proto::Happened::MicUsed { terminal: t, address, by, times, last } => {
+            Happened::MicUsed { terminal: terminal(t), address, by: person(by), times, last }
+        }
+        _ => unreachable!("session-level entry handled by caller"),
+    }
 }
 
 impl Core {

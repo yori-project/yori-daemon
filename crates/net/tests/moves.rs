@@ -368,10 +368,28 @@ async fn a_pairing_through_the_relay_is_closed_before_its_process_exits() {
 async fn only_a_connection_that_moves_takes_datagrams() {
     let pair = Pair::admitted(|front| vec![front]).await;
     assert!(pair.dialed.takes_datagrams(), "through the relay");
+    assert!(pair.arrived.takes_datagrams(), "relayed client takes datagrams");
     until("both ends go direct", || pair.both(Via::Direct)).await;
     assert!(pair.dialed.takes_datagrams(), "straight, as one that moved");
-    let dialed_direct = pair.more_connections(1).await;
-    assert!(!dialed_direct[0].takes_datagrams(), "a direct dial takes none");
+    assert!(pair.arrived.takes_datagrams(), "moved client takes datagrams");
+    // The server advertises datagrams on direct paths for `yori-mic/1` before
+    // ALPN negotiation, while a non-moving direct client advertises none.
+    let key = DeviceKey::generate().unwrap();
+    let pubkey = key.public();
+    let mut listener = yori_net::quic::Listener::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        &key,
+        Timers::default(),
+        std::sync::Arc::new(|_| {}),
+        None,
+    )
+    .unwrap();
+    let at = [listener.local_addr().to_string()];
+    let (dialed_direct, arrived_direct) =
+        tokio::join!(pair.dialer.dial("studio", &at, yori_net::tls::Expect::Key(pubkey), ALPN), listener.accept());
+    let (dialed_direct, arrived_direct) = (dialed_direct.unwrap(), arrived_direct.unwrap());
+    assert!(dialed_direct.takes_datagrams(), "listener takes datagrams for yori-mic/1");
+    assert!(!arrived_direct.takes_datagrams(), "direct non-moving client takes none");
 }
 
 #[tokio::test]

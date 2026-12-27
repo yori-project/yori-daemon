@@ -160,6 +160,7 @@ impl Daemon {
         t.set_token_hash(self.adopted_token_hash(key, kept));
         if let Some(e) = kept {
             t.set_parent(e.parent, e.outlive);
+            t.set_mic_ready(e.mic_ready);
         }
         t.show_starter(self.starter_shown(starter, kept.and_then(|e| e.started_name.clone())));
         self.knows_program_of(t, instance, id);
@@ -290,6 +291,12 @@ impl Daemon {
         t.set_saver(Arc::new(move || {
             if let Some(d) = me.upgrade() {
                 d.save_sessions();
+            }
+        }));
+        let me_mic = self.me.clone();
+        t.set_mic_revoked(Arc::new(move |terminal_id| {
+            if let Some(d) = me_mic.upgrade() {
+                d.mic.on_terminal_mic_revoked(terminal_id);
             }
         }));
     }

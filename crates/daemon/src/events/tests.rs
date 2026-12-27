@@ -32,6 +32,7 @@ fn info(id: u64, number: u32) -> TerminalInfo {
         parent: None,
         conversation: None,
         ports: Vec::new(),
+        mic_ready: false,
     }
 }
 
@@ -83,7 +84,14 @@ fn whether_a_session_is_shared_is_one_event() {
     let e = Events::new();
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[]));
-    let owner = Subscriber { id: 1, grant: Grant::Machine, person: Person::Owner, device: None, reads_ports: true };
+    let owner = Subscriber {
+        id: 1,
+        grant: Grant::Machine,
+        person: Person::Owner,
+        device: None,
+        reads_ports: true,
+        reads_mic: true,
+    };
     let (now, _) = e.subscribe_as(owner, None, None);
     let (_, at) = e.now();
     e.session(Shape { shared: true, ..shape(10, &[100], &[]) });
@@ -119,6 +127,7 @@ fn a_persons_seen_turn_is_told_only_to_their_subscriptions_and_the_owners_seqs_h
         person: kai,
         device: None,
         reads_ports: true,
+        reads_mic: true,
     };
     let (alice, _) = e.subscribe(1, Grant::Machine, None, None);
     let (desk, _) = e.subscribe(2, Grant::Machine, None, None);
@@ -769,7 +778,14 @@ fn a_terminals_ports_are_told_to_an_owner_of_the_machine_alone() {
     e.terminal(10, facts(100, 1));
     e.session(shape(10, &[100], &[3]));
     let (alice, _) = e.subscribe(1, Grant::Machine, None, None);
-    let older = Subscriber { id: 2, grant: Grant::Machine, person: Person::Owner, device: None, reads_ports: false };
+    let older = Subscriber {
+        id: 2,
+        grant: Grant::Machine,
+        person: Person::Owner,
+        device: None,
+        reads_ports: false,
+        reads_mic: false,
+    };
     let (old, _) = e.subscribe_as(older, None, None);
     let (kai, _) = e.subscribe(3, Grant::sessions([(10, Role::Editor)]), None, None);
     let (_, at) = e.now();

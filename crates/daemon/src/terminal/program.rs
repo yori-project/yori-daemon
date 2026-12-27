@@ -222,6 +222,7 @@ impl Terminal {
             state.ended = Some(how);
             state.driver = None;
             self.sync_lead(&mut state);
+            self.revoke_mic_locked(&mut state, yori_proto::mic::MicStopReason::TerminalEnded);
             // Ports are told only while its program runs.
             state.ports_watch = None;
             state.ports.clear();

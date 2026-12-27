@@ -35,6 +35,11 @@ pub struct Presence {
     /// Who drives has been told since this connection attached (again):
     /// until then nobody is known to drive.
     pub told: bool,
+    /// Who currently passes a live microphone into this terminal (`None`: nobody).
+    pub mic_by: Option<Member>,
+    /// Whether a program inside this terminal currently has an uncorked
+    /// capture stream open on the virtual microphone.
+    pub mic_recording: bool,
 }
 
 impl Default for Presence {
@@ -46,6 +51,8 @@ impl Default for Presence {
             looking: Vec::new(),
             asking: Vec::new(),
             told: false,
+            mic_by: None,
+            mic_recording: false,
         }
     }
 }
@@ -79,13 +86,28 @@ impl Presence {
             Event::Watchers(watchers) => replace(&mut self.watchers, watchers),
             Event::Looking(looking) => replace(&mut self.looking, looking),
             Event::Asking(asking) => replace(&mut self.asking, asking),
+            Event::MicBy(who) => {
+                if self.mic_by == *who {
+                    false
+                } else {
+                    self.mic_by = who.clone();
+                    true
+                }
+            }
+            Event::MicRecording(recording) => std::mem::replace(&mut self.mic_recording, *recording) != *recording,
             // Nobody is known to drive or ask any more: the terminal ended,
             // the attachment did, or it is being attached again.
             Event::Exited(_) | Event::Lost | Event::Reconnecting | Event::Detached(_) => {
-                let changed = self.driver.is_some() || !self.asking.is_empty() || self.told;
+                let changed = self.driver.is_some()
+                    || !self.asking.is_empty()
+                    || self.told
+                    || self.mic_by.is_some()
+                    || self.mic_recording;
                 self.driver = None;
                 self.asking.clear();
                 self.told = false;
+                self.mic_by = None;
+                self.mic_recording = false;
                 changed
             }
             _ => false,

@@ -9,7 +9,7 @@ use crate::listed::{invite, machine};
 use bytes::Bytes;
 use proptest::prelude::*;
 use tokio::io::AsyncWriteExt as _;
-use yori_proto::{self as proto, Change, ClientMsg, MAX_CHANNELS, MAX_FRAME, Resume, ServerMsg};
+use yori_proto::{self as proto, Change, ClientMsg, Resume, ServerMsg, MAX_CHANNELS, MAX_FRAME};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
@@ -208,6 +208,7 @@ fn terminal(state: yori_proto::TerminalState) -> yori_proto::TerminalInfo {
         parent: Some(8),
         conversation: Some(yori_proto::Conversation { program: "an-agent".into(), id: "0f3a".into() }),
         ports: Vec::new(),
+        mic_ready: false,
     }
 }
 
@@ -590,6 +591,7 @@ fn every_server_msg() -> Vec<ServerMsg> {
             asking: true,
             you: true,
             ask_order: Some(0),
+            mic: false,
         }],
         driver: None,
         cols: 80,
@@ -1182,7 +1184,10 @@ fn client_variant(m: &ClientMsg) -> usize {
         | ClientMsg::UsageId { .. }
         | ClientMsg::ForkConversation { .. }
         | ClientMsg::AgentHandover { .. }
-        | ClientMsg::Browser(_) => {
+        | ClientMsg::Browser(_)
+        | ClientMsg::MicStart { .. }
+        | ClientMsg::MicStop { .. }
+        | ClientMsg::MicAudio(_) => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }
@@ -1288,7 +1293,10 @@ fn server_variant(m: &ServerMsg) -> usize {
         | ServerMsg::AgentHandover { .. }
         | ServerMsg::ForkCreated { .. }
         | ServerMsg::ForkUncertain { .. }
-        | ServerMsg::Browser(_) => {
+        | ServerMsg::Browser(_)
+        | ServerMsg::MicStarted { .. }
+        | ServerMsg::MicStopped { .. }
+        | ServerMsg::MicRecording { .. } => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }

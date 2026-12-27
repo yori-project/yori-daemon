@@ -58,6 +58,9 @@ pub struct Present {
     /// keeps, so the driver's card is the first's. `None` on every other
     /// window of the asker, and for anyone not asking.
     pub ask_order: Option<u32>,
+    /// Passing a live microphone into this terminal now. Major 1 only.
+    #[serde(skip)]
+    pub mic: bool,
 }
 
 /// A member of a session: one connection, with the role its grant gives

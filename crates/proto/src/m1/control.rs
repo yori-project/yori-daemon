@@ -106,6 +106,7 @@ fn present_of(p: wire::Present) -> Result<Present> {
         asking: p.asking,
         you: p.you,
         ask_order: p.ask_order,
+        mic: p.mic,
     })
 }
 
@@ -121,6 +122,7 @@ fn wire_presence(p: &Presence) -> wire::Presence {
         asking: m.asking,
         you: m.you,
         ask_order: m.ask_order,
+        mic: m.mic,
     };
     wire::Presence {
         members: p.members.iter().map(present).collect(),

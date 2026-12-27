@@ -111,4 +111,7 @@ pub enum Feature {
     /// The machine's usage ID and system, for the app's anonymous usage
     /// counts ([`crate::Client::usage_facts`]). Without it none is asked for.
     UsageId,
+    /// Microphone pass-through into Linux terminals
+    /// ([`crate::Attachment::mic_start`], [`crate::Attachment::mic_stop`]).
+    Mic,
 }

@@ -59,10 +59,10 @@ impl Unreached {
     }
 }
 
-/// How many bytes of the other end's datagrams a connection that may
-/// move keeps unread: a few of the messages that tell addresses
-/// ([`crate::relay::direct::exchange`]).
-const DATAGRAMS: usize = 4096;
+/// How many bytes of the other end's datagrams a relayed or moving
+/// connection keeps unread: sized for `yori-mic/1` voice datagrams (64 KiB)
+/// as well as direct-path address probes.
+const DATAGRAMS: usize = super::DATAGRAM_BUFFER;
 
 /// `transport`, taking the datagrams that tell addresses.
 pub(super) fn with_datagrams(mut transport: quinn::TransportConfig) -> quinn::TransportConfig {

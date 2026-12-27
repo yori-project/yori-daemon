@@ -192,6 +192,7 @@ async fn a_terminals_ports_come_with_its_listing_and_change_with_its_event() {
         parent: None,
         conversation: None,
         ports: vec![web.clone()],
+        mic_ready: false,
     };
     let session = SessionInfo {
         id: 7,

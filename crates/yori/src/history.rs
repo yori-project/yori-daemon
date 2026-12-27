@@ -117,8 +117,28 @@ fn opt_role(r: &Option<Role>) -> serde_json::Value {
 /// One entry as the export says it: its number, time (milliseconds since
 /// 1970), session, `kind` and the values of that kind, and its line.
 fn entry_json(e: &HistoryEntry, session: &str) -> serde_json::Value {
-    use serde_json::json;
     let mut o = match &e.what {
+        Happened::Joined { .. }
+        | Happened::Left { .. }
+        | Happened::Role { .. }
+        | Happened::InviteMade { .. }
+        | Happened::InviteUsed { .. }
+        | Happened::InviteEnded { .. }
+        | Happened::Dropped { .. }
+        | Happened::TypingDropped { .. }
+        | Happened::SessionEnded => session_entry_json(&e.what),
+        other => terminal_entry_json(other),
+    };
+    o["number"] = e.number.into();
+    o["at"] = e.at.into();
+    o["session"] = session.into();
+    o["text"] = words::line(&e.what).into();
+    o
+}
+
+fn session_entry_json(what: &Happened) -> serde_json::Value {
+    use serde_json::json;
+    match what {
         Happened::Joined { who, role: r, invite } => json!({
             "kind": "joined", "who": person(who), "role": role(*r), "invite": invite.as_ref().map(|i| i.to_string())
         }),
@@ -143,25 +163,17 @@ fn entry_json(e: &HistoryEntry, session: &str) -> serde_json::Value {
             };
             json!({ "kind": "invite-ended", "invite": invite.to_string(), "how": how, "by": opt_person(by) })
         }
-        Happened::Control { terminal, address, moved } => {
-            let (how, by, by_an_owner) = match &moved.how {
-                ControlHow::Took => ("took", None, false),
-                ControlHow::Handed { by } => ("handed", Some(by.clone()), false),
-                ControlHow::HandedBack => ("handed-back", None, false),
-                ControlHow::FirstKey => ("first-key", None, false),
-                ControlHow::Attached => ("attached", None, false),
-                ControlHow::Released => ("released", None, false),
-                ControlHow::DriverLeft => ("driver-left", None, false),
-                ControlHow::Lowered { by, by_an_owner } => ("lowered", by.clone(), *by_an_owner),
-                ControlHow::Ended => ("ended", None, false),
-                ControlHow::TakenPrivate { by } => ("taken-private", Some(by.clone()), false),
-            };
-            json!({
-                "kind": "control", "terminal": terminal.to_string(), "address": address, "how": how,
-                "from": opt_person(&moved.from), "to": opt_person(&moved.to), "by": opt_person(&by),
-                "by_an_owner": by_an_owner
-            })
-        }
+        Happened::Dropped { entries } => json!({ "kind": "dropped", "entries": entries }),
+        Happened::TypingDropped { entries } => json!({ "kind": "typing-dropped", "entries": entries }),
+        Happened::SessionEnded => json!({ "kind": "session-ended" }),
+        _ => unreachable!("handled by terminal_entry_json"),
+    }
+}
+
+fn terminal_entry_json(what: &Happened) -> serde_json::Value {
+    use serde_json::json;
+    match what {
+        Happened::Control { terminal, address, moved } => control_entry_json(terminal, address, moved),
         Happened::TerminalStarted { terminal, address, by, command, conversation, folder } => json!({
             "kind": "terminal-started", "terminal": terminal.to_string(), "address": address, "by": opt_person(by),
             "command": command,
@@ -187,23 +199,44 @@ fn entry_json(e: &HistoryEntry, session: &str) -> serde_json::Value {
             "from": from.as_ref().map(|f| f.to_string()), "from_address": from_address, "times": times,
             "last": last
         }),
-        Happened::TypingDropped { entries } => json!({ "kind": "typing-dropped", "entries": entries }),
         Happened::TakenPrivate { terminal, address, to, by } => json!({
             "kind": "taken-private", "terminal": terminal.to_string(), "address": address, "to": to,
             "by": person(by)
+        }),
+        Happened::MicUsed { terminal, address, by, times, last } => json!({
+            "kind": "mic-used", "terminal": terminal.to_string(), "address": address, "by": person(by),
+            "times": times, "last": last
         }),
         Happened::TerminalKept { terminal, address, keep, by } => json!({
             "kind": "terminal-kept", "terminal": terminal.to_string(), "address": address, "keep": keep,
             "by": person(by)
         }),
-        Happened::Dropped { entries } => json!({ "kind": "dropped", "entries": entries }),
-        Happened::SessionEnded => json!({ "kind": "session-ended" }),
+        _ => unreachable!("handled by session_entry_json"),
+    }
+}
+
+fn control_entry_json(
+    terminal: &yori_client::TerminalId,
+    address: &str,
+    moved: &yori_client::ControlMove,
+) -> serde_json::Value {
+    let (how, by, by_an_owner) = match &moved.how {
+        ControlHow::Took => ("took", None, false),
+        ControlHow::Handed { by } => ("handed", Some(by.clone()), false),
+        ControlHow::HandedBack => ("handed-back", None, false),
+        ControlHow::FirstKey => ("first-key", None, false),
+        ControlHow::Attached => ("attached", None, false),
+        ControlHow::Released => ("released", None, false),
+        ControlHow::DriverLeft => ("driver-left", None, false),
+        ControlHow::Lowered { by, by_an_owner } => ("lowered", by.clone(), *by_an_owner),
+        ControlHow::Ended => ("ended", None, false),
+        ControlHow::TakenPrivate { by } => ("taken-private", Some(by.clone()), false),
     };
-    o["number"] = e.number.into();
-    o["at"] = e.at.into();
-    o["session"] = session.into();
-    o["text"] = words::line(&e.what).into();
-    o
+    serde_json::json!({
+        "kind": "control", "terminal": terminal.to_string(), "address": address, "how": how,
+        "from": opt_person(&moved.from), "to": opt_person(&moved.to), "by": opt_person(&by),
+        "by_an_owner": by_an_owner
+    })
 }
 
 #[cfg(test)]

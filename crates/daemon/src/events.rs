@@ -221,6 +221,8 @@ pub struct Subscriber {
     /// ([`Change::Ports`]): its hello listed `ports`. An Owner's client
     /// that doesn't is told the terminal's listing in its place.
     pub reads_ports: bool,
+    /// Its client reads microphone facts and `Happened::MicUsed` entries.
+    pub reads_mic: bool,
 }
 
 /// How a subscription began.

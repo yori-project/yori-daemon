@@ -67,8 +67,13 @@ where
 /// device, whom a checked end counts a member as, and who ended or removed
 /// a terminal.
 fn as_legacy_shows(value: &impl Debug) -> String {
-    const UNSAID: [&str; 3] =
-        [", this_device: false", ", counted_as: None, this_connection: false", ", ended_by: None"];
+    const UNSAID: [&str; 5] = [
+        ", this_device: false",
+        ", counted_as: None, this_connection: false",
+        ", ended_by: None",
+        ", mic: false",
+        ", mic_ready: false",
+    ];
     let shown = UNSAID.iter().fold(format!("{value:?}"), |shown, unsaid| shown.replace(unsaid, ""));
     let shown = without_in(&shown, "TerminalEnded {", ", by: None");
     let shown = without_in(&shown, "TerminalRemoved { session:", ", by: None");

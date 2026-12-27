@@ -91,6 +91,7 @@ mod launch;
 mod link;
 pub mod lock;
 mod log;
+pub mod mic;
 pub mod network;
 mod opening;
 mod orchestrate;
@@ -299,4 +300,51 @@ pub struct Daemon {
     /// One private move at a time: each is written down
     /// and applied before the next is looked at.
     moving: tokio::sync::Mutex<()>,
+    /// Microphone pass-through hub (isolated `yori mic` helper + `yori-mic/1`).
+    pub(crate) mic: Arc<mic::authority::MicHub>,
+}
+
+impl Daemon {
+    /// Whether any non-owner currently holds an Editor (or higher) role on this
+    /// machine's trust store (M10i Q3 shared-machine awareness).
+    pub(crate) fn has_shared_editors(&self) -> bool {
+        self.identity.has_shared_editors()
+    }
+
+    /// Revoke every active microphone stream across all terminals (e.g. helper crash).
+    pub(crate) fn revoke_all_mics(&self, reason: yori_proto::mic::MicStopReason) {
+        let terms = self.sessions.lock().unwrap().terminals();
+        for t in terms {
+            t.revoke_mic(reason);
+        }
+    }
+
+    /// Cleanly shut down the isolated `yori mic` helper when the daemon stops
+    /// (not called on `yori restart` handover, where the helper stays alive).
+    pub async fn shutdown_mic(&self) {
+        self.mic.shutdown().await;
+    }
+
+    /// Sync all adopted running `mic_ready` terminals to `yori mic`.
+    pub(crate) async fn sync_adopted_mics(&self) {
+        let live: Vec<mic::control::TerminalSpec> = {
+            let host_pulse = mic::host_pulse_from_env();
+            self.sessions
+                .lock()
+                .unwrap()
+                .terminals()
+                .into_iter()
+                .filter(|t| t.is_running() && t.mic_ready())
+                .filter_map(|t| {
+                    let hash = t.token_hash()?;
+                    Some(mic::control::TerminalSpec {
+                        terminal_id: t.id(),
+                        token_hash: hash.0,
+                        host_pulse: host_pulse.clone(),
+                    })
+                })
+                .collect()
+        };
+        self.mic.sync_terminals(live).await;
+    }
 }

@@ -89,6 +89,7 @@ impl From<TerminalEntry> for super::TerminalEntry {
             parent: t.parent,
             outlive: t.outlive,
             conversation: t.conversation.map(|c| yori_proto::Conversation { program: c.program, id: c.id }),
+            mic_ready: false,
         }
     }
 }

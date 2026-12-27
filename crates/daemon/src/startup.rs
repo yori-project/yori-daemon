@@ -14,7 +14,7 @@ use crate::state_writes::Writes;
 use crate::terminal_token::TokenKey;
 use crate::trust_state::TrustState;
 use crate::{
-    Daemon, chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees,
+    chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees, Daemon,
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -57,6 +57,7 @@ impl Daemon {
             let history = daemon.history.clone();
             tokio::task::spawn_blocking(move || history.load()).await?;
             daemon.adopt_all(&home).await?;
+            daemon.sync_adopted_mics().await;
             // Every terminal that comes back has: a pane of one that didn't
             // leaves its tab now, and a session that isn't there ended
             // while no daemon ran.
@@ -102,53 +103,58 @@ impl Daemon {
         let relay_device_key = identity.device_key();
         let worktrees_kept = worktrees::Kept::of(&config, identity.settings().worktrees.clone());
         let initial_home_relay = identity.settings().network.relay.clone();
-        Arc::new_cyclic(|me: &Weak<Daemon>| Daemon {
-            me: me.clone(),
-            sessions: Mutex::new(Self::sessions_telling(me, &events, &history)),
-            events,
-            app_actions: Default::default(),
-            history,
-            identity: Arc::new(identity),
-            trust: TrustState::new(),
-            helpers_starting: tokio::sync::Mutex::new(()),
-            ended_tokens: Mutex::new(std::collections::VecDeque::new()),
-            unknown_programs: Mutex::new(BTreeMap::new()),
-            token_key,
-            usage_id: Default::default(),
-            starts_in_flight: Default::default(),
-            conns: Mutex::new(BTreeMap::new()),
-            moving: tokio::sync::Mutex::new(()),
-            listening: Mutex::new(network::Listening::default()),
-            browsers: Default::default(),
-            forwards: crate::forwards::Forwards::new(config.forward_addresses.clone()),
-            pairings: Mutex::new(pairing::Pairings::default()),
-            invites: invites::Invites::default(),
-            join_refusals,
-            member_starts: Mutex::new(BTreeMap::new()),
-            conversation_starts: Default::default(),
-            holders: HolderLinks::default(),
-            chat_relays: chat_relay::ChatRelays::of(me.clone(), &config, relay_device_key),
-            chat_tending: Mutex::new(None),
-            worktrees_kept,
-            left_alone: Mutex::new(left_alone),
-            set_aside: Mutex::new(Vec::new()),
-            lost: Mutex::new(Vec::new()),
-            ended: Mutex::new(Vec::new()),
-            records: Mutex::new(BTreeMap::new()),
-            port_lookups: Arc::new(crate::ports::Lookups::new(config.log.clone())),
-            state_files: StateFiles::default(),
-            kept_sessions: Mutex::new(BTreeMap::new()),
-            kept_terminals: Mutex::new(BTreeMap::new()),
-            handover: HandoverState::new(),
-            memory_set: Mutex::new(Ok(())),
-            said: Mutex::new(said),
-            latest_release: release_check::Latest::default(),
-            networks_bound: watch::channel(0).0,
-            home_relay_setting: watch::channel(initial_home_relay).0,
-            hosted_relay: watch::channel(None).0,
-            stops: Default::default(),
-            writes: Writes::default(),
-            config,
+        let mic = mic_hub_from(&config);
+        Arc::new_cyclic(|me: &Weak<Daemon>| {
+            mic.wire_events(me.clone());
+            Daemon {
+                me: me.clone(),
+                sessions: Mutex::new(Self::sessions_telling(me, &events, &history)),
+                events,
+                app_actions: Default::default(),
+                history,
+                identity: Arc::new(identity),
+                trust: TrustState::new(),
+                helpers_starting: tokio::sync::Mutex::new(()),
+                ended_tokens: Mutex::new(std::collections::VecDeque::new()),
+                unknown_programs: Mutex::new(BTreeMap::new()),
+                token_key,
+                usage_id: Default::default(),
+                starts_in_flight: Default::default(),
+                conns: Mutex::new(BTreeMap::new()),
+                moving: tokio::sync::Mutex::new(()),
+                mic,
+                listening: Mutex::new(network::Listening::default()),
+                browsers: Default::default(),
+                forwards: crate::forwards::Forwards::new(config.forward_addresses.clone()),
+                pairings: Mutex::new(pairing::Pairings::default()),
+                invites: invites::Invites::default(),
+                join_refusals,
+                member_starts: Mutex::new(BTreeMap::new()),
+                conversation_starts: Default::default(),
+                holders: HolderLinks::default(),
+                chat_relays: chat_relay::ChatRelays::of(me.clone(), &config, relay_device_key),
+                chat_tending: Mutex::new(None),
+                worktrees_kept,
+                left_alone: Mutex::new(left_alone),
+                set_aside: Mutex::new(Vec::new()),
+                lost: Mutex::new(Vec::new()),
+                ended: Mutex::new(Vec::new()),
+                records: Mutex::new(BTreeMap::new()),
+                port_lookups: Arc::new(crate::ports::Lookups::new(config.log.clone())),
+                state_files: StateFiles::default(),
+                kept_sessions: Mutex::new(BTreeMap::new()),
+                kept_terminals: Mutex::new(BTreeMap::new()),
+                handover: HandoverState::new(),
+                memory_set: Mutex::new(Ok(())),
+                said: Mutex::new(said),
+                latest_release: release_check::Latest::default(),
+                networks_bound: watch::channel(0).0,
+                home_relay_setting: watch::channel(initial_home_relay).0,
+                hosted_relay: watch::channel(None).0,
+                stops: Default::default(),
+                writes: Writes::default(),
+                config,
+            }
         })
     }
 
@@ -281,9 +287,21 @@ impl Daemon {
 /// Why an in-process daemon has no memory guard.
 const IN_PROCESS_MEMORY: &str = "the daemon runs inside another program (a test or an in-process machine)";
 
+fn mic_hub_from(config: &Config) -> Arc<crate::mic::authority::MicHub> {
+    let yori_bin = match &config.launch {
+        Launch::Process { exe } => Some(exe.clone()),
+        Launch::InProcess => None,
+    };
+    crate::mic::authority::MicHub::new(config.home.clone(), yori_bin)
+}
+
 /// `12.5 GiB`.
 pub fn bytes(n: u64) -> String {
     const GIB: f64 = (1u64 << 30) as f64;
     const MIB: f64 = (1u64 << 20) as f64;
-    if n >= 1 << 30 { format!("{:.1} GiB", n as f64 / GIB) } else { format!("{:.0} MiB", n as f64 / MIB) }
+    if n >= 1 << 30 {
+        format!("{:.1} GiB", n as f64 / GIB)
+    } else {
+        format!("{:.0} MiB", n as f64 / MIB)
+    }
 }

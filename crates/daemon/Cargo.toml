@@ -39,6 +39,13 @@ portable-pty.workspace = true
 tokio.workspace = true
 toml.workspace = true
 yori-vt.workspace = true
+# Isolated `yori mic` helper audio decoding and band-limited resampling (M10i).
+unsafe-libopus.workspace = true
+rubato.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Native PulseAudio protocol framing for `yori mic` on Linux (M10i).
+pulseaudio.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

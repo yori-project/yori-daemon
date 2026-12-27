@@ -69,6 +69,7 @@ mod hearing;
 mod listen;
 mod listener;
 mod majors;
+pub mod mic;
 mod movable;
 pub(crate) mod moving;
 mod path;
@@ -88,8 +89,8 @@ mod yielding;
 
 use accepting::{Counts, accept};
 pub use alpn::{
-    ALPN, ALPN_1, ALPN_FORWARD_1, ALPN_MAJORS, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1, ALPN_PAIR,
-    ALPN_PAIR_1, Alpn,
+    ALPN, ALPN_1, ALPN_FORWARD_1, ALPN_MAJORS, ALPN_MIC_1, ALPN_MOVABLE, ALPN_MOVABLE_1, ALPN_MOVE, ALPN_MOVE_1,
+    ALPN_PAIR, ALPN_PAIR_1, Alpn,
 };
 use alpn::{agreed_to_move, alpn_of};
 pub use connection::{Closer, Connection};
@@ -129,6 +130,15 @@ pub const RETRY_PAST: usize = 8;
 pub const PER_KEY: usize = 8;
 /// The most connections on `yori` a machine has open over the network.
 pub const CONNECTIONS: usize = 64;
+/// The most `yori-mic/1` connections one key may have open to a machine,
+/// counted apart from [`PER_KEY`] so mic connections never starve sessions.
+pub const MIC_PER_KEY: usize = 2;
+/// The most `yori-mic/1` connections a machine has open in all.
+pub const MIC_CONNECTIONS: usize = 32;
+/// QUIC datagram receive/send buffer size (64 KiB): carries `yori-mic/1`
+/// voice datagrams and direct-path address probes; non-mic ALPNs drop
+/// unexpected datagrams at this cap.
+pub const DATAGRAM_BUFFER: usize = 64 << 10;
 /// The most connections on `yori-pair` (pairing, joining with a key code)
 /// a machine has open at once: counted apart from [`CONNECTIONS`], so
 /// strangers dialing `yori-pair` never take a place a trusted key needs.
@@ -228,7 +238,11 @@ fn transport(timers: Timers, accepting: bool, reopens: Reopens) -> Result<quinn:
         .stream_receive_window(quinn::VarInt::from_u32(stream_window))
         .receive_window(quinn::VarInt::from_u32(window))
         .send_window(SEND_WINDOW)
-        .datagram_receive_buffer_size(None)
+        // The accepting end advertises datagrams before the TLS ALPN is known so
+        // direct `yori-mic/1` connections can send voice datagrams; non-moving
+        // client connections advertise none.
+        .datagram_receive_buffer_size(accepting.then_some(DATAGRAM_BUFFER))
+        .datagram_send_buffer_size(DATAGRAM_BUFFER)
         .congestion_controller_factory(Arc::new(reopens))
         .ack_frequency_config(Some(acknowledging_at_once()));
     Ok(t)

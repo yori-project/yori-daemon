@@ -59,6 +59,7 @@ impl Terminal {
             // The machine's Owners' alone: each subscriber's as it is sent
             // (`events`), from `TerminalFacts::ports`.
             ports: Vec::new(),
+            mic_ready: state.mic_ready,
         };
         TerminalFacts {
             info,
@@ -118,18 +119,7 @@ impl Terminal {
         let before = presence(&state);
         let drove = state.drivers();
         let from = driving_who(&state);
-        state.roster = roster.clone();
-        for (id, watcher) in state.watchers.iter_mut() {
-            if let Some(who) = roster.get(id) {
-                watcher.who = who.clone();
-            }
-        }
-        if let Some(d) = state.driver
-            && state.watchers.get(&d).is_some_and(|w| !w.who.role.can_drive())
-        {
-            state.driver = None;
-            self.publish(&state);
-        }
+        self.apply_roster_roles(&mut state, roster);
         self.sync_lead(&mut state);
         // An asker who may no longer drive asks no more; nobody driving
         // now, nobody is left to ask.
@@ -155,6 +145,24 @@ impl Terminal {
         self.tell_ended(&state, ended.iter().copied(), AskOutcome::Ended);
         self.withdrawn_from(&drove, ended, AskOutcome::Ended);
         self.schedule_asks(&mut state);
+    }
+
+    fn apply_roster_roles(&self, state: &mut State, roster: &BTreeMap<u64, Who>) {
+        state.roster = roster.clone();
+        for (id, watcher) in state.watchers.iter_mut() {
+            if let Some(who) = roster.get(id) {
+                watcher.who = who.clone();
+            }
+        }
+        if let Some(d) = state.driver
+            && state.watchers.get(&d).is_some_and(|w| !w.who.role.can_drive())
+        {
+            state.driver = None;
+            self.publish(state);
+        }
+        if state.mic_holder.is_some_and(|h| !state.drives(h)) {
+            self.revoke_mic_locked(state, yori_proto::mic::MicStopReason::RoleChanged);
+        }
     }
 
     /// It was started in `folder`: its folder until the program reports one

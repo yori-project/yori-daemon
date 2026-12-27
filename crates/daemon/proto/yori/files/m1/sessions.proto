@@ -44,6 +44,8 @@ message SessionsFile {
       // has this hash. Absent: not known (a build before, or a start
       // written down before its token was made).
       optional bytes token_hash = 14;
+      // Spawned with Yori's virtual microphone environment.
+      bool mic_ready = 15;
 
       // How an exited terminal ended.
       message ExitedEntry {

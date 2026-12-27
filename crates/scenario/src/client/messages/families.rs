@@ -92,6 +92,8 @@ macro_rules! of_a_terminal {
             | ServerMsg::AgentStatus(_)
             | ServerMsg::InputMode(_)
             | ServerMsg::TakenPrivate { .. }
+            | ServerMsg::MicStopped { .. }
+            | ServerMsg::MicRecording { .. }
     };
 }
 
@@ -114,6 +116,7 @@ macro_rules! answers {
             | ServerMsg::PortList { .. }
             | ServerMsg::OpenedInApp { .. }
             | ServerMsg::OpenAsked(_)
+            | ServerMsg::MicStarted { .. }
             | ServerMsg::UsageId { .. }
             | ServerMsg::Key { .. }
             | ServerMsg::Net { .. }

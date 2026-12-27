@@ -36,7 +36,8 @@ pub enum Program {
 /// (`NAME=value`s and the program) from the arguments. `exec`, so the
 /// program is the terminal's own (its process, its pid).
 const KEEP_TERMINALS_OWN: &str = "exec /usr/bin/env -i YORI_SESSION=\"$YORI_SESSION\" YORI_TERMINAL=\"$YORI_TERMINAL\" \
-     YORI_TERMINAL_TOKEN=\"$YORI_TERMINAL_TOKEN\" \"$@\"";
+     YORI_TERMINAL_TOKEN=\"$YORI_TERMINAL_TOKEN\" PULSE_SERVER=\"$PULSE_SERVER\" \
+     ALSA_CONFIG_PATH=\"$ALSA_CONFIG_PATH\" YORI_MIC_SELF=\"$YORI_MIC_SELF\" \"$@\"";
 
 impl Program {
     /// The command to run; `None` for the daemon's default.

@@ -40,6 +40,7 @@ impl Client {
             fed: opened.fed,
             open: opened.open,
             blind: self.core.blind(),
+            core: self.core.clone(),
             _runtime: self.runtime.clone(),
         })
     }
@@ -58,6 +59,7 @@ pub struct Attachment {
     open: Arc<Open>,
     /// Keys typed while its machine isn't answering.
     blind: v17::blind::Blind,
+    core: Arc<v17::Core>,
     _runtime: Arc<Runtime>,
 }
 
@@ -196,6 +198,29 @@ impl Attachment {
     /// that falls behind is sent the latest redraw once it has caught up.
     pub fn fed(&self, bytes: usize) {
         self.fed.add(bytes);
+    }
+
+    /// Start passing microphone audio into this attached terminal (M10i).
+    ///
+    /// Authorizes the stream on the terminal's channel and binds it to the
+    /// machine's warm `yori-mic/1` QUIC transport (or local channel).
+    pub async fn mic_start(&self) -> Result<crate::mic::MicSession, Error> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.send(Command::MicStart(tx))?;
+        let core = self.core.clone();
+        let commands = self.commands.clone();
+        self._runtime
+            .run(async move {
+                let started = rx.await.map_err(|_| Error::Closed)??;
+                let transport = core.attach_mic_transport(&started, commands).await?;
+                Ok(crate::mic::MicSession::new(started, transport))
+            })
+            .await?
+    }
+
+    /// Stop passing microphone audio on this attached terminal.
+    pub fn mic_stop(&self) -> Result<(), Error> {
+        self.send(Command::MicStop)
     }
 
     /// Leave the terminal; it keeps running. Dropping the attachment

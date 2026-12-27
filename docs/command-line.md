@@ -2856,3 +2856,12 @@ each; a refusal says why, exits with 1 and changes nothing.
   machine; over the protocol a relative path is from home). With `--on`,
   every one of these goes to another machine, as the command line's other
   machines say (above).
+
+## Microphone pass-through (CLI boundary)
+
+Microphone pass-through is initiated only by human-controlled desktop app
+connections over the client protocol (never by an in-terminal program or
+CLI start command). `yori mic --home <YORI_HOME>` is a hidden internal
+helper subcommand launched automatically by `yori-daemon` on Linux, just
+like `yori holder`. `yori history` exports coalesced `mic_used` metadata
+entries (`kind: "mic_used"`) in `--json` and human output.

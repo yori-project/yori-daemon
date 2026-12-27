@@ -54,6 +54,8 @@ pub(super) enum Carries {
     Protocol,
     /// TCP connections, a stream each.
     Forwards,
+    /// Microphone audio: one auth stream + unreliable QUIC datagrams.
+    Mic,
 }
 
 impl Carries {
@@ -61,6 +63,7 @@ impl Carries {
     pub(super) fn of(alpn: &[u8]) -> Carries {
         match alpn {
             super::ALPN_FORWARD_1 => Carries::Forwards,
+            super::ALPN_MIC_1 => Carries::Mic,
             _ => Carries::Protocol,
         }
     }
@@ -68,7 +71,7 @@ impl Carries {
     /// What builds a dialed connection's controllers.
     pub(super) fn reopens(self) -> Reopens {
         match self {
-            Carries::Protocol => Reopens::default(),
+            Carries::Protocol | Carries::Mic => Reopens::default(),
             Carries::Forwards => Reopens::forward(),
         }
     }
@@ -76,7 +79,7 @@ impl Carries {
     /// A dialed connection's receive window, for all it carries.
     pub(super) fn receive_window(self) -> u32 {
         match self {
-            Carries::Protocol => super::CONNECTION_WINDOW,
+            Carries::Protocol | Carries::Mic => super::CONNECTION_WINDOW,
             Carries::Forwards => CONNECTION_WINDOW,
         }
     }
@@ -91,6 +94,10 @@ impl Carries {
                 .send_window(u64::from(CONNECTION_WINDOW))
                 .max_concurrent_bidi_streams(quinn::VarInt::from_u32(0))
                 .max_concurrent_uni_streams(quinn::VarInt::from_u32(0));
+        } else if self == Carries::Mic {
+            transport
+                .datagram_receive_buffer_size(Some(super::DATAGRAM_BUFFER))
+                .datagram_send_buffer_size(super::DATAGRAM_BUFFER);
         }
         transport
     }

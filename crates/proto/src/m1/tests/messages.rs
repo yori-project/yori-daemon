@@ -10,10 +10,10 @@
 //! (`daemon/Event-<change>.bin`, [`CHANGES_ADDED`]), since `Change`
 //! cycles across earlier turns of its inner enums.
 
-use super::{FIRST, golden_of};
-use crate::capability::{AGENT_TOOLS_SINCE, FORK_CONVERSATION_SINCE};
+use super::{golden_of, FIRST};
+use crate::capability::{AGENT_TOOLS_SINCE, FORK_CONVERSATION_SINCE, MIC_SINCE};
 use crate::m1::areas;
-use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
+use crate::m1::{decode_request, decode_told, encode_client, encode_server, Request, Told};
 use crate::{ClientMsg, DaemonStatus, ServerMsg};
 use yori_golden::{samples_of_variant, variant_names};
 
@@ -22,7 +22,7 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 16] = [
+const ADDED: [(&str, &str); 22] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
@@ -39,6 +39,12 @@ const ADDED: [(&str, &str); 16] = [
     ("ForkUncertain", FORK_CONVERSATION_SINCE),
     ("AgentHandover", FORK_CONVERSATION_SINCE),
     ("Browser", "0.1.44"),
+    ("MicStart", MIC_SINCE),
+    ("MicStop", MIC_SINCE),
+    ("MicAudio", MIC_SINCE),
+    ("MicStarted", MIC_SINCE),
+    ("MicStopped", MIC_SINCE),
+    ("MicRecording", MIC_SINCE),
 ];
 
 /// Each change an event tells that was added to the major after its first
@@ -46,7 +52,7 @@ const ADDED: [(&str, &str); 16] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 10] = [
+const RELEASES: [&str; 11] = [
     FIRST,
     "0.1.3",
     "0.1.4",
@@ -57,6 +63,7 @@ const RELEASES: [&str; 10] = [
     FORK_CONVERSATION_SINCE,
     AGENT_TOOLS_SINCE,
     "0.1.44",
+    MIC_SINCE,
 ];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
@@ -122,6 +129,16 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
         ("ForkConversation", vec![fork]),
         ("AgentHandover", super::agent_handover_samples::requests()),
         ("Browser", browser_reqs),
+        ("MicStart", vec![ClientMsg::MicStart { id: 9, start: crate::mic::MicStart::default() }]),
+        ("MicStop", vec![ClientMsg::MicStop { id: 9 }]),
+        (
+            "MicAudio",
+            vec![ClientMsg::MicAudio(crate::mic::MicAudio {
+                stream_id: 42,
+                seq: 7,
+                payload: bytes::Bytes::from_static(b"opus"),
+            })],
+        ),
     ]) {
         let frames: Vec<Vec<u8>> =
             samples.iter().filter_map(|msg| encode_client(channel(msg.is_request()), msg)).collect();
@@ -186,6 +203,34 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
                 }),
                 ServerMsg::Browser(crate::browser::BrowserServerMsg::CdpClose { cdp_id: 3, reason: "done".into() }),
             ],
+        ),
+        (
+            "MicStarted",
+            vec![ServerMsg::MicStarted {
+                id: 9,
+                started: crate::mic::MicStarted {
+                    stream_id: 42,
+                    token: [7u8; crate::mic::MIC_TOKEN_LEN],
+                    control_generation: 3,
+                    alsa_pulse_plugin: true,
+                    shared_machine_editors: false,
+                },
+            }],
+        ),
+        (
+            "MicStopped",
+            vec![
+                ServerMsg::MicStopped { reason: crate::mic::MicStopReason::ControlMoved },
+                ServerMsg::MicStopped { reason: crate::mic::MicStopReason::RoleChanged },
+                ServerMsg::MicStopped { reason: crate::mic::MicStopReason::TakenOver },
+                ServerMsg::MicStopped { reason: crate::mic::MicStopReason::TerminalEnded },
+                ServerMsg::MicStopped { reason: crate::mic::MicStopReason::HelperUnavailable },
+                ServerMsg::MicStopped { reason: crate::mic::MicStopReason::StreamLost },
+            ],
+        ),
+        (
+            "MicRecording",
+            vec![ServerMsg::MicRecording { recording: true }, ServerMsg::MicRecording { recording: false }],
         ),
     ];
     for (name, samples) in sampled.chain(added) {
@@ -265,7 +310,11 @@ fn sorted(mut names: Vec<&str>) -> Vec<&str> {
 }
 
 fn channel(on_channel_0: bool) -> u16 {
-    if on_channel_0 { 0 } else { CHANNEL }
+    if on_channel_0 {
+        0
+    } else {
+        CHANNEL
+    }
 }
 
 fn asked(file: &str, frame: &[u8]) -> ClientMsg {

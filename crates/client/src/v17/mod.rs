@@ -56,6 +56,7 @@ mod levels_logged;
 pub(crate) mod link;
 mod listing;
 pub(crate) mod machines;
+pub(crate) mod mic;
 pub(crate) mod nearby;
 mod orchestrate;
 mod owner_news;
@@ -261,6 +262,8 @@ pub(crate) struct Core {
     /// How many times the transport was asked to dial the machine:
     /// counted, for tests.
     dials: AtomicU64,
+    /// Warm `yori-mic/1` QUIC transport cached while global mic is live.
+    mic_quic: Arc<tokio::sync::Mutex<Option<mic::WarmMic>>>,
     /// What tests have it do ([`test_hooks::ForTests`]).
     #[cfg(feature = "test-hooks")]
     for_tests: test_hooks::ForTests,
@@ -321,6 +324,7 @@ impl Core {
             said_offline: AtomicU64::new(0),
             none_taken: std::sync::atomic::AtomicBool::new(false),
             dials: AtomicU64::new(0),
+            mic_quic: Arc::new(tokio::sync::Mutex::new(None)),
             #[cfg(feature = "test-hooks")]
             for_tests: test_hooks::ForTests::default(),
         }

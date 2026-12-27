@@ -92,6 +92,8 @@ pub struct TerminalEntry {
     /// was written for was overtaken by a planned restart. Kept while its
     /// program runs.
     pub conversation: Option<yori_proto::Conversation>,
+    /// Spawned with Yori's virtual microphone environment.
+    pub mic_ready: bool,
 }
 
 /// An exited terminal, still listed.

@@ -5445,3 +5445,45 @@ Settled on 2026-11-04, and built after M3.
   major ([engineering/schemas.md](engineering/schemas.md)).
 - Never put authorisation in the protocol. Roles come from the transport.
 - Document every message here, in the same PR.
+
+## Microphone pass-through (`"mic"`, major 1)
+
+Capability `"mic"` (release `0.1.46`, envelope block `560..609`,
+`yori/client/m1/mic.proto`): lets an Owner or driving Editor pass live
+microphone audio into a `mic_ready` Linux terminal over a dedicated
+`yori-mic/1` QUIC connection (or local channel frames on Unix sockets).
+
+- **Terminal channel messages (`ClientMsg` / `ServerMsg`):**
+  - `MicStart { id, start }` (560): request to stream Opus CBR (48 kHz mono,
+    20 ms, 24 kbit/s, DTX off) into the attached terminal. Refused for
+    Viewers, in-terminal callers (`MadeFrom::Terminal`), terminals with
+    `mic_ready == false`, or terminals driven by another person (never
+    silently steals driving). Reply `MicStarted { id, started }` (560)
+    carries `stream_id`, a 32-byte `token`, `control_generation`,
+    `alsa_pulse_plugin`, and `shared_machine_editors`.
+  - `MicStop { id }` (561): stop passing the microphone on this channel.
+    Reply `Done`.
+  - `MicAudio { stream_id, seq, payload }` (562): Opus frame (≤ 1188 bytes)
+    on a local Unix socket or in-process channel.
+  - `MicStopped { reason }` (561): daemon revoked the active stream
+    (`ControlMoved`, `RoleChanged`, `TakenOver`, `TerminalEnded`,
+    `HelperUnavailable`, `StreamLost`).
+  - `MicRecording { recording }` (562): live notice when `yori mic` reports
+    at least one uncorked capture stream open on the terminal.
+- **Presence, listing, and history (behind `"mic"`):**
+  - `Present::mic` (11): which connection currently holds the live mic.
+  - `TerminalInfo::mic_ready` (19): whether the terminal was spawned with
+    Yori's virtual microphone environment (`PULSE_SERVER` / `ALSA_CONFIG_PATH`).
+  - `Happened::MicUsed { terminal, address, by, times, last }` (19):
+    coalesced metadata-only session history entry (30 s window per terminal
+    and person, gated to clients advertising `"mic"`).
+- **Dedicated audio transport (`yori-mic/1`):**
+  - Separate QUIC ALPN `yori-mic/1` with its own per-key connection pool
+    (2 per key, 32 total) and 64 KiB datagram buffers.
+  - After handshake, the client opens one bidirectional stream within 5 s
+    to send `MicAttach { stream_id, token }` (40 bytes) and receive a 1-byte
+    acknowledgement; one warm connection per machine may re-attach across
+    terminals without a new QUIC handshake.
+  - Encoded Opus frames travel as unreliable QUIC datagrams
+    `[stream_id: u64 LE][seq: u32 LE][opus_payload]` (≤ 1200 bytes total);
+    frames older than 100 ms are dropped rather than queued.

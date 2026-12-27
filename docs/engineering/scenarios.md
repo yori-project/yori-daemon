@@ -2289,6 +2289,10 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-181 | An owner reviews a handover, opens a separate private agent and explicitly pastes without submitting | protocol, cli | M10e |
 | S-182 | An owner forks a conversation in the same folder and keeps both agents running privately | protocol | M10c |
 | S-183 | Agent tools report no listening app and refuse setup in a scratch home | cli | M10g |
+| S-222 | A remote Linux terminal with no host audio daemon captures a live passed microphone stream via `parecord` and survives `yori restart` mid-recording | protocol | M10i |
+| S-223 | Shared session microphone authority, cross-terminal `SO_PEERCRED` isolation, immediate control-handover cutoff, live-mic presence, and coalesced history metadata | protocol | M10i |
+| S-224 | Dedicated `yori-mic/1` QUIC datagrams keep keystroke echo prompt on a shaped 20 Mbit/s 60 ms link and stream cleanly through a relay | protocol | M10i |
+| S-225 | Fast focus-switch between terminals reuses one warm `yori-mic/1` connection, multi-window same-person takeover sends `TakenOver`, and channel close clears presence | protocol | M10i |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.

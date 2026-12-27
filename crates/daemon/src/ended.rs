@@ -111,6 +111,7 @@ impl Daemon {
     /// its session, and comes back when the daemon next starts).
     pub(crate) fn lose(&self, s: &Arc<Terminal>) {
         s.lost();
+        self.unregister_mic(s.id());
         let lost = proto::Happened::TerminalLost { terminal: s.id(), address: s.address() };
         self.history.record(s.session(), &s.session_name(), lost);
         // Its helpers end with it.
@@ -162,6 +163,16 @@ impl Daemon {
             self.history.record(t.session(), &t.session_name(), ended);
         }
         t.exited(code);
+        self.unregister_mic(t.id());
+    }
+
+    fn unregister_mic(&self, terminal_id: u64) {
+        let mic = self.mic.clone();
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                mic.unregister_terminal(terminal_id).await;
+            });
+        }
     }
 
     /// The terminal's program exited and its holder let it go: it stays

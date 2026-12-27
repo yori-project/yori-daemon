@@ -11,7 +11,10 @@
 //! with every place taken still moves, and its own place is given up
 //! then. One that never takes over keeps its place until it closes.
 
-use super::{Alpn, CONNECTIONS, Counts, MAJORS_CONNECTIONS, MAJORS_PER_ADDRESS, PAIR_CONNECTIONS, PER_KEY, Source};
+use super::{
+    Alpn, CONNECTIONS, Counts, MAJORS_CONNECTIONS, MAJORS_PER_ADDRESS, MIC_CONNECTIONS, MIC_PER_KEY, PAIR_CONNECTIONS,
+    PER_KEY, Source,
+};
 use crate::key::PublicKey;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -34,6 +37,7 @@ enum Pool {
     Pair,
     Key(PublicKey),
     Move(PublicKey),
+    Mic(PublicKey),
     Majors(Source),
 }
 
@@ -55,6 +59,7 @@ impl Pool {
             Alpn::Pair(_) => Pool::Pair,
             Alpn::Yori(_) | Alpn::Forward(_) => Pool::Key(peer),
             Alpn::Move(_) => Pool::Move(peer),
+            Alpn::Mic(_) => Pool::Mic(peer),
             Alpn::Majors => Pool::Majors(from),
         }
     }
@@ -73,6 +78,14 @@ impl Pool {
             Pool::Move(key) => {
                 take(&mut c.moves, mine(&mut c.moves_by_key, key), MOVES, MOVES_PER_KEY, "moving ", "your key")
             }
+            Pool::Mic(key) => take(
+                &mut c.mic_connections,
+                mine(&mut c.mic_by_key, key),
+                MIC_CONNECTIONS,
+                MIC_PER_KEY,
+                "mic ",
+                "your key",
+            ),
             Pool::Majors(from) => {
                 let mine = mine(&mut c.majors_by_address, from);
                 take(&mut c.majors, mine, MAJORS_CONNECTIONS, MAJORS_PER_ADDRESS, "yori-majors ", "your address")
@@ -108,6 +121,7 @@ impl Drop for Slot {
             Pool::Pair => c.pair_connections -= 1,
             Pool::Key(key) => give_back(&mut c.connections, &mut c.by_key, key),
             Pool::Move(key) => give_back(&mut c.moves, &mut c.moves_by_key, key),
+            Pool::Mic(key) => give_back(&mut c.mic_connections, &mut c.mic_by_key, key),
             Pool::Majors(from) => give_back(&mut c.majors, &mut c.majors_by_address, from),
         }
     }

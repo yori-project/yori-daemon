@@ -3,11 +3,11 @@
 mod facts;
 
 use crate::{
-    Again, AgentStatus, AskOutcome, BranchOutcome, Change, ChatEnd, ChatItem, ChatRefusal, ChatStatus, ControlMove,
-    DaemonStatus, DirectPaths, EndedSession, Entry, ExecEnd, FileInfo, FilesNotRead, Fingerprint, HistoryEntry,
-    InputMode, InviteEnd, InviteInfo, JoinOutcome, KeyInfo, LimitsStatus, MachineInfo, NearbyMachine, NetStatus,
-    Notice, PairCode, PairEnd, PairingInfo, Person, Pins, Placed, Port, Presence, Refusal, Repository, ScreenText,
-    SessionInfo, Stream, TrustInfo, TrustedDevice, Untrusted, UpdateReport, forwards, relay,
+    forwards, relay, Again, AgentStatus, AskOutcome, BranchOutcome, Change, ChatEnd, ChatItem, ChatRefusal, ChatStatus,
+    ControlMove, DaemonStatus, DirectPaths, EndedSession, Entry, ExecEnd, FileInfo, FilesNotRead, Fingerprint,
+    HistoryEntry, InputMode, InviteEnd, InviteInfo, JoinOutcome, KeyInfo, LimitsStatus, MachineInfo, NearbyMachine,
+    NetStatus, Notice, PairCode, PairEnd, PairingInfo, Person, Pins, Placed, Port, Presence, Refusal, Repository,
+    ScreenText, SessionInfo, Stream, TrustInfo, TrustedDevice, Untrusted, UpdateReport,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -434,4 +434,13 @@ pub enum ServerMsg {
     /// Browser agent control (major 1 only).
     #[serde(skip)]
     Browser(crate::browser::BrowserServerMsg),
+    /// Daemon authorized microphone pass-through on this channel. Major 1 only.
+    #[serde(skip)]
+    MicStarted { id: u64, started: crate::mic::MicStarted },
+    /// Daemon stopped an active microphone stream on this channel. Major 1 only.
+    #[serde(skip)]
+    MicStopped { reason: crate::mic::MicStopReason },
+    /// Daemon reports whether a program in this terminal has an uncorked capture stream.
+    #[serde(skip)]
+    MicRecording { recording: bool },
 }

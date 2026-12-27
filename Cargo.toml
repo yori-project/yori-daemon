@@ -116,6 +116,12 @@ minisign-verify = "0.3"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 # Signing stand-in releases in tests, as the release pipeline's minisign does.
 minisign = { version = "0.9", default-features = false }
+# Microphone pass-through (M10i): Opus decoding in the isolated `yori mic`
+# helper (BSD-3-Clause), band-limited resampling (MIT OR Apache-2.0), and
+# PulseAudio native protocol framing on Linux (MIT); all pinned and D11-checked.
+unsafe-libopus = "=0.2.0"
+rubato = { version = "=5.1.1", default-features = false }
+pulseaudio = "=0.3.2"
 
 # Debug and test builds keep only line tables for our own crates (a
 # backtrace still says file and line) and no debug info for dependencies:

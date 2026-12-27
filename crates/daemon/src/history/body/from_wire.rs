@@ -33,7 +33,8 @@ fn happened(what: What) -> Result<Happened, Refused> {
         | What::TerminalRemoved(_)
         | What::TerminalKept(_)
         | What::HelperStarted(_)
-        | What::TakenPrivate(_)) => terminals(what),
+        | What::TakenPrivate(_)
+        | What::MicUsed(_)) => terminals(what),
         what @ (What::Dropped(_) | What::SessionEnded(_) | What::TypedInto(_) | What::TypingDropped(_)) => notes(what),
     }
 }
@@ -91,7 +92,7 @@ fn terminals(what: What) -> Result<Happened, Refused> {
         What::TerminalLost(lost) => Ok(Happened::TerminalLost { terminal: lost.terminal, address: lost.address }),
         What::TerminalRemoved(removed) => terminal_removed(removed),
         What::TerminalKept(kept) => terminal_kept(kept),
-        what @ (What::HelperStarted(_) | What::TakenPrivate(_)) => helpers(what),
+        what @ (What::HelperStarted(_) | What::TakenPrivate(_) | What::MicUsed(_)) => helpers(what),
         _ => unreachable!("only terminals' entries come here"),
     }
 }
@@ -138,7 +139,14 @@ fn helpers(what: What) -> Result<Happened, Refused> {
             to: taken.to,
             by: who(taken.by)?,
         }),
-        _ => unreachable!("only helpers' and private moves' entries come here"),
+        What::MicUsed(mic) => Ok(Happened::MicUsed {
+            terminal: mic.terminal,
+            address: mic.address,
+            by: who(mic.by)?,
+            times: mic.times,
+            last: mic.last,
+        }),
+        _ => unreachable!("only helpers', private moves', and mic entries come here"),
     }
 }
 

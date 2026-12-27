@@ -234,7 +234,7 @@ impl Accepting {
         let placed = match alpn {
             Alpn::Move(_) => moves_here.then_some(Placed::Move(self.sessions)),
             Alpn::Yori(_) | Alpn::Pair(_) => upkeep.map(|upkeep| Placed::Kept { _upkeep: upkeep }),
-            Alpn::Forward(_) | Alpn::Majors => None,
+            Alpn::Forward(_) | Alpn::Mic(_) | Alpn::Majors => None,
         };
         if let Alpn::Forward(_) = alpn {
             self.controllers.inner.choose(super::forward::congestion());

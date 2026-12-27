@@ -38,6 +38,7 @@ impl Terminal {
             state: Mutex::new(State::showing(first)),
             lead: Mutex::new(LeadInput::default()),
             saver: Mutex::new(None),
+            on_mic_revoked: Mutex::new(None),
         })
     }
 
@@ -78,9 +79,7 @@ impl State {
     /// A new terminal's state, showing `first`.
     fn showing(first: FirstScreen) -> State {
         let FirstScreen { mut screen, applied, approximate } = first;
-        // Enable program status reports (a lost screen can't, staying plain).
         let _ = screen.set_status_reports(true);
-        // A restored screen may have stopped in the middle of a read.
         let clipboard = clipboard::Reads::after(&screen.continuation().unwrap_or_default());
         let (title, folder) = (screen.title(), screen.cwd());
         State {
@@ -133,6 +132,10 @@ impl State {
             ports: Vec::new(),
             ports_watch: None,
             input_mode: yori_proto::InputMode::Raw,
+            mic_ready: false,
+            control_generation: 0,
+            mic_holder: None,
+            mic_recording: false,
         }
     }
 }

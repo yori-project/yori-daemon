@@ -60,6 +60,26 @@ impl Running {
                 command @ (Command::Input(_) | Command::Resize(_) | Command::Seen(_) | Command::Look(_)) => {
                     self.message_for(command)
                 }
+                Command::MicStart(reply) => {
+                    if !self.core.can(Feature::Mic) {
+                        let _ = reply.send(Err(crate::Error::Refused(
+                            "this machine's yori does not support microphone pass-through".into(),
+                        )));
+                        continue;
+                    }
+                    self.fail_pending_mic(crate::Error::Closed);
+                    let id = self.core.id();
+                    self.pending_mic_start = Some((id, reply));
+                    Some(ClientMsg::MicStart { id, start: yori_proto::mic::MicStart::default() })
+                }
+                Command::MicStop => {
+                    self.fail_pending_mic(crate::Error::Closed);
+                    Some(ClientMsg::MicStop { id: self.core.id() })
+                }
+                Command::MicAudio(audio) => {
+                    let _ = channel.link.send_now(channel.number, &ClientMsg::MicAudio(audio));
+                    continue;
+                }
                 command @ (Command::Take
                 | Command::AskOnly
                 | Command::CancelAsk
@@ -154,6 +174,10 @@ fn answer_while_ending(command: Option<Command>) -> Step {
         Some(Command::Close(done)) => {
             let _ = done.send(());
             Step::Done
+        }
+        Some(Command::MicStart(reply)) => {
+            let _ = reply.send(Err(crate::Error::Closed));
+            Step::Carry
         }
         None => Step::Done,
         // Nothing else reaches a terminal that has ended.

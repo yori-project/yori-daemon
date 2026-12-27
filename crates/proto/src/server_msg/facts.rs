@@ -1,8 +1,8 @@
 //! What each daemon message answers, which version added it, and what it costs of credit.
 
 use crate::{
-    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, RELEASE_SINCE, ServerMsg,
-    TELLS_SINCE, WORKTREES_SINCE, credit_for,
+    credit_for, ServerMsg, AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE,
+    RELEASE_SINCE, TELLS_SINCE, WORKTREES_SINCE,
 };
 
 impl ServerMsg {
@@ -58,6 +58,7 @@ impl ServerMsg {
             | ServerMsg::WorktreeRemoved { id, .. }
             | ServerMsg::PortList { id, .. }
             | ServerMsg::OpenedInApp { id, .. }
+            | ServerMsg::MicStarted { id, .. }
             | ServerMsg::UsageId { id, .. }
             | ServerMsg::ChatWatching { id, .. }
             | ServerMsg::ChatPosted { id, .. }

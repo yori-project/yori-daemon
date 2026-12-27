@@ -96,6 +96,7 @@ impl Terminal {
                     ended: state.ended,
                     agent: Terminal::agent_status(&state),
                     input_mode: state.input_mode,
+                    mic_recording: state.mic_recording,
                     events,
                 })
             }
@@ -146,6 +147,7 @@ impl Terminal {
             ended: state.ended,
             agent: Terminal::agent_status(&state),
             input_mode: state.input_mode,
+            mic_recording: state.mic_recording,
             events: self.events.subscribe(),
         })
     }
@@ -164,6 +166,9 @@ impl Terminal {
         self.link().forget_member(self.holder_id, id);
         state.looking.remove(&id);
         state.nowhere.remove(&id);
+        if state.mic_holder == Some(id) {
+            self.revoke_mic_locked(&mut state, yori_proto::mic::MicStopReason::StreamLost);
+        }
         // Their ask goes with them: the driver's card goes.
         let withdrawn = !take_asks(&mut state, |a| a.by == id).is_empty();
         let mut ended = Vec::new();
@@ -237,6 +242,7 @@ pub(super) fn presence(state: &State) -> Seen {
             you: false,
             // Only on the window that asked, in the order asks were made.
             ask_order: state.asks.iter().position(|a| a.by == id).and_then(|i| u32::try_from(i).ok()),
+            mic: state.mic_holder == Some(id),
         })
         .collect();
     Seen { presence: Presence { members, driver: state.driver, cols, rows }, persons }

@@ -77,6 +77,8 @@ fn state_kind(event: &Event) -> Option<u8> {
         Event::Looking(_) => Some(3),
         Event::Asking(_) => Some(4),
         Event::Lead(_) => Some(5),
+        Event::MicBy(_) => Some(6),
+        Event::MicRecording(_) => Some(7),
         Event::Size { .. } => Some(2),
         _ => None,
     }

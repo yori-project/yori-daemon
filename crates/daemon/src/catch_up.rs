@@ -69,6 +69,8 @@ pub(crate) struct Member {
     pub(crate) person: terminal::Person,
     pub(crate) input_mode: bool,
     pub(crate) initial_mode: Option<yori_proto::InputMode>,
+    pub(crate) mic: bool,
+    pub(crate) initial_mic_recording: bool,
 }
 
 /// Catch a channel up: the latest redraw (or why it can't be sent), then
@@ -84,7 +86,8 @@ pub(crate) async fn catch_up(
     out: &mpsc::Sender<(u16, ServerMsg)>,
 ) -> Option<(broadcast::Receiver<Event>, Option<Event>)> {
     // One that no longer watches it (taken private) is caught up no more.
-    let Resync { screen, presence, approximate, ended, agent, input_mode, events } = terminal.resync(member.id)?;
+    let Resync { screen, presence, approximate, ended, agent, input_mode, mic_recording, events } =
+        terminal.resync(member.id)?;
     let mut msgs = match screen {
         Ok(screen) => {
             credit.take_whole(proto::credit_for(screen.len()));
@@ -101,6 +104,9 @@ pub(crate) async fn catch_up(
     }
     if member.input_mode {
         msgs.push(ServerMsg::InputMode(input_mode));
+    }
+    if member.mic && mic_recording {
+        msgs.push(ServerMsg::MicRecording { recording: true });
     }
     for msg in msgs {
         out.send((channel, msg)).await.ok()?;

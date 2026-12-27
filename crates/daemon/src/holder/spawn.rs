@@ -84,6 +84,7 @@ fn merge_environment(
     extra: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
     let mut environment: Vec<_> = base.into_iter().filter(|(key, _)| passed_on(key)).collect();
+    crate::mic::strip_nested_env(&mut environment);
     for (key, value) in extra.into_iter().filter(|(key, _)| passed_on(key)) {
         environment.retain(|(name, _)| name != &key);
         environment.push((key, value));

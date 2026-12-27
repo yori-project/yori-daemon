@@ -247,6 +247,11 @@ pub const AGENT_TOOLS: &str = "agent-tools";
 /// The release [`AGENT_TOOLS`] came in.
 pub const AGENT_TOOLS_SINCE: &str = "0.1.43";
 
+/// `mic`: the client protocol's, since 0.1.46.
+pub const MIC: &str = "mic";
+/// The release [`MIC`] came in.
+pub const MIC_SINCE: &str = "0.1.46";
+
 /// `checked-spawn`: the holder protocol's, since 0.1.34.
 pub const CHECKED_SPAWN: &str = "checked-spawn";
 /// The release [`CHECKED_SPAWN`] came in.
@@ -308,6 +313,7 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     CHECKED_AGENT_HANDOVER,
     CHECKED_HANDOVER_PASTE,
     AGENT_TOOLS,
+    MIC,
 ];
 
 /// The holder protocol's capabilities, in the registry's order.

@@ -792,6 +792,7 @@ fn the_file_stays_within_its_limit_leaving_out_exited_terminals_first_and_never_
         parent: None,
         outlive: false,
         conversation: None,
+        mic_ready: false,
     };
     let mut file = SessionsFile {
         sessions: (0..40u64)

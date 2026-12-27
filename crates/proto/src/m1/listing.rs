@@ -96,6 +96,7 @@ pub(super) fn terminal_of(t: wire::TerminalInfo) -> Result<TerminalInfo> {
         parent: t.parent,
         conversation: t.conversation.map(conversation_of),
         ports: super::ports::ports_of(t.ports)?,
+        mic_ready: t.mic_ready,
     })
 }
 
@@ -119,6 +120,7 @@ pub(super) fn wire_terminal(t: &TerminalInfo) -> wire::TerminalInfo {
         parent: t.parent,
         conversation: t.conversation.as_ref().map(wire_conversation),
         ports: super::ports::wire_ports(&t.ports),
+        mic_ready: t.mic_ready,
     }
 }
 

@@ -19,6 +19,9 @@ impl Core {
         if feature == Feature::AgentHandover {
             return self.current().is_ok_and(|link| link.can_agent_handover());
         }
+        if feature == Feature::Mic {
+            return self.current().is_ok_and(|link| link.can_mic());
+        }
         let Some(&(_, name)) = WELCOME_FEATURES.iter().find(|(offered, _)| *offered == feature) else {
             return false;
         };
@@ -35,6 +38,10 @@ impl Link {
         matches!(self.speech, Speech::One)
             && self.capabilities.iter().any(|c| c == capability::CHECKED_AGENT_HANDOVER)
             && self.capabilities.iter().any(|c| c == capability::CHECKED_HANDOVER_PASTE)
+    }
+
+    pub(super) fn can_mic(&self) -> bool {
+        matches!(self.speech, Speech::One) && self.capabilities.iter().any(|c| c == capability::MIC)
     }
 }
 

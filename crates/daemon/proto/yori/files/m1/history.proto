@@ -73,6 +73,7 @@ message HistoryEntry {
       // Typing entries before this one were dropped.
       Dropped typing_dropped = 17;
       TakenPrivate taken_private = 18;
+      MicUsed mic_used = 19;
     }
 
     // `who` came into the session, with `invite` when they came with its
@@ -255,6 +256,15 @@ message HistoryEntry {
       string address = 2;
       string to = 3;
       Person by = 4;
+    }
+
+    // `by` passed their microphone into `terminal`, coalesced per window.
+    message MicUsed {
+      uint64 terminal = 1;
+      string address = 2;
+      Person by = 3;
+      uint64 times = 4;
+      uint64 last = 5;
     }
   }
 }

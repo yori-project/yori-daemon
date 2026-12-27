@@ -77,6 +77,15 @@ pub enum Event {
     TakenPrivate {
         stay: Arc<std::collections::BTreeSet<u64>>,
     },
+    /// For connection `to` alone: its live microphone stream stopped.
+    MicStopped {
+        to: u64,
+        reason: yori_proto::mic::MicStopReason,
+    },
+    /// Whether `yori mic` reports at least one uncorked capture stream open.
+    MicRecording {
+        recording: bool,
+    },
 }
 
 /// A notice for one watcher ([`Event::Notice`]).
@@ -156,6 +165,8 @@ pub struct Resync {
     pub agent: Option<yori_proto::AgentStatus>,
     /// Its PTY line-discipline input mode.
     pub input_mode: yori_proto::InputMode,
+    /// Whether `yori mic` currently reports an uncorked capture stream.
+    pub mic_recording: bool,
     pub events: broadcast::Receiver<Event>,
 }
 
@@ -175,5 +186,7 @@ pub struct Joining {
     pub agent: Option<yori_proto::AgentStatus>,
     /// Its PTY line-discipline input mode.
     pub input_mode: yori_proto::InputMode,
+    /// Whether `yori mic` currently reports an uncorked capture stream.
+    pub mic_recording: bool,
     pub events: broadcast::Receiver<Event>,
 }

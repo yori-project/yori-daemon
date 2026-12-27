@@ -291,6 +291,7 @@ mod tests {
             parent: None,
             conversation: None,
             ports: Vec::new(),
+            mic_ready: false,
         }
     }
 

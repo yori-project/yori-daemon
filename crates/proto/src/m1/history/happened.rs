@@ -17,8 +17,8 @@ use crate::{Happened, Person, Role};
 use anyhow::{Context, Result, bail};
 use wire::happened::What;
 use wire::happened::{
-    Control, Dropped, HelperStarted, InviteEnded, InviteMade, InviteUsed, Joined, Left, RoleChanged, TakenPrivate,
-    TerminalAt, TerminalEnded, TerminalKept, TerminalRemoved, TerminalStarted, TypedInto,
+    Control, Dropped, HelperStarted, InviteEnded, InviteMade, InviteUsed, Joined, Left, MicUsed, RoleChanged,
+    TakenPrivate, TerminalAt, TerminalEnded, TerminalKept, TerminalRemoved, TerminalStarted, TypedInto,
 };
 
 /// Each group's reader, tried in turn: each takes its own cases and gives
@@ -213,6 +213,13 @@ fn agents_of(what: What) -> Taken<Happened, What> {
         What::TakenPrivate(t) => {
             by(t.by).map(|by| Happened::TakenPrivate { terminal: t.terminal, address: t.address, to: t.to, by })
         }
+        What::MicUsed(m) => by(m.by).map(|by| Happened::MicUsed {
+            terminal: m.terminal,
+            address: m.address,
+            by,
+            times: m.times,
+            last: m.last,
+        }),
         other => return Taken::Not(other),
     };
     Taken::Mine(read)
@@ -255,6 +262,13 @@ fn wire_agents(happened: &Happened) -> Option<What> {
             address: address.clone(),
             to: to.clone(),
             by: Some(wire_person(by)),
+        }),
+        Happened::MicUsed { terminal, address, by, times, last } => What::MicUsed(MicUsed {
+            terminal: *terminal,
+            address: address.clone(),
+            by: Some(wire_person(by)),
+            times: *times,
+            last: *last,
         }),
         _ => return None,
     })

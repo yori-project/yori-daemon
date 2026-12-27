@@ -98,6 +98,8 @@ message Happened {
     Dropped typing_dropped = 17;
     // No longer recorded: read back from a history written before.
     TakenPrivate taken_private = 18;
+    // `by` passed their microphone into `terminal`, coalesced per window.
+    MicUsed mic_used = 19;
   }
 
   // `who` came into the session, with `invite` when they came with its key
@@ -233,5 +235,15 @@ message Happened {
     string address = 2;
     string to = 3;
     Person by = 4;
+  }
+
+  // `by` passed their microphone into `terminal` (`times` activations in a
+  // coalescing window, first at entry's `at`, last at `last`).
+  message MicUsed {
+    uint64 terminal = 1;
+    string address = 2;
+    Person by = 3;
+    uint64 times = 4;
+    uint64 last = 5;
   }
 }

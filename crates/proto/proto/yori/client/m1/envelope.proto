@@ -11,8 +11,8 @@
 // Taken: chat 110 to 159, structure 160 to 209, the hand-over 210 to 259,
 // history 260 to 309, orchestration, worktrees, files, updates and
 // leaving a session for good 310 to 359, forwards 360 to 409, ports and handovers
-// 410 to 459, agent tools 460 to 509, and browser control 510 to 559. An area's
-// messages are in its own files.
+// 410 to 459, agent tools 460 to 509, browser control 510 to 559, and
+// microphone 560 to 609. An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -32,6 +32,7 @@ import "yori/client/m1/history.proto";
 import "yori/client/m1/invites.proto";
 import "yori/client/m1/leaving.proto";
 import "yori/client/m1/machines.proto";
+import "yori/client/m1/mic.proto";
 import "yori/client/m1/nearby.proto";
 import "yori/client/m1/net.proto";
 import "yori/client/m1/orchestration.proto";
@@ -181,6 +182,10 @@ message ToDaemon {
     BrowserCdpConnect browser_cdp_connect = 513;
     BrowserCdpFrame browser_cdp_frame = 514;
     BrowserCdpClose browser_cdp_close = 515;
+    // Microphone pass-through (block 560..609): on a terminal's channel.
+    MicStart mic_start = 560;
+    MicStop mic_stop = 561;
+    MicAudio mic_audio = 562;
   }
 }
 
@@ -341,5 +346,9 @@ message FromDaemon {
     BrowserCdpOpen browser_cdp_open = 513;
     BrowserCdpFrame browser_cdp_frame = 514;
     BrowserCdpClose browser_cdp_close = 515;
+    // Microphone pass-through (block 560..609): on a terminal's channel.
+    MicStarted mic_started = 560;
+    MicStopped mic_stopped = 561;
+    MicRecording mic_recording = 562;
   }
 }

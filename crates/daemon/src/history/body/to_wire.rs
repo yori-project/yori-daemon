@@ -29,7 +29,8 @@ fn what(what: &Happened) -> What {
         | Happened::TerminalRemoved { .. }
         | Happened::TerminalKept { .. }
         | Happened::HelperStarted { .. }
-        | Happened::TakenPrivate { .. } => terminals(what),
+        | Happened::TakenPrivate { .. }
+        | Happened::MicUsed { .. } => terminals(what),
         Happened::Dropped { .. }
         | Happened::SessionEnded
         | Happened::TypedInto { .. }
@@ -106,7 +107,7 @@ fn terminals(what: &Happened) -> What {
             keep: *keep,
             by: Some(person(by)),
         }),
-        Happened::HelperStarted { .. } | Happened::TakenPrivate { .. } => helpers(what),
+        Happened::HelperStarted { .. } | Happened::TakenPrivate { .. } | Happened::MicUsed { .. } => helpers(what),
         _ => unreachable!("only terminals' entries come here"),
     }
 }
@@ -129,7 +130,14 @@ fn helpers(what: &Happened) -> What {
             to: to.clone(),
             by: Some(person(by)),
         }),
-        _ => unreachable!("only helpers' and private moves' entries come here"),
+        Happened::MicUsed { terminal, address, by, times, last } => What::MicUsed(happened::MicUsed {
+            terminal: *terminal,
+            address: address.clone(),
+            by: Some(person(by)),
+            times: *times,
+            last: *last,
+        }),
+        _ => unreachable!("only helpers', private moves', and mic entries come here"),
     }
 }
 

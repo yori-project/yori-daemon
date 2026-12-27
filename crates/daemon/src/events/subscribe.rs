@@ -59,12 +59,16 @@ impl Events {
     #[cfg(test)]
     pub fn subscribe(&self, conn: u64, grant: Grant, only: Option<u64>, after: Option<Resume>) -> (Arc<Notify>, Begun) {
         let person = if grant.owns_machine() { Person::Owner } else { Person::Connection(conn) };
-        self.subscribe_as(Subscriber { id: conn, grant, person, device: None, reads_ports: true }, only, after)
+        self.subscribe_as(
+            Subscriber { id: conn, grant, person, device: None, reads_ports: true, reads_mic: true },
+            only,
+            after,
+        )
     }
 
     /// As `subscribe`, for `who`, the person it is told as.
     pub fn subscribe_as(&self, who: Subscriber, only: Option<u64>, after: Option<Resume>) -> (Arc<Notify>, Begun) {
-        let Subscriber { id: conn, grant, person, device, reads_ports } = who;
+        let Subscriber { id: conn, grant, person, device, reads_ports, reads_mic } = who;
         let mut log = self.log();
         let wake = Arc::new(Notify::new());
         let (epoch, seq, floor) = (log.epoch, log.seq, log.floor);
@@ -74,6 +78,7 @@ impl Events {
             person,
             device,
             reads_ports,
+            reads_mic,
             access: false,
             history: VecDeque::new(),
             only,

@@ -135,6 +135,9 @@ pub struct TerminalInfo {
     /// listing never carries it.
     #[serde(skip)]
     pub ports: Vec<Port>,
+    /// Spawned with Yori's virtual microphone environment. Major 1 only.
+    #[serde(skip)]
+    pub mic_ready: bool,
 }
 
 impl TerminalInfo {

@@ -43,6 +43,8 @@ pub(super) struct Mapper {
     looking: Option<Vec<Member>>,
     /// Who it said asks to drive.
     asking: Option<Vec<Member>>,
+    /// Who it said currently passes a live microphone.
+    mic_by: Option<Member>,
     /// The members of the last presence, for naming who asks to drive.
     members: Vec<proto::Present>,
     unreachable: bool,
@@ -169,6 +171,8 @@ impl Mapper {
             ServerMsg::Notice(notice) => self.notice_told(notice, events),
             ServerMsg::AgentStatus(status) => events.push(Event::Agent(status)),
             ServerMsg::InputMode(mode) => events.push(Event::InputMode(mode)),
+            ServerMsg::MicStopped { reason } => events.push(Event::MicStopped(reason)),
+            ServerMsg::MicRecording { recording } => events.push(Event::MicRecording(recording)),
             ServerMsg::Exited { code } => {
                 events.push(Event::Exited(code));
                 return After::End;
@@ -318,6 +322,11 @@ impl Mapper {
         if self.asking.as_ref() != Some(&asking) {
             self.asking = Some(asking.clone());
             events.push(Event::Asking(asking));
+        }
+        let mic_by = p.watchers().find(|m| m.mic).map(|m| self.member(m.id));
+        if self.mic_by != mic_by {
+            self.mic_by = mic_by.clone();
+            events.push(Event::MicBy(mic_by));
         }
         let size = Size::new(p.cols, p.rows);
         if self.size != Some(size) {

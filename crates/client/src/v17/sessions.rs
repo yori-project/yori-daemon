@@ -76,6 +76,7 @@ pub(super) fn sessions(list: &[SessionInfo], began: &HashMap<u64, Began>) -> Vec
                     parent: t.parent.map(|p| TerminalId::new(proto::id_address(p))),
                     conversation: t.conversation.clone(),
                     ports: t.ports.clone(),
+                    mic_ready: t.mic_ready,
                 })
                 .collect();
             Some(Session {

@@ -102,6 +102,7 @@ impl Terminal {
             parent: state.parent,
             outlive: state.outlive,
             conversation: state.running_conversation(),
+            mic_ready: state.mic_ready,
         }
     }
 
@@ -116,6 +117,16 @@ impl Terminal {
     /// before it is listed.
     pub fn set_conversation(&self, conversation: Option<yori_proto::Conversation>) {
         self.state.lock().unwrap().conversation = conversation;
+    }
+
+    /// Whether this terminal was spawned with Yori's virtual microphone environment.
+    pub fn mic_ready(&self) -> bool {
+        self.state.lock().unwrap().mic_ready
+    }
+
+    /// Record whether this terminal was spawned with Yori's virtual microphone environment.
+    pub fn set_mic_ready(&self, ready: bool) {
+        self.state.lock().unwrap().mic_ready = ready;
     }
 
     /// The agent's conversation its program runs, while it runs: a

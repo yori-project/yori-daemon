@@ -62,6 +62,7 @@ pub(super) fn entry_to_wire(t: &TerminalEntry) -> wire::TerminalEntry {
             .conversation
             .as_ref()
             .map(|c| wire::Conversation { program: c.program.clone(), id: c.id.clone() }),
+        mic_ready: t.mic_ready,
     }
 }
 
@@ -91,6 +92,7 @@ fn entry_from_wire(t: wire::TerminalEntry) -> Result<TerminalEntry> {
         parent: t.parent,
         outlive: t.outlive,
         conversation: t.conversation.map(|c| yori_proto::Conversation { program: c.program, id: c.id }),
+        mic_ready: t.mic_ready,
     })
 }
 

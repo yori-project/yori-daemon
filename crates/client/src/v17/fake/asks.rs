@@ -15,6 +15,7 @@ fn driving_with_kai_asking() -> ServerMsg {
         asking,
         you: id == 1,
         ask_order: asking.then_some(0),
+        mic: false,
     };
     ServerMsg::Presence(proto::Presence {
         members: vec![present(1, "me", true, false), present(2, "kai", false, true)],

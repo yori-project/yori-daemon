@@ -167,7 +167,8 @@ impl Conn {
     pub(crate) fn subscriber(&self) -> crate::events::Subscriber {
         let (id, grant, person, device) = (self.id, self.grant.clone(), self.person(), self.peer.fingerprint());
         let reads_ports = self.listed(proto::capability::PORTS);
-        crate::events::Subscriber { id, grant, person, device, reads_ports }
+        let reads_mic = self.listed(proto::capability::MIC);
+        crate::events::Subscriber { id, grant, person, device, reads_ports, reads_mic }
     }
 
     /// As a session's history names it: its name and

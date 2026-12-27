@@ -38,6 +38,7 @@ fn present(id: u64, name: &str, role: yori_proto::Role, watching: bool, driving:
         asking: false,
         you: false,
         ask_order: None,
+        mic: false,
     }
 }
 

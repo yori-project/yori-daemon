@@ -168,10 +168,11 @@ impl Daemon {
             }
         };
         self.stops.before_recording_start();
-        let Spawned { shown, screen, folder, run } = spawned;
+        let Spawned { shown, screen, folder, run, mic_ready } = spawned;
         let in_holder = InHolder { link: run.link.clone(), id: run.id };
         let t = Terminal::new(place, started_by, shown, in_holder, FirstScreen::fresh(screen));
         t.set_token_hash(Some(holder::sweep::TokenHash::of(run.start.token())));
+        t.set_mic_ready(mic_ready);
         if let Some((parent, outlive)) = parent {
             t.set_parent(Some(parent.id()), outlive);
         }
@@ -303,6 +304,8 @@ struct Spawned {
     folder: Option<String>,
     /// Where it runs, as its terminal's record keeps it.
     run: ProgramRun,
+    /// Spawned with Yori's virtual microphone environment.
+    mic_ready: bool,
 }
 
 /// Where a started program runs and what ends it: what its terminal's

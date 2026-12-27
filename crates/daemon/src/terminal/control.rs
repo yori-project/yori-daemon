@@ -148,6 +148,7 @@ impl Terminal {
         let from = driving_who(state);
         state.driver = None;
         self.sync_lead(state);
+        self.revoke_mic_locked(state, yori_proto::mic::MicStopReason::ControlMoved);
         let ended = take_asks(state, |_| true);
         self.announce_locked(state);
         self.moved(state, from, how);
@@ -245,6 +246,9 @@ impl Terminal {
         let from = driving_who(state);
         state.driver = Some(id);
         self.sync_lead(state);
+        if state.mic_holder.is_some_and(|h| !state.drives(h)) {
+            self.revoke_mic_locked(state, yori_proto::mic::MicStopReason::ControlMoved);
+        }
         let who = state.person(id);
         let handed = take_asks(state, |a| Some(a.who) == who);
         let ended = self.drop_asks_of_those_who_may_not_drive(state);

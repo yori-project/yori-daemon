@@ -242,6 +242,7 @@ fn said(e: &HistoryEntry) -> String {
         Happened::Dropped { entries } => format!("dropped {entries}"),
         Happened::SessionEnded => "session ended".into(),
         Happened::TakenPrivate { address, to, by, .. } => format!("taken private {address} to {to} by {}", who(by)),
+        Happened::MicUsed { address, by, times, .. } => format!("mic used {address} by {} {times}x", who(by)),
         Happened::HelperStarted { address, parent_address, by, .. } => {
             format!("helper {address} of {parent_address} by {}", who(by))
         }

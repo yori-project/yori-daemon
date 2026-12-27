@@ -209,6 +209,7 @@ fn listing(id: u64, state: proto::TerminalState) -> Vec<proto::SessionInfo> {
         parent: None,
         conversation: None,
         ports: Vec::new(),
+        mic_ready: false,
     };
     vec![proto::SessionInfo {
         id: 1,

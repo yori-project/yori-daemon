@@ -87,6 +87,8 @@ pub struct Terminal {
     /// change: empty for anyone else, and once its program has ended
     /// (product.md, Port).
     pub ports: Vec<Port>,
+    /// Spawned with Yori's virtual microphone environment (`Feature::Mic`).
+    pub mic_ready: bool,
 }
 
 /// A terminal's **agent status** in the listing (product.md, Agent): what its

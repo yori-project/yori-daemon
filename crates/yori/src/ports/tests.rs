@@ -20,6 +20,7 @@ fn terminal(name: &str, ports: Vec<Port>) -> Terminal {
         parent: None,
         conversation: None,
         ports,
+        mic_ready: false,
     }
 }
 

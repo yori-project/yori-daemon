@@ -28,6 +28,7 @@ fn orchestrated(agent: Option<proto::AgentInfo>, state: proto::TerminalState) ->
         parent: None,
         conversation: None,
         ports: Vec::new(),
+        mic_ready: false,
     };
     proto::SessionInfo {
         id: 7,

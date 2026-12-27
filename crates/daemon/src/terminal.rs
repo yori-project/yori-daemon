@@ -35,6 +35,7 @@ mod ending;
 mod event;
 mod input;
 mod listing;
+pub(crate) mod mic;
 mod people;
 mod ports;
 mod program;
@@ -101,6 +102,10 @@ pub struct Terminal {
     /// Called when what the sessions file keeps of it changes on its own
     /// (a kept terminal's folder): the daemon writes the file again.
     saver: Mutex<Option<Saver>>,
+    /// Called immediately whenever an active microphone stream on this terminal
+    /// is revoked (control move, role downgrade, detach, exit) so the helper
+    /// flushes buffered audio with zero post-cutoff bleed.
+    on_mic_revoked: Mutex<Option<MicRevoked>>,
 }
 
 /// Lead watcher state for lock-free-of-screen input delivery and agent quiet
@@ -116,6 +121,9 @@ struct LeadInput {
 
 /// What a terminal calls when the sessions file should be written again.
 pub type Saver = Arc<dyn Fn() + Send + Sync>;
+
+/// What a terminal calls when an active microphone stream is revoked.
+pub type MicRevoked = Arc<dyn Fn(u64) + Send + Sync>;
 
 /// The session a terminal is in: its id and its name.
 #[derive(Clone, Debug)]
@@ -287,6 +295,16 @@ struct State {
     /// The terminal's current PTY line-discipline input mode (`termios`
     /// `ICANON` and `ECHO`), as last reported by its holder.
     input_mode: yori_proto::InputMode,
+    /// Spawned with Yori's virtual microphone environment (`PULSE_SERVER` /
+    /// `ALSA_CONFIG_PATH`).
+    mic_ready: bool,
+    /// Incremented whenever the terminal's driver changes or a member's role
+    /// drops, so late mic datagrams from a prior control generation are dropped.
+    control_generation: u64,
+    /// Which connection currently holds the live microphone stream on this terminal.
+    mic_holder: Option<u64>,
+    /// Whether `yori mic` reports at least one uncorked capture stream open.
+    mic_recording: bool,
 }
 
 /// The size a terminal takes when a client asks for `cols` × `rows`: held

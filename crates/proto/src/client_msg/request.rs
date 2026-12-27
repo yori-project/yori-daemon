@@ -58,7 +58,9 @@ impl ClientMsg {
             | ClientMsg::ChatTaken { id, .. }
             | ClientMsg::ChatCannotFollow { id, .. }
             | ClientMsg::ChatDrop { id, .. }
-            | ClientMsg::ChatRead { id, .. } => Some(*id),
+            | ClientMsg::ChatRead { id, .. }
+            | ClientMsg::MicStart { id, .. }
+            | ClientMsg::MicStop { id } => Some(*id),
             _ => None,
         }
     }
@@ -124,6 +126,8 @@ impl ClientMsg {
                     | Self::CancelAsk { .. }
                     | Self::AskControl { .. }
                     | Self::HandBack { .. }
+                    | Self::MicStart { .. }
+                    | Self::MicStop { .. }
             )
     }
 }

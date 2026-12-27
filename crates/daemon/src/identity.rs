@@ -307,6 +307,13 @@ impl Identity {
         })
         .unwrap_or(false)
     }
+
+    /// Whether any non-owner member currently holds an Editor (or higher) role
+    /// in any session on this machine (M10i Q3 shared-machine awareness).
+    pub fn has_shared_editors(&self) -> bool {
+        self.read(|t| t.members.iter().any(|member| member.roles().any(|(_, r)| Role::from(r).can_drive())))
+            .unwrap_or(false)
+    }
 }
 
 /// `t`, with this machine's own user's name reserved: the local socket's

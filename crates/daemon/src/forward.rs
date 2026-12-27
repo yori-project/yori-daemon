@@ -59,9 +59,7 @@ pub(crate) async fn forward(
         }
         credit.take_whole(redraw);
     }
-    if let Some(mode) = member.initial_mode
-        && send(ServerMsg::InputMode(mode)).await.is_err()
-    {
+    if !send_initial_extras(member, channel, &out).await {
         return;
     }
     if let Some(how) = already {
@@ -177,9 +175,33 @@ fn forward_event(terminal: &Terminal, member: Member, behind: bool, event: Event
         Event::InputMode(_) => return Step::Skip,
         Event::TakenPrivate { stay } if !stay.contains(&me) => return Step::Stop,
         Event::TakenPrivate { .. } => return Step::Skip,
+        ev @ (Event::MicStopped { .. } | Event::MicRecording { .. }) => return forward_mic_event(member, ev),
         Event::Exited { .. } | Event::Lost => unreachable!("handled in forward loop"),
     };
     Step::Send(Box::new(msg))
+}
+
+async fn send_initial_extras(member: Member, channel: u16, out: &mpsc::Sender<(u16, ServerMsg)>) -> bool {
+    if let Some(mode) = member.initial_mode
+        && out.send((channel, ServerMsg::InputMode(mode))).await.is_err()
+    {
+        return false;
+    }
+    if member.initial_mic_recording && out.send((channel, ServerMsg::MicRecording { recording: true })).await.is_err() {
+        return false;
+    }
+    true
+}
+
+fn forward_mic_event(member: Member, event: Event) -> Step {
+    if !member.mic {
+        return Step::Skip;
+    }
+    match event {
+        Event::MicStopped { to, reason } if to == member.id => Step::Send(Box::new(ServerMsg::MicStopped { reason })),
+        Event::MicRecording { recording } => Step::Send(Box::new(ServerMsg::MicRecording { recording })),
+        _ => Step::Skip,
+    }
 }
 
 fn notice_msg(terminal: &Terminal, me: u64, person: terminal::Person, notice: terminal::Notice) -> ServerMsg {

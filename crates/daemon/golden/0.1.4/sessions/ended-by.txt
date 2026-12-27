@@ -85,6 +85,7 @@ SessionsFile {
                             id: "s51",
                         },
                     ),
+                    mic_ready: false,
                 },
                 TerminalEntry {
                     id: 18446744073709551563,
@@ -202,6 +203,7 @@ SessionsFile {
                             id: "s100",
                         },
                     ),
+                    mic_ready: false,
                 },
             ],
         },
@@ -290,6 +292,7 @@ SessionsFile {
                             id: "s151",
                         },
                     ),
+                    mic_ready: false,
                 },
                 TerminalEntry {
                     id: 18446744073709551463,
@@ -407,6 +410,7 @@ SessionsFile {
                             id: "s200",
                         },
                     ),
+                    mic_ready: false,
                 },
             ],
         },

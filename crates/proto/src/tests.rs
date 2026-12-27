@@ -54,6 +54,7 @@ pub(crate) fn terminal(id: u64, number: u32) -> TerminalInfo {
         parent: Some(0x9e37_79b9_7f4a_7c14),
         conversation: Some(Conversation { program: "claude-code".into(), id: "6f1c2a9e".into() }),
         ports: Vec::new(),
+        mic_ready: false,
     }
 }
 
@@ -568,6 +569,7 @@ fn every_server_msg() -> Vec<(u16, ServerMsg)> {
                         asking: false,
                         you: false,
                         ask_order: None,
+                        mic: false,
                     },
                     Present {
                         id: 4,
@@ -580,6 +582,7 @@ fn every_server_msg() -> Vec<(u16, ServerMsg)> {
                         asking: true,
                         you: true,
                         ask_order: Some(0),
+                        mic: false,
                     },
                 ],
                 driver: Some(3),

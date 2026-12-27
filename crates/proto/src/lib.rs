@@ -67,6 +67,7 @@ pub mod legacy;
 pub mod letter;
 pub mod m1;
 pub mod major;
+pub mod mic;
 pub mod path_bytes;
 pub mod relay;
 pub mod release;

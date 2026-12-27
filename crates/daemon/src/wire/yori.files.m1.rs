@@ -725,7 +725,7 @@ pub mod history_entry {
     pub struct Happened {
         #[prost(
             oneof = "happened::What",
-            tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18"
+            tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19"
         )]
         pub what: ::core::option::Option<happened::What>,
     }
@@ -1252,6 +1252,30 @@ pub mod history_entry {
                 "/yori.files.m1.HistoryEntry.Happened.TakenPrivate".into()
             }
         }
+        /// `by` passed their microphone into `terminal`, coalesced per window.
+        #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+        pub struct MicUsed {
+            #[prost(uint64, tag = "1")]
+            pub terminal: u64,
+            #[prost(string, tag = "2")]
+            pub address: ::prost::alloc::string::String,
+            #[prost(message, optional, tag = "3")]
+            pub by: ::core::option::Option<super::Person>,
+            #[prost(uint64, tag = "4")]
+            pub times: u64,
+            #[prost(uint64, tag = "5")]
+            pub last: u64,
+        }
+        impl ::prost::Name for MicUsed {
+            const NAME: &'static str = "MicUsed";
+            const PACKAGE: &'static str = "yori.files.m1";
+            fn full_name() -> ::prost::alloc::string::String {
+                "yori.files.m1.HistoryEntry.Happened.MicUsed".into()
+            }
+            fn type_url() -> ::prost::alloc::string::String {
+                "/yori.files.m1.HistoryEntry.Happened.MicUsed".into()
+            }
+        }
         #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
         pub enum What {
             #[prost(message, tag = "1")]
@@ -1292,6 +1316,8 @@ pub mod history_entry {
             TypingDropped(Dropped),
             #[prost(message, tag = "18")]
             TakenPrivate(TakenPrivate),
+            #[prost(message, tag = "19")]
+            MicUsed(MicUsed),
         }
     }
     impl ::prost::Name for Happened {
@@ -1850,6 +1876,9 @@ pub mod sessions_file {
             /// written down before its token was made).
             #[prost(bytes = "vec", optional, tag = "14")]
             pub token_hash: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+            /// Spawned with Yori's virtual microphone environment.
+            #[prost(bool, tag = "15")]
+            pub mic_ready: bool,
         }
         /// Nested message and enum types in `TerminalEntry`.
         pub mod terminal_entry {

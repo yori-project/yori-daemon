@@ -56,8 +56,9 @@ impl Events {
         if log.sealed {
             return;
         }
+        let is_mic = matches!(entry.what, yori_proto::Happened::MicUsed { .. });
         for sub in log.subs.values_mut() {
-            if !sub.grant.owns_machine() || sub.missed || sub.only.is_some_and(|o| o != session) {
+            if !sub_takes_history(sub, session, is_mic) {
                 continue;
             }
             // One not sent yet that comes again (a typing entry's count
@@ -177,6 +178,10 @@ impl Events {
         }
         log.listed_at()
     }
+}
+
+fn sub_takes_history(sub: &super::subscriber::Sub, session: u64, is_mic: bool) -> bool {
+    sub.grant.owns_machine() && !sub.missed && !sub.only.is_some_and(|o| o != session) && (!is_mic || sub.reads_mic)
 }
 
 /// A change of someone's seen turn alone (its listing the same, so no

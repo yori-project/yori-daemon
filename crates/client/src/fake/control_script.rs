@@ -141,6 +141,7 @@ fn presence_of(cast: &Cast, driver: Option<u64>, asks: &[u64]) -> proto::ServerM
             asking: asks.contains(&id),
             you: id == 1,
             ask_order: asks.iter().position(|a| *a == id).map(|p| p as u32),
+            mic: false,
         })
         .collect();
     proto::ServerMsg::Presence(proto::Presence { members, driver, cols: 80, rows: 24 })

@@ -402,6 +402,10 @@ fn state() -> State {
         ports: Vec::new(),
         ports_watch: None,
         input_mode: yori_proto::InputMode::Raw,
+        mic_ready: false,
+        control_generation: 0,
+        mic_holder: None,
+        mic_recording: false,
     }
 }
 

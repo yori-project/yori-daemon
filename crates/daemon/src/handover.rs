@@ -172,6 +172,9 @@ impl Daemon {
         self.let_go_of_the_network_to_restart().await;
         // And its forwards: the next daemon listens at their ports.
         self.forwards.let_go();
+        // Detach from `yori mic` without shutting it down so open PulseAudio
+        // recordings survive `yori restart` handovers (M10i Q2).
+        self.mic.detach_for_handover().await;
         if in_place {
             // The socket crosses the exec: nobody new is taken here, and
             // whoever connects waits for the next image.
@@ -327,6 +330,7 @@ impl Daemon {
         }
         self.listen_again();
         self.reopen_forwards(self.forwards.taken_back());
+        self.sync_adopted_mics().await;
         self.handover.accepting.send_replace(true);
         log!(self.config.log, "yori: carrying on as {}, with every terminal", self.config.build);
     }

@@ -51,9 +51,10 @@ pub fn line(what: &Happened) -> String {
         | Happened::TerminalLost { .. }
         | Happened::TerminalRemoved { .. }
         | Happened::TerminalKept { .. } => terminal_line(what),
-        Happened::HelperStarted { .. } | Happened::TypedInto { .. } | Happened::TakenPrivate { .. } => {
-            orchestration_line(what)
-        }
+        Happened::HelperStarted { .. }
+        | Happened::TypedInto { .. }
+        | Happened::TakenPrivate { .. }
+        | Happened::MicUsed { .. } => orchestration_line(what),
         Happened::Dropped { .. } | Happened::TypingDropped { .. } | Happened::SessionEnded => record_line(what),
     }
 }
@@ -183,6 +184,13 @@ fn orchestration_line(what: &Happened) -> String {
         Happened::TakenPrivate { address, to, by, .. } => {
             format!("{} moved {} to a private session ({})", name(by), at(address), at(to))
         }
+        Happened::MicUsed { address, by, times, .. } => {
+            let times = match times {
+                0 | 1 => String::new(),
+                n => format!(" ({} times)", grouped(*n)),
+            };
+            format!("{} passed microphone to {}{times}", name(by), at(address))
+        }
         _ => unreachable!("not an orchestration entry: {what:?}"),
     }
 }
@@ -231,7 +239,8 @@ pub fn people(what: &Happened) -> Vec<&Person> {
         | Happened::TerminalKept { by, .. }
         | Happened::HelperStarted { by, .. }
         | Happened::TypedInto { by, .. }
-        | Happened::TakenPrivate { by, .. } => vec![by],
+        | Happened::TakenPrivate { by, .. }
+        | Happened::MicUsed { by, .. } => vec![by],
         Happened::InviteEnded { by, .. }
         | Happened::TerminalStarted { by, .. }
         | Happened::TerminalRemoved { by, .. } => by.iter().collect(),

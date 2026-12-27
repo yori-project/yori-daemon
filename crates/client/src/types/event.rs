@@ -135,6 +135,13 @@ pub enum Event {
     /// The terminal's PTY line-discipline input mode (`termios` `ICANON` and
     /// `ECHO`), from a daemon that lists `input-mode`.
     InputMode(InputMode),
+    /// Who currently passes a live microphone into this terminal (`None`: nobody).
+    MicBy(Option<Member>),
+    /// The daemon stopped this connection's active microphone stream.
+    MicStopped(yori_proto::mic::MicStopReason),
+    /// Whether a program inside this terminal currently has an uncorked
+    /// capture stream open on the virtual microphone.
+    MicRecording(bool),
     /// The program ended, with its exit code (or `None`). Nothing follows.
     /// The terminal stays listed, exited, until it is removed
     /// ([`crate::Client::remove`]); the session list already says so when

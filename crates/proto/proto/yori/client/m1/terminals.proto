@@ -113,6 +113,8 @@ message TerminalInfo {
   // The TCP ports its programs listen on: told to an Owner of the machine
   // alone, none to anyone else.
   repeated Port ports = 18;
+  // Spawned with Yori's virtual microphone environment.
+  bool mic_ready = 19;
 }
 
 // Where a terminal is in its life.

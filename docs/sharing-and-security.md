@@ -713,3 +713,32 @@ attacks on one, are in the relay's own threat model.
   harness enables: a network transport has `Daemon::admit` alone.
 - Use well-reviewed crates for cryptography (`ed25519-dalek`, the QUIC
   stack's TLS). Never implement crypto primitives.
+
+## Microphone pass-through (Linux)
+
+- **Authority (D3, D4, D18, D26):** Only Owners and driving Editors may
+  pass a microphone into a terminal. Viewers, non-driving Editors, and
+  in-terminal callers (`YORI_TERMINAL_TOKEN`) are refused; starting the
+  microphone never silently steals driving from another person.
+- **Immediate cutoff:** Each stream is bound to the terminal's
+  `control_generation` and originating channel. On control handover, role
+  downgrade, channel close, terminal exit, or stream loss, the daemon
+  revokes the stream and instructs `yori mic` to flush all buffered audio
+  immediately (zero post-cutoff bleed).
+- **Per-terminal isolation and honest same-user limit:** On every
+  connection to `$YORI_HOME/mic/<terminal-id>.sock`, `yori mic` verifies
+  `SO_PEERCRED` and `/proc/<pid>/environ`'s `YORI_TERMINAL_TOKEN` against
+  that terminal's token hash, blocking accidental cross-terminal capture
+  and casual `PULSE_SERVER` pointing. Socket limits cap clients (8),
+  record streams (4), PulseAudio packet size (1 MiB), and jitter buffer
+  (100 ms). Because all terminals on the host run as one OS user, a
+  hostile same-user process with shell execution can still read another
+  process's `/proc/<pid>/environ` or attach via `ptrace`; `MicStarted`
+  therefore reports `shared_machine_editors` so clients can warn when
+  other people hold Editor shell access on the same machine.
+- **No speech cadence leakage to relays:** Opus runs at constant bitrate
+  (24 kbit/s) with DTX disabled so every 20 ms datagram is constant-sized
+  under QUIC encryption.
+- **Audit:** Session history records coalesced `Happened::MicUsed`
+  metadata (who, which terminal, count, timestamp) and never audio
+  content.

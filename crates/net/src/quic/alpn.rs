@@ -42,6 +42,11 @@ pub const ALPN_MOVABLE_1: &[u8] = b"yori-movable/1";
 /// protocol. Major 1's alone: it has no legacy name.
 pub const ALPN_FORWARD_1: &[u8] = b"yori-forward/1";
 
+/// A microphone audio connection ([`super::mic`]): a dedicated QUIC
+/// connection carrying Opus CBR voice datagrams and stream attach tokens,
+/// beside the client protocol so audio never blocks terminal typing.
+pub const ALPN_MIC_1: &[u8] = b"yori-mic/1";
+
 /// Offered last by a dialer and listed last by a listener: a connection
 /// settled on it shares no major, and its listener says which it speaks
 /// in one frame ([`yori_proto::settle::majors`]) and closes.
@@ -60,6 +65,7 @@ pub(super) const LISTED: &[&[u8]] = &[
     ALPN_MOVE_1,
     ALPN_MOVE,
     ALPN_FORWARD_1,
+    ALPN_MIC_1,
     ALPN_MAJORS,
 ];
 
@@ -93,6 +99,8 @@ pub enum Alpn {
     Move(Major),
     /// `yori-forward/1`: a forward connection, in that major.
     Forward(Major),
+    /// `yori-mic/1`: a microphone audio connection, in that major.
+    Mic(Major),
     /// `yori-majors`: the two ends share no major.
     Majors,
 }
@@ -107,6 +115,7 @@ impl Alpn {
             ALPN_MOVE => Some(Alpn::Move(Major::Legacy)),
             ALPN_MOVE_1 => Some(Alpn::Move(Major::One)),
             ALPN_FORWARD_1 => Some(Alpn::Forward(Major::One)),
+            ALPN_MIC_1 => Some(Alpn::Mic(Major::One)),
             ALPN_MAJORS => Some(Alpn::Majors),
             _ => None,
         }
@@ -116,7 +125,9 @@ impl Alpn {
     /// settled none.
     pub fn major(self) -> Option<Major> {
         match self {
-            Alpn::Yori(major) | Alpn::Pair(major) | Alpn::Move(major) | Alpn::Forward(major) => Some(major),
+            Alpn::Yori(major) | Alpn::Pair(major) | Alpn::Move(major) | Alpn::Forward(major) | Alpn::Mic(major) => {
+                Some(major)
+            }
             Alpn::Majors => None,
         }
     }

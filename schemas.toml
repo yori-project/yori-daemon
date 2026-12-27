@@ -12,7 +12,7 @@ released = "crates/proto/released"
 [[schemas]]
 source = "crates/proto/proto"
 generated = "crates/proto/src/wire"
-separate_files = ["yori/client/m1/agent_handover.proto", "yori/client/m1/agent_tools.proto"]
+separate_files = ["yori/client/m1/agent_handover.proto", "yori/client/m1/agent_tools.proto", "yori/client/m1/mic.proto"]
 redacted_debug = [".yori.client.m1.PasteHandover", ".yori.holder.m1.CheckedPaste", ".yori.holder.m1.Spawn", ".yori.holder.m1.CheckedSpawn"]
 
 [[schemas]]

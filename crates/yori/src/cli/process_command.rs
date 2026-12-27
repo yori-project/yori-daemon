@@ -63,6 +63,16 @@ pub(crate) enum ProcessCommand {
     /// Run a holder (started by the daemon, never by hand).
     #[command(hide = true)]
     Holder(HolderArgs),
+    /// Run the virtual microphone helper (started by the daemon, never by hand).
+    #[command(hide = true)]
+    Mic(MicArgs),
+}
+
+/// `yori mic`'s arguments.
+#[derive(clap::Args)]
+pub(crate) struct MicArgs {
+    #[arg(long)]
+    home: PathBuf,
 }
 
 /// `yori holder`'s arguments.
@@ -89,6 +99,7 @@ impl ProcessCommand {
         match self {
             ProcessCommand::Relay { .. } => bail!(RELAY_MOVED),
             ProcessCommand::Holder(holder) => holder.run().await,
+            ProcessCommand::Mic(mic) => yori_daemon::mic::helper::run_helper(mic.home).await,
         }
     }
 }

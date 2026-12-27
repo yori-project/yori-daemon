@@ -23,6 +23,7 @@ mod legacy_connect;
 mod legacy_together;
 mod legacy_update;
 mod limits;
+mod mic;
 mod network;
 mod new_network;
 mod pairing;
@@ -51,6 +52,7 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         .chain(restarting_and_stopping())
         .chain(session_chat())
         .chain(forwards())
+        .chain(mic_passthrough())
         .chain(beside_a_release())
         .chain(beside_legacy())
         .collect()
@@ -170,6 +172,16 @@ fn forwards() -> [&'static Scenario; 8] {
         &forwards::A_FORWARD_OUTLIVES_ITS_SERVERS_RESTART_AND_ITS_DAEMONS_UNTIL_STOPPED,
         &ports::A_TERMINALS_PORTS_ARE_TOLD_TO_THE_MACHINES_OWNERS,
         &forwards::EACH_FORWARD_REFUSAL_IS_IN_THE_DAEMONS_WORDS,
+    ]
+}
+
+/// Microphone pass-through (M10i).
+fn mic_passthrough() -> [&'static Scenario; 4] {
+    [
+        &mic::A_LINUX_TERMINAL_CAPTURES_PASSED_MIC_AND_SURVIVES_RESTART,
+        &mic::MIC_AUTHORITY_ISOLATION_AND_HISTORY_IN_A_SHARED_SESSION,
+        &mic::MIC_OVER_SHAPED_AND_RELAYED_LINKS_KEEPS_TYPING_PROMPT,
+        &mic::MIC_SWITCHES_CLEANLY_BETWEEN_TERMINALS_AND_WINDOWS,
     ]
 }
 

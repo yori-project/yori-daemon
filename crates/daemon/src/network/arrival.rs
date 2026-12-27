@@ -30,6 +30,7 @@ impl Daemon {
             Alpn::Pair(_) => return self.yori_pair(conn).await,
             Alpn::Move(_) => return self.moved_in(conn, &refusals).await,
             Alpn::Forward(_) => return self.forward_arrived(conn, refusals).await,
+            Alpn::Mic(_) => return self.mic.clone().serve_quic_mic(self.clone(), conn, refusals).await,
             // Answered by the listener, which never hands one on.
             Alpn::Majors => return conn.close(),
         };

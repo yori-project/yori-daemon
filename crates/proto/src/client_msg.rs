@@ -3,8 +3,8 @@
 mod request;
 
 use crate::{
-    Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PersonId,
-    PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, forwards, relay,
+    forwards, relay, Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives,
+    KeyPress, PersonId, PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -985,4 +985,18 @@ pub enum ClientMsg {
     /// Browser agent control (major 1 only).
     #[serde(skip)]
     Browser(crate::browser::BrowserClientMsg),
+    /// Start passing microphone audio into this channel's terminal. Major 1 only.
+    #[serde(skip)]
+    MicStart {
+        id: u64,
+        start: crate::mic::MicStart,
+    },
+    /// Stop passing microphone audio on this channel. Major 1 only.
+    #[serde(skip)]
+    MicStop {
+        id: u64,
+    },
+    /// Encoded microphone audio frame on a local Unix socket / in-process channel.
+    #[serde(skip)]
+    MicAudio(crate::mic::MicAudio),
 }

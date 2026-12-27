@@ -290,5 +290,6 @@ fn running_terminal(id: u64, number: u32) -> proto::TerminalInfo {
         parent: None,
         conversation: None,
         ports: Vec::new(),
+        mic_ready: false,
     }
 }

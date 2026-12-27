@@ -251,7 +251,8 @@ fn reads_sessions_state_until_legacy_goes() {
         let shown = shown
             .replace("started_by: Unnamed", "started_by: None")
             .replace(", token_hash: None", "")
-            .replace(", ended_by: None", "");
+            .replace(", ended_by: None", "")
+            .replace(", mic_ready: false", "");
         assert_eq!(shown, format!("{sample:?}"), "{name}: read otherwise");
         save_sessions(home.path(), &read_now, &mut kept).unwrap();
         assert_eq!(number_of(&sessions_file(home.path())), FILE_MAJOR, "{name}: written in the file major");

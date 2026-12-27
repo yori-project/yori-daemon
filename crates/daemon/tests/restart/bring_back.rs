@@ -85,6 +85,7 @@ fn kept_in_the_sessions_file(home: &Path, started_by: yori_daemon::RecordedStart
         parent: None,
         outlive: false,
         conversation: None,
+        mic_ready: false,
     };
     let session = state::SessionRecord { id: 0x99, name: "work".into(), terminals: vec![entry] };
     state::save_sessions(home, &state::SessionsFile { sessions: vec![session] }, &mut Default::default()).unwrap();

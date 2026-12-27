@@ -120,6 +120,10 @@ pub enum Happened {
     /// left; never content. **No longer recorded**: read back from a history
     /// written before.
     TakenPrivate { terminal: u64, address: String, to: String, by: Person },
+    /// `by` passed their microphone into `terminal`, coalesced per 30 s window.
+    /// Metadata only, never audio content. Major 1 only.
+    #[serde(skip)]
+    MicUsed { terminal: u64, address: String, by: Person, times: u64, last: u64 },
 }
 
 /// A session removed whose history its machine still keeps: the answer to

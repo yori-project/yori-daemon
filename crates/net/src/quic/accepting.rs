@@ -27,6 +27,9 @@ pub(super) struct Counts {
     /// Connections on `yori-move` that haven't taken another's place.
     pub(super) moves: usize,
     pub(super) moves_by_key: BTreeMap<PublicKey, usize>,
+    /// Connections on `yori-mic/1`, counted in their own small pool.
+    pub(super) mic_connections: usize,
+    pub(super) mic_by_key: BTreeMap<PublicKey, usize>,
 }
 
 /// What becomes of a connection attempt, by the limits.

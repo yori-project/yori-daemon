@@ -22,6 +22,8 @@ pub(super) struct Sub {
     pub(super) device: Option<Fingerprint>,
     /// Its client reads [`Change::Ports`] (`Subscriber::reads_ports`).
     pub(super) reads_ports: bool,
+    /// Its client reads microphone facts and `Happened::MicUsed` entries.
+    pub(super) reads_mic: bool,
     /// Who has access changed since it was last told: it is
     /// sent `AccessChanged`, which takes no seq. Only for an Owner of the
     /// machine.

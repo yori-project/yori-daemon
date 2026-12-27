@@ -70,6 +70,7 @@ mod key_address;
 #[expect(dead_code, reason = "frozen ahead of the client's readers of format 1, which are built next and use it")]
 pub(crate) mod legacy;
 mod machines;
+pub mod mic;
 mod options;
 pub mod orchestrate;
 mod pairing;

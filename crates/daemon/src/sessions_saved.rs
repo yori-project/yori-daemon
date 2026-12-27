@@ -46,6 +46,7 @@ impl Daemon {
             parent: started.parent,
             outlive: started.outlive,
             conversation: started.conversation.clone(),
+            mic_ready: false,
         };
         let session = place.session;
         let kept = entry.clone();

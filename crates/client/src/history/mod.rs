@@ -214,6 +214,19 @@ pub enum Happened {
         /// Who took it.
         by: Person,
     },
+    /// `by` passed their microphone into `terminal`, coalesced per 30 s window.
+    MicUsed {
+        /// Which terminal.
+        terminal: TerminalId,
+        /// Its address then.
+        address: String,
+        /// Who passed their microphone.
+        by: Person,
+        /// How many activations in the window.
+        times: u64,
+        /// When the last activation in the window happened (ms since 1970 UTC).
+        last: u64,
+    },
 }
 
 /// Some of a session's history: [`crate::Client::session_history`].

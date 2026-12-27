@@ -35,6 +35,7 @@ mod handover;
 mod history;
 mod leaving;
 mod listing;
+mod mic;
 mod orchestration;
 mod people;
 mod ports;

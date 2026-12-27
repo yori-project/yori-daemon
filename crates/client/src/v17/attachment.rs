@@ -104,6 +104,12 @@ pub(crate) enum Command {
     Look(bool),
     /// This client's person has seen the terminal's agent up to this turn.
     Seen(u64),
+    /// Request microphone pass-through on this terminal's channel.
+    MicStart(tokio::sync::oneshot::Sender<Result<yori_proto::mic::MicStarted, crate::Error>>),
+    /// Stop passing microphone audio on this terminal's channel.
+    MicStop,
+    /// Send one encoded microphone audio frame on a local Unix socket / in-process channel.
+    MicAudio(yori_proto::mic::MicAudio),
     /// Detach, and say so once the daemon has closed the channel
     /// ([`CLOSED_WAIT`] at most): a process about to exit.
     Close(tokio::sync::oneshot::Sender<()>),

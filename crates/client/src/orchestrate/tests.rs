@@ -113,6 +113,7 @@ fn moved(state: TerminalState, agent: Option<(AgentState, u64, Option<u64>)>, mo
         parent: None,
         conversation: None,
         ports: Vec::new(),
+        mic_ready: false,
     }
 }
 

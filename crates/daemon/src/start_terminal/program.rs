@@ -24,6 +24,7 @@ impl Daemon {
         if let Some(exclusion) = &launch.program.chat_exclusion {
             environment.push(exclusion.environment());
         }
+        let mic_ready = self.prepare_mic_env(place.id, &token, &mut environment).await;
         let spawn = |token: &str| launch.message(place, token, &environment);
         let request = SpawnRequest { launch: &launch, spawn: &spawn };
         let (link, id, answer, start) = self.ask_holder(place, &token, request).await?;
@@ -46,7 +47,21 @@ impl Daemon {
             None => holder::sweep::Session::of_program(started.pid),
         };
         let run = ProgramRun { link, id, start, program, cgroup: started.cgroup };
-        Ok(Spawned { shown, screen, folder, run })
+        Ok(Spawned { shown, screen, folder, run, mic_ready })
+    }
+
+    async fn prepare_mic_env(&self, terminal_id: u64, token: &str, environment: &mut Vec<(String, String)>) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(mic_home) = self.mic.helper_home() {
+            let token_hash = holder::sweep::TokenHash::of(token);
+            if self.mic.register_terminal(terminal_id, token_hash, crate::mic::host_pulse_from_env()).await {
+                environment.extend(crate::mic::env_for_terminal(&mic_home, terminal_id));
+                return true;
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (terminal_id, token, environment);
+        false
     }
 
     async fn ask_holder(

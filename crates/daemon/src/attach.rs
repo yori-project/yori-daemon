@@ -2,6 +2,8 @@
 //! attached on a channel of its own, each message on a channel, what a
 //! connection says it looks at, and a session's history.
 
+mod looking;
+
 use crate::Daemon;
 use crate::catch_up::Member;
 use crate::catch_up::send_events;
@@ -129,7 +131,18 @@ impl Daemon {
         // changes neither.) Both under the sessions' lock, as a checked end
         // decides: it never finds a watcher its asker's listing doesn't
         // have as a member.
-        let Joining { screen, history, size: (cols, rows), approximate, unreachable, ended, agent, input_mode, events } = {
+        let Joining {
+            screen,
+            history,
+            size: (cols, rows),
+            approximate,
+            unreachable,
+            ended,
+            agent,
+            input_mode,
+            mic_recording,
+            events,
+        } = {
             let mut sessions = self.sessions.lock().unwrap();
             let joining = found.watch(conn.id, conn.who(role), conn.person(), conn.keyed(), cols, rows, lines)?;
             self.stops.ending.before_joining();
@@ -148,13 +161,7 @@ impl Daemon {
         // input, `Close`) at once, and the reader must find the channel.
         let open = Channel { lane: Lane::Terminal(found.clone()), credit: credit.clone(), _task: None };
         conn.channels.lock().unwrap().insert(channel, open);
-        let tell_input_mode = conn.listed(yori_proto::capability::INPUT_MODE);
-        let member = Member {
-            id: conn.id,
-            person: conn.person(),
-            input_mode: tell_input_mode,
-            initial_mode: tell_input_mode.then_some(input_mode),
-        };
+        let member = member_for_attach(conn, input_mode, mic_recording);
         let opening = opening_messages(id, &found, (cols, rows), screen, (approximate, unreachable, agent));
         for msg in opening {
             if conn.out.send((channel, msg)).await.is_err() {
@@ -215,6 +222,7 @@ impl Daemon {
                     | ClientMsg::Data(_)
                     | ClientMsg::Looking { .. }
                     | ClientMsg::Seen { .. }
+                    | ClientMsg::MicAudio(_)
             ) {
                 return Ok(());
             }
@@ -274,9 +282,12 @@ impl Daemon {
             }
             return Ok(());
         }
+        self.on_terminal_msg(conn, channel, &t, msg).await
+    }
+
+    async fn on_terminal_msg(&self, conn: &Conn, channel: u16, t: &Arc<Terminal>, msg: ClientMsg) -> Result<()> {
         let id = msg.id();
         match msg {
-            // An error only if it can't be delivered (unreachable): a notice.
             ClientMsg::Input(bytes) => t.input(conn.id, &bytes)?,
             ClientMsg::Resize { cols, rows, .. } => {
                 let (cols, rows) = held_size(cols, rows)?;
@@ -289,6 +300,16 @@ impl Daemon {
             ClientMsg::GiveControl { to, .. } => t.give_control(conn.id, to)?,
             ClientMsg::TurnDown { by, .. } => t.turn_down(conn.id, by)?,
             ClientMsg::CancelAsk { .. } => t.cancel_ask(conn.id)?,
+            ClientMsg::MicStart { id, start } => {
+                let started = self.mic.start_mic(self, conn, t, start).await?;
+                conn.out.send((channel, ServerMsg::MicStarted { id, started })).await?;
+                return Ok(());
+            }
+            ClientMsg::MicStop { .. } => self.mic.stop_mic(t, conn.id).await,
+            ClientMsg::MicAudio(audio) => {
+                self.mic.handle_local_audio(conn.id, t, audio);
+                return Ok(());
+            }
             other => bail!("{} goes on channel 0, not a terminal's channel", other.kind()),
         }
         if let Some(id) = id {
@@ -296,91 +317,17 @@ impl Daemon {
         }
         Ok(())
     }
+}
 
-    /// `conn` says whether it looks at `t`, attached on `channel`, now: taken
-    /// at once while the connection is within [`proto::LOOKING_PER_SECOND`] a
-    /// second, else kept (the latest for the channel) until there's room. Never
-    /// answered, never refused.
-    fn looking(&self, conn: &Conn, channel: u16, t: &Arc<Terminal>, looking: bool) {
-        // Everything is decided and applied under the gate's lock (taken
-        // before the channels' and any terminal's), so a report is never
-        // left waiting with no timer to take it, and an older one is never
-        // applied after a newer (the review of PR #101).
-        let mut gate = conn.looking.lock().unwrap();
-        let now = std::time::Instant::now();
-        if gate.waiting.is_empty() && gate.room(now) {
-            gate.taken.push_back(now);
-            t.set_looking(conn.id, looking);
-            return;
-        }
-        // The latest for its channel, kept with the terminal it was for.
-        gate.waiting.insert(channel, (Arc::downgrade(t), looking));
-        if gate.timing {
-            return;
-        }
-        gate.timing = true;
-        let (id, gates, channels) = (conn.id, Arc::downgrade(&conn.looking), Arc::downgrade(&conn.channels));
-        gate.timer = Some(TaskGuard::spawn(async move {
-            loop {
-                let due = {
-                    let Some(gates) = gates.upgrade() else { return };
-                    let gate = gates.lock().unwrap();
-                    gate.taken.front().map(|t| *t + proto::timers::get().looking_period)
-                };
-                if let Some(due) = due {
-                    tokio::time::sleep_until(due.into()).await;
-                }
-                let (Some(gates), Some(channels)) = (gates.upgrade(), channels.upgrade()) else { return };
-                let mut gate = gates.lock().unwrap();
-                let now = std::time::Instant::now();
-                while gate.room(now) {
-                    let Some((channel, (terminal, looking))) = gate.waiting.pop_first() else { break };
-                    gate.taken.push_back(now);
-                    // Only to the terminal it was for, still attached on
-                    // that channel (one closed meanwhile took it away).
-                    let attached = channels.lock().unwrap().get(&channel).and_then(|c| c.terminal().cloned());
-                    if let (Some(now_there), Some(was)) = (attached, terminal.upgrade())
-                        && Arc::ptr_eq(&now_there, &was)
-                    {
-                        was.set_looking(id, looking);
-                    }
-                }
-                // Ends only with nothing waiting, deciding so under the
-                // lock a new report takes: one after this starts a timer.
-                if gate.waiting.is_empty() {
-                    gate.timing = false;
-                    return;
-                }
-            }
-        }));
-    }
-
-    /// `SessionHistory`: up to `limit` entries (at
-    /// most [`proto::MAX_HISTORY_PAGE`]) of the history of the session
-    /// `name` names (its name or `#id`, live, or the `#id` of one removed
-    /// whose history is kept) before entry `before`, oldest first, and
-    /// whether older ones are kept. Owners of the machine only: anyone else
-    /// is refused as for a session they may not see, saying nothing of it.
-    pub(crate) fn session_history(
-        &self,
-        conn: &Conn,
-        name: &str,
-        before: Option<u64>,
-        limit: u32,
-    ) -> Result<(Vec<proto::HistoryEntry>, bool)> {
-        let unknown = || anyhow::anyhow!("no session called {name:?}");
-        if !conn.grant.owns_machine() {
-            return Err(unknown());
-        }
-        let live = self.sessions.lock().unwrap().find(name, |_| true).map(|s| s.id);
-        let id = match live {
-            Ok(id) => id,
-            Err(e) => match proto::parse_id(name) {
-                Some(id) if self.history.known(id).is_some_and(|(_, ended)| ended) => id,
-                _ => return Err(e),
-            },
-        };
-        let limit = usize::try_from(limit.min(proto::MAX_HISTORY_PAGE)).unwrap_or(0);
-        Ok(self.history.page(id, before, limit).unwrap_or_default())
+fn member_for_attach(conn: &Conn, input_mode: yori_proto::InputMode, mic_recording: bool) -> Member {
+    let tell_input_mode = conn.listed(yori_proto::capability::INPUT_MODE);
+    let tell_mic = conn.listed(yori_proto::capability::MIC);
+    Member {
+        id: conn.id,
+        person: conn.person(),
+        input_mode: tell_input_mode,
+        initial_mode: tell_input_mode.then_some(input_mode),
+        mic: tell_mic,
+        initial_mic_recording: tell_mic && mic_recording,
     }
 }

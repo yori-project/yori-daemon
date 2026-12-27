@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Microphone pass-through (M10i): control messages on a terminal's channel
+// and framed local audio. Remote audio travels over `yori-mic/1` QUIC
+// datagrams using the stream id and token returned by `MicStarted`.
+
+enum MicCodec {
+  MIC_CODEC_UNSPECIFIED = 0;
+  MIC_CODEC_OPUS = 1;
+}
+
+enum MicStopReason {
+  MIC_STOP_REASON_UNSPECIFIED = 0;
+  MIC_STOP_REASON_CONTROL_MOVED = 1;
+  MIC_STOP_REASON_ROLE_CHANGED = 2;
+  MIC_STOP_REASON_TAKEN_OVER = 3;
+  MIC_STOP_REASON_TERMINAL_ENDED = 4;
+  MIC_STOP_REASON_HELPER_UNAVAILABLE = 5;
+  MIC_STOP_REASON_STREAM_LOST = 6;
+}
+
+// Start passing the client's microphone into this channel's terminal.
+// Answered `MicStarted` or refused.
+message MicStart {
+  MicCodec codec = 1;
+  uint32 sample_rate = 2;
+  uint32 channels = 3;
+}
+
+// Stop passing the microphone on this channel. Answered `Done`.
+message MicStop {}
+
+// One encoded audio frame over a local Unix socket or in-process transport.
+// No id and no answer.
+message MicAudio {
+  uint64 stream_id = 1;
+  uint32 seq = 2;
+  bytes payload = 3;
+}
+
+// The daemon authorized microphone pass-through for this channel's terminal.
+message MicStarted {
+  uint64 stream_id = 1;
+  // 32-byte secret bound to `(peer_key, stream_id)` for `yori-mic/1`.
+  bytes token = 2;
+  uint64 control_generation = 3;
+  // Whether `libasound_module_pcm_pulse.so` is present on this machine.
+  bool alsa_pulse_plugin = 4;
+  // Whether another person currently holds an Editor role on this machine.
+  bool shared_machine_editors = 5;
+}
+
+// Sent on the terminal's channel when the daemon revokes an active mic stream.
+message MicStopped {
+  MicStopReason reason = 1;
+}
+
+// Sent on the terminal's channel to `"mic"`-capable attached peers when
+// uncorked capture stream presence changes.
+message MicRecording {
+  bool recording = 1;
+}

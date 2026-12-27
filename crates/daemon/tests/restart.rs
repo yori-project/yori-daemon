@@ -2435,6 +2435,7 @@ async fn a_refused_kept_start_never_comes_back_after_a_crash_nor_does_one_left_p
         parent: None,
         outlive: false,
         conversation: None,
+        mic_ready: false,
     };
     let session = state::SessionRecord { id: 0x99, name: "tmp".into(), terminals: vec![pending] };
     state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![session] }, &mut Default::default()).unwrap();
@@ -3243,6 +3244,7 @@ async fn a_holder_that_hangs_up_before_saying_where_its_terminals_started_is_rea
         parent: None,
         outlive: false,
         conversation: Some(c.clone()),
+        mic_ready: false,
     };
     let record = state::SessionRecord { id: 0x0000_0000_0000_0a0a, name: "work".into(), terminals: vec![entry] };
     state::save_sessions(&home.0, &state::SessionsFile { sessions: vec![record] }, &mut Default::default()).unwrap();

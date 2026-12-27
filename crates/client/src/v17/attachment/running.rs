@@ -44,6 +44,7 @@ pub(crate) async fn open(core: Arc<Core>, terminal: String, size: Size, history:
         events: events_tx,
         fed: fed.clone(),
         open: open.clone(),
+        pending_mic_start: None,
     };
     let (channel, now) = running.opened(&link, opening);
     grant(&channel, now).await;
@@ -76,6 +77,8 @@ struct Running {
     /// How the machine is doing: keys typed while it isn't answering are
     /// kept here, merged, until it is heard again.
     state: watch::Receiver<MachineState>,
+    /// In-flight `MicStart` request awaiting `MicStarted` or `Error` on this channel.
+    pending_mic_start: Option<(u64, tokio::sync::oneshot::Sender<Result<yori_proto::mic::MicStarted, Error>>)>,
 }
 
 /// Wait until `at`, if there is one (never otherwise).
@@ -251,9 +254,13 @@ impl Running {
     /// for the app.
     async fn take_message(&mut self, msg: Option<ServerMsg>, channel: &Channel, keys: &mut Keys) -> Step {
         let Some(msg) = msg else {
+            self.fail_pending_mic(Error::Disconnected);
             self.open.set(None);
             return Step::Lost;
         };
+        if self.resolve_pending_mic(&msg) {
+            return Step::Carry;
+        }
         let (events, after) = self.mapper.message(msg);
         let mut now = 0;
         for event in events {
@@ -273,11 +280,37 @@ impl Running {
             // Closed without being asked: the session was left,
             // or taken away, saying why.
             After::Closed => {
+                self.fail_pending_mic(Error::Closed);
                 self.open.closed();
                 self.pending.push(Event::Detached(self.mapper.notice.take()));
                 *keys = Keys::default();
                 Step::Ending
             }
+        }
+    }
+
+    fn resolve_pending_mic(&mut self, msg: &ServerMsg) -> bool {
+        let Some((wait_id, _)) = self.pending_mic_start.as_ref() else { return false };
+        match msg {
+            ServerMsg::MicStarted { id, started } if id == wait_id => {
+                if let Some((_, reply)) = self.pending_mic_start.take() {
+                    let _ = reply.send(Ok(started.clone()));
+                }
+                true
+            }
+            ServerMsg::Error { id: Some(id), message } if id == wait_id => {
+                if let Some((_, reply)) = self.pending_mic_start.take() {
+                    let _ = reply.send(Err(Error::Refused(message.clone())));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn fail_pending_mic(&mut self, error: Error) {
+        if let Some((_, reply)) = self.pending_mic_start.take() {
+            let _ = reply.send(Err(error));
         }
     }
 }

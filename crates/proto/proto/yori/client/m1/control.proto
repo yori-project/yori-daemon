@@ -61,6 +61,8 @@ message Present {
   bool you = 9;
   // Where their ask is in the driver's queue, from 0.
   optional uint32 ask_order = 10;
+  // Passing a live microphone into this terminal now.
+  bool mic = 11;
 }
 
 // Member `by` asks the driver for control: to every connection of the

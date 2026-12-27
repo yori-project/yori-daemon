@@ -842,6 +842,9 @@ pub struct TerminalInfo {
     /// alone, none to anyone else.
     #[prost(message, repeated, tag = "18")]
     pub ports: ::prost::alloc::vec::Vec<Port>,
+    /// Spawned with Yori's virtual microphone environment.
+    #[prost(bool, tag = "19")]
+    pub mic_ready: bool,
 }
 impl ::prost::Name for TerminalInfo {
     const NAME: &'static str = "TerminalInfo";
@@ -2516,6 +2519,9 @@ pub struct Present {
     /// Where their ask is in the driver's queue, from 0.
     #[prost(uint32, optional, tag = "10")]
     pub ask_order: ::core::option::Option<u32>,
+    /// Passing a live microphone into this terminal now.
+    #[prost(bool, tag = "11")]
+    pub mic: bool,
 }
 impl ::prost::Name for Present {
     const NAME: &'static str = "Present";
@@ -4210,7 +4216,7 @@ impl ::prost::Name for HistoryEntry {
 pub struct Happened {
     #[prost(
         oneof = "happened::What",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19"
     )]
     pub what: ::core::option::Option<happened::What>,
 }
@@ -4568,6 +4574,31 @@ pub mod happened {
             "/yori.client.m1.Happened.TakenPrivate".into()
         }
     }
+    /// `by` passed their microphone into `terminal` (`times` activations in a
+    /// coalescing window, first at entry's `at`, last at `last`).
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct MicUsed {
+        #[prost(uint64, tag = "1")]
+        pub terminal: u64,
+        #[prost(string, tag = "2")]
+        pub address: ::prost::alloc::string::String,
+        #[prost(message, optional, tag = "3")]
+        pub by: ::core::option::Option<super::Person>,
+        #[prost(uint64, tag = "4")]
+        pub times: u64,
+        #[prost(uint64, tag = "5")]
+        pub last: u64,
+    }
+    impl ::prost::Name for MicUsed {
+        const NAME: &'static str = "MicUsed";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Happened.MicUsed".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Happened.MicUsed".into()
+        }
+    }
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum What {
         #[prost(message, tag = "1")]
@@ -4612,6 +4643,9 @@ pub mod happened {
         /// No longer recorded: read back from a history written before.
         #[prost(message, tag = "18")]
         TakenPrivate(TakenPrivate),
+        /// `by` passed their microphone into `terminal`, coalesced per window.
+        #[prost(message, tag = "19")]
+        MicUsed(MicUsed),
     }
 }
 impl ::prost::Name for Happened {
@@ -8573,7 +8607,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8805,6 +8839,13 @@ pub mod to_daemon {
         BrowserCdpFrame(super::BrowserCdpFrame),
         #[prost(message, tag = "515")]
         BrowserCdpClose(super::BrowserCdpClose),
+        /// Microphone pass-through (block 560..609): on a terminal's channel.
+        #[prost(message, tag = "560")]
+        MicStart(super::MicStart),
+        #[prost(message, tag = "561")]
+        MicStop(super::MicStop),
+        #[prost(message, tag = "562")]
+        MicAudio(super::MicAudio),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -8827,7 +8868,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -9092,6 +9133,13 @@ pub mod from_daemon {
         BrowserCdpFrame(super::BrowserCdpFrame),
         #[prost(message, tag = "515")]
         BrowserCdpClose(super::BrowserCdpClose),
+        /// Microphone pass-through (block 560..609): on a terminal's channel.
+        #[prost(message, tag = "560")]
+        MicStarted(super::MicStarted),
+        #[prost(message, tag = "561")]
+        MicStopped(super::MicStopped),
+        #[prost(message, tag = "562")]
+        MicRecording(super::MicRecording),
     }
 }
 impl ::prost::Name for FromDaemon {
@@ -9106,3 +9154,4 @@ impl ::prost::Name for FromDaemon {
 }
 include!("yori.client.m1.agent_handover.rs");
 include!("yori.client.m1.agent_tools.rs");
+include!("yori.client.m1.mic.rs");
