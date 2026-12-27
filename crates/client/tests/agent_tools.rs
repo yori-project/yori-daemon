@@ -1,0 +1,67 @@
+//! Live delivery across real connections, including a reconnect.
+
+use crate::support::{Machine, eventually, within};
+use std::time::Duration;
+use yori_client::{Connection, Feature, OpenAsked, OpenChanges, OpenFile, OpenInApp, OpenPlacement};
+
+#[tokio::test]
+async fn only_opted_in_apps_receive_live_requests_and_reconnects_opt_in_again() {
+    let m = Machine::new();
+    let cli = m.connect("cli").await;
+    let app = m.connect("app").await;
+    let old = m.connect_as_0_1_1("old").await;
+    assert!(app.can(Feature::AgentTools));
+    assert!(!old.can(Feature::AgentTools));
+    let target = OpenInApp::Changes(OpenChanges { folder: "/".into(), ..Default::default() });
+    assert!(
+        old.open_in_app(target.clone())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains(yori_proto::capability::AGENT_TOOLS_SINCE)
+    );
+    assert_eq!(cli.open_in_app(target.clone()).await.unwrap(), 0);
+    let mut first = app.app_actions().await.unwrap();
+    let other = m.connect("second").await;
+    let mut second = other.app_actions().await.unwrap();
+    assert_eq!(cli.open_in_app(target.clone()).await.unwrap(), 2);
+    let event = OpenAsked { terminal_id: None, target: target.clone() };
+    for stream in [&mut first, &mut second] {
+        assert_eq!(within("an open", stream.next()).await, Some(event.clone()));
+    }
+    let said = m.yori(&["open", "/bin/sh:2-5:4", "--split", "--background", "--json"]);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&said).unwrap()["delivered_to"], 2);
+    let file = OpenFile {
+        path: "/bin/sh".into(),
+        line: Some(2),
+        end_line: Some(5),
+        column: Some(4),
+        placement: OpenPlacement::Split,
+        focus: Some(false),
+    };
+    assert_eq!(within("a file", first.next()).await.unwrap().target, OpenInApp::File(file));
+    let said = m.yori(&["diff", "/bin/sh", "--tab", "--focus"]);
+    assert!(said.contains("told 2 apps"));
+    let changes = OpenChanges {
+        folder: "/bin".into(),
+        file: Some("/bin/sh".into()),
+        placement: OpenPlacement::Tab,
+        focus: Some(true),
+    };
+    assert_eq!(within("changes", first.next()).await.unwrap().target, OpenInApp::Changes(changes));
+    let mut connection = app.connection();
+    m.restart();
+    while !matches!(connection.now(), Connection::Serving { nth: 2 }) {
+        within("reconnected", connection.next()).await.unwrap();
+    }
+    eventually(Duration::from_secs(5), async || {
+        let count = cli.open_in_app(target.clone()).await;
+        if count == Ok(2) { Ok(()) } else { Err(count) }
+    })
+    .await
+    .unwrap();
+    assert_eq!(within("an open after restart", first.next()).await, Some(event.clone()));
+    assert_eq!(within("no previous opens", second.next()).await, Some(event));
+    app.close().await;
+    assert_eq!(within("closed", first.next()).await, None);
+}

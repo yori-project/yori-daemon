@@ -5,6 +5,7 @@
 //! code. A new file is a new `mod` line here; without it the file isn't
 //! built.
 
+mod agent_tools;
 mod chat;
 mod checked_end;
 mod connection;

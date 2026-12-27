@@ -15,6 +15,9 @@
 # own.
 set -euo pipefail
 
+# A scratch daemon must never see the terminal token of the developer running the suite.
+unset YORI_TERMINAL_TOKEN
+
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$repo"
 

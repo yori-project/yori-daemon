@@ -3,7 +3,7 @@
 
 use super::{Ended, MOST_WAIT, client, failed, listed, needs_word, println_unless_json, refusal, state_word, usage};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use yori_client::orchestrate::{self, Refusal, Waited};
 use yori_client::{Client, TerminalId, TerminalState};
 
@@ -36,7 +36,7 @@ pub async fn wait(
         }
     }
     let ids: Vec<TerminalId> = waited_on.iter().map(|(id, _)| id.clone()).collect();
-    let outcomes = match c.wait(&ids, Duration::from_secs(timeout)).await {
+    let outcomes = match super::operations::wait(&c, &ids, timeout).await {
         Ok(o) => o,
         Err(e) => return failed(&e, ""),
     };

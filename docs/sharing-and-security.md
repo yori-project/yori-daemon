@@ -645,6 +645,9 @@ What the port here opens to is what matters:
 
 | Threat | Mitigation |
 |---|---|
+| An agent strips its terminal token and gains local Owner access through MCP (C1) | Require a live daemon `Caller` at startup and before each list or call, pinned to that connection. Otherwise expose zero tools and refuse calls. |
+| An agent bypasses shell approval through MCP (C2) | Default discovery and dispatch permit only display and status tools. Execution, typing, screen reads and waiting require explicit `--orchestrate`. Setup grants no approvals. |
+| A member, paired machine or runaway helper triggers unwanted opens | Only local machine Owners may ask. Recheck grants at delivery. Each terminal gets four opens, refilling one per second, and the machine gets sixteen, refilling four per second. Only opted-in Owners receive paths. No logging or session history. |
 | A stranger on the LAN connects | Unknown keys are refused after the handshake on `yori`, before anything is served; `yori-pair` is refused unless a pairing window is open (or a key code is live); handshake limits; no early data. |
 | A man in the middle when pairing | The code comes from an exchange that commits first and is bound to each TLS session's exported keying material: two sessions show two codes; both people confirm; in a window an owner opens on purpose, three tries that show a code and ten that break off before. An invite takes three joins, each written down before its joiner can work the code out. |
 | A paired server is compromised | Pairing is one way by default: it can't reach the machine that paired with it. The SSH bootstrap is one way too. |

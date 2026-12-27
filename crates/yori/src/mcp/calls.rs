@@ -1,0 +1,149 @@
+//! Tool arguments are decoded before any operation. No shell or stdin expansion.
+
+use crate::orchestrate::operations::{self, Failure, Outcome};
+use anyhow::{Context as _, Result, anyhow, ensure};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::Path;
+use yori_client::{
+    Client, OpenChanges, OpenFile, OpenInApp, OpenPlacement, agents,
+    orchestrate::{Run, Waited},
+};
+
+const MAX_WAIT: u64 = 45;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Call {
+    OpenFile {
+        path: String,
+        line: Option<u32>,
+        end_line: Option<u32>,
+        column: Option<u32>,
+        placement: Option<Placement>,
+        focus: Option<bool>,
+    },
+    OpenChanges {
+        folder: String,
+        file: Option<String>,
+        placement: Option<Placement>,
+        focus: Option<bool>,
+    },
+    ListAgents {},
+    ListPorts {},
+    RunHelper {
+        command: Vec<String>,
+        name: Option<String>,
+        cwd: Option<String>,
+    },
+    ReadTerminal {
+        terminal: String,
+        history: Option<u32>,
+    },
+    SendText {
+        terminal: String,
+        text: String,
+        enter: Option<bool>,
+    },
+    SendKeys {
+        terminal: String,
+        keys: Vec<String>,
+    },
+    WaitTerminal {
+        terminal: String,
+        timeout: Option<u64>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Placement {
+    Split,
+    Tab,
+}
+
+fn hint(value: Option<Placement>) -> OpenPlacement {
+    match value {
+        Some(Placement::Split) => OpenPlacement::Split,
+        Some(Placement::Tab) => OpenPlacement::Tab,
+        None => OpenPlacement::Unspecified,
+    }
+}
+
+pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
+    let name = params["name"].as_str().context("expected a tool name")?;
+    let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    ensure!(args.is_object(), "expected tool arguments");
+    let call: Call = serde_json::from_value(json!({(name):args}))?;
+    match call {
+        Call::OpenFile { path, line, end_line, column, placement, focus } => {
+            absolute(&path)?;
+            let f = OpenFile { path, line, end_line, column, placement: hint(placement), focus };
+            Ok(crate::open::report(c.open_in_app(OpenInApp::File(f)).await?))
+        }
+        Call::OpenChanges { folder, file, placement, focus } => {
+            absolute(&folder)?;
+            if let Some(file) = &file {
+                absolute(file)?;
+            }
+            let changes = OpenChanges { folder, file, placement: hint(placement), focus };
+            Ok(crate::open::report(c.open_in_app(OpenInApp::Changes(changes)).await?))
+        }
+        Call::ListAgents {} => {
+            let mut rows = agents::rows(&c.sessions_now(), None);
+            agents::by_urgency(&mut rows);
+            Ok(json!({"agents":rows.iter().map(crate::orchestrate::agents::row_json).collect::<Vec<_>>()}))
+        }
+        Call::ListPorts {} => Ok(json!({"ports":c.ports().await?})),
+        other => orchestrate(c, other).await,
+    }
+}
+
+async fn orchestrate(c: &Client, call: Call) -> Result<Value> {
+    match call {
+        Call::RunHelper { command, name, cwd } => {
+            if let Some(path) = &cwd {
+                absolute(path)?;
+            }
+            let run = Run { command, name, folder: cwd.map(Into::into), outlive: false };
+            let ran = answer(operations::run(c, run).await, "")?;
+            Ok(json!({"address":ran.helper.address,"id":ran.helper.id.as_str(),"parent":ran.parent.address}))
+        }
+        Call::ReadTerminal { terminal, history } => {
+            let text = answer(operations::read(c, &terminal, history.unwrap_or_default()).await, &terminal)?;
+            Ok(
+                json!({"lines":text.lines,"history":text.history,"cursor":text.cursor,"agent":text.agent.as_ref().map(crate::orchestrate::agent_json)}),
+            )
+        }
+        Call::SendText { terminal, text, enter } => {
+            answer(operations::send(c, &terminal, text, enter.unwrap_or(true)).await, &terminal)?;
+            Ok(json!({"sent":true}))
+        }
+        Call::SendKeys { terminal, keys } => {
+            answer(operations::keys(c, &terminal, &keys).await, &terminal)?;
+            Ok(json!({"sent":true}))
+        }
+        Call::WaitTerminal { terminal, timeout } => {
+            let id = c.terminal(&terminal).context("terminal not found")?.id;
+            let seconds = timeout.unwrap_or(MAX_WAIT).min(MAX_WAIT);
+            ensure!(seconds > 0, "timeout must be positive");
+            let outcomes = operations::wait(c, &[id], seconds).await?;
+            let (_, result) = outcomes.first().context("missing wait result")?;
+            Ok(json!({"outcome":result.outcome(),"still_running":*result==Waited::TimedOut}))
+        }
+        _ => unreachable!("status and display tools dispatched separately"),
+    }
+}
+
+fn answer<T>(outcome: Outcome<T>, terminal: &str) -> Result<T> {
+    outcome.map_err(|why| match why {
+        Failure::Usage(message) => anyhow!(message),
+        Failure::Refused(r) => anyhow!(r.words(terminal)),
+        Failure::Client(e) => e.into(),
+    })
+}
+
+fn absolute(path: &str) -> Result<()> {
+    ensure!(Path::new(path).is_absolute(), "MCP requires an absolute path");
+    Ok(())
+}

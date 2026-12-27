@@ -185,3 +185,64 @@ invites (sessions.md, The session history).
   control: refused while another person drives. Built.
 - The session history records which terminal (and which person's
   agent) typed into which, how many times a minute, never what. Built.
+
+## Agent tools
+
+Run the commands on the machine holding the files. For a paired server
+this means inside a terminal on that server. Each listening Owner app
+receives the request over its own connection and decides where to display
+it. The optional terminal id lets the app place a split beside the agent.
+A reported delivery counts an app connection that accepted the request
+into its queue. Nothing confirms that a viewer appeared.
+
+### MCP
+
+Use `yori mcp` over stdio from the terminal. It speaks one JSON-RPC 2.0
+object per line. Initialize negotiates 2025-11-25, 2025-06-18, 2025-03-26
+or 2024-11-05, offering the newest supported version for an unknown one.
+The server accepts the initialized notification, ping, tools/list,
+tools/call and cancellation by request id. Up to 32 calls can be pending.
+Input is limited to 1 MiB per line. Keep ids unique and match answers by
+id. Cancelling a call cannot undo work the daemon already accepted.
+
+Without a live terminal the list is empty and calls are refused, including
+with `--orchestrate`. Start a fresh server if its daemon connection ends.
+The default tools are `open_file` (absolute path, optional line, end_line
+and column), `open_changes` (absolute folder, optional absolute file),
+`list_agents` and `list_ports`. Both opens accept placement (`split` or
+`tab`) and focus (true or false). A successful call returns structured
+content and a text copy. A failed tool reports `isError`.
+
+Only enable `yori mcp --orchestrate` for an agent you trust to run
+commands and read screens. It adds `run_helper` (command as an argument
+array, optional name and absolute cwd), `read_terminal` (optional history),
+`send_text` (literal text including `-`, enter defaults to true),
+`send_keys` (array of key names) and `wait_terminal`. The latter four take
+a terminal address. Wait again on `still_running: true`. Each timeout is
+in seconds, capped at 45. The same daemon permissions apply as in the CLI.
+
+### Setup
+
+Preview with `yori setup-agents --dry-run`. Setup is explicit and local.
+The app can use `yori_client::agent_setup::Setup::apply` on a blocking
+worker with the stable CLI binary path. The shared guard requires the real
+home and default daemon, app and config folders. No connect or startup
+step writes these files.
+
+To support another agent, describe its installed directory, optional
+override and executable, instruction path and optional JSON or TOML
+server path in the client setup catalog. Require an executable when a
+shared folder alone cannot identify the agent. Test with an isolated home.
+Keep product names and paths in the catalog (D24).
+
+Setup replaces balanced `yori-tools` and older `yori-helpers` blocks.
+It registers the default server without changing approvals. Environment
+references keep terminal tokens and home values out of the file. Check
+`tools/list` in a live terminal to verify the agent passed them through.
+A working command path, disabled flags, extra environment entries, key
+order, modes and symlinks survive. JSON with comments and unrecognised
+entries are skipped. A changed file is replaced atomically after checking
+its target, mode, modification time and bytes again. Changes detected
+during setup are reported for retry. A writer racing the final rename
+cannot be excluded. Each file is independent. Remove managed content with
+`yori setup-agents --remove`.

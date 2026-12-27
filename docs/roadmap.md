@@ -129,6 +129,8 @@ local Windows daemon.
 
 ## M10g — Agent tools ([gate](gates/M10g.md), locked 2026-12-27)
 
+[Reviewed design](designs/agent-tools.md) · [Scenario S-183](engineering/scenarios.md)
+
 - **T10g.1 Protocol, daemon broadcast and client SDK**: `agent-tools`
   capability, `OpenInApp` / `WatchAppActions` / `OpenAsked` messages,
   Owner-only local authority, per-terminal and machine-wide rate limits,

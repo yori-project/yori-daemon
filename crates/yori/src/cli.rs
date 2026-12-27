@@ -3,6 +3,7 @@
 //! order `yori help` lists them, and each group runs its own commands.
 
 mod access_command;
+mod agent_tools;
 mod file_command;
 mod forward_command;
 mod invite_command;
@@ -63,6 +64,8 @@ pub(super) enum Command {
     RememberChat,
     #[command(flatten)]
     Orchestrate(OrchestrateCommand),
+    #[command(flatten)]
+    AgentTools(agent_tools::AgentTools),
     #[command(flatten)]
     Terminal(TerminalCommand),
     #[command(flatten)]

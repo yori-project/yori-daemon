@@ -40,8 +40,8 @@ release before an unsupported open.
 
 1. Verify transport, live starter and machine grant before file lookup.
    Reject unknown tokens for these operations without changing other calls.
-   Check for a regular file or existing Changes folder on a blocking worker, allow a deleted file
-   selection within Changes. Recheck authority after I/O and at delivery,
+   Check for a regular file or existing Changes folder on a blocking
+   worker. Allow a deleted file selection within Changes. Recheck authority after I/O and at delivery,
    including revocation for keyed Owners. Serialize rate accounting and
    fan-out. Drop excess requests on each full queue without Missed.
 2. CLI resolves against cwd and tries literal names before position suffixes.

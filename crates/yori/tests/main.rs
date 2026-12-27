@@ -10,6 +10,7 @@
 mod connect;
 mod daemon;
 mod limits;
+mod mcp;
 mod orchestrate;
 mod ports;
 mod relay;

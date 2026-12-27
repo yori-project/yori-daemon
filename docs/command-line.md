@@ -1790,6 +1790,22 @@ falls back to the current thing: each refusal says why and changes nothing.
   keep --off …` unmarks it; a `lost (kept)` one
   unmarked leaves the list and never comes back.
 
+## Agent tools
+
+- `yori open <path[:line[-end_line][:col]]>` asks for a file viewer. A
+  literal existing name wins over a position suffix. Positions start at 1.
+- `yori diff [path]` asks for Changes in a folder (default `.`) or for a
+  file in its parent folder. Both commands resolve relative paths in the
+  current folder and accept `--split` or `--tab`, `--focus` or
+  `--background`, and `--json`. Zero listeners is success. `delivered_to`
+  counts apps told, without confirmation of opening.
+- `yori mcp [--orchestrate]` serves [agent tools](agents.md#agent-tools)
+  over stdio. Without a live terminal it offers no tools. Only the flag
+  enables helper execution, screen reads, typing and waiting.
+- `yori setup-agents [--dry-run] [--remove] [--json]` installs, previews
+  or removes managed agent instructions and server entries. It reports
+  each file separately and refuses a scratch setup. See [setup](agents.md#setup).
+
 ## The command line: orchestration
 
 Status: **Built** (agents.md, Orchestration).

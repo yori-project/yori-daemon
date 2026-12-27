@@ -13,7 +13,9 @@
 //! time). `--json` prints one object on stdout when the command ends;
 //! words for people go to stderr.
 
-mod agents;
+pub(crate) mod agents;
+pub(crate) mod operations;
+use operations::Failure;
 mod wait;
 
 pub use agents::agents;
@@ -23,7 +25,7 @@ use crate::machines::Target;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::time::Duration;
-use yori_client::orchestrate::{self, Keys, Refusal};
+use yori_client::orchestrate::{self, Refusal};
 use yori_client::{Client, Error, Terminal, TerminalId};
 
 /// How long `yori wait` waits when it isn't told.
@@ -109,6 +111,14 @@ fn listed(c: &Client, address: &str) -> Option<(Terminal, String)> {
     Some((t, shown))
 }
 
+fn report(e: Failure, address: &str, id: Option<&TerminalId>) -> Ended {
+    match e {
+        Failure::Usage(why) => usage(why),
+        Failure::Client(e) => failed(&e, address),
+        Failure::Refused(r) => refusal(&r, address, id),
+    }
+}
+
 /// `yori run`.
 pub struct Run {
     pub name: Option<String>,
@@ -120,9 +130,6 @@ pub struct Run {
 }
 
 pub async fn run(ask: Run, dials: &yori_client::Dials) -> Ended {
-    if ask.command.is_empty() {
-        return usage("say what the helper runs: yori run [--task TEXT] -- <command>…");
-    }
     let c = match client(None, dials).await {
         Ok(c) => c,
         Err(e) => return e,
@@ -132,12 +139,13 @@ pub async fn run(ask: Run, dials: &yori_client::Dials) -> Ended {
         Some(f) => Some(f),
         None => std::env::current_dir().ok(),
     };
-    let ran = c.run(orchestrate::Run { name: ask.name, command: ask.command, folder, outlive: ask.outlive }).await;
+    let ran =
+        operations::run(&c, orchestrate::Run { name: ask.name, command: ask.command, folder, outlive: ask.outlive })
+            .await;
     let ran = match ran {
-        Ok(Ok(ran)) => ran,
-        Ok(Err(Refusal::NotInTerminal)) => return usage(Refusal::NotInTerminal.words("")),
-        Ok(Err(r)) => return refusal(&r, "", None),
-        Err(e) => return failed(&e, ""),
+        Ok(ran) => ran,
+        Err(Failure::Refused(Refusal::NotInTerminal)) => return usage(Refusal::NotInTerminal.words("")),
+        Err(e) => return report(e, "", None),
     };
     let (address, id) = (ran.helper.address.clone(), ran.helper.id.clone());
     let mut object = json!({
@@ -200,9 +208,6 @@ pub async fn send(on: Option<&str>, address: &str, text: &str, enter: bool, dial
         }
         t => t.to_string(),
     };
-    if text.len() > yori_proto::MAX_SEND {
-        return usage(format!("at most {} bytes are sent at once", yori_proto::MAX_SEND));
-    }
     let c = match client(on, dials).await {
         Ok(c) => c,
         Err(e) => return e,
@@ -211,28 +216,20 @@ pub async fn send(on: Option<&str>, address: &str, text: &str, enter: bool, dial
         Some((t, shown)) => (Some(t.id), shown),
         None => (None, address.to_string()),
     };
-    match c.send(address, text, enter).await {
-        Ok(Ok(())) => {
+    match operations::send(&c, address, text, enter).await {
+        Ok(()) => {
             println_unless_json(&format!("sent to {shown}"));
             Ended {
                 code: 0,
                 json: json!({ "outcome": "ok", "address": shown, "id": id.as_ref().map(TerminalId::as_str) }),
             }
         }
-        Ok(Err(r)) => refusal(&r, &shown, id.as_ref()),
-        Err(e) => failed(&e, &shown),
+        Err(e) => report(e, &shown, id.as_ref()),
     }
 }
 
 /// `yori keys`.
 pub async fn keys(on: Option<&str>, address: &str, names: &[String], dials: &yori_client::Dials) -> Ended {
-    if names.is_empty() {
-        return usage("say which keys to press: yori keys <terminal> enter esc ctrl-c");
-    }
-    let keys = match Keys::parse(names) {
-        Ok(k) => k,
-        Err(e) => return usage(e),
-    };
     let c = match client(on, dials).await {
         Ok(c) => c,
         Err(e) => return e,
@@ -241,16 +238,15 @@ pub async fn keys(on: Option<&str>, address: &str, names: &[String], dials: &yor
         Some((t, shown)) => (Some(t.id), shown),
         None => (None, address.to_string()),
     };
-    match c.keys(address, keys).await {
-        Ok(Ok(())) => {
+    match operations::keys(&c, address, names).await {
+        Ok(()) => {
             println_unless_json(&format!("pressed {} in {shown}", names.join(" ")));
             Ended {
                 code: 0,
                 json: json!({ "outcome": "ok", "address": shown, "id": id.as_ref().map(TerminalId::as_str) }),
             }
         }
-        Ok(Err(r)) => refusal(&r, &shown, id.as_ref()),
-        Err(e) => failed(&e, &shown),
+        Err(e) => report(e, &shown, id.as_ref()),
     }
 }
 
@@ -264,10 +260,9 @@ pub async fn read(on: Option<&str>, address: &str, history: u32, dials: &yori_cl
         Some((t, shown)) => (Some(t.id), shown),
         None => (None, address.to_string()),
     };
-    let text = match c.read(address, history.min(yori_proto::MAX_HISTORY_LINES)).await {
-        Ok(Ok(text)) => text,
-        Ok(Err(r)) => return refusal(&r, &shown, id.as_ref()),
-        Err(e) => return failed(&e, &shown),
+    let text = match operations::read(&c, address, history).await {
+        Ok(text) => text,
+        Err(e) => return report(e, &shown, id.as_ref()),
     };
     if !JSON.load(std::sync::atomic::Ordering::Relaxed) {
         for line in text.history.iter().chain(&text.lines) {
@@ -295,7 +290,7 @@ pub async fn read(on: Option<&str>, address: &str, history: u32, dials: &yori_cl
 }
 
 /// An agent's status in `--json`.
-fn agent_json(a: &yori_client::Agent) -> Value {
+pub(crate) fn agent_json(a: &yori_client::Agent) -> Value {
     json!({
         "state": state_word(a.state),
         "needs": a.needs.map(needs_word),

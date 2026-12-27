@@ -22,7 +22,9 @@ mod join;
 mod kill;
 mod ls;
 mod machines;
+mod mcp;
 mod newer_release;
+mod open;
 mod orchestrate;
 mod pair;
 mod ports;
@@ -126,6 +128,7 @@ async fn run(
         Command::New(new) => new.run(dials, saying).await,
         Command::RememberChat => remember_chat().await,
         Command::Orchestrate(asked) => asked.run(dials).await,
+        Command::AgentTools(asked) => asked.run(dials).await,
         Command::Terminal(asked) => asked.run(dials, saying).await,
         Command::Upkeep(asked) => asked.run(dials).await,
         Command::Remote(asked) => asked.run(dials).await,

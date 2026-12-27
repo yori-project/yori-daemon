@@ -72,7 +72,7 @@ async fn listed_machines(on: Option<&str>, all: bool, dials: &yori_client::Dials
 }
 
 /// One row in `--json`.
-fn row_json(r: &yori_client::agents::Row) -> Value {
+pub(crate) fn row_json(r: &yori_client::agents::Row) -> Value {
     json!({
         "state": r.state.value(),
         "line": r.line,
