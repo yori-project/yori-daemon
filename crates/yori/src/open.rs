@@ -22,9 +22,7 @@ fn position<'a>(path: &'a str, file: &mut OpenFile) -> Result<&'a str> {
         return Ok(path);
     }
     let (name, range) = match base.rsplit_once(':') {
-        Some((name, range))
-            if numeric(range) && last.bytes().all(|b| b.is_ascii_digit()) && !absolute(base)?.try_exists()? =>
-        {
+        Some((name, range)) if has_column(base, range, last)? => {
             file.column = Some(last.parse().context("invalid column")?);
             (name, range)
         }
@@ -32,6 +30,11 @@ fn position<'a>(path: &'a str, file: &mut OpenFile) -> Result<&'a str> {
     };
     apply_range(file, range)?;
     Ok(name)
+}
+
+fn has_column(base: &str, range: &str, last: &str) -> Result<bool> {
+    // An existing base takes the final number as its line, even when its name ends in digits.
+    Ok(numeric(range) && last.bytes().all(|b| b.is_ascii_digit()) && !absolute(base)?.try_exists()?)
 }
 
 fn apply_range(file: &mut OpenFile, range: &str) -> Result<()> {
