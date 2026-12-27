@@ -121,7 +121,10 @@ impl Events {
         if let Value::Object(fields) = fields {
             object.extend(fields);
         }
-        let mut line = Value::Object(object).to_string();
+        // Keep the published event format independent of JSON insertion order.
+        let mut value = Value::Object(object);
+        value.sort_all_objects();
+        let mut line = value.to_string();
         line.push('\n');
         if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.flush())
             && !self.broken.replace(true)

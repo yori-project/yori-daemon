@@ -4,7 +4,8 @@
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::not_read::{NeedsFeatures, NotRead};
 
@@ -14,7 +15,17 @@ use super::not_read::{NeedsFeatures, NotRead};
 /// is rewritten, so a known variant's data keeps its unknown keys too.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct OtherKeys(Map<String, Value>);
+pub struct OtherKeys(#[serde(deserialize_with = "sorted")] BTreeMap<String, Value>);
+
+// OtherKeys historically wrote every object in sorted order, even when
+// nested. Keep that contract independent of serde_json's feature set.
+fn sorted<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeMap<String, Value>, D::Error> {
+    let mut keys = BTreeMap::<String, Value>::deserialize(input)?;
+    for value in keys.values_mut() {
+        value.sort_all_objects();
+    }
+    Ok(keys)
+}
 
 /// An enum's value in a text file, or, when this release can't read it (a
 /// variant it doesn't know, or one it knows that is malformed), the value

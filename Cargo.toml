@@ -19,7 +19,7 @@ yori-relay-protocol = { version = "0.2.1" }
 yori-relay-client = { path = "crates/relay-client", version = "0.1" }
 yori-test-relay = { path = "crates/test-relay" }
 yori-release = { path = "crates/release", version = "0.1" }
-yori-install-folders = { path = "crates/install-folders" }
+yori-install-folders = { path = "crates/install-folders", version = "0.1" }
 yori-daemon = { path = "crates/daemon" }
 yori-vt = { path = "crates/vt", version = "0.1" }
 yori-client = { path = "crates/client" }
@@ -94,7 +94,7 @@ quote = "1"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 # Every float a text file holds reads back as the value written.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 # Fingerprints.
 sha2 = "0.11"
 syn = { version = "2", features = ["full"] }
@@ -104,6 +104,7 @@ tokio = { version = "1.54", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 # TOML: configs, catalogs and manifests.
 toml = "1"
+toml_edit = "0.25"
 # Comparing key-code proofs in constant time.
 subtle = "2"
 # Wiping secrets from memory.

@@ -72,7 +72,10 @@ pub(super) fn of(trust: &[u8]) -> Result<Vec<u8>> {
         let entries = store.get(kind.list).and_then(Value::as_array).into_iter().flatten();
         kept.insert(kind.list.into(), entries.filter_map(|entry| kept_of(entry, kind)).collect());
     }
-    let mut bytes = serde_json::to_vec_pretty(&Value::Object(kept))?;
+    // The original side file sorted every object, including nested entries.
+    let mut kept = Value::Object(kept);
+    kept.sort_all_objects();
+    let mut bytes = serde_json::to_vec_pretty(&kept)?;
     bytes.push(b'\n');
     Ok(bytes)
 }

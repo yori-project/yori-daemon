@@ -51,7 +51,7 @@ fn print_key(key: &KeyInfo, json: bool) -> Result<()> {
 /// key.
 fn key_json(key: &KeyInfo) -> Result<serde_json::Value> {
     let base32 = PublicKey::from_bytes(key.key)?.to_string();
-    Ok(serde_json::json!({ "name": key.name, "fingerprint": key.fingerprint.hex(), "key": base32 }))
+    Ok(serde_json::json!({ "fingerprint": key.fingerprint.hex(), "key": base32, "name": key.name }))
 }
 
 /// `yori net`: whether this machine listens, why not, whether direct paths
@@ -285,12 +285,12 @@ async fn print_added_json(conn: &mut Conn, device: &TrustedDevice) -> Result<()>
 /// network and the device trusted.
 fn added_json(me: &KeyInfo, net: &NetStatus, device: &TrustedDevice) -> Result<serde_json::Value> {
     Ok(serde_json::json!({
-        "name": me.name,
         "fingerprint": me.fingerprint.hex(),
         "key": PublicKey::from_bytes(me.key)?.to_string(),
-        "port": listening_port(&net.listening),
+        "name": me.name,
         "not_listening": net.not_listening,
-        "trusted": { "name": device.name, "fingerprint": device.fingerprint.hex() },
+        "port": listening_port(&net.listening),
+        "trusted": { "fingerprint": device.fingerprint.hex(), "name": device.name },
     }))
 }
 

@@ -46,6 +46,7 @@
 
 mod access;
 pub mod agent_handover;
+pub mod agent_setup;
 pub mod agents;
 mod attachment;
 mod capabilities_read;

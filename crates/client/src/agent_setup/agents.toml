@@ -1,0 +1,34 @@
+# Paths are relative to the detected directory unless home_server is given.
+# An override replaces the directory and keeps the server file inside it.
+[[agent]]
+name = "Claude Code"
+directory = ".claude"
+override_dir = "CLAUDE_CONFIG_DIR"
+instructions = "CLAUDE.md"
+server = ".claude.json"
+home_server = ".claude.json"
+
+[[agent]]
+name = "Codex"
+directory = ".codex"
+override_dir = "CODEX_HOME"
+instructions = "AGENTS.md"
+server = "config.toml"
+
+[[agent]]
+name = "Gemini CLI"
+directory = ".gemini"
+binary = "gemini"
+instructions = "GEMINI.md"
+server = "settings.json"
+
+[[agent]]
+name = "Antigravity"
+directory = ".gemini/config"
+instructions = "../GEMINI.md"
+server = "mcp_config.json"
+
+[[agent]]
+name = "OpenCode"
+directory = ".config/opencode"
+instructions = "AGENTS.md"
