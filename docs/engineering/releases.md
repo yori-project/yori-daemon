@@ -146,6 +146,21 @@ a cache saved by a tag could be used by that tag alone. The version
 stamp is made by `yori`'s own build script, so a new commit alone
 rebuilds `yori`, never the daemon.
 
+## A self-hosted Mac
+
+GitHub's hosted Macs can queue for longer than the 15 minutes it lets a job
+wait. The Mac build holds no secrets, so on a tag and on `main` it runs on the
+repository variable `MACOS_RUNNER`, `macos-15` when it is unset: set to a
+self-hosted Apple silicon runner's label, the build goes there. The project's
+own is managed outside this repository. The app's release needs this build
+while its own Mac job is still running, so the two need runners of their own.
+
+Such a runner starts each job with an empty workspace and has `rustup` and
+`python3` on its `PATH`. It restores and saves no Cargo caches, which download
+slowly outside GitHub's network, and keeps its build in `~/yori-daemon-target`
+instead, its source times recorded as above. Delete that folder for a clean
+build.
+
 ## Once: the key and the secrets
 
 Run these yourself (they change things outside this repository).
