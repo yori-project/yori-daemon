@@ -39,6 +39,20 @@ pub(super) fn real() -> io::Result<PathBuf> {
     Ok(home)
 }
 
+// Resolve links too: a stable-looking command may point into a build tree.
+pub(super) fn stable(binary: &Path) -> bool {
+    if !binary.is_absolute() || !binary.is_file() {
+        return false;
+    }
+    let Ok(target) = binary.canonicalize() else { return false };
+    !target.ancestors().skip(1).any(|dir| {
+        dir.ends_with("target/debug")
+            || dir.ends_with("target/release")
+            || dir.join(".fingerprint").is_dir()
+            || dir.join(".rustc_info.json").is_file()
+    })
+}
+
 fn xdg(name: &str, default: PathBuf) -> PathBuf {
     env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(default).join("yori")
 }

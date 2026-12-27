@@ -20,10 +20,10 @@ The daemon keeps one opt-in and an eight-entry FIFO per listening connection,
 independent of numbered events. Two monotonic token buckets limit opens,
 four per terminal and sixteen per machine, refilling at one and four a second
 respectively. Forget full idle buckets. No handover state. The SDK remembers
-interest across reconnects, with bounded live delivery to each reader.
-MCP holds a startup caller and at most 32 pending request ids, one MiB per
-input line. Only explicit setup writes disk, in existing agents' native
-Markdown, JSON and TOML formats described by the embedded catalog.
+interest across reconnects, even when registered offline. Each reader has
+bounded live delivery. MCP keeps the first verified terminal id and up to
+32 pending request ids, with one MiB per input line. Only explicit setup
+writes disk, in the Markdown, JSON and TOML formats in the catalog.
 
 ## Messages
 
@@ -45,9 +45,12 @@ release before an unsupported open.
    including revocation for keyed Owners. Serialize rate accounting and
    fan-out. Drop excess requests on each full queue without Missed.
 2. CLI resolves against cwd and tries literal names before position suffixes.
-   MCP negotiates initialize over newline JSON-RPC, answers ping and checks
-   Caller at startup and before list/call. Reject a missing token.
-   No reconnect may replace a verified connection during an operation.
+   For a deleted selection use the nearest existing parent folder.
+   MCP answers initialize and ping without waiting for the daemon. With a
+   token, verify Caller against a running daemon at startup and before
+   list/call. On disconnect retry verification on demand for the same
+   terminal id. Never switch connections during a tool call or replay it.
+   Drain an oversized line and answer with an invalid request error.
    Default tools are open_file, open_changes, list_agents and list_ports.
    Only --orchestrate adds run_helper, send_text, send_keys, read_terminal
    and wait_terminal. Zero deliveries is success with no listener, and
@@ -59,12 +62,13 @@ release before an unsupported open.
    Confine isolated writes including symlink targets to that root. Require
    paired Yori markers or a yori command with mcp arguments on removal too.
    Preserve approvals and foreign entries.
-   Detect installed directories and required executable, read through
-   symlinks, merge only balanced managed blocks and recognisable entries.
-   Retain working binary paths, disabled flags and unrelated keys. Dry run
+   Detect installed directories and, on install only, the required executable.
+   Read through symlinks, merge only balanced managed blocks and recognisable
+   entries. Register only stable binaries. Pass the optional home only by
+   name in a list of variables to pass if set. Preserve disabled flags and unrelated keys. Dry run
    and unchanged files stop here. Sync a private sibling with original mode,
    recheck target, mtime and bytes, then atomically rename. Remove only
-   managed content. Report each outcome independently.
+   managed content. Report each outcome independently and exit 1 on any failure.
 
 ## How it fails
 

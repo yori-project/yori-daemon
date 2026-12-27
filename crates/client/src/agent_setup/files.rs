@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 
 pub(super) enum Kind {
     Instructions,
-    Server,
+    Server(servers::Schema),
 }
 
 pub(super) enum Edit {
@@ -23,7 +23,7 @@ pub(super) fn change(path: &Path, root: Option<&Path>, setup: &Setup<'_>, kind: 
     let original = Original::read(path, root)?;
     let edit = match kind {
         Kind::Instructions => Edit::Content(instructions::merge(&original.text, setup.action)?),
-        Kind::Server => servers::merge(path, &original.text, setup)?,
+        Kind::Server(schema) => servers::merge(&schema, &original.text, setup)?,
     };
     let content = match edit {
         Edit::Skip(reason) => return Ok(format!("skipped ({reason})")),

@@ -198,15 +198,22 @@ into its queue. Nothing confirms that a viewer appeared.
 ### MCP
 
 Use `yori mcp` over stdio from the terminal. It speaks one JSON-RPC 2.0
-object per line. Initialize negotiates 2025-11-25, 2025-06-18, 2025-03-26
+object per line. Initialize negotiates 2025-11-25, 2025-06-18
 or 2024-11-05, offering the newest supported version for an unknown one.
 The server accepts the initialized notification, ping, tools/list,
 tools/call and cancellation by request id. Up to 32 calls can be pending.
-Input is limited to 1 MiB per line. Keep ids unique and match answers by
-id. Cancelling a call cannot undo work the daemon already accepted.
+A line over 1 MiB is discarded with an invalid request error. Other calls
+continue. Keep ids unique and match answers by id. Cancelling a call
+cannot undo work the daemon already accepted.
 
 Without a live terminal the list is empty and calls are refused, including
-with `--orchestrate`. Start a fresh server if its daemon connection ends.
+with `--orchestrate`. Initialize and ping work independently of the daemon.
+The server never starts a daemon or creates a home. It uses the default
+home when `YORI_HOME` is unset and refuses empty, relative or unexpanded
+paths. Without a terminal token it makes no connection. After a disconnect,
+the next list or call can reconnect only to a running daemon that identifies
+the same live terminal. Calls already sent are never replayed.
+
 The default tools are `open_file` (absolute path, optional line, end_line
 and column), `open_changes` (absolute folder, optional absolute file),
 `list_agents` and `list_ports`. Both opens accept placement (`split` or
@@ -226,23 +233,29 @@ in seconds, capped at 45. The same daemon permissions apply as in the CLI.
 Preview with `yori setup-agents --dry-run`. Setup is explicit and local.
 The app can use `yori_client::agent_setup::Setup::apply` on a blocking
 worker with the stable CLI binary path. The shared guard requires the real
-home and default daemon, app and config folders. No connect or startup
-step writes these files.
+home and default daemon, app and config folders. Run installation from
+an installed `yori`. A build tree binary can preview or remove entries,
+but setup refuses to register it. No connect or startup step writes these files.
 
 To support another agent, describe its installed directory, optional
 override and executable, instruction path and optional JSON or TOML
-server path in the client setup catalog. Require an executable when a
-shared folder alone cannot identify the agent. Test with an isolated home.
+server in the client setup catalog. Set its file, format, server and
+environment keys, and either a JSON token reference or a TOML key for
+names to pass if set. Require an executable when a shared folder alone
+cannot identify the agent. Test with an isolated home.
 Keep product names and paths in the catalog (D24).
 
 Setup replaces balanced `yori-tools` and older `yori-helpers` blocks.
 It registers the default server without changing approvals. Environment
-references keep terminal tokens and home values out of the file. Check
-`tools/list` in a live terminal to verify the agent passed them through.
-A working command path, disabled flags, extra environment entries, key
+references keep terminal tokens and home values out of the file. Only
+a list of names to pass if set includes `YORI_HOME`. Setup clears that
+variable from managed JSON entries. Check `tools/list` in a live terminal
+to verify the agent passed the token through.
+A stable working command path, disabled flags, extra environment entries, key
 order, modes and symlinks survive. JSON with comments and unrecognised
 entries are skipped. A changed file is replaced atomically after checking
 its target, mode, modification time and bytes again. Changes detected
 during setup are reported for retry. A writer racing the final rename
-cannot be excluded. Each file is independent. Remove managed content with
-`yori setup-agents --remove`.
+cannot be excluded. A failure gives a nonzero exit after all files have
+been reported. Remove managed content with `yori setup-agents --remove`
+even after uninstalling an agent if its config directory remains.

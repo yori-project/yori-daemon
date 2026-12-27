@@ -17,13 +17,18 @@ pub(crate) fn file(path: String, placement: OpenPlacement, focus: Option<bool>) 
 
 fn position<'a>(path: &'a str, file: &mut OpenFile) -> Result<&'a str> {
     let Some((base, last)) = path.rsplit_once(':') else { return Ok(path) };
+    ensure!(!last.is_empty(), "expected a line or column after the final colon");
+    if !numeric(last) {
+        return Ok(path);
+    }
     let (name, range) = match base.rsplit_once(':') {
-        Some((name, range)) if numeric(range) && last.bytes().all(|b| b.is_ascii_digit()) => {
-            file.column = Some(last.parse()?);
+        Some((name, range))
+            if numeric(range) && last.bytes().all(|b| b.is_ascii_digit()) && !absolute(base)?.try_exists()? =>
+        {
+            file.column = Some(last.parse().context("invalid column")?);
             (name, range)
         }
-        _ if numeric(last) => (base, last),
-        _ => return Ok(path),
+        _ => (base, last),
     };
     apply_range(file, range)?;
     Ok(name)
@@ -31,12 +36,12 @@ fn position<'a>(path: &'a str, file: &mut OpenFile) -> Result<&'a str> {
 
 fn apply_range(file: &mut OpenFile, range: &str) -> Result<()> {
     let line = if let Some((line, end)) = range.split_once('-') {
-        file.end_line = Some(end.parse()?);
+        file.end_line = Some(end.parse().context("invalid end line")?);
         line
     } else {
         range
     };
-    file.line = Some(line.parse()?);
+    file.line = Some(line.parse().context("invalid line")?);
     Ok(())
 }
 
@@ -46,10 +51,15 @@ fn numeric(text: &str) -> bool {
 
 pub(crate) fn changes(path: String, placement: OpenPlacement, focus: Option<bool>) -> Result<OpenInApp> {
     let path = absolute(&path)?;
-    let (folder, file) = if path.is_file() {
-        (path.parent().context("file has no parent folder")?.to_owned(), Some(utf8(path)?))
-    } else {
+    let (folder, file) = if path.is_dir() {
         (path, None)
+    } else {
+        let mut folder = path.parent().context("file has no parent folder")?;
+        while !folder.try_exists()? {
+            folder = folder.parent().context("no existing parent folder")?;
+        }
+        ensure!(folder.is_dir(), "expected a parent folder");
+        (folder.to_owned(), Some(utf8(path)?))
     };
     Ok(OpenInApp::Changes(OpenChanges { folder: utf8(folder)?, file, placement, focus }))
 }
@@ -73,4 +83,22 @@ pub(crate) fn message(count: u32) -> String {
 
 pub(crate) fn report(count: u32) -> Value {
     json!({"delivered_to":count,"message":message(count),"delivery":"told, not confirmed opened"})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trailing_colon_requires_a_position() {
+        let why = file("file:12:".into(), OpenPlacement::Tab, None).unwrap_err();
+        assert!(why.to_string().contains("column"), "{why}");
+    }
+
+    #[test]
+    fn deleted_file_selection_keeps_its_path_when_its_folder_is_also_gone() {
+        let deleted = "/bin/missing-folder/deleted-file";
+        let expected = OpenChanges { folder: "/bin".into(), file: Some(deleted.into()), ..Default::default() };
+        assert_eq!(changes(deleted.into(), OpenPlacement::Unspecified, None).unwrap(), OpenInApp::Changes(expected));
+    }
 }

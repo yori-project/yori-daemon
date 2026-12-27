@@ -5,28 +5,49 @@ name = "Claude Code"
 directory = ".claude"
 override_dir = "CLAUDE_CONFIG_DIR"
 instructions = "CLAUDE.md"
-server = ".claude.json"
 home_server = ".claude.json"
+[agent.server]
+file = ".claude.json"
+format = "json"
+servers = "mcpServers"
+environment = "env"
+token_reference = "${YORI_TERMINAL_TOKEN}"
 
 [[agent]]
 name = "Codex"
 directory = ".codex"
 override_dir = "CODEX_HOME"
 instructions = "AGENTS.md"
-server = "config.toml"
+[agent.server]
+file = "config.toml"
+format = "toml"
+servers = "mcp_servers"
+environment = "env"
+pass_if_set = "env_vars"
 
 [[agent]]
 name = "Gemini CLI"
 directory = ".gemini"
 binary = "gemini"
 instructions = "GEMINI.md"
-server = "settings.json"
+[agent.server]
+file = "settings.json"
+format = "json"
+servers = "mcpServers"
+environment = "env"
+token_reference = "${YORI_TERMINAL_TOKEN}"
 
 [[agent]]
 name = "Antigravity"
 directory = ".gemini/config"
+binary = "agy"
 instructions = "../GEMINI.md"
-server = "mcp_config.json"
+[agent.server]
+file = "mcp_config.json"
+format = "json"
+servers = "mcpServers"
+environment = "env"
+token_reference = "${YORI_TERMINAL_TOKEN}"
 
 [[agent]]
 name = "OpenCode"

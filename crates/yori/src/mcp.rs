@@ -1,9 +1,11 @@
 //! Newline-delimited JSON-RPC. Only this loop writes stdout.
 
+mod caller;
 mod calls;
 mod tools;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
+use caller::Caller;
 use futures_util::{
     FutureExt as _, StreamExt as _,
     future::{AbortHandle, Abortable, LocalBoxFuture},
@@ -12,37 +14,35 @@ use futures_util::{
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use yori_client::{Client, Dials, TerminalId, TerminalState};
+use yori_client::Dials;
 
 const MAX_CALLS: usize = 32;
 const MAX_LINE: usize = 1 << 20;
-const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const NEED_TERMINAL: &str = "yori mcp requires a live Yori terminal (YORI_TERMINAL_TOKEN missing or invalid)";
+// 2025-03-26 requires batch support. This server accepts one object per line.
+const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
 
 struct Server {
-    caller: Option<(Client, TerminalId)>,
+    caller: Caller,
     tools: Vec<Value>,
 }
 
 pub(crate) async fn serve(dials: &Dials, orchestrate: bool) -> Result<()> {
-    let caller = match caller(dials).await {
-        Ok(caller) => Some(caller),
-        Err(e) => {
-            eprintln!("yori: {NEED_TERMINAL} ({e})");
-            None
-        }
-    };
-    let server = Server { caller, tools: tools::list(orchestrate) };
+    let server = Server { caller: Caller::new(dials)?, tools: tools::list(orchestrate) };
+    // Start verifying in parallel with stdin. Initialize and ping never wait for the daemon.
+    let startup = server.caller.verified().fuse();
+    tokio::pin!(startup);
     let mut pending = Pending::default();
     let mut input = BufReader::new(tokio::io::stdin());
     let mut output = tokio::io::stdout();
-    let mut line = Vec::new();
+    let mut line = Line::default();
     let mut eof = false;
     while !eof || !pending.replies.is_empty() {
         let response = tokio::select! {
-            request = read_request(&mut input, &mut line), if !eof => match request? {
-                Some(request) => pending.accept(&server, request),
-                None => {
+            _ = &mut startup => continue,
+            request = line.read(&mut input), if !eof => match request? {
+                Input::Invalid(response) => Some(response),
+                Input::Request(request) => pending.accept(&server, request),
+                Input::End => {
                     eof = true;
                     continue;
                 }
@@ -59,32 +59,52 @@ pub(crate) async fn serve(dials: &Dials, orchestrate: bool) -> Result<()> {
     Ok(())
 }
 
-// A completed call can interrupt input at any await. Keep partial lines
-// in the caller so the next read resumes exactly where it left off.
-async fn read_request(
-    input: &mut (impl tokio::io::AsyncBufRead + Unpin),
-    line: &mut Vec<u8>,
-) -> Result<Option<serde_json::Result<Value>>> {
-    loop {
-        let bytes = input.fill_buf().await?;
-        if bytes.is_empty() {
-            if line.is_empty() {
-                return Ok(None);
+enum Input {
+    Request(Value),
+    Invalid(Value),
+    End,
+}
+
+#[derive(Default)]
+struct Line {
+    bytes: Vec<u8>,
+    oversized: bool,
+}
+
+impl Line {
+    // Cancel-safe: a reply can interrupt a partial read, including while draining.
+    async fn read(&mut self, input: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Result<Input> {
+        loop {
+            let bytes = input.fill_buf().await?;
+            if bytes.is_empty() {
+                if self.bytes.is_empty() && !self.oversized {
+                    return Ok(Input::End);
+                }
+                break;
             }
-            break;
+            let end = bytes.iter().position(|b| *b == b'\n');
+            let n = end.unwrap_or(bytes.len());
+            self.oversized |= self.bytes.len() + n > MAX_LINE;
+            if !self.oversized {
+                self.bytes.extend_from_slice(&bytes[..n]);
+            }
+            input.consume(n + usize::from(end.is_some()));
+            if end.is_some() {
+                break;
+            }
         }
-        let end = bytes.iter().position(|b| *b == b'\n');
-        let n = end.map_or(bytes.len(), |i| i + 1);
-        anyhow::ensure!(line.len() + n <= MAX_LINE, "MCP input exceeds one MiB");
-        line.extend_from_slice(&bytes[..n]);
-        input.consume(n);
-        if end.is_some() {
-            break;
-        }
+        let request = if self.oversized {
+            Input::Invalid(error(Value::Null, -32600, "MCP input exceeds one MiB"))
+        } else {
+            match serde_json::from_slice(&self.bytes) {
+                Ok(request) => Input::Request(request),
+                Err(_) => Input::Invalid(error(Value::Null, -32700, "parse error")),
+            }
+        };
+        self.bytes.clear();
+        self.oversized = false;
+        Ok(request)
     }
-    let request = serde_json::from_slice(line);
-    line.clear();
-    Ok(Some(request))
 }
 
 async fn write_response(output: &mut tokio::io::Stdout, value: Value) -> Result<()> {
@@ -95,13 +115,6 @@ async fn write_response(output: &mut tokio::io::Stdout, value: Value) -> Result<
     Ok(())
 }
 
-async fn caller(dials: &Dials) -> Result<(Client, TerminalId)> {
-    let client = Client::connect_once(crate::attach::options(dials)?).await?;
-    let id = client.caller().await?.context(NEED_TERMINAL)?.id;
-    anyhow::ensure!(std::env::var_os("YORI_TERMINAL_TOKEN").is_some_and(|v| !v.is_empty()), "{NEED_TERMINAL}");
-    Ok((client, id))
-}
-
 #[derive(Default)]
 struct Pending<'a> {
     calls: HashMap<Value, AbortHandle>,
@@ -109,8 +122,7 @@ struct Pending<'a> {
 }
 
 impl<'a> Pending<'a> {
-    fn accept(&mut self, server: &'a Server, request: serde_json::Result<Value>) -> Option<Value> {
-        let Ok(request) = request else { return Some(error(Value::Null, -32700, "parse error")) };
+    fn accept(&mut self, server: &'a Server, request: Value) -> Option<Value> {
         if request["jsonrpc"] != "2.0" || !request["method"].is_string() {
             return Some(error(Value::Null, -32600, "invalid request"));
         }
@@ -159,7 +171,7 @@ impl Server {
             Some("initialize") => initialize(params),
             Some("ping") => json!({}),
             Some("tools/list") => {
-                if self.verified().await.is_some() {
+                if self.caller.verified().await.is_ok() {
                     json!({"tools":self.tools})
                 } else {
                     json!({"tools":[]})
@@ -171,19 +183,15 @@ impl Server {
         json!({"jsonrpc":"2.0","id":id,"result":result})
     }
 
-    async fn verified(&self) -> Option<&Client> {
-        let (client, id) = self.caller.as_ref()?;
-        let current = client.caller().await.ok()??;
-        let terminal = client.terminal(id.as_str())?;
-        (current.id == *id && matches!(terminal.state, TerminalState::Running)).then_some(client)
-    }
-
     async fn call(&self, params: &Value) -> Value {
-        let Some(client) = self.verified().await else { return tool_error(NEED_TERMINAL) };
+        let client = match self.caller.verified().await {
+            Ok(client) => client,
+            Err(e) => return tool_error(&e.to_string()),
+        };
         if !self.tools.iter().any(|t| t["name"] == params["name"]) {
             return tool_error("unknown or disabled tool");
         }
-        match calls::call(client, params).await {
+        match calls::call(&client, params).await {
             Ok(value) => {
                 json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
             }

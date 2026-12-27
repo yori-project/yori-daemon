@@ -1,7 +1,7 @@
 //! A name alone never proves that an existing server belongs to Yori.
 
-use super::{Action, Setup, files::Edit};
-use serde::Serialize;
+use super::{Action, Setup, files::Edit, guard};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{io, path::Path};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
@@ -9,12 +9,32 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
 const ENV: [&str; 2] = ["YORI_TERMINAL_TOKEN", "YORI_HOME"];
 const FOREIGN: Edit = Edit::Skip("unrecognised yori entry");
 
-pub(super) fn merge(path: &Path, text: &str, setup: &Setup<'_>) -> io::Result<Edit> {
+#[derive(Deserialize)]
+#[serde(tag = "format", rename_all = "lowercase")]
+pub(super) enum Schema {
+    Json(Json),
+    Toml(Toml),
+}
+
+#[derive(Deserialize)]
+pub(super) struct Json {
+    servers: String,
+    environment: String,
+    token_reference: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Toml {
+    servers: String,
+    environment: String,
+    pass_if_set: String,
+}
+
+pub(super) fn merge(schema: &Schema, text: &str, setup: &Setup<'_>) -> io::Result<Edit> {
     let binary = setup.binary.to_str().ok_or_else(damaged)?;
-    if path.extension().is_some_and(|ext| ext == "toml") {
-        toml_server(text, setup.action, binary)
-    } else {
-        json_server(text, setup.action, binary)
+    match schema {
+        Schema::Toml(keys) => toml_server(text, setup.action, binary, keys),
+        Schema::Json(keys) => json_server(text, setup.action, binary, keys),
     }
 }
 
@@ -40,13 +60,13 @@ fn skip_unmanaged<T>(entry: Option<&T>, recognizes: fn(&T) -> bool, action: Acti
     }
 }
 
-fn json_server(text: &str, action: Action, binary: &str) -> io::Result<Edit> {
+fn json_server(text: &str, action: Action, binary: &str, keys: &Json) -> io::Result<Edit> {
     if comments(text) {
         return Ok(Edit::Skip("contains comments"));
     }
     let mut doc = parse_json(text)?;
     let before = doc.clone();
-    let servers = json_object(&mut doc, "mcpServers")?;
+    let servers = json_object(&mut doc, &keys.servers)?;
     if let Some(edit) = skip_unmanaged(servers.get("yori"), owns_json, action, text) {
         return Ok(edit);
     }
@@ -56,7 +76,7 @@ fn json_server(text: &str, action: Action, binary: &str) -> io::Result<Edit> {
         }
         Action::Install => {
             let entry = servers.entry("yori").or_insert_with(|| json!({"command":binary,"args":["mcp"]}));
-            update_json(entry, binary)?;
+            update_json(entry, binary, keys)?;
         }
     }
     if doc == before {
@@ -83,14 +103,14 @@ fn owns_json(entry: &Value) -> bool {
     owned(command, args) && entry.get("url").is_none()
 }
 
-fn update_json(entry: &mut Value, binary: &str) -> io::Result<()> {
-    if !entry["command"].as_str().is_some_and(|s| Path::new(s).is_file()) {
+fn update_json(entry: &mut Value, binary: &str, keys: &Json) -> io::Result<()> {
+    if !entry["command"].as_str().is_some_and(|s| guard::stable(Path::new(s))) {
         entry["command"] = json!(binary);
     }
-    let env = json_object(entry, "env")?;
-    for name in ENV {
-        env.insert(name.into(), Value::String(format!("${{{name}}}")));
-    }
+    let env = json_object(entry, &keys.environment)?;
+    // Remove unsafe references written by previous setups, even if the command is unchanged.
+    env.shift_remove("YORI_HOME");
+    env.insert("YORI_TERMINAL_TOKEN".into(), Value::String(keys.token_reference.clone()));
     Ok(())
 }
 
@@ -110,10 +130,11 @@ fn format_json(text: &str, doc: &Value) -> io::Result<String> {
     if text.is_empty() || text.ends_with('\n') {
         out.push('\n');
     }
-    if text.contains("\r\n") {
-        out = out.replace('\n', "\r\n");
-    }
-    Ok(out)
+    Ok(line_endings(text, out))
+}
+
+fn line_endings(original: &str, updated: String) -> String {
+    if original.contains("\r\n") { updated.replace("\r\n", "\n").replace('\n', "\r\n") } else { updated }
 }
 
 fn comments(text: &str) -> bool {
@@ -132,12 +153,12 @@ fn comments(text: &str) -> bool {
     false
 }
 
-fn toml_server(text: &str, action: Action, binary: &str) -> io::Result<Edit> {
+fn toml_server(text: &str, action: Action, binary: &str, keys: &Toml) -> io::Result<Edit> {
     let mut doc = text.parse::<DocumentMut>().map_err(|_| damaged())?;
     let original = doc.to_string();
     let mut parent = Table::new();
     parent.set_implicit(true);
-    let item = doc.entry("mcp_servers").or_insert(Item::Table(parent));
+    let item = doc.entry(&keys.servers).or_insert(Item::Table(parent));
     let inline = item.is_inline_table();
     let servers = item.as_table_like_mut().ok_or_else(damaged)?;
     if let Some(edit) = skip_unmanaged(servers.get("yori"), owns_toml, action, text) {
@@ -150,11 +171,11 @@ fn toml_server(text: &str, action: Action, binary: &str) -> io::Result<Edit> {
         Action::Install => {
             let empty = if inline { value(InlineTable::new()) } else { Item::Table(Table::new()) };
             let server = servers.entry("yori").or_insert(empty).as_table_like_mut().ok_or_else(damaged)?;
-            update_toml(server, binary)?;
+            update_toml(server, binary, keys)?;
         }
     }
     let updated = doc.to_string();
-    Ok(Edit::Content(if updated == original { text.into() } else { updated }))
+    Ok(Edit::Content(if updated == original { text.into() } else { line_endings(text, updated) }))
 }
 
 fn owns_toml(entry: &Item) -> bool {
@@ -164,8 +185,8 @@ fn owns_toml(entry: &Item) -> bool {
     owned(command, args) && !table.contains_key("url")
 }
 
-fn update_toml(server: &mut dyn toml_edit::TableLike, binary: &str) -> io::Result<()> {
-    if !server.get("command").and_then(Item::as_str).is_some_and(|s| Path::new(s).is_file()) {
+fn update_toml(server: &mut dyn toml_edit::TableLike, binary: &str, keys: &Toml) -> io::Result<()> {
+    if !server.get("command").and_then(Item::as_str).is_some_and(|s| guard::stable(Path::new(s))) {
         let mut command = toml_edit::Value::from(binary);
         if let Some(old) = server.get("command").and_then(Item::as_value) {
             *command.decor_mut() = old.decor().clone();
@@ -173,13 +194,13 @@ fn update_toml(server: &mut dyn toml_edit::TableLike, binary: &str) -> io::Resul
         server.insert("command", Item::Value(command));
     }
     server.entry("args").or_insert(value(Array::from_iter(["mcp"])));
-    if let Some(env) = server.get_mut("env") {
+    if let Some(env) = server.get_mut(&keys.environment) {
         let env = env.as_table_like_mut().ok_or_else(damaged)?;
         for name in ENV {
             env.remove(name);
         }
     }
-    let vars = server.entry("env_vars").or_insert(value(Array::new())).as_array_mut().ok_or_else(damaged)?;
+    let vars = server.entry(&keys.pass_if_set).or_insert(value(Array::new())).as_array_mut().ok_or_else(damaged)?;
     for name in ENV {
         if !vars.iter().any(|v| v.as_str() == Some(name)) {
             vars.push(name);

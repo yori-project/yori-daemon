@@ -17,19 +17,27 @@ impl Client {
     }
 
     /// Subscribe to live requests, including on subsequent supported connections.
-    /// Returns after the initial watch is acknowledged, or immediately on older daemons.
+    /// Offline clients register interest immediately. On a supported live connection
+    /// wait for acknowledgment so callers know when delivery can begin.
     pub async fn app_actions(&self) -> Result<AppActions, Error> {
         let core = self.core.clone();
         let incoming = core.actions.subscribe();
-        let link = core.current()?;
-        self.runtime.run(async move { core.watch_actions(&link).await }).await??;
+        // Subscribe first so a concurrent install sees the receiver in resume_actions.
+        match core.current() {
+            Ok(link) => match self.runtime.run(async move { core.watch_actions(&link).await }).await? {
+                Ok(()) | Err(Error::Disconnected) => {}
+                Err(e) => return Err(e),
+            },
+            Err(Error::Disconnected | Error::NoAnswer(_) | Error::NoDaemon(_) | Error::NotInstalled) => {}
+            Err(e) => return Err(e),
+        }
         Ok(AppActions { incoming, closed: false, _runtime: self.runtime.clone() })
     }
 
-    /// Connect locally without redialing. A caller check stays bound to this connection.
+    /// Connect to an existing local daemon without starting one or redialing. A caller check stays bound to this connection.
     pub async fn connect_once(options: crate::Options) -> Result<Client, Error> {
         let runtime = Arc::new(Runtime::new()?);
-        let core = runtime.run(Core::initial(Core::new(options, Way::Local))).await??;
+        let core = runtime.run(Core::existing(Core::new(options, Way::Local))).await??;
         Ok(Client { core, runtime })
     }
 }

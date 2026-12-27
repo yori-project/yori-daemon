@@ -1792,19 +1792,19 @@ falls back to the current thing: each refusal says why and changes nothing.
 
 ## Agent tools
 
-- `yori open <path[:line[-end_line][:col]]>` asks for a file viewer. A
-  literal existing name wins over a position suffix. Positions start at 1.
-- `yori diff [path]` asks for Changes in a folder (default `.`) or for a
-  file in its parent folder. Both commands resolve relative paths in the
-  current folder and accept `--split` or `--tab`, `--focus` or
-  `--background`, and `--json`. Zero listeners is success. `delivered_to`
-  counts apps told, without confirmation of opening.
+- `yori open <path[:line[-end_line][:col]]>` asks for a file viewer.
+  The longest existing filename wins. Positions start at 1.
+- `yori diff [path]` asks for Changes in a folder (default `.`) or for
+  a file in its nearest existing parent, even after deletion. Both commands
+  resolve relative paths in the current folder and accept `--split` or
+  `--tab`, `--focus` or `--background`, and `--json`. Zero listeners is
+  success. `delivered_to` counts apps told, without confirmation of opening.
 - `yori mcp [--orchestrate]` serves [agent tools](agents.md#agent-tools)
-  over stdio. Without a live terminal it offers no tools. Only the flag
-  enables helper execution, screen reads, typing and waiting.
+  over stdio without starting a daemon. Tools require a live terminal.
+  Only the flag enables helper execution, screen reads, typing and waiting.
 - `yori setup-agents [--dry-run] [--remove] [--json]` installs, previews
-  or removes managed agent instructions and server entries. It reports
-  each file separately and refuses a scratch setup. See [setup](agents.md#setup).
+  or removes managed agent entries. It refuses scratch setup and exits 1
+  on any failure after reporting each file. See [setup](agents.md#setup).
 
 ## The command line: orchestration
 

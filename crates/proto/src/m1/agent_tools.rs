@@ -1,10 +1,10 @@
-//! Agent tools in major one. A missing target or unknown placement refuses one message.
+//! Agent tools in major one. Placement is a hint, including in newer messages.
 
 use super::areas::{Area, Taken};
 use crate::agent_tools::{OpenAsked, OpenChanges, OpenFile, OpenInApp, OpenPlacement};
 use crate::wire::yori::client::m1 as wire;
 use crate::{ClientMsg, ServerMsg};
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 use wire::{from_daemon::Message as FromDaemon, to_daemon::Message as ToDaemon};
 use wire::{open_asked::Target as Told, open_in_app::Target as Ask};
 
@@ -79,24 +79,23 @@ fn target(raw: Option<Ask>) -> Result<OpenInApp> {
             line: f.line,
             end_line: f.end_line,
             column: f.column,
-            placement: placement(f.placement)?,
+            placement: placement(f.placement),
             focus: f.focus,
         }),
         Ask::Changes(c) => OpenInApp::Changes(OpenChanges {
             folder: c.folder,
             file: c.file,
-            placement: placement(c.placement)?,
+            placement: placement(c.placement),
             focus: c.focus,
         }),
     })
 }
 
-fn placement(value: i32) -> Result<OpenPlacement> {
+fn placement(value: i32) -> OpenPlacement {
     match wire::OpenPlacement::try_from(value) {
-        Ok(wire::OpenPlacement::Unspecified) => Ok(OpenPlacement::Unspecified),
-        Ok(wire::OpenPlacement::Split) => Ok(OpenPlacement::Split),
-        Ok(wire::OpenPlacement::Tab) => Ok(OpenPlacement::Tab),
-        Err(_) => bail!("unknown open placement"),
+        Ok(wire::OpenPlacement::Split) => OpenPlacement::Split,
+        Ok(wire::OpenPlacement::Tab) => OpenPlacement::Tab,
+        Ok(wire::OpenPlacement::Unspecified) | Err(_) => OpenPlacement::Unspecified,
     }
 }
 
@@ -125,4 +124,12 @@ fn wire_placement(value: OpenPlacement) -> i32 {
         OpenPlacement::Split => wire::OpenPlacement::Split.into(),
         OpenPlacement::Tab => wire::OpenPlacement::Tab.into(),
     }
+}
+
+#[test]
+fn future_placement_hints_leave_the_target_intact() {
+    let raw = wire::OpenFile { path: "/file".into(), placement: 1234, ..Default::default() };
+    let expected = OpenFile { path: "/file".into(), placement: OpenPlacement::Unspecified, ..Default::default() };
+    assert_eq!(target(Some(Ask::File(raw))).unwrap(), OpenInApp::File(expected));
+    assert!(target(None).is_err());
 }

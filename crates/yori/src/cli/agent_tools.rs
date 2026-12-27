@@ -97,6 +97,7 @@ async fn setup_agents(action: Action, dry_run: bool, json: bool) -> Result<()> {
         Setup { binary: &binary, action, dry_run }.apply()
     })
     .await??;
+    let failed = outcomes.iter().any(|entry| entry.failed());
     if json {
         println!("{}", serde_json::to_string(&outcomes)?);
     } else {
@@ -105,5 +106,6 @@ async fn setup_agents(action: Action, dry_run: bool, json: bool) -> Result<()> {
             println!("{}{} — {}", entry.agent, path, entry.outcome);
         }
     }
+    anyhow::ensure!(!failed, "agent setup failed for one or more files");
     Ok(())
 }

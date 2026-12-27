@@ -41,6 +41,15 @@ pub struct Outcome {
     pub outcome: String,
 }
 
+impl Outcome {
+    const FAILED: &str = "failed";
+
+    /// Whether this file could not be processed.
+    pub fn failed(&self) -> bool {
+        self.outcome.starts_with(Self::FAILED)
+    }
+}
+
 #[derive(Deserialize)]
 struct Catalog {
     agent: Vec<Agent>,
@@ -53,14 +62,24 @@ struct Agent {
     override_dir: Option<String>,
     binary: Option<String>,
     instructions: String,
-    server: Option<String>,
+    server: Option<Server>,
     home_server: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Server {
+    file: String,
+    #[serde(flatten)]
+    schema: servers::Schema,
 }
 
 impl Setup<'_> {
     /// Apply to installed agents only after checking all real home defaults.
     pub fn apply(&self) -> io::Result<Vec<Outcome>> {
         let home = guard::real()?;
+        if self.action == Action::Install && !self.dry_run && !guard::stable(self.binary) {
+            return Err(io::Error::other("run setup-agents with an installed yori binary outside the build tree"));
+        }
         self.run(&home, None, env::var_os("PATH").as_deref())
     }
 
@@ -82,24 +101,33 @@ impl Setup<'_> {
                 agent.override_dir.as_ref().filter(|_| root.is_none()).and_then(env::var_os).map(PathBuf::from);
             let dir = custom.clone().unwrap_or_else(|| home.join(&agent.directory));
             let mut record = |file, outcome| outcomes.push(Outcome { agent: agent.name.clone(), file, outcome });
-            if !dir.is_absolute() || !dir.is_dir() || agent.binary.as_ref().is_some_and(|b| !installed(b, search)) {
+            if !agent.present(&dir, self.action, search) {
                 record(None, "skipped (not installed)".into());
                 continue;
             }
             let mut edit = |path: PathBuf, kind| {
-                let status = files::change(&path, root, self, kind).unwrap_or_else(|e| format!("failed ({e})"));
+                let status =
+                    files::change(&path, root, self, kind).unwrap_or_else(|e| format!("{} ({e})", Outcome::FAILED));
                 record(Some(path), status);
             };
             edit(dir.join(&agent.instructions), files::Kind::Instructions);
             if let Some(server) = agent.server {
                 let path = match (custom, agent.home_server) {
                     (None, Some(name)) => home.join(name),
-                    _ => dir.join(server),
+                    _ => dir.join(server.file),
                 };
-                edit(path, files::Kind::Server);
+                edit(path, files::Kind::Server(server.schema));
             }
         }
         Ok(outcomes)
+    }
+}
+
+impl Agent {
+    fn present(&self, dir: &Path, action: Action, search: Option<&std::ffi::OsStr>) -> bool {
+        dir.is_absolute()
+            && dir.is_dir()
+            && (action == Action::Remove || self.binary.as_ref().is_none_or(|b| installed(b, search)))
     }
 }
 

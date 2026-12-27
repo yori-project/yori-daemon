@@ -63,6 +63,20 @@ impl Core {
     }
 
     #[cfg(unix)]
+    pub(super) async fn existing(core: Core) -> Result<Arc<Core>, Error> {
+        let core = Arc::new(core);
+        let stream =
+            tokio::net::UnixStream::connect(core.daemon.socket()).await.map_err(|e| Error::NoDaemon(e.to_string()))?;
+        core.establish_here(stream).await?;
+        Ok(core)
+    }
+
+    #[cfg(not(unix))]
+    pub(super) async fn existing(_core: Core) -> Result<Arc<Core>, Error> {
+        Err(Error::NoLocalDaemon)
+    }
+
+    #[cfg(unix)]
     pub(super) async fn initial(core: Core) -> Result<Arc<Core>, Error> {
         let core = Arc::new(core);
         let mut reach = core.daemon.reach(Patience::LAUNCH);

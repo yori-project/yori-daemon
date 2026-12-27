@@ -2136,15 +2136,15 @@ the live terminal and current grants. A network sender or member gets
 The target is one of `OpenFile` (existing regular file path and optional
 one-based line, end_line at or after that line, column) or `OpenChanges`
 (existing folder and optional file selection). Absolute UTF-8 paths are
-limited to 4096 bytes with no NUL. Placement is unspecified, split or tab.
-Focus is optional. Invalid targets fail the request alone. The daemon
+limited to 4096 bytes with no NUL. Unknown placements read as unspecified.
+Split, tab and focus are hints. Invalid targets fail the request alone. The daemon
 sends `OpenAsked` (461, id 0) with that target and optional originating
 terminal id. `OpenedInApp` (460) counts successful queue deliveries in
 `delivered_to`. Each listener queues eight requests and drops excess
 without `Missed`. No seq, history, replay or handover state. The SDK
-opts in afresh on supported connections only. An older app receives
-nothing. An older daemon is never asked and the SDK names the release
-needed to open.
+accepts offline subscriptions and opts in on each supported connection.
+Older apps receive nothing. For older daemons the SDK skips the watch
+and names the release needed to open.
 
 ### Orchestration
 

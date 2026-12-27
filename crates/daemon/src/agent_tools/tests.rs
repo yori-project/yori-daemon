@@ -141,3 +141,18 @@ async fn a_paired_owner_can_listen_but_cannot_send_and_revocation_takes_effect_i
     let (starter, _rx) = conn(3, Grant::Machine, Peer::Key { key, network: false });
     assert_eq!(d.open_in_app(&starter, 1, changes()).await.unwrap(), refused);
 }
+
+#[tokio::test]
+async fn an_exhausted_machine_refuses_the_open_as_busy() {
+    let d = Daemon::new();
+    let (who, _rx) = conn(1, Grant::Machine, Peer::ThisMachine);
+    // Use one instant beyond the request so no credit accrues while the test is descheduled.
+    let later = Instant::now() + std::time::Duration::from_secs(60);
+    {
+        let mut limits = d.app_actions.limits.lock().unwrap();
+        for _ in 0..16 {
+            assert!(limits.take(None, later));
+        }
+    }
+    assert_eq!(d.open_in_app(&who, 7, changes()).await.unwrap(), ServerMsg::Refused { id: 7, refusal: Refusal::Busy });
+}
