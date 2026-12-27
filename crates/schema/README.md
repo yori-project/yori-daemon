@@ -27,6 +27,7 @@ released = "crates/proto/released"
 source = "crates/proto/proto"
 generated = "crates/proto/src/wire"
 redacted_debug = [] # fully qualified messages with crate-supplied redacted Debug
+separate_files = [] # import paths to emit as separate Rust files
 
 # The capability registry, and the Rust file of its constants.
 [capabilities]
@@ -47,6 +48,9 @@ folder, is refused: it holds generated files alone.
   wire;` and the constants `#[rustfmt::skip] pub mod capability;`: they
   stay as generated. The constants file has no inner doc comment, so it
   can be `include!`d too.
+  To split out an area, list its import path in `separate_files`.
+  The package includes the separate Rust file in the same module. This
+  leaves protobuf names, descriptor bytes and the Rust paths unchanged.
 - `check` makes them all again in a scratch folder and refuses any
   difference; compares every schema with the baseline's,
   `<released>/descriptors.binpb`; and compares the registry with the

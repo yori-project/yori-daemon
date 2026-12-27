@@ -31,6 +31,8 @@ pub struct SchemaFolder {
     pub generated: PathBuf,
     /// Fully qualified message names whose Debug implementation is supplied by their crate.
     pub redacted_debug: Vec<String>,
+    /// Schema import paths to emit as separate Rust files within the package.
+    pub separate_files: Vec<String>,
 }
 
 /// The capability registry and the Rust file of its constants.
@@ -58,6 +60,8 @@ struct SchemaFolderFile {
     generated: PathBuf,
     #[serde(default)]
     redacted_debug: Vec<String>,
+    #[serde(default)]
+    separate_files: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +101,7 @@ impl Config {
                 source: root.join(folder.source),
                 generated: root.join(folder.generated),
                 redacted_debug: folder.redacted_debug,
+                separate_files: folder.separate_files,
             })
             .collect();
         Config {

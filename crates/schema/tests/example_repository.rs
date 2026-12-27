@@ -66,6 +66,29 @@ fn the_checked_in_generated_files_are_what_the_example_s_schemas_make() {
 }
 
 #[test]
+fn separate_rust_files_keep_the_package_and_wire_descriptors() {
+    let copy = example_copy();
+    let generated = copy.path().join("generated");
+    let descriptors = std::fs::read(generated.join("descriptors.binpb")).unwrap();
+    let settings = copy.path().join(CONFIG_FILE);
+    edit(
+        &settings,
+        "generated = \"generated\"",
+        "generated = \"generated\"\nseparate_files = [\"yori/notes/m1/notes.proto\"]",
+    );
+    let config = config(copy.path());
+    yori_schema::generate(&config).unwrap();
+    let parent = std::fs::read_to_string(generated.join("yori.notes.m1.rs")).unwrap();
+    assert!(parent.contains("include!(\"yori.notes.m1.notes.rs\");"));
+    assert!(!parent.contains("pub struct Note"));
+    let notes = std::fs::read_to_string(generated.join("yori.notes.m1.notes.rs")).unwrap();
+    assert!(notes.contains("pub struct Note"));
+    assert!(notes.contains("yori.notes.m1.Note"));
+    assert_eq!(std::fs::read(generated.join("descriptors.binpb")).unwrap(), descriptors);
+    assert!(yori_schema::check(&config).unwrap().is_empty());
+}
+
+#[test]
 fn selected_payloads_can_own_redacted_debug_without_patching_generated_rust() {
     let copy = example_copy();
     edit(

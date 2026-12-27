@@ -53,15 +53,64 @@ pub(crate) fn stale_generated(config: &Config, compiled: &[Compiled]) -> anyhow:
 /// finds its descriptor among the folder's.
 fn generate_in_scratch(schemas: &Compiled, folder: &SchemaFolder) -> anyhow::Result<tempfile::TempDir> {
     let scratch = tempfile::tempdir().context("making a scratch folder")?;
-    prost_build::Config::new()
+    let mut generator = prost_build::Config::new();
+    generator
         .out_dir(scratch.path())
         .include_file(MODULE_FILE)
         .enable_type_names()
         .skip_debug(&folder.redacted_debug)
         .compile_fds(schemas.for_code.clone())
         .context("generating Rust from the schemas")?;
+    if !folder.separate_files.is_empty() {
+        separate_files(&mut generator, schemas, &folder.separate_files, scratch.path())?;
+    }
     write_file(&scratch.path().join(DESCRIPTORS_FILE), &schemas.descriptors)?;
     Ok(scratch)
+}
+
+// Keep prost's package module tree. Regroup the Rust items in selected
+// packages using the full descriptor graph, so cross-file references,
+// type names and recursive boxing are exactly as in the original package.
+fn separate_files(
+    generator: &mut prost_build::Config,
+    schemas: &Compiled,
+    names: &[String],
+    output: &Path,
+) -> anyhow::Result<()> {
+    use prost_build::Module;
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+
+    let mut includes = BTreeMap::<Module, String>::new();
+    let mut requests = Vec::new();
+    let mut outputs: BTreeSet<_> =
+        schemas.for_code.file.iter().map(|file| Module::from_protobuf_package_name(file.package())).collect();
+    let mut remaining: BTreeSet<_> = names.iter().map(String::as_str).collect();
+    for file in &schemas.for_code.file {
+        let package = Module::from_protobuf_package_name(file.package());
+        let module = if remaining.remove(file.name()) {
+            let stem = Path::new(file.name()).file_stem().and_then(|s| s.to_str()).context("missing schema stem")?;
+            let module = Module::from_parts(package.parts().chain([stem]));
+            let name = module.to_file_name_or("_");
+            anyhow::ensure!(outputs.insert(module.clone()), "duplicate Rust output {name}");
+            writeln!(includes.entry(package).or_default(), "include!({name:?});")?;
+            module
+        } else {
+            package
+        };
+        requests.push((module, file.clone()));
+    }
+    if !remaining.is_empty() {
+        bail!("unknown schemas in separate_files: {remaining:?}");
+    }
+    let mut modules = generator.generate(requests)?;
+    for (package, files) in includes {
+        modules.entry(package).or_default().push_str(&files);
+    }
+    for (module, source) in modules {
+        write_file(&output.join(module.to_file_name_or("_")), source.as_bytes())?;
+    }
+    Ok(())
 }
 
 fn folder_differences(made: &Path, folder: &SchemaFolder) -> anyhow::Result<Vec<Breach>> {
