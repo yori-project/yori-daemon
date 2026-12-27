@@ -126,3 +126,17 @@ local Windows daemon.
 ## M10c — Fork conversation ([gate](gates/M10c.md))
 
 - **T10c.1** Start a native fork in a new private tab on the same machine.
+
+## M10g — Agent tools ([gate](gates/M10g.md), locked 2026-12-27)
+
+- **T10g.1 Protocol, daemon broadcast and client SDK**: `agent-tools`
+  capability, `OpenInApp` / `WatchAppActions` / `OpenAsked` messages,
+  Owner-only local authority, per-terminal and machine-wide rate limits,
+  dropping per-subscriber queue, and `yori-client` API.
+- **T10g.2 CLI (`yori open`, `yori diff`) and MCP server (`yori mcp`)**:
+  pure typed orchestration extraction, path/line resolution, `Caller`-gated
+  stdio MCP server (UI and read-only status tools by default;
+  `--orchestrate` opt-in for execution and screen reads).
+- **T10g.3 Shared agent setup engine (`yori setup-agents`)**: data-driven
+  catalog, shared real-setup scratch guard, safe JSON/TOML/Markdown merging
+  with env-var references, `--dry-run`, `--remove`, and per-agent reporting.

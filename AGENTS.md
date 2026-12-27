@@ -44,6 +44,9 @@ touches.
 - **Clean implementation (D12).** Build from these docs. Don't copy code,
   text, names, icons or visual design from other products, and don't name
   other products in code or docs.
+  D24 allows program names in data-driven agent catalogs only, including
+  the kept-chat and agent-setup `agents.toml` files. Keep program-specific
+  names, paths and detection rules there, outside Rust.
 - **Permissive dependencies only (D11).**
 - **Never touch the real setup.** Run everything with `YORI_HOME` set to a
   scratch directory (`mktemp -d /tmp/yori-XXXX`; keep the path short).
