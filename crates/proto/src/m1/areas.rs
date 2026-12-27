@@ -14,7 +14,7 @@
 use super::{access, answers, channel, control, handover, sessions, status, terminals};
 use crate::wire::yori::client::m1 as wire;
 use crate::{Change, ClientMsg, Pins, ServerMsg, SessionInfo};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use wire::change::Change as ChangeCase;
 use wire::from_daemon::Message as FromDaemon;
 use wire::to_daemon::Message as ToDaemon;

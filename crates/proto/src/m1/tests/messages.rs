@@ -10,10 +10,10 @@
 //! (`daemon/Event-<change>.bin`, [`CHANGES_ADDED`]), since `Change`
 //! cycles across earlier turns of its inner enums.
 
-use super::{golden_of, FIRST};
+use super::{FIRST, golden_of};
 use crate::capability::{AGENT_TOOLS_SINCE, FORK_CONVERSATION_SINCE, MIC_SINCE};
 use crate::m1::areas;
-use crate::m1::{decode_request, decode_told, encode_client, encode_server, Request, Told};
+use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
 use crate::{ClientMsg, DaemonStatus, ServerMsg};
 use yori_golden::{samples_of_variant, variant_names};
 
@@ -310,11 +310,7 @@ fn sorted(mut names: Vec<&str>) -> Vec<&str> {
 }
 
 fn channel(on_channel_0: bool) -> u16 {
-    if on_channel_0 {
-        0
-    } else {
-        CHANNEL
-    }
+    if on_channel_0 { 0 } else { CHANNEL }
 }
 
 fn asked(file: &str, frame: &[u8]) -> ClientMsg {

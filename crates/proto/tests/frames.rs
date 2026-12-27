@@ -9,7 +9,7 @@ use crate::listed::{invite, machine};
 use bytes::Bytes;
 use proptest::prelude::*;
 use tokio::io::AsyncWriteExt as _;
-use yori_proto::{self as proto, Change, ClientMsg, Resume, ServerMsg, MAX_CHANNELS, MAX_FRAME};
+use yori_proto::{self as proto, Change, ClientMsg, MAX_CHANNELS, MAX_FRAME, Resume, ServerMsg};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()

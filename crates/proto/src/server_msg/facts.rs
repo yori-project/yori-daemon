@@ -1,8 +1,8 @@
 //! What each daemon message answers, which version added it, and what it costs of credit.
 
 use crate::{
-    credit_for, ServerMsg, AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE,
-    RELEASE_SINCE, TELLS_SINCE, WORKTREES_SINCE,
+    AGENT_STATUS_SINCE, ASKING_SINCE, CHAT_SINCE, ORCHESTRATE_SINCE, PRIVATE_MOVE_SINCE, RELEASE_SINCE, ServerMsg,
+    TELLS_SINCE, WORKTREES_SINCE, credit_for,
 };
 
 impl ServerMsg {

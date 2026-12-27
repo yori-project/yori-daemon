@@ -3,8 +3,8 @@
 mod request;
 
 use crate::{
-    forwards, relay, Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives,
-    KeyPress, PersonId, PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor,
+    Arrange, BuildInfo, CannotFollow, ChatDevice, ChatPost, Conversation, Fingerprint, Gives, KeyPress, PersonId,
+    PinEdit, ReachKind, Replace, Resume, Role, SshAddress, Stamp, Successor, forwards, relay,
 };
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};

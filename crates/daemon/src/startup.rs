@@ -14,7 +14,7 @@ use crate::state_writes::Writes;
 use crate::terminal_token::TokenKey;
 use crate::trust_state::TrustState;
 use crate::{
-    chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees, Daemon,
+    Daemon, chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees,
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -299,9 +299,5 @@ fn mic_hub_from(config: &Config) -> Arc<crate::mic::authority::MicHub> {
 pub fn bytes(n: u64) -> String {
     const GIB: f64 = (1u64 << 30) as f64;
     const MIB: f64 = (1u64 << 20) as f64;
-    if n >= 1 << 30 {
-        format!("{:.1} GiB", n as f64 / GIB)
-    } else {
-        format!("{:.0} MiB", n as f64 / MIB)
-    }
+    if n >= 1 << 30 { format!("{:.1} GiB", n as f64 / GIB) } else { format!("{:.0} MiB", n as f64 / MIB) }
 }
