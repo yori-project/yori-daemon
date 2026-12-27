@@ -211,6 +211,49 @@ fn accepts_guarded_initial_prompts_and_rejects_extra_flags() {
 }
 
 #[test]
+fn strips_leading_configured_launch_options_without_relaxing_validation() {
+    let bytes = |items: &[&str]| -> Vec<Vec<u8>> { items.iter().map(|s| s.as_bytes().to_vec()).collect() };
+    let mcp = r#"{"mcpServers":{"yori-browser":{"command":"yori","args":["browser","mcp"]}}}"#;
+
+    let claude = agent::named("claude").unwrap();
+    assert!(matches!(claude.interactive(&bytes(&["--mcp-config", mcp])), Some(Interactive::Unidentified)));
+    assert!(matches!(
+        claude.interactive(&bytes(&["--mcp-config", mcp, "--session-id", FIRST])),
+        Some(Interactive::Exact(id)) if id == FIRST
+    ));
+    assert!(matches!(
+        claude.interactive(&bytes(&["--mcp-config", mcp, "--resume", FIRST])),
+        Some(Interactive::Exact(id)) if id == FIRST
+    ));
+    assert!(matches!(
+        claude.interactive(&bytes(&["--mcp-config", mcp, "--resume", FIRST, "--fork-session"])),
+        Some(Interactive::Fork(_))
+    ));
+    assert!(matches!(
+        claude.interactive(&bytes(&["--mcp-config", mcp, "--session-id", FIRST, "--", "open browser"])),
+        Some(Interactive::Exact(id)) if id == FIRST
+    ));
+    assert!(claude.interactive(&bytes(&["--mcp-config", mcp, "--print"])).is_none());
+    assert!(claude.interactive(&bytes(&["--mcp-config", "--print"])).is_none());
+    assert!(claude.interactive(&bytes(&["--mcp-config", ""])).is_none());
+
+    let codex = agent::named("codex").unwrap();
+    let c1 = r#"mcp_servers.yori-browser.command="yori""#;
+    let c2 = r#"mcp_servers.yori-browser.args=["browser","mcp"]"#;
+    assert!(matches!(codex.interactive(&bytes(&["-c", c1, "-c", c2])), Some(Interactive::Unidentified)));
+    assert!(matches!(
+        codex.interactive(&bytes(&["-c", c1, "-c", c2, "resume", FIRST])),
+        Some(Interactive::Exact(id)) if id == FIRST
+    ));
+    assert!(matches!(codex.interactive(&bytes(&["-c", c1, "-c", c2, "fork", FIRST])), Some(Interactive::Fork(_))));
+    assert!(matches!(
+        codex.interactive(&bytes(&["-c", c1, "-c", c2, "--", "open browser"])),
+        Some(Interactive::Unidentified)
+    ));
+    assert!(codex.interactive(&bytes(&["-c", c1, "--dangerously-skip-permissions"])).is_none());
+}
+
+#[test]
 fn reads_only_top_level_unambiguous_hook_ids() {
     let read = |input| hook::reported(&serde_json::to_vec(&input).unwrap());
     for report in [

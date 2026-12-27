@@ -1,5 +1,7 @@
 # Fixed interactive entry points. Only named ID options take a UUID.
 # `prompt` is the exact guard prefix before a single initial prompt argument.
+# `strip_options` are leading `[flag, value]` launch options Yori may prepend
+# (such as per-session MCP wiring) before the recognised interactive form.
 [[agent]]
 id = "claude-code"
 command = "claude"
@@ -9,6 +11,7 @@ picker = true
 with_id = ["--session-id", "-r"]
 interactive = ["-r", "--continue", "-c"]
 prompt = ["--"]
+strip_options = ["--mcp-config"]
 
 [[agent]]
 id = "codex"
@@ -19,6 +22,7 @@ picker = true
 with_id = []
 interactive = []
 prompt = ["--"]
+strip_options = ["-c"]
 
 [[agent]]
 id = "antigravity"

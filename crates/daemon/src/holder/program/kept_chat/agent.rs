@@ -15,6 +15,8 @@ pub(crate) struct Agent {
     interactive: Vec<String>,
     #[serde(default)]
     prompt: Vec<String>,
+    #[serde(default)]
+    strip_options: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +59,7 @@ impl Agent {
     /// Match the complete argument list, both at launch and in a foreground probe.
     pub(super) fn origin(&self, args: &[impl AsRef<[u8]>]) -> Option<ForkOrigin> {
         let fork = self.fork.as_ref()?;
-        let [option, id, rest @ ..] = args else { return None };
+        let [option, id, rest @ ..] = self.strip_leading_options(args) else { return None };
         if option.as_ref() != fork.option.as_bytes()
             || !rest.iter().map(AsRef::as_ref).eq(fork.suffix.iter().map(String::as_bytes))
         {
@@ -75,14 +77,32 @@ impl Agent {
     }
 
     fn ordinary(&self, args: &[Vec<u8>]) -> Option<Interactive> {
-        let rest = self.strip_prompt(args).unwrap_or(args);
-        let with_prompt = rest.len() < args.len();
+        let stripped = self.strip_leading_options(args);
+        let rest = self.strip_prompt(stripped).unwrap_or(stripped);
+        let with_prompt = rest.len() < stripped.len();
         match rest {
             [] => Some(Interactive::Unidentified),
             [arg] if !with_prompt => self.accepts_solo_flag(flag(arg)?).then_some(Interactive::Unidentified),
             [arg, value] => self.exact_id(flag(arg)?, flag(value)?, with_prompt).map(Interactive::Exact),
             _ => None,
         }
+    }
+
+    /// Strip leading `[option, value]` launch options declared in `strip_options`.
+    fn strip_leading_options<'a, T: AsRef<[u8]>>(&self, mut args: &'a [T]) -> &'a [T] {
+        while let [opt, val, rest @ ..] = args {
+            let opt = flag(opt.as_ref());
+            let val = val.as_ref();
+            if opt.is_some_and(|o| self.strip_options.iter().any(|allowed| allowed == o))
+                && !val.is_empty()
+                && !val.starts_with(b"-")
+            {
+                args = rest;
+            } else {
+                break;
+            }
+        }
+        args
     }
 
     fn accepts_solo_flag(&self, option: &str) -> bool {
