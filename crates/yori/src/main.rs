@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests start their programs as they like"))]
 
 mod attach;
+mod browser;
 mod chat;
 mod chat_folder;
 mod check_install;
@@ -126,7 +127,7 @@ async fn run(
     match cli.command {
         Command::Daemon(daemon) => daemon.run(crossed, dials).await,
         Command::New(new) => new.run(dials, saying).await,
-        Command::RememberChat => remember_chat().await,
+        Command::RememberChat | Command::Browser(_) => run_aux(cli.command, dials).await,
         Command::AgentTools(asked) => asked.run(dials).await,
         Command::Terminal(asked) => asked.run(dials, saying).await,
         Command::Upkeep(asked) => asked.run(dials).await,
@@ -134,6 +135,14 @@ async fn run(
         Command::Access(asked) => asked.run(dials).await,
         Command::Sharing(asked) => asked.run(dials, saying).await,
         Command::Process(asked) => asked.run().await,
+    }
+}
+
+async fn run_aux(command: Command, dials: &yori_client::Dials) -> Result<()> {
+    match command {
+        Command::RememberChat => remember_chat().await,
+        Command::Browser(asked) => asked.run(dials).await,
+        _ => unreachable!(),
     }
 }
 

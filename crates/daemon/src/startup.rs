@@ -119,6 +119,7 @@ impl Daemon {
             conns: Mutex::new(BTreeMap::new()),
             moving: tokio::sync::Mutex::new(()),
             listening: Mutex::new(network::Listening::default()),
+            browsers: Default::default(),
             forwards: crate::forwards::Forwards::new(config.forward_addresses.clone()),
             pairings: Mutex::new(pairing::Pairings::default()),
             invites: invites::Invites::default(),

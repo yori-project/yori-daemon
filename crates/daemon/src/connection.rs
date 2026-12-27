@@ -148,6 +148,7 @@ impl Daemon {
         let read = self.read_all(&conn, reading, Passing { requests, answers }).await;
         let hung_up = matches!(read, Read::HungUp);
         self.finish_requests(&conn, &mut worker, hung_up).await;
+        self.browsers.unregister(conn.id);
         self.leave(&conn).await;
         let (hangup, queued) = tell_why_hung_up(&conn, hung_up).await;
         let asked = conn.handed_over.load(Ordering::SeqCst);

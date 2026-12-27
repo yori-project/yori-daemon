@@ -43,6 +43,7 @@ const AREAS: &[Area] = &[
     super::forwards::AREA,
     super::ports::AREA,
     super::agent_tools::AREA,
+    super::browser::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each

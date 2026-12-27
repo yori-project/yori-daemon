@@ -31,6 +31,7 @@ impl Daemon {
                 answer(read.map(|(entries, more)| ServerMsg::SessionHistory { id, entries, more }))
             }
             ClientMsg::SessionsEnded { id } => answer(self.sessions_ended_reply(conn, id)),
+            ClientMsg::Browser(b) => self.browser_request(conn, b).await.map(|r| Routed::Answered(r.map(Box::new))),
             other => not_mine(other),
         }
     }

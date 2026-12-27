@@ -21,6 +21,7 @@ mod agent_handover;
 mod agent_tools;
 mod answers;
 mod areas;
+mod browser;
 mod channel;
 mod chat;
 mod chat_refusal;

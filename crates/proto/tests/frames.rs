@@ -1181,7 +1181,8 @@ fn client_variant(m: &ClientMsg) -> usize {
         | ClientMsg::WatchAppActions { .. }
         | ClientMsg::UsageId { .. }
         | ClientMsg::ForkConversation { .. }
-        | ClientMsg::AgentHandover { .. } => {
+        | ClientMsg::AgentHandover { .. }
+        | ClientMsg::Browser(_) => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }
@@ -1286,7 +1287,8 @@ fn server_variant(m: &ServerMsg) -> usize {
         | ServerMsg::InputMode(_)
         | ServerMsg::AgentHandover { .. }
         | ServerMsg::ForkCreated { .. }
-        | ServerMsg::ForkUncertain { .. } => {
+        | ServerMsg::ForkUncertain { .. }
+        | ServerMsg::Browser(_) => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }

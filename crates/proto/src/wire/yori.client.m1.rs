@@ -315,6 +315,217 @@ impl ::prost::Name for Nothing {
         "/yori.client.m1.Nothing".into()
     }
 }
+/// Owner of the machine only: register or unregister this connection as a
+/// live embedded browser host; answered `Done`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserHostRegister {
+    #[prost(bool, tag = "1")]
+    pub active: bool,
+}
+impl ::prost::Name for BrowserHostRegister {
+    const NAME: &'static str = "BrowserHostRegister";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserHostRegister".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserHostRegister".into()
+    }
+}
+/// Run one browser control call (`cdp_open` or `cdp_http`) on an attached Owner
+/// app for a solo session; answered `BrowserReply`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserCall {
+    /// Target session id (0 = infer from calling terminal).
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    /// Control action (`cdp_open` or `cdp_http`).
+    #[prost(string, tag = "2")]
+    pub action: ::prost::alloc::string::String,
+    /// Optional target id.
+    #[prost(string, tag = "3")]
+    pub target: ::prost::alloc::string::String,
+    /// JSON-encoded parameters (at most 64 KiB).
+    #[prost(string, tag = "4")]
+    pub params_json: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserCall {
+    const NAME: &'static str = "BrowserCall";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserCall".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserCall".into()
+    }
+}
+/// Answer to `BrowserCall`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserReply {
+    #[prost(bool, tag = "1")]
+    pub ok: bool,
+    /// JSON-encoded result (at most 8 MiB).
+    #[prost(string, tag = "2")]
+    pub result_json: ::prost::alloc::string::String,
+    /// Plain-text refusal or error when `ok` is false.
+    #[prost(string, tag = "3")]
+    pub error: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserReply {
+    const NAME: &'static str = "BrowserReply";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserReply".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserReply".into()
+    }
+}
+/// Pushed by the daemon on channel 0 (id = 0) to a registered Owner browser host.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserAsk {
+    #[prost(uint64, tag = "1")]
+    pub call_id: u64,
+    #[prost(uint64, tag = "2")]
+    pub session: u64,
+    /// Calling terminal address (e.g. `work/1`), empty if called outside a terminal.
+    #[prost(string, tag = "3")]
+    pub caller_terminal: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub action: ::prost::alloc::string::String,
+    #[prost(string, tag = "5")]
+    pub target: ::prost::alloc::string::String,
+    #[prost(string, tag = "6")]
+    pub params_json: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserAsk {
+    const NAME: &'static str = "BrowserAsk";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserAsk".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserAsk".into()
+    }
+}
+/// Sent by the Owner browser host to answer a `BrowserAsk`; answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserRespond {
+    #[prost(uint64, tag = "1")]
+    pub call_id: u64,
+    #[prost(bool, tag = "2")]
+    pub ok: bool,
+    #[prost(string, tag = "3")]
+    pub result_json: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub error: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserRespond {
+    const NAME: &'static str = "BrowserRespond";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserRespond".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserRespond".into()
+    }
+}
+/// Open a streaming CDP WebSocket tunnel to the Owner app's isolated Agent
+/// browser helper; answered `BrowserCdpConnected`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserCdpConnect {
+    /// Target session id (0 = infer from calling terminal).
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    /// DevTools WebSocket path (e.g. `/devtools/browser/<uuid>` or `/devtools/page/<id>`).
+    #[prost(string, tag = "2")]
+    pub path: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserCdpConnect {
+    const NAME: &'static str = "BrowserCdpConnect";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserCdpConnect".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserCdpConnect".into()
+    }
+}
+/// Answer to `BrowserCdpConnect`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserCdpConnected {
+    #[prost(uint64, tag = "1")]
+    pub cdp_id: u64,
+}
+impl ::prost::Name for BrowserCdpConnected {
+    const NAME: &'static str = "BrowserCdpConnected";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserCdpConnected".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserCdpConnected".into()
+    }
+}
+/// Pushed by the daemon to the registered Owner browser host to attach a
+/// streaming CDP tunnel to `path` on its isolated Agent browser helper.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserCdpOpen {
+    #[prost(uint64, tag = "1")]
+    pub cdp_id: u64,
+    #[prost(uint64, tag = "2")]
+    pub session: u64,
+    #[prost(string, tag = "3")]
+    pub caller_terminal: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub path: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserCdpOpen {
+    const NAME: &'static str = "BrowserCdpOpen";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserCdpOpen".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserCdpOpen".into()
+    }
+}
+/// Bidirectional CDP JSON text frame carried over a live `cdp_id` tunnel.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserCdpFrame {
+    #[prost(uint64, tag = "1")]
+    pub cdp_id: u64,
+    #[prost(string, tag = "2")]
+    pub payload: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserCdpFrame {
+    const NAME: &'static str = "BrowserCdpFrame";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserCdpFrame".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserCdpFrame".into()
+    }
+}
+/// Bidirectional teardown of a live `cdp_id` tunnel.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BrowserCdpClose {
+    #[prost(uint64, tag = "1")]
+    pub cdp_id: u64,
+    #[prost(string, tag = "2")]
+    pub reason: ::prost::alloc::string::String,
+}
+impl ::prost::Name for BrowserCdpClose {
+    const NAME: &'static str = "BrowserCdpClose";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.BrowserCdpClose".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.BrowserCdpClose".into()
+    }
+}
 /// A TCP port a program listens on, at the address it listens at.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Port {
@@ -8362,7 +8573,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8581,6 +8792,19 @@ pub mod to_daemon {
         OpenInApp(super::OpenInApp),
         #[prost(message, tag = "461")]
         WatchAppActions(super::WatchAppActions),
+        /// Browser agent control & CDP tunneling (block 510..559): channel 0.
+        #[prost(message, tag = "510")]
+        BrowserHostRegister(super::BrowserHostRegister),
+        #[prost(message, tag = "511")]
+        BrowserCall(super::BrowserCall),
+        #[prost(message, tag = "512")]
+        BrowserRespond(super::BrowserRespond),
+        #[prost(message, tag = "513")]
+        BrowserCdpConnect(super::BrowserCdpConnect),
+        #[prost(message, tag = "514")]
+        BrowserCdpFrame(super::BrowserCdpFrame),
+        #[prost(message, tag = "515")]
+        BrowserCdpClose(super::BrowserCdpClose),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -8603,7 +8827,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -8855,6 +9079,19 @@ pub mod from_daemon {
         OpenedInApp(super::OpenedInApp),
         #[prost(message, tag = "461")]
         OpenAsked(super::OpenAsked),
+        /// Browser agent control & CDP tunneling (block 510..559): channel 0.
+        #[prost(message, tag = "510")]
+        BrowserReply(super::BrowserReply),
+        #[prost(message, tag = "511")]
+        BrowserAsk(super::BrowserAsk),
+        #[prost(message, tag = "512")]
+        BrowserCdpConnected(super::BrowserCdpConnected),
+        #[prost(message, tag = "513")]
+        BrowserCdpOpen(super::BrowserCdpOpen),
+        #[prost(message, tag = "514")]
+        BrowserCdpFrame(super::BrowserCdpFrame),
+        #[prost(message, tag = "515")]
+        BrowserCdpClose(super::BrowserCdpClose),
     }
 }
 impl ::prost::Name for FromDaemon {

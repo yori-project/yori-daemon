@@ -8,6 +8,7 @@ impl ClientMsg {
         match self {
             ClientMsg::Relay(ask) => Some(ask.id()),
             ClientMsg::Forwarding(ask) => Some(ask.id()),
+            ClientMsg::Browser(b) => Some(b.id()),
             _ => self.session_id().or_else(|| self.machine_id()),
         }
     }

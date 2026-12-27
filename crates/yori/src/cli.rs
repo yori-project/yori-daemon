@@ -4,6 +4,7 @@
 
 mod access_command;
 mod agent_tools;
+mod browser_command;
 mod file_command;
 mod forward_command;
 mod invite_command;
@@ -17,6 +18,7 @@ mod trust_command;
 mod upkeep_command;
 
 use access_command::AccessCommand;
+pub(crate) use browser_command::{BrowserArgs, BrowserSubcommand};
 use clap::{Parser, Subcommand};
 use new_command::NewArgs;
 pub(crate) use process_command::DaemonArgs;
@@ -61,6 +63,8 @@ pub(super) enum Command {
     New(NewArgs),
     /// Remember a foreground agent's conversation ID from hook JSON on stdin.
     RememberChat,
+    /// Control an embedded browser pane in an attached Yori app (or run MCP).
+    Browser(BrowserArgs),
     #[command(flatten)]
     AgentTools(agent_tools::AgentTools),
     #[command(flatten)]

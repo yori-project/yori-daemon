@@ -423,7 +423,6 @@ pub enum ServerMsg {
     AgentHandover { id: u64, reply: crate::agent_handover::Reply },
     #[serde(skip)]
     ForkCreated { id: u64, session: u64, terminal: u64 },
-    /// Fork was dispatched but creation is uncertain; never retry automatically.
     #[serde(skip)]
     ForkUncertain { id: u64 },
     /// Number of listening connections that accepted the request.
@@ -432,4 +431,7 @@ pub enum ServerMsg {
     /// Live only, without a request id.
     #[serde(skip)]
     OpenAsked(crate::agent_tools::OpenAsked),
+    /// Browser agent control (major 1 only).
+    #[serde(skip)]
+    Browser(crate::browser::BrowserServerMsg),
 }

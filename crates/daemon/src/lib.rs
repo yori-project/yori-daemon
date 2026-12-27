@@ -52,6 +52,9 @@ mod agent_seen;
 mod agent_tools;
 mod attach;
 mod bring_back;
+mod browser;
+mod browser_cdp;
+mod browser_daemon;
 mod catch_up;
 mod channel_closing;
 mod chat_relay;
@@ -203,6 +206,8 @@ pub struct Daemon {
     listening: Mutex<network::Listening>,
     /// The forwards it holds, each listening here for a machine's port.
     forwards: forwards::Forwards,
+    /// Cross-machine browser agent broker (Gate M8g, T8g.3).
+    browsers: Arc<browser::BrowserBroker>,
     /// The pairing window, if one is open, and the pairing limits' counts.
     /// Never held across an `.await`.
     pairings: Mutex<pairing::Pairings>,

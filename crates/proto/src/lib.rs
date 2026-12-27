@@ -55,6 +55,8 @@
 pub mod capability;
 pub mod agent_handover;
 pub mod agent_tools;
+pub mod browser;
+pub mod cdp_ws;
 pub mod chat;
 pub mod chat_id;
 pub mod conversation;

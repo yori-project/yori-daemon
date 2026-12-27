@@ -24,12 +24,14 @@ mod agent_handover;
 pub(crate) mod agent_tools;
 pub(crate) mod attachment;
 pub(crate) mod blind;
+pub(crate) mod browser;
 pub(crate) mod build_told;
 pub(crate) mod chat;
 mod chat_wire;
 mod checked_end;
 mod closing;
 mod connect;
+use connect::default_name;
 pub(crate) mod connection_told;
 pub(crate) mod direct_paths;
 mod doubt;
@@ -216,8 +218,9 @@ pub(crate) struct Core {
     /// fresh snapshot (entries may have been missed):
     /// [`crate::Client::history_news`].
     history: tokio::sync::broadcast::Sender<crate::HistoryNews>,
-    /// Each terminal taken off the list: [`crate::Client::removals`].
+    /// Each terminal taken off the list and browser host registration state.
     removals: removals::Removals,
+    browser_host: browser::BrowserHostState,
     /// [`machines::keep_machines`] has been started.
     reading: std::sync::atomic::AtomicBool,
     /// Closed for good ([`Core::close_now`]): never reached again, and
@@ -286,7 +289,7 @@ impl Core {
             offers: options.offers,
             way,
             local_home,
-            name: options.name.unwrap_or_else(default_name),
+            name: options.name.unwrap_or_else(connect::default_name),
             link: watch::channel(None).0,
             connection: watch::channel(connection_told::Connections::default()).0,
             why: Mutex::new(why),
@@ -301,6 +304,7 @@ impl Core {
             actions: tokio::sync::broadcast::channel(8).0,
             history: tokio::sync::broadcast::channel(HISTORY_NEWS).0,
             removals: removals::Removals::default(),
+            browser_host: browser::BrowserHostState::default(),
             reread: Arc::new(tokio::sync::Notify::new()),
             reading: std::sync::atomic::AtomicBool::new(false),
             closed: std::sync::atomic::AtomicBool::new(false),
@@ -374,15 +378,6 @@ impl Core {
     pub fn subscribe_pins(&self) -> watch::Receiver<Option<crate::Pins>> {
         self.pins.subscribe()
     }
-}
-
-/// Who this client says it is: the user's name, as the command line says.
-fn default_name() -> String {
-    std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .ok()
-        .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| "yori".into())
 }
 
 pub(crate) fn role(role: proto::Role) -> Role {

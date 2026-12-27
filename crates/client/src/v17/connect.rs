@@ -274,6 +274,7 @@ impl Core {
         self.installed_what_it_said(&link);
         self.resume_actions(&link);
         self.now_serving();
+        self.reregister_browser_host();
         if link.is_gone() {
             // It ended meanwhile, before it was the connection: the reader
             // found none to take down. Not serving, even if a close took it
@@ -393,6 +394,15 @@ impl Core {
 fn none_taken(e: &yori_net::quic::DialError) -> bool {
     use yori_net::quic::DialError;
     matches!(e, DialError::NoAnswer(_) | DialError::NotListening(_) | DialError::Busy(_) | DialError::Partly(_))
+}
+
+/// Who this client says it is: the user's name, as the command line says.
+pub(super) fn default_name() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "yori".into())
 }
 
 #[cfg(test)]

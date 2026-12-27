@@ -22,7 +22,7 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 15] = [
+const ADDED: [(&str, &str); 16] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
@@ -38,6 +38,7 @@ const ADDED: [(&str, &str); 15] = [
     ("ForkCreated", FORK_CONVERSATION_SINCE),
     ("ForkUncertain", FORK_CONVERSATION_SINCE),
     ("AgentHandover", FORK_CONVERSATION_SINCE),
+    ("Browser", "0.1.44"),
 ];
 
 /// Each change an event tells that was added to the major after its first
@@ -45,8 +46,18 @@ const ADDED: [(&str, &str); 15] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 9] =
-    [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9", "0.1.11", "0.1.29", FORK_CONVERSATION_SINCE, AGENT_TOOLS_SINCE];
+const RELEASES: [&str; 10] = [
+    FIRST,
+    "0.1.3",
+    "0.1.4",
+    "0.1.7",
+    "0.1.9",
+    "0.1.11",
+    "0.1.29",
+    FORK_CONVERSATION_SINCE,
+    AGENT_TOOLS_SINCE,
+    "0.1.44",
+];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
 /// release from the one that added the message on: each holds the samples
@@ -77,11 +88,40 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
     });
     // Legacy must reject a fork in both directions, so serde cannot sample it.
     let fork = ClientMsg::ForkConversation { id: 9, terminal: crate::id_address(41), cols: 132, rows: 43, keep: true };
+    let browser_reqs = vec![
+        ClientMsg::Browser(crate::browser::BrowserClientMsg::HostRegister { id: 10, active: true }),
+        ClientMsg::Browser(crate::browser::BrowserClientMsg::Call {
+            id: 11,
+            call: crate::browser::BrowserCall {
+                session: 7,
+                action: "cdp_open".into(),
+                target: String::new(),
+                params_json: "{}".into(),
+            },
+        }),
+        ClientMsg::Browser(crate::browser::BrowserClientMsg::Respond {
+            id: 12,
+            call_id: 5,
+            reply: crate::browser::BrowserReply { ok: true, result_json: "{}".into(), error: String::new() },
+        }),
+        ClientMsg::Browser(crate::browser::BrowserClientMsg::CdpConnect {
+            id: 13,
+            session: 7,
+            path: "/devtools/browser/abc".into(),
+        }),
+        ClientMsg::Browser(crate::browser::BrowserClientMsg::CdpFrame {
+            id: 0,
+            cdp_id: 3,
+            payload: r#"{"id":1,"method":"Browser.getVersion"}"#.into(),
+        }),
+        ClientMsg::Browser(crate::browser::BrowserClientMsg::CdpClose { id: 0, cdp_id: 3, reason: "done".into() }),
+    ];
     for (name, samples) in sampled.chain([
         ("WatchAppActions", vec![ClientMsg::WatchAppActions { id: 8 }]),
         ("OpenInApp", opens().map(|ask| ClientMsg::OpenInApp { id: 9, ask }).collect()),
         ("ForkConversation", vec![fork]),
         ("AgentHandover", super::agent_handover_samples::requests()),
+        ("Browser", browser_reqs),
     ]) {
         let frames: Vec<Vec<u8>> =
             samples.iter().filter_map(|msg| encode_client(channel(msg.is_request()), msg)).collect();
@@ -118,6 +158,35 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
         ("AgentHandover", super::agent_handover_samples::replies()),
         ("ForkCreated", vec![ServerMsg::ForkCreated { id: 9, session: 21, terminal: 22 }]),
         ("ForkUncertain", vec![ServerMsg::ForkUncertain { id: 9 }]),
+        (
+            "Browser",
+            vec![
+                ServerMsg::Browser(crate::browser::BrowserServerMsg::Reply {
+                    id: 11,
+                    reply: crate::browser::BrowserReply { ok: true, result_json: "{}".into(), error: String::new() },
+                }),
+                ServerMsg::Browser(crate::browser::BrowserServerMsg::Ask(crate::browser::BrowserAsk {
+                    call_id: 5,
+                    session: 7,
+                    caller_terminal: "work/1".into(),
+                    action: "cdp_open".into(),
+                    target: String::new(),
+                    params_json: "{}".into(),
+                })),
+                ServerMsg::Browser(crate::browser::BrowserServerMsg::CdpConnected { id: 13, cdp_id: 3 }),
+                ServerMsg::Browser(crate::browser::BrowserServerMsg::CdpOpen(crate::browser::BrowserCdpOpen {
+                    cdp_id: 3,
+                    session: 7,
+                    caller_terminal: "work/1".into(),
+                    path: "/devtools/browser/abc".into(),
+                })),
+                ServerMsg::Browser(crate::browser::BrowserServerMsg::CdpFrame {
+                    cdp_id: 3,
+                    payload: r#"{"id":1,"result":{}}"#.into(),
+                }),
+                ServerMsg::Browser(crate::browser::BrowserServerMsg::CdpClose { cdp_id: 3, reason: "done".into() }),
+            ],
+        ),
     ];
     for (name, samples) in sampled.chain(added) {
         if samples.iter().all(|msg| encode_server(channel(msg.id().is_some()), msg).is_none()) {

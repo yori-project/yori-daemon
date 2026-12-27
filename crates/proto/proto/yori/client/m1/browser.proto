@@ -1,0 +1,89 @@
+// Browser agent control & isolated CDP tunneling (Gate M8g, T8g.3):
+// routes consent, DevTools HTTP discovery, and streaming CDP WebSocket frames
+// over Yori's existing authenticated daemon connection from an agent in a solo
+// session to an attached Owner app's process-isolated Agent browser helper.
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Owner of the machine only: register or unregister this connection as a
+// live embedded browser host; answered `Done`.
+message BrowserHostRegister {
+  bool active = 1;
+}
+
+// Run one browser control call (`cdp_open` or `cdp_http`) on an attached Owner
+// app for a solo session; answered `BrowserReply`.
+message BrowserCall {
+  // Target session id (0 = infer from calling terminal).
+  uint64 session = 1;
+  // Control action (`cdp_open` or `cdp_http`).
+  string action = 2;
+  // Optional target id.
+  string target = 3;
+  // JSON-encoded parameters (at most 64 KiB).
+  string params_json = 4;
+}
+
+// Answer to `BrowserCall`.
+message BrowserReply {
+  bool ok = 1;
+  // JSON-encoded result (at most 8 MiB).
+  string result_json = 2;
+  // Plain-text refusal or error when `ok` is false.
+  string error = 3;
+}
+
+// Pushed by the daemon on channel 0 (id = 0) to a registered Owner browser host.
+message BrowserAsk {
+  uint64 call_id = 1;
+  uint64 session = 2;
+  // Calling terminal address (e.g. `work/1`), empty if called outside a terminal.
+  string caller_terminal = 3;
+  string action = 4;
+  string target = 5;
+  string params_json = 6;
+}
+
+// Sent by the Owner browser host to answer a `BrowserAsk`; answered `Done`.
+message BrowserRespond {
+  uint64 call_id = 1;
+  bool ok = 2;
+  string result_json = 3;
+  string error = 4;
+}
+
+// Open a streaming CDP WebSocket tunnel to the Owner app's isolated Agent
+// browser helper; answered `BrowserCdpConnected`.
+message BrowserCdpConnect {
+  // Target session id (0 = infer from calling terminal).
+  uint64 session = 1;
+  // DevTools WebSocket path (e.g. `/devtools/browser/<uuid>` or `/devtools/page/<id>`).
+  string path = 2;
+}
+
+// Answer to `BrowserCdpConnect`.
+message BrowserCdpConnected {
+  uint64 cdp_id = 1;
+}
+
+// Pushed by the daemon to the registered Owner browser host to attach a
+// streaming CDP tunnel to `path` on its isolated Agent browser helper.
+message BrowserCdpOpen {
+  uint64 cdp_id = 1;
+  uint64 session = 2;
+  string caller_terminal = 3;
+  string path = 4;
+}
+
+// Bidirectional CDP JSON text frame carried over a live `cdp_id` tunnel.
+message BrowserCdpFrame {
+  uint64 cdp_id = 1;
+  string payload = 2;
+}
+
+// Bidirectional teardown of a live `cdp_id` tunnel.
+message BrowserCdpClose {
+  uint64 cdp_id = 1;
+  string reason = 2;
+}

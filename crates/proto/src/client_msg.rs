@@ -982,4 +982,7 @@ pub enum ClientMsg {
     WatchAppActions {
         id: u64,
     },
+    /// Browser agent control (major 1 only).
+    #[serde(skip)]
+    Browser(crate::browser::BrowserClientMsg),
 }

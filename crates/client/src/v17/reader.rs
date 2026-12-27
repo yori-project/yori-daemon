@@ -86,6 +86,14 @@ fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
     if let ServerMsg::LetInNoMore { why } = &msg {
         *link.cut_off.lock().unwrap() = Some(crate::peer_text(why));
     }
+    if let ServerMsg::Browser(b) = &msg
+        && b.id().is_none()
+    {
+        if let ServerMsg::Browser(b) = msg {
+            core.deliver_browser_push(b);
+        }
+        return;
+    }
     let (removal, took) = {
         let mut listing = core.listing.lock().unwrap();
         (removals::removal_in(&listing, &msg), take(&mut listing, &msg, link.sees_all))

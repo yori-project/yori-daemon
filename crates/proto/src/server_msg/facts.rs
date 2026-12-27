@@ -11,6 +11,7 @@ impl ServerMsg {
         match self {
             ServerMsg::Error { id, .. } | ServerMsg::Snapshot { id, .. } => *id,
             ServerMsg::Forwarding(told) => told.id(),
+            ServerMsg::Browser(b) => b.id(),
             other => other.reply_id(),
         }
     }
