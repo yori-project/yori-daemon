@@ -54,6 +54,7 @@
 #[rustfmt::skip]
 pub mod capability;
 pub mod agent_handover;
+pub mod agent_tools;
 pub mod chat;
 pub mod chat_id;
 pub mod conversation;

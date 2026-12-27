@@ -106,6 +106,7 @@ impl Daemon {
             me: me.clone(),
             sessions: Mutex::new(Self::sessions_telling(me, &events, &history)),
             events,
+            app_actions: Default::default(),
             history,
             identity: Arc::new(identity),
             trust: TrustState::new(),

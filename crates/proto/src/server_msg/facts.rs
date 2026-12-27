@@ -56,6 +56,7 @@ impl ServerMsg {
             | ServerMsg::WorktreeList { id, .. }
             | ServerMsg::WorktreeRemoved { id, .. }
             | ServerMsg::PortList { id, .. }
+            | ServerMsg::OpenedInApp { id, .. }
             | ServerMsg::UsageId { id, .. }
             | ServerMsg::ChatWatching { id, .. }
             | ServerMsg::ChatPosted { id, .. }

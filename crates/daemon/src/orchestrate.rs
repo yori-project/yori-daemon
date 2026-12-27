@@ -186,6 +186,7 @@ impl Daemon {
             .caller
             .terminal()
             .and_then(|c| self.terminal_by_id(c))
+            .filter(|t| t.is_running())
             .map(|t| Placed { id: t.id(), address: t.address() });
         ServerMsg::Caller { id, caller }
     }

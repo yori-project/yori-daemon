@@ -112,3 +112,9 @@ pub(crate) fn entry(e: proto::HistoryEntry) -> HistoryEntry {
     };
     HistoryEntry { number: e.number, at: e.at, what }
 }
+
+impl Core {
+    pub fn subscribe_history(&self) -> tokio::sync::broadcast::Receiver<crate::HistoryNews> {
+        self.history.subscribe()
+    }
+}

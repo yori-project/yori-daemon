@@ -100,14 +100,14 @@ pub fn token_in(env: &[(String, String)]) -> Option<String> {
     env.iter().rev().find(|(k, _)| k == TOKEN_VAR).map(|(_, v)| v.clone()).filter(|v| is_token(v))
 }
 
-/// The terminal token process `pid` carries (which terminal
-/// a `yori` connecting to the daemon runs in), as the system shows its
-/// environment: the first `YORI_TERMINAL_TOKEN` entry, as the process's own
-/// `getenv` reads it, if it is one [`new_token`] makes. Only for a process
-/// of this user. A process may change its own environment, so this tells
-/// which terminal's token it holds, never who it is: a process of this
-/// user could hold any (sharing-and-security.md, the threat model).
+/// The first token entry in this user's process environment, if valid. A process
+/// can change its environment, so this identifies no person.
 pub fn token_of(pid: u32) -> Option<String> {
+    peer_token(pid).and_then(|token| token.ok())
+}
+
+/// Keep a malformed token distinct from a process with no token at all.
+pub(crate) fn peer_token(pid: u32) -> Option<std::result::Result<String, ()>> {
     if !platform::same_user(pid) {
         return None;
     }
@@ -115,13 +115,11 @@ pub fn token_of(pid: u32) -> Option<String> {
     token_in_environment(&environment)
 }
 
-/// The first `YORI_TERMINAL_TOKEN` entry in `environment` (NUL-separated
-/// `KEY=value` entries), if it is a token.
-fn token_in_environment(environment: &[u8]) -> Option<String> {
+fn token_in_environment(environment: &[u8]) -> Option<std::result::Result<String, ()>> {
     let prefix = format!("{TOKEN_VAR}=");
     let entry = environment.split(|&b| b == 0).find(|e| e.starts_with(prefix.as_bytes()))?;
-    let token = std::str::from_utf8(&entry[prefix.len()..]).ok()?;
-    is_token(token).then(|| token.to_string())
+    let token = std::str::from_utf8(&entry[prefix.len()..]).ok().filter(|s| is_token(s));
+    Some(token.map(str::to_owned).ok_or(()))
 }
 
 /// The exact environment entry for `token`.

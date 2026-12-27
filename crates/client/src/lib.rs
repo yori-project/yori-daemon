@@ -122,6 +122,7 @@ pub use types::{
     SshAddress, StartTerminal, Started, Terminal, TerminalId, TerminalState, ThisMachine, Watcher, seen_changes,
     seen_words,
 };
+pub use v17::agent_tools::AppActions;
 pub use v17::build_told::BuildTold;
 pub use v17::connection_told::{Connection, ConnectionTold};
 pub use v17::direct_paths::DirectPathsTold;
@@ -130,6 +131,7 @@ pub use v17::home_relay::HomeRelayTold;
 pub use v17::release::LatestRelease;
 pub use v17::usage_id::UsageFacts;
 pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktrees};
+pub use yori_proto::agent_tools::{OpenAsked, OpenChanges, OpenFile, OpenInApp, OpenPlacement};
 pub use yori_proto::relay::{HomeRelay, NoRelay};
 pub use yori_proto::{
     AgentNeeds, AgentState, AgentStatus, Build, Conversation, FileLeftAlone, FileSetAside, FilesNotRead, InputMode,

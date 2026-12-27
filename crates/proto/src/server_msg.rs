@@ -388,21 +388,15 @@ pub enum ServerMsg {
     ChatKeyPackage { id: u64, package: Bytes },
     /// A chat request refused, saying why as a value: nothing changed.
     ChatRefused { id: u64, refusal: ChatRefusal },
-    /// The last message on a connection the daemon cut off, on channel 0:
-    /// its key is let in no more (it lost its last role here, or its
-    /// access was taken away), and why, in the daemon's words. Sent on the
-    /// connection's stream like any message, so it arrives however its
-    /// closing packet fares; the client stops dialing this machine at
-    /// once (#231). A peer before version 39 is sent the reason as an
-    /// `Error` with no id instead.
+    /// Final channel 0 message when the connection loses access. Sent on
+    /// the stream so a lost close packet cannot hide why. The client stops
+    /// dialing at once (#231). Before version 39, sent as `Error` without id.
     LetInNoMore { why: String },
-    /// On a chat's watch: what this chat's devices were refused as passing
-    /// may be asked again now: the client asks again what
-    /// it was refused, paced. Never sent to a peer before chat.
+    /// A chat watch can retry refused requests at its usual pace.
+    /// Never sent to a peer before chat.
     ChatAgain(Again),
-    /// Channel 0 news for local machine Owners: `Net.direct_paths`, immediately
-    /// after `Welcome` and on changes. Version 39 ([`CHAT_SINCE`](crate::CHAT_SINCE))
-    /// in place; never sent to older clients.
+    /// Local machine Owners get `Net.direct_paths` on channel 0 after
+    /// `Welcome` and on changes since version 39 ([`CHAT_SINCE`](crate::CHAT_SINCE)).
     DirectPaths { direct_paths: DirectPaths },
     /// Files the daemon didn't read (`FilesNotRead`). Major 1 only.
     #[serde(skip_serializing)]
@@ -432,4 +426,10 @@ pub enum ServerMsg {
     /// Fork was dispatched but creation is uncertain; never retry automatically.
     #[serde(skip)]
     ForkUncertain { id: u64 },
+    /// Number of listening connections that accepted the request.
+    #[serde(skip)]
+    OpenedInApp { id: u64, delivered_to: u32 },
+    /// Live only, without a request id.
+    #[serde(skip)]
+    OpenAsked(crate::agent_tools::OpenAsked),
 }

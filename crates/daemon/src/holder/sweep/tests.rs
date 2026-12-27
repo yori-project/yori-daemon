@@ -29,11 +29,11 @@ fn only_the_exact_entry_matches() {
 fn a_processs_token_is_its_first_entry_and_only_a_valid_one() {
     let t = "0123456789abcdef0123456789abcdef";
     let e = |s: &str| s.replace('|', "\0").into_bytes();
-    assert_eq!(token_in_environment(&e(&format!("A=1|YORI_TERMINAL_TOKEN={t}|B=2"))).as_deref(), Some(t));
+    assert_eq!(token_in_environment(&e(&format!("A=1|YORI_TERMINAL_TOKEN={t}|B=2"))).unwrap().as_deref(), Ok(t));
     let other = "fedcba9876543210fedcba9876543210";
     let both = e(&format!("YORI_TERMINAL_TOKEN={t}|YORI_TERMINAL_TOKEN={other}"));
-    assert_eq!(token_in_environment(&both).as_deref(), Some(t), "the first, as getenv reads it");
-    assert_eq!(token_in_environment(&e("YORI_TERMINAL_TOKEN=short")), None);
+    assert_eq!(token_in_environment(&both).unwrap().as_deref(), Ok(t), "the first, as getenv reads it");
+    assert_eq!(token_in_environment(&e("YORI_TERMINAL_TOKEN=short")), Some(Err(())));
     assert_eq!(token_in_environment(&e(&format!("XYORI_TERMINAL_TOKEN={t}"))), None);
     assert_eq!(token_in_environment(b""), None);
     // This test's own process: no token, or the one it was given.

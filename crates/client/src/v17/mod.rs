@@ -21,6 +21,7 @@
 //!   holds up nobody else; its credit stops the daemon instead.
 
 mod agent_handover;
+pub(crate) mod agent_tools;
 pub(crate) mod attachment;
 pub(crate) mod blind;
 pub(crate) mod build_told;
@@ -210,6 +211,7 @@ pub(crate) struct Core {
     news: owner_news::OwnerNews,
     /// What the connection now said of its daemon ([`said`]).
     said: said::Said,
+    actions: agent_tools::Actions,
     /// Each session history's new entries, as its daemon tells them, and a
     /// fresh snapshot (entries may have been missed):
     /// [`crate::Client::history_news`].
@@ -296,6 +298,7 @@ impl Core {
             access: watch::channel(0).0,
             news: owner_news::OwnerNews::default(),
             said: said::Said::default(),
+            actions: tokio::sync::broadcast::channel(8).0,
             history: tokio::sync::broadcast::channel(HISTORY_NEWS).0,
             removals: removals::Removals::default(),
             reread: Arc::new(tokio::sync::Notify::new()),
@@ -357,11 +360,6 @@ impl Core {
         let link = self.current()?;
         let id = self.id();
         link.ask(id, msg(id)).await.map_err(|e| self.after_close(e))
-    }
-
-    /// Session histories' news ([`Core::history`]).
-    pub fn subscribe_history(&self) -> tokio::sync::broadcast::Receiver<crate::HistoryNews> {
-        self.history.subscribe()
     }
 
     /// Who has access changing, as counted ([`Core::access`]).

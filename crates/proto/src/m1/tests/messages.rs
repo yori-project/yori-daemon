@@ -11,7 +11,7 @@
 //! cycles across earlier turns of its inner enums.
 
 use super::{FIRST, golden_of};
-use crate::capability::FORK_CONVERSATION_SINCE;
+use crate::capability::{AGENT_TOOLS_SINCE, FORK_CONVERSATION_SINCE};
 use crate::m1::areas;
 use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
 use crate::{ClientMsg, DaemonStatus, ServerMsg};
@@ -22,12 +22,16 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 11] = [
+const ADDED: [(&str, &str); 15] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
     ("Ports", "0.1.7"),
     ("PortList", "0.1.7"),
+    ("OpenInApp", AGENT_TOOLS_SINCE),
+    ("WatchAppActions", AGENT_TOOLS_SINCE),
+    ("OpenAsked", AGENT_TOOLS_SINCE),
+    ("OpenedInApp", AGENT_TOOLS_SINCE),
     ("InputMode", "0.1.11"),
     ("UsageId", "0.1.29"),
     ("ForkConversation", FORK_CONVERSATION_SINCE),
@@ -41,7 +45,8 @@ const ADDED: [(&str, &str); 11] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 8] = [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9", "0.1.11", "0.1.29", FORK_CONVERSATION_SINCE];
+const RELEASES: [&str; 9] =
+    [FIRST, "0.1.3", "0.1.4", "0.1.7", "0.1.9", "0.1.11", "0.1.29", FORK_CONVERSATION_SINCE, AGENT_TOOLS_SINCE];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
 /// release from the one that added the message on: each holds the samples
@@ -72,9 +77,12 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
     });
     // Legacy must reject a fork in both directions, so serde cannot sample it.
     let fork = ClientMsg::ForkConversation { id: 9, terminal: crate::id_address(41), cols: 132, rows: 43, keep: true };
-    for (name, samples) in
-        sampled.chain([("ForkConversation", vec![fork]), ("AgentHandover", super::agent_handover_samples::requests())])
-    {
+    for (name, samples) in sampled.chain([
+        ("WatchAppActions", vec![ClientMsg::WatchAppActions { id: 8 }]),
+        ("OpenInApp", opens().map(|ask| ClientMsg::OpenInApp { id: 9, ask }).collect()),
+        ("ForkConversation", vec![fork]),
+        ("AgentHandover", super::agent_handover_samples::requests()),
+    ]) {
         let frames: Vec<Vec<u8>> =
             samples.iter().filter_map(|msg| encode_client(channel(msg.is_request()), msg)).collect();
         if frames.is_empty() {
@@ -100,6 +108,13 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
         (name, samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect::<Vec<_>>())
     });
     let added = [
+        ("OpenedInApp", vec![ServerMsg::OpenedInApp { id: 9, delivered_to: 2 }]),
+        (
+            "OpenAsked",
+            opens()
+                .map(|target| ServerMsg::OpenAsked(crate::agent_tools::OpenAsked { terminal_id: Some(7), target }))
+                .collect(),
+        ),
         ("AgentHandover", super::agent_handover_samples::replies()),
         ("ForkCreated", vec![ServerMsg::ForkCreated { id: 9, session: 21, terminal: 22 }]),
         ("ForkUncertain", vec![ServerMsg::ForkUncertain { id: 9 }]),
@@ -235,4 +250,26 @@ pub(super) fn apart(mut bytes: &[u8]) -> Vec<&[u8]> {
         bytes = after;
     }
     frames
+}
+
+fn opens() -> impl Iterator<Item = crate::agent_tools::OpenInApp> {
+    use crate::agent_tools::*;
+    [
+        OpenInApp::File(OpenFile {
+            path: "/src/file".into(),
+            line: Some(2),
+            end_line: Some(4),
+            column: Some(1),
+            placement: OpenPlacement::Split,
+            focus: Some(false),
+        }),
+        OpenInApp::Changes(OpenChanges {
+            folder: "/src".into(),
+            file: Some("/src/file".into()),
+            placement: OpenPlacement::Tab,
+            focus: Some(true),
+        }),
+        OpenInApp::Changes(OpenChanges { folder: "/src".into(), ..Default::default() }),
+    ]
+    .into_iter()
 }

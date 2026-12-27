@@ -42,6 +42,11 @@ const AREAS: [Area; 8] = [
 impl Daemon {
     /// `msg` offered to each area in turn, until one takes it.
     pub(super) async fn route(&self, conn: &Conn, msg: ClientMsg) -> Result<Routed> {
+        match msg {
+            ClientMsg::OpenInApp { id, ask } => return answer(self.open_in_app(conn, id, ask).await),
+            ClientMsg::WatchAppActions { id } => return answer(Ok(self.watch_app_actions(conn, id))),
+            _ => {}
+        }
         if let ClientMsg::AgentHandover { id, ask } = msg {
             return answer(Ok(self.agent_handover(conn, id, ask).await));
         }

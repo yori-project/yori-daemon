@@ -10,14 +10,15 @@
 // machines, trust and invites 60 to 109, and each next area the next 50.
 // Taken: chat 110 to 159, structure 160 to 209, the hand-over 210 to 259,
 // history 260 to 309, orchestration, worktrees, files, updates and
-// leaving a session for good 310 to 359, forwards 360 to 409, and ports
-// 410 to 459. An area's messages are in its own files.
+// leaving a session for good 310 to 359, forwards 360 to 409, ports and handovers
+// 410 to 459, and agent tools 460 to 509. An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
 
 import "yori/client/m1/answers.proto";
 import "yori/client/m1/agent_handover.proto";
+import "yori/client/m1/agent_tools.proto";
 import "yori/client/m1/channel.proto";
 import "yori/client/m1/chat.proto";
 import "yori/client/m1/control.proto";
@@ -169,6 +170,8 @@ message ToDaemon {
     Forwards forwards = 362;
     // Ports: a request on channel 0.
     Ports ports = 410;
+    OpenInApp open_in_app = 460;
+    WatchAppActions watch_app_actions = 461;
   }
 }
 
@@ -320,5 +323,7 @@ message FromDaemon {
     HandoverStartUncertain handover_start_uncertain = 425;
     ForkCreated fork_created = 426;
     ForkUncertain fork_uncertain = 427;
+    OpenedInApp opened_in_app = 460;
+    OpenAsked open_asked = 461;
   }
 }

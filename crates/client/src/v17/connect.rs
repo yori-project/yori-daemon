@@ -56,9 +56,14 @@ impl Core {
         Core::connect_as(Core::new(options, Way::Local)).await
     }
 
-    /// [`Core::connect`], for `core`, made and not yet connected.
-    #[cfg(unix)]
     pub(super) async fn connect_as(core: Core) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
+        let core = Self::initial(core).await?;
+        let task = tokio::spawn(core.clone().supervise());
+        Ok((core, task))
+    }
+
+    #[cfg(unix)]
+    pub(super) async fn initial(core: Core) -> Result<Arc<Core>, Error> {
         let core = Arc::new(core);
         let mut reach = core.daemon.reach(Patience::LAUNCH);
         loop {
@@ -70,13 +75,11 @@ impl Core {
                 Err(e) => return Err(e),
             }
         }
-        let task = tokio::spawn(core.clone().supervise());
-        Ok((core, task))
+        Ok(core)
     }
 
-    /// [`Core::connect`], for `core`, made and not yet connected.
     #[cfg(not(unix))]
-    pub(super) async fn connect_as(_core: Core) -> Result<(Arc<Core>, tokio::task::JoinHandle<()>), Error> {
+    pub(super) async fn initial(_core: Core) -> Result<Arc<Core>, Error> {
         Err(Error::NoDaemon("this system runs no local daemon".into()))
     }
 
@@ -255,6 +258,7 @@ impl Core {
         }
         self.publish();
         self.installed_what_it_said(&link);
+        self.resume_actions(&link);
         self.now_serving();
         if link.is_gone() {
             // It ended meanwhile, before it was the connection: the reader

@@ -101,6 +101,8 @@ impl ClientMsg {
             | ClientMsg::Worktrees { id }
             | ClientMsg::RemoveWorktree { id, .. }
             | ClientMsg::Ports { id }
+            | ClientMsg::OpenInApp { id, .. }
+            | ClientMsg::WatchAppActions { id }
             | ClientMsg::UsageId { id } => Some(*id),
             _ => None,
         }

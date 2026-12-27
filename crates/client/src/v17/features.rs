@@ -10,6 +10,9 @@ impl Core {
     /// The daemon of the connection now (as its last `Welcome` listed)
     /// offers `feature`.
     pub fn can(&self, feature: Feature) -> bool {
+        if feature == Feature::AgentTools {
+            return self.current().is_ok_and(|link| link.can_open());
+        }
         if feature == Feature::ForkConversation {
             return self.current().is_ok_and(|link| link.can_fork_conversation());
         }

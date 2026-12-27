@@ -78,6 +78,10 @@ pub(super) fn after_unread_change(took: &Took) -> &'static str {
 }
 
 fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
+    if let ServerMsg::OpenAsked(event) = msg {
+        let _ = core.actions.send(Some((Arc::downgrade(link), event)));
+        return;
+    }
     // Another machine's words, made safe as they come in.
     if let ServerMsg::LetInNoMore { why } = &msg {
         *link.cut_off.lock().unwrap() = Some(crate::peer_text(why));

@@ -242,6 +242,11 @@ pub const CHECKED_HANDOVER_PASTE: &str = "checked-handover-paste";
 /// The release [`CHECKED_HANDOVER_PASTE`] came in.
 pub const CHECKED_HANDOVER_PASTE_SINCE: &str = "0.1.34";
 
+/// `agent-tools`: the client protocol's, since 0.1.43.
+pub const AGENT_TOOLS: &str = "agent-tools";
+/// The release [`AGENT_TOOLS`] came in.
+pub const AGENT_TOOLS_SINCE: &str = "0.1.43";
+
 /// `checked-spawn`: the holder protocol's, since 0.1.34.
 pub const CHECKED_SPAWN: &str = "checked-spawn";
 /// The release [`CHECKED_SPAWN`] came in.
@@ -302,6 +307,7 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     FORK_CONVERSATION,
     CHECKED_AGENT_HANDOVER,
     CHECKED_HANDOVER_PASTE,
+    AGENT_TOOLS,
 ];
 
 /// The holder protocol's capabilities, in the registry's order.

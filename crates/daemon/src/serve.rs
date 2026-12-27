@@ -97,24 +97,25 @@ impl Daemon {
     /// names no terminal it knows (one that ended before the newest 4,096
     /// ended terminals did, or one whose holder isn't
     /// answering yet with its record lost) is refused, never taken for one
-    /// from outside. Any other token (none at all, another home's, made up,
-    /// or one of 0.1.1, which signed none) is a process outside every
-    /// terminal here, unless it is in the Unix session of a program whose
-    /// token can't be known: that one is refused
+    /// from outside. A malformed or foreign token gives no live caller
+    /// and cannot request app actions. Otherwise the process keeps local
+    /// access unless its Unix session belongs to an unknown program
     /// ([`Daemon::in_unknown_program`]). One whose terminal is still
     /// starting once the wait for it is up is refused.
     async fn caller_of(&self, pid: u32) -> Caller {
-        let token = tokio::task::spawn_blocking(move || holder::sweep::token_of(pid)).await.ok().flatten();
-        let owner = match &token {
+        let token = tokio::task::spawn_blocking(move || holder::sweep::peer_token(pid)).await.ok().flatten();
+        let valid = token.as_ref().and_then(|t| t.as_ref().ok());
+        let owner = match valid {
             Some(token) => self.owner_of_token(token).await,
             None => Ok(None),
         };
         match owner {
             Ok(Some(owner)) => self.caller_as(owner),
-            Ok(None) if token.as_deref().is_some_and(|t| self.token_key.made(t)) => {
+            Ok(None) if valid.is_some_and(|t| self.token_key.made(t)) => {
                 Caller::Refused { why: UNKNOWN_TERMINAL.into() }
             }
             Ok(None) if self.in_unknown_program(pid).await => Caller::unknown_starter(None),
+            Ok(None) if token.is_some() => Caller::In { terminal: None, admission: Admission::local(Grant::Machine) },
             Ok(None) => Caller::Outside,
             Err(StillStarting { address }) => Caller::Refused {
                 why: format!("{address}, the terminal this runs in, is still starting; try again in a moment"),

@@ -266,6 +266,161 @@ impl HandoverRefusal {
         }
     }
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OpenInApp {
+    #[prost(oneof = "open_in_app::Target", tags = "1, 2")]
+    pub target: ::core::option::Option<open_in_app::Target>,
+}
+/// Nested message and enum types in `OpenInApp`.
+pub mod open_in_app {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Target {
+        #[prost(message, tag = "1")]
+        File(super::OpenFile),
+        #[prost(message, tag = "2")]
+        Changes(super::OpenChanges),
+    }
+}
+impl ::prost::Name for OpenInApp {
+    const NAME: &'static str = "OpenInApp";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.OpenInApp".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.OpenInApp".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchAppActions {}
+impl ::prost::Name for WatchAppActions {
+    const NAME: &'static str = "WatchAppActions";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WatchAppActions".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WatchAppActions".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OpenedInApp {
+    #[prost(uint32, tag = "1")]
+    pub delivered_to: u32,
+}
+impl ::prost::Name for OpenedInApp {
+    const NAME: &'static str = "OpenedInApp";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.OpenedInApp".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.OpenedInApp".into()
+    }
+}
+/// Channel zero, no id. Only the daemon supplies terminal_id.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OpenAsked {
+    #[prost(uint64, optional, tag = "1")]
+    pub terminal_id: ::core::option::Option<u64>,
+    #[prost(oneof = "open_asked::Target", tags = "2, 3")]
+    pub target: ::core::option::Option<open_asked::Target>,
+}
+/// Nested message and enum types in `OpenAsked`.
+pub mod open_asked {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Target {
+        #[prost(message, tag = "2")]
+        File(super::OpenFile),
+        #[prost(message, tag = "3")]
+        Changes(super::OpenChanges),
+    }
+}
+impl ::prost::Name for OpenAsked {
+    const NAME: &'static str = "OpenAsked";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.OpenAsked".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.OpenAsked".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OpenFile {
+    #[prost(string, tag = "1")]
+    pub path: ::prost::alloc::string::String,
+    #[prost(uint32, optional, tag = "2")]
+    pub line: ::core::option::Option<u32>,
+    #[prost(uint32, optional, tag = "3")]
+    pub end_line: ::core::option::Option<u32>,
+    #[prost(uint32, optional, tag = "4")]
+    pub column: ::core::option::Option<u32>,
+    #[prost(enumeration = "OpenPlacement", tag = "5")]
+    pub placement: i32,
+    #[prost(bool, optional, tag = "6")]
+    pub focus: ::core::option::Option<bool>,
+}
+impl ::prost::Name for OpenFile {
+    const NAME: &'static str = "OpenFile";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.OpenFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.OpenFile".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OpenChanges {
+    #[prost(string, tag = "1")]
+    pub folder: ::prost::alloc::string::String,
+    #[prost(string, optional, tag = "2")]
+    pub file: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(enumeration = "OpenPlacement", tag = "3")]
+    pub placement: i32,
+    #[prost(bool, optional, tag = "4")]
+    pub focus: ::core::option::Option<bool>,
+}
+impl ::prost::Name for OpenChanges {
+    const NAME: &'static str = "OpenChanges";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.OpenChanges".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.OpenChanges".into()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum OpenPlacement {
+    Unspecified = 0,
+    Split = 1,
+    Tab = 2,
+}
+impl OpenPlacement {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "OPEN_PLACEMENT_UNSPECIFIED",
+            Self::Split => "OPEN_PLACEMENT_SPLIT",
+            Self::Tab => "OPEN_PLACEMENT_TAB",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "OPEN_PLACEMENT_UNSPECIFIED" => Some(Self::Unspecified),
+            "OPEN_PLACEMENT_SPLIT" => Some(Self::Split),
+            "OPEN_PLACEMENT_TAB" => Some(Self::Tab),
+            _ => None,
+        }
+    }
+}
 /// A person, as the daemon tells them for a client to word.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Person {
@@ -8629,7 +8784,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8844,6 +8999,10 @@ pub mod to_daemon {
         /// Ports: a request on channel 0.
         #[prost(message, tag = "410")]
         Ports(super::Ports),
+        #[prost(message, tag = "460")]
+        OpenInApp(super::OpenInApp),
+        #[prost(message, tag = "461")]
+        WatchAppActions(super::WatchAppActions),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -8866,7 +9025,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -9114,6 +9273,10 @@ pub mod from_daemon {
         ForkCreated(super::ForkCreated),
         #[prost(message, tag = "427")]
         ForkUncertain(super::ForkUncertain),
+        #[prost(message, tag = "460")]
+        OpenedInApp(super::OpenedInApp),
+        #[prost(message, tag = "461")]
+        OpenAsked(super::OpenAsked),
     }
 }
 impl ::prost::Name for FromDaemon {

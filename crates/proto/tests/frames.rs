@@ -1177,6 +1177,8 @@ fn client_variant(m: &ClientMsg) -> usize {
         ClientMsg::EndChecked { .. } => 86,
         ClientMsg::Forwarding(_)
         | ClientMsg::Ports { .. }
+        | ClientMsg::OpenInApp { .. }
+        | ClientMsg::WatchAppActions { .. }
         | ClientMsg::UsageId { .. }
         | ClientMsg::ForkConversation { .. }
         | ClientMsg::AgentHandover { .. } => {
@@ -1278,6 +1280,8 @@ fn server_variant(m: &ServerMsg) -> usize {
         ServerMsg::FilesNotRead(_)
         | ServerMsg::Forwarding(_)
         | ServerMsg::PortList { .. }
+        | ServerMsg::OpenedInApp { .. }
+        | ServerMsg::OpenAsked(_)
         | ServerMsg::UsageId { .. }
         | ServerMsg::InputMode(_)
         | ServerMsg::AgentHandover { .. }

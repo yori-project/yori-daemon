@@ -2124,6 +2124,28 @@ of the asker's own: the one case where a terminal changes session.
   `MovedPrivate { id, session, terminal }` (the new session's id and the
   terminal's address there) once all of that is done.
 
+### App actions
+
+Client major 1 reserves 460–509 for `agent-tools` (0.1.43). Channel 0
+request `WatchAppActions` (461) opts a machine Owner connection in until
+disconnect and returns `Done`. A normal subscription does not opt in.
+Only a local machine Owner may send `OpenInApp` (460). The daemon checks
+the live terminal and current grants. A network sender or member gets
+`NotAllowed`, an ended caller `Ended`, an exhausted bucket `Busy`.
+
+The target is one of `OpenFile` (existing regular file path and optional
+one-based line, end_line at or after that line, column) or `OpenChanges`
+(existing folder and optional file selection). Absolute UTF-8 paths are
+limited to 4096 bytes with no NUL. Placement is unspecified, split or tab.
+Focus is optional. Invalid targets fail the request alone. The daemon
+sends `OpenAsked` (461, id 0) with that target and optional originating
+terminal id. `OpenedInApp` (460) counts successful queue deliveries in
+`delivered_to`. Each listener queues eight requests and drops excess
+without `Missed`. No seq, history, replay or handover state. The SDK
+opts in afresh on supported connections only. An older app receives
+nothing. An older daemon is never asked and the SDK names the release
+needed to open.
+
 ### Orchestration
 
 Built (agents.md, Orchestration). Version 25,
@@ -2183,7 +2205,7 @@ what its transport makes it, as ever.
   attaching: presence doesn't change. `Refused { NotFound }` for one
   the connection can't see.
 - `Caller { id }` (channel 0): answered `Caller { id, caller? }`: the
-  terminal the connection was made from, as the daemon found it.
+  terminal the connection was made from, if still running.
 
 `yori wait` asks nothing: the client crate decides from the listing's
 events whether a turn owed since `asked_at` has ended

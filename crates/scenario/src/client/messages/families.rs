@@ -112,6 +112,8 @@ macro_rules! answers {
             | ServerMsg::WorktreeList { .. }
             | ServerMsg::WorktreeRemoved { .. }
             | ServerMsg::PortList { .. }
+            | ServerMsg::OpenedInApp { .. }
+            | ServerMsg::OpenAsked(_)
             | ServerMsg::UsageId { .. }
             | ServerMsg::Key { .. }
             | ServerMsg::Net { .. }

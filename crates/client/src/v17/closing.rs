@@ -78,6 +78,7 @@ impl Core {
         // Its reader then finds no connection to take down: what only it
         // said goes here.
         self.link.send_replace(None);
+        let _ = self.actions.send(None);
         self.forget_what_it_said();
         self.connection_lost();
         closer

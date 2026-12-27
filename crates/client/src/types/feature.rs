@@ -5,6 +5,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Feature {
+    /// Live, opt-in file and Changes requests.
+    AgentTools,
     /// Sessions of several terminals: [`StartTerminal::session`](crate::StartTerminal::session) is honoured.
     Sessions,
     /// Terminals can be kept ([`StartTerminal::keep`](crate::StartTerminal::keep), [`crate::Client::keep`]).

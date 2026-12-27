@@ -915,55 +915,42 @@ pub enum ClientMsg {
         through: u64,
     },
 
-    // Channel 0: the hand-over, in major 1 alone.
-    /// Owner of the machine only, and never over the network. Hand the
-    /// terminals over to `successor` once it is checked (protocol.md, "The
-    /// successor check", which `force` doesn't move), reply `HandoverOk`,
-    /// and exit once this connection closes. With `check`, only say whether
-    /// it would.
+    // Channel 0, major 1 only from here on.
+    /// Local machine Owner only. Hand over to the checked successor, reply
+    /// `HandoverOk` and exit on disconnect. `force` never skips the successor
+    /// check. With `check`, only say whether it would succeed.
     Handover {
         id: u64,
         successor: Successor,
         force: bool,
         check: bool,
     },
-    /// As `Handover`, without `check`, to a daemon whose `Welcome` lists
-    /// `"in-place"`: one its service manager started replies
-    /// `HandingOverInPlace` and, once this connection closes, execs its
-    /// build's copy in the same process; any other hands over as `Handover`
-    /// does.
+    /// As `Handover` without `check` for daemons offering "in-place".
+    /// A service-managed daemon replies `HandingOverInPlace` and execs its
+    /// build in the same process on disconnect. Others hand over as usual.
     HandoverInPlace {
         id: u64,
         successor: Successor,
         force: bool,
     },
 
-    // Channel 0, major 1 alone: legacy refuses it.
-    /// As `Kill`, only if everyone on the terminal but this connection is
-    /// among `others` (at most [`MAX_OTHERS`](crate::MAX_OTHERS)): `Done`
-    /// once it is asked to end, else `Refused` with nothing ended
-    /// (`Watched` names who is on it).
+    /// As `Kill`, only when all other watchers are among `others` (up to
+    /// [`MAX_OTHERS`](crate::MAX_OTHERS)). Reply `Done` or `Refused`
+    /// without ending it (`Watched` names those on it).
     EndChecked {
         id: u64,
         terminal: String,
         others: Vec<PersonId>,
     },
     /// What a daemon is asked about forwards ([`forwards::ForwardAsk`]).
-    /// Major 1's alone: legacy can't say it, so it comes after every
-    /// variant legacy numbers.
     #[serde(skip_serializing)]
     Forwarding(forwards::ForwardAsk),
-
-    // Channel 0: ports, in major 1 alone.
-    /// Owner of the machine only. Every TCP port the user's programs on
-    /// the machine listen on, looked up now: reply `PortList`. A member is
-    /// refused.
+    /// Machine Owner only. Return the user's listening TCP ports now in `PortList`.
     #[serde(skip_serializing)]
     Ports {
         id: u64,
     },
-    /// Owner of the machine only. The machine's usage ID, made the first
-    /// time it is asked for: reply `UsageId`. Major 1 only.
+    /// Machine Owner only. Return `UsageId`, created on first request.
     #[serde(skip_serializing)]
     UsageId {
         id: u64,
@@ -983,5 +970,16 @@ pub enum ClientMsg {
     AgentHandover {
         id: u64,
         ask: crate::agent_handover::Ask,
+    },
+    /// Local machine Owner only. Ask listening apps to show a file or Changes.
+    #[serde(skip)]
+    OpenInApp {
+        id: u64,
+        ask: crate::agent_tools::OpenInApp,
+    },
+    /// Receive live opens on this connection.
+    #[serde(skip)]
+    WatchAppActions {
+        id: u64,
     },
 }

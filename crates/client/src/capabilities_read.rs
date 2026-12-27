@@ -51,6 +51,7 @@ pub const CAPABILITIES_READ: &[&str] = &[
     NOT_THERE,
     FORWARD,
     PORTS,
+    AGENT_TOOLS,
     HOME_RELAY_SETTING,
     INPUT_MODE,
     USAGE_ID,

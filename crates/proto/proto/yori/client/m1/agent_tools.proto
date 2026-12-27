@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package yori.client.m1;
+
+message OpenInApp {
+  oneof target {
+    OpenFile file = 1;
+    OpenChanges changes = 2;
+  }
+}
+message WatchAppActions {}
+message OpenedInApp {
+  uint32 delivered_to = 1;
+}
+// Channel zero, no id. Only the daemon supplies terminal_id.
+message OpenAsked {
+  optional uint64 terminal_id = 1;
+  oneof target {
+    OpenFile file = 2;
+    OpenChanges changes = 3;
+  }
+}
+message OpenFile {
+  string path = 1;
+  optional uint32 line = 2;
+  optional uint32 end_line = 3;
+  optional uint32 column = 4;
+  OpenPlacement placement = 5;
+  optional bool focus = 6;
+}
+message OpenChanges {
+  string folder = 1;
+  optional string file = 2;
+  OpenPlacement placement = 3;
+  optional bool focus = 4;
+}
+enum OpenPlacement {
+  OPEN_PLACEMENT_UNSPECIFIED = 0;
+  OPEN_PLACEMENT_SPLIT = 1;
+  OPEN_PLACEMENT_TAB = 2;
+}

@@ -49,6 +49,7 @@ mod adopt_on_start;
 mod adopted_record;
 pub mod agent;
 mod agent_seen;
+mod agent_tools;
 mod attach;
 mod bring_back;
 mod catch_up;
@@ -190,6 +191,7 @@ pub struct Daemon {
     /// Every change to the sessions, for subscribers. Its lock is taken
     /// last, after the sessions' and any terminal's.
     events: Arc<Events>,
+    app_actions: agent_tools::AppActions,
     /// Each session's history. Its lock is taken after the
     /// sessions' and any terminal's, and before the events'.
     history: Arc<history::History>,
