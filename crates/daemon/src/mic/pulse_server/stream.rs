@@ -183,7 +183,6 @@ impl RecordPump {
         let mut interval = tokio::time::interval(TICK);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_epoch = 0u64;
-        let mut offset = 0u64;
         loop {
             interval.tick().await;
             if *self.stop_rx.borrow() {
@@ -192,7 +191,7 @@ impl RecordPump {
             if *self.cork_rx.borrow() {
                 continue;
             }
-            if !self.send_tick(&mut resampler, &mut host_fallback, &mut last_epoch, &mut offset).await {
+            if !self.send_tick(&mut resampler, &mut host_fallback, &mut last_epoch).await {
                 break;
             }
         }
@@ -203,7 +202,6 @@ impl RecordPump {
         resampler: &mut BandLimitedResampler,
         host_fallback: &mut Option<super::format::HostFallback>,
         last_epoch: &mut u64,
-        offset: &mut u64,
     ) -> bool {
         let (live, epoch) = self.server.bus.take_live_frame();
         if epoch != *last_epoch {
@@ -217,10 +215,11 @@ impl RecordPump {
         }
         let pcm = encode_pcm(&resampled, self.spec.format, self.spec.channels as usize);
         let mut frame = Vec::with_capacity(protocol::DESCRIPTOR_SIZE + pcm.len());
-        if protocol::write_memblock(&mut frame, self.channel, &pcm, *offset).is_err() {
+        // PA_SEEK_RELATIVE (flags = 0): contiguous stream chunks carry offset 0;
+        // a non-zero offset instructs libpulse to seek forward and insert silence.
+        if protocol::write_memblock(&mut frame, self.channel, &pcm, 0).is_err() {
             return false;
         }
-        *offset = offset.wrapping_add(pcm.len() as u64);
         self.written.fetch_add(pcm.len() as u64, Ordering::Relaxed);
         let mut guard = self.wr.lock().await;
         guard.write_all(&frame).await.is_ok() && guard.flush().await.is_ok()

@@ -76,3 +76,12 @@ async fn pulse_client_captures_live_opus_tone_and_silence_after_cutoff() {
     stream.delete().await.unwrap();
     assert_eq!(rec_rx.recv().await, Some((42, false)));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pulse_memblocks_use_zero_relative_offset_for_contiguous_streaming() {
+    let mut raw = Vec::new();
+    protocol::write_memblock(&mut raw, 0, &[1, 2, 3, 4], 0).unwrap();
+    let desc = protocol::read_descriptor(&mut std::io::Cursor::new(&raw)).unwrap();
+    assert_eq!(desc.offset, 0, "PA_SEEK_RELATIVE memblocks must carry offset 0");
+    assert_eq!(desc.length, 4);
+}
