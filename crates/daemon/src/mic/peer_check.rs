@@ -3,7 +3,9 @@
 //! `YORI_TERMINAL_TOKEN` hash so a process in another terminal cannot simply
 //! point `PULSE_SERVER` at this terminal's socket.
 
-use crate::holder::sweep::{TOKEN_VAR, TokenHash};
+#[cfg(target_os = "linux")]
+use crate::holder::sweep::TOKEN_VAR;
+use crate::holder::sweep::TokenHash;
 
 /// Verify that the peer connected on `stream` belongs to the terminal whose
 /// `YORI_TERMINAL_TOKEN` hashes to `expected`.
@@ -26,6 +28,7 @@ pub fn verify_peer(_stream: &tokio::net::UnixStream, _expected: &TokenHash) -> R
 }
 
 /// Cap `/proc/<pid>/environ` read to 1 MiB (matching `holder::sweep`).
+#[cfg(target_os = "linux")]
 const MAX_ENVIRON_BYTES: u64 = 1 << 20;
 
 /// Check `/proc/<pid>/environ` for `YORI_TERMINAL_TOKEN=<tok>` whose SHA-256
