@@ -678,6 +678,7 @@ async fn start_in_holder(path: &Path, name: &str, script: &str, marker: &str) {
 
 /// [`start_in_holder`], `rows` high.
 async fn start_sized_in_holder(path: &Path, name: &str, script: &str, marker: &str, rows: u16) {
+    use yori_daemon::holder::sweep::{TOKEN_VAR, new_token};
     let (mut rd, mut wr, _) = as_a_daemon(path).await;
     let argv = Some(vec!["/bin/sh".to_string(), "-c".into(), script.into()]);
     let spawn = ToHolder::Spawn {
@@ -686,7 +687,7 @@ async fn start_sized_in_holder(path: &Path, name: &str, script: &str, marker: &s
         command: script.into(),
         argv,
         cwd: None,
-        env: vec![],
+        env: vec![(TOKEN_VAR.into(), new_token().unwrap())],
         cols: 80,
         rows,
     };

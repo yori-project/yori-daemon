@@ -2288,7 +2288,7 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-150 | Kept chats resume in their own panes after reboot | protocol | M10b |
 | S-181 | An owner reviews a handover, opens a separate private agent and explicitly pastes without submitting | protocol, cli | M10e |
 | S-182 | An owner forks a conversation in the same folder and keeps both agents running privately | protocol | M10c |
-| S-183 | Agent tools report no listening app, offer MCP to a live caller and refuse member opens and scratch setup | cli | M10g |
+| S-183 | Agent tools report no listening app and refuse setup in a scratch home | cli | M10g |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.
