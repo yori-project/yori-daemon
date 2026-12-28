@@ -1,7 +1,7 @@
 # Gate M8f: Forwards
 
 Status: **Locked** (2026-12-11)
-Owner sign-off: Matthew Hammond, 2026-12-11 (locked)
+Owner sign-off: the owner, 2026-12-11 (locked)
 
 See [../stage-gates.md](../stage-gates.md) for how gates work.
 

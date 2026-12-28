@@ -4,3 +4,12 @@ docs/shots/**/*.png
 # Coding agents' worktrees and macOS folder files.
 .claude/worktrees/
 .DS_Store
+# Local environment and credential files.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!**/golden/**/*.key
+*.p12
+*.pfx

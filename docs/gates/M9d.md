@@ -1,7 +1,7 @@
 # Gate M9d: Versioning and compatibility
 
 Status: **Done** (2026-12-11)
-Owner sign-off: Matthew Hammond, 2026-12-08 (locked), 2026-12-11 (done)
+Owner sign-off: the owner, 2026-12-08 (locked), 2026-12-11 (done)
 
 See [../stage-gates.md](../stage-gates.md) for how gates work.
 
