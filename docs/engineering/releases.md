@@ -11,15 +11,20 @@ updating").
 
 A release is version `v0.2.0` of the releases of `yori-project/yori`, at
 <https://github.com/yori-project/yori/releases>, tagged with that
-version in both repositories. Each release has exactly:
+version in both repositories. Each release has at least:
 
 | File | What |
 |---|---|
 | `yori-linux-x86_64`, `yori-linux-aarch64` | static Linux `yori`, any libc |
 | `yori-macos-aarch64` | `yori` for Apple silicon Macs |
 | `Yori-macos-aarch64.zip` | the app and its installer, the app repository's part |
-| `SHA256SUMS` | each of the four files' SHA-256 |
+| `SHA256SUMS` | each file's SHA-256 |
 | `SHA256SUMS.minisig` | the list's minisign signature, its trusted comment `yori <version> <commit>`, the commit this repository's builds are of: the program first, so a list of a relay release (signed `yori-relay <version> <commit>`) can't pass as a joint release's of the same number, nor the other way (`yori_release::Program`) |
+
+The app's repository adds the packages people download, listed and signed
+with the rest. `yori update` needs one of them, and only for a `yori`
+inside the app: `Yori-macos-aarch64.dmg`, the disk image of `Yori.app`
+(docs/command-line.md, "Inside `Yori.app`").
 
 The relay has releases of its own, at
 <https://github.com/yori-project/yori-relay/releases>, signed with the

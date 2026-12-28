@@ -1,6 +1,8 @@
 //! Every row of the install guard's table, with the real home and `HOME`
 //! scratch folders: nothing here writes outside its own folder.
 
+mod app;
+
 use super::{Asked, Install, Verdict, check};
 use crate::folder::{Folder, Given, InATrial, RealDefault, WhenEmpty};
 use std::path::{Path, PathBuf};

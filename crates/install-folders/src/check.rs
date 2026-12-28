@@ -2,14 +2,14 @@
 //! It reads the file system and nothing else: it makes no folder, writes
 //! no file and asks no one.
 
-use crate::INSTALL_FOLDER_DEFAULT;
-use crate::folder::{Folder, Given, InATrial, RealDefault, WhenEmpty};
+use crate::folder::{Folder, Given, InATrial, WhenEmpty};
 use crate::homes::{At, Homes};
+use crate::installed::Installed;
 use crate::location::Located;
 use crate::real_home::owned_by_this_user;
 use crate::refusal::{Refusal, Relation, Trial};
 use crate::trial::{self, Reason};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What an install is given, as the program asking read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +47,19 @@ pub enum Verdict {
 /// this order: a relative or empty folder, a trial that doesn't name a
 /// folder it must, a folder at, inside or holding a real one.
 pub fn check(install: &Install, asked: Asked) -> Result<Verdict, Refusal> {
+    check_installing(Installed::Binary, install, asked)
+}
+
+/// [`check`] for `Yori.app` with its own `yori` inside, as the disk image
+/// holds it: `install`'s install folder is the one holding the app, which
+/// is real when it is `/Applications` or `HOME/Applications`. An app
+/// anywhere else (the mounted image, a downloads folder) is told to move
+/// there, unless it is a trial by its homes too.
+pub fn check_app(install: &Install, asked: Asked) -> Result<Verdict, Refusal> {
+    check_installing(Installed::App, install, asked)
+}
+
+fn check_installing(installed: Installed, install: &Install, asked: Asked) -> Result<Verdict, Refusal> {
     refuse_relative_or_empty(install)?;
     if asked == Asked::Real {
         refuse_a_default_without_a_home(install)?;
@@ -54,12 +67,15 @@ pub fn check(install: &Install, asked: Asked) -> Result<Verdict, Refusal> {
     }
     let homes = Homes::locate(install.home.absolute(), install.real_home.as_deref());
     let install_folder = At::of(&install.install_folder);
-    let reasons = trial::reasons(&homes, &install_folder, &install.yori_home);
+    let reasons = trial::reasons(&homes, installed, &install_folder, &install.yori_home);
     if reasons.is_empty() {
         return Ok(Verdict::Real);
     }
+    if let [Reason::InstallFolderMoved { folder, installed: Installed::App }] = reasons.as_slice() {
+        return Err(Refusal::app_elsewhere(folder));
+    }
     refuse_unnamed(install, &homes, &reasons)?;
-    let defaults = real_defaults(install, &homes);
+    let defaults = real_defaults(installed, install, &homes);
     let given = std::iter::once((INSTALL_FOLDER, install_folder))
         .chain(install.folders.iter().filter_map(|f| f.named().map(|path| (f.name, At::of(path)))));
     for (name, folder) in given {
@@ -169,19 +185,17 @@ enum Whose {
 
 /// Every default folder of the program's: each where a variable puts it
 /// and under the real home, then each under `HOME` when it is another.
-fn real_defaults(install: &Install, homes: &Homes) -> Vec<DefaultFolder> {
-    let install_folder = RealDefault::UnderHome(INSTALL_FOLDER_DEFAULT);
-    let all: Vec<&RealDefault> =
-        std::iter::once(&install_folder).chain(install.folders.iter().map(|f| &f.default)).collect();
-    let real = homes.real().map(|real| real.path.as_path());
-    let mut defaults: Vec<DefaultFolder> = all
-        .iter()
-        .flat_map(|d| d.moved().into_iter().chain(real.map(|home| d.under(home))))
-        .map(|path| DefaultFolder { at: At::of(&path), whose: Whose::Real })
-        .collect();
+fn real_defaults(installed: Installed, install: &Install, homes: &Homes) -> Vec<DefaultFolder> {
+    let default = |path: PathBuf, whose| DefaultFolder { at: At::of(&path), whose };
+    let under = |home: &Path| -> Vec<PathBuf> {
+        let folders = install.folders.iter().map(|f| f.default.under(home));
+        installed.real_folders(home).into_iter().chain(folders).collect()
+    };
+    let moved = install.folders.iter().filter_map(|f| f.default.moved());
+    let real = homes.real().map(|real| under(&real.path)).unwrap_or_default();
+    let mut defaults: Vec<DefaultFolder> = moved.chain(real).map(|path| default(path, Whose::Real)).collect();
     if let Some((home, _)) = homes.apart() {
-        let under_home = all.iter().map(|d| d.under(&home.path));
-        defaults.extend(under_home.map(|path| DefaultFolder { at: At::of(&path), whose: Whose::Home }));
+        defaults.extend(under(&home.path).into_iter().map(|path| default(path, Whose::Home)));
     }
     defaults
 }

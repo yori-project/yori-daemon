@@ -4,7 +4,8 @@
 //!
 //! An install is a trial when `HOME` isn't the real home (the user
 //! database's) or isn't an absolute folder, the install folder isn't
-//! `HOME/.local/bin`, or `YORI_HOME` is set and isn't `HOME/.yori`. A trial
+//! `HOME/.local/bin` (for `Yori.app` with its own `yori` inside, `/Applications`
+//! or `HOME/Applications`), or `YORI_HOME` is set and isn't `HOME/.yori`. A trial
 //! must name each folder its program says a trial must, and none of its
 //! folders may be at or inside a real default folder (under the real home,
 //! or under `HOME`, which may be someone's real home), nor be or hold the
@@ -15,10 +16,12 @@
 //!
 //! Every program that installs Yori asks [`check::check`] with its own
 //! folders as data ([`folder::Folder`]): `yori` its home, the app its own.
+//! `yori` updating the `Yori.app` it is inside asks [`check::check_app`].
 
 pub mod check;
 pub mod folder;
 mod homes;
+mod installed;
 mod location;
 pub mod real_home;
 pub mod refusal;

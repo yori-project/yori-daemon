@@ -80,6 +80,16 @@ impl Refusal {
         Refusal(format!("nothing installed: {name} is set but empty; unset it or set it to an absolute folder"))
     }
 
+    /// `Yori.app` in `folder`, with the person's real homes: opened where
+    /// it was downloaded, never moved into place.
+    pub(crate) fn app_elsewhere(folder: &Path) -> Refusal {
+        Refusal(format!(
+            "nothing installed: Yori.app is in {}, not in an Applications folder; quit Yori, move Yori.app to \
+             /Applications and open it from there",
+            folder.display()
+        ))
+    }
+
     /// A real install with a folder left to its default under `HOME`, and
     /// no `HOME` to find it under.
     pub(crate) fn home_not_absolute() -> Refusal {

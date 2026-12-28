@@ -2662,7 +2662,8 @@ in place of itself, and `yori --version` says when a newer one is out.
      neither at a real default folder, unless `--real` (not with `--on`):
      "The folders given are your real setup, not a trial install: install
      there even outside the defaults (a relative or empty folder is still
-     refused)";
+     refused)". The `yori` inside `Yori.app` (below) is checked by the
+     folder the app is in instead: `/Applications` or `~/Applications`;
   1. it fetches the release's `SHA256SUMS` and `SHA256SUMS.minisig`
      (with `curl`, else `wget`, from
      <https://github.com/yori-project/yori/releases>; see
@@ -2680,12 +2681,24 @@ in place of itself, and `yori --version` says when a newer one is out.
      and says that version;
   3. `yori restart --check` with it: refused, `--force` or not, when it
      can't take over (protocol.md, the successor check); the same release
-     is "nothing to do" unless `--force`;
+     is "nothing to do" unless `--force`, but a daemon still running
+     another build is restarted onto this one;
   4. on macOS, where `Yori.app` is installed (`YORI_APPS_DIR`, else
      `~/Applications`), the release's app is installed by its own
      installer, as `just install` does;
   5. the build is renamed over this `yori` and `yori restart` run with
      it: the daemon restarts onto it, every terminal kept.
+
+  **Inside `Yori.app`:** the app people download as a disk image holds its
+  own `yori` (`Yori.app/Contents/MacOS/yori`), and is signed and notarized
+  as one. That `yori` replaces the whole app: step 2 fetches the release's
+  `Yori-macos-aarch64.dmg` into a folder beside the app, checks it against
+  the signed list and copies `Yori.app` out of it (`hdiutil`, `ditto`), and
+  in place of steps 4 and 5's rename the new app and the old change places
+  in one rename. An app anywhere but an Applications folder, with your own
+  homes, is refused before anything is fetched: "yori: nothing installed:
+  Yori.app is in /Users/sam/Downloads, not in an Applications folder; quit
+  Yori, move Yori.app to /Applications and open it from there".
 
   Any refusal leaves the old binary exactly as it was and the folder
   removed. `YORI_RELEASES` fetches from elsewhere (a `file://` folder laid

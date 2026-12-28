@@ -6,7 +6,9 @@
 //! here touches a daemon. Installed or refused, nothing outside the scratch
 //! folder changes; refused, the old binary stays exactly as it was.
 
-use std::path::PathBuf;
+mod app;
+
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// What the stand-in build answers. `restart --check` fails when
@@ -65,32 +67,42 @@ fn stand_lacking(name: &str, lacking: &[&str]) -> Stand {
 fn stand_with(name: &str, comment: &str, listed: Option<&str>, build: &str, lacking: &[&str]) -> Stand {
     let root = std::env::temp_dir().join(format!("yori-up-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let release = root.join("releases/download/v9.9.9");
-    std::fs::create_dir_all(&release).unwrap();
-    std::fs::create_dir_all(root.join("releases/latest")).unwrap();
-    std::os::unix::fs::symlink(&release, root.join("releases/latest/download")).unwrap();
     std::fs::create_dir_all(root.join("bin")).unwrap();
     std::fs::create_dir_all(root.join("home")).unwrap();
     let bin = root.join("bin/yori");
     std::fs::copy(env!("CARGO_BIN_EXE_yori"), &bin).unwrap();
 
     let file = build_name();
-    let mut sums = String::new();
-    for name in yori_release::JOINT.into_iter().filter(|name| !lacking.contains(name)) {
+    let files = yori_release::JOINT.into_iter().filter(|name| !lacking.contains(name)).map(|name| {
         let bytes = match name == file {
             true => build.replace("ROOT", &root.display().to_string()).into_bytes(),
             false => format!("{name} of 9.9.9").into_bytes(),
         };
-        std::fs::write(release.join(name), &bytes).unwrap();
         let listed = listed.filter(|_| name == file).map_or_else(|| sha(&bytes), str::to_string);
+        (name, bytes, listed)
+    });
+    let key = publish(&root, comment, files);
+    Stand { root, bin, key }
+}
+
+/// Lay release 9.9.9 (also the latest) out in `root`: each file's name,
+/// bytes and the SHA-256 its list gives it, the list's signature saying
+/// `comment`. The key it is signed with.
+fn publish<'a>(root: &Path, comment: &str, files: impl Iterator<Item = (&'a str, Vec<u8>, String)>) -> String {
+    let release = root.join("releases/download/v9.9.9");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir_all(root.join("releases/latest")).unwrap();
+    std::os::unix::fs::symlink(&release, root.join("releases/latest/download")).unwrap();
+    let mut sums = String::new();
+    for (name, bytes, listed) in files {
+        std::fs::write(release.join(name), &bytes).unwrap();
         sums += &format!("{listed}  {name}\n");
     }
     std::fs::write(release.join("SHA256SUMS"), &sums).unwrap();
     let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
     let sig = minisign::sign(None, &kp.sk, sums.as_bytes(), Some(comment), None).unwrap().into_string();
     std::fs::write(release.join("SHA256SUMS.minisig"), sig).unwrap();
-    let key = kp.pk.to_box().unwrap().into_string().lines().nth(1).unwrap().to_string();
-    Stand { root, bin, key }
+    kp.pk.to_box().unwrap().into_string().lines().nth(1).unwrap().to_string()
 }
 
 impl Stand {

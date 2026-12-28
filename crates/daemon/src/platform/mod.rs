@@ -4,6 +4,7 @@
 
 pub mod command;
 pub mod dumps;
+pub mod exchange;
 pub mod fds;
 pub mod inherited_children;
 pub mod limits;

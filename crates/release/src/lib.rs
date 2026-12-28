@@ -36,6 +36,11 @@ pub const SIGNATURE: &str = "SHA256SUMS.minisig";
 /// The app's build for macOS (the app and its installer, zipped).
 pub const APP_MACOS: &str = "Yori-macos-aarch64.zip";
 
+/// The app for macOS as people download it: a signed and notarized disk
+/// image of `Yori.app`, its own `yori` inside. Not one of [`JOINT`]: only
+/// updating such an app needs it.
+pub const APP_IMAGE_MACOS: &str = "Yori-macos-aarch64.dmg";
+
 /// The files of a joint release, all of which every release `yori`
 /// installs or offers holds: the app's and the daemon's three builds of
 /// `yori`, by name, bytewise (the order a refusal names those missing in).

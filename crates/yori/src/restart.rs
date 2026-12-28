@@ -167,6 +167,14 @@ pub async fn run(force: bool, check: bool) -> Result<()> {
     hand_over(running, &me, &status, force, check).await
 }
 
+/// Whether a daemon runs, of another build than this one.
+pub async fn daemon_runs_another_build() -> Result<bool> {
+    let me = home::build_async().await?;
+    let Some(stream) = home::existing_daemon().await else { return Ok(false) };
+    let (status, _) = Running::connect(stream, &me.to_string()).await?.status().await?;
+    Ok(status.build.build != me.build)
+}
+
 /// What the running daemon answered when asked to restart in place: it
 /// does, or it hands over as before.
 async fn in_place_answered(reply: ServerMsg, running: Running, me: &BuildInfo, status: &DaemonStatus) -> Result<()> {

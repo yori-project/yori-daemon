@@ -9,7 +9,7 @@
 use anyhow::Result;
 use std::ffi::OsString;
 use std::path::Path;
-use yori_install_folders::check::{Asked, Install, check};
+use yori_install_folders::check::{Asked, Install, check, check_app};
 use yori_install_folders::folder::{Folder, Given, InATrial, RealDefault, WhenEmpty};
 use yori_install_folders::{YORI_HOME_DEFAULT, real_home};
 
@@ -17,6 +17,13 @@ use yori_install_folders::{YORI_HOME_DEFAULT, real_home};
 pub fn run(install_folder: &Path, asked: Asked) -> Result<()> {
     let install = install_of(|name| std::env::var_os(name), install_folder, real_home::real_home());
     check(&install, asked)?;
+    Ok(())
+}
+
+/// [`run`] for `Yori.app` with its own `yori` inside, in `apps_folder`.
+pub fn run_for_app(apps_folder: &Path, asked: Asked) -> Result<()> {
+    let install = install_of(|name| std::env::var_os(name), apps_folder, real_home::real_home());
+    check_app(&install, asked)?;
     Ok(())
 }
 

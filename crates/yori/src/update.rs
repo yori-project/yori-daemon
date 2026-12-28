@@ -12,19 +12,24 @@
 //! 1. fetch the release's `SHA256SUMS` and its signature, beside this
 //!    binary, check them with the key built into this `yori`, and refuse
 //!    a list lacking any of a joint release's files;
-//! 2. fetch this system's build and check its SHA-256 against the list;
+//! 2. fetch this system's build and check its SHA-256 against the list:
+//!    for a `yori` inside `Yori.app`, the disk image of the whole app
+//!    ([`app_bundle`]);
 //! 3. ask the running daemon whether it would hand over to it (`yori
 //!    restart --check`): an older build is refused unless `--force`;
-//! 4. on macOS, where the app is installed, install the release's app
+//! 4. on macOS, where the app is installed apart from this `yori`, install the release's app
 //!    beside the old one (its own installer, as `just install` does);
-//! 5. rename the build over this binary, and run `yori restart` with it.
+//! 5. rename the build over this binary (the app over this app), and run `yori restart` with it.
 
-use crate::check_install;
+mod app_bundle;
+mod installed;
+
 use crate::release::{self, Purpose};
 use anyhow::{Context as _, Result, bail};
+use installed::Installed;
 use std::path::{Path, PathBuf};
 use yori_install_folders::check::Asked;
-use yori_release::{Sums, Which};
+use yori_release::Which;
 use yori_version::Version;
 
 /// A folder beside the binary that is removed when this ends, whatever
@@ -122,54 +127,60 @@ pub async fn on(who: &str, version: Option<String>, dials: &yori_client::Dials) 
 /// Update this `yori`: the version it then runs (`0.2.0+a1b2c3d`).
 async fn installed(version: Option<&str>, force: bool, asked: Asked) -> Result<String> {
     let which = Which::parse(version)?;
-    let exe = std::env::current_exe().context("finding this yori")?;
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    let dir = exe.parent().context("this yori has no folder")?.to_path_buf();
-    check_install::run(&dir, asked)?;
-    let scratch = Scratch(dir.join(format!(".yori-update-{}", std::process::id())));
+    let this = Installed::this_one()?;
+    this.may_be_replaced(asked)?;
+    let folder = this.folder()?;
+    let scratch = Scratch(folder.join(format!(".yori-update-{}", std::process::id())));
     std::fs::create_dir(&scratch.0)
-        .with_context(|| format!("making {} to fetch into (is {} writable?)", scratch.0.display(), dir.display()))?;
+        .with_context(|| format!("making {} to fetch into (is {} writable?)", scratch.0.display(), folder.display()))?;
 
     println!("fetching {} from {}", which.shown(), release::releases());
     let sums = release::fetch_sums(&which, &scratch.0, Purpose::Install).await?;
     let ours = Version::parse(yori_version::stamped!());
-    if ours.released && ours.release == sums.version && !force {
-        println!("yori is {} already: nothing to do", ours.shown());
-        return Ok(yori_version::stamped!().to_string());
+    if release::ours().as_deref() == Some(&*sums.version) && !force {
+        return already(&this, &ours).await;
     }
-    let name = yori_release::build_name(std::env::consts::OS, std::env::consts::ARCH)
-        .map_err(|why| anyhow::anyhow!("this machine can't run a release: {why}"))?;
-    let new = release::fetch_file(&sums, &name, &scratch.0).await?;
-    executable(&new)?;
-    let said = says(&new).await?;
+    let new = this.fetch(&sums, &scratch.0).await?;
+    let new_yori = this.yori_of(&new);
+    let said = says(&new_yori).await?;
     let theirs = Version::parse(&said);
     if theirs.release != sums.version {
         bail!("the build fetched says it is {said}, not {}: nothing was installed", sums.version);
     }
+    let name = this.file_name()?;
     println!("checked {name} of release {} (commit {}): signed by Yori's release key", sums.version, sums.commit);
 
-    would_hand_over(&new, force, &theirs).await?;
-
-    if std::env::consts::OS == "macos"
-        && let Some(apps) = installed_app()
-    {
-        app(&sums, &scratch.0, &dir, &apps).await?;
-    }
-
-    let before = Version::parse(yori_version::stamped!()).shown();
-    std::fs::rename(&new, &exe).with_context(|| format!("putting the new build in place of {}", exe.display()))?;
-    println!("installed yori {} to {} (replaced {before})", theirs.shown(), exe.display());
+    would_hand_over(&new_yori, force, &theirs).await?;
+    this.replace_with(&new, &sums, &scratch.0).await?;
+    println!("installed yori {} to {} (replaced {})", theirs.shown(), this.path().display(), ours.shown());
     drop(scratch);
 
-    // The new build restarts the daemon onto itself, in place.
-    let mut restart = tokio::process::Command::from(yori_daemon::platform::command::new(&exe));
+    restart_onto(&this.yori_of(this.path()), force).await?;
+    Ok(said)
+}
+
+/// This `yori` is the release asked for. The daemon may still run the one
+/// before: an app replaced by hand is new while its daemon isn't.
+async fn already(this: &Installed, ours: &Version<'_>) -> Result<String> {
+    if crate::restart::daemon_runs_another_build().await? {
+        println!("yori is {} already: the daemon still runs another build", ours.shown());
+        restart_onto(&this.yori_of(this.path()), false).await?;
+    } else {
+        println!("yori is {} already: nothing to do", ours.shown());
+    }
+    Ok(yori_version::stamped!().to_string())
+}
+
+/// The build installed as `yori` restarts the daemon onto itself, in place.
+async fn restart_onto(yori: &Path, force: bool) -> Result<()> {
+    let mut restart = tokio::process::Command::from(yori_daemon::platform::command::new(yori));
     restart.arg("restart");
     if force {
         restart.arg("--force");
     }
     let status = restart.status().await.context("running yori restart")?;
     match status.code() {
-        Some(0 | 3) => Ok(said),
+        Some(0 | 3) => Ok(()),
         _ => bail!("installed, but `yori restart` failed: the old daemon keeps running until it stops"),
     }
 }
@@ -191,12 +202,6 @@ async fn would_hand_over(new: &Path, force: bool, theirs: &Version<'_>) -> Resul
     Ok(())
 }
 
-fn executable(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .with_context(|| format!("making {} executable", path.display()))
-}
-
 /// What `yori --version` of `bin` says, without `yori `.
 async fn says(bin: &Path) -> Result<String> {
     let out = tokio::process::Command::from(yori_daemon::platform::command::new(bin)).arg("--version").output().await;
@@ -212,48 +217,4 @@ async fn says(bin: &Path) -> Result<String> {
     let commit = rest.trim_start_matches('(').split([',', ')']).next().unwrap_or_default();
     let local = if rest.contains("local build") { ".local" } else { "" };
     Ok(if commit.is_empty() { release.to_string() } else { format!("{release}+{commit}{local}") })
-}
-
-/// The folder the app is installed in on macOS (`YORI_APPS_DIR`, else
-/// `~/Applications`), if `Yori.app` is there.
-fn installed_app() -> Option<PathBuf> {
-    let apps = match std::env::var_os("YORI_APPS_DIR").filter(|d| !d.is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => PathBuf::from(std::env::var_os("HOME")?).join("Applications"),
-    };
-    apps.join("Yori.app").is_dir().then_some(apps)
-}
-
-/// Install the release's app: unzip it and run its installer, which builds
-/// the bundle beside the old one and swaps it in (a running app keeps
-/// running the old one until it is reopened).
-async fn app(sums: &Sums, scratch: &Path, bin_dir: &Path, apps: &Path) -> Result<()> {
-    let zip = release::fetch_file(sums, yori_release::APP_MACOS, scratch).await?;
-    let out = scratch.join("app");
-    let unzipped = tokio::process::Command::from(yori_daemon::platform::command::new("ditto"))
-        .arg("-x")
-        .arg("-k")
-        .arg(&zip)
-        .arg(&out)
-        .status()
-        .await;
-    if !unzipped.is_ok_and(|s| s.success()) {
-        bail!("unzipping {} failed: nothing was installed", yori_release::APP_MACOS);
-    }
-    let (app, helper) = (out.join("yori-app"), out.join("yori-app-install"));
-    if !app.is_file() || !helper.is_file() {
-        bail!("{} has no yori-app and yori-app-install: nothing was installed", yori_release::APP_MACOS);
-    }
-    let status = tokio::process::Command::from(yori_daemon::platform::command::new(&helper))
-        .arg("app")
-        .arg(&app)
-        .arg(bin_dir)
-        .env("YORI_APPS_DIR", apps)
-        .status()
-        .await
-        .context("running the app's installer")?;
-    if !status.success() {
-        bail!("installing the app failed (see above): yori was left as it was");
-    }
-    Ok(())
 }
