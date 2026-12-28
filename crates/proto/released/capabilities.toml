@@ -60,6 +60,7 @@ capability = [
     { name = "agent-tools", protocol = "client", release = "0.1.43" },
     { name = "mic", protocol = "client", release = "0.1.46" },
     { name = "file-ops", protocol = "client", release = "0.1.50" },
+    { name = "setup", protocol = "client", release = "0.2.2" },
     { name = "checked-spawn", protocol = "holder", release = "0.1.34" },
     { name = "checked-pty-paste", protocol = "holder", release = "0.1.34" },
 ]

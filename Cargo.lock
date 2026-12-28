@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "yori"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "yori-browser-tools"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -3424,7 +3424,7 @@ dependencies = [
 
 [[package]]
 name = "yori-browser-tools-pack"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3435,11 +3435,11 @@ dependencies = [
 
 [[package]]
 name = "yori-build-id"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "yori-chat"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -3454,7 +3454,7 @@ dependencies = [
 
 [[package]]
 name = "yori-client"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -3485,7 +3485,7 @@ dependencies = [
 
 [[package]]
 name = "yori-daemon"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3526,7 +3526,7 @@ dependencies = [
 
 [[package]]
 name = "yori-daemon-scenarios"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3552,7 +3552,7 @@ dependencies = [
 
 [[package]]
 name = "yori-golden"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "postcard",
  "serde",
@@ -3560,14 +3560,14 @@ dependencies = [
 
 [[package]]
 name = "yori-install-folders"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "yori-net"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3603,7 +3603,7 @@ dependencies = [
 
 [[package]]
 name = "yori-pins"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "flate2",
  "serde_json",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "yori-proto"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3634,7 +3634,7 @@ dependencies = [
 
 [[package]]
 name = "yori-relay-client"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3685,7 +3685,7 @@ dependencies = [
 
 [[package]]
 name = "yori-release"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "minisign",
@@ -3697,7 +3697,7 @@ dependencies = [
 
 [[package]]
 name = "yori-scenario"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3722,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "yori-scenario-macros"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3731,7 +3731,7 @@ dependencies = [
 
 [[package]]
 name = "yori-schema"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "prost",
@@ -3746,7 +3746,7 @@ dependencies = [
 
 [[package]]
 name = "yori-setup"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libc",
  "serde",
@@ -3759,7 +3759,7 @@ dependencies = [
 
 [[package]]
 name = "yori-test-relay"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -3771,11 +3771,11 @@ dependencies = [
 
 [[package]]
 name = "yori-version"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "yori-vt"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -3788,7 +3788,7 @@ dependencies = [
 
 [[package]]
 name = "yori-zig"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "minisign",
  "minisign-verify",
