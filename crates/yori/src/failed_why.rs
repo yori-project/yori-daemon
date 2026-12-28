@@ -14,7 +14,14 @@ pub fn failed_why(e: &Error) -> &'static str {
         | Error::Disconnected
         | Error::Closed
         | Error::NoLocalDaemon => "no_daemon",
-        Error::Refused(_) | Error::NotThere(_) | Error::NotAnswered(_) | Error::Busy | Error::KeysNotSent => "refused",
+        Error::Refused(_)
+        | Error::NotThere(_)
+        | Error::AlreadyExists(_)
+        | Error::NotEmpty(_)
+        | Error::NotAnswered(_)
+        | Error::Unsupported(_)
+        | Error::Busy
+        | Error::KeysNotSent => "refused",
     }
 }
 

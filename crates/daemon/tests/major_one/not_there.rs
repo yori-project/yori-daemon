@@ -24,7 +24,7 @@ type Ask = Box<dyn FnOnce(u64) -> ClientMsg>;
 
 /// A daemon whose user's home, where relative paths start, is the folder
 /// `user` in the scratch home: the daemon, and that folder.
-async fn daemon_with_a_user(home: &Scratch) -> (Arc<Daemon>, PathBuf) {
+pub(super) async fn daemon_with_a_user(home: &Scratch) -> (Arc<Daemon>, PathBuf) {
     daemon_with_a_user_called(home, OsStr::new("user")).await
 }
 

@@ -4,83 +4,32 @@
 //! the rename.
 
 use super::put::{PutFolder, link_free};
-use super::{NEW_FILE_MODE, info, io_error, open_file, random_hex, real, resolve, stamp, still, uid};
+use super::target::Target;
+use super::temp_file::TempFile;
+use super::{AlreadyExists, NEW_FILE_MODE, info, io_error, open_file, real, resolve, stamp, still, uid};
 use anyhow::{Context as _, Result, bail};
 use rustix::fs;
-use std::fs::{File, Metadata};
+use rustix::io::Errno;
+use std::fs::{File, Metadata, Permissions};
 use std::io::{ErrorKind, Read as _, Write as _};
-use std::os::fd::OwnedFd;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 use yori_proto::{FileInfo, MAX_WRITE, Replace, Stamp};
-
-/// A temporary file being written, removed when dropped unless it was
-/// [`TempFile::keep`]ed (renamed or linked into place).
-pub struct TempFile {
-    pub(super) path: PathBuf,
-    pub(super) kept: bool,
-    /// For a put: the folder it was made in, as opened, and its name there,
-    /// so it is removed from that folder whatever its path leads to now.
-    pub(super) at: Option<(Arc<OwnedFd>, String)>,
-}
-
-impl TempFile {
-    /// A new temporary file next to `target` (in its folder), 0600: its
-    /// guard and the file, open for writing.
-    fn next_to(target: &Path) -> Result<(TempFile, File)> {
-        let folder = target.parent().context("a file has a folder")?;
-        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        // Kept short enough for any name: at most the name's first 64
-        // bytes (cut where a character starts), then the random part.
-        let mut cut = name.len().min(64);
-        while !name.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        let short = &name[..cut];
-        for _ in 0..8 {
-            let path = folder.join(format!(".{short}.yori-{}", random_hex()));
-            match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
-                Ok(file) => return Ok((TempFile { path, kept: false, at: None }, file)),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(io_error(e, folder)),
-            }
-        }
-        bail!("no temporary file could be made in {}", folder.display())
-    }
-
-    fn keep(mut self) {
-        self.kept = true;
-    }
-}
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        if self.kept {
-            return;
-        }
-        match &self.at {
-            Some((folder, name)) => {
-                let _ = fs::unlinkat(folder, name.as_str(), fs::AtFlags::empty());
-            }
-            None => {
-                let _ = std::fs::remove_file(&self.path);
-            }
-        }
-    }
-}
 
 /// A write begun: its temporary file, open for the bytes, and where it goes.
 pub struct Upload {
     pub file: File,
     pub(super) temp: TempFile,
-    /// Where it goes: for a write, the file it replaces (a symlink
-    /// followed); for a put, the terminal's folder and the name it asked for.
     pub(super) to: Destination,
 }
 
+/// Where an upload goes.
 pub(super) enum Destination {
-    Write { target: PathBuf, mode: u32, unchanged: Option<Stamp> },
+    /// Over the file there (a symlink followed), if there is one.
+    Replace { target: Target, mode: u32, unchanged: Option<Stamp> },
+    /// Where nothing is, not even as it ends.
+    New(Target),
+    /// The terminal's folder, under the name it asked for or the next free.
     Put { folder: PutFolder, name: String },
 }
 
@@ -128,54 +77,101 @@ fn target(path: &str, home: &Path) -> Result<(PathBuf, Option<Metadata>)> {
     }
 }
 
-/// Begin writing `size` bytes to `path` (resolved against `home`), only if
+/// Begin writing to the file at `path` (resolved against `home`), only if
 /// it is still as `unchanged` says: the temporary file the bytes go to.
-pub fn begin_write(path: &str, home: &Path, size: u64, unchanged: Option<Stamp>) -> Result<Upload> {
-    if size > MAX_WRITE {
-        bail!("{} is too big to write: at most {MAX_WRITE} bytes", crate::bytes(size));
-    }
-    let (target, meta) = target(path, home)?;
-    still(&target, unchanged)?;
+pub fn begin_write(path: &str, home: &Path, unchanged: Option<Stamp>) -> Result<Upload> {
+    let (path, meta) = target(path, home)?;
+    still(&path, unchanged)?;
     let mode = meta.map_or(NEW_FILE_MODE, |m| m.permissions().mode() & 0o7777);
-    let (temp, file) = TempFile::next_to(&target)?;
-    Ok(Upload { file, temp, to: Destination::Write { target, mode, unchanged } })
+    begin(Target::at(&path)?, |target| Destination::Replace { target, mode, unchanged })
 }
 
-/// Put the bytes written to `upload` in place: flushed to disk, then
-/// renamed over the file (a write, if it is still unchanged) or linked
-/// under the first free name (a put), then the folder flushed. The file
-/// as it is now.
+/// Begin writing a new file at `path` (resolved against `home`), refused
+/// with [`AlreadyExists`] if anything is there now or as it ends, a
+/// symlink that leads nowhere included.
+pub fn begin_new(path: &str, home: &Path) -> Result<Upload> {
+    let target = Target::named(path, home)?;
+    target.told()?;
+    target.refuse_existing()?;
+    begin(target, Destination::New)
+}
+
+fn begin(target: Target, to: impl FnOnce(Target) -> Destination) -> Result<Upload> {
+    let folder = target.path.parent().context("a file has a folder")?;
+    let (temp, file) = TempFile::in_folder(&target.folder, folder, &target.name.to_string_lossy())?;
+    Ok(Upload { file, temp, to: to(target) })
+}
+
+/// Put the bytes written to `upload` in place, its file flushed to disk
+/// first and its folder after: renamed over the file (a write, if it is
+/// still unchanged), or linked under its name (a new file) or the first
+/// free one (a put). The file as it is now.
 pub fn finish(upload: Upload) -> Result<FileInfo> {
     let Upload { file, temp, to } = upload;
     file.sync_all().context("flushing the file to disk")?;
-    let written = file;
-    let (placed, folder) = match to {
-        Destination::Write { target, mode, unchanged } => {
-            still(&target, unchanged)?;
-            std::fs::set_permissions(&temp.path, std::fs::Permissions::from_mode(mode))
-                .map_err(|e| io_error(e, &temp.path))?;
-            std::fs::rename(&temp.path, &target).map_err(|e| io_error(e, &target))?;
-            temp.keep();
-            let folder = target.parent().map(Path::to_path_buf);
-            (target, folder)
+    match to {
+        Destination::Replace { target, mode, unchanged } => {
+            still(&target.path, unchanged)?;
+            set_mode(&file, mode, &target)?;
+            commit_replace(file, temp, &target)
         }
-        Destination::Put { folder, name } => {
-            let placed = link_free(&temp, &folder, &name)?;
-            // Linked under its own name: the temporary name goes (dropped).
-            drop(temp);
-            // So the link itself survives a crash: the folder as opened.
-            let _ = fs::fsync(&*folder.fd);
-            // The file as linked, by the handle written through, never by
-            // a path that could lead elsewhere by now.
-            let meta = written.metadata().map_err(|e| io_error(e, &placed))?;
-            return Ok(info(&placed, &meta));
+        Destination::New(target) => {
+            set_mode(&file, NEW_FILE_MODE, &target)?;
+            commit_new(file, temp, &target)
         }
-    };
-    if let Some(folder) = folder {
-        // So the rename itself survives a crash.
-        let _ = File::open(&folder).and_then(|f| f.sync_all());
+        Destination::Put { folder, name } => commit_put(file, temp, folder, &name),
     }
-    let meta = std::fs::metadata(&placed).map_err(|e| io_error(e, &placed))?;
+}
+
+fn set_mode(file: &File, mode: u32, target: &Target) -> Result<()> {
+    file.set_permissions(Permissions::from_mode(mode)).map_err(|e| io_error(e, &target.path))
+}
+
+fn commit_replace(written: File, temp: TempFile, target: &Target) -> Result<FileInfo> {
+    fs::renameat(&*target.folder, temp.name(), &*target.folder, &target.name)
+        .map_err(|e| io_error(e.into(), &target.path))?;
+    temp.keep();
+    placed(&written, target)
+}
+
+/// Linked, since a link never replaces: the temporary name goes once the
+/// file has its own. Where the file system has no links, renamed.
+fn commit_new(written: File, temp: TempFile, target: &Target) -> Result<FileInfo> {
+    match temp.link_to(&target.folder, &target.name) {
+        Ok(()) => drop(temp),
+        Err(Errno::EXIST) => return Err(AlreadyExists { path: target.path.clone() }.into()),
+        Err(e) if lacks_links(e) => {
+            temp.entry().rename_to_free(target)?;
+            temp.keep();
+        }
+        Err(e) => return Err(io_error(e.into(), &target.path)),
+    }
+    placed(&written, target)
+}
+
+/// Whether `e` says the file system (or the system) has no hard links.
+fn lacks_links(e: Errno) -> bool {
+    matches!(e, Errno::PERM | Errno::NOSYS | Errno::MLINK) || e == Errno::NOTSUP || e == Errno::OPNOTSUPP
+}
+
+/// The file now at `target`, its folder flushed so its name survives a
+/// crash; read by the handle written through, never by a path that could
+/// lead elsewhere by now.
+fn placed(written: &File, target: &Target) -> Result<FileInfo> {
+    target.flush_folder();
+    let meta = written.metadata().map_err(|e| io_error(e, &target.path))?;
+    Ok(info(&target.path, &meta))
+}
+
+fn commit_put(written: File, temp: TempFile, folder: PutFolder, name: &str) -> Result<FileInfo> {
+    let placed = link_free(&temp, &folder, name)?;
+    // Linked under its own name: the temporary name goes (dropped).
+    drop(temp);
+    // So the link itself survives a crash: the folder as opened.
+    let _ = fs::fsync(&*folder.fd);
+    // The file as linked, by the handle written through, never by
+    // a path that could lead elsewhere by now.
+    let meta = written.metadata().map_err(|e| io_error(e, &placed))?;
     Ok(info(&placed, &meta))
 }
 
@@ -217,10 +213,11 @@ pub fn edit(path: &str, home: &Path, edits: &[Replace], unchanged: Option<Stamp>
         }
     }
     let mode = meta.permissions().mode() & 0o7777;
-    let (temp, mut file) = TempFile::next_to(&target)?;
-    file.write_all(&text).map_err(|e| io_error(e, &temp.path))?;
     // Unchanged since it was read here, whatever the caller asked.
-    finish(Upload { file, temp, to: Destination::Write { target, mode, unchanged: Some(read) } })
+    let mut upload =
+        begin(Target::at(&target)?, |target| Destination::Replace { target, mode, unchanged: Some(read) })?;
+    upload.file.write_all(&text).map_err(|e| io_error(e, &target))?;
+    finish(upload)
 }
 
 /// Where `needle` starts in `haystack` (overlapping places too), the first
@@ -238,3 +235,6 @@ pub(super) fn occurrences(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
         None => vec![first],
     }
 }
+
+#[cfg(test)]
+mod tests;

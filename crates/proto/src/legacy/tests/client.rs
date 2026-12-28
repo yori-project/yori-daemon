@@ -154,7 +154,13 @@ fn release_agrees_on_every_refusal_legacy_has_and_says_none_of_major_1s_alone() 
         (yori_golden::samples_of_variant::<legacy::ServerMsg>(legacy_number), legacys)
     });
     let watched = Refusal::Watched { people: Vec::new() };
-    for refusal in [watched, Refusal::NotThere { path: "/x".into() }, Refusal::Unreachable] {
+    let path = || "/x".to_string();
+    let at_a_path = [
+        Refusal::NotThere { path: path() },
+        Refusal::AlreadyExists { path: path() },
+        Refusal::NotEmpty { path: path() },
+    ];
+    for refusal in at_a_path.into_iter().chain([watched, Refusal::Unreachable]) {
         let refused = crate::ServerMsg::Refused { id: 1, refusal };
         assert!(crate::encode_on(0, &refused).is_err(), "said in legacy: {refused:?}");
     }

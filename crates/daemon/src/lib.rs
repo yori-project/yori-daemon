@@ -242,6 +242,8 @@ pub struct Daemon {
     /// The running terminals' records (their tokens), by holder instance
     /// and terminal id, kept in `state/terminals.state`.
     records: Mutex<BTreeMap<(u64, u64), TerminalRecord>>,
+    /// A permit for each folder deleted with everything in it at once.
+    tree_deletes: Arc<tokio::sync::Semaphore>,
     /// The lookups of the ports terminals' processes listen on.
     port_lookups: Arc<ports::Lookups>,
     /// How each state file is being written.

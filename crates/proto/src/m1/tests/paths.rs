@@ -36,9 +36,12 @@ fn a_request_whose_path_argument_variable_or_edit_isnt_utf8_is_refused_on_its_id
     let command = Some(wire::Command { argv: vec!["vim".into(), not_utf8()] });
     let pin = wire::edit_pins::Pin { pin: 1, path: not_utf8(), before: None };
     let requests = [
-        (ToDaemon::ReadFile(wire::ReadFile { path: not_utf8() }), "the path"),
+        (ToDaemon::ReadFile(wire::ReadFile { path: not_utf8(), max_bytes: None }), "the path"),
         (ToDaemon::ListFolder(wire::ListFolder { path: not_utf8() }), "the path"),
-        (ToDaemon::WriteFile(wire::WriteFile { path: not_utf8(), size: 1, unchanged: None }), "the path"),
+        (
+            ToDaemon::WriteFile(wire::WriteFile { path: not_utf8(), size: 1, unchanged: None, create_new: false }),
+            "the path",
+        ),
         (ToDaemon::EditFile(wire::EditFile { path: not_utf8(), edits: Vec::new(), unchanged: None }), "the path"),
         (ToDaemon::Exec(wire::Exec { argv: vec![not_utf8()], ..Default::default() }), "an argument"),
         (ToDaemon::Exec(exec_with(variable(not_utf8(), "1".into()))), "an environment variable's name"),

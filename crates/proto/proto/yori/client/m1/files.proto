@@ -7,6 +7,8 @@ syntax = "proto3";
 
 package yori.client.m1;
 
+import "yori/client/m1/answers.proto";
+
 // Owner of the machine only. Run `argv` without a terminal: answered
 // `ExecStarted` on its channel, then `ExecOutput`, then `ExecEnded`.
 message Exec {
@@ -30,6 +32,10 @@ message Exec {
 // on its channel, then its bytes as `ReadBytes`, then `ReadEnded`.
 message ReadFile {
   bytes path = 1;
+  // Optional byte cap for the read: omitted uses legacy `MAX_READ` (8 MiB);
+  // `0` reads the whole file, as big as it was when opened; a positive
+  // value cuts there.
+  optional uint64 max_bytes = 2;
 }
 
 // Owner of the machine only. Replace the file at `path` (or make it) with
@@ -40,6 +46,9 @@ message WriteFile {
   uint64 size = 2;
   // Only if the file is still as this says.
   Stamp unchanged = 3;
+  // Only create a new file; refuse with `AlreadyExists` if anything exists
+  // at `path` (mutually exclusive with `unchanged`).
+  bool create_new = 4;
 }
 
 // Owner of the machine only. Make every replacement in `edits`, in
@@ -195,4 +204,8 @@ message Written {
 // finish, and why.
 message TransferFailed {
   string message = 1;
+  // The same as a value, where it is one: `AlreadyExists` for a
+  // `create_new` upload that found something at its path as it ended.
+  // Only to a client whose hello listed `file-ops`.
+  Refusal refusal = 2;
 }

@@ -13,6 +13,7 @@ mod chat_writers;
 mod checked_end;
 mod control;
 mod events;
+mod file_ops;
 mod fixture_shell;
 mod fork_conversation;
 mod forwards;
@@ -53,6 +54,7 @@ pub(crate) fn all() -> Vec<&'static Scenario> {
         .chain(session_chat())
         .chain(forwards())
         .chain(mic_passthrough())
+        .chain(files_changed())
         .chain(beside_a_release())
         .chain(beside_legacy())
         .collect()
@@ -182,6 +184,14 @@ fn mic_passthrough() -> [&'static Scenario; 4] {
         &mic::MIC_AUTHORITY_ISOLATION_AND_HISTORY_IN_A_SHARED_SESSION,
         &mic::MIC_OVER_SHAPED_AND_RELAYED_LINKS_KEEPS_TYPING_PROMPT,
         &mic::MIC_SWITCHES_CLEANLY_BETWEEN_TERMINALS_AND_WINDOWS,
+    ]
+}
+
+/// A machine's files created, renamed and deleted by its owners (M5w).
+fn files_changed() -> [&'static Scenario; 2] {
+    [
+        &file_ops::AN_OWNER_CREATES_RENAMES_AND_UPLOADS_FILES_HERE_AND_ON_ANOTHER_MACHINE_REPLACING_NONE,
+        &file_ops::AN_OWNER_DELETES_FILES_AND_FOLDERS_NEVER_A_HOME_AND_A_MEMBER_CHANGES_NONE,
     ]
 }
 

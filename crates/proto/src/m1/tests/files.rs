@@ -87,7 +87,8 @@ fn a_files_times_go_each_way_exactly_before_1970_too() {
 #[test]
 fn a_stamp_or_a_file_missing_a_time_or_past_a_seconds_nanoseconds_refuses_that_message_alone() {
     let stamp = wire::Stamp { size: 1, modified: None, inode: 2, changed: Some(wire::Modified::default()) };
-    let write = ToDaemon::WriteFile(wire::WriteFile { path: "/a".into(), size: 1, unchanged: Some(stamp) });
+    let write =
+        ToDaemon::WriteFile(wire::WriteFile { path: "/a".into(), size: 1, unchanged: Some(stamp), create_new: false });
     let frame = wire::ToDaemon { channel: 0, id: 6, message: Some(write) }.encode_to_vec();
     let Request::Refused(Refusal { id: 6, why }) = decode_request(&frame).unwrap() else { panic!("not refused") };
     assert_eq!(why, "the file's modification time is missing");
@@ -162,4 +163,37 @@ fn nothing_at_a_path_goes_each_way_and_a_path_that_isnt_utf8_is_unreadable() {
     assert_eq!(decode_told(&frame).unwrap(), Told::Message { channel: 0, msg });
     let why = Some(wire::refusal::Why::NotThere(wire::refusal::NotThere { path: vec![b'/', 0xff] }));
     assert_eq!(unreadable(FromDaemon::Refusal(wire::Refusal { why })), "the path not there isn't UTF-8");
+}
+
+/// The last message of a transfer that failed carries why as a value where
+/// there is one, beside the words every client reads.
+#[test]
+fn a_failed_transfers_value_goes_each_way_beside_its_words() {
+    let there = crate::Refusal::AlreadyExists { path: "/home/kai/new".into() };
+    for refusal in [None, Some(there)] {
+        let failed = ServerMsg::Failed { message: "/home/kai/new already exists".into(), refusal };
+        let frame = encode_server(3, &failed).unwrap();
+        let Told::Message { channel: 3, msg } = decode_told(&frame).unwrap() else { panic!("not a message") };
+        assert_eq!(msg, failed);
+    }
+}
+
+/// A value a later release added is left out: the words still say why.
+#[test]
+fn a_failed_transfer_for_a_reason_no_release_has_is_told_in_its_words() {
+    let failed = wire::TransferFailed { message: "no".into(), refusal: Some(wire::Refusal { why: None }) };
+    let frame = wire::FromDaemon { channel: 3, id: 0, message: Some(FromDaemon::Failed(failed)) }.encode_to_vec();
+    let Told::Message { msg, .. } = decode_told(&frame).unwrap() else { panic!("not a message") };
+    assert_eq!(msg, ServerMsg::Failed { message: "no".into(), refusal: None });
+}
+
+#[test]
+fn a_write_of_a_new_file_only_if_unchanged_is_refused_alone() {
+    let time = Some(wire::Modified::default());
+    let stamp = wire::Stamp { size: 1, modified: time, inode: 2, changed: time };
+    let write =
+        ToDaemon::WriteFile(wire::WriteFile { path: "/a".into(), size: 1, unchanged: Some(stamp), create_new: true });
+    let frame = wire::ToDaemon { channel: 0, id: 6, message: Some(write) }.encode_to_vec();
+    let Request::Refused(Refusal { id: 6, why }) = decode_request(&frame).unwrap() else { panic!("not refused") };
+    assert!(why.contains("create_new and unchanged"), "{why}");
 }

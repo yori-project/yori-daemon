@@ -127,7 +127,13 @@ pub enum ServerMsg {
     /// The transfer couldn't finish, and why: nothing was written (an
     /// upload's partial file is removed), or a read or an exec stopped
     /// (its holder stopped). Its channel's last message before `Closed`.
-    Failed { message: String },
+    /// `refusal`: the same as a value, where it is one, to a client whose
+    /// hello listed `file-ops`. Major 1's alone.
+    Failed {
+        message: String,
+        #[serde(skip)]
+        refusal: Option<Refusal>,
+    },
 
     // Channel 0.
     /// The answer to `Key`.
@@ -443,4 +449,7 @@ pub enum ServerMsg {
     /// Daemon reports whether a program in this terminal has an uncorked capture stream.
     #[serde(skip)]
     MicRecording { recording: bool },
+    /// The answer to a request that changes files (`file-ops`). Major 1 only.
+    #[serde(skip)]
+    FileOp(crate::file_ops::FileOpTold),
 }

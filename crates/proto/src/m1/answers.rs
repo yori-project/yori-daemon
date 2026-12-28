@@ -40,24 +40,35 @@ fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
     })
 }
 
-fn refusal_of(refusal: wire::Refusal) -> Result<Refusal> {
-    Ok(match required("the refusal's reason", refusal.why)? {
-        Why::NotNow(n) => Refusal::NotNow { by: person_of(required("who said not now", n.by)?)?, seconds: n.seconds },
-        Why::NotFound(_) => Refusal::NotFound,
-        Why::NotAllowed(_) => Refusal::NotAllowed,
-        Why::DrivenBy(d) => Refusal::DrivenBy { by: person_of(required("who drives", d.by)?)? },
-        Why::Busy(_) => Refusal::Busy,
-        Why::Ended(_) => Refusal::Ended,
-        Why::InputStopped(_) => Refusal::InputStopped,
-        Why::NotInTerminal(_) => Refusal::NotInTerminal,
-        Why::TooManyHelpers(t) => Refusal::TooManyHelpers { most: t.most },
+pub(super) fn refusal_of(refusal: wire::Refusal) -> Result<Refusal> {
+    match required("the refusal's reason", refusal.why)? {
+        Why::NotNow(n) => {
+            Ok(Refusal::NotNow { by: person_of(required("who said not now", n.by)?)?, seconds: n.seconds })
+        }
+        Why::NotFound(_) => Ok(Refusal::NotFound),
+        Why::NotAllowed(_) => Ok(Refusal::NotAllowed),
+        Why::DrivenBy(d) => Ok(Refusal::DrivenBy { by: person_of(required("who drives", d.by)?)? }),
+        Why::Busy(_) => Ok(Refusal::Busy),
+        Why::Ended(_) => Ok(Refusal::Ended),
+        Why::InputStopped(_) => Ok(Refusal::InputStopped),
+        Why::NotInTerminal(_) => Ok(Refusal::NotInTerminal),
+        Why::TooManyHelpers(t) => Ok(Refusal::TooManyHelpers { most: t.most }),
+        other => extra_refusal_of(other),
+    }
+}
+
+fn extra_refusal_of(why: Why) -> Result<Refusal> {
+    Ok(match why {
         Why::Watched(w) => Refusal::Watched { people: w.people.into_iter().map(watcher_of).collect::<Result<_>>()? },
         Why::NotThere(n) => Refusal::NotThere { path: text_of_bytes("the path not there", n.path)? },
         Why::Unreachable(_) => Refusal::Unreachable,
+        Why::AlreadyExists(a) => Refusal::AlreadyExists { path: text_of_bytes("the existing path", a.path)? },
+        Why::NotEmpty(n) => Refusal::NotEmpty { path: text_of_bytes("the non-empty folder", n.path)? },
+        _ => unreachable!("handled in refusal_of"),
     })
 }
 
-fn wire_refusal(refusal: &Refusal) -> wire::Refusal {
+pub(super) fn wire_refusal(refusal: &Refusal) -> wire::Refusal {
     let nothing = wire::Nothing {};
     let why = match refusal {
         Refusal::NotNow { by, seconds } => {
@@ -71,11 +82,22 @@ fn wire_refusal(refusal: &Refusal) -> wire::Refusal {
         Refusal::InputStopped => Why::InputStopped(nothing),
         Refusal::NotInTerminal => Why::NotInTerminal(nothing),
         Refusal::TooManyHelpers { most } => Why::TooManyHelpers(wire::refusal::TooManyHelpers { most: *most }),
+        other => wire_extra_refusal(other),
+    };
+    wire::Refusal { why: Some(why) }
+}
+
+fn wire_extra_refusal(refusal: &Refusal) -> Why {
+    match refusal {
         Refusal::Watched { people } => {
             Why::Watched(wire::refusal::Watched { people: people.iter().map(wire_watcher).collect() })
         }
         Refusal::NotThere { path } => Why::NotThere(wire::refusal::NotThere { path: path.as_bytes().to_vec() }),
-        Refusal::Unreachable => Why::Unreachable(nothing),
-    };
-    wire::Refusal { why: Some(why) }
+        Refusal::Unreachable => Why::Unreachable(wire::Nothing {}),
+        Refusal::AlreadyExists { path } => {
+            Why::AlreadyExists(wire::refusal::AlreadyExists { path: path.as_bytes().to_vec() })
+        }
+        Refusal::NotEmpty { path } => Why::NotEmpty(wire::refusal::NotEmpty { path: path.as_bytes().to_vec() }),
+        _ => unreachable!("handled in wire_refusal"),
+    }
 }

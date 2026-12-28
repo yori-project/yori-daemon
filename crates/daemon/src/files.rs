@@ -22,6 +22,12 @@
 //! so a file of another user's, which the rename would make this user's,
 //! and a read-only file are refused, each saying so.
 //!
+//! **A new file, a folder, a rename and a delete** (`file-ops`) act on an
+//! entry's name in its folder as opened: symlinks on the way there are
+//! followed once, the entry itself never is, and nothing is replaced. A
+//! delete is for good, and never removes a home (the user's or the
+//! daemon's) nor a folder one is in.
+//!
 //! Files are opened `O_NONBLOCK` and checked to be regular files before a
 //! byte is read, so a FIFO or a device never holds a request up.
 //!
@@ -43,17 +49,25 @@
 //! may write to. So a path renamed or swapped for a symlink meanwhile
 //! leads a put, or a removal, nowhere else.
 
+mod guard;
+mod ops;
 mod put;
+mod remove_tree;
+mod target;
+mod temp_file;
 mod write;
 
 use anyhow::{Result, bail};
+pub use ops::{
+    AlreadyExists, Homes, NotEmpty, create_file, create_folder, create_folder_and_parents, delete_path, rename_path,
+};
 pub use put::{begin_put, check_name, put_base, put_folder, remove_put_folder};
 use rustix::fs;
 use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Read as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-pub use write::{Upload, begin_write, edit, finish};
+pub use write::{Upload, begin_new, begin_write, edit, finish};
 use yori_proto::{Entry, EntryKind, FileInfo, MAX_LISTED, MAX_PATH, Modified, Stamp};
 
 /// The mode a file a write makes gets (an existing file keeps its own).

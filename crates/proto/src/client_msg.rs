@@ -201,10 +201,10 @@ pub enum ClientMsg {
         path: String,
     },
     /// Owner of the machine only. Replace the file at `path` (or make it)
-    /// with `size` bytes (at most [`MAX_WRITE`](crate::MAX_WRITE)), atomically, keeping an
-    /// existing file's mode; with `unchanged`, only if the file is still as
-    /// that stamp says. Answered `Ready` on its channel: send the bytes as
-    /// `Data`, within the channel's credit; then `Written`.
+    /// with `size` bytes (at most [`MAX_WRITE`](crate::MAX_WRITE) unless the client lists
+    /// `file-ops`), atomically, keeping an existing file's mode; with `unchanged`,
+    /// only if the file is still as that stamp says. Answered `Ready` on its channel:
+    /// send the bytes as `Data`, within the channel's credit; then `Written`.
     WriteFile {
         id: u64,
         path: String,
@@ -999,4 +999,7 @@ pub enum ClientMsg {
     /// Encoded microphone audio frame on a local Unix socket / in-process channel.
     #[serde(skip)]
     MicAudio(crate::mic::MicAudio),
+    /// Filesystem mutations (`file-ops`, major 1 only).
+    #[serde(skip)]
+    FileOp(crate::file_ops::FileOpAsk),
 }

@@ -59,4 +59,5 @@ pub const CAPABILITIES_READ: &[&str] = &[
     CHECKED_AGENT_HANDOVER,
     CHECKED_HANDOVER_PASTE,
     MIC,
+    FILE_OPS,
 ];

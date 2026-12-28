@@ -1,0 +1,56 @@
+// Filesystem creation, rename and delete: owner-only single round-trip
+// requests on channel 0 (capability `file-ops`, envelope block 610..659).
+syntax = "proto3";
+
+package yori.client.m1;
+
+import "yori/client/m1/files.proto";
+
+// Owner of the machine only. Create an empty regular file at `path`
+// exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0644): answered
+// `CreatedFile`, or `AlreadyExists` if anything already exists there.
+message CreateFile {
+  bytes path = 1;
+}
+
+// Owner of the machine only. Create a folder at `path` (mode 0755):
+// answered `CreatedFolder`, or `AlreadyExists` when `parents` is false and
+// anything already exists there.
+message CreateFolder {
+  bytes path = 1;
+  bool parents = 2;
+}
+
+// Owner of the machine only. Rename or move `from` to `to` without
+// overwriting an existing destination: answered `RenamedPath`, or
+// `AlreadyExists` if anything already exists at `to`.
+message RenamePath {
+  bytes from = 1;
+  bytes to = 2;
+}
+
+// Owner of the machine only. Delete the file, symlink (never its target),
+// empty folder, or—only when `recursive` is true—non-empty folder tree at
+// `path`. Answered `Done`, or `NotEmpty` for a non-empty folder when
+// `recursive` is false. `/`, the user's home, the daemon's own and every
+// folder either is in are always refused. A recursive one is answered as it
+// ends, what was asked after it answered meanwhile.
+message DeletePath {
+  bytes path = 1;
+  bool recursive = 2;
+}
+
+// The answer to `CreateFile`: the newly created file.
+message CreatedFile {
+  FileInfo file = 1;
+}
+
+// The answer to `CreateFolder`: the folder's resolved absolute path.
+message CreatedFolder {
+  bytes path = 1;
+}
+
+// The answer to `RenamePath`: the renamed entry's resolved absolute path.
+message RenamedPath {
+  bytes path = 1;
+}

@@ -39,6 +39,7 @@ pub(crate) mod exec;
 #[cfg(test)]
 mod fake;
 mod features;
+mod file_ops;
 pub(crate) mod files;
 pub(crate) mod files_not_read;
 mod forwards;

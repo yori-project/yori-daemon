@@ -8,7 +8,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use yori_proto::{EntryKind, FileInfo, MAX_NAME, MAX_PATH, MAX_WRITE, Replace, Stamp};
 
-fn scratch() -> PathBuf {
+pub(super) fn scratch() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("yori-files-{}", random_hex()));
     std::fs::create_dir(&dir).unwrap();
     // Resolved, as the answers are: the Mac's temporary folder is
@@ -17,12 +17,12 @@ fn scratch() -> PathBuf {
 }
 
 fn write(path: &str, home: &Path, bytes: &[u8], unchanged: Option<Stamp>) -> Result<FileInfo> {
-    let mut up = begin_write(path, home, bytes.len() as u64, unchanged)?;
+    let mut up = begin_write(path, home, unchanged)?;
     up.file.write_all(bytes)?;
     finish(up)
 }
 
-fn leftovers(dir: &Path) -> Vec<String> {
+pub(super) fn leftovers(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> =
         std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
@@ -53,7 +53,7 @@ fn a_write_replaces_the_file_atomically_keeping_its_mode_and_leaves_nothing_behi
     assert_eq!(std::fs::read(dir.join("notes.md")).unwrap(), b"two\n");
     assert_eq!(leftovers(&dir), ["notes.md"], "no temporary file is left");
     // Cancelled: the file is as it was, and the temporary one goes.
-    let mut up = begin_write("notes.md", home, 5, None).unwrap();
+    let mut up = begin_write("notes.md", home, None).unwrap();
     up.file.write_all(b"thr").unwrap();
     drop(up);
     assert_eq!(std::fs::read(dir.join("notes.md")).unwrap(), b"two\n");
@@ -103,7 +103,6 @@ fn writes_into_what_isnt_a_folder_or_onto_a_folder_are_refused() {
     std::fs::create_dir(dir.join("sub")).unwrap();
     assert!(write("sub", home, b"x", None).unwrap_err().to_string().contains("is a folder"));
     assert!(write("nope/a.txt", home, b"x", None).unwrap_err().to_string().contains("nothing at"));
-    assert!(begin_write("big", home, MAX_WRITE + 1, None).err().unwrap().to_string().contains("too big"));
     assert!(open_read("sub", home).unwrap_err().to_string().contains("list it instead"));
     assert!(open_read("missing", home).unwrap_err().to_string().contains("there is nothing at"));
     std::fs::remove_dir_all(&dir).unwrap();

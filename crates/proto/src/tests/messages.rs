@@ -85,7 +85,7 @@ fn a_transfer_is_ended_by_its_last_message_only() {
     let ends: Vec<bool> = every_server_msg().iter().map(|(_, m)| m.ends_transfer()).collect();
     assert_eq!(ends.iter().filter(|e| **e).count(), 4, "ExecEnded, ReadEnded, Written and Failed");
     assert!(!ServerMsg::Ready { id: 1 }.ends_transfer());
-    assert!(ServerMsg::Failed { message: "x".into() }.ends_transfer());
+    assert!(ServerMsg::Failed { message: "x".into(), refusal: None }.ends_transfer());
 }
 
 #[test]

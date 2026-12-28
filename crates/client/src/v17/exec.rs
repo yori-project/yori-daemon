@@ -108,7 +108,7 @@ impl Core {
                         stderr_cut: end.stderr_cut || stderr_cut,
                     });
                 }
-                ServerMsg::Failed { message } => {
+                ServerMsg::Failed { message, .. } => {
                     open.done = true;
                     return Err(Error::Refused(message));
                 }

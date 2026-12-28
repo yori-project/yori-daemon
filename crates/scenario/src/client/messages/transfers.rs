@@ -20,7 +20,7 @@ impl View {
             ServerMsg::ExecEnded(end) => self.ended_transfer(channel, TransferEnd::Exec(end)),
             ServerMsg::ReadEnded { cut } => self.ended_transfer(channel, TransferEnd::Read { cut }),
             ServerMsg::Written { file } => self.ended_transfer(channel, TransferEnd::Written(file)),
-            ServerMsg::Failed { message } => {
+            ServerMsg::Failed { message, .. } => {
                 // A refusal too, for `is_refused`.
                 self.reply(None, Reply::Error(message.clone()));
                 self.ended_transfer(channel, TransferEnd::Failed(message));

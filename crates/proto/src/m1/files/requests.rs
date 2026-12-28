@@ -15,7 +15,7 @@ use wire::to_daemon::Message as ToDaemon;
 pub(super) fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
     let read = match case {
         ToDaemon::Exec(e) => exec_of(id, e),
-        ToDaemon::ReadFile(r) => path_of(r.path).map(|path| ClientMsg::ReadFile { id, path }),
+        ToDaemon::ReadFile(r) => read_of(id, r),
         ToDaemon::WriteFile(w) => write_of(id, w),
         ToDaemon::EditFile(e) => edit_of(id, e),
         ToDaemon::ListFolder(l) => path_of(l.path).map(|path| ClientMsg::ListFolder { id, path }),
@@ -41,8 +41,23 @@ fn exec_of(id: u64, e: wire::Exec) -> Result<ClientMsg> {
     })
 }
 
+fn read_of(id: u64, r: wire::ReadFile) -> Result<ClientMsg> {
+    let path = path_of(r.path)?;
+    Ok(match r.max_bytes {
+        Some(max_bytes) => ClientMsg::FileOp(crate::file_ops::FileOpAsk::ReadFile { id, path, max_bytes }),
+        None => ClientMsg::ReadFile { id, path },
+    })
+}
+
 fn write_of(id: u64, w: wire::WriteFile) -> Result<ClientMsg> {
-    Ok(ClientMsg::WriteFile { id, path: path_of(w.path)?, size: w.size, unchanged: stamp_of(w.unchanged)? })
+    let path = path_of(w.path)?;
+    if w.create_new {
+        if w.unchanged.is_some() {
+            anyhow::bail!("create_new and unchanged cannot both be set");
+        }
+        return Ok(ClientMsg::FileOp(crate::file_ops::FileOpAsk::WriteFileNew { id, path, size: w.size }));
+    }
+    Ok(ClientMsg::WriteFile { id, path, size: w.size, unchanged: stamp_of(w.unchanged)? })
 }
 
 fn edit_of(id: u64, e: wire::EditFile) -> Result<ClientMsg> {
@@ -74,11 +89,14 @@ pub(super) fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
             stdin: stdin.as_ref().map(|s| s.to_vec()),
             timeout: *timeout,
         }),
-        ClientMsg::ReadFile { path, .. } => ToDaemon::ReadFile(wire::ReadFile { path: path.clone().into_bytes() }),
+        ClientMsg::ReadFile { path, .. } => {
+            ToDaemon::ReadFile(wire::ReadFile { path: path.clone().into_bytes(), max_bytes: None })
+        }
         ClientMsg::WriteFile { path, size, unchanged, .. } => ToDaemon::WriteFile(wire::WriteFile {
             path: path.clone().into_bytes(),
             size: *size,
             unchanged: unchanged.map(wire_stamp),
+            create_new: false,
         }),
         ClientMsg::EditFile { path, edits, unchanged, .. } => ToDaemon::EditFile(wire::EditFile {
             path: path.clone().into_bytes(),

@@ -22,6 +22,9 @@ impl Core {
         if feature == Feature::Mic {
             return self.current().is_ok_and(|link| link.can_mic());
         }
+        if feature == Feature::FileOps {
+            return self.current().is_ok_and(|link| link.can_file_ops());
+        }
         let Some(&(_, name)) = WELCOME_FEATURES.iter().find(|(offered, _)| *offered == feature) else {
             return false;
         };
@@ -42,6 +45,10 @@ impl Link {
 
     pub(super) fn can_mic(&self) -> bool {
         matches!(self.speech, Speech::One) && self.capabilities.iter().any(|c| c == capability::MIC)
+    }
+
+    pub(super) fn can_file_ops(&self) -> bool {
+        matches!(self.speech, Speech::One) && self.capabilities.iter().any(|c| c == capability::FILE_OPS)
     }
 }
 

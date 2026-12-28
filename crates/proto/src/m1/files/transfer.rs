@@ -2,6 +2,7 @@
 //! credit back, a read's bytes, an exec's output, and the one message
 //! that ends each.
 
+use super::super::answers::{refusal_of, wire_refusal};
 use super::super::areas::Taken;
 use super::facts::{file_of, wire_file};
 use crate::wire::yori::client::m1 as wire;
@@ -42,7 +43,11 @@ pub(super) fn told(_id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
         })),
         FromDaemon::ReadEnded(r) => Ok(ServerMsg::ReadEnded { cut: r.cut }),
         FromDaemon::Written(w) => file_of(w.file).map(|file| ServerMsg::Written { file }),
-        FromDaemon::Failed(f) => Ok(ServerMsg::Failed { message: f.message }),
+        FromDaemon::Failed(f) => {
+            // A reason a later release added is still told in its words.
+            let refusal = f.refusal.and_then(|refusal| refusal_of(refusal).ok());
+            Ok(ServerMsg::Failed { message: f.message, refusal })
+        }
         other => return Taken::Not(other),
     };
     Taken::Mine(read)
@@ -75,7 +80,10 @@ pub(super) fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
         }),
         ServerMsg::ReadEnded { cut } => FromDaemon::ReadEnded(wire::ReadEnded { cut: *cut }),
         ServerMsg::Written { file } => FromDaemon::Written(wire::Written { file: Some(wire_file(file)) }),
-        ServerMsg::Failed { message } => FromDaemon::Failed(wire::TransferFailed { message: message.clone() }),
+        ServerMsg::Failed { message, refusal } => FromDaemon::Failed(wire::TransferFailed {
+            message: message.clone(),
+            refusal: refusal.as_ref().map(wire_refusal),
+        }),
         _ => return None,
     })
 }

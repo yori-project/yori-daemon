@@ -111,7 +111,9 @@ impl Refusal {
             proto::Refusal::NotNow { .. }
             | proto::Refusal::Watched { .. }
             | proto::Refusal::NotThere { .. }
-            | proto::Refusal::Unreachable => return None,
+            | proto::Refusal::Unreachable
+            | proto::Refusal::AlreadyExists { .. }
+            | proto::Refusal::NotEmpty { .. } => return None,
         })
     }
 }

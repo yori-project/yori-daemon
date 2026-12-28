@@ -28,7 +28,7 @@ const LARGE_FILE: u64 = 1 << 30;
 
 /// Studio and the laptop, Bob's and Alice's, both at the command line,
 /// paired on the run's LAN: Alice's laptop is an owner of studio.
-async fn paired_on_the_lan(w: &mut World) -> Result<(Machine, Machine, Person, Person)> {
+pub(super) async fn paired_on_the_lan(w: &mut World) -> Result<(Machine, Machine, Person, Person)> {
     let laptop = w.machine("laptop").await?;
     paired_with(w, laptop).await
 }

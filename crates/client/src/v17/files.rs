@@ -4,12 +4,15 @@
 //! own, its bytes granted credit back as they come, until `ReadEnded`.
 
 use super::Core;
+use super::file_ops::require_file_ops;
 use super::link::Waiter;
 use crate::Error;
 use crate::files::{Entry, EntryKind, File, Listing, Stamp, Written};
 use bytes::{Bytes, BytesMut};
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
+use yori_proto::file_ops::{FileOpAsk, whole_file_most};
 use yori_proto::{self as proto, ClientMsg, ServerMsg};
 
 /// A read's channel, just opened: the file as `Reading` said, and what
@@ -39,7 +42,7 @@ fn entry(e: &proto::Entry) -> Entry {
     }
 }
 
-fn stamp(f: &proto::FileInfo) -> Stamp {
+pub(super) fn stamp(f: &proto::FileInfo) -> Stamp {
     Stamp {
         size: f.size,
         modified: (f.modified.secs, f.modified.nanos),
@@ -82,7 +85,10 @@ pub(super) fn wire_path(path: &std::path::Path) -> Result<String, Error> {
 pub(super) fn refused(refusal: proto::Refusal) -> Error {
     match refusal {
         proto::Refusal::NotThere { path } => Error::NotThere(PathBuf::from(path)),
-        other => Error::NotAnswered(format!("the daemon refused it with what refuses no listing or read: {other:?}")),
+        proto::Refusal::AlreadyExists { path } => Error::AlreadyExists(PathBuf::from(path)),
+        proto::Refusal::NotEmpty { path } => Error::NotEmpty(PathBuf::from(path)),
+        proto::Refusal::NotAllowed => Error::Refused("only an owner of this machine can do that".into()),
+        other => Error::NotAnswered(format!("the daemon refused it with what refuses no file operation: {other:?}")),
     }
 }
 
@@ -102,50 +108,48 @@ impl Core {
     }
 
     /// `ReadFile`: the file at `path`, whole or its first `MAX_READ` bytes.
-    /// Each piece is granted its credit back as it comes, and the channel
-    /// closed at the end, or when this is dropped (cancelling the read).
     pub async fn read_file(&self, path: &std::path::Path) -> Result<File, Error> {
+        self.read_file_with_limit(path, None).await
+    }
+
+    /// `ReadFile` without the legacy 8 MiB cap on daemons advertising
+    /// `file-ops`; falls back to legacy `MAX_READ` on older daemons.
+    pub async fn read_file_full(&self, path: &std::path::Path) -> Result<File, Error> {
+        let link = self.current()?;
+        let limit = link.can_file_ops().then_some(0);
+        self.read_file_with_limit(path, limit).await
+    }
+
+    /// `ReadFile` cut at `most` bytes. Requires `file-ops`.
+    pub async fn read_file_up_to(&self, path: &std::path::Path, most: NonZeroU64) -> Result<File, Error> {
+        require_file_ops(&*self.current()?)?;
+        self.read_file_with_limit(path, Some(most.get())).await
+    }
+
+    async fn read_file_with_limit(&self, path: &std::path::Path, max_bytes: Option<u64>) -> Result<File, Error> {
         let path = wire_path(path)?;
         let link = self.current()?;
         let id = self.id();
         let (reply, opened) = oneshot::channel();
         link.waiting.lock().unwrap().insert(id, Waiter::Read { reply });
-        if let Err(e) = link.send(0, &ClientMsg::ReadFile { id, path }).await {
+        let ask = match max_bytes {
+            Some(max_bytes) => ClientMsg::FileOp(FileOpAsk::ReadFile { id, path, max_bytes }),
+            None => ClientMsg::ReadFile { id, path },
+        };
+        if let Err(e) = link.send(0, &ask).await {
             link.waiting.lock().unwrap().remove(&id);
             return Err(e);
         }
-        let ReadOpening { channel, file, mut inbox } = opened.await.map_err(|_| Error::Disconnected)??;
+        let ReadOpening { channel, file, inbox } = opened.await.map_err(|_| Error::Disconnected)??;
         let key = format!("read on channel {channel}");
         let _closing = Closing { link: link.clone(), channel, key };
-        let mut bytes = BytesMut::new();
-        loop {
-            let Some(msg) = inbox.recv().await else { return Err(Error::Disconnected) };
-            match msg {
-                ServerMsg::Data(piece) => {
-                    let credit = u32::try_from(ServerMsg::Data(piece.clone()).credited()).unwrap_or(u32::MAX);
-                    if bytes.len() as u64 + piece.len() as u64 > proto::MAX_READ {
-                        return Err(Error::NotAnswered("the daemon sent more of the file than a read may have".into()));
-                    }
-                    bytes.extend_from_slice(&piece);
-                    link.send(channel, &ClientMsg::Credit { bytes: credit }).await?;
-                }
-                ServerMsg::ReadEnded { cut } => {
-                    return Ok(File {
-                        path: PathBuf::from(&file.path),
-                        size: file.size,
-                        stamp: stamp(&file),
-                        bytes: bytes.freeze(),
-                        cut,
-                    });
-                }
-                ServerMsg::Failed { message } => return Err(Error::Refused(message)),
-                ServerMsg::Closed => return Err(Error::Disconnected),
-                // A message on its channel that couldn't be read: the file
-                // can't be whole.
-                ServerMsg::Error { id: None, message } => return Err(Error::NotAnswered(message)),
-                _ => {}
-            }
-        }
+        let most = match max_bytes {
+            None => proto::MAX_READ,
+            Some(0) => whole_file_most(file.size),
+            Some(most) => most,
+        };
+        let (bytes, cut) = recv_read_bytes(&link, channel, inbox, most).await?;
+        Ok(File { path: PathBuf::from(&file.path), size: file.size, stamp: stamp(&file), bytes, cut })
     }
 
     /// `WriteFile`: write `bytes` to `path` atomically, only if `unchanged`
@@ -156,16 +160,39 @@ impl Core {
         bytes: Bytes,
         unchanged: Option<Stamp>,
     ) -> Result<Written, Error> {
+        self.write_file_opts(path, bytes, unchanged, false).await
+    }
+
+    /// `WriteFile` with `create_new: true`: refuses with [`Error::AlreadyExists`]
+    /// if anything already exists at `path`. Requires `file-ops`.
+    pub async fn write_file_create_new(&self, path: &std::path::Path, bytes: Bytes) -> Result<Written, Error> {
+        self.write_file_opts(path, bytes, None, true).await
+    }
+
+    async fn write_file_opts(
+        &self,
+        path: &std::path::Path,
+        bytes: Bytes,
+        unchanged: Option<Stamp>,
+        create_new: bool,
+    ) -> Result<Written, Error> {
+        let link = self.current()?;
+        if create_new {
+            require_file_ops(&link)?;
+        }
         let size = bytes.len() as u64;
-        if size > proto::MAX_WRITE {
+        if !link.can_file_ops() && size > proto::MAX_WRITE {
             return Err(Error::NotAnswered(format!("file is bigger than {} bytes", proto::MAX_WRITE)));
         }
         let path = wire_path(path)?;
-        let link = self.current()?;
         let id = self.id();
         let (reply, opened) = oneshot::channel();
         link.waiting.lock().unwrap().insert(id, Waiter::Write { reply });
-        let ask = ClientMsg::WriteFile { id, path, size, unchanged: unchanged.map(proto_stamp) };
+        let ask = if create_new {
+            ClientMsg::FileOp(FileOpAsk::WriteFileNew { id, path, size })
+        } else {
+            ClientMsg::WriteFile { id, path, size, unchanged: unchanged.map(proto_stamp) }
+        };
         if let Err(e) = link.send(0, &ask).await {
             link.waiting.lock().unwrap().remove(&id);
             return Err(e);
@@ -174,6 +201,42 @@ impl Core {
         let key = format!("write on channel {channel}");
         let _closing = Closing { link: link.clone(), channel, key };
         stream_upload(&link, channel, inbox, &bytes).await
+    }
+}
+
+/// Why a transfer failed, as its last message says: the value where the
+/// daemon told one, else its words.
+fn failed(message: String, refusal: Option<proto::Refusal>) -> Error {
+    match refusal {
+        Some(refusal) => refused(refusal),
+        None => Error::Refused(message),
+    }
+}
+
+async fn recv_read_bytes(
+    link: &super::Link,
+    channel: u16,
+    mut inbox: mpsc::UnboundedReceiver<ServerMsg>,
+    most: u64,
+) -> Result<(Bytes, bool), Error> {
+    let mut bytes = BytesMut::new();
+    loop {
+        let Some(msg) = inbox.recv().await else { return Err(Error::Disconnected) };
+        match msg {
+            ServerMsg::Data(piece) => {
+                let credit = u32::try_from(ServerMsg::Data(piece.clone()).credited()).unwrap_or(u32::MAX);
+                if bytes.len() as u64 + piece.len() as u64 > most {
+                    return Err(Error::NotAnswered("the daemon sent more of the file than a read may have".into()));
+                }
+                bytes.extend_from_slice(&piece);
+                link.send(channel, &ClientMsg::Credit { bytes: credit }).await?;
+            }
+            ServerMsg::ReadEnded { cut } => return Ok((bytes.freeze(), cut)),
+            ServerMsg::Failed { message, refusal } => return Err(failed(message, refusal)),
+            ServerMsg::Closed => return Err(Error::Disconnected),
+            ServerMsg::Error { id: None, message } => return Err(Error::NotAnswered(message)),
+            _ => {}
+        }
     }
 }
 
@@ -194,7 +257,7 @@ async fn stream_upload(
             ServerMsg::Written { file } => {
                 return Ok(Written { path: PathBuf::from(&file.path), size: file.size, stamp: stamp(&file) });
             }
-            ServerMsg::Failed { message } => return Err(Error::Refused(message)),
+            ServerMsg::Failed { message, refusal } => return Err(failed(message, refusal)),
             ServerMsg::Closed => return Err(Error::Disconnected),
             ServerMsg::Error { id: None, message } => return Err(Error::NotAnswered(message)),
             _ => {}

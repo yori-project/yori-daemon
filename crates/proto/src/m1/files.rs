@@ -5,6 +5,7 @@
 //! own, and one [`AREA`] for them all.
 
 mod facts;
+mod ops;
 mod requests;
 mod transfer;
 
@@ -20,7 +21,7 @@ pub(super) const AREA: Area = Area {
     tell,
     #[cfg(test)]
     carries: super::areas::Carries {
-        requests: &["Exec", "ReadFile", "WriteFile", "EditFile", "ListFolder", "Put", "Data"],
+        requests: &["Exec", "ReadFile", "WriteFile", "EditFile", "ListFolder", "Put", "Data", "FileOp"],
         to_clients: &[
             "Edited",
             "Listing",
@@ -34,6 +35,7 @@ pub(super) const AREA: Area = Area {
             "ReadEnded",
             "Written",
             "Failed",
+            "FileOp",
         ],
     },
     ..Area::BARE
@@ -41,20 +43,20 @@ pub(super) const AREA: Area = Area {
 
 fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
     type Asked = fn(u64, ToDaemon) -> Taken<ClientMsg, ToDaemon>;
-    let parts: [Asked; 2] = [requests::asked, transfer::asked];
+    let parts: [Asked; 3] = [requests::asked, ops::asked, transfer::asked];
     first_taker(case, parts, |part, case| part(id, case))
 }
 
 fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
-    [requests::ask, transfer::ask].iter().find_map(|part| part(msg))
+    [requests::ask, ops::ask, transfer::ask].iter().find_map(|part| part(msg))
 }
 
 fn told(id: u64, case: FromDaemon) -> Taken<ServerMsg, FromDaemon> {
     type Told = fn(u64, FromDaemon) -> Taken<ServerMsg, FromDaemon>;
-    let parts: [Told; 2] = [requests::told, transfer::told];
+    let parts: [Told; 3] = [requests::told, ops::told, transfer::told];
     first_taker(case, parts, |part, case| part(id, case))
 }
 
 fn tell(msg: &ServerMsg) -> Option<FromDaemon> {
-    [requests::tell, transfer::tell].iter().find_map(|part| part(msg))
+    [requests::tell, ops::tell, transfer::tell].iter().find_map(|part| part(msg))
 }

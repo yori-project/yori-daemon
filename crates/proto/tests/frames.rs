@@ -651,7 +651,7 @@ fn every_server_msg() -> Vec<ServerMsg> {
         }),
         ServerMsg::ReadEnded { cut: true },
         ServerMsg::Written { file: file() },
-        ServerMsg::Failed { message: "no".into() },
+        ServerMsg::Failed { message: "no".into(), refusal: None },
         ServerMsg::Key {
             id: 22,
             key: yori_proto::KeyInfo {
@@ -1187,7 +1187,8 @@ fn client_variant(m: &ClientMsg) -> usize {
         | ClientMsg::Browser(_)
         | ClientMsg::MicStart { .. }
         | ClientMsg::MicStop { .. }
-        | ClientMsg::MicAudio(_) => {
+        | ClientMsg::MicAudio(_)
+        | ClientMsg::FileOp(_) => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }
@@ -1296,7 +1297,8 @@ fn server_variant(m: &ServerMsg) -> usize {
         | ServerMsg::Browser(_)
         | ServerMsg::MicStarted { .. }
         | ServerMsg::MicStopped { .. }
-        | ServerMsg::MicRecording { .. } => {
+        | ServerMsg::MicRecording { .. }
+        | ServerMsg::FileOp(_) => {
             unreachable!("major 1's alone: no legacy frame carries it")
         }
     }

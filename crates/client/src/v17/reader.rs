@@ -208,7 +208,7 @@ fn answer_channel_refusal(waiter: Waiter, msg: ServerMsg) {
         Waiter::Attach { reply, .. } => drop(reply.send(Err(refused_on_channel_0(msg, "an attach")))),
         Waiter::Invite { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an invite")))),
         Waiter::Read { reply } => drop(reply.send(Err(read_refused(msg)))),
-        Waiter::Write { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "a write")))),
+        Waiter::Write { reply } => drop(reply.send(Err(write_refused(msg)))),
         Waiter::Exec { reply } => drop(reply.send(Err(refused_on_channel_0(msg, "an exec")))),
         Waiter::Answer(_) | Waiter::Worktrees(_) | Waiter::Chat { .. } => {}
     }
@@ -229,6 +229,13 @@ fn read_refused(msg: ServerMsg) -> Error {
     match msg {
         ServerMsg::Refused { refusal, .. } => files::refused(refusal),
         msg => refused_on_channel_0(msg, "a read"),
+    }
+}
+
+fn write_refused(msg: ServerMsg) -> Error {
+    match msg {
+        ServerMsg::Refused { refusal, .. } => files::refused(refusal),
+        msg => refused_on_channel_0(msg, "a write"),
     }
 }
 

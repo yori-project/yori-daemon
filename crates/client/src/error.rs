@@ -23,13 +23,18 @@ pub enum Error {
     /// The daemon said nothing is at the path a folder listing or a file
     /// read named, as a value, never read from its words: the system found
     /// no file or folder at it (absolute, a relative path joined to the
-    /// daemon's home). Only from [`crate::Client::list_folder`] and
-    /// [`crate::Client::read_file`], and only from a daemon that lists
-    /// `not-there`: an older one's refusal of the same is
-    /// [`Error::Refused`], in its words. A caller marks missing what the
+    /// daemon's home). Only from [`crate::Client::list_folder`],
+    /// [`crate::Client::read_file`] and what `file-ops` brought, and only
+    /// from a daemon that lists `not-there`: an older one's refusal of the
+    /// same is [`Error::Refused`], in its words. A caller marks missing what the
     /// request it sent was about, never by comparing this path with its
     /// own: the daemon's may be joined to home or resolved otherwise.
     NotThere(PathBuf),
+    /// Something already exists at the target path of a file/folder create,
+    /// rename, or no-clobber write (`file-ops`).
+    AlreadyExists(PathBuf),
+    /// The folder named by a non-recursive delete isn't empty (`file-ops`).
+    NotEmpty(PathBuf),
     /// The daemon gave nothing to go on, and why: it was never asked (it
     /// is too old for the request, the request isn't one that can be
     /// made or put on the wire, the machine isn't answering), or what it
@@ -37,6 +42,10 @@ pub enum Error {
     /// a caller that offers something only after the daemon said no
     /// (forcing a worktree's removal) doesn't offer it after this.
     NotAnswered(String),
+    /// The daemon is too old for the request, naming the release it needs:
+    /// it was never sent. What the feature is asked by ([`crate::Feature`])
+    /// says so before anything is asked.
+    Unsupported(String),
     /// The connection to the daemon ended before the answer came (it is
     /// restarting): whether it happened isn't known. Ask again.
     Disconnected,
@@ -60,19 +69,32 @@ pub enum Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(res) = fmt_file_error(self, f) {
+            return res;
+        }
         match self {
             Error::NotInstalled => f.write_str("`yori` isn't installed: run `just install`"),
             Error::NoDaemon(why) | Error::NoAnswer(why) => write!(f, "can't reach the daemon: {why}"),
-            Error::Refused(why) | Error::NotAnswered(why) => f.write_str(why),
-            Error::NotThere(path) => write!(f, "there is nothing at {}", path.display()),
+            Error::Refused(why) | Error::NotAnswered(why) | Error::Unsupported(why) | Error::NotTrusted(why) => {
+                f.write_str(why)
+            }
             Error::Disconnected => f.write_str("the daemon went away before it answered"),
             Error::Busy => f.write_str("too much is waiting to be sent to the daemon"),
             Error::Closed => f.write_str("the client has shut down"),
-            Error::NotTrusted(why) => f.write_str(why),
             Error::KeysNotSent => f.write_str("not connected: keys not sent"),
             Error::NoLocalDaemon => f.write_str("this device runs no local daemon"),
+            Error::NotThere(_) | Error::AlreadyExists(_) | Error::NotEmpty(_) => unreachable!(),
         }
     }
+}
+
+fn fmt_file_error(err: &Error, f: &mut fmt::Formatter<'_>) -> Option<fmt::Result> {
+    Some(match err {
+        Error::NotThere(path) => write!(f, "there is nothing at {}", path.display()),
+        Error::AlreadyExists(path) => write!(f, "{} already exists", path.display()),
+        Error::NotEmpty(path) => write!(f, "{} isn't empty", path.display()),
+        _ => return None,
+    })
 }
 
 impl std::error::Error for Error {}

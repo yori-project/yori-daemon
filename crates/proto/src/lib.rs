@@ -60,6 +60,7 @@ pub mod cdp_ws;
 pub mod chat;
 pub mod chat_id;
 pub mod conversation;
+pub mod file_ops;
 pub mod forwards;
 pub mod holder;
 pub mod keeping;

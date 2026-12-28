@@ -51,7 +51,7 @@ async fn read_through(conn: &mut Conn, channel: u16, json: bool, bytes: &mut Vec
                 grant(conn, channel, proto::credit_for(data.len())).await?;
             }
             ServerMsg::ReadEnded { cut } => break cut,
-            ServerMsg::Failed { message } => bail!("{message}"),
+            ServerMsg::Failed { message, .. } => bail!("{message}"),
             _ => {}
         }
     };
@@ -190,7 +190,7 @@ async fn upload(mut conn: Conn, ask: impl FnOnce(u64) -> ClientMsg, bytes: &[u8]
     let _ = conn.send(channel, ClientMsg::Close).await;
     match end {
         ServerMsg::Written { file } => Ok(file),
-        ServerMsg::Failed { message } => bail!("{message}"),
+        ServerMsg::Failed { message, .. } => bail!("{message}"),
         other => bail!("unexpected reply {other:?}"),
     }
 }

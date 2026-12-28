@@ -504,6 +504,15 @@ Two machines with no network in common pair and join through a relay
   where: the new session is one their grant doesn't give, so nothing of
   it is sent
   (sessions.md, Sessions, "Taken private").
+- **A machine's files are its Owners' alone**: listing, reading, writing,
+  creating, renaming and deleting them is decided by the connection's own
+  grant (D3), so a member of a session there, an Owner of that session too,
+  is refused before anything is looked at, and learns nothing of what is
+  there (protocol.md, Exec, files and put). An Owner may name any path the
+  user can reach, but for a delete: `/`, the user's home, the daemon's own
+  (`YORI_HOME`) and every folder either is in are never deleted, whatever
+  they are called and however they are reached. A delete is for good, so a
+  client asks its person first.
 
 ### Asking
 
@@ -648,6 +657,8 @@ What the port here opens to is what matters:
 | An agent strips its terminal token and gains local Owner access through MCP (C1) | Require a token before connecting. Check live `Caller` at startup and before each list or call. Pin the terminal id across reconnects and the connection for each operation. Otherwise expose zero tools and refuse calls. |
 | An agent bypasses shell approval through MCP (C2) | Default discovery and dispatch permit only display and status tools. Execution, typing, screen reads and waiting require explicit `--orchestrate`. Setup grants no approvals. |
 | A member, paired machine or runaway helper triggers unwanted opens | Only local machine Owners may ask. Recheck grants at delivery. Each terminal gets four opens, refilling one per second, and the machine gets sixteen, refilling four per second. Only opted-in Owners receive paths. No logging or session history. |
+| A mistaken or misled client deletes what it shouldn't | Only an Owner of the machine deletes. The user's home, the daemon's own and every folder either is in are refused before anything is touched, known by device and inode as well as by path, and again for each folder met on the way down. A folder with things in it goes only when asked for with everything in it. |
+| Someone swaps a folder for a symlink while a file is created, renamed, uploaded or deleted | Each acts on a name in its folder as opened once (`openat`, `mkdirat`, `renameat2`, `linkat`, `unlinkat`), never on a path twice; a delete goes down by `O_NOFOLLOW` and back up only to the very folder it came from. Nothing at the destination is ever replaced: a new file is linked to its name, which fails if anything is there. |
 | A stranger on the LAN connects | Unknown keys are refused after the handshake on `yori`, before anything is served; `yori-pair` is refused unless a pairing window is open (or a key code is live); handshake limits; no early data. |
 | A man in the middle when pairing | The code comes from an exchange that commits first and is bound to each TLS session's exported keying material: two sessions show two codes; both people confirm; in a window an owner opens on purpose, three tries that show a code and ten that break off before. An invite takes three joins, each written down before its joiner can work the code out. |
 | A paired server is compromised | Pairing is one way by default: it can't reach the machine that paired with it. The SSH bootstrap is one way too. |

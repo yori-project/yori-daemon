@@ -94,7 +94,7 @@ async fn follow(conn: &mut Conn, channel: u16, output: &mut Output) -> Result<Ex
                 grant(conn, channel, proto::credit_for(bytes.len())).await?;
             }
             ServerMsg::ExecEnded(end) => return Ok(end),
-            ServerMsg::Failed { message } => bail!("{message}"),
+            ServerMsg::Failed { message, .. } => bail!("{message}"),
             _ => {}
         }
     }

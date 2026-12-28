@@ -7,6 +7,7 @@
 
 use crate::{Client, Error};
 use bytes::Bytes;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 /// The most entries a listing has (`cut` past it).
@@ -71,7 +72,8 @@ impl std::fmt::Display for Stamp {
     }
 }
 
-/// A file read whole, or its first [`MAX_READ`] bytes.
+/// A file read whole, or its first bytes: [`MAX_READ`] of them, or as many
+/// as were asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     /// Its path there, as resolved (absolute, symlinks followed).
@@ -80,9 +82,9 @@ pub struct File {
     pub size: u64,
     /// As it was when read.
     pub stamp: Stamp,
-    /// Its bytes: all of them, or the first [`MAX_READ`].
+    /// Its bytes: all of them, or the first the read may have.
     pub bytes: Bytes,
-    /// It had more than [`MAX_READ`].
+    /// It had more than that.
     pub cut: bool,
 }
 
@@ -124,10 +126,26 @@ impl Client {
         self.runtime.run(async move { core.read_file(&path).await }).await?
     }
 
-    /// Write `bytes` (at most [`MAX_WRITE`]) to `path` on this client's machine
-    /// atomically (temporary file, flushed, renamed over it, keeping its mode).
-    /// When `unchanged` is given, the daemon refuses if the file changed since
-    /// that stamp. Only an Owner of the machine may.
+    /// Read the whole file at `path`, as big as it is when opened, all of it
+    /// held in memory: for a file that may be bigger than that suits,
+    /// [`Client::read_file_up_to`]. An older daemon (without
+    /// [`crate::Feature::FileOps`]) sends at most [`MAX_READ`] bytes (`cut`).
+    pub async fn read_file_full(&self, path: impl Into<PathBuf>) -> Result<File, Error> {
+        let (core, path) = (self.core.clone(), path.into());
+        self.runtime.run(async move { core.read_file_full(&path).await }).await?
+    }
+
+    /// Read the file at `path`, at most its first `most` bytes (`cut`).
+    /// Requires a daemon with `file-ops`.
+    pub async fn read_file_up_to(&self, path: impl Into<PathBuf>, most: NonZeroU64) -> Result<File, Error> {
+        let (core, path) = (self.core.clone(), path.into());
+        self.runtime.run(async move { core.read_file_up_to(&path, most).await }).await?
+    }
+
+    /// Write `bytes` to `path` on this client's machine atomically (temporary
+    /// file, flushed, renamed over it, keeping its mode). When `unchanged` is
+    /// given, the daemon refuses if the file changed since that stamp. Only an
+    /// Owner of the machine may.
     pub async fn write_file(
         &self,
         path: impl Into<PathBuf>,
@@ -136,5 +154,46 @@ impl Client {
     ) -> Result<Written, Error> {
         let (core, path, bytes) = (self.core.clone(), path.into(), bytes.into());
         self.runtime.run(async move { core.write_file(&path, bytes, unchanged).await }).await?
+    }
+
+    /// Write `bytes` to a brand-new file at `path`, refusing with
+    /// [`Error::AlreadyExists`] if anything already exists there. Requires a
+    /// daemon with `file-ops`.
+    pub async fn write_file_create_new(
+        &self,
+        path: impl Into<PathBuf>,
+        bytes: impl Into<Bytes>,
+    ) -> Result<Written, Error> {
+        let (core, path, bytes) = (self.core.clone(), path.into(), bytes.into());
+        self.runtime.run(async move { core.write_file_create_new(&path, bytes).await }).await?
+    }
+
+    /// Create an empty regular file exclusively at `path`, refusing with
+    /// [`Error::AlreadyExists`] if anything already exists there.
+    pub async fn create_file(&self, path: impl Into<PathBuf>) -> Result<Written, Error> {
+        let (core, path) = (self.core.clone(), path.into());
+        self.runtime.run(async move { core.create_file(&path).await }).await?
+    }
+
+    /// Create a folder at `path`. When `parents` is false, refuses with
+    /// [`Error::AlreadyExists`] if anything already exists there.
+    pub async fn create_folder(&self, path: impl Into<PathBuf>, parents: bool) -> Result<PathBuf, Error> {
+        let (core, path) = (self.core.clone(), path.into());
+        self.runtime.run(async move { core.create_folder(&path, parents).await }).await?
+    }
+
+    /// Rename or move `from` to `to` without overwriting an existing entry.
+    pub async fn rename_path(&self, from: impl Into<PathBuf>, to: impl Into<PathBuf>) -> Result<PathBuf, Error> {
+        let (core, from, to) = (self.core.clone(), from.into(), to.into());
+        self.runtime.run(async move { core.rename_path(&from, &to).await }).await?
+    }
+
+    /// Delete `path` (never following a trailing symlink). When `recursive` is
+    /// false, a non-empty folder returns [`Error::NotEmpty`]. A delete with
+    /// everything in it doesn't hold up what else is asked: wait for its
+    /// answer before asking for what depends on it.
+    pub async fn delete_path(&self, path: impl Into<PathBuf>, recursive: bool) -> Result<(), Error> {
+        let (core, path) = (self.core.clone(), path.into());
+        self.runtime.run(async move { core.delete_path(&path, recursive).await }).await?
     }
 }

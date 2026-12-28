@@ -2293,6 +2293,8 @@ longer says cropped, and Alice's, which drives with his, says `screen is
 | S-223 | Shared session microphone authority, cross-terminal `SO_PEERCRED` isolation, immediate control-handover cutoff, live-mic presence, and coalesced history metadata | protocol | M10i |
 | S-224 | Dedicated `yori-mic/1` QUIC datagrams keep keystroke echo prompt on a shaped 20 Mbit/s 60 ms link and stream cleanly through a relay | protocol | M10i |
 | S-225 | Fast focus-switch between terminals reuses one warm `yori-mic/1` connection, multi-window same-person takeover sends `TakenOver`, and channel close clears presence | protocol | M10i |
+| S-231 | An owner creates a file and a folder, renames and moves both and uploads a new file, on their own machine and on one they paired with; whatever would land on something already there is refused with its path as a value and replaces nothing | protocol | M5w |
+| S-232 | An owner deletes a file, a symlink (what it leads to is untouched), an empty folder, and a full one only when asked to with everything in it; `/` and the home are refused; an editor of a session there is refused every file operation, changing nothing | protocol | M5w |
 
 The app's scenarios have a catalog of their own, in the app's own
 scenarios doc.

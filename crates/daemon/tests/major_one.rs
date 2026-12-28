@@ -7,7 +7,8 @@
 //! (`roles`); a session's layout,
 //! the pins and the private move (`structure`); a terminal's history
 //! before attaching (`history`) and each session's history
-//! (`session_history`); exec, files and put (`files`); what an agent
+//! (`session_history`); exec, files and put (`files`), and
+//! what `file-ops` adds to them (`file_ops`); what an agent
 //! asks, updates and leaving a session for good (`orchestration`); who
 //! is told the files not read (`files_not_read`), nothing at a path a
 //! listing or a read named, told as a value (`not_there`), and forwards
@@ -33,6 +34,7 @@ mod access;
 mod access_members;
 mod build;
 mod checked_end;
+mod file_ops;
 mod files;
 mod files_not_read;
 mod forwards;

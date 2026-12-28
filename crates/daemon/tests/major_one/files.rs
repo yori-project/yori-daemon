@@ -11,7 +11,7 @@ use yori_proto::{CHANNEL_CREDIT, EntryKind, ExecEnd, Replace, Stream, credit_for
 
 /// What a transfer said on its channel, from the message answering
 /// request `id` to the one that ends it: the channel, and the messages.
-async fn transfer(one: &mut One, id: u64) -> (u16, Vec<ServerMsg>) {
+pub(super) async fn transfer(one: &mut One, id: u64) -> (u16, Vec<ServerMsg>) {
     let channel = loop {
         let (channel, msg) = one.told().await;
         if channel != 0 && msg.id() == Some(id) {
@@ -35,7 +35,7 @@ async fn transfer(one: &mut One, id: u64) -> (u16, Vec<ServerMsg>) {
 }
 
 /// Ask `msg` on channel 0 with the next id: that id.
-async fn asked(one: &mut One, msg: impl FnOnce(u64) -> ClientMsg) -> u64 {
+pub(super) async fn asked(one: &mut One, msg: impl FnOnce(u64) -> ClientMsg) -> u64 {
     one.next += 1;
     let id = one.next;
     one.send(0, &msg(id)).await;
@@ -151,7 +151,7 @@ async fn an_owner_writes_and_reads_a_file_bigger_than_a_channels_credit_in_major
     let written = loop {
         match kai.told().await {
             (on, ServerMsg::Written { file }) if on == channel => break file,
-            (on, ServerMsg::Failed { message }) if on == channel => panic!("{message}"),
+            (on, ServerMsg::Failed { message, .. }) if on == channel => panic!("{message}"),
             _ => {}
         }
     };

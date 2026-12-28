@@ -44,7 +44,8 @@ message Refusal {
     // A checked end: someone on the terminal wasn't among the people
     // named, so nothing ended.
     Watched watched = 10;
-    // Nothing is at the path a `ListFolder` or `ReadFile` named: the
+    // Nothing is at the path a `ListFolder` or `ReadFile` named (or, to a
+    // client whose hello listed `file-ops`, any other file operation): the
     // system found no file or folder there. Not `not_found`, which is no
     // terminal or session by a name. Only to a client whose hello listed
     // `not-there`; any other is told the same in the daemon's words.
@@ -52,6 +53,14 @@ message Refusal {
     // Its holder isn't answering or is being reached again, or the daemon
     // is handing over to another: nothing was done.
     Nothing unreachable = 12;
+    // Something already exists at the target path of `CreateFile`,
+    // `CreateFolder`, `RenamePath`, or `WriteFile { create_new: true }`.
+    // Only to a client whose hello listed `file-ops`; any other is told
+    // the same in the daemon's words.
+    AlreadyExists already_exists = 13;
+    // The folder `DeletePath { recursive: false }` named isn't empty.
+    // Only to a client whose hello listed `file-ops`.
+    NotEmpty not_empty = 14;
   }
 
   message Watched {
@@ -76,6 +85,17 @@ message Refusal {
   message NotThere {
     // Where the daemon found nothing: absolute, a relative path joined to
     // home.
+    bytes path = 1;
+  }
+
+  message AlreadyExists {
+    // Where something already exists: absolute, a relative path joined to
+    // home.
+    bytes path = 1;
+  }
+
+  message NotEmpty {
+    // The non-empty folder that couldn't be removed non-recursively.
     bytes path = 1;
   }
 }

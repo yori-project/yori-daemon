@@ -50,6 +50,15 @@ pub enum Refusal {
     /// is handing over to another: nothing was done. Major 1's alone.
     #[serde(skip_serializing)]
     Unreachable,
+    /// Something already exists at the target path of `CreateFile`,
+    /// `CreateFolder`, `RenamePath`, or `WriteFile { create_new: true }`.
+    /// Major 1's alone, to a client whose hello listed `file-ops`.
+    #[serde(skip)]
+    AlreadyExists { path: String },
+    /// The folder `DeletePath { recursive: false }` named isn't empty.
+    /// Major 1's alone, to a client whose hello listed `file-ops`.
+    #[serde(skip)]
+    NotEmpty { path: String },
 }
 
 impl Refusal {

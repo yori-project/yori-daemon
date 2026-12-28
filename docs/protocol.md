@@ -1161,7 +1161,9 @@ nothing. An
 couldn't be sent (too big for a frame). Errors never end the connection,
 except a failed handshake. A connection's requests on channel 0 are
 handled one at a time, in the order they came, so their answers come in
-that order; a client still matches answers by id. They are handled apart
+that order, but for a `DeletePath` with `recursive`: it may take minutes, so
+it is only begun in its turn, and answered as it ends, what was asked after
+it answered meanwhile. A client matches answers by id. They are handled apart
 from the terminals' channels, whose messages (input, credit, control,
 `Close`) are handled as they come: a slow request (`Create` starting a
 holder, `Handover`, `Status`) holds up no channel.
@@ -1215,8 +1217,12 @@ files and put":
 | Client → daemon, channel 0 | Effect |
 |---|---|
 | `Exec { id, argv, cwd?, env, stdin?, timeout? }` | Owner of the machine only. Runs a command on a channel of its own: `ExecStarted`, then `ExecOutput`, then `ExecEnded`. |
-| `ReadFile { id, path }` | Owner of the machine only. A file's bytes on a channel of its own: `Reading`, then `Data`, then `ReadEnded`. |
-| `WriteFile { id, path, size, unchanged? }` | Owner of the machine only. Replaces a file (or makes it) atomically: `Ready` on a channel of its own, the client sends `Data`, then `Written`. |
+| `ReadFile { id, path, max_bytes? }` | Owner of the machine only. A file's bytes on a channel of its own: `Reading`, then `Data`, then `ReadEnded`. `max_bytes` (`"file-ops"`): 0 for the whole file, as big as it was when opened, or the most to send; without it, at most 8 MiB. |
+| `WriteFile { id, path, size, unchanged?, create_new? }` | Owner of the machine only. Replaces a file (or makes it) atomically: `Ready` on a channel of its own, the client sends `Data`, then `Written`. `create_new` (`"file-ops"`, never with `unchanged`): only where nothing is, else `AlreadyExists`. |
+| `CreateFile { id, path }` | `"file-ops"`. Owner of the machine only. An empty file where nothing is, else `AlreadyExists`. Reply `CreatedFile { id, file }`. |
+| `CreateFolder { id, path, parents }` | `"file-ops"`. Owner of the machine only. A folder where nothing is, else `AlreadyExists`; with `parents`, every folder missing above it too, and a folder already there is as good as made. Reply `CreatedFolder { id, path }`. |
+| `RenamePath { id, from, to }` | `"file-ops"`. Owner of the machine only. Renames or moves an entry, a symlink itself, to where nothing is, else `AlreadyExists`. Reply `RenamedPath { id, path }`. |
+| `DeletePath { id, path, recursive }` | `"file-ops"`. Owner of the machine only. Deletes a file, a symlink itself or an empty folder for good; a folder with things in it only if `recursive`, else `NotEmpty`. Never `/`, a home or a folder one is in. Reply `Done { id }`, for a `recursive` one as it ends. |
 | `EditFile { id, path, edits, unchanged? }` | Owner of the machine only. Exact replacements, in order, all or none. Reply `Edited { id, file }`. |
 | `ListFolder { id, path }` | Owner of the machine only. Reply `Listing { id, folder, entries, cut }`. |
 | `Put { id, terminal, name, size }` | An Owner of the terminal's session, or its driver. A file into the terminal's private folder: `Ready`, `Data`, then `Written`. |
@@ -1968,6 +1974,10 @@ removal and the history is sent to every client of major 1, which an
 older one skips), `"not-there"` (0.1.4: `Refusal { not_there }`,
 nothing at a listing's or a read's path, Exec, files and put, below),
 sent only to a client that lists it (any other is told the same in words),
+`"file-ops"` (0.1.50: `CreateFile`, `CreateFolder`, `RenamePath`,
+`DeletePath`, `ReadFile`'s `max_bytes`, `WriteFile`'s `create_new` and size
+past 8 MiB, and the refusals they are told as values; Exec, files and put,
+below), sent only to a daemon that lists it,
 `"forward"` (0.1.7: the forward requests and their news, Forwards,
 above), `"ports"` (0.1.7: `TerminalInfo::ports`, the change
 `TerminalPorts`, and `Ports`; A terminal's ports, above), whose change is
@@ -2288,13 +2298,28 @@ path and never learns whether something is there. Anything else that
 stops a listing or a read (a file listed or a folder read, a file on the
 way, a symlink loop, no permission, a path refused before it is looked
 for, a daemon handing over) is the `Error` in words, and so is every
-other request that finds nothing at its path (`WriteFile`, `EditFile`,
-`Exec`'s `cwd`, `Put`, `EditPins`). A client that doesn't list
+other request that finds nothing at its path (`EditFile`, `Exec`'s `cwd`,
+`Put`, `EditPins`; and `WriteFile`, to a client that doesn't list
+`file-ops`, below). A client that doesn't list
 `not-there` (one of 0.1.3 or before, legacy, `yori`'s own connection,
 the harness's) is told the same in words, `there is nothing at <path>`;
 a daemon without the capability (0.1.3 and before) says only that, and
 the client crate gives it as the daemon's words, never reading them as
 nothing there.
+
+**What stops a file operation, as a value.** To a client whose hello
+listed `file-ops`, a refused `CreateFile`, `CreateFolder`, `RenamePath`,
+`DeletePath`, `ReadFile` or `WriteFile` says why as a value where it is one
+of these: `not_allowed` (not an Owner of the machine, decided first),
+`not_there { path }`, `already_exists { path }` (major 1's case 13) and
+`not_empty { path }` (case 14), `path` being where the daemon found it, as
+resolved. Anything else is the `Error` in words, as is all of it to a client
+that doesn't list `file-ops`: one that lists `not-there` alone reads a value
+only as the answer to a listing or a read. An upload that is refused as it
+ends (a `create_new` one that finds something at its path by then) says so
+in its last message, `Failed { message, refusal? }`: the words for every
+client, and the value beside them, only for a client that lists `file-ops`.
+A value a later release adds is read as none, leaving the words.
 
 **Transfers.** `Exec`, `ReadFile`, `WriteFile` and `Put` each open a
 channel of their own (the lowest free number, as `Attach`; at most 256
@@ -2353,11 +2378,17 @@ is a change even with the same size and mtime. Files are opened
 `O_NONBLOCK` and must be regular files: a FIFO, a device or a socket is
 refused at once (`isn't a regular file`), never waited on.
 
-- `ReadFile`: `Reading { id, file }`, then `Data` (at most 8 MiB,
-  `MAX_READ`, in pieces of at most 64 KiB, `DATA_CHUNK`), then `ReadEnded
-  { cut }` (`cut`: the file had more). A folder is refused (`list it
-  instead`); nothing there is `not_there` (above).
-- `WriteFile`: at most 8 MiB (`MAX_WRITE`). The bytes go to a temporary
+- `ReadFile`: `Reading { id, file }`, then `Data` (in pieces of at most
+  64 KiB, `DATA_CHUNK`), then `ReadEnded { cut }` (`cut`: the file had
+  more). Without `max_bytes`, at most 8 MiB (`MAX_READ`), past which an
+  older client takes the read as broken. With `max_bytes` 0, the whole
+  file, as big as it was when opened (`Reading`'s `size`): one still being
+  written to ends there, not `cut`; one that says no size (`/proc` has some)
+  is read to its end, at most `MAX_READ`. With any other `max_bytes`, at
+  most that. A folder is refused (`list it instead`); nothing there is
+  `not_there` (above).
+- `WriteFile`: any size for a client that lists `"file-ops"`, else at most
+  8 MiB (`MAX_WRITE`). The bytes go to a temporary
   file in the same folder, flushed to disk, given the mode (an existing
   file's, or 0644) and renamed over the file, then the folder is flushed:
   `Written { file }`. With `unchanged`, it is refused (at the start, or
@@ -2368,6 +2399,39 @@ refused at once (`isn't a regular file`), never waited on.
   of another user's (the rename would make it this user's) and a
   read-only file are refused, each saying so. An upload that gets no byte
   for 60 s (`UPLOAD_IDLE`) is cancelled, its temporary file removed.
+  With `create_new`, it is refused `already_exists` if anything is at the
+  path, a symlink that leads nowhere included, at the start or as it ends
+  (`Failed`): the temporary file is linked to its name (`linkat`, which
+  never replaces) and its temporary name removed, or, on a file system
+  with no links, renamed as `RenamePath` does. `create_new` and `unchanged`
+  together refuse the message.
+- `CreateFile`, `CreateFolder`, `RenamePath` and `DeletePath` act on the
+  name at the end of the path, in its folder as opened once: symlinks on the
+  way there are followed, the entry itself never is, and a folder swapped
+  for a symlink meanwhile leads the act nowhere else. A path whose last part
+  is `.` or `..`, and `/`, name no entry and are refused; so is one whose
+  answer couldn't be said (not UTF-8, or longer than `MAX_PATH`, once
+  resolved), before anything is changed.
+  - `CreateFile`: `CreatedFile { id, file }`, mode 0644 less the daemon's
+    umask.
+  - `CreateFolder`: `CreatedFolder { id, path }`, mode 0755 less the umask,
+    for each folder made with `parents` too.
+  - `RenamePath`: `RenamedPath { id, path }`, `path` being `to` as resolved.
+    Nothing is replaced: `renameat2(RENAME_NOREPLACE)`, on the Mac
+    `RENAME_EXCL`; a file system with neither is checked just before. A move
+    to another file system is refused in words.
+  - `DeletePath`: `Done { id }`. For good: nothing goes to a trash, so a
+    client asks its person first. With `recursive`, the folder is walked down
+    by handle, never through a symlink, holding the same few descriptors
+    however deep it is; what goes meanwhile is as good as deleted and what is
+    added is deleted too, until a folder has been emptied 100 times. One that
+    fails part way leaves the rest. At most 4 run at once in a daemon; the
+    others wait. It goes on if its connection ends once begun. **Never
+    deleted**, whoever asks: `/`, the user's home, the daemon's own
+    (`YORI_HOME`) and every folder either is in, as named or with symlinks
+    followed, known by path and by which folder it is (device and inode), so
+    another spelling of its name is refused too; and such a folder met inside
+    what is being deleted ends it there.
 - `EditFile`: `edits: [Replace { old, new }]`, in order, each `old`
   occurring exactly once in the text the edits before it left; one that
   doesn't refuses them all (`edit 2: its old text isn't in …`). The result

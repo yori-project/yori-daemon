@@ -12,6 +12,7 @@ mod connection;
 mod contract;
 mod cut_off;
 mod daemonless_home;
+mod file_ops;
 mod forwards;
 mod home_relay;
 mod major_one;

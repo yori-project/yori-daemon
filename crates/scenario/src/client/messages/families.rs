@@ -210,6 +210,6 @@ pub(super) fn told(msg: &ServerMsg) -> Told {
         closed!() => Told::Closed,
         of_an_invite!() => Told::Invite,
         of_the_machines_nearby!() => Told::Nearby,
-        ServerMsg::Browser(_) => Told::Replied,
+        ServerMsg::Browser(_) | ServerMsg::FileOp(_) => Told::Replied,
     }
 }

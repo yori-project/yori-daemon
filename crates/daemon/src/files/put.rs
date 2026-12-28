@@ -2,12 +2,12 @@
 //! private folder under that base, opened part by part as this user's own,
 //! and a put's file linked into it under the first name free.
 
-use super::write::{Destination, TempFile};
-use super::{Upload, io_error, mode_of, random_hex, uid};
+use super::temp_file::TempFile;
+use super::write::Destination;
+use super::{Upload, io_error, mode_of, uid};
 use anyhow::{Context as _, Result, bail};
 use rustix::fs::{self, Mode};
 use rustix::io::Errno;
-use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -18,7 +18,6 @@ use yori_proto::{MAX_NAME, id_address};
 /// (`shot-2.png`, `shot-3.png`): never over a file already there. Both in
 /// the folder as it was opened ([`put_folder`]).
 pub(super) fn link_free(temp: &TempFile, folder: &PutFolder, name: &str) -> Result<PathBuf> {
-    let Some((at, temp_name)) = &temp.at else { bail!("a put's temporary file is in its folder") };
     let (stem, ext) = match name.rfind('.') {
         Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
         _ => (name, ""),
@@ -29,7 +28,7 @@ pub(super) fn link_free(temp: &TempFile, folder: &PutFolder, name: &str) -> Resu
             break;
         }
         let path = folder.path.join(&candidate);
-        match fs::linkat(&**at, temp_name.as_str(), &*folder.fd, candidate.as_str(), fs::AtFlags::empty()) {
+        match temp.link_to(&folder.fd, candidate.as_ref()) {
             Ok(()) => return Ok(path),
             Err(e) if e == Errno::EXIST => continue,
             Err(e) => return Err(io_error(e.into(), &path)),
@@ -167,28 +166,8 @@ pub fn put_folder(base: &Path, terminal: u64) -> Result<PutFolder> {
 /// (`O_CREAT|O_EXCL|O_NOFOLLOW`, 0600).
 pub fn begin_put(folder: PutFolder, name: &str) -> Result<Upload> {
     check_name(name)?;
-    let mut cut = name.len().min(64);
-    while !name.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let flags = fs::OFlags::WRONLY | fs::OFlags::CREATE | fs::OFlags::EXCL | fs::OFlags::NOFOLLOW | fs::OFlags::CLOEXEC;
-    for _ in 0..8 {
-        let temp_name = format!(".{}.yori-{}", &name[..cut], random_hex());
-        let path = folder.path.join(&temp_name);
-        // 0600, by its bits: `mode_t` is narrower on macOS.
-        match fs::openat(&*folder.fd, temp_name.as_str(), flags, Mode::RUSR | Mode::WUSR) {
-            Ok(fd) => {
-                let temp = TempFile { path: path.clone(), kept: false, at: Some((folder.fd.clone(), temp_name)) };
-                // Whatever the umask left.
-                fs::fchmod(&fd, Mode::RUSR | Mode::WUSR).map_err(|e| io_error(e.into(), &path))?;
-                let file = File::from(fd);
-                return Ok(Upload { file, temp, to: Destination::Put { folder, name: name.to_string() } });
-            }
-            Err(e) if e == Errno::EXIST => continue,
-            Err(e) => return Err(io_error(e.into(), &path)),
-        }
-    }
-    bail!("no temporary file could be made in {}", folder.path.display())
+    let (temp, file) = TempFile::in_folder(&folder.fd, &folder.path, name)?;
+    Ok(Upload { file, temp, to: Destination::Put { folder, name: name.to_string() } })
 }
 
 /// Remove terminal `terminal`'s put folder under `base`, if it has one.

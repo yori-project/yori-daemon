@@ -10,6 +10,7 @@ mod build_told;
 mod checked_end;
 mod connection;
 mod exec;
+mod file_ops;
 mod files_not_read;
 mod forwards;
 mod keys;

@@ -64,15 +64,16 @@ where
 /// What this build's own value shows of what legacy carries: its `Debug`
 /// but for the fields legacy has no place for, which a value read from
 /// legacy has as saying nothing: whether a person is the receiver's own
-/// device, whom a checked end counts a member as, and who ended or removed
-/// a terminal.
+/// device, whom a checked end counts a member as, who ended or removed a
+/// terminal, and why a transfer failed as a value.
 fn as_legacy_shows(value: &impl Debug) -> String {
-    const UNSAID: [&str; 5] = [
+    const UNSAID: [&str; 6] = [
         ", this_device: false",
         ", counted_as: None, this_connection: false",
         ", ended_by: None",
         ", mic: false",
         ", mic_ready: false",
+        ", refusal: None",
     ];
     let shown = UNSAID.iter().fold(format!("{value:?}"), |shown, unsaid| shown.replace(unsaid, ""));
     let shown = without_in(&shown, "TerminalEnded {", ", by: None");

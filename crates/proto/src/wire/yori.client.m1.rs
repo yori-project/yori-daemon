@@ -159,7 +159,10 @@ impl ::prost::Name for Error {
 /// words (D27).
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Refusal {
-    #[prost(oneof = "refusal::Why", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12")]
+    #[prost(
+        oneof = "refusal::Why",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"
+    )]
     pub why: ::core::option::Option<refusal::Why>,
 }
 /// Nested message and enum types in `Refusal`.
@@ -245,6 +248,39 @@ pub mod refusal {
             "/yori.client.m1.Refusal.NotThere".into()
         }
     }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct AlreadyExists {
+        /// Where something already exists: absolute, a relative path joined to
+        /// home.
+        #[prost(bytes = "vec", tag = "1")]
+        pub path: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for AlreadyExists {
+        const NAME: &'static str = "AlreadyExists";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Refusal.AlreadyExists".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Refusal.AlreadyExists".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct NotEmpty {
+        /// The non-empty folder that couldn't be removed non-recursively.
+        #[prost(bytes = "vec", tag = "1")]
+        pub path: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for NotEmpty {
+        const NAME: &'static str = "NotEmpty";
+        const PACKAGE: &'static str = "yori.client.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.client.m1.Refusal.NotEmpty".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.client.m1.Refusal.NotEmpty".into()
+        }
+    }
     #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Why {
         /// "Not now" still holds: `by` turned this person's ask down, and asking
@@ -280,7 +316,8 @@ pub mod refusal {
         /// named, so nothing ended.
         #[prost(message, tag = "10")]
         Watched(Watched),
-        /// Nothing is at the path a `ListFolder` or `ReadFile` named: the
+        /// Nothing is at the path a `ListFolder` or `ReadFile` named (or, to a
+        /// client whose hello listed `file-ops`, any other file operation): the
         /// system found no file or folder there. Not `not_found`, which is no
         /// terminal or session by a name. Only to a client whose hello listed
         /// `not-there`; any other is told the same in the daemon's words.
@@ -290,6 +327,16 @@ pub mod refusal {
         /// is handing over to another: nothing was done.
         #[prost(message, tag = "12")]
         Unreachable(super::Nothing),
+        /// Something already exists at the target path of `CreateFile`,
+        /// `CreateFolder`, `RenamePath`, or `WriteFile { create_new: true }`.
+        /// Only to a client whose hello listed `file-ops`; any other is told
+        /// the same in the daemon's words.
+        #[prost(message, tag = "13")]
+        AlreadyExists(AlreadyExists),
+        /// The folder `DeletePath { recursive: false }` named isn't empty.
+        /// Only to a client whose hello listed `file-ops`.
+        #[prost(message, tag = "14")]
+        NotEmpty(NotEmpty),
     }
 }
 impl ::prost::Name for Refusal {
@@ -2968,6 +3015,11 @@ impl ::prost::Name for Exec {
 pub struct ReadFile {
     #[prost(bytes = "vec", tag = "1")]
     pub path: ::prost::alloc::vec::Vec<u8>,
+    /// Optional byte cap for the read: omitted uses legacy `MAX_READ` (8 MiB);
+    /// `0` reads the whole file, as big as it was when opened; a positive
+    /// value cuts there.
+    #[prost(uint64, optional, tag = "2")]
+    pub max_bytes: ::core::option::Option<u64>,
 }
 impl ::prost::Name for ReadFile {
     const NAME: &'static str = "ReadFile";
@@ -2991,6 +3043,10 @@ pub struct WriteFile {
     /// Only if the file is still as this says.
     #[prost(message, optional, tag = "3")]
     pub unchanged: ::core::option::Option<Stamp>,
+    /// Only create a new file; refuse with `AlreadyExists` if anything exists
+    /// at `path` (mutually exclusive with `unchanged`).
+    #[prost(bool, tag = "4")]
+    pub create_new: bool,
 }
 impl ::prost::Name for WriteFile {
     const NAME: &'static str = "WriteFile";
@@ -3469,10 +3525,15 @@ impl ::prost::Name for Written {
 }
 /// On a transfer's channel, its last message before `Closed`: it couldn't
 /// finish, and why.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct TransferFailed {
     #[prost(string, tag = "1")]
     pub message: ::prost::alloc::string::String,
+    /// The same as a value, where it is one: `AlreadyExists` for a
+    /// `create_new` upload that found something at its path as it ended.
+    /// Only to a client whose hello listed `file-ops`.
+    #[prost(message, optional, tag = "2")]
+    pub refusal: ::core::option::Option<Refusal>,
 }
 impl ::prost::Name for TransferFailed {
     const NAME: &'static str = "TransferFailed";
@@ -3482,6 +3543,135 @@ impl ::prost::Name for TransferFailed {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.TransferFailed".into()
+    }
+}
+/// Owner of the machine only. Create an empty regular file at `path`
+/// exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0644): answered
+/// `CreatedFile`, or `AlreadyExists` if anything already exists there.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateFile {
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for CreateFile {
+    const NAME: &'static str = "CreateFile";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.CreateFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.CreateFile".into()
+    }
+}
+/// Owner of the machine only. Create a folder at `path` (mode 0755):
+/// answered `CreatedFolder`, or `AlreadyExists` when `parents` is false and
+/// anything already exists there.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateFolder {
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bool, tag = "2")]
+    pub parents: bool,
+}
+impl ::prost::Name for CreateFolder {
+    const NAME: &'static str = "CreateFolder";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.CreateFolder".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.CreateFolder".into()
+    }
+}
+/// Owner of the machine only. Rename or move `from` to `to` without
+/// overwriting an existing destination: answered `RenamedPath`, or
+/// `AlreadyExists` if anything already exists at `to`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RenamePath {
+    #[prost(bytes = "vec", tag = "1")]
+    pub from: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub to: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for RenamePath {
+    const NAME: &'static str = "RenamePath";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.RenamePath".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.RenamePath".into()
+    }
+}
+/// Owner of the machine only. Delete the file, symlink (never its target),
+/// empty folder, or—only when `recursive` is true—non-empty folder tree at
+/// `path`. Answered `Done`, or `NotEmpty` for a non-empty folder when
+/// `recursive` is false. `/`, the user's home, the daemon's own and every
+/// folder either is in are always refused. A recursive one is answered as it
+/// ends, what was asked after it answered meanwhile.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DeletePath {
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bool, tag = "2")]
+    pub recursive: bool,
+}
+impl ::prost::Name for DeletePath {
+    const NAME: &'static str = "DeletePath";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.DeletePath".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.DeletePath".into()
+    }
+}
+/// The answer to `CreateFile`: the newly created file.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreatedFile {
+    #[prost(message, optional, tag = "1")]
+    pub file: ::core::option::Option<FileInfo>,
+}
+impl ::prost::Name for CreatedFile {
+    const NAME: &'static str = "CreatedFile";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.CreatedFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.CreatedFile".into()
+    }
+}
+/// The answer to `CreateFolder`: the folder's resolved absolute path.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreatedFolder {
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for CreatedFolder {
+    const NAME: &'static str = "CreatedFolder";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.CreatedFolder".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.CreatedFolder".into()
+    }
+}
+/// The answer to `RenamePath`: the renamed entry's resolved absolute path.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RenamedPath {
+    #[prost(bytes = "vec", tag = "1")]
+    pub path: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for RenamedPath {
+    const NAME: &'static str = "RenamedPath";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.RenamedPath".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.RenamedPath".into()
     }
 }
 /// Forward `port` on `machine` (a name, key or fingerprint prefix, as
@@ -8607,7 +8797,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -8846,6 +9036,15 @@ pub mod to_daemon {
         MicStop(super::MicStop),
         #[prost(message, tag = "562")]
         MicAudio(super::MicAudio),
+        /// Filesystem creation, rename and delete (block 610..659): channel 0.
+        #[prost(message, tag = "610")]
+        CreateFile(super::CreateFile),
+        #[prost(message, tag = "611")]
+        CreateFolder(super::CreateFolder),
+        #[prost(message, tag = "612")]
+        RenamePath(super::RenamePath),
+        #[prost(message, tag = "613")]
+        DeletePath(super::DeletePath),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -8868,7 +9067,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -9140,6 +9339,13 @@ pub mod from_daemon {
         MicStopped(super::MicStopped),
         #[prost(message, tag = "562")]
         MicRecording(super::MicRecording),
+        /// Filesystem creation, rename and delete (block 610..659): channel 0.
+        #[prost(message, tag = "610")]
+        CreatedFile(super::CreatedFile),
+        #[prost(message, tag = "611")]
+        CreatedFolder(super::CreatedFolder),
+        #[prost(message, tag = "612")]
+        RenamedPath(super::RenamedPath),
     }
 }
 impl ::prost::Name for FromDaemon {

@@ -114,4 +114,7 @@ pub enum Feature {
     /// Microphone pass-through into Linux terminals
     /// ([`crate::Attachment::mic_start`], [`crate::Attachment::mic_stop`]).
     Mic,
+    /// Filesystem creation, rename, delete, no-clobber writes, and unbounded
+    /// reads (`file-ops`).
+    FileOps,
 }

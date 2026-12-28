@@ -11,7 +11,7 @@
 //! cycles across earlier turns of its inner enums.
 
 use super::{FIRST, golden_of};
-use crate::capability::{AGENT_TOOLS_SINCE, FORK_CONVERSATION_SINCE, MIC_SINCE};
+use crate::capability::{AGENT_TOOLS_SINCE, FILE_OPS_SINCE, FORK_CONVERSATION_SINCE, MIC_SINCE};
 use crate::m1::areas;
 use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
 use crate::{ClientMsg, DaemonStatus, ServerMsg};
@@ -22,7 +22,7 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 22] = [
+const ADDED: [(&str, &str); 23] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
@@ -45,6 +45,7 @@ const ADDED: [(&str, &str); 22] = [
     ("MicStarted", MIC_SINCE),
     ("MicStopped", MIC_SINCE),
     ("MicRecording", MIC_SINCE),
+    ("FileOp", FILE_OPS_SINCE),
 ];
 
 /// Each change an event tells that was added to the major after its first
@@ -52,7 +53,7 @@ const ADDED: [(&str, &str); 22] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 11] = [
+const RELEASES: [&str; 12] = [
     FIRST,
     "0.1.3",
     "0.1.4",
@@ -64,6 +65,7 @@ const RELEASES: [&str; 11] = [
     AGENT_TOOLS_SINCE,
     "0.1.44",
     MIC_SINCE,
+    FILE_OPS_SINCE,
 ];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
@@ -138,6 +140,21 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
                 seq: 7,
                 payload: bytes::Bytes::from_static(b"opus"),
             })],
+        ),
+        (
+            "FileOp",
+            vec![
+                ClientMsg::FileOp(crate::file_ops::FileOpAsk::CreateFile { id: 9, path: "a.txt".into() }),
+                ClientMsg::FileOp(crate::file_ops::FileOpAsk::CreateFolder {
+                    id: 9,
+                    path: "dir".into(),
+                    parents: true,
+                }),
+                ClientMsg::FileOp(crate::file_ops::FileOpAsk::RenamePath { id: 9, from: "a".into(), to: "b".into() }),
+                ClientMsg::FileOp(crate::file_ops::FileOpAsk::DeletePath { id: 9, path: "b".into(), recursive: true }),
+                ClientMsg::FileOp(crate::file_ops::FileOpAsk::ReadFile { id: 9, path: "img.png".into(), max_bytes: 0 }),
+                ClientMsg::FileOp(crate::file_ops::FileOpAsk::WriteFileNew { id: 9, path: "new.bin".into(), size: 12 }),
+            ],
         ),
     ]) {
         let frames: Vec<Vec<u8>> =
@@ -231,6 +248,24 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
         (
             "MicRecording",
             vec![ServerMsg::MicRecording { recording: true }, ServerMsg::MicRecording { recording: false }],
+        ),
+        (
+            "FileOp",
+            vec![
+                ServerMsg::FileOp(crate::file_ops::FileOpTold::CreatedFile {
+                    id: 9,
+                    file: crate::FileInfo {
+                        path: "/home/kai/a.txt".into(),
+                        size: 0,
+                        modified: crate::Modified { secs: 1_730_800_000, nanos: 0 },
+                        mode: 0o644,
+                        inode: 1,
+                        changed: crate::Modified { secs: 1_730_800_000, nanos: 0 },
+                    },
+                }),
+                ServerMsg::FileOp(crate::file_ops::FileOpTold::CreatedFolder { id: 9, path: "/home/kai/dir".into() }),
+                ServerMsg::FileOp(crate::file_ops::FileOpTold::RenamedPath { id: 9, path: "/home/kai/b".into() }),
+            ],
         ),
     ];
     for (name, samples) in sampled.chain(added) {

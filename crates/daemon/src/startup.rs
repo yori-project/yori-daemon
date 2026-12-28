@@ -140,6 +140,7 @@ impl Daemon {
                 lost: Mutex::new(Vec::new()),
                 ended: Mutex::new(Vec::new()),
                 records: Mutex::new(BTreeMap::new()),
+                tree_deletes: Arc::new(tokio::sync::Semaphore::new(crate::transfer::TREES_DELETED_AT_ONCE)),
                 port_lookups: Arc::new(crate::ports::Lookups::new(config.log.clone())),
                 state_files: StateFiles::default(),
                 kept_sessions: Mutex::new(BTreeMap::new()),

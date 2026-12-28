@@ -188,7 +188,7 @@ async fn run_exec(
                 // this daemon's connection went.
                 kill.ended = true;
                 let message = "the daemon restarted; the command was ended".to_string();
-                let _ = out.send((channel, ServerMsg::Failed { message })).await;
+                let _ = out.send((channel, ServerMsg::Failed { message, refusal: None })).await;
                 return;
             }
             None => {
@@ -205,7 +205,7 @@ async fn run_exec(
                 });
                 let _ = swept.await;
                 let message = "the holder running it stopped: it was ended, with everything it started".to_string();
-                let _ = out.send((channel, ServerMsg::Failed { message })).await;
+                let _ = out.send((channel, ServerMsg::Failed { message, refusal: None })).await;
                 return;
             }
         }

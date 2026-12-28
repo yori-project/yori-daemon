@@ -81,6 +81,25 @@ The app's part and the relay's are in their own roadmaps.
   daemon to an Owner of the machine.
 - **T8f.3:** `yori forward` and `yori ports`.
 
+## M5w — Filesystem creation, rename, delete and unbounded reads ([gate](gates/M5w.md), locked 2026-12-27)
+
+- **T5w.1 Protocol, `"file-ops"` capability, and structured refusals**
+  ([design](designs/file-ops.md)): `CreateFile`, `CreateFolder`, `RenamePath`,
+  `DeletePath` in envelope block `610–659`, `ReadFile.max_bytes` (`0` = full
+  file without cutting), `WriteFile.create_new`, and structured
+  `Refusal::AlreadyExists` and `Refusal::NotEmpty`.
+- **T5w.2 Daemon filesystem handlers**: Owner-only authority, exclusive file
+  creation (`O_CREAT|O_EXCL|O_NOFOLLOW`), no-clobber rename
+  (`RENAME_NOREPLACE`/`RENAME_EXCL`), fd-safe non-following recursive delete
+  that never takes a home (the user's or the daemon's) or a folder one is
+  in, and streamed `WriteFile` / whole-file `ReadFile` for `"file-ops"`
+  peers. Scenarios S-231 and S-232.
+- **T5w.3 `yori-client` typed API and fake hooks**: capability-gated
+  `create_file`, `create_folder`, `rename_path`, `delete_path`,
+  `read_file_full`, `read_file_up_to`, `write_file_create_new`,
+  `Feature::FileOps` for `Client::can`, `Error::Unsupported` for an older
+  daemon, and structured `Error::AlreadyExists` / `Error::NotEmpty`.
+
 ## M9: Release
 
 - **Install from a release**: pulled forward as M9a, releases by version,

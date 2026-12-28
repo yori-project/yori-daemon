@@ -628,7 +628,7 @@ fn every_server_msg() -> Vec<(u16, ServerMsg)> {
         (6, ServerMsg::Ready { id: 17 }),
         (6, ServerMsg::Credit { bytes: 67 }),
         (6, ServerMsg::Written { file: file() }),
-        (7, ServerMsg::Failed { message: "notes.md changed since it was read".into() }),
+        (7, ServerMsg::Failed { message: "notes.md changed since it was read".into(), refusal: None }),
         (0, ServerMsg::Key { id: 23, key: KeyInfo { name: "studio".into(), fingerprint: fp(), key: [9; 32] } }),
         (
             0,

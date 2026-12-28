@@ -11,8 +11,9 @@
 // Taken: chat 110 to 159, structure 160 to 209, the hand-over 210 to 259,
 // history 260 to 309, orchestration, worktrees, files, updates and
 // leaving a session for good 310 to 359, forwards 360 to 409, ports and handovers
-// 410 to 459, agent tools 460 to 509, browser control 510 to 559, and
-// microphone 560 to 609. An area's messages are in its own files.
+// 410 to 459, agent tools 460 to 509, browser control 510 to 559,
+// microphone 560 to 609, and file operations 610 to 659. An area's messages
+// are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -25,6 +26,7 @@ import "yori/client/m1/channel.proto";
 import "yori/client/m1/chat.proto";
 import "yori/client/m1/control.proto";
 import "yori/client/m1/first.proto";
+import "yori/client/m1/file_ops.proto";
 import "yori/client/m1/files.proto";
 import "yori/client/m1/forwards.proto";
 import "yori/client/m1/handover.proto";
@@ -186,6 +188,11 @@ message ToDaemon {
     MicStart mic_start = 560;
     MicStop mic_stop = 561;
     MicAudio mic_audio = 562;
+    // Filesystem creation, rename and delete (block 610..659): channel 0.
+    CreateFile create_file = 610;
+    CreateFolder create_folder = 611;
+    RenamePath rename_path = 612;
+    DeletePath delete_path = 613;
   }
 }
 
@@ -350,5 +357,9 @@ message FromDaemon {
     MicStarted mic_started = 560;
     MicStopped mic_stopped = 561;
     MicRecording mic_recording = 562;
+    // Filesystem creation, rename and delete (block 610..659): channel 0.
+    CreatedFile created_file = 610;
+    CreatedFolder created_folder = 611;
+    RenamedPath renamed_path = 612;
   }
 }

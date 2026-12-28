@@ -297,7 +297,7 @@ async fn upload(c: &mut Conn, ask: impl FnOnce(u64) -> ClientMsg, bytes: &[u8]) 
     loop {
         match c.recv().await {
             (ch, ServerMsg::Written { file }) if ch == channel => return Ok(file.path),
-            (ch, ServerMsg::Failed { message }) if ch == channel => return Err(message),
+            (ch, ServerMsg::Failed { message, .. }) if ch == channel => return Err(message),
             _ => {}
         }
     }
@@ -406,7 +406,7 @@ async fn an_upload_past_its_size_or_its_credit_fails_and_leaves_nothing_behind()
     }
     let why = loop {
         match owner.recv().await {
-            (c, ServerMsg::Failed { message }) if c == channel => break message,
+            (c, ServerMsg::Failed { message, .. }) if c == channel => break message,
             (_, ServerMsg::Written { .. }) => panic!("written past its credit"),
             _ => {}
         }
@@ -540,7 +540,7 @@ async fn a_put_whose_sender_stopped_driving_meanwhile_is_refused_as_it_ends() {
     kai.send(channel, ClientMsg::Data(b"cd".to_vec().into())).await;
     let why = loop {
         match kai.recv().await {
-            (c, ServerMsg::Failed { message }) if c == channel => break message,
+            (c, ServerMsg::Failed { message, .. }) if c == channel => break message,
             (c, ServerMsg::Written { .. }) if c == channel => panic!("written for someone no longer driving"),
             _ => {}
         }
