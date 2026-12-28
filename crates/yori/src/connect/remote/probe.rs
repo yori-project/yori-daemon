@@ -62,7 +62,9 @@ if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; th
 if command -v curl >/dev/null 2>&1; then echo "fetcher=curl"; elif command -v wget >/dev/null 2>&1; then echo "fetcher=wget"; fi
 args_of() { if [ -r "/proc/$1/cmdline" ]; then tr '\0' ' ' < "/proc/$1/cmdline"; else ps -o args= -p "$1" 2>/dev/null; fi; }
 y="$HOME/.local/bin/yori"
-if [ -L "$y" ]; then echo "odd_binary=a symbolic link"; elif [ -e "$y" ] && [ ! -f "$y" ]; then echo "odd_binary=not a file"; fi
+y_ours=0
+if [ -L "$y" ] && [ "$(readlink "$y" 2>/dev/null)" = "$HOME/.yori/bin/yori" ]; then y_ours=1; fi
+if [ -L "$y" ] && [ "$y_ours" = 0 ]; then echo "odd_binary=a symbolic link"; elif [ ! -L "$y" ] && [ -e "$y" ] && [ ! -f "$y" ]; then echo "odd_binary=not a file"; fi
 if [ -f "$y" ] && [ ! -L "$y" ]; then echo "yori=$(hash "$y")"; fi
 for d in .local .local/bin .config .config/systemd .config/systemd/user; do [ -d "$HOME/$d" ] || echo "missing=$d"; done
 if [ -d "$HOME/.yori" ]; then

@@ -272,7 +272,7 @@ impl Core {
         }
         self.publish();
         self.installed_what_it_said(&link);
-        self.resume_actions(&link);
+        self.resume_watches(&link);
         self.now_serving();
         self.reregister_browser_host();
         if link.is_gone() {

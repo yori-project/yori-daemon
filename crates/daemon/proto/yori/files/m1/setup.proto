@@ -1,0 +1,80 @@
+// What this machine's owner agreed to have set up, and what Yori wrote for it:
+// `state/setup.state`. Every list is keyed, so a release keeps what a later
+// one wrote of a step, an item or a part it doesn't know.
+//
+// A release without this file's kind ignores it: it is no reason to refuse a
+// hand-over, so nothing a terminal needs may ever be kept here.
+syntax = "proto3";
+
+package yori.files.m1;
+
+import "yori/options.proto";
+
+message SetupFile {
+  option (yori.file) = "setup";
+  repeated string required = 1;
+  repeated Step steps = 2;
+
+  message Step {
+    string id = 1 [(yori.key) = true];
+    // The highest revision agreed to, and declined; 0 for none.
+    uint32 agreed = 2;
+    uint32 declined = 3;
+    Pending pending = 4;
+    repeated Part parts = 5;
+    // Items undone in the app, and items added by themselves that no owner
+    // was told about, by id.
+    repeated string removed_items = 6;
+    repeated string untold = 7;
+    repeated Failure failures = 8;
+    // The environment of the one who asked for the pending work, when they
+    // said it: a daemon that takes the work over does it with the same.
+    repeated Variable caller = 9;
+  }
+
+  message Variable {
+    string name = 1 [(yori.key) = true];
+    bytes value = 2;
+  }
+
+  // Why the files may not match what is wanted yet.
+  enum Pending {
+    PENDING_UNSPECIFIED = 0;
+    PENDING_SET_UP = 1;
+    PENDING_REMOVE = 2;
+    PENDING_RETRY = 3;
+    PENDING_REFRESH = 4;
+  }
+
+  message Part {
+    // The three below, each ended by a zero byte: a list has one key.
+    bytes id = 1 [(yori.key) = true];
+    string item = 2;
+    string part = 3;
+    bytes file = 4;
+    // The person took it out, so it isn't put back.
+    bool taken_out = 5;
+  }
+
+  message Failure {
+    // The three below, each ended by a zero byte: a list has one key.
+    bytes id = 1 [(yori.key) = true];
+    string item = 2;
+    string part = 3;
+    bytes file = 4;
+    Reason reason = 5;
+    string program = 6;
+    string line = 7;
+  }
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_CHANGED_MEANWHILE = 1;
+    REASON_UNREADABLE = 2;
+    REASON_NOT_WRITABLE = 3;
+    REASON_HAS_COMMENTS = 4;
+    REASON_FOREIGN = 5;
+    REASON_NEEDS_PROGRAM = 6;
+    REASON_ADD_TO_PATH = 7;
+  }
+}

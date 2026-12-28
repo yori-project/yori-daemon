@@ -11,6 +11,11 @@ use yori_proto::Successor;
 use yori_proto::keeping::FileKind;
 use yori_proto::major::SPOKEN;
 
+/// Kinds of file a successor needn't read: a release without one ignores the
+/// file, and no terminal is worse for it. Leaving one out of [`file_kinds`]
+/// keeps a hand-over back to that release possible.
+pub const NEEDED_BY_NO_SUCCESSOR: [&str; 1] = ["setup"];
+
 /// Every kind of file in a home this build reads: the daemon's own, and
 /// `clients'`, which only clients open (the chat folder's).
 pub fn file_kinds(clients: &[FileKind]) -> Vec<FileKind> {

@@ -82,6 +82,10 @@ fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
         let _ = core.actions.send(Some((Arc::downgrade(link), event)));
         return;
     }
+    if let ServerMsg::Setup { id: 0, reply: yori_proto::setup::Reply::Steps(steps) } = msg {
+        core.setup_told(steps);
+        return;
+    }
     // Another machine's words, made safe as they come in.
     if let ServerMsg::LetInNoMore { why } = &msg {
         *link.cut_off.lock().unwrap() = Some(crate::peer_text(why));

@@ -21,6 +21,7 @@ impl Daemon {
         let shown = shown(&launch.program.command);
         let mut environment =
             crate::shell_integration::env_for_spawn(&self.config.home, &launch.program.command, launch.by).await;
+        environment.extend(crate::programs_folder::environment(self.config.home.as_deref()));
         if let Some(exclusion) = &launch.program.chat_exclusion {
             environment.push(exclusion.environment());
         }

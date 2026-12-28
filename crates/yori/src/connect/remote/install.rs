@@ -42,7 +42,11 @@ if [ "$3" = check ]; then
   fi
 fi
 d="$HOME/.local/bin/yori"
-if [ -L "$d" ] || { [ -e "$d" ] && [ ! -f "$d" ]; }; then
+if [ -L "$d" ] && [ "$(readlink "$d" 2>/dev/null)" != "$HOME/.yori/bin/yori" ]; then
+  rm -f "$t"
+  echo "~/.local/bin/yori there is a symbolic link or not a file: nothing was installed" >&2
+  exit 6
+elif [ ! -L "$d" ] && [ -e "$d" ] && [ ! -f "$d" ]; then
   rm -f "$t"
   echo "~/.local/bin/yori there is a symbolic link or not a file: nothing was installed" >&2
   exit 6

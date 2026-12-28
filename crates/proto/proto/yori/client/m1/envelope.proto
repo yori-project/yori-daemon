@@ -12,8 +12,8 @@
 // history 260 to 309, orchestration, worktrees, files, updates and
 // leaving a session for good 310 to 359, forwards 360 to 409, ports and handovers
 // 410 to 459, agent tools 460 to 509, browser control 510 to 559,
-// microphone 560 to 609, and file operations 610 to 659. An area's messages
-// are in its own files.
+// microphone 560 to 609, file operations 610 to 659, and setup 660 to 709.
+// An area's messages are in its own files.
 syntax = "proto3";
 
 package yori.client.m1;
@@ -42,6 +42,7 @@ import "yori/client/m1/pairing.proto";
 import "yori/client/m1/ports.proto";
 import "yori/client/m1/relays.proto";
 import "yori/client/m1/sessions.proto";
+import "yori/client/m1/setup.proto";
 import "yori/client/m1/status.proto";
 import "yori/client/m1/structure.proto";
 import "yori/client/m1/terminals.proto";
@@ -193,6 +194,10 @@ message ToDaemon {
     CreateFolder create_folder = 611;
     RenamePath rename_path = 612;
     DeletePath delete_path = 613;
+    // Setting up a machine (block 660..709): channel 0.
+    WatchSetup watch_setup = 660;
+    PlanSetup plan_setup = 661;
+    AnswerSetup answer_setup = 662;
   }
 }
 
@@ -361,5 +366,9 @@ message FromDaemon {
     CreatedFile created_file = 610;
     CreatedFolder created_folder = 611;
     RenamedPath renamed_path = 612;
+    // Setting up a machine (block 660..709): channel 0.
+    SetupSteps setup_steps = 660;
+    SetupPlan setup_plan = 661;
+    SetupStepChanged setup_step_changed = 662;
   }
 }

@@ -46,6 +46,9 @@ pub enum Error {
     /// it was never sent. What the feature is asked by ([`crate::Feature`])
     /// says so before anything is asked.
     Unsupported(String),
+    /// What the machine would set up isn't what the person was shown: nothing
+    /// was kept. Show it as it is now ([`crate::Client::answer_setup`]).
+    SetupChanged,
     /// The connection to the daemon ended before the answer came (it is
     /// restarting): whether it happened isn't known. Ask again.
     Disconnected,
@@ -78,6 +81,7 @@ impl fmt::Display for Error {
             Error::Refused(why) | Error::NotAnswered(why) | Error::Unsupported(why) | Error::NotTrusted(why) => {
                 f.write_str(why)
             }
+            Error::SetupChanged => write!(f, "what would be set up has changed: look at it again"),
             Error::Disconnected => f.write_str("the daemon went away before it answered"),
             Error::Busy => f.write_str("too much is waiting to be sent to the daemon"),
             Error::Closed => f.write_str("the client has shut down"),

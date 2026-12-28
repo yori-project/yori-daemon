@@ -145,7 +145,12 @@ Settled on 2026-11-04. Each stays **Draft** here until built.
   change). `YORI_TERMINAL_TOKEN` (Built, M2) is the terminal's
   token: 128 random bits, different for every terminal, that everything
   the program starts inherits, so it ends with the terminal (see Lifetime
-  and recovery). Otherwise it gets the holder's environment (the
+  and recovery). `YORI_PROGRAMS` (Built) names `YORI_HOME/bin`, which
+  holds only `yori` and is first on `PATH`, so everything in a terminal
+  finds the `yori` this daemon was installed as. At a zsh, bash or fish
+  prompt it is put first again after the person's startup files. With
+  `YORI_SHELL_INTEGRATION=0` it is only on the `PATH` the program starts
+  with, and `YORI_PROGRAMS` isn't set. Otherwise it gets the holder's environment (the
   daemon's), except `YORI_BIN` and `YORI_APP_YORI`, which say which
   `yori` the app and the client crate run: no terminal or exec ever gets
   either, even one that asks for it, so a `yori`, `just scenarios` or an
@@ -1610,6 +1615,7 @@ which a link that goes quiet ends once the idle timeout has passed
 
 Commands run through the user's login shell environment, so the user's
 PATH applies even when the daemon was started by SSH or at boot.
+`YORI_HOME/bin` goes before it, so `yori` is found there too.
 
 Built (`yori_daemon::transfer`, `files`, `holder::exec`; the messages are in
 protocol.md, Exec, files and put):

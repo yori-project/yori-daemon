@@ -73,6 +73,8 @@ pub struct Connect {
     pub yes: bool,
     /// Trust a host key seen the first time.
     pub accept_new_host_key: bool,
+    /// Skip running `yori setup-agents` on the server after installing.
+    pub no_agents: bool,
 }
 
 /// A run that has reached the server: what it was asked, and what it has

@@ -17,9 +17,11 @@ version in both repositories. Each release has at least:
 |---|---|
 | `yori-linux-x86_64`, `yori-linux-aarch64` | static Linux `yori`, any libc |
 | `yori-macos-aarch64` | `yori` for Apple silicon Macs |
+| `yori-browser-tools-linux-x86_64.tar.zst`, `yori-browser-tools-linux-aarch64.tar.zst`, `yori-browser-tools-macos-aarch64.tar.zst` | pinned, manifest-checked browser tools packages (Node.js + `chrome-devtools-mcp`, verified in `browser-tools-run` before drafting) |
 | `Yori-macos-aarch64.zip` | the app and its installer, the app repository's part |
 | `SHA256SUMS` | each file's SHA-256 |
 | `SHA256SUMS.minisig` | the list's minisign signature, its trusted comment `yori <version> <commit>`, the commit this repository's builds are of: the program first, so a list of a relay release (signed `yori-relay <version> <commit>`) can't pass as a joint release's of the same number, nor the other way (`yori_release::Program`) |
+| `browser-manifest.toml`, `browser-manifest.toml.minisig` | signed embedded browser runtime manifest (`yori-browser <cef-version> <sequence>`) for on-demand macOS and Windows downloads |
 
 The app's repository adds the packages people download, listed and signed
 with the rest. `yori update` needs one of them, and only for a `yori`

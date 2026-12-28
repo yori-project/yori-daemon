@@ -81,6 +81,7 @@ bare number.
 | `…/cannot-follow` (chat-cannot-follow) | FF `yoricant` 1 | FF **2** |
 | `…/kept/<c>/<step>` (chat-kept) | FF `yorikept` 1, written once per name; holds signed messages | FF **2**, written once |
 | `…/stillborn/<n>` (chat-stillborn) | FF `yoristbn` 1; holds a signed message | FF **2** |
+| `Y/state/setup.state` (setup) | none | SF **16** from the start. The one kind no successor has to read (`NEEDED_BY_NO_SUCCESSOR`): a release without it ignores the file and only stops keeping what was set up up to date, so going back to one is never refused for it |
 | `Y/trust.json` (trust) | JSON, `format` 1 | 1; unknown keys and enum values kept (below) |
 | `Y/trust-aside.json` | JSON, `format` 1 | 1, written as today; it goes with legacy |
 | `A/layout.json` (the app) | JSON, `version` 3, reads 1–3 | 3; unknown keys and enum values kept |

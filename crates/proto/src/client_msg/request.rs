@@ -107,6 +107,7 @@ impl ClientMsg {
             | ClientMsg::Ports { id }
             | ClientMsg::OpenInApp { id, .. }
             | ClientMsg::WatchAppActions { id }
+            | ClientMsg::Setup { id, .. }
             | ClientMsg::UsageId { id } => Some(*id),
             _ => None,
         }

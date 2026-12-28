@@ -24,17 +24,25 @@ const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
 struct Server {
     name: &'static str,
     caller: Option<Caller>,
-    unavailable: &'static str,
+    unavailable: String,
     tools: Vec<Value>,
 }
 
 pub(crate) async fn serve(dials: &Dials, orchestrate: bool) -> Result<()> {
-    let server =
-        Server { name: "yori", caller: Some(Caller::new(dials)?), unavailable: "", tools: tools::list(orchestrate) };
+    let server = Server {
+        name: "yori",
+        caller: Some(Caller::new(dials)?),
+        unavailable: String::new(),
+        tools: tools::list(orchestrate),
+    };
     run_loop(server).await
 }
 
 pub(crate) async fn serve_unavailable(name: &'static str, reason: &'static str) -> Result<()> {
+    serve_unavailable_owned(name, reason.to_string()).await
+}
+
+pub(crate) async fn serve_unavailable_owned(name: &'static str, reason: String) -> Result<()> {
     let server = Server { name, caller: None, unavailable: reason, tools: Vec::new() };
     run_loop(server).await
 }
@@ -186,7 +194,7 @@ impl Server {
         let id = &request["id"];
         let params = &request["params"];
         let result = match request["method"].as_str() {
-            Some("initialize") => initialize(self.name, params),
+            Some("initialize") => initialize(self.name, params, &self.unavailable),
             Some("ping") => json!({}),
             Some("tools/list") => {
                 let verified = match &self.caller {
@@ -203,7 +211,7 @@ impl Server {
 
     async fn call(&self, params: &Value) -> Value {
         let Some(caller) = &self.caller else {
-            return tool_error(self.unavailable);
+            return tool_error(&self.unavailable);
         };
         let client = match caller.verified().await {
             Ok(client) => client,
@@ -221,9 +229,17 @@ impl Server {
     }
 }
 
-fn initialize(name: &str, params: &Value) -> Value {
+fn initialize(name: &str, params: &Value, unavailable: &str) -> Value {
     let version = params["protocolVersion"].as_str().filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
-    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":name,"version":env!("CARGO_PKG_VERSION")}})
+    let mut reply = json!({
+        "protocolVersion": version,
+        "capabilities": {"tools": {}},
+        "serverInfo": {"name": name, "version": env!("CARGO_PKG_VERSION")}
+    });
+    if !unavailable.is_empty() {
+        reply["instructions"] = json!(unavailable);
+    }
+    reply
 }
 
 fn error(id: Value, code: i32, message: &str) -> Value {

@@ -41,6 +41,7 @@ mod people;
 mod ports;
 mod request;
 mod sessions;
+mod setup;
 mod status;
 mod structure;
 mod terminals;

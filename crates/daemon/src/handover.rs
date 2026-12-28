@@ -73,6 +73,7 @@ impl Daemon {
         if self.handover.under_way.swap(true, Ordering::SeqCst) {
             bail!("the daemon is already handing over");
         }
+        self.setup.seal();
         Ok(())
     }
 
@@ -80,6 +81,7 @@ impl Daemon {
     /// terminals start again.
     fn give_up_hand_over(&self) {
         self.handover.under_way.store(false, Ordering::SeqCst);
+        self.setup.unseal();
     }
 
     /// Hand over to `successor`, claimed and checked, `restart` being the
@@ -100,6 +102,9 @@ impl Daemon {
         // And the terminals' records, as they are now, for the next daemon:
         // the last write of each file here.
         self.seal_state_files().await;
+        if !self.setup.login_shells_ended().await {
+            log!(self.config.log, "yori: handing over with a login shell that was told to end still there");
+        }
         // Nor records anything more in a session's history, once what
         // happens to its terminals is the next daemon's (an exit from here
         // on is listed by it): what it has is on disk, whole, before the
@@ -126,7 +131,7 @@ impl Daemon {
         let Some(me) = self.me.upgrade() else {
             self.events.unseal();
             self.history.unseal();
-            self.handover.under_way.store(false, Ordering::SeqCst);
+            self.give_up_hand_over();
             bail!("the daemon is stopping");
         };
         // Whole scrollbacks written and synced take a while: off the async threads.
@@ -149,7 +154,7 @@ impl Daemon {
             // starts from it.
             self.events.unseal_in_new_epoch();
             self.history.unseal();
-            self.handover.under_way.store(false, Ordering::SeqCst);
+            self.give_up_hand_over();
             return Err(e.context("saving the screens"));
         }
         Ok(())
@@ -302,7 +307,7 @@ impl Daemon {
         self.state_files.sessions.sealed.store(false, Ordering::SeqCst);
         self.state_files.records.sealed.store(false, Ordering::SeqCst);
         self.unseal_structure();
-        self.handover.under_way.store(false, Ordering::SeqCst);
+        self.give_up_hand_over();
         self.handover.handed_over.send_replace(false);
         drop(one);
         self.carry_on_relaying_chats().await;

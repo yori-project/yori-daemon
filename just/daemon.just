@@ -66,7 +66,7 @@ pins-stand-alone:
 # `yori-relay-client`; the daemon's end no `yori-app`, `yori-automation`
 # or `yori-relay`, so each stands alone. A crate one comes to need is
 # added here with the reason. `cargo tree` builds nothing.
-daemon-scenario-ends-apart: (reaches-only "yori-scenario" "yori-net" "yori-proto" "yori-relay-protocol" "yori-release" "yori-scenario-macros" "yori-version" "yori-vt") (reaches-only "yori-daemon-scenarios" "yori-build-id" "yori-chat" "yori-client" "yori-daemon" "yori-install-folders" "yori-net" "yori-proto" "yori-relay-client" "yori-relay-protocol" "yori-release" "yori-scenario" "yori-scenario-macros" "yori-test-relay" "yori-version" "yori-vt")
+daemon-scenario-ends-apart: (reaches-only "yori-scenario" "yori-net" "yori-proto" "yori-relay-protocol" "yori-release" "yori-scenario-macros" "yori-version" "yori-vt") (reaches-only "yori-daemon-scenarios" "yori-browser-tools" "yori-build-id" "yori-chat" "yori-client" "yori-daemon" "yori-install-folders" "yori-net" "yori-proto" "yori-relay-client" "yori-relay-protocol" "yori-release" "yori-scenario" "yori-scenario-macros" "yori-setup" "yori-test-relay" "yori-version" "yori-vt")
 
 # The static Linux build some tests install, made before the tests in
 # `check` (scripts/test-builds.sh).
@@ -95,3 +95,7 @@ daemon-root-tests: zig
 # Build the static Linux yori that `yori connect` installs on servers.
 daemon-server-builds: zig
     scripts/server-builds.sh
+
+# Build this machine's pinned browser tools package into ~/.cache/yori/browser-tools/ (`--all` for all platforms).
+browser-tools *args:
+    scripts/build-browser-tools.sh {{ args }}

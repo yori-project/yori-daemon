@@ -753,3 +753,19 @@ attacks on one, are in the relay's own threat model.
 - **Audit:** Session history records coalesced `Happened::MicUsed`
   metadata (who, which terminal, count, timestamp) and never audio
   content.
+
+## Pinned browser tools package (T10h.2)
+
+- **No `npx` or system Node.js:** `yori browser mcp` runs only the pinned
+  runtime and tool server verified under `$YORI_HOME/browser-tools/<id>/`
+  (`yori-browser-tools`, SHA-256 verified against the package manifest and
+  release `SHA256SUMS.minisig`). It never falls back to `npx` or a system
+  Node.js installation, and clears inherited Node.js loader variables
+  (`NODE_OPTIONS`, `NODE_PATH`, `npm_config_*`, `HTTP_PROXY`, `HTTPS_PROXY`).
+- **Telemetry off:** The tool server is always launched with
+  `--no-usage-statistics` and `--no-performance-crux`.
+- **Update respect:** Automatic background fetching of missing browser tools
+  runs only on release builds when `check_for_updates = true`, and never when
+  bundled beside `yori` or opted out.
+- **Linux ABI boundary:** Browser tools require glibc >= 2.28 on Linux and do
+  not run on musl/Alpine.

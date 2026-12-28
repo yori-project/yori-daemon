@@ -977,6 +977,12 @@ pub enum ClientMsg {
         id: u64,
         ask: crate::agent_tools::OpenInApp,
     },
+    /// Setting up this machine. Its owners only, and major 1 only.
+    #[serde(skip)]
+    Setup {
+        id: u64,
+        ask: crate::setup::Ask,
+    },
     /// Receive live opens on this connection.
     #[serde(skip)]
     WatchAppActions {

@@ -1,0 +1,15 @@
+[package]
+name = "yori-browser-tools-pack"
+description = "Deterministic packer for Yori browser tools packages."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tar.workspace = true
+yori-browser-tools.workspace = true
+zstd.workspace = true

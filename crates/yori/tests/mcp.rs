@@ -158,6 +158,7 @@ fn cli_prefers_existing_names_and_never_claims_the_app_opened() {
 #[test]
 fn every_yori_home_must_be_at_its_default_before_agent_setup() {
     let m = Machine::start();
+    std::fs::create_dir(m.home.join(".claude")).unwrap();
     let defaults = m.home.join(".yori");
     for name in ["YORI_HOME", "YORI_APP_HOME", "YORI_CONFIG_HOME"] {
         let out = m
@@ -170,16 +171,9 @@ fn every_yori_home_must_be_at_its_default_before_agent_setup() {
             .unwrap();
         assert_eq!(out.status.code(), Some(1), "{name}");
         assert!(text(&out.stderr).contains("scratch"), "{name}");
+        assert_eq!(std::fs::read_dir(m.home.join(".claude")).unwrap().count(), 0, "{name}");
+        m.cmd().env("YORI_HOME", &defaults).env(name, m.home.join("trial")).arg("stop").output().unwrap();
     }
-    let out = m
-        .cmd()
-        .env("YORI_TEST_REAL_HOME", &m.home)
-        .env("YORI_HOME", defaults)
-        .args(["setup-agents", "--json", "--dry-run"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap().as_array().unwrap().len(), 5);
 }
 
 #[test]
@@ -245,9 +239,13 @@ fn oversized_and_malformed_lines_do_not_end_the_stream() {
 #[test]
 fn build_tree_binaries_cannot_be_registered_in_real_agent_files() {
     let m = Machine::start();
-    let out = m.cmd().env("YORI_TEST_REAL_HOME", &m.home).env_remove("YORI_HOME").arg("setup-agents").output().unwrap();
+    std::fs::create_dir(m.home.join(".claude")).unwrap();
+    let yori =
+        |arg: &str| m.cmd().env("YORI_TEST_REAL_HOME", &m.home).env_remove("YORI_HOME").arg(arg).output().unwrap();
+    let out = yori("setup-agents");
+    yori("stop");
     assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("installed"), "{}", text(&out.stderr));
+    assert_eq!(std::fs::read_dir(m.home.join(".claude")).unwrap().count(), 0);
 }
 
 #[tokio::test]

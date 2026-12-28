@@ -434,6 +434,10 @@ pub enum ServerMsg {
     /// Number of listening connections that accepted the request.
     #[serde(skip)]
     OpenedInApp { id: u64, delivered_to: u32 },
+    /// How setting up this machine stands (`setup`, major 1 only): told with
+    /// id 0 at each change.
+    #[serde(skip)]
+    Setup { id: u64, reply: crate::setup::Reply },
     /// Live only, without a request id.
     #[serde(skip)]
     OpenAsked(crate::agent_tools::OpenAsked),

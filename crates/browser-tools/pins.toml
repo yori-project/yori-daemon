@@ -1,0 +1,19 @@
+# Pinned versions and hashes for the browser tools packages (Design T10h.2).
+# Every package's tools_id is the SHA-256 of its MANIFEST file.
+
+node_version = "24.24.0"
+server_version = "1.17.0"
+# npm package integrity (sha512-...) checked by scripts/build-browser-tools.sh.
+server_integrity = "sha512-ak40ip3Q5hp9U45Dta4nKM1rmG1PhKO66JoQvR1jCdfqK8m/HWPxEhXC9LZT4VVenAUkNjkfnYCjrisX53rHPg=="
+
+[platforms.macos-aarch64]
+node_sha256 = "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
+tools_id = "f917acd657baa0c6bf6312b99ae966baa0fa28fe3eabfed0c2650c96d339f2e3"
+
+[platforms.linux-x86_64]
+node_sha256 = "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
+tools_id = "dfa869560fe7e7a7e7fab6486b3751b3650db882d67200a00beec69a806fa80c"
+
+[platforms.linux-aarch64]
+node_sha256 = "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
+tools_id = "fc1f19e0cf8dcfb649ddbf413d126c12c22e156df1923db2fefde61e21a9b8f7"

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 mod integration;
+mod real_shells;
 
 const FRAME_LIMIT: usize = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(3);
@@ -85,11 +86,11 @@ fn records_bound_total_capture_even_when_no_delimiter_arrives() {
 fn dedicated_pipe_ignores_noisy_stdio_and_requires_complete_success() {
     let fixture = Fixture::new();
     let cancelled = AtomicBool::new(false);
-    let environment = process::run(fixture.command("complete"), &cancelled, BeforeExec::default(), WAIT).unwrap();
+    let environment = run(fixture.command("complete"), &cancelled, WAIT).unwrap();
     assert_eq!(value(&environment, "CAPTURED"), Some(OsStr::new("yes")));
     assert!(value(&environment, "FORGED").is_none());
     for mode in ["partial", "malformed", "failed", "oversized"] {
-        assert!(process::run(fixture.command(mode), &cancelled, BeforeExec::default(), WAIT).is_err(), "{mode}");
+        assert!(run(fixture.command(mode), &cancelled, WAIT).is_err(), "{mode}");
     }
 }
 
@@ -107,9 +108,7 @@ fn hung_capture_times_out_and_reaps_its_owned_leader() {
     let fixture = Fixture::new();
     let cancelled = AtomicBool::new(false);
     let started = Instant::now();
-    assert!(
-        process::run(fixture.command("hung"), &cancelled, BeforeExec::default(), Duration::from_millis(500)).is_err()
-    );
+    assert!(run(fixture.command("hung"), &cancelled, Duration::from_millis(500)).is_err());
     assert!(started.elapsed() < WAIT, "capture exceeded its bounded timeout");
     assert_reaped(fixture.pid("leader"));
 }
@@ -132,7 +131,7 @@ fn cancellation_interrupts_an_inflight_capture_before_its_timeout() {
             }
             cancelled.store(true, Ordering::Release);
         });
-        assert!(process::run(fixture.command("hung"), &cancelled, BeforeExec::default(), WAIT * 2).is_err());
+        assert!(run(fixture.command("hung"), &cancelled, WAIT * 2).is_err());
     });
     assert!(observed.load(Ordering::Acquire), "fixture never started");
     assert!(started.elapsed() < WAIT, "cancellation waited for the capture timeout");
@@ -143,7 +142,7 @@ fn cancellation_interrupts_an_inflight_capture_before_its_timeout() {
 fn an_already_cancelled_capture_never_starts_the_command() {
     let fixture = Fixture::new();
     let cancelled = AtomicBool::new(true);
-    assert!(process::run(fixture.command("complete"), &cancelled, BeforeExec::default(), WAIT).is_err());
+    assert!(run(fixture.command("complete"), &cancelled, WAIT).is_err());
     assert!(fixture.read_pid("leader").is_none());
 }
 
@@ -153,7 +152,7 @@ fn complete_sentinel_cleans_up_the_group_without_waiting_for_descendant_pipe_eof
     let fixture = Fixture::new();
     let cancelled = AtomicBool::new(false);
     let started = Instant::now();
-    let environment = process::run(fixture.command("descendant"), &cancelled, BeforeExec::default(), WAIT).unwrap();
+    let environment = run(fixture.command("descendant"), &cancelled, WAIT).unwrap();
     assert_eq!(value(&environment, "CAPTURED"), Some(OsStr::new("yes")));
     assert!(started.elapsed() < WAIT, "capture waited for the inherited pipe to close");
     assert_reaped(fixture.pid("leader"));
@@ -177,7 +176,7 @@ fn concurrent_capture_streams_remain_separate() {
                     let cancelled = AtomicBool::new(false);
                     let mut command = fixture.command("tagged");
                     command.env("FIXTURE_TAG", tag);
-                    let environment = process::run(command, &cancelled, BeforeExec::default(), WAIT).unwrap();
+                    let environment = run(command, &cancelled, WAIT).unwrap();
                     assert_eq!(value(&environment, "TAG"), Some(OsStr::new(tag)));
                 })
             })
@@ -212,6 +211,13 @@ fn capture_uses_login_exports_and_unsets_without_reading_real_profiles() {
     assert_eq!(value(&captured, "NON_UTF8").unwrap().as_bytes(), b"quoted '\xff\nvalue");
     assert!(value(&captured, "REMOVE_BY_PROFILE").is_none());
     assert!(value(&captured, "FORGED").is_none());
+}
+
+/// `command`, the fixture, answering on a channel of its own.
+fn run(mut command: Command, cancelled: &AtomicBool, wait: Duration) -> anyhow::Result<super::Environment> {
+    let channel = process::Channel::open()?;
+    command.env("FIXTURE_CHANNEL", channel.path()).stdin(std::process::Stdio::null());
+    process::run(channel, command, cancelled, BeforeExec::default(), wait)
 }
 
 struct Fixture {

@@ -162,6 +162,23 @@ local Windows daemon.
   catalog, shared real-setup scratch guard, safe JSON/TOML/Markdown merging
   with env-var references, `--dry-run`, `--remove`, and per-agent reporting.
 
+## M10h — Set up by default ([gate](gates/M10h.md), locked 2026-12-28)
+
+- **T10h.1 `yori` on `PATH` in every Yori terminal** (built): `YORI_HOME/bin/yori`,
+  kept first on `PATH` by the shell integration, fish included.
+- **T10h.2 Browser tools without Node.js** (built): a pinned, manifest-checked
+  tool server and runtime for each platform (`yori-browser-tools`,
+  `yori-browser-tools-pack`, `yori browser tools`, isolated `yori browser mcp`,
+  daemon pruning/background fetch, update/connect integration, and release jobs).
+- **T10h.3 Setup steps** (built): list, plan, apply, refresh and remove over a `setup`
+  capability, with each step's state kept by the daemon; agent setup and the
+  `command` step (`yori` in other terminals) are built, and later features add
+  their own.
+- **T10h.4 Setup in `yori connect` and after updates** (built): `yori connect`
+  runs `yori setup-agents` under the same confirmation (`--no-agents` opts out,
+  failures never undo install), and `--uninstall` runs `yori setup-agents --remove`
+  first.
+
 ## M10i — Microphone pass-through ([gate](gates/M10i.md), locked 2026-12-27)
 
 - **T10i.1 Protocol, capability and audio transport** (built): `"mic"` capability,

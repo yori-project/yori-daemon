@@ -7,13 +7,17 @@
 //! - For `bash`, Yori prepares `<home>/shell/bash/init.bash` which sources the
 //!   user's login profile and installs OSC 133 A/B/C/D hooks, passed via
 //!   `--rcfile` when spawning an interactive default `bash`.
+//! - `fish` runs [`FISH_INIT`] after its own configuration.
+//!
+//! Each also puts Yori's programs folder back at the front of `PATH`
+//! ([`crate::programs_folder`]), after the user's startup files.
 //!
 //! Set `YORI_SHELL_INTEGRATION=0` to disable shell integration.
 
 mod scripts;
 
 use anyhow::{Context as _, Result};
-use scripts::{BASH_INIT, SHIFT_SELECT, ZSH_PROMPT_MARKS, ZSHENV};
+use scripts::{BASH_INIT, FISH_INIT, SHIFT_SELECT, ZSH_PROMPT_MARKS, ZSHENV};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -116,28 +120,33 @@ fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Whether `env` asks for no shell integration.
+pub(crate) fn turned_off(env: &[(OsString, OsString)]) -> bool {
+    env.iter().rev().find(|(k, _)| k == DISABLE_VAR).is_some_and(|(_, v)| v == "0")
+}
+
 /// Apply Yori's shell integration to `env` when spawning an interactive default
-/// `zsh` or `bash` shell, always stripping internal hand-off variables.
-/// Returns the `--rcfile` path when spawning an integrated `bash` shell.
+/// shell, always stripping internal hand-off variables. Returns the arguments
+/// that shell is started with: none when it needs none, or isn't integrated.
 pub(crate) fn apply_shell_env(
     env: &mut Vec<(OsString, OsString)>,
     shell: &Path,
     is_default_shell: bool,
-) -> Option<OsString> {
+) -> Vec<OsString> {
     let zsh_dir = take(env, ZSH_DIR_VAR);
     let bash_rc = take(env, BASH_RC_VAR);
-    let disabled = env.iter().rev().find(|(k, _)| k == DISABLE_VAR).is_some_and(|(_, v)| v == "0");
-    if !is_default_shell || disabled {
-        return None;
+    if !is_default_shell || turned_off(env) {
+        return Vec::new();
     }
-    let name = shell.file_name().and_then(OsStr::to_str)?.trim_start_matches('-');
-    match name {
-        "zsh" => {
-            apply_zsh(env, zsh_dir?);
-            None
+    let name = shell.file_name().and_then(OsStr::to_str).unwrap_or_default().trim_start_matches('-');
+    match (name, zsh_dir, bash_rc) {
+        ("zsh", Some(dir), _) => {
+            apply_zsh(env, dir);
+            Vec::new()
         }
-        "bash" => bash_rc,
-        _ => None,
+        ("bash", _, Some(rc)) => vec!["--rcfile".into(), rc, "-i".into()],
+        ("fish", ..) => ["--login", "--init-command", FISH_INIT].map(OsString::from).to_vec(),
+        _ => Vec::new(),
     }
 }
 

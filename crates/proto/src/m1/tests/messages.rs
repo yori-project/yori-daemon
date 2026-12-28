@@ -11,7 +11,7 @@
 //! cycles across earlier turns of its inner enums.
 
 use super::{FIRST, golden_of};
-use crate::capability::{AGENT_TOOLS_SINCE, FILE_OPS_SINCE, FORK_CONVERSATION_SINCE, MIC_SINCE};
+use crate::capability::{AGENT_TOOLS_SINCE, FILE_OPS_SINCE, FORK_CONVERSATION_SINCE, MIC_SINCE, SETUP_SINCE};
 use crate::m1::areas;
 use crate::m1::{Request, Told, decode_request, decode_told, encode_client, encode_server};
 use crate::{ClientMsg, DaemonStatus, ServerMsg};
@@ -22,7 +22,7 @@ const CHANNEL: u16 = 3;
 
 /// Each message added to the major after its first release, and the
 /// release that added it.
-const ADDED: [(&str, &str); 23] = [
+const ADDED: [(&str, &str); 24] = [
     ("FilesNotRead", "0.1.3"),
     ("EndChecked", "0.1.4"),
     ("Forwarding", "0.1.7"),
@@ -46,6 +46,7 @@ const ADDED: [(&str, &str); 23] = [
     ("MicStopped", MIC_SINCE),
     ("MicRecording", MIC_SINCE),
     ("FileOp", FILE_OPS_SINCE),
+    ("Setup", SETUP_SINCE),
 ];
 
 /// Each change an event tells that was added to the major after its first
@@ -53,7 +54,7 @@ const ADDED: [(&str, &str); 23] = [
 const CHANGES_ADDED: [(&str, &str); 1] = [("Ports", "0.1.7")];
 
 /// The major's releases, oldest first, the one being built last.
-const RELEASES: [&str; 12] = [
+const RELEASES: [&str; 13] = [
     FIRST,
     "0.1.3",
     "0.1.4",
@@ -66,6 +67,7 @@ const RELEASES: [&str; 12] = [
     "0.1.44",
     MIC_SINCE,
     FILE_OPS_SINCE,
+    SETUP_SINCE,
 ];
 
 /// `frames`, a message's samples, held to the golden file `file` of each
@@ -127,6 +129,7 @@ fn every_request_major_1_carries_goes_each_way_and_holds_its_golden_bytes() {
     ];
     for (name, samples) in sampled.chain([
         ("WatchAppActions", vec![ClientMsg::WatchAppActions { id: 8 }]),
+        ("Setup", super::setup_samples::requests()),
         ("OpenInApp", opens().map(|ask| ClientMsg::OpenInApp { id: 9, ask }).collect()),
         ("ForkConversation", vec![fork]),
         ("AgentHandover", super::agent_handover_samples::requests()),
@@ -182,6 +185,7 @@ fn every_message_to_a_client_major_1_carries_goes_each_way_and_holds_its_golden_
         (name, samples_of_variant(number).into_iter().map(super::files::told_within_a_second).collect::<Vec<_>>())
     });
     let added = [
+        ("Setup", super::setup_samples::told()),
         ("OpenedInApp", vec![ServerMsg::OpenedInApp { id: 9, delivered_to: 2 }]),
         (
             "OpenAsked",

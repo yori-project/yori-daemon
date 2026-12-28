@@ -21,6 +21,8 @@ impl Drop for Scratch {
     }
 }
 
+const NO_ARGS: [OsString; 0] = [];
+
 fn env_of(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     pairs.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect()
 }
@@ -33,20 +35,20 @@ fn get<'a>(env: &'a [(OsString, OsString)], key: &str) -> Option<&'a str> {
 fn zsh_and_bash_default_shells_get_integration_and_strip_handoff_vars() {
     let mut env =
         env_of(&[("HOME", "/home/a"), ("YORI_ZSH_DIR", "/yori/shell/zsh"), ("YORI_BASH_RC", "/yori/init.bash")]);
-    assert_eq!(apply_shell_env(&mut env, Path::new("/bin/zsh"), true), None);
+    assert_eq!(apply_shell_env(&mut env, Path::new("/bin/zsh"), true), NO_ARGS);
     assert_eq!(get(&env, "ZDOTDIR"), Some("/yori/shell/zsh"));
     assert_eq!(get(&env, "YORI_ORIG_ZDOTDIR"), None);
     assert_eq!(get(&env, "YORI_ZSH_DIR"), None);
     assert_eq!(get(&env, "YORI_BASH_RC"), None);
 
     let mut with_orig = env_of(&[("HOME", "/home/a"), ("ZDOTDIR", "/custom/zsh"), ("YORI_ZSH_DIR", "/yori/shell/zsh")]);
-    assert_eq!(apply_shell_env(&mut with_orig, Path::new("/usr/bin/zsh"), true), None);
+    assert_eq!(apply_shell_env(&mut with_orig, Path::new("/usr/bin/zsh"), true), NO_ARGS);
     assert_eq!(get(&with_orig, "ZDOTDIR"), Some("/yori/shell/zsh"));
     assert_eq!(get(&with_orig, "YORI_ORIG_ZDOTDIR"), Some("/custom/zsh"));
 
     let mut bash =
         env_of(&[("HOME", "/home/a"), ("YORI_ZSH_DIR", "/yori/shell/zsh"), ("YORI_BASH_RC", "/yori/init.bash")]);
-    assert_eq!(apply_shell_env(&mut bash, Path::new("/bin/bash"), true), Some(OsString::from("/yori/init.bash")));
+    assert_eq!(apply_shell_env(&mut bash, Path::new("/bin/bash"), true), ["--rcfile", "/yori/init.bash", "-i"]);
     assert_eq!(get(&bash, "YORI_ZSH_DIR"), None);
     assert_eq!(get(&bash, "YORI_BASH_RC"), None);
 }
@@ -59,6 +61,8 @@ fn non_integrated_shells_explicit_commands_and_opt_out_leave_env_alone() {
         ("/bin/bash", false, None),
         ("/bin/zsh", true, Some(("YORI_SHELL_INTEGRATION", "0"))),
         ("/bin/bash", true, Some(("YORI_SHELL_INTEGRATION", "0"))),
+        ("/usr/bin/fish", false, None),
+        ("/usr/bin/fish", true, Some(("YORI_SHELL_INTEGRATION", "0"))),
     ] {
         let mut pairs =
             vec![("ZDOTDIR", "/keep"), ("YORI_ZSH_DIR", "/yori/shell/zsh"), ("YORI_BASH_RC", "/yori/init.bash")];
@@ -66,7 +70,11 @@ fn non_integrated_shells_explicit_commands_and_opt_out_leave_env_alone() {
             pairs.push(pair);
         }
         let mut env = env_of(&pairs);
-        assert_eq!(apply_shell_env(&mut env, Path::new(shell), default_shell), None, "{shell} default={default_shell}");
+        assert_eq!(
+            apply_shell_env(&mut env, Path::new(shell), default_shell),
+            NO_ARGS,
+            "{shell} default={default_shell}"
+        );
         assert_eq!(get(&env, "ZDOTDIR"), Some("/keep"), "{shell} default={default_shell}");
         assert_eq!(get(&env, "YORI_ORIG_ZDOTDIR"), None);
         assert_eq!(get(&env, "YORI_ZSH_DIR"), None);
@@ -133,7 +141,77 @@ fn osc_133_and_profile_loading_work_in_real_bash() {
     assert!(after.contains("\x1b]133;A\x07B> \x1b]133;B\x07"), "next prompt wrapped, got:\n{after:?}");
 }
 
+/// Startup files that rebuild `PATH`, add to it, or leave it alone.
+const PATH_FILES: [&str; 3] = ["PATH=/usr/bin:/bin", "PATH=/opt/first:$PATH", ""];
+const SAY_PATH: &[u8] = b"echo \"P=[$PATH]\"\r";
+
+#[test]
+fn a_zsh_prompt_has_yoris_programs_first_whatever_startup_files_did() {
+    let Some(zsh) = ["/usr/bin/zsh", "/bin/zsh"].into_iter().find(|p| Path::new(p).is_file()) else {
+        return;
+    };
+    let tmp = Scratch::new("zsh-path");
+    let yori_dir = ensure_zsh_dir(tmp.path()).unwrap();
+    for file in PATH_FILES {
+        // ksh_arrays changes what `$path` means to code that doesn't guard against it.
+        std::fs::write(tmp.path().join(".zshrc"), format!("PS1='P> '\nsetopt ksh_arrays\n{file}\n")).unwrap();
+        let mut cmd = zsh_command(zsh, tmp.path(), &yori_dir);
+        cmd.env("YORI_PROGRAMS", "/h/bin");
+        cmd.env("PATH", "/h/bin:/usr/bin:/bin");
+        let out = run_shell_pty(cmd, "P> ", &[SAY_PATH]).1;
+        assert_eq!(out.matches("P=[/h/bin:").count(), 1, "{file:?}:\n{out}");
+        assert!(!out.contains(":/h/bin"), "{file:?}: only once in it:\n{out}");
+    }
+}
+
+#[test]
+fn a_bash_prompt_has_yoris_programs_first_whatever_startup_files_did() {
+    let tmp = Scratch::new("bash-path");
+    let bash_rc = ensure_bash_rc(tmp.path()).unwrap();
+    for bash in ["/bin/bash", "/usr/bin/bash", "/opt/homebrew/bin/bash"].into_iter().filter(|p| Path::new(p).is_file())
+    {
+        for file in PATH_FILES {
+            std::fs::write(tmp.path().join(".bash_profile"), format!("PS1='B> '\n{file}\n")).unwrap();
+            let mut cmd = bash_command(bash, tmp.path(), &bash_rc);
+            cmd.env("YORI_PROGRAMS", "/h/bin");
+            cmd.env("PATH", "/h/bin:/usr/bin:/bin");
+            let out = run_shell_pty(cmd, "B> ", &[SAY_PATH]).1;
+            assert_eq!(out.matches("P=[/h/bin:").count(), 1, "{bash} {file:?}:\n{out}");
+            assert!(!out.contains(":/h/bin"), "{bash} {file:?}: only once in it:\n{out}");
+        }
+    }
+}
+
+/// fish only where it is installed.
+#[test]
+fn a_fish_shell_has_yoris_programs_first_after_its_configuration() {
+    for fish in ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish"] {
+        if !Path::new(fish).is_file() {
+            continue;
+        }
+        let tmp = Scratch::new("fish-path");
+        std::fs::create_dir_all(tmp.path().join(".config/fish")).unwrap();
+        std::fs::write(tmp.path().join(".config/fish/config.fish"), "set -gx PATH /usr/bin /bin\n").unwrap();
+        let mut env = env_of(&[]);
+        let args = apply_shell_env(&mut env, Path::new(fish), true);
+        let out = std::process::Command::new(fish)
+            .args(args)
+            .args(["-c", "string join : $PATH"])
+            .env_clear()
+            .env("HOME", tmp.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("YORI_PROGRAMS", "/h/bin")
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("/h/bin:"), "{out:?}");
+    }
+}
+
 fn run_zsh_pty(zsh: &str, home: &Path, yori_dir: &Path, chunks: &[&[u8]]) -> String {
+    run_shell_pty(zsh_command(zsh, home, yori_dir), "P> ", chunks).1
+}
+
+fn zsh_command(zsh: &str, home: &Path, yori_dir: &Path) -> portable_pty::CommandBuilder {
     let mut cmd = portable_pty::CommandBuilder::new(zsh);
     cmd.args(["-l", "-i"]);
     cmd.env_clear();
@@ -141,10 +219,14 @@ fn run_zsh_pty(zsh: &str, home: &Path, yori_dir: &Path, chunks: &[&[u8]]) -> Str
     cmd.env("HOME", home);
     cmd.env("ZDOTDIR", yori_dir);
     cmd.env("PATH", "/usr/bin:/bin");
-    run_shell_pty(cmd, "P> ", chunks).1
+    cmd
 }
 
 fn run_bash_pty(bash: &str, home: &Path, bash_rc: &Path, chunks: &[&[u8]]) -> (String, String) {
+    run_shell_pty(bash_command(bash, home, bash_rc), "B> ", chunks)
+}
+
+fn bash_command(bash: &str, home: &Path, bash_rc: &Path) -> portable_pty::CommandBuilder {
     let mut cmd = portable_pty::CommandBuilder::new(bash);
     cmd.arg("--rcfile");
     cmd.arg(bash_rc);
@@ -153,7 +235,7 @@ fn run_bash_pty(bash: &str, home: &Path, bash_rc: &Path, chunks: &[&[u8]]) -> (S
     cmd.env("TERM", "xterm-256color");
     cmd.env("HOME", home);
     cmd.env("PATH", "/usr/bin:/bin");
-    run_shell_pty(cmd, "B> ", chunks)
+    cmd
 }
 
 fn run_shell_pty(cmd: portable_pty::CommandBuilder, prompt: &str, chunks: &[&[u8]]) -> (String, String) {

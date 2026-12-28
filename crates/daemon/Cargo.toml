@@ -15,6 +15,8 @@ yori-build-id.workspace = true
 yori-version.workspace = true
 yori-proto.workspace = true
 yori-net.workspace = true
+yori-setup.workspace = true
+yori-browser-tools.workspace = true
 yori-chat.workspace = true
 getrandom.workspace = true
 # The MAC that signs the terminals' tokens.

@@ -6,6 +6,8 @@
 //! to-use `chrome-devtools-mcp` command for that browser session before exiting.
 
 mod cdp_server;
+mod tool_server;
+mod tools;
 
 use crate::attach;
 use crate::cli::{BrowserArgs, BrowserSubcommand};
@@ -17,10 +19,12 @@ use yori_client::{BrowserCall, Client, Dials};
 
 const NEED_TERMINAL: &str = "yori browser mcp requires a live Yori terminal (YORI_TERMINAL_TOKEN missing or invalid)";
 
-/// Run `yori browser <open|status|cdp|mcp>`.
+/// Run `yori browser <open|status|cdp|mcp|tools>`.
 pub async fn run(cmd: BrowserArgs, dials: &Dials) -> Result<()> {
-    if let BrowserSubcommand::Mcp { mcp_cmd } = cmd.action {
-        return run_mcp_entry(cmd.session.as_deref(), mcp_cmd, dials).await;
+    match cmd.action {
+        BrowserSubcommand::Mcp { mcp_cmd } => return run_mcp_entry(cmd.session.as_deref(), mcp_cmd, dials).await,
+        BrowserSubcommand::Tools { get, from } => return tools::run(get, from, cmd.json).await,
+        _ => {}
     }
     let options = attach::options(dials)?;
     let client = Arc::new(Client::connect_with(options).await?);
@@ -38,7 +42,7 @@ async fn run_connected(client: Arc<Client>, session: u64, action: BrowserSubcomm
             task.await??;
             Ok(())
         }
-        BrowserSubcommand::Mcp { .. } => unreachable!(),
+        BrowserSubcommand::Mcp { .. } | BrowserSubcommand::Tools { .. } => unreachable!(),
     }
 }
 
@@ -96,32 +100,49 @@ async fn run_status(client: &Client, session: u64, as_json: bool) -> Result<()> 
 }
 
 async fn run_mcp(client: Arc<Client>, session: u64, mcp_cmd: Option<String>) -> Result<()> {
-    // Reuse an already-open daemon loopback CDP endpoint if one exists for this session;
-    // otherwise start a lazy local CDP bridge that opens consent on the first tool call.
-    let existing = existing_browser_url(&client, session).await;
-    let (browser_url, fallback_task) = match existing {
-        Some(url) => (url, None),
-        None => {
-            let (bound_port, task) = cdp_server::start(client, session, 0).await?;
-            (format!("http://127.0.0.1:{bound_port}"), Some(task))
-        }
+    let custom = mcp_cmd.as_deref().map(parse_custom_mcp_command).transpose()?;
+    let pinned = match &custom {
+        Some(_) => None,
+        None => match tool_server::ensure_ready().await? {
+            tool_server::Ready::Tools(inst) => Some(inst),
+            tool_server::Ready::Unavailable(reason) => {
+                eprintln!("yori: {reason}");
+                return crate::mcp::serve_unavailable_owned("yori-browser", reason).await;
+            }
+        },
     };
-    let (prog, mut args) = parse_mcp_command(mcp_cmd.as_deref())?;
-    args.push("--browserUrl".into());
-    args.push(browser_url);
-
-    let status = Command::from(yori_daemon::platform::command::new(&prog))
-        .args(&args)
-        .status()
-        .await
-        .with_context(|| format!("launching MCP server `{prog}` (install Node.js or pass --mcp-cmd)"))?;
+    let (browser_url, fallback_task) = resolve_browser_url(client, session).await?;
+    let result = match (pinned, custom) {
+        (Some(inst), None) => tool_server::run_pinned(inst, &browser_url).await,
+        (None, Some((prog, args))) => run_custom_mcp(&prog, args, browser_url).await,
+        _ => unreachable!(),
+    };
     if let Some(task) = fallback_task {
         task.abort();
     }
-    if !status.success() {
-        bail!("MCP server `{prog}` exited with {status}");
+    result
+}
+
+async fn resolve_browser_url(
+    client: Arc<Client>,
+    session: u64,
+) -> Result<(String, Option<tokio::task::JoinHandle<Result<()>>>)> {
+    if let Some(url) = existing_browser_url(&client, session).await {
+        return Ok((url, None));
     }
-    Ok(())
+    let (bound_port, task) = cdp_server::start(client, session, 0).await?;
+    Ok((format!("http://127.0.0.1:{bound_port}"), Some(task)))
+}
+
+async fn run_custom_mcp(prog: &str, mut args: Vec<String>, browser_url: String) -> Result<()> {
+    args.push("--browserUrl".into());
+    args.push(browser_url);
+    let status = Command::from(yori_daemon::platform::command::new(prog))
+        .args(&args)
+        .status()
+        .await
+        .with_context(|| format!("launching MCP server `{prog}`"))?;
+    if status.success() { Ok(()) } else { bail!("MCP server `{prog}` exited with {status}") }
 }
 
 async fn existing_browser_url(client: &Client, session: u64) -> Option<String> {
@@ -165,23 +186,12 @@ fn print_session_info(result_json: &str) {
     println!("Claude Code MCP: claude mcp add yori-browser -- yori browser mcp");
 }
 
-fn parse_mcp_command(custom: Option<&str>) -> Result<(String, Vec<String>)> {
-    let Some(raw) = custom else {
-        if has_in_path("chrome-devtools-mcp") {
-            return Ok(("chrome-devtools-mcp".into(), Vec::new()));
-        }
-        return Ok(("npx".into(), vec!["-y".into(), "chrome-devtools-mcp@latest".into()]));
-    };
+fn parse_custom_mcp_command(raw: &str) -> Result<(String, Vec<String>)> {
     let parts: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
     let Some((first, rest)) = parts.split_first() else {
         bail!("--mcp-cmd must not be empty");
     };
     Ok((first.clone(), rest.to_vec()))
-}
-
-fn has_in_path(bin: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else { return false };
-    std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file())
 }
 
 async fn resolve_session(client: &Client, explicit: Option<&str>) -> Result<u64> {

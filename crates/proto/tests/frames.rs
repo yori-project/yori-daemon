@@ -1,30 +1,71 @@
 //! The frame decoder against anything (daemon-testing.md, property and fuzz
 //! targets): arbitrary bytes never panic, never get past `MAX_FRAME`, and
 //! never decode to a channel past `MAX_CHANNELS`; whatever does decode
-//! encodes back to the same message; and every valid frame, of every
-//! message variant, mutated (flipped, cut, added to, spliced) the same.
+//! encodes back to the same message, or is one legacy never says and is
+//! refused; and every valid frame, of every message variant, mutated
+//! (flipped, cut, added to, spliced) the same.
 //! `PROPTEST_CASES` runs more cases.
 
 use crate::listed::{invite, machine};
 use bytes::Bytes;
 use proptest::prelude::*;
 use tokio::io::AsyncWriteExt as _;
-use yori_proto::{self as proto, Change, ClientMsg, MAX_CHANNELS, MAX_FRAME, Resume, ServerMsg};
+use yori_proto::{self as proto, Change, ClientMsg, MAX_CHANNELS, MAX_FRAME, Refusal, Resume, ServerMsg};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
 }
 
+/// A message legacy frames carry, one way.
+trait Legacy: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug {
+    /// Whether it is major 1's alone, though serde reads it: the golden
+    /// samples of major 1 are made by reading its types. Legacy refuses to
+    /// say it, so no peer ever sent one.
+    fn is_never_said(&self) -> bool;
+}
+
+impl Legacy for ClientMsg {
+    fn is_never_said(&self) -> bool {
+        matches!(
+            self,
+            ClientMsg::Forwarding(_)
+                | ClientMsg::Ports { .. }
+                | ClientMsg::UsageId { .. }
+                | ClientMsg::Relay(proto::relay::RelayAsk::SetHomeRelay { .. })
+        )
+    }
+}
+
+impl Legacy for ServerMsg {
+    fn is_never_said(&self) -> bool {
+        matches!(
+            self,
+            ServerMsg::FilesNotRead(_)
+                | ServerMsg::Forwarding(_)
+                | ServerMsg::PortList { .. }
+                | ServerMsg::InputMode(_)
+                | ServerMsg::UsageId { .. }
+                | ServerMsg::Event { change: Change::Ports { .. }, .. }
+                | ServerMsg::Refused {
+                    refusal: Refusal::Watched { .. } | Refusal::NotThere { .. } | Refusal::Unreachable,
+                    ..
+                }
+        )
+    }
+}
+
 /// What a decoded frame must be: on a channel that exists, and the same
-/// message when encoded again and decoded.
-fn decodes_sanely<T>(frame: &[u8])
-where
-    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
-{
+/// message when encoded again and decoded, or refused if legacy never says it.
+fn decodes_sanely<T: Legacy>(frame: &[u8]) {
     if let Ok((channel, msg)) = proto::decode_on::<T>(frame) {
         assert!(channel <= MAX_CHANNELS, "channel {channel}");
-        let again = proto::encode_on(channel, &msg).unwrap();
-        assert_eq!(proto::decode_on::<T>(&again).unwrap(), (channel, msg));
+        match proto::encode_on(channel, &msg) {
+            Ok(again) => {
+                assert!(!msg.is_never_said(), "said in legacy: {msg:?}");
+                assert_eq!(proto::decode_on::<T>(&again).unwrap(), (channel, msg));
+            }
+            Err(e) => assert!(msg.is_never_said(), "{msg:?}: {e:#}"),
+        }
     }
 }
 
@@ -1060,6 +1101,32 @@ fn every_valid_frame_decodes_to_itself() {
     }
 }
 
+/// Every message, and every value one level in, by its number, with an empty
+/// body of each length: a mutation reaches the ones no valid frame holds only
+/// by luck.
+#[test]
+fn a_frame_of_any_number_decodes_sanely_or_not_at_all() {
+    const NUMBERS: u8 = 128;
+    const INNER: u8 = 32;
+    const LONGEST_BODY: usize = 12;
+    for (message, first, second) in
+        (0..NUMBERS).flat_map(|m| (0..INNER).flat_map(move |a| (0..INNER).map(move |b| (m, a, b))))
+    {
+        let mut frame = vec![0, message, first, second];
+        for _ in 0..LONGEST_BODY {
+            decodes_sanely::<ClientMsg>(&frame);
+            decodes_sanely::<ServerMsg>(&frame);
+            frame.push(0);
+        }
+    }
+    for message in 0..NUMBERS {
+        for frame in [vec![0, message], vec![0, message, 0]] {
+            decodes_sanely::<ClientMsg>(&frame);
+            decodes_sanely::<ServerMsg>(&frame);
+        }
+    }
+}
+
 proptest! {
     #[test]
     fn a_valid_frame_mutated_never_panics_and_decodes_sanely_or_not_at_all(
@@ -1181,6 +1248,7 @@ fn client_variant(m: &ClientMsg) -> usize {
         | ClientMsg::Ports { .. }
         | ClientMsg::OpenInApp { .. }
         | ClientMsg::WatchAppActions { .. }
+        | ClientMsg::Setup { .. }
         | ClientMsg::UsageId { .. }
         | ClientMsg::ForkConversation { .. }
         | ClientMsg::AgentHandover { .. }
@@ -1289,6 +1357,7 @@ fn server_variant(m: &ServerMsg) -> usize {
         | ServerMsg::PortList { .. }
         | ServerMsg::OpenedInApp { .. }
         | ServerMsg::OpenAsked(_)
+        | ServerMsg::Setup { .. }
         | ServerMsg::UsageId { .. }
         | ServerMsg::InputMode(_)
         | ServerMsg::AgentHandover { .. }

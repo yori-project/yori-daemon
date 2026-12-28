@@ -2344,7 +2344,8 @@ cancels it.
   written.
 
 **Exec.** `Exec { id, argv, cwd?, env, stdin?, timeout? }` runs `argv`
-through the user's login shell (`$SHELL -l -c 'exec "$@"'`), in the
+through the user's login shell (`$SHELL -l -c 'exec "$@"'`, which first
+puts Yori's own programs back at the front of `PATH`: sessions.md), in the
 current holder, capped and ended as a terminal's program is (its own
 cgroup or `RLIMIT_NPROC`, and its own token: sessions.md, Other machines).
 `cwd` is absolute or relative to home, resolved and checked in the daemon
@@ -5551,3 +5552,36 @@ microphone audio into a `mic_ready` Linux terminal over a dedicated
   - Encoded Opus frames travel as unreliable QUIC datagrams
     `[stream_id: u64 LE][seq: u32 LE][opus_payload]` (≤ 1200 bytes total);
     frames older than 100 ms are dropped rather than queued.
+
+## Setting up a machine (`"setup"`, major 1)
+
+Capability `"setup"` (release `0.2.2`, envelope block `660..709`,
+`yori/client/m1/setup.proto`): what Yori may set up on a machine once an owner
+of it agrees ([designs/setup-steps.md](designs/setup-steps.md)). Only for an
+owner of the machine, local or over the network; anyone else gets
+`NotAllowed`, and so does a client that doesn't list it. A client sends none
+of it to a daemon that doesn't.
+
+- `WatchSetup` (660): answered `SetupSteps` (660), which is told again, with
+  id 0, at each change until the connection ends. Sent again, the daemon looks
+  again at what is installed.
+- `PlanSetup { step, environment }` (661): what a yes would do, changing
+  nothing. Answered `SetupPlan { parts, revision, left_alone, also }` (661):
+  each part's file and the exact text Yori writes there (`adds`), the items with
+  a part it would leave as it is, and why, and the parts it adds by itself soon
+  after (`also`), where the login shell has them elsewhere than `environment`
+  does. Never anything that is in a file
+  now. An unknown step is `NotFound`.
+- `AnswerSetup { answers, environment }` (662): each answer names its step and
+  the revision the person was shown. `Done` once all are kept, together; the
+  work goes on, and `SetupSteps` tells how. If one is of a revision that isn't
+  the daemon's, `SetupStepChanged` (662), and none is kept.
+- `environment`: the caller's own `PATH` and the variables that move agents'
+  settings, at most 32 KiB each. It belongs to the request it came with: the
+  daemon runs those answers, or that plan, with it and nothing else. Heeded
+  only from a client on the daemon's machine, and ignored from any other.
+
+A standing or a reason a later daemon tells reads as unknown, never as an
+error. `SETUP_REASON_ADD_TO_PATH` (7) carries the shell `PATH` line for the
+optional `command` setup step when `~/.local/bin` is not yet on the login
+shell's `PATH`. The client crate makes every text safe to show as it comes in.

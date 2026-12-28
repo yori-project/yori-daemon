@@ -20,6 +20,7 @@ pub fn failed_why(e: &Error) -> &'static str {
         | Error::NotEmpty(_)
         | Error::NotAnswered(_)
         | Error::Unsupported(_)
+        | Error::SetupChanged
         | Error::Busy
         | Error::KeysNotSent => "refused",
     }

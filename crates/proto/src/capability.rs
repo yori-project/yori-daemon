@@ -257,6 +257,11 @@ pub const FILE_OPS: &str = "file-ops";
 /// The release [`FILE_OPS`] came in.
 pub const FILE_OPS_SINCE: &str = "0.1.50";
 
+/// `setup`: the client protocol's, since 0.2.2.
+pub const SETUP: &str = "setup";
+/// The release [`SETUP`] came in.
+pub const SETUP_SINCE: &str = "0.2.2";
+
 /// `checked-spawn`: the holder protocol's, since 0.1.34.
 pub const CHECKED_SPAWN: &str = "checked-spawn";
 /// The release [`CHECKED_SPAWN`] came in.
@@ -320,6 +325,7 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     AGENT_TOOLS,
     MIC,
     FILE_OPS,
+    SETUP,
 ];
 
 /// The holder protocol's capabilities, in the registry's order.

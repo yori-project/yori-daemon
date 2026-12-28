@@ -20,6 +20,7 @@
 //! so the user's `PATH` applies. Its folder must be one.
 
 use crate::platform::{fds, limits::BeforeExec};
+use crate::programs_folder;
 use anyhow::{Context as _, Result, bail, ensure};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -28,7 +29,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) mod cancellation;
 mod checked;
+mod login_command;
 mod login_environment;
+pub use login_command::login_command;
+pub(crate) use login_environment::interactive_login_environment;
 
 pub(super) struct Launch {
     pub(super) id: u64,
@@ -83,7 +87,8 @@ fn merge_environment(
     base: impl IntoIterator<Item = (OsString, OsString)>,
     extra: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
-    let mut environment: Vec<_> = base.into_iter().filter(|(key, _)| passed_on(key)).collect();
+    let mut environment: Vec<_> =
+        base.into_iter().filter(|(key, _)| passed_on(key) && key != programs_folder::FOLDER_VAR).collect();
     crate::mic::strip_nested_env(&mut environment);
     for (key, value) in extra.into_iter().filter(|(key, _)| passed_on(key)) {
         environment.retain(|(name, _)| name != &key);
@@ -116,13 +121,14 @@ pub(super) fn spawn(
         program.checks.is_some() || program.env.iter().any(|(k, _)| k == crate::shell_integration::REQUIRE_FOLDER);
     let (mut env, shell) = environment(program.env.clone());
     env.retain(|(key, _)| key != crate::shell_integration::REQUIRE_FOLDER);
-    let bash_rc = crate::shell_integration::apply_shell_env(&mut env, &shell, program.argv.is_none());
+    let shell_args = crate::shell_integration::apply_shell_env(&mut env, &shell, program.argv.is_none());
     let cwd = resolve_cwd(&program, &env, strict)?;
     let capture = login_environment::CheckedEnvironment { shell: &shell, path: &cwd, home, before, cancelled };
-    let env = login_environment::prepare(&program, env, capture)?;
+    let mut env = login_environment::prepare(&program, env, capture)?;
+    programs_folder::put_first(&mut env);
     let (handover, exec_argv) = prepare_handover_launch(&program, lookup(&env, "PATH").as_deref())?;
     let effective_argv = exec_argv.as_deref().or(program.argv.as_deref());
-    let mut cmd = build_command(effective_argv, &shell, bash_rc, &cwd, lookup(&env, "PATH").as_deref())?;
+    let mut cmd = build_command(effective_argv, &shell, &shell_args, &cwd, lookup(&env, "PATH").as_deref())?;
     attach_terminal(&mut cmd, slave, env, &cwd)?;
     prepare_terminal(&mut cmd, before);
     checked::configure(&mut cmd, program.argv.as_deref(), program.checks.as_ref(), &cwd, home)?;
@@ -145,12 +151,12 @@ fn resolve_cwd(program: &Program, env: &[(OsString, OsString)], strict: bool) ->
 fn build_command(
     argv: Option<&[String]>,
     shell: &Path,
-    bash_rc: Option<OsString>,
+    shell_args: &[OsString],
     cwd: &Path,
     path: Option<&OsStr>,
 ) -> Result<std::process::Command> {
     let Some(argv) = argv else {
-        return Ok(default_shell_command(shell, bash_rc));
+        return Ok(default_shell_command(shell, shell_args));
     };
     let Some((first, rest)) = argv.split_first() else { bail!("the command is empty") };
     let mut cmd = crate::platform::command::new(resolve(first, cwd, path)?);
@@ -219,11 +225,12 @@ fn prepare_terminal(cmd: &mut std::process::Command, before: BeforeExec) {
     }
 }
 
-fn default_shell_command(shell: &Path, bash_rc: Option<OsString>) -> std::process::Command {
+/// `shell` with the arguments its integration needs, or as a login shell by
+/// its name when it has none.
+fn default_shell_command(shell: &Path, shell_args: &[OsString]) -> std::process::Command {
     let mut cmd = crate::platform::command::new(shell);
-    if let Some(rc) = bash_rc {
-        cmd.arg("--rcfile").arg(rc).arg("-i");
-    } else {
+    cmd.args(shell_args);
+    if shell_args.is_empty() {
         let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
         cmd.arg0(format!("-{name}"));
     }
@@ -254,6 +261,7 @@ pub fn spawn_exec(program: ExecProgram, before: BeforeExec, stdio: Stdio) -> Res
     }
     let (mut env, shell) = environment(program.env);
     let _ = crate::shell_integration::apply_shell_env(&mut env, &shell, false);
+    programs_folder::put_first(&mut env);
     let cwd = match program.cwd {
         Some(dir) => PathBuf::from(dir),
         None => lookup(&env, "HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")),
@@ -291,37 +299,6 @@ fn prepare_exec(cmd: &mut std::process::Command, before: BeforeExec) {
             Ok(())
         });
     }
-}
-
-/// Shells whose `-l -c` takes POSIX `"$@"`.
-const POSIX_SHELLS: &[&str] =
-    &["sh", "bash", "dash", "zsh", "ksh", "ksh93", "mksh", "oksh", "loksh", "ash", "yash", "posh"];
-
-/// How an exec runs `argv` through the login shell `shell`, so the user's
-/// login profile sets its `PATH`: the program and its arguments.
-/// - A POSIX shell (`sh`, `bash`, `zsh`, …): `$SHELL -l -c 'exec "$@"' <name> argv…`.
-/// - fish: `fish -l -c 'exec $argv' argv…` (it has no `"$@"`; its `$argv`
-///   is a list, each element one argument).
-/// - Any other (nushell, csh, tcsh, …: none takes `"$@"`):
-///   `/bin/sh -l -c 'exec "$@"' sh argv…`, so the command still runs,
-///   with the system's login profile rather than that shell's.
-pub fn login_command(shell: &Path, argv: &[String]) -> (PathBuf, Vec<String>) {
-    let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // A login shell's name may start with `-`.
-    let kind = name.trim_start_matches('-');
-    let mut args: Vec<String> = ["-l", "-c"].iter().map(|s| s.to_string()).collect();
-    let program = if kind == "fish" {
-        args.push("exec $argv".into());
-        shell.to_path_buf()
-    } else if POSIX_SHELLS.contains(&kind) {
-        args.extend(["exec \"$@\"".to_string(), kind.to_string()]);
-        shell.to_path_buf()
-    } else {
-        args.extend(["exec \"$@\"".to_string(), "sh".to_string()]);
-        PathBuf::from("/bin/sh")
-    };
-    args.extend(argv.iter().cloned());
-    (program, args)
 }
 
 /// The user's shell: `$SHELL` if it is executable, else the password

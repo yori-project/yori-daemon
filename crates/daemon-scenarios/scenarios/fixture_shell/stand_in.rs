@@ -13,7 +13,8 @@ fn main() -> io::Result<()> {
 }
 
 fn capture(arguments: &[OsString]) -> io::Result<()> {
-    if arguments.len() < 5 || arguments[1] != "-c" || arguments[2] != "exec \"$@\"" || arguments[3] != "bash" {
+    let runs_its_arguments = |script: &OsString| script.to_string_lossy().ends_with("exec \"$@\"");
+    if arguments.len() < 5 || arguments[1] != "-c" || !runs_its_arguments(&arguments[2]) || arguments[3] != "bash" {
         return Err(io::Error::other("unexpected fixture login arguments"));
     }
     if checked_capture(&arguments[4..]) {

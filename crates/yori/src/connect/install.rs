@@ -2,6 +2,8 @@
 //! carried out (a fresh install taken back if it fails), lingering, and
 //! the dial over QUIC last.
 
+mod agents;
+mod browser_tools;
 mod carry_out;
 mod dial;
 mod joining;

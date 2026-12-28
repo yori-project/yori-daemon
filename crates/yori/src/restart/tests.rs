@@ -108,11 +108,13 @@ fn build_info(version: &str, generation: u32, holder_revision: u32, state_format
 /// Every kind of file the daemon's and the client's schemas declare, and
 /// the trust store (JSON, which no schema declares), is a kind this build
 /// says it reads as a successor, and each is said once: a kind left out
-/// would keep every successor out, or be checked by no one.
+/// would keep every successor out, or be checked by no one. But for those a
+/// successor needn't read.
 #[test]
 fn a_successor_says_every_kind_of_file_the_schemas_declare_once() {
     let mut declared = yori_daemon::declared_file_kinds();
     declared.extend(yori_client::declared_file_kinds());
+    declared.retain(|kind| !yori_daemon::NEEDED_BY_NO_SUCCESSOR.contains(&kind.as_str()));
     declared.push("trust".into());
     declared.sort();
     let me = build_info("0.1.2+d4e5f6a", 1, 9, 15);

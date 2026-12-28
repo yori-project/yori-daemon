@@ -20,7 +20,7 @@ use std::path::Path;
 const BUILT: &[&str] = &[
     "M2", "M3", "M4", "M5b", "M5c", "M5d", "M5e", "M5f", "M5h", "M5i", "M5j", "M5k", "M5l", "M5o", "M5p", "M5q", "M5r",
     "M5w", "M6", "M7a", "M7b", "M7c", "M7d", "M7", "M8a", "M8b", "M8f", "M9a", "M9b", "M9c", "M9d", "M9e", "M9f",
-    "M10a", "M10b", "M10c", "M10e", "M10g", "M10i",
+    "M10a", "M10b", "M10c", "M10e", "M10g", "M10h", "M10i",
 ];
 
 /// Whether `milestone` is one being built, so every catalog row of it

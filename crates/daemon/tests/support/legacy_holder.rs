@@ -48,7 +48,8 @@ pub fn held(id: u64, name: &str, command: &str, end: u64) -> legacy::Held {
 /// Hold one terminal, 1 at the address `name`, at `revision`, for every
 /// daemon that connects in turn, until one forgets it. Its output is
 /// [`READY`], then each input echoed as `echo:<input>` and each resize as
-/// `resized-<cols>x<rows> `; killed, it exits with [`EXIT_CODE`]. Every
+/// `resized-<cols>x<rows>` on a line of its own, so however many a daemon
+/// sends, none wraps or covers what a test looks for; killed, it exits with [`EXIT_CODE`]. Every
 /// message a daemon sends it goes to `said`.
 pub async fn serve(listener: UnixListener, revision: u32, name: String, said: UnboundedSender<legacy::ToHolder>) {
     serve_program(listener, revision, name, 1, said).await;
@@ -143,7 +144,7 @@ impl Terminal {
                 replies
             }
             legacy::ToHolder::Resize { cols, rows, .. } => {
-                vec![self.print(format!("resized-{cols}x{rows} ").as_bytes())]
+                vec![self.print(format!("\r\nresized-{cols}x{rows}\r\n").as_bytes())]
             }
             legacy::ToHolder::Kill { .. } => {
                 self.exited = Some(Some(EXIT_CODE));

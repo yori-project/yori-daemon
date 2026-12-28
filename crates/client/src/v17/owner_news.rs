@@ -21,6 +21,8 @@ pub(super) struct OwnerNews {
     pub home_relay: watch::Sender<Option<Result<HomeRelay, yori_proto::relay::NoRelay>>>,
     /// Whether it goes direct: on until it says otherwise.
     pub direct_paths: watch::Sender<crate::DirectPaths>,
+    /// How setting the machine up stands: `None` until it tells.
+    pub setup: super::setup::Told,
 }
 
 impl Default for OwnerNews {
@@ -29,6 +31,7 @@ impl Default for OwnerNews {
             latest_release: watch::channel(None).0,
             home_relay: watch::channel(None).0,
             direct_paths: watch::channel(crate::DirectPaths::On).0,
+            setup: watch::channel(None).0,
         }
     }
 }

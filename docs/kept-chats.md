@@ -33,11 +33,13 @@ on its PATH and in `~/.local/bin`.
 
 ## Enable exact recovery for new chats
 
-Set up each CLI on the **machine running the terminal**. Use a trusted
-absolute path to the updated `yori` in place of `/path/to/yori`.
-Merge the entry into existing JSON, keeping your other hooks. Yori
-doesn't edit these files. Review and enable the command in `/hooks` if
-the agent asks. Start a new chat in a kept pane after adding the hook.
+The simplest way is to agree once in Yori's setup screen or run
+`yori setup-agents` on the **machine running the terminal**: Yori installs and
+maintains the recovery hook alongside each agent's tools. To add the hook by
+hand instead, use a trusted absolute path to the updated `yori` in place of
+`/path/to/yori` and merge the entry into existing JSON, keeping your other
+hooks. Review and enable the command in `/hooks` if the agent asks. Start a new
+chat in a kept pane after adding the hook.
 
 For `~/.codex/hooks.json` or `~/.claude/settings.json`, append the group
 below to `hooks.SessionStart` if it already exists.

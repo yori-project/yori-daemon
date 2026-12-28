@@ -1,0 +1,132 @@
+// Setting up a machine once its owner agrees: requests on channel 0 from an
+// owner of the machine (capability `setup`, envelope block 660..709).
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Answered `SetupSteps`, and told `SetupSteps` again, with id 0, at each
+// change until the connection ends. Sent again, the daemon looks again.
+message WatchSetup {}
+
+// What setting up a step would write: answered `SetupPlan`.
+message PlanSetup {
+  string step = 1;
+  // As `AnswerSetup`'s: the plan is of what the same caller's yes would do.
+  repeated SetupVariable environment = 2;
+}
+
+// Answered `Done` once every answer is kept, all of them or none:
+// `SetupStepChanged` when one is of a revision that isn't the daemon's.
+message AnswerSetup {
+  repeated SetupAnswer answers = 1;
+  // From a client on this machine, the caller's own `PATH` and the variables
+  // that move agents' settings: these answers are carried out with them, and
+  // no other is. Ignored from anywhere else.
+  repeated SetupVariable environment = 2;
+}
+
+message SetupAnswer {
+  string step = 1;
+  // The step's as the person was shown it.
+  uint32 revision = 2;
+  oneof answer {
+    SetupAll set_up = 3;
+    SetupAll not_now = 4;
+    SetupAll remove = 5;
+    SetupAll retry = 6;
+    // Take these items out and leave them out.
+    SetupItems undo = 7;
+    // The notices of these items, added by themselves, were shown.
+    SetupItems told = 8;
+  }
+}
+
+message SetupAll {}
+
+message SetupItems {
+  repeated string items = 1;
+}
+
+message SetupVariable {
+  string name = 1;
+  bytes value = 2;
+}
+
+message SetupSteps {
+  repeated SetupStep steps = 1;
+}
+
+message SetupStep {
+  string id = 1;
+  uint32 revision = 2;
+  // English, for an app that doesn't know the step's id.
+  string title = 3;
+  string line = 4;
+  // Whether it may ask to be set up, or is only offered.
+  bool asks = 5;
+  SetupStanding standing = 6;
+  // Set up, and able to do more than was agreed to.
+  bool more = 7;
+  repeated SetupItem items = 8;
+  // Items added by themselves that no owner was told about, by id.
+  repeated string untold = 9;
+}
+
+enum SetupStanding {
+  SETUP_STANDING_UNSPECIFIED = 0;
+  SETUP_STANDING_NEEDS_SETUP = 1;
+  SETUP_STANDING_WORKING = 2;
+  SETUP_STANDING_FAILED = 3;
+  SETUP_STANDING_SET_UP = 4;
+  SETUP_STANDING_NOT_NOW = 5;
+}
+
+message SetupItem {
+  string id = 1;
+  string name = 2;
+  repeated SetupProblem problems = 3;
+}
+
+// A part that isn't as wanted.
+message SetupProblem {
+  string part = 1;
+  string file = 2;
+  SetupReason reason = 3;
+  // The program it needs, for SETUP_REASON_NEEDS_PROGRAM.
+  string program = 4;
+  // The shell line to add, for SETUP_REASON_ADD_TO_PATH.
+  string line = 5;
+}
+
+enum SetupReason {
+  SETUP_REASON_UNSPECIFIED = 0;
+  SETUP_REASON_CHANGED_MEANWHILE = 1;
+  SETUP_REASON_UNREADABLE = 2;
+  SETUP_REASON_NOT_WRITABLE = 3;
+  SETUP_REASON_HAS_COMMENTS = 4;
+  SETUP_REASON_FOREIGN = 5;
+  SETUP_REASON_NEEDS_PROGRAM = 6;
+  SETUP_REASON_ADD_TO_PATH = 7;
+}
+
+// Only what Yori writes: never what is in the files now.
+message SetupPlan {
+  repeated SetupPlannedPart parts = 1;
+  // The step's, for the answer to name.
+  uint32 revision = 2;
+  // What a yes would leave as it is, and why: only items with such a part.
+  repeated SetupItem left_alone = 3;
+  // What the daemon adds by itself soon after a yes: its later looks go by the
+  // login shell, which has these files elsewhere than the caller said.
+  repeated SetupPlannedPart also = 4;
+}
+
+message SetupPlannedPart {
+  string item = 1;
+  string part = 2;
+  string file = 3;
+  // The text itself, as it would stand in a file with nothing else in it.
+  string adds = 4;
+}
+
+message SetupStepChanged {}

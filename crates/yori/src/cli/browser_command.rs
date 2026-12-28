@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 use clap::{Args, Subcommand};
+use std::path::PathBuf;
 
 /// Arguments for `yori browser`.
 #[derive(Args)]
@@ -37,11 +38,20 @@ pub enum BrowserSubcommand {
         #[arg(long, default_value_t = 0)]
         port: u16,
     },
-    /// Attach Google's official `chrome-devtools-mcp` to this session's browser over stdio.
+    /// Attach the pinned `chrome-devtools-mcp` to this session's browser over stdio.
     Mcp {
-        /// Override the MCP server command (defaults to `npx -y chrome-devtools-mcp@latest`).
+        /// Override the MCP server command (defaults to Yori's pinned browser tools).
         #[arg(long)]
         mcp_cmd: Option<String>,
+    },
+    /// Show the pinned browser tools status, or fetch/unpack them with `--get`.
+    Tools {
+        /// Fetch or unpack the browser tools for this build.
+        #[arg(long)]
+        get: bool,
+        /// Unpack from a local `.tar.zst` file, or `-` for standard input.
+        #[arg(long, requires = "get")]
+        from: Option<PathBuf>,
     },
 }
 

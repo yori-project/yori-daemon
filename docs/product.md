@@ -252,6 +252,7 @@ doc.
 - Notifications when an agent needs you or finishes while you're not looking;
   "seen" is per person.
 - Start agents from a menu; agents can start helpers and wait on them.
+- **Setup step**: one user-approved configuration task a machine's daemon can apply, refresh, and remove (such as connecting installed agents or linking `yori` on `PATH` for external shells). **Needs setup** marks a connected machine with an unanswered step that asks.
 
 **App**
 - Native desktop app (macOS and Linux first; then Windows).

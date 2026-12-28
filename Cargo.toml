@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema", "crates/golden"]
+members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/setup", "crates/browser-tools", "crates/browser-tools-pack", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema", "crates/golden"]
 
 [workspace.package]
 version = "0.2.1"
@@ -19,6 +19,8 @@ yori-relay-protocol = { version = "0.2.1" }
 yori-relay-client = { path = "crates/relay-client", version = "0.2" }
 yori-test-relay = { path = "crates/test-relay" }
 yori-release = { path = "crates/release", version = "0.2" }
+yori-setup = { path = "crates/setup" }
+yori-browser-tools = { path = "crates/browser-tools" }
 yori-install-folders = { path = "crates/install-folders", version = "0.2" }
 yori-daemon = { path = "crates/daemon" }
 yori-vt = { path = "crates/vt", version = "0.2" }
@@ -95,6 +97,10 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 # Every float a text file holds reads back as the value written.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+# Pure-Rust zstd unpacker for browser tools packages.
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+# Zstd encoder for packing browser tools releases (tool crate only).
+zstd = "0.14"
 # Fingerprints.
 sha2 = "0.11"
 syn = { version = "2", features = ["full"] }

@@ -14,10 +14,12 @@ use crate::state_writes::Writes;
 use crate::terminal_token::TokenKey;
 use crate::trust_state::TrustState;
 use crate::{
-    Daemon, chat_relay, history, invites, network, pairing, platform, release_check, state, version, worktrees,
+    Daemon, chat_relay, history, invites, network, pairing, platform, programs_folder, release_check, state, version,
+    worktrees,
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::watch;
 use yori_proto::MemoryGuard;
@@ -43,6 +45,9 @@ impl Daemon {
             // Made here, once: the state files written in the background as
             // things change never make it (or the home) again.
             state::make_dir(&home)?;
+            daemon.put_yori_on_path(&home).await?;
+            daemon.tend_browser_tools(&home);
+            daemon.start_setup(&home).await?;
             // What a write left behind when its daemon stopped mid-way.
             state::clean_temps(&home.join("state"));
             state::clean_temps(&state::screens_dir(&home));
@@ -63,16 +68,7 @@ impl Daemon {
             // while no daemon ran.
             let there = daemon.sessions_there();
             daemon.sessions.lock().unwrap().settle_structure(there.as_ref());
-            // Solo sessions' tabs are gone from the file, nothing copied.
-            let dropped = daemon.sessions.lock().unwrap().take_dropped_solo();
-            if dropped > 0 {
-                log!(
-                    daemon.config.log,
-                    "yori: dropped the tabs of {dropped} solo session{}: a session nobody else is in keeps its \
-                     layout on each device now",
-                    if dropped == 1 { "" } else { "s" }
-                );
-            }
+            daemon.say_dropped_solo_tabs();
             // A session that isn't there: its history says it ended, and
             // its chat goes.
             if let Some(there) = &there {
@@ -90,19 +86,43 @@ impl Daemon {
         Ok(daemon)
     }
 
+    /// Solo sessions' tabs are gone from the file, nothing copied.
+    fn say_dropped_solo_tabs(&self) {
+        let dropped = self.sessions.lock().unwrap().take_dropped_solo();
+        if dropped > 0 {
+            log!(
+                self.config.log,
+                "yori: dropped the tabs of {dropped} solo session{}: a session nobody else is in keeps its \
+                 layout on each device now",
+                if dropped == 1 { "" } else { "s" }
+            );
+        }
+    }
+
+    /// Terminals start without it if this fails, so it is only said.
+    async fn put_yori_on_path(&self, home: &Path) -> Result<()> {
+        let Launch::Process { exe } = &self.config.launch else { return Ok(()) };
+        let (home, installed) = (home.to_path_buf(), exe.clone());
+        if let Err(why) = tokio::task::spawn_blocking(move || programs_folder::link_yori(&home, &installed)).await? {
+            log!(self.config.log, "yori: `yori` may not be on PATH in new terminals: {why:#}");
+        }
+        Ok(())
+    }
+
     /// A daemon made from `config`, holding nothing yet.
     pub(crate) fn with(config: Config) -> Arc<Self> {
         let (identity, said, token_key) = Self::identity_and_notes(&config);
         let events = Events::of_machine(identity.name());
         let history =
             history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
-        // A later release's trust store, left as it is from the start.
-        let left_alone = identity.left_alone().into_iter().collect();
         let join_log = config.log.clone();
         let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
-        let relay_device_key = identity.device_key();
-        let worktrees_kept = worktrees::Kept::of(&config, identity.settings().worktrees.clone());
-        let initial_home_relay = identity.settings().network.relay.clone();
+        let (left_alone, relay_device_key, worktrees_kept, initial_home_relay) = (
+            identity.left_alone().into_iter().collect(),
+            identity.device_key(),
+            worktrees::Kept::of(&config, identity.settings().worktrees.clone()),
+            identity.settings().network.relay.clone(),
+        );
         let mic = mic_hub_from(&config);
         Arc::new_cyclic(|me: &Weak<Daemon>| {
             mic.wire_events(me.clone());
@@ -111,6 +131,7 @@ impl Daemon {
                 sessions: Mutex::new(Self::sessions_telling(me, &events, &history)),
                 events,
                 app_actions: Default::default(),
+                setup: Default::default(),
                 history,
                 identity: Arc::new(identity),
                 trust: TrustState::new(),
@@ -134,6 +155,7 @@ impl Daemon {
                 holders: HolderLinks::default(),
                 chat_relays: chat_relay::ChatRelays::of(me.clone(), &config, relay_device_key),
                 chat_tending: Mutex::new(None),
+                browser_tools_tending: Mutex::new(None),
                 worktrees_kept,
                 left_alone: Mutex::new(left_alone),
                 set_aside: Mutex::new(Vec::new()),

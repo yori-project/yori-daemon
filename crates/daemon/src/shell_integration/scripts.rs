@@ -1,5 +1,5 @@
 //! Embedded shell startup scripts installed under `<home>/shell/` for
-//! interactive default `zsh` and `bash` sessions.
+//! interactive default `zsh` and `bash` sessions, and what `fish` is started with.
 
 pub(super) const ZSHENV: &str = r#"# Yori zsh startup shim: restores ZDOTDIR, runs the user .zshenv, and
 # installs Yori's shell integration once .zshrc and .zlogin have finished.
@@ -18,11 +18,17 @@ fi
   if [[ -o interactive ]]; then
     builtin typeset -g _yori_shell_dir="${${(%):-%x}:A:h}"
     builtin typeset -ga precmd_functions
+    _yori_programs_first() {
+      emulate -L zsh
+      [[ -n ${YORI_PROGRAMS-} ]] && path=("$YORI_PROGRAMS" ${path:#"$YORI_PROGRAMS"})
+    }
     _yori_shell_init() {
       precmd_functions=(${precmd_functions:#_yori_shell_init})
       builtin unfunction -- _yori_shell_init 2>/dev/null
       builtin typeset _yori_dir="$_yori_shell_dir"
       builtin unset _yori_shell_dir
+      _yori_programs_first
+      builtin unfunction -- _yori_programs_first
       [[ -r "$_yori_dir/shift-select.zsh" ]] && builtin source -- "$_yori_dir/shift-select.zsh"
       [[ -r "$_yori_dir/prompt-marks.zsh" ]] && builtin source -- "$_yori_dir/prompt-marks.zsh"
     }
@@ -73,6 +79,16 @@ elif [[ -r "$HOME/.bashrc" ]]; then
   source "$HOME/.bashrc"
 fi
 
+if [[ -n "${YORI_PROGRAMS-}" ]]; then
+  PATH=":$PATH:"
+  while [[ "$PATH" == *":$YORI_PROGRAMS:"* ]]; do
+    PATH="${PATH//":$YORI_PROGRAMS:"/:}"
+  done
+  PATH="${PATH#:}"
+  PATH="${PATH%:}"
+  export PATH="$YORI_PROGRAMS${PATH:+:$PATH}"
+fi
+
 if [[ -z "${_yori_osc133_loaded-}" ]]; then
   _yori_osc133_loaded=1
   _yori_osc133_seen=0
@@ -105,6 +121,10 @@ if [[ -z "${_yori_osc133_loaded-}" ]]; then
   fi
 fi
 "#;
+
+/// Passed to fish as `--init-command`, which it runs after its configuration.
+pub(super) const FISH_INIT: &str =
+    "set -q YORI_PROGRAMS; and set -gx PATH $YORI_PROGRAMS (string match -e -v -- $YORI_PROGRAMS $PATH)";
 
 pub(super) const SHIFT_SELECT: &str = r#"# Shift+Arrow / Shift+Option+Arrow text selection for zsh emacs mode.
 [[ $(builtin bindkey -lL main 2>/dev/null) == *emacs* ]] || return 0

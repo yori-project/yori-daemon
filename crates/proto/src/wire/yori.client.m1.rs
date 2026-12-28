@@ -7914,6 +7914,382 @@ impl ::prost::Name for MemberInfo {
         "/yori.client.m1.MemberInfo".into()
     }
 }
+/// Answered `SetupSteps`, and told `SetupSteps` again, with id 0, at each
+/// change until the connection ends. Sent again, the daemon looks again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchSetup {}
+impl ::prost::Name for WatchSetup {
+    const NAME: &'static str = "WatchSetup";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WatchSetup".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WatchSetup".into()
+    }
+}
+/// What setting up a step would write: answered `SetupPlan`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlanSetup {
+    #[prost(string, tag = "1")]
+    pub step: ::prost::alloc::string::String,
+    /// As `AnswerSetup`'s: the plan is of what the same caller's yes would do.
+    #[prost(message, repeated, tag = "2")]
+    pub environment: ::prost::alloc::vec::Vec<SetupVariable>,
+}
+impl ::prost::Name for PlanSetup {
+    const NAME: &'static str = "PlanSetup";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.PlanSetup".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.PlanSetup".into()
+    }
+}
+/// Answered `Done` once every answer is kept, all of them or none:
+/// `SetupStepChanged` when one is of a revision that isn't the daemon's.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct AnswerSetup {
+    #[prost(message, repeated, tag = "1")]
+    pub answers: ::prost::alloc::vec::Vec<SetupAnswer>,
+    /// From a client on this machine, the caller's own `PATH` and the variables
+    /// that move agents' settings: these answers are carried out with them, and
+    /// no other is. Ignored from anywhere else.
+    #[prost(message, repeated, tag = "2")]
+    pub environment: ::prost::alloc::vec::Vec<SetupVariable>,
+}
+impl ::prost::Name for AnswerSetup {
+    const NAME: &'static str = "AnswerSetup";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AnswerSetup".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AnswerSetup".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetupAnswer {
+    #[prost(string, tag = "1")]
+    pub step: ::prost::alloc::string::String,
+    /// The step's as the person was shown it.
+    #[prost(uint32, tag = "2")]
+    pub revision: u32,
+    #[prost(oneof = "setup_answer::Answer", tags = "3, 4, 5, 6, 7, 8")]
+    pub answer: ::core::option::Option<setup_answer::Answer>,
+}
+/// Nested message and enum types in `SetupAnswer`.
+pub mod setup_answer {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Answer {
+        #[prost(message, tag = "3")]
+        SetUp(super::SetupAll),
+        #[prost(message, tag = "4")]
+        NotNow(super::SetupAll),
+        #[prost(message, tag = "5")]
+        Remove(super::SetupAll),
+        #[prost(message, tag = "6")]
+        Retry(super::SetupAll),
+        /// Take these items out and leave them out.
+        #[prost(message, tag = "7")]
+        Undo(super::SetupItems),
+        /// The notices of these items, added by themselves, were shown.
+        #[prost(message, tag = "8")]
+        Told(super::SetupItems),
+    }
+}
+impl ::prost::Name for SetupAnswer {
+    const NAME: &'static str = "SetupAnswer";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupAnswer".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupAnswer".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetupAll {}
+impl ::prost::Name for SetupAll {
+    const NAME: &'static str = "SetupAll";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupAll".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupAll".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetupItems {
+    #[prost(string, repeated, tag = "1")]
+    pub items: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+impl ::prost::Name for SetupItems {
+    const NAME: &'static str = "SetupItems";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupItems".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupItems".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetupVariable {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub value: ::prost::alloc::vec::Vec<u8>,
+}
+impl ::prost::Name for SetupVariable {
+    const NAME: &'static str = "SetupVariable";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupVariable".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupVariable".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetupSteps {
+    #[prost(message, repeated, tag = "1")]
+    pub steps: ::prost::alloc::vec::Vec<SetupStep>,
+}
+impl ::prost::Name for SetupSteps {
+    const NAME: &'static str = "SetupSteps";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupSteps".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupSteps".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetupStep {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(uint32, tag = "2")]
+    pub revision: u32,
+    /// English, for an app that doesn't know the step's id.
+    #[prost(string, tag = "3")]
+    pub title: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub line: ::prost::alloc::string::String,
+    /// Whether it may ask to be set up, or is only offered.
+    #[prost(bool, tag = "5")]
+    pub asks: bool,
+    #[prost(enumeration = "SetupStanding", tag = "6")]
+    pub standing: i32,
+    /// Set up, and able to do more than was agreed to.
+    #[prost(bool, tag = "7")]
+    pub more: bool,
+    #[prost(message, repeated, tag = "8")]
+    pub items: ::prost::alloc::vec::Vec<SetupItem>,
+    /// Items added by themselves that no owner was told about, by id.
+    #[prost(string, repeated, tag = "9")]
+    pub untold: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+impl ::prost::Name for SetupStep {
+    const NAME: &'static str = "SetupStep";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupStep".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupStep".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetupItem {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "3")]
+    pub problems: ::prost::alloc::vec::Vec<SetupProblem>,
+}
+impl ::prost::Name for SetupItem {
+    const NAME: &'static str = "SetupItem";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupItem".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupItem".into()
+    }
+}
+/// A part that isn't as wanted.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetupProblem {
+    #[prost(string, tag = "1")]
+    pub part: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub file: ::prost::alloc::string::String,
+    #[prost(enumeration = "SetupReason", tag = "3")]
+    pub reason: i32,
+    /// The program it needs, for SETUP_REASON_NEEDS_PROGRAM.
+    #[prost(string, tag = "4")]
+    pub program: ::prost::alloc::string::String,
+    /// The shell line to add, for SETUP_REASON_ADD_TO_PATH.
+    #[prost(string, tag = "5")]
+    pub line: ::prost::alloc::string::String,
+}
+impl ::prost::Name for SetupProblem {
+    const NAME: &'static str = "SetupProblem";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupProblem".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupProblem".into()
+    }
+}
+/// Only what Yori writes: never what is in the files now.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetupPlan {
+    #[prost(message, repeated, tag = "1")]
+    pub parts: ::prost::alloc::vec::Vec<SetupPlannedPart>,
+    /// The step's, for the answer to name.
+    #[prost(uint32, tag = "2")]
+    pub revision: u32,
+    /// What a yes would leave as it is, and why: only items with such a part.
+    #[prost(message, repeated, tag = "3")]
+    pub left_alone: ::prost::alloc::vec::Vec<SetupItem>,
+    /// What the daemon adds by itself soon after a yes: its later looks go by the
+    /// login shell, which has these files elsewhere than the caller said.
+    #[prost(message, repeated, tag = "4")]
+    pub also: ::prost::alloc::vec::Vec<SetupPlannedPart>,
+}
+impl ::prost::Name for SetupPlan {
+    const NAME: &'static str = "SetupPlan";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupPlan".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupPlan".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetupPlannedPart {
+    #[prost(string, tag = "1")]
+    pub item: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub part: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub file: ::prost::alloc::string::String,
+    /// The text itself, as it would stand in a file with nothing else in it.
+    #[prost(string, tag = "4")]
+    pub adds: ::prost::alloc::string::String,
+}
+impl ::prost::Name for SetupPlannedPart {
+    const NAME: &'static str = "SetupPlannedPart";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupPlannedPart".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupPlannedPart".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetupStepChanged {}
+impl ::prost::Name for SetupStepChanged {
+    const NAME: &'static str = "SetupStepChanged";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SetupStepChanged".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SetupStepChanged".into()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SetupStanding {
+    Unspecified = 0,
+    NeedsSetup = 1,
+    Working = 2,
+    Failed = 3,
+    SetUp = 4,
+    NotNow = 5,
+}
+impl SetupStanding {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SETUP_STANDING_UNSPECIFIED",
+            Self::NeedsSetup => "SETUP_STANDING_NEEDS_SETUP",
+            Self::Working => "SETUP_STANDING_WORKING",
+            Self::Failed => "SETUP_STANDING_FAILED",
+            Self::SetUp => "SETUP_STANDING_SET_UP",
+            Self::NotNow => "SETUP_STANDING_NOT_NOW",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SETUP_STANDING_UNSPECIFIED" => Some(Self::Unspecified),
+            "SETUP_STANDING_NEEDS_SETUP" => Some(Self::NeedsSetup),
+            "SETUP_STANDING_WORKING" => Some(Self::Working),
+            "SETUP_STANDING_FAILED" => Some(Self::Failed),
+            "SETUP_STANDING_SET_UP" => Some(Self::SetUp),
+            "SETUP_STANDING_NOT_NOW" => Some(Self::NotNow),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SetupReason {
+    Unspecified = 0,
+    ChangedMeanwhile = 1,
+    Unreadable = 2,
+    NotWritable = 3,
+    HasComments = 4,
+    Foreign = 5,
+    NeedsProgram = 6,
+    AddToPath = 7,
+}
+impl SetupReason {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SETUP_REASON_UNSPECIFIED",
+            Self::ChangedMeanwhile => "SETUP_REASON_CHANGED_MEANWHILE",
+            Self::Unreadable => "SETUP_REASON_UNREADABLE",
+            Self::NotWritable => "SETUP_REASON_NOT_WRITABLE",
+            Self::HasComments => "SETUP_REASON_HAS_COMMENTS",
+            Self::Foreign => "SETUP_REASON_FOREIGN",
+            Self::NeedsProgram => "SETUP_REASON_NEEDS_PROGRAM",
+            Self::AddToPath => "SETUP_REASON_ADD_TO_PATH",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SETUP_REASON_UNSPECIFIED" => Some(Self::Unspecified),
+            "SETUP_REASON_CHANGED_MEANWHILE" => Some(Self::ChangedMeanwhile),
+            "SETUP_REASON_UNREADABLE" => Some(Self::Unreadable),
+            "SETUP_REASON_NOT_WRITABLE" => Some(Self::NotWritable),
+            "SETUP_REASON_HAS_COMMENTS" => Some(Self::HasComments),
+            "SETUP_REASON_FOREIGN" => Some(Self::Foreign),
+            "SETUP_REASON_NEEDS_PROGRAM" => Some(Self::NeedsProgram),
+            "SETUP_REASON_ADD_TO_PATH" => Some(Self::AddToPath),
+            _ => None,
+        }
+    }
+}
 /// Ask for the daemon's status: answered `DaemonStatus`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Status {}
@@ -8797,7 +9173,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -9045,6 +9421,13 @@ pub mod to_daemon {
         RenamePath(super::RenamePath),
         #[prost(message, tag = "613")]
         DeletePath(super::DeletePath),
+        /// Setting up a machine (block 660..709): channel 0.
+        #[prost(message, tag = "660")]
+        WatchSetup(super::WatchSetup),
+        #[prost(message, tag = "661")]
+        PlanSetup(super::PlanSetup),
+        #[prost(message, tag = "662")]
+        AnswerSetup(super::AnswerSetup),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -9067,7 +9450,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 660, 661, 662"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -9346,6 +9729,13 @@ pub mod from_daemon {
         CreatedFolder(super::CreatedFolder),
         #[prost(message, tag = "612")]
         RenamedPath(super::RenamedPath),
+        /// Setting up a machine (block 660..709): channel 0.
+        #[prost(message, tag = "660")]
+        SetupSteps(super::SetupSteps),
+        #[prost(message, tag = "661")]
+        SetupPlan(super::SetupPlan),
+        #[prost(message, tag = "662")]
+        SetupStepChanged(super::SetupStepChanged),
     }
 }
 impl ::prost::Name for FromDaemon {

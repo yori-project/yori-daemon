@@ -8,6 +8,7 @@ mod file;
 mod restart;
 mod screens;
 mod sessions;
+mod setup;
 mod terminals;
 
 use anyhow::{Context as _, Result, bail};
@@ -32,6 +33,7 @@ pub use terminals::{
 };
 
 pub(crate) use restart::restart_kind;
+pub(crate) use setup::{SetupKept, Steps, load_setup, save_setup};
 pub(crate) use terminals::terminals_kind;
 
 /// The state files' kinds as they lie on disk, for a hand-over's check.

@@ -36,6 +36,8 @@ yori-vt.workspace = true
 yori-release.workspace = true
 # Whether an install may go ahead: the rule the app's installer follows too.
 yori-install-folders.workspace = true
+yori-setup.workspace = true
+yori-browser-tools.workspace = true
 
 [build-dependencies]
 # The version `yori` says, stamped by its build script.

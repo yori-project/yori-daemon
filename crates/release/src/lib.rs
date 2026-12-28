@@ -15,12 +15,18 @@
 //! stand-ins for both in a debug build, and the scenarios check a real
 //! release with [`built_in_key`] alone.
 
-use anyhow::{Context as _, Result, bail};
-use sha2::{Digest as _, Sha256};
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+mod fetch;
 
+use anyhow::{Context as _, Result, bail};
+
+#[cfg(test)]
+use fetch::LATEST_SIGNATURE;
+pub use fetch::{
+    fetch, fetch_file, fetch_file_as, fetch_file_resumable, fetch_resumable, fetch_sums, fetch_sums_pinned, sha256_of,
+};
 pub use minisign_verify::PublicKey;
+#[cfg(test)]
+use std::path::{Path, PathBuf};
 
 /// The public key releases are signed with: `release.pub` in this crate,
 /// minisign's format. Its key line is missing until the owner makes
@@ -45,9 +51,6 @@ pub const APP_IMAGE_MACOS: &str = "Yori-macos-aarch64.dmg";
 /// installs or offers holds: the app's and the daemon's three builds of
 /// `yori`, by name, bytewise (the order a refusal names those missing in).
 pub const JOINT: [&str; 4] = [APP_MACOS, "yori-linux-aarch64", "yori-linux-x86_64", "yori-macos-aarch64"];
-
-/// The longest a fetch may take.
-const FETCH_SECONDS: u32 = 300;
 
 /// Which release: a version (`0.2.0`), or the latest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,8 +178,17 @@ pub fn checked(key: &PublicKey, program: Program, which: &Which, sums: &[u8], si
     Ok(Sums { version: version.to_string(), commit: commit.to_string(), files: listed(sums)? })
 }
 
+/// Verify a minisign `signature` over `data` using `key` and return its
+/// signed trusted comment.
+pub fn verify_detached(key: &PublicKey, data: &[u8], signature: &str) -> Result<String> {
+    let sig = minisign_verify::Signature::decode(signature)
+        .map_err(|e| anyhow::anyhow!("not a valid minisign signature: {e}"))?;
+    key.verify(data, &sig, false).map_err(|e| anyhow::anyhow!("signature does not match Yori's release key: {e}"))?;
+    Ok(sig.trusted_comment().to_string())
+}
+
 /// `signature`, the text of `SHA256SUMS.minisig`, read.
-fn decoded(signature: &str) -> Result<minisign_verify::Signature> {
+pub(crate) fn decoded(signature: &str) -> Result<minisign_verify::Signature> {
     minisign_verify::Signature::decode(signature)
         .map_err(|e| anyhow::anyhow!("{SIGNATURE} isn't a minisign signature: {e}"))
 }
@@ -215,124 +227,20 @@ pub fn build_name(os: &str, arch: &str) -> std::result::Result<String, String> {
     }
 }
 
-/// Fetch `url` into `to` with `curl` (else `wget`).
-pub async fn fetch(url: &str, to: &Path) -> Result<()> {
-    let seconds = FETCH_SECONDS.to_string();
-    let curl = tokio::process::Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--location", "--max-time", &seconds, "--output"])
-        .arg(to)
-        .arg(url)
-        .stdin(Stdio::null())
-        .output()
-        .await;
-    let out = match curl {
-        Ok(out) => out,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => tokio::process::Command::new("wget")
-            .args(["--quiet", "--timeout", &seconds, "--output-document"])
-            .arg(to)
-            .arg(url)
-            .stdin(Stdio::null())
-            .output()
-            .await
-            .context("fetching a release needs curl or wget, and neither is here")?,
-        Err(e) => return Err(e).context("running curl"),
+/// The browser tools package for a system that says `os` and `arch`, or why
+/// there is none.
+pub fn browser_tools_name(os: &str, arch: &str) -> std::result::Result<String, String> {
+    let arch = match arch {
+        "x86_64" | "amd64" => "x86_64",
+        "aarch64" | "arm64" => "aarch64",
+        other => return Err(format!("its architecture, {other}, has no browser tools package")),
     };
-    if !out.status.success() {
-        let _ = tokio::fs::remove_file(to).await;
-        let why = String::from_utf8_lossy(&out.stderr);
-        bail!("fetching {url} failed: {}", yori_net::name::shown_lines(why.trim()));
+    match os {
+        "Linux" | "linux" => Ok(format!("yori-browser-tools-linux-{arch}.tar.zst")),
+        "Darwin" | "macos" if arch == "aarch64" => Ok("yori-browser-tools-macos-aarch64.tar.zst".into()),
+        "Darwin" | "macos" => Err("an Intel Mac has no browser tools package".into()),
+        other => Err(format!("it runs {other}, which has no browser tools package")),
     }
-    Ok(())
-}
-
-/// Fetch a release's checksum list and signature, of the releases at
-/// `releases`, into `dir`, and check them with `key` as `program`'s.
-pub async fn fetch_sums(releases: &str, key: &PublicKey, program: Program, which: &Which, dir: &Path) -> Result<Sums> {
-    let (sums, sig) = (dir.join(SUMS), dir.join(SIGNATURE));
-    fetch(&which.url(releases, SUMS), &sums).await.with_context(|| {
-        format!("couldn't fetch {} from {releases}: is it published yet? (docs/engineering/releases.md)", which.shown())
-    })?;
-    fetch(&which.url(releases, SIGNATURE), &sig).await?;
-    let bytes = tokio::fs::read(&sums).await?;
-    let signature = tokio::fs::read_to_string(&sig).await.context("reading the signature")?;
-    checked(key, program, which, &bytes, &signature)
-}
-
-/// The latest release's checksum list and signature, as [`fetch_sums`]
-/// fetches them, but by one version throughout: the latest's signature
-/// alone first, to read the version its trusted comment says, then the
-/// list and its signature by that version, checked as that version. Two
-/// `latest` addresses could give a list and a signature of two releases
-/// when one is published between them; this can't. The first signature
-/// only picks the version: what is trusted is checked after.
-pub async fn fetch_sums_pinned(releases: &str, key: &PublicKey, program: Program, dir: &Path) -> Result<Sums> {
-    let latest = dir.join(LATEST_SIGNATURE);
-    fetch(&Which::Latest.url(releases, SIGNATURE), &latest).await.with_context(|| {
-        format!("couldn't fetch the latest release's signature from {releases}: is there a network?")
-    })?;
-    let said = tokio::fs::read_to_string(&latest).await.context("reading the latest release's signature")?;
-    let _ = tokio::fs::remove_file(&latest).await;
-    let version = latest_version(program, &said)?;
-    fetch_sums(releases, key, program, &Which::Version(version), dir).await
-}
-
-/// Where the latest release's signature is put while its version is read.
-const LATEST_SIGNATURE: &str = "latest.SHA256SUMS.minisig";
-
-/// The version `signature`, the latest release's, says, if it names
-/// `program`. Not yet trusted: the list of that version is checked after.
-fn latest_version(program: Program, signature: &str) -> Result<String> {
-    let said = decoded(signature)?.trusted_comment().to_string();
-    let mut words = said.split_whitespace();
-    match (words.next(), words.next()) {
-        (Some(named), Some(version)) if named == program.name() => {
-            Ok(Which::parse(Some(version)).map(|_| version.to_string())?)
-        }
-        _ => bail!("the latest release's signature doesn't say a version of {} ({said:?})", program.name()),
-    }
-}
-
-/// Fetch `file` of a release (whose version `sums` says), of the releases
-/// at `releases`, into `dir`, and check its SHA-256 against the list; it is
-/// removed if it differs.
-pub async fn fetch_file(releases: &str, sums: &Sums, file: &str, dir: &Path) -> Result<PathBuf> {
-    let to = dir.join(file);
-    fetch_file_as(releases, sums, file, &to).await?;
-    Ok(to)
-}
-
-/// [`fetch_file`], into `to`: a name of the caller's, such as a temporary
-/// one it renames into place once the file checks.
-pub async fn fetch_file_as(releases: &str, sums: &Sums, file: &str, to: &Path) -> Result<()> {
-    let Some(want) = sums.sha(file) else {
-        bail!("release {} has no {file}", sums.version);
-    };
-    fetch(&Which::Version(sums.version.clone()).url(releases, file), to).await?;
-    let got = sha256_of(to).await?;
-    if got != want {
-        let _ = tokio::fs::remove_file(to).await;
-        bail!("{file} of release {} has SHA-256 {got}, not the signed {want}: nothing was installed", sums.version);
-    }
-    Ok(())
-}
-
-/// The SHA-256 of the file at `path`, in hex.
-pub async fn sha256_of(path: &Path) -> Result<String> {
-    let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || -> Result<String> {
-        use std::io::Read as _;
-        let mut f = std::fs::File::open(&path).with_context(|| format!("reading {}", path.display()))?;
-        let mut h = Sha256::new();
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            match f.read(&mut buf)? {
-                0 => break,
-                n => h.update(&buf[..n]),
-            }
-        }
-        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
-    })
-    .await?
 }
 
 #[cfg(test)]

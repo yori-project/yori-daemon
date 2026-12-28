@@ -140,6 +140,9 @@ impl Table {
         // so a test sees a re-add within seconds.
         chat_hold_first: secs(2),
         chat_hold_most: secs(16),
+        // Holds no work back: an answer never waits for it.
+        setup_again_first: secs(1),
+        setup_again_most: secs(4),
     };
 }
 
@@ -189,6 +192,8 @@ mod tests {
             // A chat runner's wait grows from its first to its most.
             assert!(t.chat_again_first < t.chat_again_most, "{t:?}");
             assert!(t.chat_hold_first < t.chat_hold_most, "{t:?}");
+            // And so does the wait before a login shell is asked again.
+            assert!(t.setup_again_first < t.setup_again_most, "{t:?}");
         }
         // Every short timer is at most its real one.
         for ((name, real), (_, short)) in Table::REAL.named().into_iter().zip(Table::SHORT.named()) {

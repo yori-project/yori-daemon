@@ -124,6 +124,10 @@ pub(crate) enum SharingCommand {
         /// changes later is still refused.
         #[arg(long)]
         accept_new_host_key: bool,
+        /// Leave coding agents' settings on the server untouched instead of
+        /// running `yori setup-agents` after installing.
+        #[arg(long, conflicts_with = "uninstall")]
+        no_agents: bool,
     },
 }
 
@@ -140,9 +144,27 @@ impl SharingCommand {
             SharingCommand::History { session, ended, json, on } => {
                 history::run(Target::of(on.on.as_deref()).await?, session, ended, json, dials).await
             }
-            SharingCommand::Connect { destination, name, port, uninstall, events, yes, accept_new_host_key } => {
-                connect::run(connect::Connect { destination, name, port, uninstall, events, yes, accept_new_host_key })
-                    .await
+            SharingCommand::Connect {
+                destination,
+                name,
+                port,
+                uninstall,
+                events,
+                yes,
+                accept_new_host_key,
+                no_agents,
+            } => {
+                connect::run(connect::Connect {
+                    destination,
+                    name,
+                    port,
+                    uninstall,
+                    events,
+                    yes,
+                    accept_new_host_key,
+                    no_agents,
+                })
+                .await
             }
             SharingCommand::Pair { address, key, both, name, nearby, anywhere, on } => {
                 pair::run(on.on.as_deref(), dials, pair::Pair { address, key, both, name, nearby, anywhere }).await

@@ -247,6 +247,13 @@ table! {
     chat_hold_first,
     /// The longest a device's re-add hold grows, doubling with each report.
     chat_hold_most,
+
+    // Setting up the machine (the daemon's).
+    /// The first wait before a login shell that didn't say its environment is
+    /// asked again.
+    setup_again_first,
+    /// The longest that wait grows, doubling while the shell keeps failing.
+    setup_again_most,
 }
 
 impl Table {

@@ -45,6 +45,7 @@ mod orchestration;
 mod pairing;
 mod roles;
 mod session_history;
+mod setup;
 mod structure;
 mod usage_id;
 

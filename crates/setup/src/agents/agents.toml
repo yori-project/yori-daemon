@@ -1,0 +1,91 @@
+# The agents Yori can set up, and what each takes. Every name of a program is
+# here and nowhere in the code (D24).
+#
+#   id            as the app's catalog has it
+#   program       its command: it is installed when this is found or its
+#                 folder exists
+#   shared_folder its folder is another agent's too, so only the program tells
+#   folder        its settings, under the person's home
+#   folder_var    a variable that moves them
+#   instructions  a file it reads in every folder, in Markdown
+#   [server]      where it lists MCP servers; `home_file`: there instead,
+#                 under the home, unless `folder_var` moved its settings
+#   [hook]        where it takes a command to run as a chat starts, and how
+#   [title]       a setting that shows its chat's title
+[[agent]]
+id = "claude-code"
+name = "Claude Code"
+program = "claude"
+folder = ".claude"
+folder_var = "CLAUDE_CONFIG_DIR"
+instructions = "CLAUDE.md"
+[agent.server]
+file = ".claude.json"
+home_file = ".claude.json"
+format = "json"
+servers = "mcpServers"
+environment = "env"
+token_reference = "${YORI_TERMINAL_TOKEN:-}"
+[agent.hook]
+file = "settings.json"
+shape = "grouped"
+
+[[agent]]
+id = "codex"
+name = "Codex"
+program = "codex"
+folder = ".codex"
+folder_var = "CODEX_HOME"
+instructions = "AGENTS.md"
+[agent.server]
+file = "config.toml"
+format = "toml"
+servers = "mcp_servers"
+environment = "env"
+pass_if_set = "env_vars"
+[agent.hook]
+file = "hooks.json"
+shape = "grouped"
+
+[[agent]]
+id = "gemini-cli"
+name = "Gemini CLI"
+program = "gemini"
+shared_folder = true
+folder = ".gemini"
+instructions = "GEMINI.md"
+[agent.server]
+file = "settings.json"
+format = "json"
+servers = "mcpServers"
+environment = "env"
+token_reference = "${YORI_TERMINAL_TOKEN}"
+
+[[agent]]
+id = "antigravity"
+name = "Antigravity"
+program = "agy"
+shared_folder = true
+folder = ".gemini/config"
+instructions = "AGENTS.md"
+[agent.server]
+file = "mcp_config.json"
+format = "json"
+servers = "mcpServers"
+environment = "env"
+[agent.hook]
+file = "hooks.json"
+shape = "named"
+[agent.title]
+folder = ".gemini/antigravity-cli"
+file = "settings.json"
+key = "title"
+value = { type = "command", command = "jq -r '.conversation_title // empty'" }
+needs = "jq"
+
+[[agent]]
+id = "opencode"
+name = "OpenCode"
+program = "opencode"
+folder = ".config/opencode"
+instructions = "AGENTS.md"

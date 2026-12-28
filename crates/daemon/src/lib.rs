@@ -55,6 +55,7 @@ mod bring_back;
 mod browser;
 mod browser_cdp;
 mod browser_daemon;
+mod browser_tools;
 mod catch_up;
 mod channel_closing;
 mod chat_relay;
@@ -100,6 +101,7 @@ mod peer_relay;
 pub mod platform;
 mod ports;
 mod private;
+mod programs_folder;
 mod reaching;
 mod records;
 mod relay_asks;
@@ -111,6 +113,7 @@ mod served;
 pub mod session;
 mod sessions_saved;
 pub mod settings;
+mod setup;
 mod shell_integration;
 mod speech;
 mod start_terminal;
@@ -150,7 +153,7 @@ pub use file_body::declared_file_kinds;
 pub use grant::{Admission, Ender, Grant, Peer, RecordedStarter, SessionGrants, Starter};
 pub(crate) use grant_checks::{check_command, check_folder};
 pub use handover::in_place_wait;
-pub use handover::successor::{file_kinds, this_build_as_successor};
+pub use handover::successor::{NEEDED_BY_NO_SUCCESSOR, file_kinds, this_build_as_successor};
 use identity::Identity;
 pub use link::{MAX_HOLDER_INPUT, MAX_WAITING_INPUT};
 pub use log::Log;
@@ -196,6 +199,7 @@ pub struct Daemon {
     /// last, after the sessions' and any terminal's.
     events: Arc<Events>,
     app_actions: agent_tools::AppActions,
+    setup: setup::Setup,
     /// Each session's history. Its lock is taken after the
     /// sessions' and any terminal's, and before the events'.
     history: Arc<history::History>,
@@ -229,6 +233,7 @@ pub struct Daemon {
     chat_relays: Arc<chat_relay::ChatRelays>,
     /// Puts every chat in order, hourly.
     chat_tending: Mutex<Option<TaskGuard>>,
+    browser_tools_tending: Mutex<Option<TaskGuard>>,
     /// What it keeps of the worktrees under its home.
     worktrees_kept: worktrees::Kept,
     /// Each kind of file it left alone, and why: said in its status.

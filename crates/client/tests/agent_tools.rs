@@ -80,27 +80,3 @@ async fn an_app_can_subscribe_while_offline() {
     .unwrap();
     assert_eq!(within("an open after reconnect", actions.next()).await.unwrap().target, target);
 }
-
-#[test]
-fn setup_uses_the_config_override_for_both_files_and_reports_failures() {
-    let m = Machine::new();
-    let catalog: toml::Table = toml::from_str(include_str!("../src/agent_setup/agents.toml")).unwrap();
-    let agent = catalog["agent"].as_array().unwrap().iter().find(|a| a.get("home_server").is_some()).unwrap();
-    let custom = m.home.join("custom");
-    std::fs::create_dir(&custom).unwrap();
-    let server = custom.join(agent["server"]["file"].as_str().unwrap());
-    std::fs::write(&server, "{").unwrap();
-    let out = m
-        .yori_command(&["setup-agents", "--dry-run", "--json"])
-        .env("YORI_TEST_REAL_HOME", &m.home)
-        .env_remove("YORI_HOME")
-        .env(agent["override_dir"].as_str().unwrap(), &custom)
-        .output()
-        .unwrap();
-    let results: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
-    let status =
-        |path| results.iter().find(|v| v["file"] == serde_json::json!(path)).unwrap()["outcome"].as_str().unwrap();
-    assert_eq!(status(custom.join(agent["instructions"].as_str().unwrap())), "would change");
-    assert!(status(server).starts_with("failed"));
-    assert_eq!(out.status.code(), Some(1));
-}

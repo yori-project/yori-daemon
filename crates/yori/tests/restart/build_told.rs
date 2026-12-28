@@ -37,7 +37,7 @@ async fn a_clients_build_follows_a_restart_in_place_onto_a_new_build() {
 
 /// A client of `m`'s daemon, which runs already, as the app makes one:
 /// `yori` (to start a daemon, which none of these tests needs) is `bin`.
-async fn connected(m: &Machine, bin: &Path) -> Client {
+pub(super) async fn connected(m: &Machine, bin: &Path) -> Client {
     let mut options = Options::new(&m.home);
     options.name = Some("alice".into());
     options.yori = Some(bin.to_path_buf());
@@ -47,7 +47,7 @@ async fn connected(m: &Machine, bin: &Path) -> Client {
 }
 
 /// `bin restart` on `m`, as an update runs it: it must succeed.
-fn restarted_by(m: &Machine, bin: &Path) {
+pub(super) fn restarted_by(m: &Machine, bin: &Path) {
     let out = m.cmd(bin).arg("restart").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));

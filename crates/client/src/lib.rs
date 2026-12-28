@@ -46,7 +46,6 @@
 
 mod access;
 pub mod agent_handover;
-pub mod agent_setup;
 pub mod agents;
 mod attachment;
 mod capabilities_read;
@@ -132,12 +131,14 @@ pub use v17::direct_paths::DirectPathsTold;
 pub use v17::files_not_read::FilesNotReadTold;
 pub use v17::home_relay::HomeRelayTold;
 pub use v17::release::LatestRelease;
+pub use v17::setup::SetupNews;
 pub use v17::usage_id::UsageFacts;
 pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktrees};
 pub use yori_proto::agent_tools::{OpenAsked, OpenChanges, OpenFile, OpenInApp, OpenPlacement};
 pub use yori_proto::browser::{BROWSER_ACTIONS, BrowserAsk, BrowserCall, BrowserCdpOpen, BrowserReply};
 pub use yori_proto::cdp_ws;
 pub use yori_proto::relay::{HomeRelay, NoRelay};
+pub use yori_proto::setup;
 pub use yori_proto::{
     AgentNeeds, AgentState, AgentStatus, Build, Conversation, FileLeftAlone, FileSetAside, FilesNotRead, InputMode,
     LeftAlone, MAX_PORTS, Made, Port, System, UpdateEnd, UpdateReport, UsageId,

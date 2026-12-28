@@ -73,6 +73,7 @@ pub mod path_bytes;
 pub mod relay;
 pub mod release;
 pub mod settle;
+pub mod setup;
 pub mod structure;
 pub mod test_started;
 pub mod timers;

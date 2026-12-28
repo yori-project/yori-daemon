@@ -11,6 +11,16 @@ fn chat_lineage_is_stripped_from_both_inherited_and_explicit_environment() {
 }
 
 #[test]
+fn another_homes_programs_folder_is_never_inherited() {
+    let key = crate::programs_folder::FOLDER_VAR;
+    let base = || [(OsString::from(key), OsString::from("/other/bin"))];
+    let (without, _) = environment_from(base(), Vec::new());
+    assert_eq!(lookup(&without, key), None);
+    let (own, _) = environment_from(base(), vec![(key.into(), "/own/bin".into())]);
+    assert_eq!(lookup(&own, key), Some("/own/bin".into()));
+}
+
+#[test]
 fn which_yori_to_run_is_never_passed_on_even_when_asked_for() {
     let base =
         [("PATH", "/usr/bin"), ("YORI_BIN", "/scratch/yori"), ("YORI_APP_YORI", "/app/yori"), ("SHELL", "/bin/sh")]
@@ -26,20 +36,23 @@ fn which_yori_to_run_is_never_passed_on_even_when_asked_for() {
 fn an_exec_runs_through_a_login_shell_that_can_take_its_arguments() {
     let argv = vec!["printf".to_string(), "%s|".into(), "a b".into(), "$HOME".into()];
     let built = |shell: &str| login_command(Path::new(shell), &argv);
-    let posix = |shell: &str, name: &str| {
-        let mut args: Vec<String> = vec!["-l".into(), "-c".into(), "exec \"$@\"".into(), name.into()];
+    let posix = |shell: &str, name: &str, run: &str| {
+        let mut args: Vec<String> = vec!["-l".into(), "-c".into(), run.into(), name.into()];
         args.extend(argv.iter().cloned());
         (PathBuf::from(shell), args)
     };
-    for (shell, name) in [("/bin/sh", "sh"), ("/usr/bin/bash", "bash"), ("/bin/zsh", "zsh"), ("/bin/dash", "dash")] {
-        assert_eq!(built(shell), posix(shell, name), "{shell}");
+    for (shell, name) in [("/bin/sh", "sh"), ("/bin/dash", "dash")] {
+        assert_eq!(built(shell), posix(shell, name, login_command::POSIX_RUN), "{shell}");
     }
-    let mut fish: Vec<String> = vec!["-l".into(), "-c".into(), "exec $argv".into()];
+    for (shell, name) in [("/usr/bin/bash", "bash"), ("/bin/zsh", "zsh")] {
+        assert_eq!(built(shell), posix(shell, name, login_command::POSIX_EXEC_DASH_RUN), "{shell}");
+    }
+    let mut fish: Vec<String> = vec!["-l".into(), "-c".into(), login_command::FISH_RUN.into(), "--".into()];
     fish.extend(argv.iter().cloned());
     assert_eq!(built("/usr/bin/fish"), (PathBuf::from("/usr/bin/fish"), fish));
     // No "$@" in these: the system's sh runs it instead.
     for other in ["/usr/bin/nu", "/bin/tcsh", "/bin/csh", "/opt/elvish", ""] {
-        assert_eq!(built(other), posix("/bin/sh", "sh"), "{other}");
+        assert_eq!(built(other), posix("/bin/sh", "sh", login_command::POSIX_RUN), "{other}");
     }
 }
 
@@ -69,6 +82,27 @@ fn arguments_reach_the_command_whole_through_each_shell_here() {
         if Path::new(fish).exists() {
             assert_eq!(run_through(Path::new(fish), &argv), want, "{fish}");
         }
+    }
+}
+
+#[test]
+fn a_command_through_a_login_shell_has_yoris_programs_first() {
+    for shell in ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash", "/usr/bin/fish"] {
+        if !Path::new(shell).exists() {
+            continue;
+        }
+        let (program, args) = login_command(Path::new(shell), &["/usr/bin/env".to_string()]);
+        let run = |programs: Option<&str>| {
+            let mut command = std::process::Command::new(&program);
+            command.args(&args).env_clear().env("HOME", "/nonexistent").env("PATH", "/usr/bin:/bin");
+            command.envs(programs.map(|folder| ("YORI_PROGRAMS", folder)));
+            String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned()
+        };
+        assert!(
+            run(Some("/h/bin")).contains("\nPATH=/h/bin:") || run(Some("/h/bin")).starts_with("PATH=/h/bin:"),
+            "{shell}"
+        );
+        assert!(!run(None).contains("PATH=:"), "{shell}: no empty folder, which would mean the current one");
     }
 }
 

@@ -44,6 +44,8 @@ for last in "$@"; do :; done
 case "$last" in
   cat) exec cat >/dev/null ;;
   *"trust add"*) cat >/dev/null; kind=trust ;;
+  *"browser tools --get"*) cat >/dev/null; kind=browser-tools ;;
+  *"setup-agents"*) cat >/dev/null; kind=setup-agents ;;
   *"umask 077"*) cat >/dev/null; kind=upload ;;
   "sh -s"*)
     script=$(cat)
@@ -362,11 +364,13 @@ fn connect_writes_its_events_as_it_goes_and_ends_each_run_with_done_or_failed() 
     assert_eq!(names(&said), ["reaching", "looked", "plan", "question go-on", "answer go-on", "failed"]);
     assert_eq!(said[2]["kind"], "install");
     let items: Vec<&str> = said[2]["items"].as_array().unwrap().iter().map(|i| i.as_str().unwrap()).collect();
-    assert_eq!(items.len(), 4, "{items:?}");
+    assert_eq!(items.len(), 6, "{items:?}");
     assert!(items[0].starts_with("copy yori "), "as printed, without its number: {items:?}");
-    assert!(items[1].starts_with("start its daemon detached"), "{items:?}");
-    assert!(items[2].starts_with("run `yori trust add` there: studio will let this machine"), "{items:?}");
-    assert!(items[3].starts_with("record it here as studio, at 127.0.0.1"), "{items:?}");
+    assert!(items[1].starts_with("prepare Yori's pinned browser tools"), "{items:?}");
+    assert!(items[2].starts_with("start its daemon detached"), "{items:?}");
+    assert!(items[3].starts_with("run `yori trust add` there: studio will let this machine"), "{items:?}");
+    assert!(items[4].starts_with("set up any coding agents installed there"), "{items:?}");
+    assert!(items[5].starts_with("record it here as studio, at 127.0.0.1"), "{items:?}");
     let printed = String::from_utf8_lossy(&out.stdout);
     for (n, item) in items.iter().enumerate() {
         assert!(printed.contains(&format!("  {}. {item}\n", n + 1)), "printed as numbered: {printed}");
@@ -416,6 +420,8 @@ fn connect_writes_its_events_as_it_goes_and_ends_each_run_with_done_or_failed() 
             "answer go-on",
             "step copy begin",
             "step copy done",
+            "step copy begin",
+            "step copy done",
             "step start begin",
             "failed"
         ]
@@ -423,15 +429,17 @@ fn connect_writes_its_events_as_it_goes_and_ends_each_run_with_done_or_failed() 
     assert_eq!(said[4]["yes"], true);
     assert_eq!(said[5]["text"], "copying yori to alice@studio (0.0 MB)");
     assert_eq!(said[6]["text"], "installed ~/.local/bin/yori on alice@studio: its SHA-256 matches");
+    assert_eq!(said[7]["text"], "preparing browser tools on alice@studio");
+    assert_eq!(said[8]["text"], "browser tools ready on alice@studio");
     // A step that prints no line as it begins says its own label.
-    assert_eq!(said[7]["text"], "starting its daemon");
+    assert_eq!(said[9]["text"], "starting its daemon");
     assert_eq!(
-        said[8],
+        said[10],
         json!({"event": "failed",
                "why": "starting its daemon on alice@studio failed: its daemon didn't start within 10 s",
                "undone": "nothing of Yori was left on alice@studio"})
     );
-    assert_eq!(m.calls(), ["probe", "upload", "install", "start", "remove"]);
+    assert_eq!(m.calls(), ["probe", "upload", "install", "browser-tools", "start", "remove"]);
 
     // A fresh install, answered at the terminal: every step, then done. Its
     // UDP port isn't reachable from here, so it says so.
@@ -463,6 +471,8 @@ fn connect_writes_its_events_as_it_goes_and_ends_each_run_with_done_or_failed() 
             "answer go-on",
             "step copy begin",
             "step copy done",
+            "step copy begin",
+            "step copy done",
             "step start begin",
             "step start done",
             "step trust begin",
@@ -474,17 +484,17 @@ fn connect_writes_its_events_as_it_goes_and_ends_each_run_with_done_or_failed() 
             "done",
         ]
     );
-    assert!(said[8]["text"].as_str().unwrap().starts_with("started its daemon detached"), "{}", said[8]);
-    assert!(said[10]["text"].as_str().unwrap().contains("trusts this machine as its owner now"), "{}", said[10]);
-    assert!(said[12]["text"].as_str().unwrap().starts_with("this home dials studio at 127.0.0.1:"), "{}", said[12]);
-    let done = &said[15];
+    assert!(said[10]["text"].as_str().unwrap().starts_with("started its daemon detached"), "{}", said[10]);
+    assert!(said[12]["text"].as_str().unwrap().contains("trusts this machine as its owner now"), "{}", said[12]);
+    assert!(said[14]["text"].as_str().unwrap().starts_with("this home dials studio at 127.0.0.1:"), "{}", said[14]);
+    let done = &said[17];
     assert_eq!(done["result"], "installed");
     assert_eq!(done["name"], "studio");
     assert!(done["fingerprint"].as_str().is_some_and(|f| f.contains('…')), "{done}");
     assert_eq!(done["rtt_ms"], Value::Null);
     let warning = done["warning"].as_str().unwrap();
     assert!(warning.starts_with("installed, but UDP port "), "{warning}");
-    assert_eq!(said[14]["text"], warning, "the line it printed");
+    assert_eq!(said[16]["text"], warning, "the line it printed");
     // Each line it printed for a step is what its event says (a `begin`
     // but copy's is the step's label, not a printed line).
     let printed = pty.printed().replace("\r\n", "\n");
@@ -492,7 +502,10 @@ fn connect_writes_its_events_as_it_goes_and_ends_each_run_with_done_or_failed() 
     for e in said.iter().filter(|e| e["event"] == "step" && e["text"].is_string()).filter(printed_line) {
         assert!(printed.contains(e["text"].as_str().unwrap()), "not printed: {e}\n{printed}");
     }
-    assert_eq!(m.calls(), ["probe", "upload", "install", "start", "remember", "trust"]);
+    assert_eq!(
+        m.calls(),
+        ["probe", "upload", "install", "browser-tools", "start", "remember", "trust", "setup-agents"]
+    );
 
     // `--yes`: nobody types, it answers its own question
     // yes, saying so, and installs.
@@ -540,15 +553,19 @@ fn connect_writes_its_events_as_it_goes_and_ends_each_run_with_done_or_failed() 
     // Its daemon not running, its version is what its binary says.
     assert_eq!(said[1]["yori"], "0.1.0", "{}", said[1]);
     assert_eq!(said[2]["kind"], "uninstall");
-    assert_eq!(said[2]["items"].as_array().unwrap().len(), 3);
-    assert_eq!(said[2]["items"][2], "stop dialing it here: this home's chats of its sessions are deleted at once");
+    assert_eq!(said[2]["items"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        said[2]["items"][0],
+        "remove Yori's settings from any coding agents set up there (`yori setup-agents --remove`)"
+    );
+    assert_eq!(said[2]["items"][3], "stop dialing it here: this home's chats of its sessions are deleted at once");
     assert_eq!(said[2]["note"], Value::Null);
     assert_eq!(
         said[5],
         json!({"event": "done", "result": "removed", "name": "studio", "fingerprint": null, "rtt_ms": null,
                "warning": null})
     );
-    assert_eq!(m.calls(), ["probe", "remove"]);
+    assert_eq!(m.calls(), ["probe", "setup-agents", "remove"]);
 
     // Once more, where the server is one this home dials (it says its key):
     // it is forgotten, and this home's chats of its sessions with it.

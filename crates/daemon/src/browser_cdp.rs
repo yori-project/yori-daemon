@@ -235,22 +235,17 @@ fn session_payload(session: u64, local_port: u16, ws_path: &str, url: &str) -> V
     let session_hex = yori_proto::id_address(session);
     let browser_url = format!("http://127.0.0.1:{local_port}");
     let ws_endpoint = if ws_path.is_empty() { String::new() } else { format!("ws://127.0.0.1:{local_port}{ws_path}") };
-    let mcp_args = vec![
-        "-y".to_string(),
-        "chrome-devtools-mcp@latest".to_string(),
-        "--browserUrl".to_string(),
-        browser_url.clone(),
-    ];
     let yori_mcp_args = vec!["browser".to_string(), "mcp".to_string(), "--session".to_string(), session_hex.clone()];
+    let yori_mcp_cmd = format!("yori browser mcp --session {session_hex}");
     json!({
         "session": session_hex,
         "url": url,
         "browser_url": browser_url,
         "ws_endpoint": ws_endpoint,
         "cdp_port": local_port,
-        "mcp_command": format!("npx -y chrome-devtools-mcp@latest --browserUrl http://127.0.0.1:{local_port}"),
-        "mcp": { "command": "npx", "args": mcp_args },
-        "yori_mcp_command": format!("yori browser mcp --session {session_hex}"),
+        "mcp_command": yori_mcp_cmd,
+        "mcp": { "command": "yori", "args": yori_mcp_args },
+        "yori_mcp_command": yori_mcp_cmd,
         "yori_mcp": { "command": "yori", "args": yori_mcp_args },
     })
 }

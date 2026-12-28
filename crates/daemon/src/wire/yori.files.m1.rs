@@ -2033,6 +2033,232 @@ impl ::prost::Name for SessionsFile {
         "/yori.files.m1.SessionsFile".into()
     }
 }
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetupFile {
+    #[prost(string, repeated, tag = "1")]
+    pub required: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, repeated, tag = "2")]
+    pub steps: ::prost::alloc::vec::Vec<setup_file::Step>,
+}
+/// Nested message and enum types in `SetupFile`.
+pub mod setup_file {
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct Step {
+        #[prost(string, tag = "1")]
+        pub id: ::prost::alloc::string::String,
+        /// The highest revision agreed to, and declined; 0 for none.
+        #[prost(uint32, tag = "2")]
+        pub agreed: u32,
+        #[prost(uint32, tag = "3")]
+        pub declined: u32,
+        #[prost(enumeration = "Pending", tag = "4")]
+        pub pending: i32,
+        #[prost(message, repeated, tag = "5")]
+        pub parts: ::prost::alloc::vec::Vec<Part>,
+        /// Items undone in the app, and items added by themselves that no owner
+        /// was told about, by id.
+        #[prost(string, repeated, tag = "6")]
+        pub removed_items: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+        #[prost(string, repeated, tag = "7")]
+        pub untold: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+        #[prost(message, repeated, tag = "8")]
+        pub failures: ::prost::alloc::vec::Vec<Failure>,
+        /// The environment of the one who asked for the pending work, when they
+        /// said it: a daemon that takes the work over does it with the same.
+        #[prost(message, repeated, tag = "9")]
+        pub caller: ::prost::alloc::vec::Vec<Variable>,
+    }
+    impl ::prost::Name for Step {
+        const NAME: &'static str = "Step";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.SetupFile.Step".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.SetupFile.Step".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Variable {
+        #[prost(string, tag = "1")]
+        pub name: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "2")]
+        pub value: ::prost::alloc::vec::Vec<u8>,
+    }
+    impl ::prost::Name for Variable {
+        const NAME: &'static str = "Variable";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.SetupFile.Variable".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.SetupFile.Variable".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Part {
+        /// The three below, each ended by a zero byte: a list has one key.
+        #[prost(bytes = "vec", tag = "1")]
+        pub id: ::prost::alloc::vec::Vec<u8>,
+        #[prost(string, tag = "2")]
+        pub item: ::prost::alloc::string::String,
+        #[prost(string, tag = "3")]
+        pub part: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "4")]
+        pub file: ::prost::alloc::vec::Vec<u8>,
+        /// The person took it out, so it isn't put back.
+        #[prost(bool, tag = "5")]
+        pub taken_out: bool,
+    }
+    impl ::prost::Name for Part {
+        const NAME: &'static str = "Part";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.SetupFile.Part".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.SetupFile.Part".into()
+        }
+    }
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct Failure {
+        /// The three below, each ended by a zero byte: a list has one key.
+        #[prost(bytes = "vec", tag = "1")]
+        pub id: ::prost::alloc::vec::Vec<u8>,
+        #[prost(string, tag = "2")]
+        pub item: ::prost::alloc::string::String,
+        #[prost(string, tag = "3")]
+        pub part: ::prost::alloc::string::String,
+        #[prost(bytes = "vec", tag = "4")]
+        pub file: ::prost::alloc::vec::Vec<u8>,
+        #[prost(enumeration = "Reason", tag = "5")]
+        pub reason: i32,
+        #[prost(string, tag = "6")]
+        pub program: ::prost::alloc::string::String,
+        #[prost(string, tag = "7")]
+        pub line: ::prost::alloc::string::String,
+    }
+    impl ::prost::Name for Failure {
+        const NAME: &'static str = "Failure";
+        const PACKAGE: &'static str = "yori.files.m1";
+        fn full_name() -> ::prost::alloc::string::String {
+            "yori.files.m1.SetupFile.Failure".into()
+        }
+        fn type_url() -> ::prost::alloc::string::String {
+            "/yori.files.m1.SetupFile.Failure".into()
+        }
+    }
+    /// Why the files may not match what is wanted yet.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Pending {
+        Unspecified = 0,
+        SetUp = 1,
+        Remove = 2,
+        Retry = 3,
+        Refresh = 4,
+    }
+    impl Pending {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "PENDING_UNSPECIFIED",
+                Self::SetUp => "PENDING_SET_UP",
+                Self::Remove => "PENDING_REMOVE",
+                Self::Retry => "PENDING_RETRY",
+                Self::Refresh => "PENDING_REFRESH",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "PENDING_UNSPECIFIED" => Some(Self::Unspecified),
+                "PENDING_SET_UP" => Some(Self::SetUp),
+                "PENDING_REMOVE" => Some(Self::Remove),
+                "PENDING_RETRY" => Some(Self::Retry),
+                "PENDING_REFRESH" => Some(Self::Refresh),
+                _ => None,
+            }
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Reason {
+        Unspecified = 0,
+        ChangedMeanwhile = 1,
+        Unreadable = 2,
+        NotWritable = 3,
+        HasComments = 4,
+        Foreign = 5,
+        NeedsProgram = 6,
+        AddToPath = 7,
+    }
+    impl Reason {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "REASON_UNSPECIFIED",
+                Self::ChangedMeanwhile => "REASON_CHANGED_MEANWHILE",
+                Self::Unreadable => "REASON_UNREADABLE",
+                Self::NotWritable => "REASON_NOT_WRITABLE",
+                Self::HasComments => "REASON_HAS_COMMENTS",
+                Self::Foreign => "REASON_FOREIGN",
+                Self::NeedsProgram => "REASON_NEEDS_PROGRAM",
+                Self::AddToPath => "REASON_ADD_TO_PATH",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "REASON_UNSPECIFIED" => Some(Self::Unspecified),
+                "REASON_CHANGED_MEANWHILE" => Some(Self::ChangedMeanwhile),
+                "REASON_UNREADABLE" => Some(Self::Unreadable),
+                "REASON_NOT_WRITABLE" => Some(Self::NotWritable),
+                "REASON_HAS_COMMENTS" => Some(Self::HasComments),
+                "REASON_FOREIGN" => Some(Self::Foreign),
+                "REASON_NEEDS_PROGRAM" => Some(Self::NeedsProgram),
+                "REASON_ADD_TO_PATH" => Some(Self::AddToPath),
+                _ => None,
+            }
+        }
+    }
+}
+impl ::prost::Name for SetupFile {
+    const NAME: &'static str = "SetupFile";
+    const PACKAGE: &'static str = "yori.files.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.files.m1.SetupFile".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.files.m1.SetupFile".into()
+    }
+}
 /// The structure file's body.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StructureFile {

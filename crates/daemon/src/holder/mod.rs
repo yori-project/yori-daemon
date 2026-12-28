@@ -45,6 +45,8 @@ use serve::Spare;
 pub(crate) use serve::peer_pid;
 pub use serve::run_process;
 pub(crate) use spawn::agent_executable;
+pub(crate) use spawn::cancellation::CancelOnDrop;
+pub(crate) use spawn::interactive_login_environment;
 
 use crate::TaskGuard;
 use crate::log::Log;

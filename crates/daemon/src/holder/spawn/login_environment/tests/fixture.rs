@@ -1,7 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
-use std::os::fd::FromRawFd as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -29,7 +28,8 @@ fn main() -> io::Result<()> {
     if io::stdin().read(&mut input)? != 0 {
         return Err(io::Error::other("capture stdin is not null"));
     }
-    let mut pipe = unsafe { File::from_raw_fd(3) };
+    let channel = std::env::var_os("FIXTURE_CHANNEL").ok_or_else(|| io::Error::other("missing channel"))?;
+    let mut pipe = File::options().write(true).open(channel)?;
     io::stdout().write_all(b"FORGED=stdout\0\0")?;
     io::stderr().write_all(b"FORGED=stderr\0\0")?;
     run_mode(mode, folder, &mut pipe)
@@ -82,7 +82,11 @@ fn descendant(folder: &Path, pipe: &mut File) -> io::Result<()> {
 }
 
 fn login_shell(arguments: &[OsString]) -> io::Result<()> {
-    if arguments.len() < 5 || arguments[1] != "-c" || arguments[2] != "exec \"$@\"" || arguments[3] != "bash" {
+    if arguments.len() < 5
+        || arguments[1] != "-c"
+        || !arguments[2].to_string_lossy().ends_with("exec -- \"$@\"")
+        || arguments[3] != "bash"
+    {
         return Err(io::Error::other("unexpected login-shell adapter arguments"));
     }
     if std::env::var_os("FIXTURE_PROFILE").as_deref() != Some(std::ffi::OsStr::new("yes")) {

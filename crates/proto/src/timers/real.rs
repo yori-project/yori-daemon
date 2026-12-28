@@ -65,6 +65,8 @@ impl Table {
         chat_again_most: secs(60),
         chat_hold_first: secs(60),
         chat_hold_most: secs(60 * 60),
+        setup_again_first: secs(10),
+        setup_again_most: secs(60 * 60),
     };
 }
 
@@ -152,6 +154,9 @@ mod tests {
             // A re-add held back a minute, doubling to an hour.
             chat_hold_first: Duration::from_secs(60),
             chat_hold_most: Duration::from_secs(60 * 60),
+            // A login shell asked again, ten seconds doubling to an hour.
+            setup_again_first: Duration::from_secs(10),
+            setup_again_most: Duration::from_secs(60 * 60),
         };
         assert_eq!(Table::REAL, before);
     }

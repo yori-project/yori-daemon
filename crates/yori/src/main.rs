@@ -35,6 +35,7 @@ mod restart;
 mod saying;
 mod service_start;
 mod settings_for_tests;
+mod setup_agents;
 mod stop;
 mod trust;
 mod update;

@@ -777,6 +777,10 @@ redraw once the app has fed what it had, never a backlog. A program's end
 comes after the listing says so, so a pane that hears
 `Exited` finds the list already saying it.
 
+**`yori` inside a Yori terminal** is always the one that terminal's daemon
+was installed as, whatever else is on `PATH` (sessions.md, the default
+program). In a terminal of a scratch or preview home it is that home's.
+
 **Starting the daemon**. When nothing answers on `daemon.sock` and
 no daemon holds `daemon.lock`, the client runs `yori ls`, which starts
 the daemon exactly as the command line does and waits for it to listen
@@ -1802,9 +1806,23 @@ falls back to the current thing: each refusal says why and changes nothing.
 - `yori mcp [--orchestrate]` serves [agent tools](agents.md#agent-tools)
   over stdio without starting a daemon. Tools require a live terminal.
   Only the flag enables helper execution, screen reads, typing and waiting.
-- `yori setup-agents [--dry-run] [--remove] [--json]` installs, previews
-  or removes managed agent entries. It refuses scratch setup and exits 1
-  on any failure after reporting each file. See [setup](agents.md#setup).
+- `yori browser tools [--get [--from <file|->]]` checks, unpacks, or fetches
+  the pinned, signed browser tools package into `$YORI_HOME/browser-tools/`
+  so `yori browser mcp` runs without system Node.js (Linux requires glibc
+  >= 2.28; musl/Alpine is not supported).
+- `yori setup-agents [--dry-run] [--remove] [--json]` has this machine's
+  daemon set up the agents installed for you to use Yori, and keep them up
+  to date from then on. `--dry-run` shows the exact text it would write to each
+  file, and what it would leave alone, and writes nothing. `--remove` takes out all Yori wrote. Exit 1 when some of it
+  couldn't be done, saying which file and why (agents.md, Setup). Where this
+  command's own environment moves an agent's settings (`CLAUDE_CONFIG_DIR=/work`)
+  and the login shell has them elsewhere, both places are set up: `--dry-run`
+  and the set up itself then say `Your login shell has these elsewhere, so Yori
+  sets them up there too, by itself, soon after:` and name the files, and
+  `--remove` cleans both. With `--json` those are rows with `"also": true`.
+  `yori connect` also runs `yori setup-agents` and ensures browser tools under
+  its install confirmation (`--no-agents` opts out); `yori connect --uninstall`
+  runs `yori setup-agents --remove` before stopping the daemon.
 
 ## The command line: orchestration
 

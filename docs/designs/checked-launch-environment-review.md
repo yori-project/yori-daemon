@@ -38,7 +38,7 @@ reach the target. A deliberately hostile same-user profile can access the
 inherited descriptor; this is framing/isolation, not authentication or sandboxing.
 
 The descriptor, limits, cancellation and final-check requirements below still
-apply. Preserve fd 3 only in the child, after existing descriptor hygiene and
+apply. Preserve that descriptor (64 or more: a login shell may close lower ones) only in the child, after existing descriptor hygiene and
 limit setup, accounting for descriptor collisions and FD_CLOEXEC when source
 and destination are identical. No globally inheritable parent descriptor.
 Test unsupported utility and failed utility after partial output, not just the

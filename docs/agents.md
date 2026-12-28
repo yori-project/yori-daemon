@@ -230,35 +230,55 @@ in seconds, capped at 45. The same daemon permissions apply as in the CLI.
 
 ### Setup
 
-Preview with `yori setup-agents --dry-run`. Setup is explicit and local.
-The app can use `yori_client::agent_setup::Setup::apply` on a blocking
-worker with the stable CLI binary path. The shared guard requires the real
-home and default daemon, app and config folders. Run installation from
-an installed `yori`. A build tree binary can preview or remove entries,
-but setup refuses to register it. No connect or startup step writes these files.
+Status: **Built** in the daemon, the command line (`yori-setup`,
+`yori_daemon::setup`), and the app's setup screen.
 
-To support another agent, describe its installed directory, optional
-override and executable, instruction path and optional JSON or TOML
-server in the client setup catalog. Set its file, format, server and
-environment keys, and either an optional JSON token reference (omit when
-the agent inherits the terminal environment and does not expand `${VAR}`)
-or a TOML key for names to pass if set. Require an executable when a
-shared folder alone cannot identify the agent. Test with an isolated home.
-Keep product names and paths in the catalog (D24).
+An owner of the machine agrees once, with `yori setup-agents` or in the app.
+Yori's browser tools ship as a pinned, signed package (`yori browser tools`)
+with no system Node.js required (on Linux, glibc 2.28 or newer is required;
+musl/Alpine is unsupported for browser tools). Inside every Yori terminal,
+`yori` is already on `PATH` automatically; the optional `command` setup step
+links `~/.local/bin/yori` for shells outside Yori.
+The daemon keeps the answer in `state/setup.state` and does the work, so it
+is known on every device, and keeps what it wrote up to date after each
+update. Until then no file of any agent is touched. `--dry-run` shows the
+exact text that would be written to each file and what would be left alone, and
+`--remove` takes all of it out.
 
-Setup replaces balanced `yori-tools` and older `yori-helpers` blocks.
-It registers both `yori` (`yori mcp`) and `yori-browser` (`yori browser mcp`)
-without changing approvals. Environment references keep terminal tokens and
-home values out of the file; agents that inherit the environment natively
-have stale token and home entries removed. Only a list of names to pass if
-set includes `YORI_HOME`. Setup clears that variable from managed JSON
-entries. Check `tools/list` in a live terminal to verify the agent passed
-the token through.
-A stable working command path, disabled flags, extra environment entries, key
-order, modes and symlinks survive. JSON with comments and unrecognised
-entries are skipped. A changed file is replaced atomically after checking
-its target, mode, modification time and bytes again. Changes detected
-during setup are reported for retry. A writer racing the final rename
-cannot be excluded. A failure gives a nonzero exit after all files have
-been reported. Remove managed content with `yori setup-agents --remove`
-even after uninstalling an agent if its config directory remains.
+| Agent | Tools and browser | How to use them | Reopens its exact chat | Other |
+|---|---|---|---|---|
+| Claude Code | yes | yes | yes | |
+| Codex | yes | yes | yes, once its `/hooks` allows it | |
+| Gemini CLI | yes | yes | no | |
+| Antigravity | yes | yes | yes | its chat's title in its tab, where `jq` is installed |
+| OpenCode | not yet | yes | no | |
+
+An agent is found by its program, on the `PATH` an interactive login shell
+has, or by its settings folder. `yori setup-agents` also goes by its own
+`PATH` and variables such as `CLAUDE_CONFIG_DIR`, for that run. Where such a
+variable names another folder than the login shell does, the login shell's is
+set up as well, soon after, and is the one kept up to date from then on; the
+command says so and names its files, and a removal takes out both. One installed later is set up by itself and
+told about in the app.
+
+- What a person takes out of a file by hand, or deletes with the file, stays
+  out until they ask for setup again. An agent whose whole settings folder is
+  gone was uninstalled: it is set up again if it comes back.
+- An entry named `yori` or `yori-browser` that doesn't run `yori` is theirs,
+  and is left alone. So is a JSON file with comments, which rewriting would
+  lose.
+- Other keys, their order, comments in TOML, file modes and symbolic links
+  stay. A file is replaced whole, and not if it changed meanwhile.
+- Entries run `YORI_HOME/bin/yori`, which stays when Yori is updated. No
+  token and no home's path is written.
+- A scratch or preview home never sets up anybody's agents.
+
+**Adding an agent:** describe it in `crates/setup/src/agents/agents.toml`,
+whose head says what each key means. Check each part against the real
+program first. A file with a new shape needs that shape in its part's module.
+
+**Adding another kind of setup step:** implement `yori_setup::Step` and
+`Parts`, every call safe to repeat, and add its line in
+`crates/daemon/src/setup/steps.rs`. The app shows it with no change, in
+English until its language files have its words. Raise a step's revision only
+when it does something people haven't agreed to: they are then asked again.

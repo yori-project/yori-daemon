@@ -25,16 +25,25 @@ pub(super) async fn carry_out(
     if plan.binary != Binary::Same {
         put_binary(run, &looked.sending, plan.running).await?;
     }
-    match (plan.running, plan.binary) {
-        (true, Binary::Fresh | Binary::Replaced) => restart(run, looked).await?,
-        (true, Binary::Same) => {}
-        (false, _) => start(run, plan.keeping, done).await?,
-    }
+    super::browser_tools::prepare(run, &looked.facts).await;
+    start_or_restart(run, looked, plan, done).await?;
     let made = plan.folders_made(&looked.facts);
     if !made.is_empty() {
         run.session.script(remote::install::REMEMBER, &made).await?;
     }
-    join(run, here, &looked.called, done).await
+    let joined = join(run, here, &looked.called, done).await?;
+    if !run.asked.no_agents {
+        super::agents::set_up(run).await;
+    }
+    Ok(joined)
+}
+
+async fn start_or_restart(run: &Reached<'_>, looked: &Looked, plan: &Plan, done: &Done) -> Result<()> {
+    match (plan.running, plan.binary) {
+        (true, Binary::Fresh | Binary::Replaced) => restart(run, looked).await,
+        (true, Binary::Same) => Ok(()),
+        (false, _) => start(run, plan.keeping, done).await,
+    }
 }
 
 /// Send the build there, and put it in place of `~/.local/bin/yori` once

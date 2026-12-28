@@ -306,6 +306,7 @@ impl Daemon {
     async fn leave(&self, conn: &Conn) {
         self.unregister(conn.id);
         self.app_actions.forget(conn.id);
+        self.setup.forget(conn.id);
         // Hanging up leaves every session it is in, closing all its
         // channels: out of the sessions first, so each terminal it watched
         // tells its watchers once (when the channel closes), not twice.

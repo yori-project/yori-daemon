@@ -60,6 +60,7 @@ async fn agree(run: &Reached<'_>, asker: &mut Asker, facts: &Facts) -> Result<()
     };
     let unit = if facts.unit { ", its user unit or launch agent" } else { "" };
     let items = vec![
+        "remove Yori's settings from any coding agents set up there (`yori setup-agents --remove`)".into(),
         format!("end every terminal there ({ending}) and stop its daemon"),
         format!("remove ~/{}{unit}, and ~/.yori (its key, trust store, sessions and logs)", remote::BINARY),
         format!("stop dialing it here: {}", crate::machines::remove::CHATS_DELETED),
@@ -69,8 +70,22 @@ async fn agree(run: &Reached<'_>, asker: &mut Asker, facts: &Facts) -> Result<()
     asker.go_on(run.session, run.events, run.dest()).await
 }
 
-/// Remove Yori there, then [`forget`] it here.
+/// Remove Yori's agent settings first, then Yori there, then [`forget`] it here.
 async fn remove(run: &Reached<'_>, here: &mut Conn, facts: &Facts) -> Result<(Option<String>, String)> {
+    // Best-effort removal of Yori's agent entries before stopping the daemon
+    // and removing ~/.yori (older installs may lack `setup-agents --remove`).
+    if let Ok(out) = run.session.run("\"$HOME/.local/bin/yori\" setup-agents --remove", &[]).await
+        && !out.ok
+    {
+        let why = out.stderr.trim();
+        if !why.is_empty() && !why.contains("unrecognized subcommand") {
+            eprintln!(
+                "yori: removing agent settings on {} had an issue ({}); continuing uninstall",
+                run.dest(),
+                shown(why)
+            );
+        }
+    }
     let mut args = vec!["home", "stop"];
     args.extend(facts.made.iter().map(String::as_str));
     let removed = run.session.script(remote::remove::REMOVE, &args).await?;

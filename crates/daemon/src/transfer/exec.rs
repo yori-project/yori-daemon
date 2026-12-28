@@ -53,6 +53,7 @@ impl Daemon {
         let token = holder::sweep::new_token()?;
         env.retain(|(k, _)| k != holder::sweep::TOKEN_VAR);
         env.push((holder::sweep::TOKEN_VAR.into(), token.clone()));
+        env.extend(crate::programs_folder::environment(self.config.home.as_deref()));
         // Before it starts: a command never runs without a channel to say how it went.
         conn.free_channel()?;
         let exec = ToHolder::Exec { id: 0, argv, cwd: Some(cwd), env, stdin: false };

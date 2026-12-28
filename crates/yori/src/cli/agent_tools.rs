@@ -2,7 +2,6 @@
 
 use anyhow::Result;
 use clap::{Args, Subcommand};
-use yori_client::agent_setup::{Action, Setup};
 use yori_client::{Dials, OpenPlacement};
 
 #[derive(Subcommand)]
@@ -23,10 +22,14 @@ pub(crate) enum AgentTools {
         #[command(flatten)]
         options: Display,
     },
-    /// Install or remove managed instructions and MCP entries for installed agents.
+    /// Set up the agents installed here to use Yori: its tools, its browser,
+    /// how to use them, and reopening their chats. This machine's daemon does
+    /// it, and keeps it up to date from then on.
     SetupAgents {
-        #[arg(long)]
+        /// Say what would be written, and write nothing.
+        #[arg(long, conflicts_with = "remove")]
         dry_run: bool,
+        /// Take out everything Yori wrote.
         #[arg(long)]
         remove: bool,
         #[arg(long)]
@@ -61,8 +64,12 @@ impl AgentTools {
             Self::Open { path, options } => options.show(path, crate::open::file, dials).await,
             Self::Diff { path, options } => options.show(path, crate::open::changes, dials).await,
             Self::SetupAgents { dry_run, remove, json } => {
-                let action = if remove { Action::Remove } else { Action::Install };
-                setup_agents(action, dry_run, json).await
+                let what = match (dry_run, remove) {
+                    (true, _) => crate::setup_agents::What::Show,
+                    (false, true) => crate::setup_agents::What::Remove,
+                    (false, false) => crate::setup_agents::What::SetUp,
+                };
+                crate::setup_agents::run(what, json, dials).await
             }
             Self::Mcp { orchestrate } => crate::mcp::serve(dials, orchestrate).await,
         }
@@ -89,23 +96,4 @@ impl Display {
         }
         Ok(())
     }
-}
-
-async fn setup_agents(action: Action, dry_run: bool, json: bool) -> Result<()> {
-    let outcomes = tokio::task::spawn_blocking(move || {
-        let binary = std::env::current_exe()?;
-        Setup { binary: &binary, action, dry_run }.apply()
-    })
-    .await??;
-    let failed = outcomes.iter().any(|entry| entry.failed());
-    if json {
-        println!("{}", serde_json::to_string(&outcomes)?);
-    } else {
-        for entry in outcomes {
-            let path = entry.file.map(|p| format!(" ({})", p.display())).unwrap_or_default();
-            println!("{}{} — {}", entry.agent, path, entry.outcome);
-        }
-    }
-    anyhow::ensure!(!failed, "agent setup failed for one or more files");
-    Ok(())
 }

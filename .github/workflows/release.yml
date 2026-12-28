@@ -350,9 +350,66 @@ jobs:
           path: ${{ env.VERIFY_DEPS }}
           key: ${{ steps.deps.outputs.cache-primary-key }}
 
+  browser-tools:
+    needs: plan
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: build pinned browser tools packages
+        run: scripts/build-browser-tools.sh --all --out out
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-tools
+          path: out/
+          if-no-files-found: error
+
+  browser-tools-run:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, browser-tools]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            yori_artifact: linux-x86_64
+            yori_bin: yori-linux-x86_64
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            yori_artifact: linux-aarch64
+            yori_bin: yori-linux-aarch64
+          - platform: macos-aarch64
+            runner: macos-15
+            yori_artifact: macos
+            yori_bin: yori-macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.yori_artifact }}
+          path: bin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-tools
+          path: pkg
+      - name: unpack and verify browser tools with PATH=/usr/bin:/bin
+        run: |
+          chmod +x "bin/${{ matrix.yori_bin }}"
+          home="$(mktemp -d "${RUNNER_TEMP}/bt-home-XXXXXX")"
+          PATH=/usr/bin:/bin YORI_HOME="$home" "bin/${{ matrix.yori_bin }}" browser tools --get --from "pkg/yori-browser-tools-${{ matrix.platform }}.tar.zst"
+          PATH=/usr/bin:/bin YORI_HOME="$home" "bin/${{ matrix.yori_bin }}" browser tools --json
+
   crates:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [schema, linux, macos, verify]
+    needs: [schema, linux, macos, verify, browser-tools, browser-tools-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: release
@@ -376,7 +433,7 @@ jobs:
   # Only an unsigned draft may receive the three builds and commit.
   draft:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [schema, linux, macos, verify]
+    needs: [schema, linux, macos, verify, browser-tools, browser-tools-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -390,7 +447,14 @@ jobs:
           merge-multiple: true
       - name: draft
         run: |
-          builds=(dist/yori-linux-x86_64 dist/yori-linux-aarch64 dist/yori-macos-aarch64)
+          builds=(
+            dist/yori-linux-x86_64
+            dist/yori-linux-aarch64
+            dist/yori-macos-aarch64
+            dist/yori-browser-tools-linux-x86_64.tar.zst
+            dist/yori-browser-tools-linux-aarch64.tar.zst
+            dist/yori-browser-tools-macos-aarch64.tar.zst
+          )
           # The signing job reads the commit back from here.
           notes="Built from yori-daemon commit $YORI_COMMIT."
           if ! state="$(gh release view "$YORI_RELEASE" --json isDraft,assets \

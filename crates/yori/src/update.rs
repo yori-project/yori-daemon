@@ -22,6 +22,7 @@
 //! 5. rename the build over this binary (the app over this app), and run `yori restart` with it.
 
 mod app_bundle;
+mod browser_tools;
 mod installed;
 
 use crate::release::{self, Purpose};
@@ -151,6 +152,7 @@ async fn installed(version: Option<&str>, force: bool, asked: Asked) -> Result<S
     println!("checked {name} of release {} (commit {}): signed by Yori's release key", sums.version, sums.commit);
 
     would_hand_over(&new_yori, force, &theirs).await?;
+    browser_tools::prefetch_for(&new_yori).await;
     this.replace_with(&new, &sums, &scratch.0).await?;
     println!("installed yori {} to {} (replaced {})", theirs.shown(), this.path().display(), ours.shown());
     drop(scratch);

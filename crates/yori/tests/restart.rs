@@ -34,6 +34,7 @@ use yori_proto::{self as proto, ClientMsg, DaemonStatus, Greeting, Hello, PROTOC
 use crate::support;
 
 mod build_told;
+mod login_shell;
 
 /// The version every build of this checkout says.
 const V: &str = yori_version::stamped!();

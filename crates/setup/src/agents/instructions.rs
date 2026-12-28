@@ -1,13 +1,13 @@
 //! A broken or overlapping marker pair is never an invitation to delete text.
 
 use super::Action;
-use std::io;
+use crate::Reason;
 
 const BEGIN: &str = "<!-- yori-tools:begin -->";
 const END: &str = "<!-- yori-tools:end -->";
 const OLD_BEGIN: &str = "<!-- yori-helpers:begin -->";
 const OLD_END: &str = "<!-- yori-helpers:end -->";
-const GUIDE: &str = "Inside a Yori terminal (`YORI_TERMINAL_TOKEN` set), use Yori's built-in tools:
+pub(super) const GUIDE: &str = "Inside a Yori terminal (`YORI_TERMINAL_TOKEN` set), use Yori's built-in tools:
 - Ask listening apps to show a file with `yori open path:line` (or `yori` MCP `open_file`)
   or show Changes with `yori diff [path]` (or `open_changes`). Delivery does not confirm display.
 - Start long-running background commands as helper shells with `yori run --name <name> -- command args`.
@@ -16,7 +16,7 @@ const GUIDE: &str = "Inside a Yori terminal (`YORI_TERMINAL_TOKEN` set), use Yor
   servers or extensions when opening, previewing, or inspecting web pages. If `yori-browser`
   tools are unavailable, run `yori browser open [url|port]`.";
 
-pub(super) fn merge(text: &str, action: Action) -> io::Result<String> {
+pub(super) fn merge(text: &str, action: Action) -> Result<String, Reason> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let block = format!("{BEGIN}\n{GUIDE}\n{END}").replace('\n', newline);
     let mut result = String::new();
@@ -45,29 +45,30 @@ pub(super) fn merge(text: &str, action: Action) -> io::Result<String> {
     Ok(result)
 }
 
-fn marker(line: &str) -> io::Result<Option<&'static str>> {
+/// Whether Yori's block is there, this release's or an earlier one's.
+pub(super) fn is_there(text: &str) -> bool {
+    text.lines().any(|line| [BEGIN, OLD_BEGIN].contains(&line.trim()))
+}
+
+fn marker(line: &str) -> Result<Option<&'static str>, Reason> {
     match line.trim() {
         BEGIN => Ok(Some(END)),
         OLD_BEGIN => Ok(Some(OLD_END)),
-        END | OLD_END => Err(conflicting()),
+        END | OLD_END => Err(Reason::Unreadable),
         _ => Ok(None),
     }
 }
 
-fn skip_block<'a>(lines: &mut impl Iterator<Item = &'a str>, end: &str) -> io::Result<&'a str> {
+fn skip_block<'a>(lines: &mut impl Iterator<Item = &'a str>, end: &str) -> Result<&'a str, Reason> {
     for line in lines {
         if line.trim() == end {
             return Ok(line);
         }
         if marker(line)?.is_some() {
-            return Err(conflicting());
+            return Err(Reason::Unreadable);
         }
     }
-    Err(io::Error::other("unclosed instruction block"))
-}
-
-fn conflicting() -> io::Error {
-    io::Error::other("conflicting instruction markers")
+    Err(Reason::Unreadable)
 }
 
 fn insert(text: &str, block: &str, newline: &str) -> String {

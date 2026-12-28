@@ -1,4 +1,5 @@
-//! Both entry points use the same real-install decision as the installer.
+//! Real-home and stable-binary checks shared by every step that writes
+//! outside `YORI_HOME`.
 
 use std::{
     env, io,
@@ -11,7 +12,7 @@ use yori_install_folders::{
     real_home::real_home,
 };
 
-pub(super) fn real() -> io::Result<PathBuf> {
+pub(crate) fn real() -> io::Result<PathBuf> {
     let home = env::var_os("HOME").map(PathBuf::from).ok_or_else(refused)?;
     let install = Install {
         home: Given::Set(home.clone()),
@@ -40,7 +41,7 @@ pub(super) fn real() -> io::Result<PathBuf> {
 }
 
 // Resolve links too: a stable-looking command may point into a build tree.
-pub(super) fn stable(binary: &Path) -> bool {
+pub(crate) fn stable(binary: &Path) -> bool {
     if !binary.is_absolute() || !binary.is_file() {
         return false;
     }
@@ -57,15 +58,8 @@ fn xdg(name: &str, default: PathBuf) -> PathBuf {
     env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(default).join("yori")
 }
 
-pub(super) fn isolated(home: &Path) -> io::Result<PathBuf> {
-    let home = home.canonicalize()?;
-    let real = real_home().ok_or_else(refused)?.canonicalize()?;
-    if real.starts_with(&home) || home.starts_with(&real) {
-        return Err(refused());
-    }
-    Ok(home)
-}
-
 fn refused() -> io::Error {
-    io::Error::other("agent setup refused in a scratch home, use the default Yori homes")
+    io::Error::other(
+        "setup outside YORI_HOME runs only from your real home, with every Yori folder at its default: this is a scratch home",
+    )
 }

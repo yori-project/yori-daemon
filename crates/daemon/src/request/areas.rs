@@ -45,6 +45,7 @@ impl Daemon {
         match msg {
             ClientMsg::OpenInApp { id, ask } => return answer(self.open_in_app(conn, id, ask).await),
             ClientMsg::WatchAppActions { id } => return answer(Ok(self.watch_app_actions(conn, id))),
+            ClientMsg::Setup { id, ask } => return answer(self.setup_request(conn, id, ask).await),
             _ => {}
         }
         if let ClientMsg::AgentHandover { id, ask } = msg {

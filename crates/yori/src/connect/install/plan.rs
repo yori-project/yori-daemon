@@ -73,21 +73,26 @@ impl Plan {
         let facts = &looked.facts;
         let server = looked.called.shown(facts.name.as_deref());
         let me_shown = format!("{} ({})", run.me.name, run.me.fingerprint.short());
-        vec![
-            self.binary_item(&looked.sending),
-            self.daemon_item(),
-            format!(
-                "run `yori trust add` there: {server} will let this machine, {me_shown}, in as its owner, so it can \
-                 run anything there as {}",
-                shown(&facts.user)
-            ),
-            format!(
-                "record it here as {server}, at {} and the port its daemon says, open it in an editor over ssh as {}, \
-                 and dial it over QUIC",
-                shown(&run.at.host),
-                shown(&crate::machines::shown_ssh(&recorded_ssh(run.dest(), run.asked.port)))
-            ),
-        ]
+        let mut lines = vec![self.binary_item(&looked.sending)];
+        if let Some(bt) = super::browser_tools::plan_line(facts) {
+            lines.push(bt);
+        }
+        lines.push(self.daemon_item());
+        lines.push(format!(
+            "run `yori trust add` there: {server} will let this machine, {me_shown}, in as its owner, so it can \
+             run anything there as {}",
+            shown(&facts.user)
+        ));
+        if !run.asked.no_agents {
+            lines.push(super::agents::plan_line());
+        }
+        lines.push(format!(
+            "record it here as {server}, at {} and the port its daemon says, open it in an editor over ssh as {}, \
+             and dial it over QUIC",
+            shown(&run.at.host),
+            shown(&crate::machines::shown_ssh(&recorded_ssh(run.dest(), run.asked.port)))
+        ));
+        lines
     }
 
     /// The line after them, for a fresh install: where its daemon keeps

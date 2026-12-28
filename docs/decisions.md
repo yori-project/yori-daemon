@@ -712,3 +712,17 @@ its setting turns that off. The daemon reports nothing: it keeps one random
 usage ID for its machine and tells it to the machine's owners, so a machine
 reported by several installs counts once ([M9f](gates/M9f.md)). The ID is
 never made from, or linked to, a name, address or key.
+
+**D36. MPL-2.0 and Blue Oak 1.0.0 for the separate browser tools package only** (accepted, 2026-12-28; gate [M10h](gates/M10h.md); extends D11).
+The pinned browser tools package (`yori-browser-tools-<os>-<arch>.tar.zst`,
+containing the official Node.js runtime and `chrome-devtools-mcp`) may include
+`axe-core` (MPL-2.0, bundled inside `chrome-devtools-mcp` for Lighthouse
+accessibility audits) and `minimatch` (Blue Oak 1.0.0, bundled inside Node.js),
+neither of which is in D11's default crate list. Why: shipping the official,
+unmodified Node.js runtime and `chrome-devtools-mcp` removes Node.js as a user
+prerequisite while preserving the full official tool surface without maintaining
+a fork. Consequences: both components ship strictly unmodified inside the
+separate out-of-process browser tools package, never linked into Yori's Rust
+binaries; the package carries their full licences and upstream source links in
+`licences/NODE` and `licences/NOTICE`; D11's crate policy and `cargo deny`
+remain unchanged for all Rust code.
