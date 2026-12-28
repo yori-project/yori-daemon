@@ -11,7 +11,7 @@ file = ".claude.json"
 format = "json"
 servers = "mcpServers"
 environment = "env"
-token_reference = "${YORI_TERMINAL_TOKEN}"
+token_reference = "${YORI_TERMINAL_TOKEN:-}"
 
 [[agent]]
 name = "Codex"
@@ -41,13 +41,12 @@ token_reference = "${YORI_TERMINAL_TOKEN}"
 name = "Antigravity"
 directory = ".gemini/config"
 binary = "agy"
-instructions = "../GEMINI.md"
+instructions = "AGENTS.md"
 [agent.server]
 file = "mcp_config.json"
 format = "json"
 servers = "mcpServers"
 environment = "env"
-token_reference = "${YORI_TERMINAL_TOKEN}"
 
 [[agent]]
 name = "OpenCode"

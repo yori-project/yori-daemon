@@ -277,3 +277,31 @@ async fn initialize_does_not_wait_for_a_silent_daemon() {
     assert_eq!(reply["result"]["protocolVersion"], "2025-06-18");
     assert!(timeout(WAIT, child.wait()).await.unwrap().unwrap().success());
 }
+
+#[test]
+fn browser_mcp_outside_yori_is_dormant_without_daemon_or_npx() {
+    let m = Machine::start();
+    for token in [None, Some(""), Some("${YORI_TERMINAL_TOKEN}"), Some("invalid")] {
+        let home = m.home.join(".yori");
+        let mut cmd = m.cmd();
+        cmd.env_remove("YORI_HOME").env("PATH", "");
+        if let Some(token) = token {
+            cmd.env("YORI_TERMINAL_TOKEN", token).env("YORI_HOME", &home);
+        }
+        let mut server = cmd.args(["browser", "mcp"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut input = server.stdin.take().unwrap();
+        let init = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}});
+        writeln!(input, "{init}\n{}\n{}", list(), call(2, "navigate_page", json!({"url":"https://example.invalid"})))
+            .unwrap();
+        drop(input);
+        let out = server.wait_with_output().unwrap();
+        assert!(!home.exists());
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let mut replies: Vec<Value> = text(&out.stdout).lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+        replies.sort_by_key(|v| v["id"].as_u64().unwrap());
+        assert_eq!(replies[0]["result"]["serverInfo"]["name"], "yori-browser");
+        assert_eq!(replies[1]["result"]["tools"], json!([]));
+        assert_eq!(replies[2]["result"]["isError"], true);
+        assert!(replies[2]["result"]["content"][0]["text"].as_str().unwrap().contains("YORI_TERMINAL_TOKEN"));
+    }
+}

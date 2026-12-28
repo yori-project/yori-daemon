@@ -46,19 +46,8 @@ fn only_installed_agents_and_the_shared_directory_requires_its_program() {
         fs::copy("/bin/sh", root.join(agent.binary.as_ref().unwrap())).unwrap();
     }
     apply(root, Action::Install, false);
-    for agent in &agents {
-        let guide = fs::read_to_string(root.join(&agent.directory).join(&agent.instructions)).unwrap();
-        for command in ["yori run", "yori read", "yori wait", "yori diff", "yori open"] {
-            assert!(guide.contains(command));
-        }
-    }
-    for agent in &checked {
-        let settings = root.join(&agent.directory).join(&agent.server.as_ref().unwrap().file);
-        let installed: Value = serde_json::from_str(&fs::read_to_string(settings).unwrap()).unwrap();
-        let entry = &installed["mcpServers"]["yori"];
-        assert_eq!(entry["args"], json!(["mcp"]));
-        assert_eq!(entry["env"], json!({"YORI_TERMINAL_TOKEN":"${YORI_TERMINAL_TOKEN}"}));
-    }
+    assert_installed_guides(root, &agents);
+    assert_installed_servers(root, &agents);
     assert!(apply(root, Action::Install, false).iter().all(|e| e.outcome == "unchanged"));
     for agent in &checked {
         fs::remove_file(root.join(agent.binary.as_ref().unwrap())).unwrap();
@@ -68,9 +57,56 @@ fn only_installed_agents_and_the_shared_directory_requires_its_program() {
         let file = root.join(&agent.directory).join(&agent.server.as_ref().unwrap().file);
         let removed: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
         assert!(removed["mcpServers"].get("yori").is_none());
+        assert!(removed["mcpServers"].get("yori-browser").is_none());
     }
     for agent in agents {
         assert_eq!(fs::read_to_string(root.join(agent.directory).join(agent.instructions)).unwrap(), "");
+    }
+}
+
+fn assert_installed_guides(root: &Path, agents: &[Agent]) {
+    for agent in agents {
+        let guide = fs::read_to_string(root.join(&agent.directory).join(&agent.instructions)).unwrap();
+        for command in ["yori run", "yori read", "yori wait", "yori diff", "yori open", "yori-browser"] {
+            assert!(guide.contains(command), "{}: missing {command}", agent.name);
+        }
+    }
+}
+
+fn assert_installed_servers(root: &Path, agents: &[Agent]) {
+    for agent in agents {
+        let Some(server) = &agent.server else { continue };
+        let path = match &agent.home_server {
+            Some(name) => root.join(name),
+            None => root.join(&agent.directory).join(&server.file),
+        };
+        match &server.schema {
+            servers::Schema::Json(keys) => assert_json_servers(&path, keys, &agent.name),
+            servers::Schema::Toml(keys) => assert_toml_servers(&path, keys, &agent.name),
+        }
+    }
+}
+
+fn assert_json_servers(path: &Path, keys: &servers::Json, agent: &str) {
+    let installed: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    for (name, args) in [("yori", json!(["mcp"])), ("yori-browser", json!(["browser", "mcp"]))] {
+        let entry = &installed[&keys.servers][name];
+        assert_eq!(entry["args"], args, "{agent} {name}");
+        match &keys.token_reference {
+            Some(token_ref) => assert_eq!(entry[&keys.environment], json!({"YORI_TERMINAL_TOKEN": token_ref})),
+            None => assert!(entry.get(&keys.environment).is_none(), "{agent}: inherited env must stay unset: {entry}"),
+        }
+    }
+}
+
+fn assert_toml_servers(path: &Path, keys: &servers::Toml, agent: &str) {
+    let installed: toml::Table = fs::read_to_string(path).unwrap().parse().unwrap();
+    for (name, args) in [("yori", vec!["mcp"]), ("yori-browser", vec!["browser", "mcp"])] {
+        let entry = &installed[&keys.servers][name];
+        let got: Vec<_> = entry["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(got, args, "{agent} {name}");
+        let vars: Vec<_> = entry[&keys.pass_if_set].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(vars, vec!["YORI_TERMINAL_TOKEN", "YORI_HOME"], "{agent} {name}");
     }
 }
 
@@ -155,7 +191,9 @@ fn foreign_entries_are_untouched_even_on_removal() {
     let temp = tempdir().unwrap();
     for (name, content) in [
         ("settings.json", r#"{"mcpServers":{"yori":{"command":"custom","args":["mcp"]}}}"#),
+        ("browser.json", r#"{"mcpServers":{"yori-browser":{"command":"custom","args":["browser","mcp"]}}}"#),
         ("settings.toml", "[mcp_servers.yori]\ncommand='yori'\nargs=['unrelated']"),
+        ("browser.toml", "[mcp_servers.yori-browser]\ncommand='yori'\nargs=['browser','other']"),
     ] {
         let file = temp.path().join(name);
         fs::write(&file, content).unwrap();
@@ -164,6 +202,47 @@ fn foreign_entries_are_untouched_even_on_removal() {
             assert_eq!(fs::read_to_string(&file).unwrap(), content);
         }
     }
+}
+
+#[test]
+fn inherited_env_agents_strip_stale_token_references_and_keep_custom_env() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let agent = catalog()
+        .into_iter()
+        .find(|a| matches!(a.server.as_ref().map(|s| &s.schema), Some(servers::Schema::Json(j)) if j.token_reference.is_none()))
+        .unwrap();
+    let dir = root.join(&agent.directory);
+    fs::create_dir_all(&dir).unwrap();
+    if let Some(bin) = &agent.binary {
+        fs::copy("/bin/sh", root.join(bin)).unwrap();
+    }
+    let cfg = dir.join(&agent.server.unwrap().file);
+    let stale = json!({
+        "mcpServers": {
+            "yori": {
+                "command": "/gone/yori",
+                "args": ["mcp"],
+                "env": {
+                    "CUSTOM": "keep",
+                    "YORI_TERMINAL_TOKEN": "${YORI_TERMINAL_TOKEN}",
+                    "YORI_HOME": "${YORI_HOME}"
+                }
+            },
+            "yori-browser": {
+                "command": "/gone/yori",
+                "args": ["browser", "mcp"],
+                "env": {
+                    "YORI_TERMINAL_TOKEN": "${YORI_TERMINAL_TOKEN}"
+                }
+            }
+        }
+    });
+    fs::write(&cfg, stale.to_string()).unwrap();
+    apply(root, Action::Install, false);
+    let updated: Value = serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(updated["mcpServers"]["yori"]["env"], json!({"CUSTOM": "keep"}));
+    assert!(updated["mcpServers"]["yori-browser"].get("env").is_none());
 }
 
 #[cfg(unix)]
@@ -187,10 +266,13 @@ fn symlinks_permissions_order_and_existing_settings_survive_without_rewrites() {
     let parsed: Value = serde_json::from_str(&text).unwrap();
     let entry = &parsed["mcpServers"]["yori"];
     assert_eq!(entry["env"]["CUSTOM"], "value");
-    assert_eq!(entry["env"]["YORI_TERMINAL_TOKEN"], "${YORI_TERMINAL_TOKEN}");
+    assert_eq!(entry["env"]["YORI_TERMINAL_TOKEN"], "${YORI_TERMINAL_TOKEN:-}");
     assert!(entry["env"].get("YORI_HOME").is_none());
     assert_eq!(entry["disabled"], true);
     assert_eq!(entry["command"], json!(old));
+    let browser = &parsed["mcpServers"]["yori-browser"];
+    assert_eq!(browser["args"], json!(["browser", "mcp"]));
+    assert_eq!(browser["env"]["YORI_TERMINAL_TOKEN"], "${YORI_TERMINAL_TOKEN:-}");
     let meta = file.metadata().unwrap();
     assert_eq!(meta.mode() & 0o777, 0o640);
     assert!(link.is_symlink());

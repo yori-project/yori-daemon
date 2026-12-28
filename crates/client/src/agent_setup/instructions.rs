@@ -7,10 +7,14 @@ const BEGIN: &str = "<!-- yori-tools:begin -->";
 const END: &str = "<!-- yori-tools:end -->";
 const OLD_BEGIN: &str = "<!-- yori-helpers:begin -->";
 const OLD_END: &str = "<!-- yori-helpers:end -->";
-const GUIDE: &str = "Inside a Yori terminal, ask listening apps to show a file with `yori open path:line`
-or show Changes with `yori diff [path]`. Delivery does not confirm display.
-Start a helper with `yori run -- command args`. Use its address with
-`yori read <terminal>` for its screen and `yori wait <terminal>` for its turn.";
+const GUIDE: &str = "Inside a Yori terminal (`YORI_TERMINAL_TOKEN` set), use Yori's built-in tools:
+- Ask listening apps to show a file with `yori open path:line` (or `yori` MCP `open_file`)
+  or show Changes with `yori diff [path]` (or `open_changes`). Delivery does not confirm display.
+- Start long-running background commands as helper shells with `yori run --name <name> -- command args`.
+  Use its address with `yori read <terminal>` for its screen and `yori wait <terminal>` for its turn.
+- Prefer the `yori-browser` MCP server (Yori's embedded browser pane) over external browser MCP
+  servers or extensions when opening, previewing, or inspecting web pages. If `yori-browser`
+  tools are unavailable, run `yori browser open [url|port]`.";
 
 pub(super) fn merge(text: &str, action: Action) -> io::Result<String> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };

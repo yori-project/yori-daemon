@@ -240,17 +240,20 @@ but setup refuses to register it. No connect or startup step writes these files.
 To support another agent, describe its installed directory, optional
 override and executable, instruction path and optional JSON or TOML
 server in the client setup catalog. Set its file, format, server and
-environment keys, and either a JSON token reference or a TOML key for
-names to pass if set. Require an executable when a shared folder alone
-cannot identify the agent. Test with an isolated home.
+environment keys, and either an optional JSON token reference (omit when
+the agent inherits the terminal environment and does not expand `${VAR}`)
+or a TOML key for names to pass if set. Require an executable when a
+shared folder alone cannot identify the agent. Test with an isolated home.
 Keep product names and paths in the catalog (D24).
 
 Setup replaces balanced `yori-tools` and older `yori-helpers` blocks.
-It registers the default server without changing approvals. Environment
-references keep terminal tokens and home values out of the file. Only
-a list of names to pass if set includes `YORI_HOME`. Setup clears that
-variable from managed JSON entries. Check `tools/list` in a live terminal
-to verify the agent passed the token through.
+It registers both `yori` (`yori mcp`) and `yori-browser` (`yori browser mcp`)
+without changing approvals. Environment references keep terminal tokens and
+home values out of the file; agents that inherit the environment natively
+have stale token and home entries removed. Only a list of names to pass if
+set includes `YORI_HOME`. Setup clears that variable from managed JSON
+entries. Check `tools/list` in a live terminal to verify the agent passed
+the token through.
 A stable working command path, disabled flags, extra environment entries, key
 order, modes and symlinks survive. JSON with comments and unrecognised
 entries are skipped. A changed file is replaced atomically after checking

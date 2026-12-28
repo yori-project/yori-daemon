@@ -5,7 +5,7 @@ mod calls;
 mod tools;
 
 use anyhow::Result;
-use caller::Caller;
+pub(crate) use caller::Caller;
 use futures_util::{
     FutureExt as _, StreamExt as _,
     future::{AbortHandle, Abortable, LocalBoxFuture},
@@ -22,14 +22,32 @@ const MAX_LINE: usize = 1 << 20;
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
 
 struct Server {
-    caller: Caller,
+    name: &'static str,
+    caller: Option<Caller>,
+    unavailable: &'static str,
     tools: Vec<Value>,
 }
 
 pub(crate) async fn serve(dials: &Dials, orchestrate: bool) -> Result<()> {
-    let server = Server { caller: Caller::new(dials)?, tools: tools::list(orchestrate) };
+    let server =
+        Server { name: "yori", caller: Some(Caller::new(dials)?), unavailable: "", tools: tools::list(orchestrate) };
+    run_loop(server).await
+}
+
+pub(crate) async fn serve_unavailable(name: &'static str, reason: &'static str) -> Result<()> {
+    let server = Server { name, caller: None, unavailable: reason, tools: Vec::new() };
+    run_loop(server).await
+}
+
+async fn verify_startup(caller: Option<&Caller>) {
+    if let Some(caller) = caller {
+        let _ = caller.verified().await;
+    }
+}
+
+async fn run_loop(server: Server) -> Result<()> {
     // Start verifying in parallel with stdin. Initialize and ping never wait for the daemon.
-    let startup = server.caller.verified().fuse();
+    let startup = verify_startup(server.caller.as_ref()).fuse();
     tokio::pin!(startup);
     let mut pending = Pending::default();
     let mut input = BufReader::new(tokio::io::stdin());
@@ -168,14 +186,14 @@ impl Server {
         let id = &request["id"];
         let params = &request["params"];
         let result = match request["method"].as_str() {
-            Some("initialize") => initialize(params),
+            Some("initialize") => initialize(self.name, params),
             Some("ping") => json!({}),
             Some("tools/list") => {
-                if self.caller.verified().await.is_ok() {
-                    json!({"tools":self.tools})
-                } else {
-                    json!({"tools":[]})
-                }
+                let verified = match &self.caller {
+                    Some(caller) => caller.verified().await.is_ok(),
+                    None => false,
+                };
+                if verified { json!({"tools":self.tools}) } else { json!({"tools":[]}) }
             }
             Some("tools/call") => self.call(params).await,
             _ => return error(id.clone(), -32601, "method not found"),
@@ -184,7 +202,10 @@ impl Server {
     }
 
     async fn call(&self, params: &Value) -> Value {
-        let client = match self.caller.verified().await {
+        let Some(caller) = &self.caller else {
+            return tool_error(self.unavailable);
+        };
+        let client = match caller.verified().await {
             Ok(client) => client,
             Err(e) => return tool_error(&e.to_string()),
         };
@@ -200,9 +221,9 @@ impl Server {
     }
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(name: &str, params: &Value) -> Value {
     let version = params["protocolVersion"].as_str().filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
-    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"yori","version":env!("CARGO_PKG_VERSION")}})
+    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":name,"version":env!("CARGO_PKG_VERSION")}})
 }
 
 fn error(id: Value, code: i32, message: &str) -> Value {

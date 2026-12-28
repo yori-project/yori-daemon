@@ -15,21 +15,43 @@ use std::sync::Arc;
 use tokio::process::Command;
 use yori_client::{BrowserCall, Client, Dials};
 
+const NEED_TERMINAL: &str = "yori browser mcp requires a live Yori terminal (YORI_TERMINAL_TOKEN missing or invalid)";
+
 /// Run `yori browser <open|status|cdp|mcp>`.
 pub async fn run(cmd: BrowserArgs, dials: &Dials) -> Result<()> {
+    if let BrowserSubcommand::Mcp { mcp_cmd } = cmd.action {
+        return run_mcp_entry(cmd.session.as_deref(), mcp_cmd, dials).await;
+    }
     let options = attach::options(dials)?;
     let client = Arc::new(Client::connect_with(options).await?);
     let session = resolve_session(&client, cmd.session.as_deref()).await?;
-    match cmd.action {
-        BrowserSubcommand::Open { target } => run_open(&client, session, target.as_deref(), cmd.json).await,
-        BrowserSubcommand::Status => run_status(&client, session, cmd.json).await,
+    run_connected(client, session, cmd.action, cmd.json).await
+}
+
+async fn run_connected(client: Arc<Client>, session: u64, action: BrowserSubcommand, as_json: bool) -> Result<()> {
+    match action {
+        BrowserSubcommand::Open { target } => run_open(&client, session, target.as_deref(), as_json).await,
+        BrowserSubcommand::Status => run_status(&client, session, as_json).await,
         BrowserSubcommand::Cdp { port } => {
             let (bound_port, task) = cdp_server::start(client, session, port).await?;
             println!("http://127.0.0.1:{bound_port}");
             task.await??;
             Ok(())
         }
-        BrowserSubcommand::Mcp { mcp_cmd } => run_mcp(client, session, mcp_cmd).await,
+        BrowserSubcommand::Mcp { .. } => unreachable!(),
+    }
+}
+
+async fn run_mcp_entry(explicit_session: Option<&str>, mcp_cmd: Option<String>, dials: &Dials) -> Result<()> {
+    if let Some(spec) = explicit_session {
+        let client = Arc::new(Client::connect_with(attach::options(dials)?).await?);
+        let session = resolve_session(&client, Some(spec)).await?;
+        return run_mcp(client, session, mcp_cmd).await;
+    }
+    let caller = crate::mcp::Caller::new(dials)?;
+    match caller.verified().await {
+        Ok(client) => run_mcp(client, 0, mcp_cmd).await,
+        Err(_) => crate::mcp::serve_unavailable("yori-browser", NEED_TERMINAL).await,
     }
 }
 

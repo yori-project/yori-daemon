@@ -7,7 +7,7 @@ use yori_client::{Client, Dials, Error, Options, TerminalId, TerminalState};
 
 const NEED_TERMINAL: &str = "yori mcp requires a live Yori terminal (YORI_TERMINAL_TOKEN missing or invalid)";
 
-pub(super) struct Caller {
+pub(crate) struct Caller {
     options: Option<Options>,
     session: Mutex<Session>,
 }
@@ -19,8 +19,9 @@ struct Session {
 }
 
 impl Caller {
-    pub(super) fn new(dials: &Dials) -> Result<Self> {
-        let token = std::env::var_os(yori_daemon::holder::sweep::TOKEN_VAR).filter(|v| !v.is_empty());
+    pub(crate) fn new(dials: &Dials) -> Result<Self> {
+        let token = std::env::var_os(yori_daemon::holder::sweep::TOKEN_VAR)
+            .filter(|v| !v.is_empty() && !v.to_string_lossy().contains("${"));
         if token.is_none() && std::env::var_os("YORI_HOME").is_none() {
             return Ok(Self { options: None, session: Mutex::default() });
         }
@@ -38,7 +39,7 @@ impl Caller {
         Ok(Self { options, session: Mutex::default() })
     }
 
-    pub(super) async fn verified(&self) -> Result<Arc<Client>> {
+    pub(crate) async fn verified(&self) -> Result<Arc<Client>> {
         let options = self.options.as_ref().context(NEED_TERMINAL)?;
         let mut session = self.session.lock().await;
         // Only the side-effect-free Caller query may be retried.
