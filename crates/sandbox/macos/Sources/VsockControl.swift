@@ -19,6 +19,7 @@ final class VsockControlChannel: @unchecked Sendable {
     private let queue = DispatchQueue(label: "yori.vm.vsock.ctrl")
 
     private var conn: VZVirtioSocketConnection?
+    private var readyPubkey: String?
     private var pendingCloneSem: DispatchSemaphore?
     private var pendingCloneReply: GuestCloneReply?
     private var clockTimer: DispatchSourceTimer?
@@ -35,16 +36,30 @@ final class VsockControlChannel: @unchecked Sendable {
         running = false
         clockTimer?.cancel()
         clockTimer = nil
+        readyPubkey = nil
         conn?.close()
         conn = nil
+        pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control shutting down")
+        let sem = pendingCloneSem
+        pendingCloneSem = nil
         lock.unlock()
+        sem?.signal()
+        state.markNotReady()
     }
 
     func acceptConnection(_ connection: VZVirtioSocketConnection) {
         lock.lock()
         conn?.close()
         conn = connection
+        readyPubkey = nil
+        let replacedSem = pendingCloneSem
+        if replacedSem != nil {
+            pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control channel replaced")
+            pendingCloneSem = nil
+        }
         lock.unlock()
+        replacedSem?.signal()
+        state.markNotReady()
 
         let fd = connection.fileDescriptor
         queue.async { [weak self] in
@@ -82,8 +97,9 @@ final class VsockControlChannel: @unchecked Sendable {
     }
 
     /// Stream a staged git bundle or tar.gz archive in bounded 64 KiB chunks
-    /// over vsock port 4711 into the guest (no full-file buffering in RAM).
-    func cloneProject(projectName: String, bundlePath: String, isGit: Bool) -> GuestCloneReply {
+    /// over vsock port 4711 into the guest (no full-file buffering in RAM),
+    /// atomically binding the target connection to `expectedPubkey`.
+    func cloneProject(projectName: String, bundlePath: String, isGit: Bool, expectedPubkey: String? = nil) -> GuestCloneReply {
         cloneLock.lock()
         defer { cloneLock.unlock() }
         let maxArchiveBytes: UInt64 = 2 * 1024 * 1024 * 1024
@@ -97,9 +113,13 @@ final class VsockControlChannel: @unchecked Sendable {
 
         let sem = DispatchSemaphore(value: 0)
         lock.lock()
-        guard let activeConn = conn else {
+        guard let activeConn = conn, let liveKey = readyPubkey else {
             lock.unlock()
-            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control channel not connected")
+            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control channel not ready")
+        }
+        if let wantKey = expectedPubkey, wantKey != liveKey {
+            lock.unlock()
+            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "sandbox public key mismatch; refusing clone")
         }
         let fd = activeConn.fileDescriptor
         pendingCloneReply = nil
@@ -231,18 +251,24 @@ final class VsockControlChannel: @unchecked Sendable {
             while let nl = lineBuf.firstIndex(of: 0x0A) {
                 let line = lineBuf.subdata(in: lineBuf.startIndex..<nl)
                 lineBuf.removeSubrange(lineBuf.startIndex...nl)
-                handleGuestLine(line)
+                handleGuestLine(line, from: activeConn)
             }
         }
         activeConn.close()
+        var closedActive = false
         lock.lock()
         if conn === activeConn {
             conn = nil
+            readyPubkey = nil
+            closedActive = true
             pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control closed")
             pendingCloneSem?.signal()
             pendingCloneSem = nil
         }
         lock.unlock()
+        if closedActive {
+            state.markNotReady()
+        }
     }
 
     private func isRunning() -> Bool {
@@ -251,14 +277,22 @@ final class VsockControlChannel: @unchecked Sendable {
         return running
     }
 
-    private func handleGuestLine(_ data: Data) {
+    private func handleGuestLine(_ data: Data, from activeConn: VZVirtioSocketConnection) {
         if let evt = try? JSONDecoder().decode(GuestReadyEvent.self, from: data) {
             if evt.event == "ready",
                let key = evt.pubkey, !key.isEmpty,
                let fp = evt.fingerprint, !fp.isEmpty {
-                state.markReady(pubkey: key, fingerprint: fp)
-                DispatchQueue.global(qos: .utility).async { [weak self] in
-                    self?.sendClockSync()
+                lock.lock()
+                let isCurrent = (conn === activeConn)
+                if isCurrent {
+                    readyPubkey = key
+                }
+                lock.unlock()
+                if isCurrent {
+                    state.markReady(pubkey: key, fingerprint: fp)
+                    DispatchQueue.global(qos: .utility).async { [weak self] in
+                        self?.sendClockSync()
+                    }
                 }
                 return
             }
@@ -275,6 +309,10 @@ final class VsockControlChannel: @unchecked Sendable {
         }
         if let cloneReply = try? JSONDecoder().decode(GuestCloneReply.self, from: data) {
             lock.lock()
+            guard conn === activeConn else {
+                lock.unlock()
+                return
+            }
             pendingCloneReply = cloneReply
             let sem = pendingCloneSem
             pendingCloneSem = nil

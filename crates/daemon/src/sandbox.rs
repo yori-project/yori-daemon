@@ -14,7 +14,6 @@ mod trust;
 mod worker;
 
 use crate::Daemon;
-use crate::config::Launch;
 use crate::conn::Conn;
 use crate::task_guard::TaskGuard;
 use anyhow::{Result, bail};
@@ -26,7 +25,7 @@ use yori_net::PublicKey;
 use yori_proto::sandbox::{Ask, Reply, State as ProtoState};
 use yori_proto::{Refusal, ServerMsg, capability};
 use yori_sandbox::{
-    ActiveState, RecipeKind, SandboxConfig, SandboxManager, SandboxPaths, SandboxPhase, SandboxProgress, SandboxStatus,
+    ActiveState, RecipeKind, SandboxConfig, SandboxManager, SandboxPhase, SandboxProgress, SandboxStatus,
 };
 
 pub(crate) struct Sandbox {
@@ -60,6 +59,7 @@ pub(super) struct SandboxRuntime {
     auth_failure: Option<(SandboxPhase, String)>,
     auth_in_flight: Option<String>,
     auth_failed_endpoint: Option<String>,
+    auth_retry_after: Option<std::time::Instant>,
     busy: bool,
     progress: Option<SandboxProgress>,
     next_op_id: u64,
@@ -86,6 +86,7 @@ impl Default for Sandbox {
                 auth_failure: None,
                 auth_in_flight: None,
                 auth_failed_endpoint: None,
+                auth_retry_after: None,
                 busy: false,
                 progress: None,
                 next_op_id: 1,
@@ -164,27 +165,6 @@ impl Daemon {
         Ok(())
     }
 
-    fn sandbox_paths(&self, home: &Path) -> SandboxPaths {
-        let is_process = matches!(self.config.launch, Launch::Process { .. });
-        let is_default_home = is_process && home == self.config.places.home.join(".yori");
-        let user_home = Some(self.config.places.home.clone());
-        let updater_dir = self.config.updater.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-        // Only fall back to the real desktop app/config folders when running on
-        // the default `~/.yori` home so scratch `YORI_HOME` daemons stay isolated.
-        let legacy_app_home = env_path("YORI_APP_HOME").or_else(|| {
-            (is_default_home && cfg!(target_os = "macos"))
-                .then(|| self.config.places.home.join("Library/Application Support/Yori"))
-        });
-        let legacy_config_home = env_path("YORI_CONFIG_HOME").or_else(|| {
-            is_default_home.then(|| {
-                env_path("XDG_CONFIG_HOME")
-                    .map(|d| d.join("yori"))
-                    .unwrap_or_else(|| self.config.places.home.join(".config/yori"))
-            })
-        });
-        SandboxPaths::for_daemon(home.to_path_buf(), legacy_app_home, legacy_config_home, user_home, updater_dir)
-    }
-
     pub(crate) async fn sandbox_request(&self, conn: &Conn, id: u64, ask: Ask) -> Result<ServerMsg> {
         if !conn.grant.owns_machine() || !conn.listed(capability::SANDBOX) || conn.peer.is_network() {
             return Ok(ServerMsg::Refused { id, refusal: Refusal::NotAllowed });
@@ -233,7 +213,7 @@ impl Daemon {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let existing = self.sandbox.state.lock().unwrap().config.clone();
+        let existing = self.load_latest_config_for_mutation(&mgr).await?;
         let next = convert::apply_config_patch(&existing, patch)?;
         self.save_config_checked(&mgr, next).await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
@@ -244,7 +224,7 @@ impl Daemon {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let mut next = self.sandbox.state.lock().unwrap().config.clone();
+        let mut next = self.load_latest_config_for_mutation(&mgr).await?;
         let m = mgr.clone();
         let me = self.me.clone();
         let saved = tokio::task::spawn_blocking(move || {
@@ -267,12 +247,17 @@ impl Daemon {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let mut next = self.sandbox.state.lock().unwrap().config.clone();
+        let mut next = self.load_latest_config_for_mutation(&mgr).await?;
         if !next.remove_mount(&guest_name) {
             return Ok(ServerMsg::Refused { id, refusal: Refusal::NotFound });
         }
-        self.save_config_checked(&mgr, next).await?;
+        self.save_config_scalars_checked(&mgr, next).await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
+    }
+
+    pub(super) async fn load_latest_config_for_mutation(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
+        let m = mgr.clone();
+        tokio::task::spawn_blocking(move || m.load_config_for_mutation().map_err(anyhow::Error::from)).await?
     }
 
     pub(super) async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
@@ -283,6 +268,23 @@ impl Daemon {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
             m.save_config(&next)?;
+            Ok(next)
+        })
+        .await??;
+        self.commit_saved_config(saved);
+        self.refresh_sandbox_from(mgr).await;
+        self.sandbox.tell();
+        Ok(())
+    }
+
+    async fn save_config_scalars_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
+        let m = mgr.clone();
+        let me = self.me.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+            }
+            m.save_config_scalars_only(&next)?;
             Ok(next)
         })
         .await??;
@@ -384,10 +386,6 @@ impl Daemon {
         }
         Ok(())
     }
-}
-
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 pub(super) fn same_snapshot(a: &ProtoState, b: &ProtoState) -> bool {

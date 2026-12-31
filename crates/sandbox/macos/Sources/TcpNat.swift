@@ -99,6 +99,15 @@ final class TcpNat: @unchecked Sendable {
         for key in Array(flows.keys) { closeFlow(key) }
     }
 
+    /// Terminate any active TCP flows whose destination became blocked after a
+    /// host interface or VPN policy update.
+    func revokeBlockedFlows(using filter: IpFilter) {
+        for (key, flow) in flows where filter.isBlocked(key.dstIp) {
+            sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq)
+            closeFlow(key)
+        }
+    }
+
     private func startRetransmitTimer() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .milliseconds(Self.timerIntervalMs), repeating: .milliseconds(Self.timerIntervalMs))

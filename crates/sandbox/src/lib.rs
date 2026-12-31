@@ -173,10 +173,18 @@ impl SandboxManager {
     }
 
     /// Load `config.toml` (migrating legacy `sandbox.toml` if needed) and
-    /// surface mount/resource validation diagnostics in `problems`.
+    /// surface mount/resource validation diagnostics in `problems`. If an
+    /// existing sandbox disk is present while `config.toml` is missing, fail
+    /// closed to `NetworkMode::Offline` so an offline sandbox never silently
+    /// regains networking.
     pub fn load_config(&self) -> (SandboxConfig, Vec<String>) {
-        let _ = self.active_state();
-        let (cfg, mut problems) = SandboxConfig::load(&self.paths.config_file());
+        let active = self.active_state().ok();
+        let cfg_file = self.paths.config_file();
+        let (mut cfg, mut problems) = SandboxConfig::load(&cfg_file);
+        if !cfg_file.is_file() && has_existing_disk(&self.paths, active.as_ref()) {
+            cfg.network = NetworkMode::Offline;
+            problems.push("sandbox config.toml is missing for an existing disk; failing closed to offline".into());
+        }
         for mount in &cfg.mounts {
             if let Err(err) = mounts::validate_mount(mount, &self.paths) {
                 problems.push(format!("mount '{}': {err}", mount.guest_name));
@@ -185,9 +193,32 @@ impl SandboxManager {
         (cfg, problems)
     }
 
+    /// Reload the latest saved `config.toml` before applying a partial patch,
+    /// refusing to overwrite unreadable or malformed settings.
+    pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
+        let active = self.active_state().ok();
+        match SandboxConfig::load_strict(&self.paths.config_file())? {
+            Some(cfg) => Ok(cfg),
+            None => {
+                let mut cfg = SandboxConfig::default();
+                if has_existing_disk(&self.paths, active.as_ref()) {
+                    cfg.network = NetworkMode::Offline;
+                }
+                Ok(cfg)
+            }
+        }
+    }
+
     /// Validate and persist `config.toml` atomically with private permissions.
     pub fn save_config(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
         config.validate(&self.paths)?;
+        config.save(&self.paths.config_file())
+    }
+
+    /// Persist `config.toml` after validating scalar fields only (used when
+    /// removing stale/inaccessible mounts so unrelated offline paths don't block cleanup).
+    pub fn save_config_scalars_only(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+        config.validate_scalars()?;
         config.save(&self.paths.config_file())
     }
 
@@ -236,8 +267,20 @@ impl SandboxManager {
             state.save(&self.paths.active_state_file())?;
             return Ok(self.status());
         }
+        let gens = instance::find_existing_generations(&self.paths.instance_root());
+        let max_gen = gens.last().copied().unwrap_or(0);
+        // Persist the high-water generation counter BEFORE deleting any dir so
+        // a mid-reset crash can never reuse an earlier generation number.
+        let floor = max_gen.saturating_add(1).max(1);
+        if state.next_generation < floor {
+            state.next_generation = floor;
+            state.save(&self.paths.active_state_file())?;
+        }
         if let Some(dir) = state.active_dir(&self.paths) {
             remove_generation_files(&dir, state.legacy_dir.is_some())?;
+        }
+        for gen_id in gens {
+            remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
         }
         state.active_generation = None;
         state.legacy_dir = None;
@@ -249,12 +292,20 @@ impl SandboxManager {
 
     fn wipe_orphaned_generations(&self) -> Result<SandboxStatus, SandboxError> {
         let gens = instance::find_existing_generations(&self.paths.instance_root());
+        let next_generation = gens.last().copied().unwrap_or(0).saturating_add(1).max(1);
+        let mut recovery = ActiveState {
+            next_generation,
+            active_generation: gens.last().copied(),
+            intent: gens.last().copied().map(|g| LifecycleIntent::Resetting { generation: g, public_key: None }),
+            ..ActiveState::default()
+        };
+        recovery.save(&self.paths.active_state_file())?;
         for gen_id in &gens {
             remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
         }
-        let next_generation = gens.last().copied().unwrap_or(0).saturating_add(1).max(1);
-        let fresh = ActiveState { next_generation, ..ActiveState::default() };
-        fresh.save(&self.paths.active_state_file())?;
+        recovery.active_generation = None;
+        recovery.intent = None;
+        recovery.save(&self.paths.active_state_file())?;
         Ok(self.status())
     }
 
@@ -277,6 +328,15 @@ impl SandboxManager {
         let (canonical, name) = config::validate_clone_source(host_folder, &self.paths, project_name)?;
         self.provider.clone_project(&canonical, &name, target)
     }
+}
+
+fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
+    if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| SandboxPaths::disk_image_in(&d).is_file()) {
+        return true;
+    }
+    instance::find_existing_generations(&paths.instance_root())
+        .into_iter()
+        .any(|g| SandboxPaths::disk_image_in(&paths.generation_dir(g)).is_file())
 }
 
 fn remove_generation_files(dir: &std::path::Path, is_legacy: bool) -> Result<(), SandboxError> {

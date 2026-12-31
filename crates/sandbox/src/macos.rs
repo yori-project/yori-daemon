@@ -170,6 +170,7 @@ impl MacOsVirtualizationProvider {
         deadline: Instant,
     ) -> Result<SandboxStatus, SandboxError> {
         while Instant::now() < deadline {
+            self.check_cancelled()?;
             if let Some(reply) = self.query_live_in(dir, state) {
                 if reply.phase == "running" && reply.endpoint().is_some() {
                     return Ok(self.status_from_reply(&reply));
@@ -266,7 +267,12 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
         let generation = state.active_generation.unwrap_or_else(|| state.allocate_generation());
         let dir = state.active_dir(&self.paths).unwrap_or_else(|| self.paths.generation_dir(generation));
-        let fresh_generation = !SandboxPaths::disk_image_in(&dir).is_file();
+        let already_fresh = state.enrolled_public_key.is_none()
+            && matches!(
+                state.intent,
+                Some(LifecycleIntent::Starting { generation: g, fresh_generation: true }) if g == generation
+            );
+        let fresh_generation = already_fresh || !SandboxPaths::disk_image_in(&dir).is_file();
         self.check_cancelled()?;
         state.intent = Some(LifecycleIntent::Starting { generation, fresh_generation });
         state.save(&self.paths.active_state_file())?;

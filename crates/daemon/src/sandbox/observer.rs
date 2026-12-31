@@ -84,7 +84,9 @@ impl Daemon {
             let ep_key = endpoint_auth_key(generation, &ep);
             let should_spawn = {
                 let mut s = self.sandbox.state.lock().unwrap();
-                if s.auth_in_flight.as_deref() == Some(ep_key.as_str())
+                let backing_off = s.auth_retry_after.is_some_and(|until| std::time::Instant::now() < until);
+                if backing_off
+                    || s.auth_in_flight.as_deref() == Some(ep_key.as_str())
                     || s.auth_failed_endpoint.as_deref() == Some(ep_key.as_str())
                 {
                     false

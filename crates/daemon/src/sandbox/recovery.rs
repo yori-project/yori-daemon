@@ -3,12 +3,41 @@
 use super::trust::{check_existing_disk_identity, persisted_key};
 use super::worker::EnrollRequest;
 use crate::Daemon;
+use crate::config::Launch;
 use crate::log::log;
 use anyhow::{Result, bail};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxEndpoint, SandboxManager, SandboxPhase};
+use std::time::{Duration, Instant};
+use yori_sandbox::{
+    ActiveState, LifecycleIntent, OperationOutcome, SandboxEndpoint, SandboxManager, SandboxPaths, SandboxPhase,
+};
+
+const ADOPTED_AUTH_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 
 impl Daemon {
+    /// Resolve daemon sandbox paths, ensuring scratch `YORI_HOME` daemons
+    /// never inherit or adopt the real desktop app/config sandbox installation.
+    pub(super) fn sandbox_paths(&self, home: &Path) -> SandboxPaths {
+        let is_process = matches!(self.config.launch, Launch::Process { .. });
+        let is_default_home = is_process && home == self.config.places.home.join(".yori");
+        let user_home = Some(self.config.places.home.clone());
+        let updater_dir = self.config.updater.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        let real_app_home =
+            cfg!(target_os = "macos").then(|| self.config.places.home.join("Library/Application Support/Yori"));
+        let real_cfg_home = env_path("XDG_CONFIG_HOME")
+            .map(|d| d.join("yori"))
+            .unwrap_or_else(|| self.config.places.home.join(".config/yori"));
+
+        let legacy_app_home = env_path("YORI_APP_HOME")
+            .filter(|p| is_default_home || !real_app_home.as_deref().is_some_and(|r| same_path(p, r)))
+            .or_else(|| is_default_home.then_some(real_app_home).flatten());
+        let legacy_config_home = env_path("YORI_CONFIG_HOME")
+            .filter(|p| is_default_home || !same_path(p, &real_cfg_home))
+            .or_else(|| is_default_home.then_some(real_cfg_home));
+        SandboxPaths::for_daemon(home.to_path_buf(), legacy_app_home, legacy_config_home, user_home, updater_dir)
+    }
+
     /// Seal sandbox workers, cancel in-flight downloads/launches, and wait
     /// briefly for any active blocking worker to unwind before normal daemon exit.
     pub async fn shutdown_sandbox(&self) {
@@ -229,8 +258,18 @@ impl Daemon {
             allow_legacy_adoption: active.legacy_dir.is_some(),
         };
         if let Err(err) = self.authenticate_and_enroll(&mgr, req).await {
-            self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, format!("{err:#}"));
+            let msg = format!("{err:#}");
+            if is_permanent_identity_conflict(&msg) {
+                self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, msg);
+            } else {
+                let mut s = self.sandbox.state.lock().unwrap();
+                s.auth_retry_after = Some(Instant::now() + ADOPTED_AUTH_RETRY_BACKOFF);
+                s.live.detail = Some(format!("retrying sandbox verification: {msg}"));
+                drop(s);
+                self.sandbox.tell();
+            }
         } else {
+            self.sandbox.state.lock().unwrap().auth_retry_after = None;
             let _ = self.refresh_sandbox_snapshot(&mgr).await;
             self.sandbox.tell();
         }
@@ -239,6 +278,30 @@ impl Daemon {
     fn record_adopted_auth_failure(&self, ep_key: String, phase: SandboxPhase, detail: String) {
         self.sandbox.state.lock().unwrap().auth_failed_endpoint = Some(ep_key);
         self.record_auth_failure(phase, detail);
+    }
+}
+
+fn is_permanent_identity_conflict(msg: &str) -> bool {
+    msg.contains("guest key changed")
+        || msg.contains("failed key proof-of-possession")
+        || msg.contains("collides with")
+        || msg.contains("host's own device key")
+        || msg.contains("corrupt sandbox identity")
+        || msg.contains("without a verified identity.json")
+        || msg.contains("reset is pending")
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
     }
 }
 

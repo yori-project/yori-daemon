@@ -133,6 +133,16 @@ final class VmState: @unchecked Sendable {
         self.errorMsg = nil
     }
 
+    func markNotReady() {
+        lock.lock()
+        defer { lock.unlock() }
+        self.pubkey = nil
+        self.fingerprint = nil
+        if self.phase == "running" {
+            self.phase = "starting"
+        }
+    }
+
     func markStopping() {
         lock.lock()
         defer { lock.unlock() }

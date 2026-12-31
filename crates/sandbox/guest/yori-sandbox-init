@@ -160,10 +160,10 @@ def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str,
     os.chown(YORI_HOME, pw.pw_uid, pw.pw_gid)
     os.chown(projects, pw.pw_uid, pw.pw_gid)
 
-    escaped_name = cfg["name"].replace("\\", "\\\\").replace('"', '\\"')
+    encoded_name = json.dumps(str(cfg.get("name", "Mac Sandbox")))
     cfg_file = os.path.join(YORI_HOME, "config.toml")
     with open(cfg_file, "w", encoding="utf-8") as f:
-        f.write(f'name = "{escaped_name}"\n\n[network]\nlisten = ["127.0.0.1"]\nannounce = false\nrelay = "off"\n')
+        f.write(f'name = {encoded_name}\n\n[network]\nlisten = ["127.0.0.1"]\nannounce = false\nrelay = "off"\n')
     os.chmod(cfg_file, 0o600)
     os.chown(cfg_file, pw.pw_uid, pw.pw_gid)
 

@@ -91,8 +91,8 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
         control.requestGuestShutdown()
     }
 
-    func cloneProject(projectName: String, bundlePath: String, isGit: Bool) -> GuestCloneReply {
-        control.cloneProject(projectName: projectName, bundlePath: bundlePath, isGit: isGit)
+    func cloneProject(projectName: String, bundlePath: String, isGit: Bool, expectedPubkey: String? = nil) -> GuestCloneReply {
+        control.cloneProject(projectName: projectName, bundlePath: bundlePath, isGit: isGit, expectedPubkey: expectedPubkey)
     }
 
     func listener(

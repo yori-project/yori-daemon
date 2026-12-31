@@ -169,12 +169,14 @@ def _validate_tar_member(member: tarfile.TarInfo) -> str | None:
         return f"unsupported special file in archive: {member.name}"
     return None
 
-
-def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES) -> str | None:
-    total = 0
+def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES, max_members: int = 200_000) -> str | None:
+    total, count = 0, 0
     try:
-        with tarfile.open(tmp_path, "r:gz") as tf:
-            for member in tf.getmembers():
+        with tarfile.open(tmp_path, "r|gz") as tf:
+            for member in tf:
+                count += 1
+                if count > max_members:
+                    return "archive exceeds file count limit"
                 err = _validate_tar_member(member)
                 if err:
                     return err
@@ -184,7 +186,6 @@ def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES) ->
     except (tarfile.TarError, OSError) as exc:
         return f"invalid archive: {exc}"
     return None
-
 
 def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd, run_as_yori: Callable) -> dict:
     err = _validate_tar_archive(tmp_path)
@@ -197,7 +198,6 @@ def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd, run
         shutil.rmtree(dest, ignore_errors=True)
         return {"ok": False, "error": res.stderr.strip() or "tar extract failed"}
     return {"ok": True, "guest_path": dest, "method": "copy"}
-
 
 def _dir_size_bytes(root: str, limit: int) -> int | None:
     total = 0

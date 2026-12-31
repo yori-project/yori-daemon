@@ -208,3 +208,61 @@ async fn concurrent_patch_configs_preserve_both_updates() {
     assert_eq!(final_state.config.cpus, 3);
     assert!(final_state.state_rev >= 2);
 }
+
+#[tokio::test]
+async fn patch_config_reloads_manual_toml_edits_and_remove_mount_works_with_inaccessible_siblings() {
+    let home = Scratch::new();
+    let p1 = Scratch::new();
+    let p2 = Scratch::new();
+    let daemon = daemon_in(&home).await;
+    let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+
+    // Add two mounts, then delete BOTH directories from disk.
+    let ServerMsg::Sandbox { reply: Reply::State(m1), .. } =
+        ask(&mut owner, Ask::AddMount { host_path: p1.0.display().to_string() }).await
+    else {
+        panic!("expected mount 1");
+    };
+    let name1 = m1.config.mounts[0].guest_name.clone();
+    let ServerMsg::Sandbox { reply: Reply::State(m2), .. } =
+        ask(&mut owner, Ask::AddMount { host_path: p2.0.display().to_string() }).await
+    else {
+        panic!("expected mount 2");
+    };
+    let name2 = m2.config.mounts[1].guest_name.clone();
+    drop(p1);
+    drop(p2);
+
+    // Removing the first stale mount must succeed even while the second is inaccessible.
+    let ServerMsg::Sandbox { reply: Reply::State(after1), .. } =
+        ask(&mut owner, Ask::RemoveMount { guest_name: name1 }).await
+    else {
+        panic!("expected first stale mount removal to succeed");
+    };
+    assert_eq!(after1.config.mounts.len(), 1);
+    let ServerMsg::Sandbox { reply: Reply::State(after2), .. } =
+        ask(&mut owner, Ask::RemoveMount { guest_name: name2 }).await
+    else {
+        panic!("expected second stale mount removal to succeed");
+    };
+    assert!(after2.config.mounts.is_empty());
+
+    // Manually edit config.toml to offline, then patch cpus: offline must be preserved.
+    let cfg_path = home.0.join("sandbox/config.toml");
+    let text = std::fs::read_to_string(&cfg_path).unwrap().replace("network = \"internet\"", "network = \"offline\"");
+    std::fs::write(&cfg_path, text).unwrap();
+    let ServerMsg::Sandbox { reply: Reply::State(patched), .. } = ask(
+        &mut owner,
+        Ask::PatchConfig(yori_proto::sandbox::ConfigPatch {
+            resource_mode: Some(yori_proto::sandbox::ResourceMode::Manual),
+            cpus: Some(2),
+            ..Default::default()
+        }),
+    )
+    .await
+    else {
+        panic!("expected patched state");
+    };
+    assert_eq!(patched.config.network, NetworkMode::Offline);
+    assert_eq!(patched.config.cpus, 2);
+}

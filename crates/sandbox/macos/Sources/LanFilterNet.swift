@@ -56,7 +56,11 @@ final class LanFilterNet: @unchecked Sendable {
             self?.sendIpv4(srcIp: srcIp, dstIp: dstIp, proto: proto, payload: seg) ?? false
         }
         pathMonitor.pathUpdateHandler = { [weak self] _ in
-            self?.filter = IpFilter()
+            guard let self else { return }
+            let next = IpFilter()
+            self.filter = next
+            self.tcpNat.revokeBlockedFlows(using: next)
+            self.revokeBlockedUdpFlows(using: next)
         }
         pathMonitor.start(queue: queue)
         startReading()
@@ -312,6 +316,14 @@ final class LanFilterNet: @unchecked Sendable {
             flow = created
         }
         _ = Darwin.send(flow.fd, body, body.count, 0)
+    }
+
+    private func revokeBlockedUdpFlows(using activeFilter: IpFilter) {
+        for (k, v) in udpFlows where activeFilter.isBlocked(k.dstIp) {
+            v.source?.cancel()
+            Darwin.close(v.fd)
+            udpFlows.removeValue(forKey: k)
+        }
     }
 
     private func pruneStaleUdp() {

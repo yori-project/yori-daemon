@@ -44,7 +44,19 @@ impl Daemon {
             let mut active = match m.active_state() {
                 Ok(a) => a,
                 Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::ResetDisk => {
-                    return Ok(());
+                    let gens = yori_sandbox::instance::find_existing_generations(&m.paths().instance_root());
+                    let max_gen = gens.last().copied().unwrap_or(0);
+                    let first_key = m.orphaned_generation_keys().into_iter().next();
+                    yori_sandbox::ActiveState {
+                        next_generation: max_gen.saturating_add(1).max(1),
+                        active_generation: gens.last().copied(),
+                        intent: gens
+                            .last()
+                            .copied()
+                            .map(|g| LifecycleIntent::Resetting { generation: g, public_key: first_key.clone() }),
+                        enrolled_public_key: first_key,
+                        ..yori_sandbox::ActiveState::default()
+                    }
                 }
                 Err(err) => return Err(anyhow::Error::from(err)),
             };
@@ -139,7 +151,7 @@ impl Daemon {
 
     async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
-        let mut next = self.sandbox.state.lock().unwrap().config.clone();
+        let mut next = self.load_latest_config_for_mutation(mgr).await?;
         if next.enabled == enabled {
             return Ok(());
         }

@@ -154,10 +154,10 @@ impl SandboxConfig {
         }
         if let Some(v) = value.get("name").and_then(toml::Value::as_str) {
             let trimmed = v.trim();
-            if !trimmed.is_empty() && trimmed.len() <= 64 {
+            if !trimmed.is_empty() && trimmed.len() <= 64 && !trimmed.chars().any(char::is_control) {
                 self.name = trimmed.to_string();
             } else {
-                problems.push("sandbox.toml: name must be 1..=64 characters".into());
+                problems.push("sandbox.toml: name must be 1..=64 printable characters".into());
             }
         }
     }
@@ -222,6 +222,22 @@ impl SandboxConfig {
         }
     }
 
+    /// Load `sandbox.toml` strictly for mutating patches: returns `Ok(None)`
+    /// when the file does not exist, and refuses unreadable or malformed files
+    /// so partial updates never overwrite user edits with fallback defaults.
+    pub fn load_strict(path: &Path) -> Result<Option<Self>, SandboxError> {
+        let text = match fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(SandboxError::Config(format!("could not read {}: {err}", path.display()))),
+        };
+        let (cfg, problems) = Self::parse(&text);
+        if let Some(first) = problems.into_iter().next() {
+            return Err(SandboxError::Config(format!("refusing to overwrite invalid config.toml ({first})")));
+        }
+        Ok(Some(cfg))
+    }
+
     /// Serialize and atomically persist `sandbox.toml` with private permissions.
     pub fn save(&self, path: &Path) -> Result<(), SandboxError> {
         let encoded = toml::to_string_pretty(self)
@@ -229,11 +245,11 @@ impl SandboxConfig {
         atomic_write_private(path, encoded.as_bytes())
     }
 
-    /// Validate mounts and resource limits against host paths at every boundary
-    /// (loaded files, RPC mutations, and provider launches).
-    pub fn validate(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
-        if self.name.trim().is_empty() || self.name.len() > 64 {
-            return Err(SandboxError::Config("sandbox name must be 1..=64 characters".into()));
+    /// Validate scalar settings and mount name uniqueness without checking
+    /// host mount accessibility (used when removing stale/inaccessible mounts).
+    pub fn validate_scalars(&self) -> Result<(), SandboxError> {
+        if self.name.trim().is_empty() || self.name.len() > 64 || self.name.chars().any(char::is_control) {
+            return Err(SandboxError::Config("sandbox name must be 1..=64 printable characters".into()));
         }
         if !(MIN_CPUS..=MAX_CPUS).contains(&self.cpus) {
             return Err(SandboxError::Config(format!("sandbox cpus must be in {MIN_CPUS}..={MAX_CPUS}")));
@@ -251,10 +267,19 @@ impl SandboxConfig {
         }
         let mut seen_names = BTreeSet::new();
         for mount in &self.mounts {
-            validate_mount(mount, paths)?;
             if !seen_names.insert(mount.guest_name.clone()) {
                 return Err(SandboxError::Config(format!("duplicate mount name '{}'", mount.guest_name)));
             }
+        }
+        Ok(())
+    }
+
+    /// Validate mounts and resource limits against host paths at every boundary
+    /// (loaded files, RPC mutations, and provider launches).
+    pub fn validate(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
+        self.validate_scalars()?;
+        for mount in &self.mounts {
+            validate_mount(mount, paths)?;
         }
         Ok(())
     }
