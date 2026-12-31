@@ -18,8 +18,9 @@ pub enum Ask {
     /// Start a long-running lifecycle operation, optionally bound to an
     /// `expected_generation` confirmed by the user.
     Action { kind: OperationKind, expected_generation: Option<u64> },
-    /// Validate and add a host project folder mount.
-    AddMount { host_path: String },
+    /// Validate and add a host project folder mount, optionally bound to an
+    /// `expected_generation` (`Some(0)` expects no active generation yet).
+    AddMount { host_path: String, expected_generation: Option<u64> },
     /// Remove a mounted host folder by guest name.
     RemoveMount { guest_name: String, expected_host_path: Option<String> },
     /// Clone a host project folder into the running sandbox's isolated disk.

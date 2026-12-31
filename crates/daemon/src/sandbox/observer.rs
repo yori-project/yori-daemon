@@ -153,7 +153,7 @@ impl Daemon {
         };
         let m = mgr.clone();
         let loaded = tokio::task::spawn_blocking(move || {
-            let (active, recovery_err) = match m.active_state() {
+            let (active, recovery_err) = match m.inspect_active_state() {
                 Ok(a) => (a, None),
                 Err(yori_sandbox::SandboxError::RecoveryRequired(why)) => (ActiveState::default(), Some(why)),
                 Err(_) => (ActiveState::default(), None),
@@ -180,15 +180,11 @@ impl Daemon {
             .map(|a| a.public_key);
         let has_mounts = !loaded.config.mounts.is_empty();
         let adopt = self.apply_refreshed_state(loaded, current_host_key, trust_matches_key);
-        let legacy_key = self.sandbox.state.lock().unwrap().legacy_sandbox_key;
-        if legacy_key.is_some_and(|k| self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false))
-        {
-            self.sandbox
-                .state
-                .lock()
-                .unwrap()
-                .migration_problems
-                .retain(|p| !p.contains("host device or session-member"));
+        let warn_key = self.sandbox.state.lock().unwrap().host_grant_warning_key;
+        if warn_key.is_some_and(|k| self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false)) {
+            let mut s = self.sandbox.state.lock().unwrap();
+            s.migration_problems.retain(|p| !p.contains("host device or session-member"));
+            s.host_grant_warning_key = None;
         }
         if has_mounts {
             self.spawn_mount_diagnostics_probe(mgr.clone());

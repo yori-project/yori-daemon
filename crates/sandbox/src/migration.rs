@@ -8,8 +8,11 @@ use crate::provider::SandboxError;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Idempotently adopt or import a legacy v0.2.x sandbox into `YORI_HOME/sandbox/`.
-pub fn ensure_migrated_state(
+/// Read-only inspection of durable instance state (or detected legacy v0.2.x
+/// instance) without writing `active.json` or importing `sandbox.toml`.
+/// Safe for passive snapshots, status queries, and stopping a live legacy VM
+/// even while a malformed legacy `sandbox.toml` blocks config import.
+pub fn inspect_active_state(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
 ) -> Result<ActiveState, SandboxError> {
@@ -19,11 +22,55 @@ pub fn ensure_migrated_state(
         return Ok(existing);
     }
     check_no_orphaned_generations(paths)?;
+    Ok(match detect_legacy_instance(paths, is_legacy_live)? {
+        Some(dir) => legacy_active_state(dir),
+        None => ActiveState::default(),
+    })
+}
+
+/// Read-only diagnostic when a legacy `sandbox.toml` exists without an imported
+/// `config.toml` yet and fails validation/parsing.
+pub fn pending_legacy_config_problem(paths: &SandboxPaths) -> Option<String> {
+    if inspect_path_kind(&paths.config_file(), false).ok().unwrap_or(true) {
+        return None;
+    }
+    let legacy_cfg = paths.legacy_config_file()?;
+    if !inspect_path_kind(&legacy_cfg, false).ok().unwrap_or(false) {
+        return None;
+    }
+    let loaded = SandboxConfig::load_detailed(&legacy_cfg);
+    (!loaded.problems.is_empty()).then(|| {
+        format!("legacy sandbox config {} could not be imported: {}", legacy_cfg.display(), loaded.problems.join("; "))
+    })
+}
+
+/// Idempotently adopt or import a legacy v0.2.x sandbox into `YORI_HOME/sandbox/`.
+pub fn ensure_migrated_state(
+    paths: &SandboxPaths,
+    is_legacy_live: impl Fn(&Path) -> bool,
+) -> Result<ActiveState, SandboxError> {
+    let active_path = paths.active_state_file();
+    if let Some(existing) = ActiveState::load(&active_path)? {
+        validate_persisted_legacy_dir(&existing, paths)?;
+        import_legacy_config_if_needed(paths, existing.legacy_dir.is_some())?;
+        return Ok(existing);
+    }
+    check_no_orphaned_generations(paths)?;
     let legacy_dir = detect_legacy_instance(paths, is_legacy_live)?;
     import_legacy_config_if_needed(paths, legacy_dir.is_some())?;
     match legacy_dir {
         Some(dir) => adopt_legacy_instance(paths, dir, &active_path),
         None => Ok(ActiveState::default()),
+    }
+}
+
+fn legacy_active_state(legacy_dir: PathBuf) -> ActiveState {
+    ActiveState {
+        format: InstanceFormat::LegacyDirectBoot,
+        active_generation: Some(1),
+        next_generation: 2,
+        legacy_dir: Some(legacy_dir),
+        ..ActiveState::default()
     }
 }
 
@@ -159,13 +206,7 @@ fn adopt_legacy_instance(
         SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() }
             .save(&paths.config_file())?;
     }
-    let state = ActiveState {
-        format: InstanceFormat::LegacyDirectBoot,
-        active_generation: Some(1),
-        next_generation: 2,
-        legacy_dir: Some(legacy_dir),
-        ..ActiveState::default()
-    };
+    let state = legacy_active_state(legacy_dir);
     state.save(active_path)?;
     Ok(state)
 }

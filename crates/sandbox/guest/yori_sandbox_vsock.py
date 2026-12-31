@@ -56,55 +56,37 @@ def get_or_open_udp(
 
 def pump_quic_bridge(vs: socket.socket, shutdown_event: threading.Event) -> None:
     sel, udp_by_port, lock, stop_local = selectors.DefaultSelector(), {}, threading.Lock(), threading.Event()
-
     def udp_reader() -> None:
         while not stop_local.is_set() and not shutdown_event.is_set():
-            try:
-                events = sel.select(timeout=0.2)
-            except OSError:
-                continue
+            try: events = sel.select(timeout=0.2)
+            except OSError: continue
             now = time.monotonic()
             for key, _ in events:
                 us, cport = key.fileobj, key.data
-                try:
-                    data = us.recv(MAX_DGRAM)
-                except OSError:
-                    continue
-                if not data:
-                    continue
+                try: data = us.recv(MAX_DGRAM)
+                except OSError: continue
+                if not data: continue
                 with lock:
-                    if cport in udp_by_port:
-                        udp_by_port[cport] = (us, now)
-                try:
-                    vs.sendall(struct.pack("!HH", cport, len(data)) + data)
-                except OSError:
-                    stop_local.set()
-                    return
-            with lock:
-                prune_idle_udp(sel, udp_by_port, now)
-
+                    if cport in udp_by_port: udp_by_port[cport] = (us, now)
+                try: vs.sendall(struct.pack("!HH", cport, len(data)) + data)
+                except OSError: stop_local.set(); return
+            with lock: prune_idle_udp(sel, udp_by_port, now)
     threading.Thread(target=udp_reader, daemon=True).start()
     try:
         while not stop_local.is_set() and not shutdown_event.is_set():
             hdr = read_exact(vs, 4)
-            if not hdr:
-                break
+            if not hdr: break
             cport, plen = struct.unpack("!HH", hdr)
             payload = read_exact(vs, plen) if 0 < plen <= MAX_DGRAM else None
-            if payload is None:
-                break
+            if payload is None: break
             us = get_or_open_udp(sel, udp_by_port, lock, cport)
             if us is not None:
-                try:
-                    us.send(payload)
-                except OSError:
-                    pass
+                try: us.send(payload)
+                except OSError: pass
     finally:
-        stop_local.set()
-        vs.close()
+        stop_local.set(); vs.close()
         with lock:
-            for us, _ in udp_by_port.values():
-                close_udp_entry(sel, us)
+            for us, _ in udp_by_port.values(): close_udp_entry(sel, us)
             udp_by_port.clear()
         sel.close()
 
@@ -120,26 +102,14 @@ def run_vsock_quic_bridge(shutdown_event: threading.Event, log: Callable[[str], 
             time.sleep(0.5)
 
 
-def handle_sync_clock(
-    epoch_sec: object,
-    log: Callable[[str], None],
-    now_fn: Callable[[], float] = time.time,
-    set_fn: Callable[[float], None] | None = None,
-) -> bool:
-    if isinstance(epoch_sec, bool) or not isinstance(epoch_sec, (int, float)):
-        return False
+def handle_sync_clock(epoch_sec: object, log: Callable[[str], None], now_fn: Callable[[], float] = time.time, set_fn: Callable[[float], None] | None = None) -> bool:
+    if isinstance(epoch_sec, bool) or not isinstance(epoch_sec, (int, float)): return False
     target = float(epoch_sec)
-    if not math.isfinite(target) or target < MIN_VALID_EPOCH:
-        return False
+    if not math.isfinite(target) or target < MIN_VALID_EPOCH: return False
     drift = target - float(now_fn())
-    if abs(drift) < CLOCK_SYNC_THRESHOLD_SECS:
-        return False
-    setter = set_fn or (lambda t: time.clock_settime(time.CLOCK_REALTIME, t))
-    try:
-        setter(target)
-    except OSError as exc:
-        log(f"clock sync failed: {exc}")
-        return False
+    if abs(drift) < CLOCK_SYNC_THRESHOLD_SECS: return False
+    try: (set_fn or (lambda t: time.clock_settime(time.CLOCK_REALTIME, t)))(target)
+    except OSError as exc: log(f"clock sync failed: {exc}"); return False
     log(f"clock synced (drift {drift:+.1f}s)")
     return True
 
@@ -205,14 +175,24 @@ def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, pop
     except OSError as exc: return {"ok": False, "error": f"clone publish failed: {exc}"}
     finally: shutil.rmtree(staging_root, ignore_errors=True)
 
-def _run_bounded(run_as_yori: Callable, cmd: list[str], deadline: float, on_line: Callable | None = None):
+def _safe_text(val: bytes | str | None) -> str:
+    if not val: return ""
+    raw = val if isinstance(val, bytes) else val.encode("utf-8", errors="surrogateescape")
+    return raw.decode("utf-8", errors="replace").strip()
+
+def _raw_output(val: bytes | str | None) -> bytes:
+    if not val: return b""
+    return val if isinstance(val, bytes) else val.encode("utf-8", errors="surrogateescape")
+
+def _run_bounded(run_as_yori: Callable, cmd: list[str], deadline: float, on_line: Callable | None = None, input_bytes: bytes | None = None):
     rem = deadline - time.monotonic()
-    if rem <= 0:
-        return type("Res", (), {"returncode": 124, "stdout": "", "stderr": "guest clone timed out"})()
-    try:
-        return run_as_yori(cmd, capture=True, timeout=rem, on_line=on_line) if on_line is not None else run_as_yori(cmd, capture=True, timeout=rem)
+    if rem <= 0: return type("Res", (), {"returncode": 124, "stdout": "", "stderr": "guest clone timed out"})()
+    kw = {"capture": True, "timeout": rem}
+    if on_line is not None: kw["on_line"] = on_line
+    if input_bytes is not None: kw["input_bytes"] = input_bytes
+    try: return run_as_yori(cmd, **kw)
     except TypeError:
-        return run_as_yori(cmd, capture=True)
+        return run_as_yori(cmd, capture=True, input_bytes=input_bytes) if input_bytes is not None else run_as_yori(cmd, capture=True)
 
 def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd | None, run_as_yori: Callable, deadline: float | None = None) -> dict:
     err = _validate_tar_archive(tmp_path)
@@ -222,19 +202,16 @@ def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd | No
         os.mkdir(staging, 0o755)
         if pw is not None: os.chown(staging, pw.pw_uid, pw.pw_gid)
         res = _run_bounded(run_as_yori, ["tar", "-xzf", tmp_path, "-C", staging], dl)
-        return None if res.returncode == 0 else (res.stderr.strip() or "tar extract failed")
+        return None if res.returncode == 0 else (_safe_text(res.stderr) or "tar extract failed")
     return _stage_and_publish(dest, pw, "copy", populate)
 
 def _dir_size_bytes(root: str, limit: int) -> int | None:
     total = 0
     for base, _, files in os.walk(root):
         for fname in files:
-            try:
-                total += max(0, os.lstat(os.path.join(base, fname)).st_size)
-            except OSError:
-                continue
-            if total > limit:
-                return None
+            try: total += max(0, os.lstat(os.path.join(base, fname)).st_size)
+            except OSError: continue
+            if total > limit: return None
     return total
 
 def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int, deadline: float, max_members: int = MAX_ARCHIVE_MEMBERS) -> tuple[int | None, str | None]:
@@ -251,7 +228,7 @@ def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int, deadline: 
             if total > limit: return "expanded git checkout exceeds 2 GiB limit"
         return None
     res = _run_bounded(run_as_yori, ["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], deadline, on_line=check_line)
-    if res.returncode != 0: return None, res.stderr.strip() or "failed to measure git checkout size"
+    if res.returncode != 0: return None, _safe_text(res.stderr) or "failed to measure git checkout size"
     if members == 0 and res.stdout:
         for line in res.stdout.splitlines():
             if err := check_line(line): return None, err
@@ -263,23 +240,38 @@ def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expande
     _, tree_err = _git_tree_bytes(staging, run_as_yori, max_expanded - git_bytes, deadline)
     if tree_err: return tree_err
     res = _run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "-C", staging, "checkout"], deadline)
-    if res.returncode != 0: return res.stderr.strip() or "git checkout failed"
+    if res.returncode != 0: return _safe_text(res.stderr) or "git checkout failed"
     return "expanded git checkout exceeds 2 GiB limit" if _dir_size_bytes(staging, max_expanded) is None else None
+
+def _build_branch_updates(refs_stdout: bytes | str | None, heads_stdout: bytes | str | None) -> bytes:
+    existing = {r for r in _raw_output(heads_stdout).split(b"\n") if r}
+    updates = []
+    for rec in _raw_output(refs_stdout).split(b"\n"):
+        if b" " not in rec: continue
+        oid, branch = rec.split(b" ", 1)
+        if branch and branch != b"HEAD" and branch not in existing:
+            updates.append(b"create refs/heads/" + branch + b"\x00" + oid + b"\x00")
+    return b"".join(updates)
+
+def _restore_bundle_branches(staging: str, run_as_yori: Callable, dl: float) -> str | None:
+    refs = _run_bounded(run_as_yori, ["git", "-C", staging, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", "refs/remotes/origin"], dl)
+    if refs.returncode != 0: return _safe_text(refs.stderr) or "git for-each-ref failed"
+    heads = _run_bounded(run_as_yori, ["git", "-C", staging, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], dl)
+    if heads.returncode != 0: return _safe_text(heads.stderr) or "git heads listing failed"
+    payload = _build_branch_updates(refs.stdout, heads.stdout)
+    if payload:
+        upd = _run_bounded(run_as_yori, ["git", "-C", staging, "update-ref", "--stdin", "-z"], dl, input_bytes=payload)
+        if upd.returncode != 0: return _safe_text(upd.stderr) or "git branch restore failed"
+    rem = _run_bounded(run_as_yori, ["git", "-C", staging, "remote", "remove", "origin"], dl)
+    return None if rem.returncode == 0 else (_safe_text(rem.stderr) or "git remote remove origin failed")
 
 def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.struct_passwd | None = None, max_expanded: int = MAX_CLONE_BYTES, deadline: float | None = None) -> dict:
     dl = deadline if deadline is not None else time.monotonic() + CLONE_DEADLINE_SECS
     def populate(staging: str) -> str | None:
         res = _run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], dl)
-        if res.returncode != 0: return res.stderr.strip() or "git clone failed"
+        if res.returncode != 0: return _safe_text(res.stderr) or "git clone failed"
         err = _checkout_git_within_budget(staging, run_as_yori, max_expanded, dl)
-        if err: return err
-        refs = _run_bounded(run_as_yori, ["git", "-C", staging, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/remotes/origin"], dl)
-        for line in (refs.stdout or "").splitlines() if refs.returncode == 0 else ():
-            parts = line.strip().split(" ", 1)
-            if len(parts) == 2 and parts[0] not in ("", "HEAD"):
-                _run_bounded(run_as_yori, ["git", "-C", staging, "branch", parts[0], parts[1]], dl)
-        _run_bounded(run_as_yori, ["git", "-C", staging, "remote", "remove", "origin"], dl)
-        return None
+        return err or _restore_bundle_branches(staging, run_as_yori, dl)
     return _stage_and_publish(dest, pw, "git", populate)
 
 def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:
@@ -351,6 +343,7 @@ def _dispatch_control_header(vs: socket.socket, header: dict, buf: bytes, runtim
         return False, buf
     tmp_path, buf = stream_to_disk(vs, buf, size, bool(header.get("is_git", True)))
     try: reply = handle_clone_project(header, tmp_path, runtime)
+    except Exception as exc: reply = {"ok": False, "error": _safe_text(f"guest clone failed: {exc}")}
     finally:
         if os.path.exists(tmp_path): os.unlink(tmp_path)
     with write_lock: vs.sendall((json.dumps(reply) + "\n").encode())
@@ -365,7 +358,10 @@ def serve_control_stream(vs: socket.socket, runtime: ControlRuntime, write_lock:
         buf += chunk
         while b"\n" in buf:
             raw_line, buf = buf.split(b"\n", 1)
-            keep_going, buf = _dispatch_control_header(vs, json.loads(raw_line.decode("utf-8")), buf, runtime, write_lock)
+            try: header = json.loads(raw_line.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError) as exc:
+                runtime.log(f"ignoring malformed control frame: {exc}"); continue
+            keep_going, buf = _dispatch_control_header(vs, header, buf, runtime, write_lock)
             if not keep_going: return
 
 

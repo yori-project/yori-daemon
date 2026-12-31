@@ -35,8 +35,12 @@ message SandboxAction {
 }
 
 // Validate and add a read-write host project mount; answered `SandboxState`.
+// `expected_generation`, when set, binds the mount to the confirmed sandbox
+// generation (`0` means no active generation yet) so an intervening reset
+// or replacement rejects stale folder-picker selections.
 message SandboxAddMount {
   string host_path = 1;
+  optional uint64 expected_generation = 2;
 }
 
 // Remove a mounted host folder by guest name; answered `SandboxState`.

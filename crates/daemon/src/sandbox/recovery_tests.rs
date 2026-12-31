@@ -1,0 +1,177 @@
+//! Unit tests for daemon sandbox reset fencing, legacy migration isolation,
+//! and startup crash/failure recovery.
+
+use crate::{Config, Daemon, Launch};
+use std::sync::Arc;
+use yori_net::DeviceKey;
+use yori_net::trust::Gives;
+
+#[test]
+fn wipe_stopped_generation_records_completed_outcome_atomically() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-wipe-atom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"disk").unwrap();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        active_operation: Some((7, yori_sandbox::OperationKind::ResetDisk)),
+        ..yori_sandbox::ActiveState::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+
+    let mgr = yori_sandbox::SandboxManager::for_host(paths);
+    let outcome =
+        yori_sandbox::OperationOutcome { id: 7, action: yori_sandbox::OperationKind::ResetDisk, ok: true, error: None };
+    mgr.wipe_stopped_generation_with_outcome(Some(1), Some(outcome.clone())).unwrap();
+    let after = mgr.active_state().unwrap();
+    assert!(after.active_generation.is_none() && after.intent.is_none() && after.active_operation.is_none());
+    assert_eq!(after.last_operation, Some(outcome));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn fenced_reset_for_gen1_never_sweeps_unconfirmed_gen2_orphan() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-fence-gen2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    for g in [1, 2] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
+    }
+    let active = yori_sandbox::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
+    active.save(&paths.active_state_file()).unwrap();
+
+    let mgr = yori_sandbox::SandboxManager::for_host(paths.clone());
+    let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
+    super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
+    let committed = mgr.active_state().unwrap();
+    assert!(
+        yori_sandbox::stop_extra_generations(&committed, &paths).is_empty(),
+        "fenced Resetting intent must not stop unconfirmed gen-2"
+    );
+    mgr.wipe_stopped_generation(Some(1)).unwrap();
+    assert!(!paths.generation_dir(1).exists(), "confirmed gen-1 must be wiped");
+    assert!(paths.generation_dir(2).join("disk.img").is_file(), "unconfirmed gen-2 must survive");
+    let after = mgr.active_state().unwrap();
+    assert_eq!(yori_sandbox::stop_extra_generations(&after, &paths), vec![2]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn legacy_sandbox_key_is_blocked_even_when_legacy_config_is_malformed() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-badcfg-block-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, app_home, cfg_home) = (root.join("yori"), root.join("app"), root.join("cfg"));
+    let legacy_inst = app_home.join("sandbox/default");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    std::fs::create_dir_all(&legacy_inst).unwrap();
+    std::fs::create_dir_all(&cfg_home).unwrap();
+    std::fs::write(cfg_home.join("sandbox.toml"), "cpus = [broken\n").unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let id = yori_sandbox::PersistedSandboxIdentity {
+        generation: 1,
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+    };
+    yori_sandbox::save_persisted_identity_at(&legacy_inst.join("state.json"), &id).unwrap();
+
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon
+        .write_trust(move |t| {
+            t.add_device(sb_key, "legacy-grant", yori_net::trust::Added::Pair, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let paths =
+        yori_sandbox::SandboxPaths::for_daemon(yori_home, Some(app_home), Some(cfg_home), Some(root.clone()), None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::for_host(paths));
+    assert!(mgr.active_state().is_err(), "malformed legacy config fails active_state");
+    daemon.reconcile_legacy_sandbox_classification(&mgr).await;
+    assert!(daemon.identity.trusted(&sb_key).is_none(), "legacy key must still be blocked despite malformed config");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn in_memory_legacy_sandbox_filters_non_loopback_addresses_and_relay() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-inmem-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    let legacy_key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(
+                legacy_key,
+                "Legacy Sandbox",
+                &["127.0.0.1:41234".into(), "10.0.0.5:4710".into()],
+                Gives::Owner,
+                1,
+            )?;
+            let relay = yori_net::relay::RelayAddress::parse("relay.example.org:8443").unwrap();
+            let _ = t.machine_relay_is(&legacy_key, Ok(relay));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    daemon.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(legacy_key);
+    let raw = daemon.store(|t| t.machine(&legacy_key).cloned()).unwrap().unwrap();
+    assert!(!raw.is_sandbox, "persisted flag remains false in trust.json");
+    let info = daemon.machine_info(&raw, None);
+    assert!(info.is_sandbox);
+    assert_eq!(info.addresses, vec!["127.0.0.1:41234".to_string()]);
+    assert!(info.relay.is_none());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn failed_reset_is_not_silently_completed_on_daemon_restart() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-fail-reset-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let gen1 = root.join("sandbox/instances/default/gen-1");
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"user-work-after-failed-reset").unwrap();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        active_operation: None,
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: None,
+            extra_public_keys: Vec::new(),
+            sweep_generations: Vec::new(),
+            orphan_only: false,
+        }),
+        last_operation: Some(yori_sandbox::OperationOutcome {
+            id: 3,
+            action: yori_sandbox::OperationKind::ResetDisk,
+            ok: false,
+            error: Some("stop failed".into()),
+        }),
+        ..Default::default()
+    };
+    active.save(&root.join("sandbox/instances/default/active.json")).unwrap();
+
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mgr = daemon.sandbox_manager().unwrap();
+    daemon.recover_sandbox_intent(&mgr).await;
+    assert!(gen1.join("disk.img").is_file(), "failed reset must NOT auto-wipe disk on restart");
+    assert!(matches!(
+        mgr.inspect_active_state().unwrap().intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { generation: 1, .. })
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -6821,10 +6821,15 @@ impl ::prost::Name for SandboxAction {
     }
 }
 /// Validate and add a read-write host project mount; answered `SandboxState`.
+/// `expected_generation`, when set, binds the mount to the confirmed sandbox
+/// generation (`0` means no active generation yet) so an intervening reset
+/// or replacement rejects stale folder-picker selections.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SandboxAddMount {
     #[prost(string, tag = "1")]
     pub host_path: ::prost::alloc::string::String,
+    #[prost(uint64, optional, tag = "2")]
+    pub expected_generation: ::core::option::Option<u64>,
 }
 impl ::prost::Name for SandboxAddMount {
     const NAME: &'static str = "SandboxAddMount";

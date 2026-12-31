@@ -48,7 +48,17 @@ impl SandboxSession {
 
     /// Validate and add a host project folder mount on this exact connection.
     pub async fn add_mount(&self, host_path: String) -> Result<State, Error> {
-        self.ask_state(Ask::AddMount { host_path }).await
+        self.add_mount_for_generation(host_path, None).await
+    }
+
+    /// Validate and add a host project folder mount bound to an
+    /// `expected_generation` on this exact connection.
+    pub async fn add_mount_for_generation(
+        &self,
+        host_path: String,
+        expected_generation: Option<u64>,
+    ) -> Result<State, Error> {
+        self.ask_state(Ask::AddMount { host_path, expected_generation }).await
     }
 
     /// Remove a host project folder mount on this exact connection.

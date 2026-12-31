@@ -30,7 +30,9 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
         ToDaemon::SandboxAction(a) => {
             req_op_kind(a.kind).map(|kind| Ask::Action { kind, expected_generation: a.expected_generation })
         }
-        ToDaemon::SandboxAddMount(m) => Ok(Ask::AddMount { host_path: m.host_path }),
+        ToDaemon::SandboxAddMount(m) => {
+            Ok(Ask::AddMount { host_path: m.host_path, expected_generation: m.expected_generation })
+        }
         ToDaemon::SandboxRemoveMount(m) => {
             Ok(Ask::RemoveMount { guest_name: m.guest_name, expected_host_path: m.expected_host_path })
         }
@@ -55,9 +57,10 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
             kind: wire_op_kind(*kind).into(),
             expected_generation: *expected_generation,
         }),
-        Ask::AddMount { host_path } => {
-            ToDaemon::SandboxAddMount(wire::SandboxAddMount { host_path: host_path.clone() })
-        }
+        Ask::AddMount { host_path, expected_generation } => ToDaemon::SandboxAddMount(wire::SandboxAddMount {
+            host_path: host_path.clone(),
+            expected_generation: *expected_generation,
+        }),
         Ask::RemoveMount { guest_name, expected_host_path } => ToDaemon::SandboxRemoveMount(wire::SandboxRemoveMount {
             guest_name: guest_name.clone(),
             expected_host_path: expected_host_path.clone(),

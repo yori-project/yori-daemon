@@ -107,6 +107,7 @@ impl Daemon {
     }
 
     async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<()> {
+        let _cfg_guard = self.sandbox.config_lock.lock().await;
         let cfg = self.load_latest_config_for_mutation(mgr).await?;
         let _ = self.prepare_start_inputs(mgr).await?;
         let m = mgr.clone();
@@ -121,7 +122,8 @@ impl Daemon {
     ) -> Result<()> {
         let endpoint = status.endpoint.context("sandbox booted without reporting an endpoint")?;
         let m = mgr.clone();
-        let latest = tokio::task::spawn_blocking(move || m.active_state().map_err(anyhow::Error::from)).await??;
+        let latest =
+            tokio::task::spawn_blocking(move || m.inspect_active_state().map_err(anyhow::Error::from)).await??;
         let generation = latest.active_generation.unwrap_or(1);
         self.set_sandbox_progress(SandboxProgress::with_stage(
             ProgressStage::Authenticating,
@@ -169,7 +171,8 @@ impl Daemon {
             bail!("sandbox is not supported on this host");
         }
         let m = mgr.clone();
-        let active = tokio::task::spawn_blocking(move || m.active_state().map_err(anyhow::Error::from)).await??;
+        let active =
+            tokio::task::spawn_blocking(move || m.inspect_active_state().map_err(anyhow::Error::from)).await??;
         self.sandbox.state.lock().unwrap().active = active.clone();
         if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
             bail!("previous sandbox disk reset did not finish; run Reset disk to complete recovery");
@@ -251,11 +254,8 @@ impl Daemon {
         let stopped = tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
         {
             let mut s = self.sandbox.state.lock().unwrap();
-            s.live = stopped;
-            s.authenticated = None;
-            s.verified = None;
-            s.auth_failure = None;
-            s.auth_failed_endpoint = None;
+            (s.live, s.authenticated, s.verified, s.auth_failure, s.auth_failed_endpoint) =
+                (stopped, None, None, None, None);
             s.lifecycle_rev += 1;
         }
         self.sandbox.tell();
@@ -271,6 +271,7 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
+        self.preflight_before_image_download(&mgr).await?;
         self.do_sandbox_stop().await?;
         self.do_sandbox_start().await
     }

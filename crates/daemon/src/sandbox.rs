@@ -9,7 +9,10 @@ mod adopt;
 mod config_rpc;
 mod convert;
 mod observer;
+mod paths;
 mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 mod reset_state;
 #[cfg(test)]
 mod tests;
@@ -67,6 +70,7 @@ pub(super) struct SandboxRuntime {
     live: SandboxStatus,
     verified: Option<(String, String)>,
     legacy_sandbox_key: Option<PublicKey>,
+    host_grant_warning_key: Option<PublicKey>,
     authenticated: Option<AuthenticatedEndpoint>,
     last_live_verified: Option<std::time::Instant>,
     auth_failure: Option<(SandboxPhase, String)>,
@@ -101,6 +105,7 @@ impl Default for Sandbox {
                 live: SandboxStatus::off(),
                 verified: None,
                 legacy_sandbox_key: None,
+                host_grant_warning_key: None,
                 authenticated: None,
                 last_live_verified: None,
                 auth_failure: None,
@@ -250,7 +255,9 @@ impl Daemon {
             Ask::Watch => self.handle_watch_sandbox(conn, id).await.map(Some),
             Ask::SaveConfig(cfg) => self.handle_save_config(id, cfg).await.map(Some),
             Ask::PatchConfig(patch) => self.handle_patch_config(id, patch).await.map(Some),
-            Ask::AddMount { host_path } => self.handle_add_mount(id, host_path).await.map(Some),
+            Ask::AddMount { host_path, expected_generation } => {
+                self.handle_add_mount(id, host_path, expected_generation).await.map(Some)
+            }
             Ask::RemoveMount { guest_name, expected_host_path } => {
                 self.handle_remove_mount(id, guest_name, expected_host_path).await.map(Some)
             }

@@ -68,7 +68,7 @@ impl Daemon {
             let s = self.sandbox.state.lock().unwrap();
             (s.config.clone(), s.lifecycle_rev)
         };
-        let active = mgr.active_state().ok()?;
+        let active = mgr.inspect_active_state().ok()?;
         if active.active_generation.unwrap_or(1) != generation
             || matches!(active.intent, Some(LifecycleIntent::Resetting { .. }))
         {

@@ -182,7 +182,19 @@ def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: floa
     return subprocess.CompletedProcess(args, proc.returncode, "", err_buf.decode("utf-8", errors="replace"))
 
 
-def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = None, on_line=None) -> subprocess.CompletedProcess:
+def _decode_os_output(data: bytes | str | None) -> str:
+    if not data:
+        return ""
+    return data.decode("utf-8", errors="surrogateescape") if isinstance(data, bytes) else data
+
+
+def run_as_yori(
+    args: list[str],
+    capture: bool = False,
+    timeout: float | None = None,
+    on_line=None,
+    input_bytes: bytes | None = None,
+) -> subprocess.CompletedProcess:
     global _active_children
     pw = pwd.getpwnam(YORI_USER)
     env = {
@@ -198,18 +210,21 @@ def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = 
     with _child_lock:
         _active_children += 1
     try:
+        stdin = subprocess.PIPE if input_bytes is not None else None
         stdout = subprocess.PIPE if (capture or on_line is not None) else None
         stderr = subprocess.PIPE if (capture or on_line is not None) else None
-        proc = subprocess.Popen(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, stdout=stdout, stderr=stderr, text=(on_line is None))
+        proc = subprocess.Popen(
+            args, cwd=pw.pw_dir, env=env, preexec_fn=demote, stdin=stdin, stdout=stdout, stderr=stderr, text=False
+        )
         if on_line is not None:
             return _communicate_streamed(proc, args, timeout, on_line)
         try:
-            out, err = proc.communicate(timeout=timeout)
-            return subprocess.CompletedProcess(args, proc.returncode, out or "", err or "")
+            out, err = proc.communicate(input=input_bytes, timeout=timeout)
+            return subprocess.CompletedProcess(args, proc.returncode, _decode_os_output(out), _decode_os_output(err))
         except subprocess.TimeoutExpired:
             _kill_process_group(proc)
             out, err = proc.communicate()
-            return subprocess.CompletedProcess(args, 124, out or "", "guest command timed out")
+            return subprocess.CompletedProcess(args, 124, _decode_os_output(out), "guest command timed out")
     finally:
         with _child_lock:
             _active_children -= 1

@@ -390,9 +390,11 @@ class StagedArchiveCloneTests(unittest.TestCase):
     def test_clone_git_bundle_removes_temporary_origin_remote(self):
         import subprocess
 
-        def run_local(cmd, capture=True, timeout=None, on_line=None):
-            res = subprocess.run(cmd, check=False, capture_output=capture, text=True, timeout=timeout)
-            return res
+        def run_local(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
+            res = subprocess.run(cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout)
+            return subprocess.CompletedProcess(
+                cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
+            )
 
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "src")
@@ -443,6 +445,72 @@ class StagedArchiveCloneTests(unittest.TestCase):
             ).stdout.splitlines()
             self.assertIn("feature", branches2)
             self.assertGreaterEqual(len(branches2), 2)
+
+    def test_clone_git_bundle_handles_non_utf8_branch_and_aborts_on_cleanup_failure(self):
+        import json, socket, subprocess, threading
+        from unittest import mock
+
+        def run_local(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
+            res = subprocess.run(cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout)
+            return subprocess.CompletedProcess(
+                cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            os.makedirs(src)
+            for args in (
+                ["git", "-C", src, "init", "-q"],
+                ["git", "-C", src, "config", "user.email", "t@example.com"],
+                ["git", "-C", src, "config", "user.name", "T"],
+            ):
+                subprocess.run(args, check=True)
+            with open(os.path.join(src, "f.txt"), "w", encoding="utf-8") as f:
+                f.write("ok\n")
+            subprocess.run(["git", "-C", src, "add", "f.txt"], check=True)
+            subprocess.run(["git", "-C", src, "commit", "-q", "-m", "init"], check=True)
+            head = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], check=True, capture_output=True).stdout.strip()
+            non_utf8_ref = b"refs/heads/bad-\xff-branch"
+            subprocess.run(["git", "-C", src, "update-ref", os.fsdecode(non_utf8_ref), head.decode("ascii")], check=True)
+            bundle = os.path.join(tmp, "nonutf8.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "--all"], check=True)
+
+            dest = os.path.join(tmp, "cloned-nonutf8")
+            reply = vsock._clone_git_bundle(bundle, dest, run_local)
+            self.assertTrue(reply["ok"], reply)
+            raw_refs = subprocess.run(
+                ["git", "-C", dest, "for-each-ref", "--format=%(refname)", "refs/heads"],
+                check=True,
+                capture_output=True,
+            ).stdout.splitlines()
+            self.assertIn(non_utf8_ref, raw_refs)
+
+            # Failing remote removal must abort publication instead of publishing broken origin.
+            def fail_remote_rm(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
+                if "remote" in cmd and "remove" in cmd:
+                    return subprocess.CompletedProcess(cmd, 124, "", "guest clone timed out")
+                return run_local(cmd, capture=capture, timeout=timeout, on_line=on_line, input_bytes=input_bytes)
+
+            dest_fail = os.path.join(tmp, "cloned-fail")
+            reply_fail = vsock._clone_git_bundle(bundle, dest_fail, fail_remote_rm)
+            self.assertFalse(reply_fail["ok"])
+            self.assertFalse(os.path.exists(dest_fail))
+
+            # Unexpected exception inside handle_clone_project must send a failed reply, not kill control loop.
+            s1, s2 = socket.socketpair()
+            try:
+                rt = vsock.ControlRuntime(threading.Event(), "yori", run_local, lambda _: None)
+                with mock.patch.object(vsock, "handle_clone_project", side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")):
+                    keep, _ = vsock._dispatch_control_header(
+                        s1, {"cmd": "clone_project", "project_name": "demo", "size": 0, "is_git": True}, b"", rt, threading.Lock()
+                    )
+                self.assertTrue(keep)
+                resp = json.loads(s2.recv(4096).decode("utf-8").strip())
+                self.assertFalse(resp["ok"])
+                self.assertIn("guest clone failed", resp["error"])
+            finally:
+                s1.close()
+                s2.close()
 
 
 if __name__ == "__main__":

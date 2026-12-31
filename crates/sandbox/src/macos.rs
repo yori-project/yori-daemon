@@ -5,7 +5,7 @@ use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
-use crate::instance::{ActiveState, ensure_migrated_state};
+use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
 use crate::macos_helper::{
     SpawnedHelper, VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
     vm_lock_state_in,
@@ -57,6 +57,9 @@ impl MacOsVirtualizationProvider {
             .ok_or_else(|| SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()))
     }
 
+    fn inspect_state(&self) -> Result<ActiveState, SandboxError> {
+        inspect_active_state(&self.paths, is_vm_lock_held_in)
+    }
     fn load_state(&self) -> Result<ActiveState, SandboxError> {
         ensure_migrated_state(&self.paths, is_vm_lock_held_in)
     }
@@ -186,7 +189,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     }
 
     fn status(&self) -> SandboxStatus {
-        let state = match self.load_state() {
+        let state = match self.inspect_state() {
             Ok(s) => s,
             Err(SandboxError::RecoveryRequired(why)) => {
                 return SandboxStatus::with_phase(SandboxPhase::RecoveryRequired, why);
@@ -213,7 +216,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     }
 
     fn has_live_supervisor(&self) -> bool {
-        let Ok(state) = self.load_state() else { return false };
+        let Ok(state) = self.inspect_state() else { return false };
         let Some(dir) = state.active_dir(&self.paths) else { return false };
         self.query_live_in(&dir, &state).is_some() || vm_lock_state_in(&dir) != VmLockState::Unlocked
     }
@@ -222,7 +225,15 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         self.require_supported()?;
         config.validate(&self.paths)?;
         locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
-        crate::instance::validate_startable_state(&self.load_state()?, &self.paths)
+        let state = self.inspect_state()?;
+        crate::instance::validate_startable_state(&state, &self.paths)?;
+        if let Some(dir) = state.active_dir(&self.paths) {
+            crate::image::check_existing_disk_size(&SandboxPaths::disk_image_in(&dir), config.disk_gib)?;
+        }
+        match inspect_effective_base_image_quick(&self.paths) {
+            ImageStatus::Corrupt(why) => Err(SandboxError::ImageCorrupt(why)),
+            ImageStatus::Ready(_) | ImageStatus::Missing(_) => Ok(()),
+        }
     }
 
     fn ensure_base_image_with_progress(
@@ -233,11 +244,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         resolve_base_image(&self.paths, &self.cancelled, on_progress).map(Some)
     }
-
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
         self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, &mut |_| {})
     }
-
     fn start_with_progress(
         &self,
         config: &SandboxConfig,
@@ -264,7 +273,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        match self.load_state() {
+        match self.inspect_state() {
             Ok(state) => {
                 if let Some(dir) = state.active_dir(&self.paths) {
                     stop_supervisor_in(&dir, CONTROL_TIMEOUT)?;
@@ -287,11 +296,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         reset_state_in(&self.paths, state, CONTROL_TIMEOUT)?;
         Ok(self.status())
     }
-
     fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
         self.repair_base_image_with_progress(&mut |_| {})
     }
-
     fn repair_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
@@ -300,7 +307,6 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         download_signed_image_cancellable(&self.paths.image_dir(), &self.cancelled, on_progress)?;
         Ok(self.status())
     }
-
     fn clone_project(
         &self,
         host_folder: &Path,
@@ -385,7 +391,7 @@ impl MacOsVirtualizationProvider {
     }
     fn require_running_control_socket(&self) -> Result<(ActiveState, PathBuf, PathBuf), SandboxError> {
         let not_running = || SandboxError::NotRunning("start sandbox before cloning a project".into());
-        let state = self.load_state()?;
+        let state = self.inspect_state()?;
         let dir = state.active_dir(&self.paths).ok_or_else(not_running)?;
         let sock = SandboxPaths::control_socket_in(&dir);
         sock.exists().then_some((state, dir, sock)).ok_or_else(not_running)

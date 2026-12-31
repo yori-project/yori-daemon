@@ -2,10 +2,8 @@
 
 use super::trust::persisted_key;
 use crate::Daemon;
-use crate::config::Launch;
 use crate::log::log;
 use anyhow::{Result, bail};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use yori_sandbox::{
@@ -16,32 +14,6 @@ use yori_sandbox::{
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 
 impl Daemon {
-    /// Resolve daemon sandbox paths, ensuring scratch `YORI_HOME` daemons
-    /// never inherit or adopt the real desktop app/config sandbox installation.
-    pub(super) fn sandbox_paths(&self, home: &Path) -> SandboxPaths {
-        let user_home = Some(self.config.places.home.clone());
-        let updater_dir = self.config.updater.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-        if !matches!(self.config.launch, Launch::Process { .. }) {
-            // In-process scratch daemons stay strictly isolated under `home`
-            // and never inherit desktop or environment legacy sandbox paths.
-            return SandboxPaths::for_daemon(home.to_path_buf(), None, None, user_home, updater_dir);
-        }
-        let is_default_home = home == self.config.places.home.join(".yori");
-        let real_app_home =
-            cfg!(target_os = "macos").then(|| self.config.places.home.join("Library/Application Support/Yori"));
-        let real_cfg_home = env_path("XDG_CONFIG_HOME")
-            .map(|d| d.join("yori"))
-            .unwrap_or_else(|| self.config.places.home.join(".config/yori"));
-
-        let legacy_app_home = env_path("YORI_APP_HOME")
-            .filter(|p| is_default_home || !real_app_home.as_deref().is_some_and(|r| legacy_app_overlaps_real(p, r)))
-            .or_else(|| is_default_home.then_some(real_app_home).flatten());
-        let legacy_config_home = env_path("YORI_CONFIG_HOME")
-            .filter(|p| is_default_home || !legacy_cfg_overlaps_real(p, &real_cfg_home))
-            .or_else(|| is_default_home.then_some(real_cfg_home));
-        SandboxPaths::for_daemon(home.to_path_buf(), legacy_app_home, legacy_config_home, user_home, updater_dir)
-    }
-
     /// Seal sandbox workers, cancel in-flight downloads/launches, and wait
     /// briefly for any active blocking worker to unwind before normal daemon exit.
     /// Acquires `worker_lock` before `config_lock` to match `worker.rs`.
@@ -92,7 +64,7 @@ impl Daemon {
     /// Recover any interrupted operation or durable `LifecycleIntent` left
     /// behind by a crash or handover before this daemon started.
     pub(super) async fn recover_sandbox_intent(&self, mgr: &Arc<SandboxManager>) {
-        let mut active = match mgr.active_state() {
+        let mut active = match self.load_or_migrate_startup_state(mgr).await {
             Ok(a) => a,
             Err(e) => {
                 log!(self.config.log, "yori: sandbox state could not be read: {e}");
@@ -110,40 +82,47 @@ impl Daemon {
                 ok: false,
                 error: Some("daemon restarted while sandbox operation was in progress".into()),
             });
-            let _ = mgr.save_active_state(&active);
+            let _ =
+                self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from));
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
-            LifecycleIntent::Resetting {
-                generation,
-                public_key,
-                extra_public_keys,
-                sweep_generations: _,
-                orphan_only,
-            } => {
-                if !mgr.is_supported() {
-                    log!(self.config.log, "yori: deferring pending sandbox reset recovery on unsupported host");
+            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, orphan_only, .. } => {
+                let Some((op_id, action)) = reset_op else {
+                    log!(self.config.log, "yori: leaving incomplete sandbox reset in RecoveryRequired until confirmed");
                     return;
-                }
-                let res = self
-                    .finish_reset_intent(
-                        mgr,
-                        ResetRecovery {
-                            active,
-                            generation,
-                            public_key,
-                            extra_keys: extra_public_keys,
-                            orphan_only,
-                            reset_op,
-                        },
-                    )
-                    .await;
-                if let Some((op_id, action)) = reset_op {
-                    self.record_recovered_reset_outcome(mgr, op_id, action, res);
-                }
+                };
+                let reset = ResetRecovery {
+                    active,
+                    generation,
+                    public_key,
+                    extra_keys: extra_public_keys,
+                    orphan_only,
+                    reset_op,
+                };
+                let res = self.finish_reset_intent(mgr, reset).await;
+                self.record_recovered_reset_outcome(mgr, op_id, action, res);
             }
             LifecycleIntent::Starting { generation, fresh_generation } => {
                 self.finish_start_intent(mgr, active, generation, fresh_generation).await;
+            }
+        }
+    }
+
+    async fn load_or_migrate_startup_state(&self, mgr: &Arc<SandboxManager>) -> Result<ActiveState> {
+        let _cfg_guard = self.sandbox.config_lock.lock().await;
+        let (m, me) = (mgr.clone(), self.me.clone());
+        let migrated = tokio::task::spawn_blocking(move || {
+            let d = me.upgrade().ok_or_else(|| anyhow::anyhow!("daemon shutting down"))?;
+            d.sandbox.commit_disk_if_unsealed(|| m.active_state().map_err(anyhow::Error::from))
+        })
+        .await?;
+        match migrated {
+            Ok(a) => Ok(a),
+            Err(err) => {
+                log!(self.config.log, "yori: sandbox migration deferred: {err:#}");
+                let m = mgr.clone();
+                tokio::task::spawn_blocking(move || m.inspect_active_state().map_err(anyhow::Error::from)).await?
             }
         }
     }
@@ -153,7 +132,7 @@ impl Daemon {
     /// Blocks any persisted sandbox key from inbound host admission regardless
     /// of whether an outbound machine entry is still present.
     pub(super) async fn reconcile_legacy_sandbox_classification(&self, mgr: &Arc<SandboxManager>) {
-        let (key, is_legacy) = match mgr.active_state() {
+        let (key, is_legacy) = match mgr.inspect_active_state() {
             Ok(active) => (resolve_persisted_sandbox_key(&active, mgr.paths()), active.legacy_dir.is_some()),
             Err(_) => (yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()), true),
         };
@@ -188,9 +167,13 @@ impl Daemon {
         }
         let hex = key.fingerprint().hex();
         log!(self.config.log, "yori: sandbox key {hex} also has host trust; blocking inbound admission");
-        self.sandbox.state.lock().unwrap().migration_problems.push(format!(
-            "sandbox key {hex} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {hex}`"
-        ));
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.host_grant_warning_key = Some(*key);
+        if !s.migration_problems.iter().any(|p| p.contains("host device or session-member")) {
+            s.migration_problems.push(format!(
+                "sandbox key {hex} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {hex}`"
+            ));
+        }
     }
 
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
@@ -267,14 +250,14 @@ impl Daemon {
         action: yori_sandbox::OperationKind,
         res: Result<()>,
     ) {
-        let Ok(mut state) = mgr.active_state() else { return };
+        let Ok(mut state) = mgr.inspect_active_state() else { return };
         state.active_operation = None;
         state.next_operation_id = state.next_operation_id.max(op_id + 1);
         state.last_operation = Some(match res {
             Ok(()) => OperationOutcome { id: op_id, action, ok: true, error: None },
             Err(err) => OperationOutcome { id: op_id, action, ok: false, error: Some(err.to_string()) },
         });
-        let _ = mgr.save_active_state(&state);
+        let _ = self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&state).map_err(anyhow::Error::from));
     }
 
     /// Never commit `trust.json` without live QUIC proof-of-possession.
@@ -298,7 +281,7 @@ impl Daemon {
             return;
         }
         active.intent = None;
-        let _ = mgr.save_active_state(&active);
+        let _ = self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from));
     }
 }
 
@@ -325,53 +308,6 @@ impl ProgressRelay {
     }
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
-}
-
-fn legacy_app_overlaps_real(candidate: &Path, real_app_home: &Path) -> bool {
-    let probes = [
-        candidate.to_path_buf(),
-        candidate.join("sandbox"),
-        candidate.join("sandbox/default"),
-        candidate.join("sandbox/default/disk.img"),
-        candidate.join("sandbox/default/seed"),
-        candidate.join("sandbox/default/staging"),
-        candidate.join("sandbox/images/debian-arm64"),
-    ];
-    probes.iter().any(|p| path_inside_or_same(p, real_app_home))
-}
-
-fn legacy_cfg_overlaps_real(candidate: &Path, real_cfg_home: &Path) -> bool {
-    path_inside_or_same(candidate, real_cfg_home) || path_inside_or_same(&candidate.join("sandbox.toml"), real_cfg_home)
-}
-
-fn path_inside_or_same(path: &Path, dir: &Path) -> bool {
-    let dir_res = resolve_existing_prefix(dir);
-    let path_res = resolve_existing_prefix(path);
-    path_res == dir_res || path_res.starts_with(&dir_res)
-}
-
-fn resolve_existing_prefix(path: &Path) -> PathBuf {
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        return canon;
-    }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    while let Some(name) = cur.file_name() {
-        tail.push(name.to_os_string());
-        let Some(parent) = cur.parent() else { break };
-        if let Ok(mut resolved) = std::fs::canonicalize(parent) {
-            for part in tail.into_iter().rev() {
-                resolved.push(part);
-            }
-            return resolved;
-        }
-        cur = parent;
-    }
-    path.to_path_buf()
-}
-
 struct ResetRecovery {
     active: ActiveState,
     generation: u64,
@@ -389,11 +325,8 @@ fn resolve_persisted_sandbox_key(active: &ActiveState, paths: &SandboxPaths) -> 
 }
 
 fn peek_recoverable_reset_op(active: &ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {
-    if !supported || !matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
-        return None;
-    }
-    match active.active_operation {
-        Some((op_id, yori_sandbox::OperationKind::ResetDisk)) => Some((op_id, yori_sandbox::OperationKind::ResetDisk)),
-        _ => None,
-    }
+    (supported && matches!(active.intent, Some(LifecycleIntent::Resetting { .. })))
+        .then_some(active.active_operation)
+        .flatten()
+        .filter(|(_, k)| *k == yori_sandbox::OperationKind::ResetDisk)
 }

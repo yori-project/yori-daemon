@@ -324,3 +324,54 @@ fn malformed_legacy_config_fails_retryably_without_overwriting_destination() {
     assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn inspect_active_state_is_readonly_and_discovers_live_legacy_despite_malformed_config() {
+    let root = std::env::temp_dir().join(format!("yori-sb-ro-leg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (app_home, cfg_home) = (root.join("app-home"), root.join("cfg-home"));
+    let legacy_inst = app_home.join("sandbox/default");
+    fs::create_dir_all(&legacy_inst).unwrap();
+    fs::create_dir_all(&cfg_home).unwrap();
+    fs::write(legacy_inst.join("disk.img"), b"legacy-disk").unwrap();
+    fs::write(cfg_home.join("sandbox.toml"), "visibility = \"bad\"\n").unwrap();
+    let paths = SandboxPaths::for_daemon(
+        root.join("yori-home"),
+        Some(app_home),
+        Some(cfg_home.clone()),
+        Some(root.clone()),
+        None,
+    );
+
+    // Read-only inspection discovers the live legacy instance without writing files.
+    let inspected = inspect_active_state(&paths, |_| true).expect("must discover live legacy VM despite bad config");
+    assert_eq!(inspected.legacy_dir, Some(legacy_inst.clone()));
+    assert!(!paths.active_state_file().exists() && !paths.config_file().exists());
+
+    // Even if Stop persists active.json, ensure_migrated_state still blocks until legacy config is repaired.
+    inspected.save(&paths.active_state_file()).unwrap();
+    assert!(ensure_migrated_state(&paths, |_| false).is_err());
+    assert!(!paths.config_file().exists());
+
+    fs::write(cfg_home.join("sandbox.toml"), "network = \"offline\"\ncpus = 3\n").unwrap();
+    let migrated = ensure_migrated_state(&paths, |_| false).expect("retry imports repaired config");
+    assert_eq!(migrated.legacy_dir, Some(legacy_inst));
+    let (cfg, _) = SandboxConfig::load(&paths.config_file());
+    assert_eq!((cfg.network, cfg.cpus), (crate::config::NetworkMode::Offline, 3));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn check_existing_disk_size_rejects_shrink_without_mutating_disk() {
+    let root = std::env::temp_dir().join(format!("yori-sb-shrink-pre-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let disk = root.join("disk.img");
+    let f = fs::File::create(&disk).unwrap();
+    f.set_len(16 * 1024 * 1024 * 1024).unwrap();
+    let err = crate::image::check_existing_disk_size(&disk, 8).expect_err("shrinking 16 GiB to 8 GiB must fail");
+    assert!(err.to_string().contains("cannot shrink"), "unexpected error: {err}");
+    assert!(crate::image::check_existing_disk_size(&disk, 16).is_ok());
+    assert!(crate::image::check_existing_disk_size(&disk, 32).is_ok());
+    let _ = fs::remove_dir_all(&root);
+}

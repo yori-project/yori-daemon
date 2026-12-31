@@ -227,16 +227,25 @@ pub fn ensure_instance_disk(base_rootfs: &Path, disk_path: &Path, disk_gib: u64)
     })
 }
 
-fn resize_existing_disk(disk_path: &Path, target_bytes: u64, disk_gib: u64) -> Result<(), SandboxError> {
-    let current_bytes =
-        fs::metadata(disk_path).map_err(|e| SandboxError::Io(format!("stat existing disk: {e}")))?.len();
-    if target_bytes < current_bytes {
-        let current_gib = current_bytes.div_ceil(1024 * 1024 * 1024);
+/// Verify an existing VM disk is not larger than `disk_gib` without mutating it.
+pub(crate) fn check_existing_disk_size(disk_path: &Path, disk_gib: u64) -> Result<(), SandboxError> {
+    if !disk_path.is_file() {
+        return Ok(());
+    }
+    let current = fs::metadata(disk_path).map_err(|e| SandboxError::Io(format!("stat existing disk: {e}")))?.len();
+    if disk_gib * 1024 * 1024 * 1024 < current {
+        let current_gib = current.div_ceil(1024 * 1024 * 1024);
         return Err(SandboxError::Config(format!(
             "cannot shrink existing sandbox disk from {current_gib} GiB to {disk_gib} GiB; use Reset disk to recreate"
         )));
     }
-    if target_bytes > current_bytes {
+    Ok(())
+}
+
+fn resize_existing_disk(disk_path: &Path, target_bytes: u64, disk_gib: u64) -> Result<(), SandboxError> {
+    check_existing_disk_size(disk_path, disk_gib)?;
+    let current = fs::metadata(disk_path).map_err(|e| SandboxError::Io(format!("stat existing disk: {e}")))?.len();
+    if target_bytes > current {
         grow_sparse_file(disk_path, target_bytes, disk_gib)?;
     }
     Ok(())

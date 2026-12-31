@@ -152,7 +152,7 @@ impl Daemon {
         generation: u64,
         candidate: PublicKey,
     ) -> Result<ActiveState> {
-        let active = mgr.active_state().map_err(anyhow::Error::from)?;
+        let active = mgr.inspect_active_state().map_err(anyhow::Error::from)?;
         if active.active_generation.unwrap_or(1) != generation {
             bail!("sandbox generation changed during authentication");
         }

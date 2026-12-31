@@ -25,7 +25,7 @@ pub(super) fn load_active_for_operation(
     kind: yori_sandbox::OperationKind,
     expected_generation: Option<u64>,
 ) -> Result<ActiveState> {
-    match mgr.active_state() {
+    match mgr.inspect_active_state() {
         Ok(a) => Ok(a),
         Err(yori_sandbox::SandboxError::RecoveryRequired(_))
             if matches!(kind, yori_sandbox::OperationKind::ResetDisk | yori_sandbox::OperationKind::Stop)
@@ -83,7 +83,7 @@ pub(super) async fn persist_operation_outcome(
         if d.sandbox.is_sealed() {
             return Ok(());
         }
-        let mut active = match m.active_state() {
+        let mut active = match m.inspect_active_state() {
             Ok(a) => a,
             Err(yori_sandbox::SandboxError::RecoveryRequired(_))
                 if outcome.action == yori_sandbox::OperationKind::Stop && !m.paths().active_state_file().exists() =>
@@ -137,7 +137,7 @@ pub(super) struct PlannedReset {
 }
 
 pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
-    let mut active = match mgr.active_state() {
+    let mut active = match mgr.inspect_active_state() {
         Ok(a) => a,
         Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if !mgr.paths().active_state_file().exists() => {
             if !mgr.is_supported() {

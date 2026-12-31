@@ -36,7 +36,12 @@ impl Daemon {
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
-    pub(super) async fn handle_add_mount(&self, id: u64, host_path: String) -> Result<ServerMsg> {
+    pub(super) async fn handle_add_mount(
+        &self,
+        id: u64,
+        host_path: String,
+        expected_generation: Option<u64>,
+    ) -> Result<ServerMsg> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
@@ -47,6 +52,12 @@ impl Daemon {
         let saved = tokio::task::spawn_blocking(move || {
             let mut next = next;
             ensure_unsealed_daemon(&me)?;
+            if let Some(want) = expected_generation {
+                let actual = m.inspect_active_state()?.active_generation.unwrap_or(0);
+                if actual != want {
+                    anyhow::bail!("sandbox generation changed; refresh and retry mounting");
+                }
+            }
             next.add_mount(PathBuf::from(host_path), m.paths())?;
             validate_and_commit_config(&me, &m, next)
         })
@@ -76,7 +87,12 @@ impl Daemon {
 
     pub(super) async fn load_latest_config_for_mutation(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
         let m = mgr.clone();
-        tokio::task::spawn_blocking(move || m.load_config_for_mutation().map_err(anyhow::Error::from)).await?
+        let me = self.me.clone();
+        tokio::task::spawn_blocking(move || {
+            let d = ensure_unsealed_daemon(&me)?;
+            d.sandbox.commit_disk_if_unsealed(|| m.load_config_for_mutation().map_err(anyhow::Error::from))
+        })
+        .await?
     }
 
     pub(super) async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {

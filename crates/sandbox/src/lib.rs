@@ -35,7 +35,7 @@ pub use identity::{
 pub use image::{BaseImageLayout, ImageManifest, ImageStatus};
 pub use instance::{
     ACTIVE_STATE_SCHEMA, ActiveState, InstanceFormat, LifecycleIntent, OperationKind, OperationOutcome,
-    ensure_migrated_state,
+    ensure_migrated_state, inspect_active_state,
 };
 pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
@@ -169,6 +169,12 @@ impl SandboxManager {
         &self.paths
     }
 
+    /// Read-only inspection of durable instance state (or detected legacy
+    /// instance) without writing `active.json` or importing `sandbox.toml`.
+    pub fn inspect_active_state(&self) -> Result<ActiveState, SandboxError> {
+        inspect_active_state(&self.paths, macos_helper::is_vm_lock_held_in)
+    }
+
     /// Load (or adopt/migrate from legacy v0.2.x) the durable instance state.
     pub fn active_state(&self) -> Result<ActiveState, SandboxError> {
         ensure_migrated_state(&self.paths, macos_helper::is_vm_lock_held_in)
@@ -180,15 +186,18 @@ impl SandboxManager {
     }
 
     fn has_existing_disk_or_unknown(&self) -> bool {
-        self.active_state().map_or(true, |active| has_existing_disk(&self.paths, Some(&active)))
+        self.inspect_active_state().map_or(true, |active| has_existing_disk(&self.paths, Some(&active)))
     }
 
-    /// Read `config.toml` and fail-closed network policy without canonicalizing
-    /// configured mounts (never stalls startup or recovery on disconnected NFS).
+    /// Read `config.toml` and fail-closed network policy without mutating disk
+    /// or canonicalizing configured mounts (never stalls on disconnected NFS).
     pub fn load_config_fast(&self) -> (SandboxConfig, Vec<String>) {
         let cfg_file = self.paths.config_file();
         let loaded = SandboxConfig::load_detailed(&cfg_file);
         let (mut cfg, mut problems) = (loaded.config, loaded.problems);
+        if let Some(legacy_err) = instance::pending_legacy_config_problem(&self.paths) {
+            problems.push(legacy_err);
+        }
         if !loaded.has_network && self.has_existing_disk_or_unknown() {
             cfg.network = NetworkMode::Offline;
             let state = if cfg_file.is_file() { "omits network policy" } else { "is missing" };

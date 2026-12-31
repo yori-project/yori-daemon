@@ -41,7 +41,7 @@ impl SandboxManager {
     }
 
     fn load_state_for_wipe(&self, expected_generation: Option<u64>) -> Result<Option<ActiveState>, SandboxError> {
-        match self.active_state() {
+        match self.inspect_active_state() {
             Ok(s) => Ok(Some(s)),
             Err(SandboxError::RecoveryRequired(_)) if !self.paths.active_state_file().exists() => {
                 if matches!(expected_generation, Some(g) if g > 0) {

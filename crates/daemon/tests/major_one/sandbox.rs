@@ -86,11 +86,11 @@ async fn watch_save_config_and_mounts_round_trip_and_push_updates() {
         .await;
 
     // Adding a valid project mount succeeds; mounting `/` is rejected.
-    let bad = ask(&mut owner, Ask::AddMount { host_path: "/".into() }).await;
+    let bad = ask(&mut owner, Ask::AddMount { host_path: "/".into(), expected_generation: None }).await;
     assert!(matches!(bad, ServerMsg::Error { .. }), "expected mount rejection: {bad:?}");
 
     let ServerMsg::Sandbox { reply: Reply::State(mounted), .. } =
-        ask(&mut owner, Ask::AddMount { host_path: project.0.display().to_string() }).await
+        ask(&mut owner, Ask::AddMount { host_path: project.0.display().to_string(), expected_generation: None }).await
     else {
         panic!("expected mounted state");
     };
@@ -116,7 +116,7 @@ async fn concurrent_add_mounts_serialize_without_losing_updates() {
         let path = project.0.display().to_string();
         handles.push(tokio::spawn(async move {
             let mut client = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-            ask(&mut client, Ask::AddMount { host_path: path }).await
+            ask(&mut client, Ask::AddMount { host_path: path, expected_generation: None }).await
         }));
     }
     for handle in handles {
@@ -238,13 +238,13 @@ async fn patch_config_reloads_manual_toml_edits_and_remove_mount_works_with_inac
 
     // Add two mounts, then delete BOTH directories from disk.
     let ServerMsg::Sandbox { reply: Reply::State(m1), .. } =
-        ask(&mut owner, Ask::AddMount { host_path: p1.0.display().to_string() }).await
+        ask(&mut owner, Ask::AddMount { host_path: p1.0.display().to_string(), expected_generation: None }).await
     else {
         panic!("expected mount 1");
     };
     let name1 = m1.config.mounts[0].guest_name.clone();
     let ServerMsg::Sandbox { reply: Reply::State(m2), .. } =
-        ask(&mut owner, Ask::AddMount { host_path: p2.0.display().to_string() }).await
+        ask(&mut owner, Ask::AddMount { host_path: p2.0.display().to_string(), expected_generation: None }).await
     else {
         panic!("expected mount 2");
     };
@@ -362,4 +362,32 @@ async fn unsupported_restart_fails_without_clearing_enabled_config() {
         .await;
     let text = std::fs::read_to_string(&cfg_path).unwrap();
     assert!(text.contains("enabled = true"), "unsupported restart must not mutate enabled=true: {text}");
+}
+
+#[tokio::test]
+async fn add_mount_validates_expected_generation() {
+    let home = Scratch::new();
+    let proj = Scratch::new();
+    let gen1 = home.0.join("sandbox/instances/default/gen-1");
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"disk").unwrap();
+    std::fs::write(
+        home.0.join("sandbox/instances/default/active.json"),
+        r#"{"schema":1,"format":"legacy-direct-boot","next_generation":2,"active_generation":1}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.0.join("sandbox")).unwrap();
+    std::fs::write(home.0.join("sandbox/config.toml"), "network = \"offline\"\n").unwrap();
+
+    let daemon = daemon_in(&home).await;
+    let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let stale =
+        ask(&mut owner, Ask::AddMount { host_path: proj.0.display().to_string(), expected_generation: Some(2) }).await;
+    assert!(
+        matches!(stale, ServerMsg::Error { ref message, .. } if message.contains("generation changed")),
+        "expected stale generation error, got {stale:?}"
+    );
+    let ok =
+        ask(&mut owner, Ask::AddMount { host_path: proj.0.display().to_string(), expected_generation: Some(1) }).await;
+    assert!(matches!(ok, ServerMsg::Sandbox { reply: Reply::State(s), .. } if s.config.mounts.len() == 1));
 }
