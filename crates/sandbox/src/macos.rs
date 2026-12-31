@@ -345,14 +345,14 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             expected_generation: Some(req.target.generation),
             expected_pubkey: Some(persisted.public_key),
         };
-        let mut reply = None;
-        let handoff_res = before_transfer(&mut || {
-            reply = Some(send_request(&sock, &wire_req, CLONE_TIMEOUT));
-            Ok(())
-        });
+        let reply = crate::protocol::send_request_serialized(
+            &sock,
+            &wire_req,
+            (CONTROL_TIMEOUT, CLONE_TIMEOUT),
+            before_transfer,
+        );
         let _ = fs::remove_file(&bundle_path);
-        handoff_res?;
-        parse_clone_reply(reply.expect("handoff executed")?)
+        parse_clone_reply(reply?)
     }
 }
 

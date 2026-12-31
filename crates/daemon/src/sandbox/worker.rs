@@ -286,7 +286,8 @@ impl Daemon {
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.ensure_sandbox_unsealed()?;
         let wipe_mgr = mgr.clone();
-        tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(generation)).await??;
+        let expected_wipe = Some(generation.unwrap_or(0));
+        tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(expected_wipe)).await??;
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = None;
         s.auth_failure = None;

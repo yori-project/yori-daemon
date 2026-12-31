@@ -23,7 +23,7 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
 
     private let quicLock = NSLock()
     private let quicWriteLock = NSLock()
-    private var quicConn: VZVirtioSocketConnection?
+    private var quicConn: VsockManagedConn?
     private var quicWriteFd: Int32 = -1
 
     private let clientsLock = NSLock()
@@ -82,21 +82,10 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
         Darwin.close(udpFd)
         quicLock.lock()
         let oldConn = quicConn
-        let oldFd = quicWriteFd
         quicConn = nil
         quicWriteFd = -1
         quicLock.unlock()
-        if oldFd >= 0 {
-            Darwin.shutdown(oldFd, SHUT_RDWR)
-        }
-        if let oldConn {
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                guard let self else { oldConn.close(); return }
-                self.quicWriteLock.lock()
-                oldConn.close()
-                self.quicWriteLock.unlock()
-            }
-        }
+        oldConn?.shutdownAndClose(writeLock: quicWriteLock)
         control.shutdown()
     }
 
@@ -148,31 +137,19 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
     }
 
     private func acceptQuicConnection(_ connection: VZVirtioSocketConnection) {
-        let fd = connection.fileDescriptor
+        let managed = VsockManagedConn(connection)
         var tv = timeval(tv_sec: 1, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        _ = setsockopt(managed.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
         quicLock.lock()
         let oldConn = quicConn
-        let oldFd = quicWriteFd
-        quicConn = connection
-        quicWriteFd = fd
+        quicConn = managed
+        quicWriteFd = managed.fd
         quicLock.unlock()
-
-        if oldFd >= 0 {
-            Darwin.shutdown(oldFd, SHUT_RDWR)
-        }
-        if let oldConn {
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                guard let self else { oldConn.close(); return }
-                self.quicWriteLock.lock()
-                oldConn.close()
-                self.quicWriteLock.unlock()
-            }
-        }
+        oldConn?.shutdownAndClose(writeLock: quicWriteLock)
 
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            self?.pumpVsockToUdp(fd: fd, conn: connection)
+            self?.pumpVsockToUdp(managed: managed)
         }
     }
 
@@ -226,15 +203,22 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
                 quicWriteFd = -1
             }
             quicLock.unlock()
-            Darwin.shutdown(fd, SHUT_RDWR)
-            activeConn.close()
+            activeConn.shutdownAndClose(writeLock: quicWriteLock)
         }
     }
 
-    private func pumpVsockToUdp(fd: Int32, conn: VZVirtioSocketConnection) {
+    private func isQuicActive(_ managed: VsockManagedConn) -> Bool {
+        quicLock.lock()
+        defer { quicLock.unlock() }
+        return running && quicConn === managed
+    }
+
+    private func pumpVsockToUdp(managed: VsockManagedConn) {
+        defer { managed.readerExited() }
+        let fd = managed.fd
         var hdr = [UInt8](repeating: 0, count: 4)
         var body = [UInt8](repeating: 0, count: Self.maxDatagram)
-        while running {
+        while isQuicActive(managed) {
             guard readExact(fd: fd, into: &hdr, count: 4) else { break }
             let clientPort = (UInt16(hdr[0]) << 8) | UInt16(hdr[1])
             let payloadLen = (Int(hdr[2]) << 8) | Int(hdr[3])
@@ -255,11 +239,44 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
             }
         }
         quicLock.lock()
-        if quicConn === conn {
+        if quicConn === managed {
             quicConn = nil
             quicWriteFd = -1
         }
         quicLock.unlock()
+        managed.shutdownAndClose(writeLock: quicWriteLock)
+    }
+}
+
+/// Coordinates `VZVirtioSocketConnection.close()` so the underlying fd is never
+/// closed and reused while either the reader loop or an active writer still uses it.
+final class VsockManagedConn: @unchecked Sendable {
+    let conn: VZVirtioSocketConnection
+    let fd: Int32
+    private let readerGroup = DispatchGroup()
+    private let closeLock = NSLock()
+    private var closeScheduled = false
+
+    init(_ conn: VZVirtioSocketConnection) {
+        self.conn = conn
+        self.fd = conn.fileDescriptor
+        readerGroup.enter()
+    }
+
+    func readerExited() { readerGroup.leave() }
+
+    func shutdownAndClose(writeLock: NSLock) {
+        closeLock.lock()
+        let first = !closeScheduled
+        closeScheduled = true
+        closeLock.unlock()
+        guard first else { return }
+        if fd >= 0 { Darwin.shutdown(fd, SHUT_RDWR) }
+        readerGroup.notify(queue: DispatchQueue.global(qos: .utility)) { [conn] in
+            writeLock.lock()
+            conn.close()
+            writeLock.unlock()
+        }
     }
 }
 

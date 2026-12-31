@@ -320,7 +320,8 @@ fn inspect_path_kind(path: &Path, want_dir: bool) -> Result<bool, SandboxError> 
     }
 }
 
-fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
+/// Ensure a persisted `legacy_dir` belongs to this daemon home before reading it.
+pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
     let Some(legacy) = state.legacy_dir.as_deref() else { return Ok(()) };
     if paths.legacy_instance_dir().as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {
         return Ok(());

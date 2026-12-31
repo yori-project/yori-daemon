@@ -16,9 +16,8 @@ final class VsockControlChannel: @unchecked Sendable {
     /// Serializes all host->guest writes on `conn` so clock sync frames never
     /// interleave with a streaming clone archive or shutdown command.
     private let writeLock = NSLock()
-    private let queue = DispatchQueue(label: "yori.vm.vsock.ctrl")
 
-    private var conn: VZVirtioSocketConnection?
+    private var conn: VsockManagedConn?
     private var readyPubkey: String?
     private var pendingCloneSem: DispatchSemaphore?
     private var pendingCloneReply: GuestCloneReply?
@@ -43,17 +42,16 @@ final class VsockControlChannel: @unchecked Sendable {
         let sem = pendingCloneSem
         pendingCloneSem = nil
         lock.unlock()
-        if let oldConn {
-            closeAfterWriter(oldConn)
-        }
+        oldConn?.shutdownAndClose(writeLock: writeLock)
         sem?.signal()
         state.markNotReady()
     }
 
     func acceptConnection(_ connection: VZVirtioSocketConnection) {
+        let managed = VsockManagedConn(connection)
         lock.lock()
         let oldConn = conn
-        conn = connection
+        conn = managed
         readyPubkey = nil
         let replacedSem = pendingCloneSem
         if replacedSem != nil {
@@ -61,15 +59,12 @@ final class VsockControlChannel: @unchecked Sendable {
             pendingCloneSem = nil
         }
         lock.unlock()
-        if let oldConn {
-            closeAfterWriter(oldConn)
-        }
+        oldConn?.shutdownAndClose(writeLock: writeLock)
         replacedSem?.signal()
         state.markNotReady()
 
-        let fd = connection.fileDescriptor
-        queue.async { [weak self] in
-            self?.pumpReads(fd: fd, conn: connection)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.pumpReads(managed: managed)
         }
     }
 
@@ -154,7 +149,7 @@ final class VsockControlChannel: @unchecked Sendable {
     }
 
     private func streamCloneArchive(
-        target: VZVirtioSocketConnection,
+        target: VsockManagedConn,
         file: FileHandle,
         projectName: String,
         isGit: Bool,
@@ -174,12 +169,11 @@ final class VsockControlChannel: @unchecked Sendable {
 
         writeLock.lock()
         defer { writeLock.unlock() }
-        // Re-verify `target` is still the active connection while holding
-        // `writeLock`; `closeAfterWriter` never closes `target` until
-        // `writeLock` is released, eliminating fd-reuse races across writes.
+        // Re-verify `target` is still active under `writeLock`; `VsockManagedConn`
+        // never closes `target` until both `pumpReads` and `writeLock` release.
         lock.lock()
         let stillActive = running && (conn === target)
-        let fd = stillActive ? target.fileDescriptor : -1
+        let fd = stillActive ? target.fd : -1
         lock.unlock()
         guard stillActive, fd >= 0 else { return false }
 
@@ -206,7 +200,7 @@ final class VsockControlChannel: @unchecked Sendable {
 
     private func awaitCloneReply(
         sem: DispatchSemaphore,
-        conn activeConn: VZVirtioSocketConnection,
+        conn activeConn: VsockManagedConn,
         deadline: Date
     ) -> GuestCloneReply {
         let rem = deadline.timeIntervalSinceNow
@@ -225,7 +219,7 @@ final class VsockControlChannel: @unchecked Sendable {
         return reply ?? GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "empty guest clone reply")
     }
 
-    private func invalidateConnection(_ target: VZVirtioSocketConnection, error: String) {
+    private func invalidateConnection(_ target: VsockManagedConn, error: String) {
         var semToSignal: DispatchSemaphore?
         var closedActive = false
         lock.lock()
@@ -240,23 +234,10 @@ final class VsockControlChannel: @unchecked Sendable {
             }
         }
         lock.unlock()
-        closeAfterWriter(target)
+        target.shutdownAndClose(writeLock: writeLock)
         semToSignal?.signal()
         if closedActive {
             state.markNotReady()
-        }
-    }
-
-    private func closeAfterWriter(_ target: VZVirtioSocketConnection) {
-        let fd = target.fileDescriptor
-        if fd >= 0 {
-            Darwin.shutdown(fd, SHUT_RDWR)
-        }
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { target.close(); return }
-            self.writeLock.lock()
-            target.close()
-            self.writeLock.unlock()
         }
     }
 
@@ -280,14 +261,20 @@ final class VsockControlChannel: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard running, let activeConn = conn else { return -1 }
-        return activeConn.fileDescriptor
+        return activeConn.fd
     }
 
     private func currentFdForClockSync() -> Int32 {
         lock.lock()
         defer { lock.unlock() }
         guard running, pendingCloneSem == nil, let activeConn = conn else { return -1 }
-        return activeConn.fileDescriptor
+        return activeConn.fd
+    }
+
+    private func isConnectionActive(_ managed: VsockManagedConn) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running && conn === managed
     }
 
     private func setSendTimeout(fd: Int32, seconds: Int) {
@@ -295,10 +282,12 @@ final class VsockControlChannel: @unchecked Sendable {
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     }
 
-    private func pumpReads(fd: Int32, conn activeConn: VZVirtioSocketConnection) {
+    private func pumpReads(managed: VsockManagedConn) {
+        defer { managed.readerExited() }
+        let fd = managed.fd
         var lineBuf = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
-        while isRunning() {
+        while isConnectionActive(managed) {
             let n = Darwin.read(fd, &chunk, chunk.count)
             if n <= 0 { break }
             if lineBuf.count + n > Self.maxControlLine {
@@ -308,19 +297,13 @@ final class VsockControlChannel: @unchecked Sendable {
             while let nl = lineBuf.firstIndex(of: 0x0A) {
                 let line = lineBuf.subdata(in: lineBuf.startIndex..<nl)
                 lineBuf.removeSubrange(lineBuf.startIndex...nl)
-                handleGuestLine(line, from: activeConn)
+                handleGuestLine(line, from: managed)
             }
         }
-        invalidateConnection(activeConn, error: "guest control closed")
+        invalidateConnection(managed, error: "guest control closed")
     }
 
-    private func isRunning() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return running
-    }
-
-    private func handleGuestLine(_ data: Data, from activeConn: VZVirtioSocketConnection) {
+    private func handleGuestLine(_ data: Data, from activeConn: VsockManagedConn) {
         if let evt = try? JSONDecoder().decode(GuestReadyEvent.self, from: data) {
             if evt.event == "ready",
                let key = evt.pubkey, !key.isEmpty,

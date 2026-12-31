@@ -69,7 +69,9 @@ pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdenti
         &SandboxPaths::disk_image_in(input.dir),
         input.config.disk_gib,
     )?;
-    crate::image::stage_seed_dir_in(&SandboxPaths::seed_dir_in(input.dir), input.config, host)?;
+    let seed_dir = SandboxPaths::seed_dir_in(input.dir);
+    crate::image::stage_seed_dir_in(&seed_dir, input.config, host)?;
+    crate::image::verify_image_supports_seed_keys(&seed_dir, &input.image.version)?;
     write_launch_spec(input)
 }
 
@@ -127,10 +129,9 @@ pub struct LaunchSpec {
 
 pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageStatus {
     match inspect_base_image_quick(&paths.image_dir()) {
-        ImageStatus::Missing(_) => match paths.legacy_image_dir() {
-            Some(legacy) => inspect_base_image_quick(&legacy),
-            None => inspect_base_image_quick(&paths.image_dir()),
-        },
+        ImageStatus::Missing(why) => {
+            paths.legacy_image_dir().map_or(ImageStatus::Missing(why), |l| inspect_base_image_quick(&l))
+        }
         other => other,
     }
 }
@@ -248,20 +249,21 @@ pub(crate) fn supervisor_matches_state(reply: &ControlResponse, state: &ActiveSt
 }
 
 pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
-    if is_legacy {
-        for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
-            let p = dir.join(rel);
-            match fs::remove_file(&p) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
-            }
-        }
-        return Ok(());
+    if !is_legacy {
+        return dir
+            .exists()
+            .then(|| fs::remove_dir_all(dir))
+            .transpose()
+            .map(|_| ())
+            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())));
     }
-    if dir.exists() {
-        fs::remove_dir_all(dir)
-            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))?;
+    for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
+        let p = dir.join(rel);
+        match fs::remove_file(&p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
+        }
     }
     Ok(())
 }

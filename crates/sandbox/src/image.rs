@@ -303,6 +303,24 @@ fn read_optional_seed_file(path: &Path) -> Result<Option<String>, SandboxError> 
     }
 }
 
+/// Check whether a verified base image version includes v0.3.0 guest host-key retirement.
+pub fn base_image_supports_key_retirement(version: &str) -> bool {
+    parse_semver_prefix(version).is_some_and(|v| v >= (0, 3, 0))
+}
+
+/// True when `seed/retired-hosts.pub` records rotated host keys and `version`
+/// predates v0.3.0 guest host-key retirement.
+pub(crate) fn verify_image_supports_seed_keys(seed: &Path, version: &str) -> Result<(), SandboxError> {
+    let has_retired = read_optional_seed_file(&seed.join("retired-hosts.pub"))?
+        .is_some_and(|s| s.lines().any(|l| !l.trim().is_empty()));
+    if has_retired && !base_image_supports_key_retirement(version) {
+        return Err(SandboxError::Config(format!(
+            "host device key was rotated, which requires sandbox base image 0.3.0+ to retire the old key (installed: {version}); run Repair image or Reset disk"
+        )));
+    }
+    Ok(())
+}
+
 /// Stage `seed/` at the default instance path.
 pub fn stage_seed_dir(paths: &SandboxPaths, config: &SandboxConfig, host: &HostIdentity) -> Result<(), SandboxError> {
     stage_seed_dir_in(&paths.seed_dir(), config, host)

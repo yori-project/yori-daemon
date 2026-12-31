@@ -309,12 +309,11 @@ impl SandboxManager {
         if mismatch {
             state.intent = None;
             state.save(&self.paths.active_state_file())?;
-            return Ok(self.status());
+            return Err(SandboxError::Config(
+                "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
+            ));
         }
-        let gens = instance::find_existing_generations(&self.paths.instance_root());
-        let max_gen = gens.last().copied().unwrap_or(0);
-        // Persist the high-water generation counter BEFORE deleting any dir so
-        // a mid-reset crash can never reuse an earlier generation number.
+        let max_gen = instance::find_existing_generations(&self.paths.instance_root()).last().copied().unwrap_or(0);
         let floor = max_gen.saturating_add(1).max(1);
         if state.next_generation < floor {
             state.next_generation = floor;

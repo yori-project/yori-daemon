@@ -198,8 +198,11 @@ impl Daemon {
     pub(crate) async fn start_sandbox(&self, home: &Path) -> Result<()> {
         let paths = self.sandbox_paths(home);
         let mgr = Arc::new(SandboxManager::for_host(paths));
-        let initial_active =
-            yori_sandbox::ActiveState::load(&mgr.paths().active_state_file()).ok().flatten().unwrap_or_default();
+        let initial_active = yori_sandbox::ActiveState::load(&mgr.paths().active_state_file())
+            .ok()
+            .flatten()
+            .filter(|a| yori_sandbox::instance::validate_persisted_legacy_dir(a, mgr.paths()).is_ok())
+            .unwrap_or_default();
         let initial_verified = match initial_active.load_identity(mgr.paths()) {
             yori_sandbox::IdentityLoad::Valid(id) => Some((id.public_key, id.fingerprint)),
             _ => None,

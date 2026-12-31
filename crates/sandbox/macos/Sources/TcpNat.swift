@@ -54,17 +54,25 @@ final class TcpNat: @unchecked Sendable {
             return
         }
         if (flags & TcpWire.flagSyn) != 0 && (flags & TcpWire.flagAck) == 0 {
-            let opts = TcpWire.parseSynOptions(tcp, dataOffset: dataOffset)
-            openFlow(key: key, guestIp: guestIp, guestSynSeq: seq, rawWindow: rawWindow, opts: opts)
+            if let existing = flows[key], existing.guestNextSeq == seq &+ 1 {
+                existing.lastActivity = Date()
+                if existing.connected && existing.sendOffset == 0 && existing.unacked.isEmpty {
+                    let scaleOpt: UInt8? = existing.hostWindowScale > 0 ? existing.hostWindowScale : nil
+                    _ = sendIpPacket(existing.key.dstIp, existing.guestIp, 6, TcpWire.buildSynAckSegment(
+                        endpoints: existing.endpoints, seq: existing.unackedSeq &- 1, ack: existing.guestNextSeq,
+                        mss: UInt16(existing.mss), windowScale: scaleOpt
+                    ))
+                }
+                return
+            }
+            openFlow(key: key, guestIp: guestIp, guestSynSeq: seq, rawWindow: rawWindow, opts: TcpWire.parseSynOptions(tcp, dataOffset: dataOffset))
             return
         }
         guard let flow = flows[key] else {
             if (flags & TcpWire.flagFin) == 0 {
                 if (flags & TcpWire.flagAck) != 0 {
                     _ = sendIpPacket(endpoints.srcIp, endpoints.dstIp, 6, TcpWire.buildRstOnlySegment(endpoints: endpoints, seq: ack))
-                } else {
-                    sendRst(endpoints: endpoints, ack: seq &+ 1)
-                }
+                } else { sendRst(endpoints: endpoints, ack: seq &+ 1) }
             }
             return
         }
@@ -358,17 +366,12 @@ final class TcpNat: @unchecked Sendable {
         var buf = [UInt8](repeating: 0, count: min(room, Self.maxReadChunk))
         let n = Darwin.recv(flow.fd, &buf, buf.count, 0)
         if n > 0 {
-            flow.unacked.append(contentsOf: buf[0..<n])
-            pumpGuestSend(flow: flow)
+            flow.unacked.append(contentsOf: buf[0..<n]); pumpGuestSend(flow: flow)
             if (flow.sendBlocked || flow.unacked.count >= limit) && !flow.readPaused {
-                flow.readPaused = true
-                flow.readSource?.suspend()
+                flow.readPaused = true; flow.readSource?.suspend()
             }
         } else if n == 0 {
-            flow.readSource?.cancel()
-            flow.readSource = nil
-            flow.hostEof = true
-            maybeSendHostFin(flow: flow)
+            flow.readSource?.cancel(); flow.readSource = nil; flow.hostEof = true; maybeSendHostFin(flow: flow)
         } else if errno != EAGAIN && errno != EWOULDBLOCK {
             sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
             closeFlow(flow.key)
@@ -377,23 +380,19 @@ final class TcpNat: @unchecked Sendable {
 
     @discardableResult
     private func sendTcp(flow: Flow, seq: UInt32, flags: UInt8, payload: [UInt8]) -> Bool {
-        let seg = TcpWire.buildDataSegment(
+        sendIpPacket(flow.key.dstIp, flow.guestIp, 6, TcpWire.buildDataSegment(
             endpoints: flow.endpoints, seq: seq, ack: flow.guestNextSeq,
             flags: flags, window: flow.advertisedWindow, payload: payload
-        )
-        return sendIpPacket(flow.key.dstIp, flow.guestIp, 6, seg)
+        ))
     }
 
     private func sendRst(endpoints: TcpSegmentEndpoints, ack: UInt32, seq: UInt32? = nil) {
-        let seg = TcpWire.buildRstSegment(endpoints: endpoints, ack: ack, seq: seq)
-        _ = sendIpPacket(endpoints.srcIp, endpoints.dstIp, 6, seg)
+        _ = sendIpPacket(endpoints.srcIp, endpoints.dstIp, 6, TcpWire.buildRstSegment(endpoints: endpoints, ack: ack, seq: seq))
     }
 
     private func closeFlow(_ key: Key) {
         guard let flow = flows.removeValue(forKey: key) else { return }
         if flow.readPaused { flow.readSource?.resume() }
-        flow.readSource?.cancel()
-        flow.writeSource?.cancel()
-        Darwin.close(flow.fd)
+        flow.readSource?.cancel(); flow.writeSource?.cancel(); Darwin.close(flow.fd)
     }
 }

@@ -87,25 +87,33 @@ impl ControlResponse {
     }
 }
 
-/// Send one request to `vm.sock` and decode its single-line JSON answer.
+/// Connect to `vm.sock` and write one JSON request line without waiting for its reply.
 #[cfg(unix)]
-pub fn send_request(
+pub fn write_request(
     socket_path: &Path,
     request: &ControlRequest,
-    timeout: Duration,
-) -> Result<ControlResponse, SandboxError> {
+    write_timeout: Duration,
+) -> Result<std::os::unix::net::UnixStream, SandboxError> {
     use std::os::unix::net::UnixStream;
 
     let mut stream = UnixStream::connect(socket_path)
         .map_err(|e| SandboxError::NotRunning(format!("connect {}: {e}", socket_path.display())))?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(write_timeout));
 
     let mut line = serde_json::to_string(request)
         .map_err(|e| SandboxError::HelperFailed(format!("encode control request: {e}")))?;
     line.push('\n');
     stream.write_all(line.as_bytes()).map_err(|e| SandboxError::HelperFailed(format!("write control socket: {e}")))?;
+    Ok(stream)
+}
 
+/// Read one single-line JSON response from a connected `vm.sock` stream.
+#[cfg(unix)]
+pub fn read_response(
+    stream: std::os::unix::net::UnixStream,
+    read_timeout: Duration,
+) -> Result<ControlResponse, SandboxError> {
+    let _ = stream.set_read_timeout(Some(read_timeout));
     let mut reader = BufReader::new(stream);
     let mut reply = String::new();
     let n =
@@ -114,6 +122,44 @@ pub fn send_request(
         return Err(SandboxError::HelperFailed("yori-vm closed control socket without reply".into()));
     }
     serde_json::from_str(&reply).map_err(|e| SandboxError::HelperFailed(format!("invalid yori-vm reply: {e}")))
+}
+
+/// Send one request to `vm.sock`, running `before_transfer` around only the
+/// request write so locks held by `before_transfer` are released before waiting
+/// for a long-running reply.
+#[cfg(unix)]
+pub fn send_request_serialized(
+    socket_path: &Path,
+    request: &ControlRequest,
+    timeouts: (Duration, Duration),
+    before_transfer: &crate::provider::CloneTransferCheck,
+) -> Result<ControlResponse, SandboxError> {
+    let mut stream = None;
+    before_transfer(&mut || {
+        stream = Some(write_request(socket_path, request, timeouts.0)?);
+        Ok(())
+    })?;
+    read_response(stream.expect("handoff wrote request"), timeouts.1)
+}
+
+#[cfg(not(unix))]
+pub fn send_request_serialized(
+    _socket_path: &Path,
+    _request: &ControlRequest,
+    _timeouts: (Duration, Duration),
+    _before_transfer: &crate::provider::CloneTransferCheck,
+) -> Result<ControlResponse, SandboxError> {
+    Err(SandboxError::UnsupportedPlatform("Unix control socket unavailable on this OS".into()))
+}
+
+/// Send one request to `vm.sock` and decode its single-line JSON answer.
+#[cfg(unix)]
+pub fn send_request(
+    socket_path: &Path,
+    request: &ControlRequest,
+    timeout: Duration,
+) -> Result<ControlResponse, SandboxError> {
+    read_response(write_request(socket_path, request, timeout)?, timeout)
 }
 
 #[cfg(not(unix))]
