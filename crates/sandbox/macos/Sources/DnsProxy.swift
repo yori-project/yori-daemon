@@ -10,6 +10,7 @@ final class DnsProxy: @unchecked Sendable {
     private static let maxTcpSessions = 32
     private static let maxTcpQueryBytes = 4096
     private static let maxTcpReplyBytes = 65_535
+    private static let maxTcpSendBufBytes = 128 * 1024
     private static let tcpSessionTimeout: TimeInterval = 5.0
     private static let tcpRtoSeconds: TimeInterval = 0.25
 
@@ -147,40 +148,31 @@ final class DnsProxy: @unchecked Sendable {
     private func openTcpSession(guestPort: UInt16, synSeq: UInt32, rawWindow: UInt32, tcp: [UInt8], dataOffset: Int, ep: TcpSegmentEndpoints) {
         pruneStaleTcpSessions()
         if tcpSessions[guestPort] == nil && tcpSessions.count >= Self.maxTcpSessions {
-            _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildRstSegment(endpoints: ep, ack: synSeq &+ 1))
-            return
+            _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildRstSegment(endpoints: ep, ack: synSeq &+ 1)); return
         }
         let opts = TcpWire.parseSynOptions(tcp, dataOffset: dataOffset)
         let hostIsn = UInt32.random(in: 1...UInt32.max)
         let session = TcpDnsSession(guestPort: guestPort, mss: opts.mss, hostSeq: hostIsn &+ 1, guestNextSeq: synSeq &+ 1, guestWindow: rawWindow)
         tcpSessions[guestPort] = session
-        let synAck = TcpWire.buildSynAckSegment(endpoints: ep, seq: hostIsn, ack: session.guestNextSeq, mss: UInt16(opts.mss), windowScale: nil)
-        _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, synAck)
+        _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildSynAckSegment(endpoints: ep, seq: hostIsn, ack: session.guestNextSeq, mss: UInt16(opts.mss), windowScale: nil))
     }
 
     private func processTcpAck(guestPort: UInt16, session: TcpDnsSession, ack: UInt32, ep: TcpSegmentEndpoints) {
         let acked = Int(Int32(bitPattern: ack &- session.hostUnackedSeq))
-        guard acked > 0 else {
-            flushTcpSend(session: session, ep: ep)
-            return
-        }
+        guard acked > 0 else { flushTcpSend(session: session, ep: ep); return }
         let dataAcked = min(acked, session.sendBuf.count)
-        if dataAcked > 0 {
-            session.sendBuf.removeFirst(dataAcked)
-            session.hostUnackedSeq &+= UInt32(dataAcked)
-        }
-        let totalAdvanced = Int(Int32(bitPattern: session.hostNextSeq &- session.hostUnackedSeq))
-        if totalAdvanced < 0 { session.hostNextSeq = session.hostUnackedSeq }
-        if session.finSent && session.sendBuf.isEmpty && ack == session.hostNextSeq {
-            removeSession(guestPort)
-            return
-        }
+        if dataAcked > 0 { session.sendBuf.removeFirst(dataAcked); session.hostUnackedSeq &+= UInt32(dataAcked) }
+        if Int(Int32(bitPattern: session.hostNextSeq &- session.hostUnackedSeq)) < 0 { session.hostNextSeq = session.hostUnackedSeq }
+        if session.finSent && session.sendBuf.isEmpty && ack == session.hostNextSeq { removeSession(guestPort); return }
         flushTcpSend(session: session, ep: ep)
+        if session.sendBuf.count < Self.maxTcpSendBufBytes { maybeDispatchTcpQuery(session: session, ep: ep) }
         maybeFinishGracefully(session: session, ep: ep)
     }
 
     private func maybeDispatchTcpQuery(session: TcpDnsSession, ep: TcpSegmentEndpoints) {
-        guard !session.queryInFlight, session.incoming.count >= 2 else { return }
+        guard !session.queryInFlight, session.sendBuf.count < Self.maxTcpSendBufBytes, session.incoming.count >= 2 else {
+            return
+        }
         let header = TcpWire.sliceData(session.incoming, offset: 0, length: 2)
         let qlen = Int(readU16(header, 0))
         guard qlen >= 12, qlen <= Self.maxTcpQueryBytes else {
@@ -220,13 +212,16 @@ final class DnsProxy: @unchecked Sendable {
 
     private func finishTcpQuery(guestPort: UInt16, session: TcpDnsSession, reply: [UInt8], ep: TcpSegmentEndpoints) {
         if !reply.isEmpty && reply.count <= Self.maxTcpReplyBytes {
+            if session.sendBuf.count + 2 + reply.count > Self.maxTcpSendBufBytes {
+                resetTcpSession(guestPort: guestPort, session: session, ep: ep)
+                return
+            }
             session.sendBuf.append(contentsOf: [UInt8(reply.count >> 8), UInt8(reply.count & 0xFF)])
             session.sendBuf.append(contentsOf: reply)
             flushTcpSend(session: session, ep: ep)
         }
         session.queryInFlight = false
-        session.lastActivity = Date()
-        if session.incoming.count >= 2 {
+        if session.incoming.count >= 2 && session.sendBuf.count < Self.maxTcpSendBufBytes {
             maybeDispatchTcpQuery(session: session, ep: ep)
         } else {
             maybeFinishGracefully(session: session, ep: ep)

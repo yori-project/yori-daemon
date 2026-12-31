@@ -266,7 +266,7 @@ def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str,
     if ls_res.returncode != 0:
         raise RuntimeError(f"yori daemon start failed: {ls_res.stderr.strip() or ls_res.stdout.strip()}")
     host_label = normalize_host_label(cfg.get("host_name", "mac"))
-    retired_path = os.path.join(SEED_MOUNT, "retired-hosts.pub")
+    retired_path = os.path.join(SEED_DIR, "retired-hosts.pub")
     retired_keys = []
     if os.path.isfile(retired_path):
         with open(retired_path, "r", encoding="utf-8") as f:

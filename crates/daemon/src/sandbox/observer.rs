@@ -170,10 +170,7 @@ impl Daemon {
         })
         .await;
         let Ok(loaded) = loaded else { return None };
-        let auth_check = {
-            let s = self.sandbox.state.lock().unwrap();
-            s.authenticated.clone()
-        };
+        let auth_check = self.sandbox.state.lock().unwrap().authenticated.clone();
         let current_host_key = self.identity.device_key().ok().map(|k| k.public());
         let trust_matches_key = auth_check
             .filter(|a| {
@@ -181,10 +178,10 @@ impl Daemon {
                     && self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
             })
             .map(|a| a.public_key);
-        let probe_cfg = (!loaded.config.mounts.is_empty()).then(|| (loaded.config_rev, loaded.config.clone()));
+        let has_mounts = !loaded.config.mounts.is_empty();
         let adopt = self.apply_refreshed_state(loaded, current_host_key, trust_matches_key);
-        if let Some((rev, cfg)) = probe_cfg {
-            self.spawn_mount_diagnostics_probe(mgr.clone(), rev, cfg);
+        if has_mounts {
+            self.spawn_mount_diagnostics_probe(mgr.clone());
         }
         adopt
     }
@@ -199,6 +196,10 @@ impl Daemon {
         let mut s = self.sandbox.state.lock().unwrap();
         if s.config_rev != config_rev || s.lifecycle_rev != lifecycle_rev {
             return None;
+        }
+        if s.mount_problems_mounts != config.mounts {
+            s.mount_problems.clear();
+            s.mount_problems_mounts = config.mounts.clone();
         }
         s.config = config;
         s.problems = problems;

@@ -330,6 +330,51 @@ class StagedArchiveCloneTests(unittest.TestCase):
         self.assertFalse(vsock._is_valid_project_name(".hidden"))
         self.assertFalse(vsock._is_valid_project_name("a/b"))
 
+    def test_bootstrap_yori_daemon_reads_retired_keys_and_returns_identity(self):
+        import json
+        import types
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_dir = os.path.join(tmp, "seed")
+            yori_home = os.path.join(tmp, "home", ".yori")
+            os.makedirs(seed_dir)
+            with open(os.path.join(seed_dir, "retired-hosts.pub"), "w", encoding="utf-8") as f:
+                f.write("yori-key-old\n")
+            fake_bin = os.path.join(tmp, "yori")
+            with open(fake_bin, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(fake_bin, 0o755)
+            devices = [{"name": "mac", "fingerprint": "1111222233334444", "key": "yori-key-old"}]
+
+            def fake_run(cmd, capture=True):
+                if cmd[1:] == ["ls"]:
+                    return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+                if cmd[1:3] == ["trust", "add"]:
+                    devices.append({"name": cmd[6], "fingerprint": "5555666677778888", "key": cmd[4]})
+                    return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+                if cmd[1:4] == ["trust", "ls", "--json"]:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps({"devices": devices}), stderr="")
+                if cmd[1:4] == ["trust", "rm", "--yes"]:
+                    devices[:] = [d for d in devices if d["fingerprint"] != cmd[4]]
+                    return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+                if cmd[1:] == ["key", "--json"]:
+                    out = json.dumps({"key": "yori-guest-pub", "fingerprint": "aabbccdd11223344"})
+                    return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            fake_pw = types.SimpleNamespace(pw_dir=os.path.join(tmp, "home"), pw_uid=1000, pw_gid=1000)
+            with (
+                mock.patch.object(init_mod, "SEED_DIR", seed_dir),
+                mock.patch.object(init_mod, "YORI_HOME", yori_home),
+                mock.patch.object(init_mod, "run_as_yori", side_effect=fake_run),
+                mock.patch.object(init_mod.pwd, "getpwnam", return_value=fake_pw),
+                mock.patch.object(init_mod.os, "chown"),
+            ):
+                pub, fp = init_mod.bootstrap_yori_daemon({"name": "Mac Sandbox", "host_name": "Mac"}, "yori-key-new", fake_bin)
+            self.assertEqual((pub, fp), ("yori-guest-pub", "aabbccdd11223344"))
+            self.assertEqual([d["key"] for d in devices], ["yori-key-new"])
+
 
 if __name__ == "__main__":
     unittest.main()

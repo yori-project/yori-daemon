@@ -277,10 +277,9 @@ pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentit
 }
 
 fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), SandboxError> {
-    let prev = fs::read_to_string(seed.join("host.pub")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let prev = read_optional_seed_file(&seed.join("host.pub"))?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let retired_path = seed.join("retired-hosts.pub");
-    let mut retired: Vec<String> = fs::read_to_string(&retired_path)
-        .ok()
+    let mut retired: Vec<String> = read_optional_seed_file(&retired_path)?
         .map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
         .unwrap_or_default();
     if let Some(old) = prev
@@ -294,6 +293,14 @@ fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), Sandbo
         atomic_write_private(&retired_path, format!("{}\n", retired.join("\n")).as_bytes())?;
     }
     Ok(())
+}
+
+fn read_optional_seed_file(path: &Path) -> Result<Option<String>, SandboxError> {
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SandboxError::Io(format!("read {}: {e}", path.display()))),
+    }
 }
 
 /// Stage `seed/` at the default instance path.

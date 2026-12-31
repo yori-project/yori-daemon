@@ -70,13 +70,14 @@ impl Daemon {
 
     /// Atomically confirm no sandbox config update or worker is active, then
     /// seal while holding both locks in `worker_lock` -> `config_lock` order so
-    /// a refused handover can never deadlock or suppress an active worker's
-    /// durable outcome persistence.
+    /// a blocked config validation or active worker refuses handover immediately.
     pub(crate) async fn drain_sandbox_for_handover(&self) -> Result<()> {
         let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
             bail!("a sandbox operation is in progress; retry handover once it finishes");
         };
-        let _cfg = self.sandbox.config_lock.lock().await;
+        let Ok(_cfg) = self.sandbox.config_lock.try_lock() else {
+            bail!("a sandbox configuration update is in progress; retry handover once it finishes");
+        };
         if self.sandbox.state.lock().unwrap().busy {
             bail!("a sandbox operation is in progress; retry handover once it finishes");
         }
@@ -98,7 +99,10 @@ impl Daemon {
                 return;
             }
         };
-        if let Some((op_id, action)) = active.active_operation.take() {
+        let reset_op = take_recoverable_reset_op(&mut active, mgr.is_supported());
+        if reset_op.is_some() {
+            let _ = mgr.save_active_state(&active);
+        } else if let Some((op_id, action)) = active.active_operation.take() {
             active.next_operation_id = active.next_operation_id.max(op_id + 1);
             active.last_operation = Some(OperationOutcome {
                 id: op_id,
@@ -115,11 +119,15 @@ impl Daemon {
                     log!(self.config.log, "yori: deferring pending sandbox reset recovery on unsupported host");
                     return;
                 }
-                self.finish_reset_intent(
-                    mgr,
-                    ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys },
-                )
-                .await;
+                let res = self
+                    .finish_reset_intent(
+                        mgr,
+                        ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys },
+                    )
+                    .await;
+                if let Some((op_id, action)) = reset_op {
+                    self.record_recovered_reset_outcome(mgr, op_id, action, res);
+                }
             }
             LifecycleIntent::Starting { generation, fresh_generation } => {
                 self.finish_start_intent(mgr, active, generation, fresh_generation).await;
@@ -156,7 +164,7 @@ impl Daemon {
         }
     }
 
-    async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) {
+    async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
         let ResetRecovery { active, generation, public_key: key, extra_keys } = reset;
         let is_legacy = active.legacy_dir.is_some();
         if active.active_generation == Some(generation) {
@@ -171,7 +179,7 @@ impl Daemon {
                     SandboxPhase::RecoveryRequired,
                     format!("previous sandbox reset could not stop VM ({e:#}); run Reset disk again"),
                 );
-                return;
+                return Err(e);
             }
         }
         let mut all_keys = std::collections::BTreeSet::new();
@@ -183,7 +191,7 @@ impl Daemon {
                 && let Err(e) = self.forget_sandbox_machine(parsed, is_legacy).await
             {
                 log!(self.config.log, "yori: sandbox reset trust cleanup failed: {e:#}");
-                return;
+                return Err(e);
             }
         }
         if let Err(e) = self.patch_sandbox_enabled(mgr, false).await {
@@ -196,7 +204,25 @@ impl Daemon {
             .and_then(|r| r.map_err(anyhow::Error::from))
         {
             log!(self.config.log, "yori: sandbox reset recovery failed: {e:#}");
+            return Err(e);
         }
+        Ok(())
+    }
+
+    fn record_recovered_reset_outcome(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        op_id: u64,
+        action: yori_sandbox::OperationKind,
+        res: Result<()>,
+    ) {
+        let Ok(mut state) = mgr.active_state() else { return };
+        state.next_operation_id = state.next_operation_id.max(op_id + 1);
+        state.last_operation = Some(match res {
+            Ok(()) => OperationOutcome { id: op_id, action, ok: true, error: None },
+            Err(err) => OperationOutcome { id: op_id, action, ok: false, error: Some(err.to_string()) },
+        });
+        let _ = mgr.save_active_state(&state);
     }
 
     /// Never commit `trust.json` without live QUIC proof-of-possession.
@@ -260,4 +286,16 @@ struct ResetRecovery {
     generation: u64,
     public_key: Option<String>,
     extra_keys: Vec<String>,
+}
+
+fn take_recoverable_reset_op(active: &mut ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {
+    if !supported
+        || !matches!(active.intent, Some(LifecycleIntent::Resetting { .. }))
+        || !matches!(active.active_operation, Some((_, yori_sandbox::OperationKind::ResetDisk)))
+    {
+        return None;
+    }
+    let (op_id, action) = active.active_operation.take()?;
+    active.next_operation_id = active.next_operation_id.max(op_id + 1);
+    Some((op_id, action))
 }

@@ -126,7 +126,6 @@ pub struct LaunchSpec {
 }
 
 pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageStatus {
-    recover_interrupted_image_publish(&paths.image_dir());
     match inspect_base_image_quick(&paths.image_dir()) {
         ImageStatus::Missing(_) => match paths.legacy_image_dir() {
             Some(legacy) => inspect_base_image_quick(&legacy),

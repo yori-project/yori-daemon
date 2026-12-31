@@ -58,6 +58,10 @@ pub(super) struct SandboxRuntime {
     config_rev: u64,
     lifecycle_rev: u64,
     problems: Vec<String>,
+    mount_problems: Vec<String>,
+    mount_problems_mounts: Vec<yori_sandbox::MountSpec>,
+    mount_probe_in_flight: bool,
+    mount_probe_needs_rerun: bool,
     active: ActiveState,
     live: SandboxStatus,
     verified: Option<(String, String)>,
@@ -87,6 +91,10 @@ impl Default for Sandbox {
                 config_rev: 0,
                 lifecycle_rev: 0,
                 problems: Vec::new(),
+                mount_problems: Vec::new(),
+                mount_problems_mounts: Vec::new(),
+                mount_probe_in_flight: false,
+                mount_probe_needs_rerun: false,
                 active: ActiveState::default(),
                 live: SandboxStatus::off(),
                 verified: None,
@@ -339,6 +347,12 @@ impl Daemon {
     pub(super) fn sandbox_snapshot(&self) -> ProtoState {
         let state_rev = *self.sandbox.changed.borrow();
         let s = self.sandbox.state.lock().unwrap();
+        let mut all_problems = s.problems.clone();
+        for p in &s.mount_problems {
+            if !all_problems.contains(p) {
+                all_problems.push(p.clone());
+            }
+        }
         convert::proto_state(convert::SnapshotInput {
             recipe: s.recipe,
             supported: s.supported,
@@ -348,7 +362,7 @@ impl Daemon {
             verified: s.verified.as_ref(),
             busy: s.busy,
             progress: s.progress.as_ref(),
-            problems: &s.problems,
+            problems: &all_problems,
             state_rev,
         })
     }

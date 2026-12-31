@@ -97,10 +97,9 @@ pub(crate) fn download_signed_image_cancellable(
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), SandboxError> {
-    if cancelled.load(Ordering::SeqCst) {
-        return Err(SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()));
-    }
-    Ok(())
+    (!cancelled.load(Ordering::SeqCst))
+        .then_some(())
+        .ok_or_else(|| SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()))
 }
 
 fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
@@ -114,9 +113,10 @@ fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
     for entry in fs::read_dir(image_dir).map_err(|e| SandboxError::Io(format!("read {}: {e}", image_dir.display())))? {
         let entry = entry.map_err(|e| SandboxError::Io(format!("read {}: {e}", image_dir.display())))?;
         let name = entry.file_name();
-        if !known.iter().any(|k| name == *k) {
+        let ft = entry.file_type().map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
+        if !known.iter().any(|k| name == *k) || !ft.is_file() {
             return Err(SandboxError::Config(format!(
-                "refusing to overwrite custom image directory {} containing unrelated file '{}'",
+                "refusing to overwrite custom image directory {} containing unexpected entry '{}'",
                 image_dir.display(),
                 name.to_string_lossy()
             )));
