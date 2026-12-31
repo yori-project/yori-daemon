@@ -43,6 +43,7 @@ impl Daemon {
 
     async fn run_adopted_auth(&self, generation: u64, endpoint: SandboxEndpoint, ep_key: String) {
         let Some(ctx) = self.prepare_adopted_auth(generation, &ep_key) else { return };
+        let target = AdoptedTarget { generation, ep_key: &ep_key, expected_rev: ctx.lifecycle_rev };
         let req = EnrollRequest {
             cfg: &ctx.cfg,
             host_key: &ctx.host_key,
@@ -54,11 +55,11 @@ impl Daemon {
         let candidate = match self.verify_candidate_key(req).await {
             Ok(c) => c,
             Err(err) => {
-                self.handle_adopted_auth_error(generation, ep_key, ctx.lifecycle_rev, err).await;
+                self.handle_adopted_auth_error(target, err).await;
                 return;
             }
         };
-        self.commit_adopted_auth(&ctx.mgr, req, candidate, ep_key, ctx.lifecycle_rev).await;
+        self.commit_adopted_auth(&ctx.mgr, req, candidate, target).await;
     }
 
     fn prepare_adopted_auth(&self, generation: u64, ep_key: &str) -> Option<AdoptedAuthContext> {
@@ -73,27 +74,16 @@ impl Daemon {
         {
             return None;
         }
+        let target = AdoptedTarget { generation, ep_key, expected_rev: lifecycle_rev };
         if let Err(why) = check_existing_disk_identity(&active, mgr.paths()) {
-            self.record_adopted_auth_failure(
-                generation,
-                ep_key.to_string(),
-                lifecycle_rev,
-                SandboxPhase::IdentityMismatch,
-                why.to_string(),
-            );
+            self.record_adopted_auth_failure(target, SandboxPhase::IdentityMismatch, why.to_string());
             return None;
         }
         let host_key = self.identity.device_key().ok()?;
         let expected_existing = match persisted_key(&active, mgr.paths()) {
             Ok(k) => k,
             Err(why) => {
-                self.record_adopted_auth_failure(
-                    generation,
-                    ep_key.to_string(),
-                    lifecycle_rev,
-                    SandboxPhase::IdentityMismatch,
-                    why.to_string(),
-                );
+                self.record_adopted_auth_failure(target, SandboxPhase::IdentityMismatch, why.to_string());
                 return None;
             }
         };
@@ -112,17 +102,14 @@ impl Daemon {
         mgr: &Arc<yori_sandbox::SandboxManager>,
         req: EnrollRequest<'_>,
         candidate: yori_net::PublicKey,
-        ep_key: String,
-        expected_rev: u64,
+        target: AdoptedTarget<'_>,
     ) {
         let _guard = self.sandbox.worker_lock.lock().await;
-        if self.ensure_sandbox_unsealed().is_err()
-            || !self.adopted_auth_still_current(req.generation, &ep_key, expected_rev)
-        {
+        if self.ensure_sandbox_unsealed().is_err() || !self.adopted_auth_still_current(target) {
             return;
         }
         if let Err(err) = self.enroll_verified_candidate(mgr, req, candidate).await {
-            self.apply_adopted_auth_error_locked(req.generation, ep_key, expected_rev, err);
+            self.apply_adopted_auth_error_locked(target, err);
         } else {
             self.sandbox.state.lock().unwrap().auth_retry_after = None;
             let _ = self.refresh_sandbox_snapshot(mgr).await;
@@ -130,33 +117,36 @@ impl Daemon {
         }
     }
 
-    fn adopted_auth_still_current(&self, generation: u64, ep_key: &str, expected_rev: u64) -> bool {
+    fn adopted_auth_still_current(&self, target: AdoptedTarget<'_>) -> bool {
         let s = self.sandbox.state.lock().unwrap();
-        let current_ep =
-            s.live.endpoint.as_ref().is_some_and(|ep| super::observer::endpoint_auth_key(generation, ep) == ep_key);
+        let current_ep = s
+            .live
+            .endpoint
+            .as_ref()
+            .is_some_and(|ep| super::observer::endpoint_auth_key(target.generation, ep) == target.ep_key);
         !s.busy
-            && s.lifecycle_rev == expected_rev
+            && s.lifecycle_rev == target.expected_rev
             && current_ep
             && s.live.phase == SandboxPhase::Authenticating
             && s.authenticated.is_none()
-            && s.auth_failed_endpoint.as_deref() != Some(ep_key)
+            && s.auth_failed_endpoint.as_deref() != Some(target.ep_key)
     }
 
-    async fn handle_adopted_auth_error(&self, generation: u64, ep_key: String, expected_rev: u64, err: anyhow::Error) {
+    async fn handle_adopted_auth_error(&self, target: AdoptedTarget<'_>, err: anyhow::Error) {
         let _guard = self.sandbox.worker_lock.lock().await;
         if self.ensure_sandbox_unsealed().is_err() {
             return;
         }
-        self.apply_adopted_auth_error_locked(generation, ep_key, expected_rev, err);
+        self.apply_adopted_auth_error_locked(target, err);
     }
 
-    fn apply_adopted_auth_error_locked(&self, generation: u64, ep_key: String, expected_rev: u64, err: anyhow::Error) {
-        if !self.adopted_auth_still_current(generation, &ep_key, expected_rev) {
+    fn apply_adopted_auth_error_locked(&self, target: AdoptedTarget<'_>, err: anyhow::Error) {
+        if !self.adopted_auth_still_current(target) {
             return;
         }
         let msg = format!("{err:#}");
         if is_permanent_identity_conflict(&msg) {
-            self.record_adopted_auth_failure(generation, ep_key, expected_rev, SandboxPhase::IdentityMismatch, msg);
+            self.record_adopted_auth_failure(target, SandboxPhase::IdentityMismatch, msg);
         } else {
             let mut s = self.sandbox.state.lock().unwrap();
             s.auth_retry_after = Some(Instant::now() + ADOPTED_AUTH_RETRY_BACKOFF);
@@ -166,18 +156,11 @@ impl Daemon {
         }
     }
 
-    fn record_adopted_auth_failure(
-        &self,
-        generation: u64,
-        ep_key: String,
-        expected_rev: u64,
-        phase: SandboxPhase,
-        detail: String,
-    ) {
-        if !self.adopted_auth_still_current(generation, &ep_key, expected_rev) {
+    fn record_adopted_auth_failure(&self, target: AdoptedTarget<'_>, phase: SandboxPhase, detail: String) {
+        if !self.adopted_auth_still_current(target) {
             return;
         }
-        self.sandbox.state.lock().unwrap().auth_failed_endpoint = Some(ep_key);
+        self.sandbox.state.lock().unwrap().auth_failed_endpoint = Some(target.ep_key.to_string());
         self.record_auth_failure(phase, detail);
     }
 }
@@ -223,6 +206,13 @@ fn is_permanent_identity_conflict(msg: &str) -> bool {
         || msg.contains("corrupt sandbox identity")
         || msg.contains("without a verified identity.json")
         || msg.contains("reset is pending")
+}
+
+#[derive(Clone, Copy)]
+struct AdoptedTarget<'a> {
+    generation: u64,
+    ep_key: &'a str,
+    expected_rev: u64,
 }
 
 struct AdoptedAuthContext {

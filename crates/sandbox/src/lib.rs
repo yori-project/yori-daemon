@@ -322,13 +322,7 @@ impl SandboxManager {
         if let Some(dir) = state.active_dir(&self.paths) {
             macos_runtime::remove_generation_files(&dir, state.legacy_dir.is_some())?;
         }
-        for gen_id in gens {
-            macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
-        }
-        state.active_generation = None;
-        state.legacy_dir = None;
-        state.intent = None;
-        state.enrolled_public_key = None;
+        macos_runtime::clear_reset_state(&mut state);
         state.save(&self.paths.active_state_file())?;
         Ok(self.status())
     }

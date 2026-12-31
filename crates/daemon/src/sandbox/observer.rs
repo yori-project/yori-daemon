@@ -39,11 +39,13 @@ impl Daemon {
     /// delayed boot adoption are tracked without requiring an attached UI.
     pub(super) fn ensure_supervisor_observer(&self) {
         let mut slot = self.sandbox.observer.lock().unwrap();
-        if slot.is_some() || !self.observer_should_run() {
+        if slot.1.is_some() || !self.observer_should_run() {
             return;
         }
+        slot.0 = slot.0.saturating_add(1);
+        let my_id = slot.0;
         let me = self.me.clone();
-        *slot = Some(TaskGuard::spawn(run_supervisor_observer_loop(me)));
+        slot.1 = Some((my_id, TaskGuard::spawn(run_supervisor_observer_loop(me, my_id))));
     }
 
     fn observer_should_run(&self) -> bool {
@@ -285,19 +287,22 @@ impl Daemon {
     }
 }
 
-async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>) {
+async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>, my_id: u64) {
     let mut tick = tokio::time::interval(SUPERVISOR_WATCH_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tick.tick().await;
         let Some(daemon) = me.upgrade() else { break };
-        if daemon.sandbox.is_sealed() || !daemon.observer_should_run() {
-            break;
+        {
+            let mut slot = daemon.sandbox.observer.lock().unwrap();
+            if daemon.sandbox.is_sealed() || !daemon.observer_should_run() {
+                if slot.1.as_ref().is_some_and(|(id, _)| *id == my_id) {
+                    slot.1 = None;
+                }
+                break;
+            }
         }
         daemon.poll_supervisor_once().await;
-    }
-    if let Some(daemon) = me.upgrade() {
-        *daemon.sandbox.observer.lock().unwrap() = None;
     }
 }
 

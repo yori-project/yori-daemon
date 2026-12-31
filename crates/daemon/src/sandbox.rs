@@ -34,7 +34,7 @@ pub(crate) struct Sandbox {
     state: Mutex<SandboxRuntime>,
     changed: watch::Sender<u64>,
     watchers: Mutex<BTreeMap<u64, TaskGuard>>,
-    observer: Mutex<Option<TaskGuard>>,
+    observer: Mutex<(u64, Option<(u64, TaskGuard)>)>,
     config_lock: Arc<tokio::sync::Mutex<()>>,
     worker_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -101,7 +101,7 @@ impl Default for Sandbox {
             }),
             changed: watch::channel(1).0,
             watchers: Mutex::new(BTreeMap::new()),
-            observer: Mutex::new(None),
+            observer: Mutex::new((0, None)),
             config_lock: Arc::new(tokio::sync::Mutex::new(())),
             worker_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -117,7 +117,7 @@ impl Sandbox {
             w.is_empty()
         };
         if empty && !observer::needs_background_adoption_state(&self.state.lock().unwrap()) {
-            *obs = None;
+            obs.1 = None;
         }
     }
 
@@ -131,7 +131,7 @@ impl Sandbox {
         if let Some(m) = mgr {
             m.cancel_in_flight();
         }
-        *self.observer.lock().unwrap() = None;
+        self.observer.lock().unwrap().1 = None;
     }
 
     /// Resume sandbox mutations if a handover failed after sealing.

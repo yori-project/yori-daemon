@@ -67,6 +67,9 @@ impl Daemon {
     async fn do_sandbox_start(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox is not supported on this host");
+        }
         let live_mgr = mgr.clone();
         let has_live = tokio::task::spawn_blocking(move || live_mgr.has_live_supervisor()).await?;
         let preverified_image = if has_live { None } else { self.ensure_base_image_blocking(mgr.clone()).await? };

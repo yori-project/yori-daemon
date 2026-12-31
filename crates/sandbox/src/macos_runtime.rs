@@ -70,9 +70,6 @@ pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdenti
         input.config.disk_gib,
     )?;
     crate::image::stage_seed_dir_in(&SandboxPaths::seed_dir_in(input.dir), input.config, host)?;
-    if input.control_socket.exists() {
-        let _ = fs::remove_file(&input.control_socket);
-    }
     write_launch_spec(input)
 }
 
@@ -224,7 +221,12 @@ fn verify_live_clone_reply(
     target: &CloneTarget,
     persisted: &crate::identity::PersistedSandboxIdentity,
 ) -> Result<(), SandboxError> {
-    if !supervisor_matches_state(reply, state) {
+    if reply.protocol_version.unwrap_or(1) < 2 || reply.generation.is_none() {
+        return Err(SandboxError::Config(
+            "running sandbox supervisor does not enforce clone identity binding; restart sandbox before cloning".into(),
+        ));
+    }
+    if reply.generation != Some(target.generation) || state.active_generation != Some(target.generation) {
         return Err(SandboxError::Config("sandbox generation changed; refusing clone".into()));
     }
     let ep = reply
@@ -267,7 +269,10 @@ pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), Sa
 
 pub(crate) fn parse_clone_reply(reply: ControlResponse) -> Result<CloneOutcome, SandboxError> {
     if !reply.ok {
-        return Err(SandboxError::HelperFailed(reply.error.unwrap_or_else(|| "clone into sandbox failed".into())));
+        let raw = reply.error.unwrap_or_else(|| "clone into sandbox failed".into());
+        let safe = yori_net::name::shown_lines(&raw).replace('\n', " ");
+        let msg = if safe.trim().is_empty() { "clone into sandbox failed".into() } else { safe };
+        return Err(SandboxError::HelperFailed(msg));
     }
     reply.clone_outcome().ok_or_else(|| SandboxError::HelperFailed("sandbox clone succeeded without guest path".into()))
 }
@@ -296,10 +301,7 @@ fn open_new_private_file(path: &Path) -> std::io::Result<fs::File> {
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     opts.open(path)
 }
 
@@ -307,10 +309,7 @@ fn write_and_sync_file(mut file: fs::File, path: &Path, bytes: &[u8]) -> Result<
     use std::io::Write;
     file.write_all(bytes).map_err(|e| SandboxError::Io(format!("write {}: {e}", path.display())))?;
     file.sync_all().map_err(|e| SandboxError::Io(format!("sync {}: {e}", path.display())))?;
-    if let Some(parent) = path.parent() {
-        crate::config::sync_dir(parent)?;
-    }
-    Ok(())
+    path.parent().map_or(Ok(()), crate::config::sync_dir)
 }
 
 pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Result<SandboxStatus, SandboxError> {
@@ -375,10 +374,12 @@ pub(crate) fn reset_state_in(
         stop_supervisor_in(&dir, control_timeout)?;
         clear_generation_dir(&dir, state.legacy_dir.is_some())?;
     }
-    state.active_generation = None;
-    state.legacy_dir = None;
-    state.intent = None;
+    clear_reset_state(&mut state);
     state.save(&paths.active_state_file())
+}
+
+pub(crate) fn clear_reset_state(state: &mut ActiveState) {
+    (state.active_generation, state.legacy_dir, state.intent, state.enrolled_public_key) = (None, None, None, None);
 }
 
 pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {

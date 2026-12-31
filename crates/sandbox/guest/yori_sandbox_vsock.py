@@ -2,7 +2,7 @@
 Yori's Linux ARM64 sandbox guest init."""
 
 from dataclasses import dataclass
-import json, math, os, pwd, selectors, shutil, socket, struct, tarfile, tempfile, threading, time
+import ctypes, errno, json, math, os, pwd, selectors, shutil, socket, struct, tarfile, tempfile, threading, time
 from collections.abc import Callable
 
 HOST_CID, VSOCK_QUIC_PORT, VSOCK_CTRL_PORT, MAX_DGRAM = 2, 4710, 4711, 65507
@@ -22,18 +22,13 @@ def read_exact(sock: socket.socket, n: int) -> bytes | None:
     chunks, remaining = [], n
     while remaining > 0:
         data = sock.recv(remaining)
-        if not data:
-            return None
-        chunks.append(data)
-        remaining -= len(data)
+        if not data: return None
+        chunks.append(data); remaining -= len(data)
     return b"".join(chunks)
 
-
 def close_udp_entry(sel: selectors.BaseSelector, sock: socket.socket) -> None:
-    try:
-        sel.unregister(sock)
-    except (KeyError, ValueError):
-        pass
+    try: sel.unregister(sock)
+    except (KeyError, ValueError): pass
     sock.close()
 
 def prune_idle_udp(sel: selectors.BaseSelector, table: dict[int, tuple[socket.socket, float]], now: float) -> None:
@@ -185,17 +180,42 @@ def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES, ma
         return f"invalid archive: {exc}"
     return None
 
-def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd, run_as_yori: Callable) -> dict:
+def _publish_staged_dir(staging: str, dest: str) -> None:
+    fn = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if fn is not None:
+        fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        fn.restype = ctypes.c_int
+        if fn(-100, os.fsencode(staging), -100, os.fsencode(dest), 1) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), staging, None, dest)
+        return
+    if os.path.lexists(dest): raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dest)
+    os.rename(staging, dest)
+
+def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, populate: Callable[[str], str | None]) -> dict:
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, exist_ok=True)
+    staging_root = tempfile.mkdtemp(prefix=".yori-clone-", dir=parent)
+    if pw is not None: os.chown(staging_root, pw.pw_uid, pw.pw_gid)
+    staging = os.path.join(staging_root, "project")
+    try:
+        err = populate(staging)
+        if err: return {"ok": False, "error": err}
+        _publish_staged_dir(staging, dest)
+        return {"ok": True, "guest_path": dest, "method": method}
+    except FileExistsError: return {"ok": False, "error": f"project folder already exists at {dest}"}
+    except OSError as exc: return {"ok": False, "error": f"clone publish failed: {exc}"}
+    finally: shutil.rmtree(staging_root, ignore_errors=True)
+
+def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd | None, run_as_yori: Callable) -> dict:
     err = _validate_tar_archive(tmp_path)
-    if err:
-        return {"ok": False, "error": err}
-    os.makedirs(dest, exist_ok=True)
-    os.chown(dest, pw.pw_uid, pw.pw_gid)
-    res = run_as_yori(["tar", "-xzf", tmp_path, "-C", dest], capture=True)
-    if res.returncode != 0:
-        shutil.rmtree(dest, ignore_errors=True)
-        return {"ok": False, "error": res.stderr.strip() or "tar extract failed"}
-    return {"ok": True, "guest_path": dest, "method": "copy"}
+    if err: return {"ok": False, "error": err}
+    def populate(staging: str) -> str | None:
+        os.mkdir(staging, 0o755)
+        if pw is not None: os.chown(staging, pw.pw_uid, pw.pw_gid)
+        res = run_as_yori(["tar", "-xzf", tmp_path, "-C", staging], capture=True)
+        return None if res.returncode == 0 else (res.stderr.strip() or "tar extract failed")
+    return _stage_and_publish(dest, pw, "copy", populate)
 
 def _dir_size_bytes(root: str, limit: int) -> int | None:
     total = 0
@@ -235,25 +255,12 @@ def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expande
     return "expanded git checkout exceeds 2 GiB limit" if _dir_size_bytes(staging, max_expanded) is None else None
 
 def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.struct_passwd | None = None, max_expanded: int = MAX_CLONE_BYTES) -> dict:
-    parent = os.path.dirname(dest)
-    os.makedirs(parent, exist_ok=True)
-    staging_root = tempfile.mkdtemp(prefix=".yori-clone-", dir=parent)
-    if pw is not None:
-        os.chown(staging_root, pw.pw_uid, pw.pw_gid)
-    staging = os.path.join(staging_root, "repo")
-    try:
+    def populate(staging: str) -> str | None:
         res = run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], capture=True)
         if res.returncode != 0:
-            return {"ok": False, "error": res.stderr.strip() or "git clone failed"}
-        err = _checkout_git_within_budget(staging, run_as_yori, max_expanded)
-        if err:
-            return {"ok": False, "error": err}
-        os.rename(staging, dest)
-        return {"ok": True, "guest_path": dest, "method": "git"}
-    except OSError as exc:
-        return {"ok": False, "error": f"git clone failed: {exc}"}
-    finally:
-        shutil.rmtree(staging_root, ignore_errors=True)
+            return res.stderr.strip() or "git clone failed"
+        return _checkout_git_within_budget(staging, run_as_yori, max_expanded)
+    return _stage_and_publish(dest, pw, "git", populate)
 
 
 def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:
@@ -296,23 +303,14 @@ def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -
 
 
 def parse_meminfo_kib(text: str) -> tuple[int, int] | None:
-    vals: dict[str, int] = {}
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0] in ("MemTotal:", "MemAvailable:") and parts[1].isdigit():
-            vals[parts[0]] = int(parts[1])
+    vals = {p[0]: int(p[1]) for line in text.splitlines() if len(p := line.split()) >= 2 and p[0] in ("MemTotal:", "MemAvailable:") and p[1].isdigit()}
     total, available = vals.get("MemTotal:", 0), vals.get("MemAvailable:")
-    if total <= 0 or available is None:
-        return None
-    return total, min(available, total)
-
+    return (total, min(available, total)) if total > 0 and available is not None else None
 
 def read_meminfo_kib() -> tuple[int, int] | None:
     try:
-        with open("/proc/meminfo", "r", encoding="utf-8") as f:
-            return parse_meminfo_kib(f.read())
-    except OSError:
-        return None
+        with open("/proc/meminfo", "r", encoding="utf-8") as f: return parse_meminfo_kib(f.read())
+    except OSError: return None
 
 
 def _send_mem_stats_loop(vs: socket.socket, write_lock: threading.Lock, stop_conn: threading.Event, runtime: ControlRuntime) -> None:

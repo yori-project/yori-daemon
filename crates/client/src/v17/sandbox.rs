@@ -9,11 +9,18 @@ use yori_net::name::shown_lines;
 use yori_proto::sandbox::{Ask, Config, ConfigPatch, Mount, OperationKind, OperationOutcome, Progress, Reply, State};
 use yori_proto::{ClientMsg, Refusal, ServerMsg, capability};
 
+#[derive(Clone)]
+pub(super) enum WatchItem {
+    State(Arc<State>),
+    Unsupported(String),
+    Failed(String),
+}
+
 /// Live sandbox state stream plus per-link revision tracking so daemon
 /// reconnects reset daemon-side revision tracking, reject stale messages from
 /// superseded links, and expose strictly monotonic client-side `state_rev`.
 pub(super) struct Told {
-    tx: watch::Sender<Option<Arc<State>>>,
+    tx: watch::Sender<Option<WatchItem>>,
     rev: Mutex<(Weak<Link>, u64, u64)>,
 }
 
@@ -24,12 +31,19 @@ impl Default for Told {
 }
 
 impl Told {
-    pub(super) fn subscribe(&self) -> watch::Receiver<Option<Arc<State>>> {
+    pub(super) fn subscribe(&self) -> watch::Receiver<Option<WatchItem>> {
         self.tx.subscribe()
     }
 
     pub(super) fn receiver_count(&self) -> usize {
         self.tx.receiver_count()
+    }
+
+    fn current_state(&self) -> Option<State> {
+        match self.tx.borrow().as_ref() {
+            Some(WatchItem::State(s)) => Some((**s).clone()),
+            _ => None,
+        }
     }
 }
 
@@ -130,7 +144,11 @@ impl Client {
         let core = self.core.clone();
         self.runtime
             .run(async move {
-                match core.ask_sandbox(&*core.current()?, Ask::CloneProject { host_path, project_name }).await? {
+                let res = core.ask_sandbox(&*core.current()?, Ask::CloneProject { host_path, project_name }).await;
+                match res.map_err(|e| match e {
+                    Error::Refused(why) => Error::Refused(peer_text(&why)),
+                    other => other,
+                })? {
                     ServerMsg::Sandbox { reply: Reply::Cloned { guest_path, method }, .. } => {
                         Ok(SandboxCloned { guest_path: path_safe(&guest_path), method: peer_text(&method) })
                     }
@@ -143,22 +161,32 @@ impl Client {
 
 /// Live stream of sandbox state snapshots, always delivering the latest.
 pub struct SandboxNews {
-    told: watch::Receiver<Option<Arc<State>>>,
+    told: watch::Receiver<Option<WatchItem>>,
     read_one: bool,
     _runtime: Arc<Runtime>,
 }
 
 impl SandboxNews {
     /// The next snapshot not yet read, immediately if one is already waiting.
-    /// Returns `None` once the client is closed.
+    /// Returns `None` once the client closes or watch restoration fails.
     pub async fn next(&mut self) -> Option<Arc<State>> {
+        self.next_or_err().await.ok().flatten()
+    }
+
+    /// Like [`Self::next`], but propagates watch-resubscription failures (such
+    /// as reconnecting to an older daemon without sandbox support) instead of
+    /// silently closing the stream.
+    pub async fn next_or_err(&mut self) -> Result<Option<Arc<State>>, Error> {
         loop {
-            if self.read_one {
-                self.told.changed().await.ok()?;
+            if self.read_one && self.told.changed().await.is_err() {
+                return Ok(None);
             }
             self.read_one = true;
-            if let Some(state) = self.told.borrow_and_update().clone() {
-                return Some(state);
+            match self.told.borrow_and_update().clone() {
+                Some(WatchItem::State(state)) => return Ok(Some(state)),
+                Some(WatchItem::Unsupported(why)) => return Err(Error::Unsupported(why)),
+                Some(WatchItem::Failed(why)) => return Err(Error::Refused(why)),
+                None => {}
             }
         }
     }
@@ -199,7 +227,7 @@ impl Core {
     fn sandbox_told_safe(&self, link: &Arc<Link>, mut safe: State) -> State {
         // Drop late messages from superseded connections.
         if self.current().is_ok_and(|cur| !Arc::ptr_eq(&cur, link)) {
-            return self.news.sandbox.tx.borrow().as_deref().cloned().unwrap_or(safe);
+            return self.news.sandbox.current_state().unwrap_or(safe);
         }
         let mut guard = self.news.sandbox.rev.lock().unwrap();
         let same_link = guard.0.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, link));
@@ -207,23 +235,36 @@ impl Core {
             guard.0 = Arc::downgrade(link);
             guard.1 = 0;
         } else if safe.state_rev > 0 && safe.state_rev < guard.1 {
-            return self.news.sandbox.tx.borrow().as_deref().cloned().unwrap_or(safe);
+            return self.news.sandbox.current_state().unwrap_or(safe);
         }
         guard.1 = guard.1.max(safe.state_rev);
         guard.2 = guard.2.saturating_add(1).max(1);
         safe.state_rev = guard.2;
-        self.news.sandbox.tx.send_replace(Some(Arc::new(safe.clone())));
+        self.news.sandbox.tx.send_replace(Some(WatchItem::State(Arc::new(safe.clone()))));
         safe
     }
 
     pub(super) fn resume_sandbox(self: &Arc<Self>, link: &Arc<Link>) {
-        if self.news.sandbox.receiver_count() == 0 || !link.can_sandbox() {
+        if self.news.sandbox.receiver_count() == 0 {
+            return;
+        }
+        if !link.can_sandbox() {
+            let why =
+                format!("update Yori on this machine to {} or later to manage its sandbox", capability::SANDBOX_SINCE);
+            self.news.sandbox.tx.send_replace(Some(WatchItem::Unsupported(why)));
             return;
         }
         let (core, link) = (self.clone(), link.clone());
         tokio::spawn(async move {
             if let Err(e) = core.watch_sandbox(&link).await {
                 tracing::warn!("couldn't watch the machine's sandbox: {e}");
+                if core.current().is_ok_and(|cur| Arc::ptr_eq(&cur, &link)) {
+                    let item = match e {
+                        Error::Unsupported(why) => WatchItem::Unsupported(peer_text(&why)),
+                        other => WatchItem::Failed(peer_text(&other.to_string())),
+                    };
+                    core.news.sandbox.tx.send_replace(Some(item));
+                }
             }
         });
     }

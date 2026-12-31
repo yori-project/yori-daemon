@@ -264,5 +264,36 @@ class ManagedHostKeyRotationTests(unittest.TestCase):
                 self.assertEqual(f.read().strip(), "yori-key-new")
 
 
+class StagedArchiveCloneTests(unittest.TestCase):
+    def test_unpack_stages_privately_and_never_replaces_existing_destination(self):
+        import subprocess
+
+        def run_local(cmd, capture=True):
+            return subprocess.run(cmd, check=False, capture_output=capture, text=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = os.path.join(tmp, "proj.tar.gz")
+            with tarfile.open(archive, "w:gz") as tf:
+                info = tarfile.TarInfo("hello.txt")
+                info.size = 5
+                tf.addfile(info, io.BytesIO(b"hello"))
+
+            projects = os.path.join(tmp, "projects")
+            os.makedirs(projects)
+            existing = os.path.join(projects, "existing")
+            os.mkdir(existing)  # Even an empty directory must never be replaced or deleted!
+            res = vsock._unpack_project_archive(archive, existing, None, run_local)
+            self.assertFalse(res["ok"])
+            self.assertTrue(os.path.isdir(existing))
+            self.assertEqual(os.listdir(projects), ["existing"])
+
+            fresh = os.path.join(projects, "fresh")
+            ok_res = vsock._unpack_project_archive(archive, fresh, None, run_local)
+            self.assertTrue(ok_res["ok"])
+            with open(os.path.join(fresh, "hello.txt"), "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "hello")
+            self.assertEqual(sorted(os.listdir(projects)), ["existing", "fresh"])
+
+
 if __name__ == "__main__":
     unittest.main()

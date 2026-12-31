@@ -141,11 +141,16 @@ enum ChildState {
 }
 
 pub(crate) struct SpawnedHelper {
+    pid: u32,
     child: std::sync::Mutex<ChildState>,
     stderr_log: PathBuf,
 }
 
 impl SpawnedHelper {
+    pub(crate) fn pid(&self) -> u32 {
+        self.pid
+    }
+
     pub(crate) fn early_exit_error(&self) -> Option<String> {
         let code = self.poll_exit_code()?;
         let diag = fs::read(&self.stderr_log)
@@ -214,6 +219,26 @@ impl SpawnedHelper {
     }
 }
 
+pub(crate) fn evaluate_ready_reply(
+    paths: &crate::config::SandboxPaths,
+    state: &crate::instance::ActiveState,
+    reply: &crate::protocol::ControlResponse,
+    (spawned_pid, child_exited): (Option<u32>, bool),
+) -> Option<Result<crate::provider::SandboxStatus, SandboxError>> {
+    let is_ours = spawned_pid.is_some_and(|pid| reply.pid == Some(pid));
+    if reply.phase == "running" && reply.endpoint().is_some() && (spawned_pid.is_none() || is_ours || child_exited) {
+        let mut status = crate::macos_runtime::status_from_reply(paths, state, reply);
+        status.spawned_new = is_ours;
+        return Some(Ok(status));
+    }
+    if reply.phase == "error" && (spawned_pid.is_none() || is_ours) {
+        return Some(Err(SandboxError::HelperFailed(
+            reply.error.clone().unwrap_or_else(|| "sandbox failed during boot".into()),
+        )));
+    }
+    None
+}
+
 pub(crate) fn spawn_detached_helper(
     helper: &Path,
     launch_path: &Path,
@@ -250,5 +275,10 @@ pub(crate) fn spawn_detached_helper(
     }
 
     let child = cmd.spawn().map_err(|e| SandboxError::HelperFailed(format!("launch {}: {e}", helper.display())))?;
-    Ok(SpawnedHelper { child: std::sync::Mutex::new(ChildState::Running(child)), stderr_log: stderr_log.to_path_buf() })
+    let pid = child.id();
+    Ok(SpawnedHelper {
+        pid,
+        child: std::sync::Mutex::new(ChildState::Running(child)),
+        stderr_log: stderr_log.to_path_buf(),
+    })
 }

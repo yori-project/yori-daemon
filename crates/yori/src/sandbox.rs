@@ -83,16 +83,17 @@ async fn wait_for_operation(news: &mut SandboxNews, conn: &mut ConnectionTold, o
             }
         };
         tokio::select! {
-            state = news.next() => {
-                let Some(state) = state else {
+            state = news.next_or_err() => {
+                let Some(state) = state? else {
                     bail!("connection closed while waiting for sandbox operation {op_id}");
                 };
+                lost_deadline = None;
                 if let Some(done) = process_operation_state(&state, op_id, &mut saw_busy, &mut last_label) {
                     return done;
                 }
             }
             changed = conn.next() => match changed {
-                Some(Connection::Serving { .. }) => lost_deadline = None,
+                Some(Connection::Serving { .. }) => {}
                 Some(Connection::Lost) => {
                     lost_deadline.get_or_insert_with(|| tokio::time::Instant::now() + RECONNECT_GRACE);
                 }

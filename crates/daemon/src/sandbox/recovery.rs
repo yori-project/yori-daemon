@@ -171,12 +171,7 @@ impl Daemon {
             }
         }
         let mut all_keys = std::collections::BTreeSet::new();
-        for k in key
-            .into_iter()
-            .chain(extra_keys)
-            .chain(active.enrolled_public_key.clone())
-            .chain(mgr.orphaned_generation_keys())
-        {
+        for k in key.into_iter().chain(extra_keys).chain(active.enrolled_public_key.clone()) {
             all_keys.insert(k);
         }
         for key_str in all_keys {
@@ -353,7 +348,7 @@ pub(super) fn record_reset_intent(
         .flatten()
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
     let primary_str = old_key.map(|k| k.to_string());
-    let extra_public_keys = collect_extra_reset_keys(mgr, &active, primary_str.as_deref());
+    let extra_public_keys = collect_extra_reset_keys(&active, primary_str.as_deref());
     if let Some(gen_id) = generation {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
@@ -366,12 +361,11 @@ pub(super) fn record_reset_intent(
     Ok((generation, is_legacy, all))
 }
 
-fn collect_extra_reset_keys(mgr: &SandboxManager, active: &ActiveState, primary: Option<&str>) -> Vec<String> {
+fn collect_extra_reset_keys(active: &ActiveState, primary: Option<&str>) -> Vec<String> {
     let mut extra_set = std::collections::BTreeSet::new();
     if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
         extra_set.extend(public_key.iter().chain(extra_public_keys.iter()).cloned());
     }
-    extra_set.extend(mgr.orphaned_generation_keys());
     if let Some(p) = primary {
         extra_set.remove(p);
     }

@@ -127,6 +127,7 @@ final class MemoryBalloonController: @unchecked Sendable {
     private var surplusSince: Date?
     private var pressureSource: DispatchSourceMemoryPressure?
     private var running = false
+    private var targetSeq: UInt64 = 0
 
     init(
         vm: VZVirtualMachine,
@@ -175,11 +176,10 @@ final class MemoryBalloonController: @unchecked Sendable {
         lock.lock()
         guard running else { lock.unlock(); return }
         guestStats = stats
-        let next = evaluateLocked(now: Date())
-        lock.unlock()
-        if let target = next {
-            applyTarget(target)
+        if let target = evaluateLocked(now: Date()) {
+            enqueueTargetLocked(target)
         }
+        lock.unlock()
     }
 
     private func handlePressureEvent() {
@@ -192,11 +192,10 @@ final class MemoryBalloonController: @unchecked Sendable {
         } else {
             pressure = .normal
         }
-        let next = evaluateLocked(now: Date())
-        lock.unlock()
-        if let target = next {
-            applyTarget(target)
+        if let target = evaluateLocked(now: Date()) {
+            enqueueTargetLocked(target)
         }
+        lock.unlock()
     }
 
     private func evaluateLocked(now: Date) -> UInt64? {
@@ -228,9 +227,15 @@ final class MemoryBalloonController: @unchecked Sendable {
         return next
     }
 
-    private func applyTarget(_ targetBytes: UInt64) {
+    private func enqueueTargetLocked(_ targetBytes: UInt64) {
+        targetSeq &+= 1
+        let seq = targetSeq
         vmQueue.async { [weak self] in
-            guard let self, let vm = self.vm, vm.state == .running, let dev = self.balloon else { return }
+            guard let self else { return }
+            self.lock.lock()
+            let current = self.running && self.targetSeq == seq
+            self.lock.unlock()
+            guard current, let vm = self.vm, vm.state == .running, let dev = self.balloon else { return }
             dev.targetVirtualMachineMemorySize = targetBytes
             self.state.setTargetMemoryMiB(targetBytes / (1024 * 1024))
         }

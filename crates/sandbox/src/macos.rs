@@ -7,7 +7,7 @@ use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
-use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state};
+use crate::instance::{ActiveState, ensure_migrated_state};
 use crate::macos_helper::{
     SpawnedHelper, VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
     vm_lock_state_in,
@@ -137,26 +137,30 @@ impl MacOsVirtualizationProvider {
         spawned: Option<&SpawnedHelper>,
         deadline: Instant,
     ) -> Result<SandboxStatus, SandboxError> {
+        let spawned_pid = spawned.map(SpawnedHelper::pid);
         while Instant::now() < deadline {
             self.check_cancelled()?;
-            if let Some(reply) = self.query_live_in(dir, state) {
-                if reply.phase == "running" && reply.endpoint().is_some() {
-                    return Ok(status_from_reply(&self.paths, state, &reply));
-                }
-                if reply.phase == "error" {
-                    let msg = reply.error.unwrap_or_else(|| "sandbox failed during boot".into());
-                    return Err(SandboxError::HelperFailed(msg));
-                }
+            let early_exit = spawned.and_then(SpawnedHelper::early_exit_error);
+            if let Some(reply) = self.query_live_in(dir, state)
+                && let Some(res) = crate::macos_helper::evaluate_ready_reply(
+                    &self.paths,
+                    state,
+                    &reply,
+                    (spawned_pid, early_exit.is_some()),
+                )
+            {
+                return res;
             }
-            if let Some(err) = spawned.and_then(SpawnedHelper::early_exit_error) {
+            if let Some(err) = early_exit {
                 return Err(SandboxError::HelperFailed(err));
             }
             thread::sleep(Duration::from_millis(200));
         }
+        let log = SandboxPaths::console_log_in(dir);
         Err(SandboxError::HelperFailed(format!(
             "sandbox VM did not become ready within {} s (see {})",
             BOOT_TIMEOUT.as_secs(),
-            SandboxPaths::console_log_in(dir).display()
+            log.display()
         )))
     }
 
@@ -261,9 +265,6 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             Ok(state) => {
                 if let Some(dir) = state.active_dir(&self.paths) {
                     self.stop_in(&dir)?;
-                }
-                if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
-                    stop_all_generations_in(&self.paths, CONTROL_TIMEOUT)?;
                 }
                 Ok(SandboxStatus::off())
             }
@@ -370,13 +371,11 @@ impl MacOsVirtualizationProvider {
         let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"))?;
         on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
         match self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT) {
-            Ok(mut status) => {
+            Ok(status) => {
                 spawned.detach();
-                status.spawned_new = true;
                 Ok(status)
             }
             Err(err) => {
-                let _ = self.stop_in(&dir);
                 spawned.terminate_if_running();
                 Err(err)
             }
