@@ -79,6 +79,20 @@ fn hint(value: Option<Placement>) -> OpenPlacement {
 
 pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
     match decode(params)? {
+        Call::ListLayouts {} => {
+            let mut listing = layout::list().await?;
+            listing.reply["app_running"] = json!(listing.app_running);
+            Ok(listing.reply)
+        }
+        Call::LayoutGuide {} => layout::guide().await,
+        Call::CheckLayout(source) => check_layout(source).await,
+        Call::SwitchLayout { name } => layout::switch(&name).await,
+        other => daemon_call(c, other).await,
+    }
+}
+
+async fn daemon_call(c: &Client, call: Call) -> Result<Value> {
+    match call {
         Call::OpenFile { path, line, end_line, column, placement, focus } => {
             let file = OpenFile { path, line, end_line, column, placement: hint(placement), focus };
             open(c, OpenInApp::File(file)).await
@@ -93,14 +107,6 @@ pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
             Ok(json!({"agents":rows.iter().map(crate::orchestrate::agents::row_json).collect::<Vec<_>>()}))
         }
         Call::ListPorts {} => Ok(json!({"ports":c.ports().await?})),
-        Call::ListLayouts {} => {
-            let mut listing = layout::list().await?;
-            listing.reply["app_running"] = json!(listing.app_running);
-            Ok(listing.reply)
-        }
-        Call::LayoutGuide {} => layout::guide().await,
-        Call::CheckLayout(source) => check_layout(source).await,
-        Call::SwitchLayout { name } => layout::switch(&name).await,
         other => orchestrate(c, other).await,
     }
 }

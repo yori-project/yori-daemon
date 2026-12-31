@@ -24,7 +24,7 @@ pub(super) fn custom(dir: &Path) -> Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in entries {
         let Ok(name) = entry?.file_name().into_string() else { continue };
-        if !name.starts_with('.') && valid_name(&name) && is_layout(&root, &name)? {
+        if is_listed_layout(&root, &name)? {
             names.push(name);
         }
     }
@@ -32,7 +32,10 @@ pub(super) fn custom(dir: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn is_layout(root: &Path, name: &str) -> io::Result<bool> {
+fn is_listed_layout(root: &Path, name: &str) -> io::Result<bool> {
+    if name.starts_with('.') || !valid_name(name) {
+        return Ok(false);
+    }
     match resolve(root, name) {
         Ok(path) => Ok(path.starts_with(root) && path.metadata()?.is_file()),
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(false),
