@@ -128,3 +128,93 @@ async fn restart_fails_before_stopping_vm_when_rotated_host_key_hits_v02_image()
     assert!(!stop_called.load(Ordering::SeqCst), "restart must not stop working VM on incompatible v0.2.0 image");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn restart_revalidates_config_after_image_download_before_stopping_vm() {
+    struct ShrinkDuringDownloadProvider {
+        stop_called: Arc<AtomicBool>,
+        cfg_path: std::path::PathBuf,
+        disk_path: std::path::PathBuf,
+    }
+    impl SandboxProvider for ShrinkDuringDownloadProvider {
+        fn recipe(&self) -> RecipeKind {
+            RecipeKind::MacOsVirtualization
+        }
+        fn is_supported(&self) -> bool {
+            true
+        }
+        fn status(&self) -> SandboxStatus {
+            SandboxStatus::off()
+        }
+        fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+            yori_sandbox::image::check_existing_disk_size(&self.disk_path, config.disk_gib)
+        }
+        fn ensure_base_image_with_progress(
+            &self,
+            _on_progress: &mut dyn FnMut(yori_sandbox::SandboxProgress),
+        ) -> Result<Option<BaseImageLayout>, SandboxError> {
+            // Simulate concurrent config edit lowering disk_gib below existing disk size mid-download.
+            std::fs::write(&self.cfg_path, "enabled = true\nnetwork = \"offline\"\ndisk_gib = 8\n").unwrap();
+            Ok(None)
+        }
+        fn start(&self, _: &SandboxConfig, _: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn stop(&self) -> Result<SandboxStatus, SandboxError> {
+            self.stop_called.store(true, Ordering::SeqCst);
+            Ok(SandboxStatus::off())
+        }
+        fn reset(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn clone_project(&self, _: &std::path::Path, _: &str, _: &CloneTarget) -> Result<CloneOutcome, SandboxError> {
+            unreachable!()
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-restart-reval-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&gen1).unwrap();
+    let disk_path = gen1.join("disk.img");
+    let f = std::fs::File::create(&disk_path).unwrap();
+    f.set_len(16 * 1024 * 1024 * 1024).unwrap(); // 16 GiB sparse disk
+    drop(f);
+    let guest_key = DeviceKey::generate().unwrap().public();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(guest_key.to_string()),
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+    active
+        .save_identity(
+            &paths,
+            &yori_sandbox::PersistedSandboxIdentity {
+                generation: 1,
+                public_key: guest_key.to_string(),
+                fingerprint: guest_key.fingerprint().hex(),
+            },
+        )
+        .unwrap();
+    std::fs::write(paths.config_file(), "enabled = true\nnetwork = \"offline\"\ndisk_gib = 20\n").unwrap();
+
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let stop_called = Arc::new(AtomicBool::new(false));
+    let provider =
+        ShrinkDuringDownloadProvider { stop_called: stop_called.clone(), cfg_path: paths.config_file(), disk_path };
+    daemon.sandbox.state.lock().unwrap().manager =
+        Some(Arc::new(yori_sandbox::SandboxManager::with_provider(paths, Box::new(provider))));
+
+    let err = daemon.do_sandbox_restart().await.expect_err("disk_gib shrink mid-download must abort before stop");
+    assert!(err.to_string().contains("smaller") || err.to_string().contains("shrink"), "unexpected error: {err:#}");
+    assert!(!stop_called.load(Ordering::SeqCst), "restart must NOT stop working VM when revalidation fails");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -9,8 +9,8 @@ final class DnsProxy: @unchecked Sendable {
     private static let maxInFlightDns = 64
     private static let maxTcpSessions = 32
     private static let maxTcpQueryBytes = 4096
-    private static let maxTcpReplyBytes = 65_535
-    private static let maxTcpSendBufBytes = 128 * 1024
+    static let maxUdpReplyBytes = LanFilterNet.virtualNicMtu - 28 // 1500 MTU - 20 IPv4 - 8 UDP
+    private static let maxTcpReplyBytes = 65_535; private static let maxTcpSendBufBytes = 128 * 1024
     private static let tcpSessionTimeout: TimeInterval = 5.0
     private static let tcpRtoSeconds: TimeInterval = 0.25
 
@@ -327,11 +327,11 @@ final class DnsProxy: @unchecked Sendable {
             guard filterForRevision(rev) != nil, let fd = connectResolverSocket(server: server, sockType: SOCK_DGRAM) else { continue }
             defer { Darwin.close(fd) }
             if Darwin.send(fd, query, query.count, 0) <= 0 { continue }
-            var resp = [UInt8](repeating: 0, count: 4097)
+            var resp = [UInt8](repeating: 0, count: Self.maxUdpReplyBytes + 1)
             let n = Darwin.recv(fd, &resp, resp.count, 0)
             if n > 0 {
                 guard let active = filterForRevision(rev) else { return nil }
-                if n > 4096 { return IpFilter.dnsTruncatedReply(forQuery: query) }
+                if n > Self.maxUdpReplyBytes { return IpFilter.dnsTruncatedReply(forQuery: query) }
                 let pkt = Array(resp[0..<n])
                 return active.dnsResponseContainsBlockedAddress(pkt) ? IpFilter.dnsRefusedReply(forQuery: query) : pkt
             }

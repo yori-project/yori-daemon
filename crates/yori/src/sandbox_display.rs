@@ -1,0 +1,220 @@
+//! Terminal and JSON formatting for `yori sandbox` state output.
+
+use anyhow::Result;
+use yori_client::sandbox::{NetworkMode, Phase, ResourceMode, State};
+
+pub(crate) fn print_state(state: &State, json: bool) -> Result<()> {
+    if json {
+        print_json(state)
+    } else {
+        print_human(state);
+        Ok(())
+    }
+}
+
+fn print_json(state: &State) -> Result<()> {
+    let value = serde_json::json!({
+        "supported": state.supported,
+        "unsupported_reason": state.unsupported_reason,
+        "phase": phase_word(state.phase),
+        "generation": state.generation,
+        "name": state.config.name,
+        "network": network_word(state.config.network),
+        "effective_network": state.effective_network.map(network_word),
+        "resource_mode": resource_mode_word(state.config.resource_mode),
+        "effective_cpus": state.effective_cpus,
+        "effective_memory_mib": state.effective_memory_mib,
+        "target_memory_mib": state.target_memory_mib,
+        "cpus": state.config.cpus,
+        "memory_mib": state.config.memory_mib,
+        "disk_gib": state.config.disk_gib,
+        "rosetta": state.config.rosetta,
+        "restart_needed": state.restart_needed,
+        "verified_fingerprint": state.verified_fingerprint,
+        "udp_addr": state.udp_addr,
+        "busy": state.busy,
+        "detail": state.detail,
+        "mounts": state.config.mounts.iter().map(|m| serde_json::json!({
+            "host_path": m.host_path,
+            "guest_name": m.guest_name,
+        })).collect::<Vec<_>>(),
+        "problems": state.problems,
+    });
+    println!("{}", serde_json::to_string_pretty(&value)?);
+    Ok(())
+}
+
+fn print_human(state: &State) {
+    println!("sandbox: {} ({})", sanitize_terminal(&state.config.name), phase_word(state.phase));
+    if !state.supported && !state.unsupported_reason.is_empty() {
+        println!("note:    {}", sanitize_terminal(&state.unsupported_reason));
+    }
+    if let Some(gen_id) = state.generation {
+        println!("gen:     {gen_id}");
+    }
+    let net_summary = match state.effective_network {
+        Some(live) if live != state.config.network => {
+            format!("{} (pending: {})", network_word(live), network_word(state.config.network))
+        }
+        Some(live) => network_word(live).to_string(),
+        None => network_word(state.config.network).to_string(),
+    };
+    let res_summary = format_resource_summary(state);
+    println!(
+        "policy:  network={} resources={} disk={}GiB rosetta={}",
+        net_summary, res_summary, state.config.disk_gib, state.config.rosetta,
+    );
+    print_optional_fields(state);
+    for m in &state.config.mounts {
+        println!("mount:   {} -> /workspace/{}", sanitize_terminal(&m.host_path), sanitize_terminal(&m.guest_name));
+    }
+    for p in &state.problems {
+        println!("problem: {}", sanitize_terminal(p));
+    }
+}
+
+fn format_resource_summary(state: &State) -> String {
+    if state.phase == Phase::Running {
+        return format_running_resources(state);
+    }
+    if state.config.resource_mode == ResourceMode::Auto {
+        format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
+    } else {
+        format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
+    }
+}
+
+fn format_running_resources(state: &State) -> String {
+    if state.effective_cpus == 0 || state.effective_memory_mib == 0 {
+        return match state.config.resource_mode {
+            ResourceMode::Auto => "auto (legacy supervisor)".into(),
+            _ => "manual (legacy supervisor)".into(),
+        };
+    }
+    if let Some(target) = state.target_memory_mib {
+        let live = format!(
+            "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
+            state.effective_cpus, state.effective_memory_mib, target
+        );
+        return if state.config.resource_mode == ResourceMode::Auto {
+            live
+        } else {
+            format!("{live} (configured: manual {} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
+        };
+    }
+    let live = format!("manual ({} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib);
+    if state.config.resource_mode == ResourceMode::Auto {
+        format!("{live} (configured: auto)")
+    } else if state.effective_cpus != state.config.cpus || state.effective_memory_mib != state.config.memory_mib {
+        if state.restart_needed {
+            format!("{live} (configured: manual {} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
+        } else {
+            format!("{live} (requested: {} vCPUs, {}MiB RAM; host-clamped)", state.config.cpus, state.config.memory_mib)
+        }
+    } else {
+        live
+    }
+}
+
+fn sanitize_terminal(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn print_optional_fields(state: &State) {
+    for (label, val) in
+        [("key:    ", &state.verified_fingerprint), ("addr:   ", &state.udp_addr), ("detail: ", &state.detail)]
+    {
+        if !val.is_empty() {
+            println!("{label} {}", sanitize_terminal(val));
+        }
+    }
+    if state.restart_needed {
+        println!("restart: needed to apply updated settings");
+    }
+}
+
+const PHASE_WORDS: &[(Phase, &str)] = &[
+    (Phase::Off, "off"),
+    (Phase::Starting, "starting"),
+    (Phase::Authenticating, "authenticating"),
+    (Phase::Running, "running"),
+    (Phase::Stopping, "stopping"),
+    (Phase::ImageMissing, "image_missing"),
+    (Phase::Unsupported, "unsupported"),
+    (Phase::IdentityMismatch, "identity_mismatch"),
+    (Phase::SupervisorUnreachable, "supervisor_unreachable"),
+    (Phase::RecoveryRequired, "recovery_required"),
+    (Phase::Error, "error"),
+];
+
+fn phase_word(phase: Phase) -> &'static str {
+    PHASE_WORDS.iter().find(|(k, _)| *k == phase).map_or("unknown", |(_, v)| *v)
+}
+
+fn network_word(network: NetworkMode) -> &'static str {
+    match network {
+        NetworkMode::Internet => "internet",
+        NetworkMode::Offline => "offline",
+        NetworkMode::Full => "full",
+        NetworkMode::Unknown => "unknown",
+    }
+}
+
+fn resource_mode_word(mode: ResourceMode) -> &'static str {
+    match mode {
+        ResourceMode::Auto => "auto",
+        ResourceMode::Manual => "manual",
+        ResourceMode::Unknown => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_state(mode: ResourceMode, target: Option<u64>) -> State {
+        State {
+            phase: Phase::Running,
+            effective_cpus: 4,
+            effective_memory_mib: 4096,
+            target_memory_mib: target,
+            config: yori_client::sandbox::Config {
+                resource_mode: mode,
+                cpus: 2,
+                memory_mib: 2048,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn resource_summary_distinguishes_live_clamped_and_pending_config() {
+        let manual_to_auto = sample_state(ResourceMode::Auto, None);
+        assert_eq!(format_resource_summary(&manual_to_auto), "manual (4 vCPUs, 4096MiB RAM) (configured: auto)");
+        let auto_to_manual = sample_state(ResourceMode::Manual, Some(2048));
+        assert_eq!(
+            format_resource_summary(&auto_to_manual),
+            "auto (up to 4 vCPUs, 4096MiB RAM, target 2048MiB) (configured: manual 2 vCPUs, 2048MiB RAM)"
+        );
+        let mut clamped = sample_state(ResourceMode::Manual, None);
+        (clamped.config.cpus, clamped.config.memory_mib, clamped.restart_needed) = (16, 32768, false);
+        assert_eq!(
+            format_resource_summary(&clamped),
+            "manual (4 vCPUs, 4096MiB RAM) (requested: 16 vCPUs, 32768MiB RAM; host-clamped)"
+        );
+        clamped.restart_needed = true;
+        assert_eq!(
+            format_resource_summary(&clamped),
+            "manual (4 vCPUs, 4096MiB RAM) (configured: manual 16 vCPUs, 32768MiB RAM)"
+        );
+    }
+}

@@ -203,14 +203,8 @@ impl Daemon {
         }
         s.config = config;
         s.problems = problems;
-        let last_op = active.last_operation.clone().or_else(|| s.active.last_operation.clone());
         let active_gen = active.active_generation.unwrap_or(1);
-        s.active = active;
-        if s.active.last_operation.is_none() {
-            s.active.last_operation = last_op;
-        }
-        let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
-        s.next_op_id = s.next_op_id.max(op_floor);
+        merge_refreshed_active(&mut s, active);
 
         let trust_matches = s
             .authenticated
@@ -233,57 +227,6 @@ impl Daemon {
         };
         s.live = live;
         adopt
-    }
-
-    pub(crate) fn sandbox_tracks_legacy_key(&self, key: &yori_net::PublicKey) -> bool {
-        self.sandbox.state.lock().unwrap().legacy_sandbox_key.as_ref() == Some(key)
-    }
-
-    pub(crate) fn sandbox_tracks_key(&self, key: &yori_net::PublicKey) -> bool {
-        let s = self.sandbox.state.lock().unwrap();
-        let key_str = key.to_string();
-        if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key)
-            || s.active.enrolled_public_key.as_deref() == Some(key_str.as_str())
-            || s.verified.as_ref().is_some_and(|(pk, _)| pk == &key_str)
-        {
-            return true;
-        }
-        if let Some(m) = s.manager.as_ref() {
-            return matches!(s.active.load_identity(m.paths()), IdentityLoad::Valid(id) if id.public_key == key_str);
-        }
-        false
-    }
-
-    pub(crate) fn invalidate_sandbox_auth_for_key(&self, key: &yori_net::PublicKey) {
-        let mut s = self.sandbox.state.lock().unwrap();
-        if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key) {
-            s.authenticated = None;
-            s.lifecycle_rev += 1;
-        }
-    }
-
-    /// Clear cached sandbox authentication immediately on host key rotation (`yori key --new`).
-    pub(crate) fn invalidate_all_sandbox_auth(&self) {
-        let changed = {
-            let mut s = self.sandbox.state.lock().unwrap();
-            let had_state = s.authenticated.is_some()
-                || s.auth_failed_endpoint.is_some()
-                || s.auth_retry_after.is_some()
-                || s.live.phase == SandboxPhase::Running;
-            (s.authenticated, s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None, None);
-            if s.live.phase == SandboxPhase::Running {
-                s.live.phase = SandboxPhase::Authenticating;
-                s.live.detail = Some("host device key changed; restart sandbox to reseed".into());
-                s.verified = None;
-            }
-            if had_state {
-                s.lifecycle_rev += 1;
-            }
-            had_state
-        };
-        if changed {
-            self.sandbox.tell();
-        }
     }
 }
 
@@ -316,11 +259,38 @@ struct LoadedSandboxState {
     identity: IdentityLoad,
 }
 
+fn merge_refreshed_active(s: &mut SandboxRuntime, mut active: ActiveState) {
+    let mem_last = s.active.last_operation.clone();
+    let disk_caught_up = match (&active.last_operation, &mem_last) {
+        (Some(d), Some(m)) => d.id > m.id || (d.id == m.id && s.persist_failure.is_none()),
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if disk_caught_up && active.active_operation.is_none() {
+        s.persist_failure = None;
+    } else if mem_last.is_some() {
+        active.last_operation = mem_last;
+    }
+    if !s.busy
+        && active.active_operation.is_some_and(|(id, _)| active.last_operation.as_ref().is_some_and(|o| o.id >= id))
+    {
+        active.active_operation = None;
+    }
+    s.active = active;
+    let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
+    s.next_op_id = s.next_op_id.max(op_floor);
+}
+
 fn reconcile_live_phase(
     s: &mut SandboxRuntime,
     live: &mut SandboxStatus,
     active_gen: u64,
 ) -> Option<(u64, SandboxEndpoint)> {
+    if let Some(why) = s.persist_failure.clone() {
+        (s.authenticated, live.phase, live.detail, live.endpoint) =
+            (None, SandboxPhase::RecoveryRequired, Some(why), None);
+        return None;
+    }
     if matches!(s.active.intent, Some(LifecycleIntent::Resetting { .. })) {
         s.authenticated = None;
         live.phase = SandboxPhase::RecoveryRequired;

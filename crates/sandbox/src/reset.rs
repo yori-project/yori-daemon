@@ -4,7 +4,7 @@
 use crate::SandboxManager;
 use crate::instance::{self, ActiveState, LifecycleIntent, OperationOutcome};
 use crate::provider::{SandboxError, SandboxStatus};
-use crate::{macos_helper, macos_runtime};
+use crate::{macos_locks, macos_runtime};
 
 impl SandboxManager {
     /// Remove the confirmed stopped generation directory (or recover orphaned
@@ -21,7 +21,7 @@ impl SandboxManager {
         expected_generation: Option<u64>,
         completed: Option<OperationOutcome>,
     ) -> Result<SandboxStatus, SandboxError> {
-        let _lock = macos_helper::acquire_instance_lock_in(&self.paths.instance_root())?;
+        let _lock = macos_locks::acquire_instance_lock_in(&self.paths.instance_root())?;
         let Some(mut state) = self.load_state_for_wipe(expected_generation)? else {
             return self.wipe_orphaned_generations(completed);
         };
@@ -87,7 +87,7 @@ impl SandboxManager {
             .collect();
         let mut recovery = ActiveState {
             next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
-            active_generation: max_gen,
+            active_generation: None,
             intent: max_gen.map(|g| LifecycleIntent::Resetting {
                 generation: g,
                 public_key: primary_key,

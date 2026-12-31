@@ -206,7 +206,7 @@ fn remove_generation_files_holds_vm_lock_and_cleans_legacy_staging() {
     fs::write(root.join("disk.img"), b"disk").unwrap();
     fs::write(staging.join("abandoned.tar.gz"), b"archive").unwrap();
 
-    let guard = crate::macos_helper::acquire_vm_lock_nonblocking_in(&root).unwrap().expect("lock acquired");
+    let guard = crate::macos_locks::acquire_vm_lock_nonblocking_in(&root).unwrap().expect("lock acquired");
     let err = crate::macos_runtime::remove_generation_files(&root, true).expect_err("must reject while locked");
     assert!(err.to_string().contains("still running"), "unexpected error: {err}");
     assert!(root.join("disk.img").exists());
@@ -313,18 +313,18 @@ fn spawn_detached_helper_hands_off_vm_lock_without_unlocked_gap() {
     let launch = root.join("launch.json");
     fs::write(&launch, "{}").unwrap();
 
-    let guard = crate::macos_helper::acquire_vm_lock_nonblocking_in(&root).unwrap().expect("lock acquired");
+    let guard = crate::macos_locks::acquire_vm_lock_nonblocking_in(&root).unwrap().expect("lock acquired");
     let spawned =
         crate::macos_helper::spawn_detached_helper(&helper, &launch, &root.join("startup.err"), Some(guard)).unwrap();
     assert_eq!(
-        crate::macos_helper::vm_lock_state_in(&root),
-        crate::macos_helper::VmLockState::Held,
+        crate::macos_locks::vm_lock_state_in(&root),
+        crate::macos_locks::VmLockState::Held,
         "child must keep vm.lock continuously held after parent handoff"
     );
     spawned.terminate_if_running();
     assert_eq!(
-        crate::macos_helper::vm_lock_state_in(&root),
-        crate::macos_helper::VmLockState::Unlocked,
+        crate::macos_locks::vm_lock_state_in(&root),
+        crate::macos_locks::VmLockState::Unlocked,
         "vm.lock must release once child terminates"
     );
     let _ = fs::remove_dir_all(&root);

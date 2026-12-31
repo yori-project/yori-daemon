@@ -9,6 +9,7 @@ final class LanFilterNet: @unchecked Sendable {
     static let gatewayIp: UInt32 = 0x0ACC_0001 // 10.204.0.1
     static let guestIp: UInt32 = 0x0ACC_0002   // 10.204.0.2
     static let netmask: UInt32 = 0xFFFF_FF00   // 255.255.255.0
+    static let virtualNicMtu = 1500
     static let gatewayMac: [UInt8] = [0x02, 0x59, 0x4F, 0x52, 0x49, 0x01]
 
     private let hostFd: Int32

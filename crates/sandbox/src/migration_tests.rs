@@ -140,3 +140,31 @@ fn completed_migration_never_reimports_obsolete_legacy_config_when_config_delete
     assert!(cfg.mounts.is_empty());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn locate_helper_skips_non_executable_files_and_rejects_non_executable_only_candidate() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-helper-exec-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let updater = root.join("updater");
+    let yori_home = root.join("yori");
+    let home_bin = yori_home.join("bin");
+    fs::create_dir_all(&updater).unwrap();
+    fs::create_dir_all(&home_bin).unwrap();
+
+    let non_exec = updater.join("yori-vm");
+    fs::write(&non_exec, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&non_exec, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        crate::macos_helper::locate_helper_for(Some(&updater), &yori_home).is_err(),
+        "non-executable helper must be rejected"
+    );
+
+    let exec = home_bin.join("yori-vm");
+    fs::write(&exec, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&exec, fs::Permissions::from_mode(0o755)).unwrap();
+    let found = crate::macos_helper::locate_helper_for(Some(&updater), &yori_home).unwrap();
+    assert_eq!(found, exec, "must skip non-executable candidate and pick executable helper");
+    let _ = fs::remove_dir_all(&root);
+}

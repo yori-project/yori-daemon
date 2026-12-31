@@ -13,6 +13,8 @@ mod recovery;
 mod recovery_tests;
 mod reset_state;
 #[cfg(test)]
+mod reset_state_tests;
+#[cfg(test)]
 mod restart_tests;
 #[cfg(test)]
 mod tests;
@@ -74,6 +76,7 @@ pub(super) struct SandboxRuntime {
     authenticated: Option<AuthenticatedEndpoint>,
     last_live_verified: Option<std::time::Instant>,
     auth_failure: Option<(SandboxPhase, String)>,
+    persist_failure: Option<String>,
     auth_in_flight: Option<String>,
     auth_failed_endpoint: Option<String>,
     auth_retry_after: Option<std::time::Instant>,
@@ -109,6 +112,7 @@ impl Default for Sandbox {
                 authenticated: None,
                 last_live_verified: None,
                 auth_failure: None,
+                persist_failure: None,
                 auth_in_flight: None,
                 auth_failed_endpoint: None,
                 auth_retry_after: None,
@@ -182,7 +186,6 @@ impl Sandbox {
     pub(crate) fn is_sealed(&self) -> bool {
         self.state.lock().unwrap().sealed
     }
-
     fn tell(&self) {
         self.changed.send_modify(|n| *n += 1);
     }
@@ -383,17 +386,14 @@ impl Daemon {
     }
 
     pub(super) fn ensure_sandbox_unsealed(&self) -> Result<()> {
-        if self.sandbox.is_sealed() {
-            bail!("the daemon is restarting; try again in a moment");
-        }
-        Ok(())
+        (!self.sandbox.is_sealed())
+            .then_some(())
+            .ok_or_else(|| anyhow::anyhow!("the daemon is restarting; try again in a moment"))
     }
 }
 
 pub(super) fn same_snapshot(a: &ProtoState, b: &ProtoState) -> bool {
-    let mut a_cmp = a.clone();
-    let mut b_cmp = b.clone();
-    a_cmp.state_rev = 0;
-    b_cmp.state_rev = 0;
+    let (mut a_cmp, mut b_cmp) = (a.clone(), b.clone());
+    (a_cmp.state_rev, b_cmp.state_rev) = (0, 0);
     a_cmp == b_cmp
 }

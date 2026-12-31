@@ -181,10 +181,12 @@ struct IpFilter: Equatable {
     }
 
     /// Parse macOS `netstat -rn -f inet` output for active VPN-routed and
-    /// non-default static IPv4 destinations (skipping the `default` route and
-    /// full-tunnel `0/1` + `128.0/1` split-default pairs).
-    static func parseRoutedSubnets(netstatOutput: String, vpnInterfaces: Set<String>) -> [Subnet] {
-        var subnets: [Subnet] = []
+    /// non-default static IPv4 destinations, exempting only complementary
+    /// full-tunnel split-default pairs (`0.0.0.0/1` + `128.0.0.0/1` on the same
+    /// interface).
+    static func parseRoutedSubnets(netstatOutput: String, vpnInterfaces _: Set<String>) -> [Subnet] {
+        var routes: [(network: UInt32, mask: UInt32, prefix: Int, iface: String)] = []
+        var halfMaskByIface: [String: UInt8] = [:]
         var inTable = false
         for rawLine in netstatOutput.split(separator: "\n") {
             let parts = rawLine.split(whereSeparator: { $0 == " " || $0 == "\t" })
@@ -193,22 +195,32 @@ struct IpFilter: Equatable {
                 inTable = true
                 continue
             }
-            guard inTable, parts.count >= 4 else { continue }
-            let dst = String(parts[0])
-            let flags = String(parts[2])
-            let iface = String(parts[3])
-            if dst == "default" || !flags.contains("U") || flags.contains("R") || flags.contains("B") {
-                continue
+            guard inTable, let route = parseRouteRow(parts) else { continue }
+            if route.prefix == 1 {
+                let net = route.network & route.mask
+                if net == 0x0000_0000 { halfMaskByIface[route.iface, default: 0] |= 1 }
+                if net == 0x8000_0000 { halfMaskByIface[route.iface, default: 0] |= 2 }
             }
-            guard let (network, mask, prefix) = parseNetstatDestination(dst) else { continue }
-            // Skip full-tunnel split-default halves (0/1 and 128.0/1); block
-            // all specific VPN prefixes (/2../32) and non-default static routes (/8../32).
-            let isVpn = vpnInterfaces.contains(iface) || isVpnInterfaceName(iface)
-            if (isVpn && prefix >= 2) || (!isVpn && prefix >= 8) {
-                subnets.append(Subnet(network: network & mask, mask: mask))
-            }
+            routes.append(route)
         }
-        return subnets
+        return routes.compactMap { route in
+            if route.prefix == 1 && halfMaskByIface[route.iface] == 3 {
+                return nil
+            }
+            return Subnet(network: route.network & route.mask, mask: route.mask)
+        }
+    }
+
+    private static func parseRouteRow(_ parts: [Substring]) -> (network: UInt32, mask: UInt32, prefix: Int, iface: String)? {
+        guard parts.count >= 4 else { return nil }
+        let dst = String(parts[0])
+        let flags = String(parts[2])
+        let iface = String(parts[3])
+        if dst == "default" || !flags.contains("U") || flags.contains("R") || flags.contains("B") {
+            return nil
+        }
+        guard let (network, mask, prefix) = parseNetstatDestination(dst) else { return nil }
+        return (network, mask, prefix, iface)
     }
 
     private static func parseNetstatDestination(_ dst: String) -> (UInt32, UInt32, Int)? {

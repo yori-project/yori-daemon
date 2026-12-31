@@ -42,32 +42,32 @@ pub(super) fn load_active_for_operation(
                 // RecoveryRequired stays enforced while durably recording Stop.
                 Ok(ActiveState::default())
             } else {
-                Ok(synthetic_recovery_reset_state(mgr))
+                synthetic_recovery_reset_state(mgr)
             }
         }
         Err(err) => Err(anyhow::Error::from(err)),
     }
 }
 
-pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> ActiveState {
-    let gens = yori_sandbox::instance::find_existing_generations(&mgr.paths().instance_root());
+pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<ActiveState> {
+    let gens = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
     let max_gen = gens.last().copied().unwrap_or(0);
     let primary_key = gens.last().copied().and_then(|g| mgr.generation_public_key(g));
     let extra_public_keys: Vec<String> =
         mgr.orphaned_generation_keys().into_iter().filter(|k| primary_key.as_deref() != Some(k.as_str())).collect();
-    ActiveState {
+    Ok(ActiveState {
         next_generation: max_gen.saturating_add(1).max(1),
-        active_generation: gens.last().copied(),
+        active_generation: None,
         intent: gens.last().copied().map(|g| LifecycleIntent::Resetting {
             generation: g,
-            public_key: primary_key.clone(),
+            public_key: primary_key,
             extra_public_keys,
             sweep_generations: gens,
             orphan_only: true,
         }),
-        enrolled_public_key: primary_key,
+        enrolled_public_key: None,
         ..ActiveState::default()
-    }
+    })
 }
 
 pub(super) async fn persist_operation_outcome(
@@ -107,22 +107,35 @@ pub(super) async fn persist_operation_reservation(
     op_id: u64,
     kind: yori_sandbox::OperationKind,
     expected_generation: Option<u64>,
-) -> Result<()> {
+) -> Result<ActiveState> {
     let m = mgr.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
+    tokio::task::spawn_blocking(move || -> Result<ActiveState> {
         let Some(d) = me.upgrade() else {
             return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
         };
         if d.sandbox.is_sealed() {
             return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
         }
-        let mut active = load_active_for_operation(&m, kind, expected_generation)?;
-        if !reset_generation_matches(&active, expected_generation) {
-            bail!("sandbox generation changed; refresh and retry");
-        }
+        // For ResetDisk, persist the newly confirmed Resetting scope atomically
+        // with the operation reservation so crash recovery can never execute an
+        // older, broader intent left by a previous failed reset.
+        let mut active = if kind == yori_sandbox::OperationKind::ResetDisk {
+            let plan = plan_reset_intent(&m, expected_generation)?;
+            match plan.state_to_commit {
+                Some(state) => state,
+                None => load_active_for_operation(&m, kind, expected_generation)?,
+            }
+        } else {
+            let loaded = load_active_for_operation(&m, kind, expected_generation)?;
+            if !reset_generation_matches(&loaded, expected_generation) {
+                bail!("sandbox generation changed; refresh and retry");
+            }
+            loaded
+        };
         active.next_operation_id = active.next_operation_id.max(op_id + 1);
         active.active_operation = Some((op_id, kind));
-        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))
+        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))?;
+        Ok(active)
     })
     .await
     .map_err(anyhow::Error::from)
@@ -140,41 +153,23 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     let mut active = match mgr.inspect_active_state() {
         Ok(a) => a,
         Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if !mgr.paths().active_state_file().exists() => {
-            if !mgr.is_supported() {
-                bail!("sandbox operation is not supported on this host");
-            }
-            if expected_generation.is_some_and(|want| want != 0) {
-                bail!("sandbox generation changed; refresh and retry Reset disk");
-            }
-            let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
-            return Ok(PlannedReset { generation: None, is_legacy: false, keys, state_to_commit: None });
+            return plan_missing_metadata_reset(mgr, expected_generation);
         }
         Err(err) => return Err(anyhow::Error::from(err)),
     };
     if !reset_generation_matches(&active, expected_generation) {
         bail!("sandbox generation changed; refresh and retry Reset disk");
     }
+    let is_orphan_sweep = matches!(&active.intent, Some(LifecycleIntent::Resetting { orphan_only: true, .. }));
+    if is_orphan_sweep {
+        active.active_generation = None;
+    }
     let generation = active.active_generation;
     let is_legacy = active.legacy_dir.is_some();
-    let old_key = persisted_key(&active, mgr.paths())
-        .ok()
-        .flatten()
-        .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
-    let primary_str = old_key.map(|k| k.to_string());
-    // Only sweep orphan generations (or inherit a prior unconditional sweep)
-    // when no specific active generation was fenced (`expected_generation.is_none()`
-    // or `generation.is_none()`), so confirming `expected_generation = Some(1)`
-    // after a failed unconditional reset never deletes `gen-2` or its trust entry.
-    let sweep_unscoped = generation.is_none() || expected_generation.is_none();
-    let (extra_public_keys, sweep_generations) = if sweep_unscoped {
-        let orphans = yori_sandbox::instance::try_stale_orphan_generations(&active, mgr.paths())?;
-        (
-            collect_extra_reset_keys(mgr, &active, &orphans, primary_str.as_deref()),
-            merge_sweep_generations(&active, &orphans),
-        )
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let primary_str = resolve_primary_reset_key(&active, mgr.paths());
+    let sweep_unscoped = is_orphan_sweep || generation.is_none() || expected_generation.is_none();
+    let (extra_public_keys, sweep_generations) =
+        resolve_reset_sweep(mgr, &active, sweep_unscoped, primary_str.as_deref())?;
     let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
@@ -187,6 +182,40 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     });
     let keys = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
     Ok(PlannedReset { generation, is_legacy, keys, state_to_commit })
+}
+
+fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
+    if !mgr.is_supported() {
+        bail!("sandbox operation is not supported on this host");
+    }
+    if expected_generation.is_some_and(|want| want != 0) {
+        bail!("sandbox generation changed; refresh and retry Reset disk");
+    }
+    let synthetic = synthetic_recovery_reset_state(mgr)?;
+    let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
+    let state_to_commit = synthetic.intent.is_some().then_some(synthetic);
+    Ok(PlannedReset { generation: None, is_legacy: false, keys, state_to_commit })
+}
+
+fn resolve_primary_reset_key(active: &ActiveState, paths: &yori_sandbox::SandboxPaths) -> Option<String> {
+    persisted_key(active, paths)
+        .ok()
+        .flatten()
+        .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()))
+        .map(|k| k.to_string())
+}
+
+fn resolve_reset_sweep(
+    mgr: &SandboxManager,
+    active: &ActiveState,
+    sweep_unscoped: bool,
+    primary: Option<&str>,
+) -> Result<(Vec<String>, Vec<u64>)> {
+    if !sweep_unscoped {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let orphans = yori_sandbox::instance::try_stale_orphan_generations(active, mgr.paths())?;
+    Ok((collect_extra_reset_keys(mgr, active, &orphans, primary), merge_sweep_generations(active, &orphans)))
 }
 
 impl Daemon {

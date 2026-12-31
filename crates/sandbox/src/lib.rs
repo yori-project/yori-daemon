@@ -14,6 +14,7 @@ pub mod instance;
 pub mod linux;
 pub mod macos;
 pub mod macos_helper;
+pub(crate) mod macos_locks;
 mod macos_runtime;
 mod migration;
 pub mod mounts;
@@ -172,12 +173,12 @@ impl SandboxManager {
     /// Read-only inspection of durable instance state (or detected legacy
     /// instance) without writing `active.json` or importing `sandbox.toml`.
     pub fn inspect_active_state(&self) -> Result<ActiveState, SandboxError> {
-        inspect_active_state(&self.paths, macos_helper::is_vm_lock_held_in)
+        inspect_active_state(&self.paths, macos_locks::is_vm_lock_held_in)
     }
 
     /// Load (or adopt/migrate from legacy v0.2.x) the durable instance state.
     pub fn active_state(&self) -> Result<ActiveState, SandboxError> {
-        ensure_migrated_state(&self.paths, macos_helper::is_vm_lock_held_in)
+        ensure_migrated_state(&self.paths, macos_locks::is_vm_lock_held_in)
     }
 
     /// Persist updated durable instance state (`active.json`).

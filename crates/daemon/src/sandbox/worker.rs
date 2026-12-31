@@ -25,14 +25,16 @@ impl Daemon {
         if kind == OperationKind::ResetDisk {
             self.preflight_reset_for_reservation(mgr, expected_generation).await?;
         }
-        persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await?;
+        let committed = {
+            let _cfg_guard = self.sandbox.config_lock.lock().await;
+            persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await?
+        };
         let mut s = self.sandbox.state.lock().unwrap();
         s.next_op_id = op_id + 1;
         s.busy = true;
         s.auth_failure = None;
         s.auth_failed_endpoint = None;
-        s.active.active_operation = Some((op_id, kind));
-        s.active.next_operation_id = s.active.next_operation_id.max(op_id + 1);
+        s.active = committed;
         s.lifecycle_rev += 1;
         Ok(op_id)
     }
@@ -69,10 +71,14 @@ impl Daemon {
     }
 
     async fn do_sandbox_start(&self) -> Result<()> {
-        self.do_sandbox_start_with_image(None).await
+        self.do_sandbox_start_with_image(None, None).await
     }
 
-    async fn do_sandbox_start_with_image(&self, preverified: Option<BaseImageLayout>) -> Result<()> {
+    async fn do_sandbox_start_with_image(
+        &self,
+        preverified: Option<BaseImageLayout>,
+        pinned_cfg: Option<SandboxConfig>,
+    ) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
@@ -80,7 +86,10 @@ impl Daemon {
         }
         let preverified_image = self.resolve_start_image(&mgr, preverified).await?;
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
-        let cfg = self.load_and_persist_start_config(&mgr).await?;
+        let cfg = match pinned_cfg {
+            Some(cfg) => cfg,
+            None => self.load_and_persist_start_config(&mgr).await?,
+        };
         let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr).await?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
         let status = self
@@ -122,12 +131,13 @@ impl Daemon {
         Ok(cfg)
     }
 
-    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<()> {
+    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         let cfg = self.load_latest_config_for_mutation(mgr).await?;
         let _ = self.prepare_start_inputs(mgr).await?;
-        let m = mgr.clone();
-        tokio::task::spawn_blocking(move || m.preflight_start(&cfg).map_err(anyhow::Error::from)).await?
+        let (m, check_cfg) = (mgr.clone(), cfg.clone());
+        tokio::task::spawn_blocking(move || m.preflight_start(&check_cfg).map_err(anyhow::Error::from)).await??;
+        Ok(cfg)
     }
 
     async fn verify_and_enroll_started(
@@ -216,20 +226,6 @@ impl Daemon {
         .await?
     }
 
-    pub(super) async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        let mut next = self.load_latest_config_for_mutation(mgr).await?;
-        if next.enabled == enabled {
-            return Ok(());
-        }
-        next.enabled = enabled;
-        if enabled {
-            self.save_config_checked(mgr, next).await
-        } else {
-            self.save_config_scalars_checked(mgr, next).await
-        }
-    }
-
     async fn run_start_blocking(
         &self,
         mgr: Arc<SandboxManager>,
@@ -290,8 +286,11 @@ impl Daemon {
         self.preflight_before_image_download(&mgr).await?;
         let preverified = self.ensure_base_image_blocking(mgr.clone()).await?;
         self.check_restart_host_key_compat(&mgr, preverified.as_ref()).await?;
+        // Revalidate and pin the latest config after image download so a
+        // concurrent edit (e.g., shrinking disk_gib) aborts before stopping the VM.
+        let pinned_cfg = self.preflight_before_image_download(&mgr).await?;
         self.do_sandbox_stop().await?;
-        self.do_sandbox_start_with_image(preverified).await
+        self.do_sandbox_start_with_image(preverified, Some(pinned_cfg)).await
     }
 
     async fn check_restart_host_key_compat(
@@ -332,11 +331,15 @@ impl Daemon {
                 self.refresh_sandbox_from(&mgr).await;
             }
         }
+        let mut s = self.sandbox.state.lock().unwrap();
         if let Some(err) = persist_err {
             (outcome.ok, outcome.error) = (false, Some(err.clone()));
-            self.record_auth_failure(SandboxPhase::RecoveryRequired, err);
+            s.persist_failure = Some(err.clone());
+            (s.authenticated, s.auth_failure) = (None, Some((SandboxPhase::RecoveryRequired, err.clone())));
+            (s.live.phase, s.live.detail, s.live.endpoint) = (SandboxPhase::RecoveryRequired, Some(err), None);
+        } else {
+            s.persist_failure = None;
         }
-        let mut s = self.sandbox.state.lock().unwrap();
         (s.busy, s.progress, s.active.active_operation) = (false, None, None);
         s.active.last_operation = Some(outcome);
         s.lifecycle_rev += 1;

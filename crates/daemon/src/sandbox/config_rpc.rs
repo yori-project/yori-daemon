@@ -213,6 +213,19 @@ impl Daemon {
         }
         (changed, rerun)
     }
+    pub(super) async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
+        let _cfg_guard = self.sandbox.config_lock.lock().await;
+        let mut next = self.load_latest_config_for_mutation(mgr).await?;
+        if next.enabled == enabled {
+            return Ok(());
+        }
+        next.enabled = enabled;
+        if enabled {
+            self.save_config_checked(mgr, next).await
+        } else {
+            self.save_config_scalars_checked(mgr, next).await
+        }
+    }
 }
 
 fn ensure_unsealed_daemon(me: &Weak<Daemon>) -> Result<Arc<Daemon>> {

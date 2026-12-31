@@ -18,11 +18,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub(crate) fn status_for_lock_state(lock: crate::macos_helper::VmLockState) -> Option<SandboxStatus> {
+pub(crate) fn status_for_lock_state(lock: crate::macos_locks::VmLockState) -> Option<SandboxStatus> {
     let detail = match lock {
-        crate::macos_helper::VmLockState::Held => "supervisor holds vm.lock without an answering control socket".into(),
-        crate::macos_helper::VmLockState::Unknown(why) => format!("cannot inspect vm.lock: {why}"),
-        crate::macos_helper::VmLockState::Unlocked => return None,
+        crate::macos_locks::VmLockState::Held => "supervisor holds vm.lock without an answering control socket".into(),
+        crate::macos_locks::VmLockState::Unknown(why) => format!("cannot inspect vm.lock: {why}"),
+        crate::macos_locks::VmLockState::Unlocked => return None,
     };
     Some(SandboxStatus::with_phase(SandboxPhase::SupervisorUnreachable, detail))
 }
@@ -167,7 +167,7 @@ pub(crate) fn verify_running_identity(
     let persisted = load_verified_clone_identity(paths, state, target)?;
     let reply = send_request(&SandboxPaths::control_socket_in(dir), &ControlRequest::Status, timeout)
         .map_err(|_| SandboxError::NotRunning("start sandbox before cloning a project".into()))?;
-    if !crate::macos_helper::is_vm_lock_held_in(dir) {
+    if !crate::macos_locks::is_vm_lock_held_in(dir) {
         return Err(SandboxError::NotRunning("sandbox supervisor does not hold vm.lock; refusing clone".into()));
     }
     verify_live_clone_reply(&reply, state, target, &persisted).map(|()| persisted)
@@ -287,7 +287,7 @@ fn write_and_sync_file(mut file: fs::File, path: &Path, bytes: &[u8]) -> Result<
 }
 
 pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Result<SandboxStatus, SandboxError> {
-    use crate::macos_helper::{VmLockState, is_terminated, vm_lock_state_in};
+    use crate::macos_locks::{VmLockState, is_terminated, vm_lock_state_in};
     let sock = SandboxPaths::control_socket_in(dir);
     if !sock.exists() {
         return match vm_lock_state_in(dir) {
@@ -356,6 +356,6 @@ pub(crate) fn clear_reset_state(state: &mut ActiveState) {
     (state.active_generation, state.legacy_dir, state.intent, state.enrolled_public_key) = (None, None, None, None);
 }
 pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
-    let _vm_lock = crate::macos_helper::acquire_vm_lock_nonblocking_in(dir)?;
+    let _vm_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(dir)?;
     crate::reset::clear_generation_dir(dir, is_legacy)
 }

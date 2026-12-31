@@ -27,7 +27,7 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
     private var quicWriteFd: Int32 = -1
 
     private let clientsLock = NSLock()
-    private var activeClients: [UInt16: Date] = [:]
+    private var activeClients = ActiveClientTable(maxClients: maxTrackedClients, ttl: clientPortTtl)
 
     private let udpReadQueue = DispatchQueue(label: "yori.vm.vsock.udp")
     private var running = true
@@ -113,27 +113,18 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
         return false
     }
 
-    private func recordActiveClient(_ port: UInt16) {
+    private func recordActiveClient(_ port: UInt16) -> Bool {
         let now = Date()
         clientsLock.lock()
         defer { clientsLock.unlock() }
-        if activeClients.count >= Self.maxTrackedClients {
-            let cutoff = now.addingTimeInterval(-Self.clientPortTtl)
-            activeClients = activeClients.filter { $0.value >= cutoff }
-        }
-        activeClients[port] = now
+        return activeClients.record(port, now: now)
     }
 
     private func isActiveClient(_ port: UInt16) -> Bool {
         let now = Date()
         clientsLock.lock()
         defer { clientsLock.unlock() }
-        guard let seen = activeClients[port] else { return false }
-        if now.timeIntervalSince(seen) > Self.clientPortTtl {
-            activeClients.removeValue(forKey: port)
-            return false
-        }
-        return true
+        return activeClients.isActive(port, now: now)
     }
 
     private func acceptQuicConnection(_ connection: VZVirtioSocketConnection) {
@@ -172,7 +163,7 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
                 guard peer.sin_addr.s_addr == inet_addr("127.0.0.1") else { continue }
                 let clientPort = UInt16(bigEndian: peer.sin_port)
                 guard clientPort != 0, clientPort != self.udpPort else { continue }
-                self.recordActiveClient(clientPort)
+                guard self.recordActiveClient(clientPort) else { continue }
                 self.sendFramedToGuest(clientPort: clientPort, payload: buf, count: n)
             }
         }
@@ -245,6 +236,44 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
         }
         quicLock.unlock()
         managed.shutdownAndClose(writeLock: quicWriteLock)
+    }
+}
+
+/// Bounded loopback client port table enforcing `maxClients` without rebuilding
+/// the table on updates from already-tracked clients.
+struct ActiveClientTable {
+    private var clients: [UInt16: Date] = [:]
+    let maxClients: Int
+    let ttl: TimeInterval
+
+    init(maxClients: Int, ttl: TimeInterval) {
+        self.maxClients = maxClients
+        self.ttl = ttl
+    }
+
+    var count: Int { clients.count }
+
+    mutating func record(_ port: UInt16, now: Date) -> Bool {
+        if clients[port] != nil {
+            clients[port] = now
+            return true
+        }
+        if clients.count >= maxClients {
+            let cutoff = now.addingTimeInterval(-ttl)
+            clients = clients.filter { $0.value >= cutoff }
+            guard clients.count < maxClients else { return false }
+        }
+        clients[port] = now
+        return true
+    }
+
+    mutating func isActive(_ port: UInt16, now: Date) -> Bool {
+        guard let seen = clients[port] else { return false }
+        if now.timeIntervalSince(seen) > ttl {
+            clients.removeValue(forKey: port)
+            return false
+        }
+        return true
     }
 }
 

@@ -6,10 +6,8 @@ use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
-use crate::macos_helper::{
-    SpawnedHelper, VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
-    vm_lock_state_in,
-};
+use crate::macos_helper::{SpawnedHelper, locate_helper_for, spawn_detached_helper};
+use crate::macos_locks::{VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, vm_lock_state_in};
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
     LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, prepare_launch_files,
@@ -374,7 +372,7 @@ impl MacOsVirtualizationProvider {
         self.check_cancelled()?;
         let (generation, dir) = state.prepare_starting_generation(&self.paths)?;
         create_private_dir(&dir)?;
-        let vm_lock = crate::macos_helper::acquire_vm_lock_nonblocking_in(&dir)?;
+        let vm_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(&dir)?;
         let target = LaunchTarget { dir: &dir, generation, config: req.config, host: req.host };
         let (helper, launch_path) = self.prepare_launch(target, req.base_image, on_progress)?;
         self.check_cancelled()?;

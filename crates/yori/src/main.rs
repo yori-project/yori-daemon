@@ -33,6 +33,7 @@ mod release;
 mod remote;
 mod restart;
 mod sandbox;
+mod sandbox_display;
 mod saying;
 mod service_start;
 mod settings_for_tests;

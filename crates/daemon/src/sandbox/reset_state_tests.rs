@@ -1,0 +1,209 @@
+//! Unit tests for durable reset-scope reservation, missing-metadata orphan
+//! sweeps, and preserving unpersisted operation failures across refreshes.
+
+use crate::{Config, Daemon, Launch};
+use std::sync::Arc;
+use yori_net::DeviceKey;
+use yori_net::trust::Gives;
+
+struct StubSupportedProvider;
+impl yori_sandbox::SandboxProvider for StubSupportedProvider {
+    fn recipe(&self) -> yori_sandbox::RecipeKind {
+        yori_sandbox::RecipeKind::MacOsVirtualization
+    }
+    fn is_supported(&self) -> bool {
+        true
+    }
+    fn status(&self) -> yori_sandbox::SandboxStatus {
+        yori_sandbox::SandboxStatus::off()
+    }
+    fn start(
+        &self,
+        _: &yori_sandbox::SandboxConfig,
+        _: &yori_sandbox::HostIdentity,
+    ) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn stop(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        Ok(yori_sandbox::SandboxStatus::off())
+    }
+    fn reset(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn repair_base_image(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn clone_project(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+        _: &yori_sandbox::CloneTarget,
+    ) -> Result<yori_sandbox::CloneOutcome, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-res-narrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    for (g, key) in [(1, key1), (2, key2)] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
+        yori_sandbox::save_persisted_identity_at(
+            &dir.join("identity.json"),
+            &yori_sandbox::PersistedSandboxIdentity {
+                generation: g,
+                public_key: key.to_string(),
+                fingerprint: key.fingerprint().hex(),
+            },
+        )
+        .unwrap();
+    }
+    // Prior failed unconditional reset left broad sweep_generations=[2] & extra_public_keys=[key2].
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(key1.to_string()),
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: Some(key1.to_string()),
+            extra_public_keys: vec![key2.to_string()],
+            sweep_generations: vec![2],
+            orphan_only: false,
+        }),
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+    std::fs::write(paths.config_file(), "enabled = true\nnetwork = \"offline\"\n").unwrap();
+
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(key1, "sb1", &["127.0.0.1:41001".into()], Gives::Owner, 1)?;
+            t.set_machine_sandbox(&key1, true)?;
+            t.add_machine(key2, "sb2", &["127.0.0.1:41002".into()], Gives::Owner, 1)?;
+            t.set_machine_sandbox(&key2, true)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(paths.clone(), Box::new(StubSupportedProvider)));
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
+
+    // Reserve a fenced retry for gen 1, then simulate crash BEFORE do_sandbox_reset runs!
+    let _op_id =
+        daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(1)).await.unwrap();
+    daemon.recover_sandbox_intent(&mgr).await;
+
+    assert!(!paths.generation_dir(1).exists(), "confirmed gen-1 must be wiped by crash recovery");
+    assert!(paths.generation_dir(2).join("disk.img").is_file(), "unconfirmed gen-2 must survive crash recovery");
+    assert!(daemon.store(|t| t.machine(&key1).is_none()).unwrap(), "gen-1 trust must be removed");
+    assert!(daemon.store(|t| t.machine(&key2).is_some()).unwrap(), "unconfirmed gen-2 trust must survive");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn missing_metadata_orphan_reset_clears_all_generations_from_reservation_to_wipe() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-orphan-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    for (g, key) in [(1, key1), (2, key2)] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
+        yori_sandbox::save_persisted_identity_at(
+            &dir.join("identity.json"),
+            &yori_sandbox::PersistedSandboxIdentity {
+                generation: g,
+                public_key: key.to_string(),
+                fingerprint: key.fingerprint().hex(),
+            },
+        )
+        .unwrap();
+    }
+    std::fs::write(paths.config_file(), "enabled = true\nnetwork = \"offline\"\n").unwrap();
+    assert!(!paths.active_state_file().exists());
+
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(key1, "sb1", &["127.0.0.1:41001".into()], Gives::Owner, 1)?;
+            t.set_machine_sandbox(&key1, true)?;
+            t.add_machine(key2, "sb2", &["127.0.0.1:41002".into()], Gives::Owner, 1)?;
+            t.set_machine_sandbox(&key2, true)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(paths.clone(), Box::new(StubSupportedProvider)));
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
+
+    let op_id =
+        daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(0)).await.unwrap();
+    daemon.do_sandbox_reset(op_id, Some(0)).await.unwrap();
+
+    assert!(!paths.generation_dir(1).exists(), "orphan gen-1 must be removed");
+    assert!(!paths.generation_dir(2).exists(), "orphan gen-2 must be removed");
+    assert!(daemon.store(|t| t.machine(&key1).is_none() && t.machine(&key2).is_none()).unwrap());
+    let after = mgr.inspect_active_state().unwrap();
+    assert!(after.active_generation.is_none() && after.intent.is_none() && after.next_generation >= 3);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn failed_outcome_persistence_is_preserved_across_stale_disk_refreshes() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-persist-fail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    std::fs::create_dir_all(paths.instance_root()).unwrap();
+    let stale_disk = yori_sandbox::ActiveState {
+        next_operation_id: 3,
+        active_operation: Some((2, yori_sandbox::OperationKind::Stop)),
+        last_operation: Some(yori_sandbox::OperationOutcome {
+            id: 1,
+            action: yori_sandbox::OperationKind::Start,
+            ok: true,
+            error: None,
+        }),
+        ..Default::default()
+    };
+    stale_disk.save(&paths.active_state_file()).unwrap();
+    std::fs::write(paths.config_file(), "enabled = false\nnetwork = \"offline\"\n").unwrap();
+
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(paths, Box::new(StubSupportedProvider)));
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.manager = Some(mgr.clone());
+        s.busy = false;
+        s.persist_failure = Some("could not persist sandbox operation outcome: disk full".into());
+        s.active.active_operation = None;
+        s.active.last_operation = Some(yori_sandbox::OperationOutcome {
+            id: 2,
+            action: yori_sandbox::OperationKind::Stop,
+            ok: false,
+            error: Some("could not persist sandbox operation outcome: disk full".into()),
+        });
+    }
+
+    daemon.refresh_sandbox_from(&mgr).await;
+    let snap = daemon.sandbox_snapshot();
+    assert_eq!(snap.phase, yori_proto::sandbox::Phase::RecoveryRequired);
+    assert!(snap.detail.contains("disk full"));
+    assert!(snap.active_operation.is_none(), "stale unfinished reservation must not reappear while busy == false");
+    let last = snap.last_operation.expect("newer failed outcome must remain visible");
+    assert_eq!(last.id, 2);
+    assert!(!last.ok);
+    let _ = std::fs::remove_dir_all(&root);
+}

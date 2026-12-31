@@ -225,7 +225,7 @@ pub fn ensure_instance_disk(base_rootfs: &Path, disk_path: &Path, disk_gib: u64)
 }
 
 /// Verify an existing VM disk is not larger than `disk_gib` without mutating it.
-pub(crate) fn check_existing_disk_size(disk_path: &Path, disk_gib: u64) -> Result<(), SandboxError> {
+pub fn check_existing_disk_size(disk_path: &Path, disk_gib: u64) -> Result<(), SandboxError> {
     if !disk_path.is_file() {
         return Ok(());
     }

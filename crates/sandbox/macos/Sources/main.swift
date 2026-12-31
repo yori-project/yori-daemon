@@ -163,6 +163,29 @@ struct YoriVmMain {
         check(vpnFilter.isBlocked(0xCB00_712A), "split-tunnel VPN /32 host route must be blocked")
         check(!vpnFilter.isBlocked(0x0101_0101), "public internet must remain reachable under split-default routes")
 
+        // Single unpaired /1 VPN route and broad non-VPN static routes must still be blocked.
+        let singleHalfRoutes = """
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            192.168.1.1        UGScg                 en0
+        128.0/1            100.64.0.1         UGSc                utun5
+        44.0/6             192.168.1.2        UGSc                  en0
+        """
+        let strictFilter = IpFilter(hostSubnets: IpFilter.parseRoutedSubnets(netstatOutput: singleHalfRoutes, vpnInterfaces: ["utun5"]))
+        check(strictFilter.isBlocked(0x8001_0203), "unpaired VPN /1 route must be blocked")
+        check(strictFilter.isBlocked(0x2C01_0203), "non-VPN static /6 route must be blocked")
+        check(!strictFilter.isBlocked(0x0101_0101), "unrelated public internet must remain reachable")
+
+        check(DnsProxy.maxUdpReplyBytes == 1472, "UDP DNS truncation threshold must fit 1500-byte NIC MTU")
+        var clients = ActiveClientTable(maxClients: 2, ttl: 60)
+        let tc0 = Date(timeIntervalSince1970: 5000)
+        check(clients.record(1000, now: tc0) && clients.record(1001, now: tc0), "must admit up to maxClients")
+        check(clients.record(1000, now: tc0.addingTimeInterval(10)), "existing client refresh must succeed at capacity")
+        check(!clients.record(1002, now: tc0.addingTimeInterval(10)), "must reject new client when full within TTL")
+        check(clients.count == 2, "client table must stay bounded at maxClients")
+        check(clients.record(1002, now: tc0.addingTimeInterval(65)), "must admit new client once older entries expire")
+        check(!clients.isActive(1001, now: tc0.addingTimeInterval(65)), "expired client must be evicted")
+
         // Verify TCP SYN option parsing (MSS + Window Scale), SYN-ACK, and in-window RST encoding.
         var syn = [UInt8](repeating: 0, count: 28)
         syn[12] = 0x70

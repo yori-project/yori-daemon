@@ -279,6 +279,56 @@ impl Daemon {
         })
         .await
     }
+
+    pub(crate) fn sandbox_tracks_legacy_key(&self, key: &PublicKey) -> bool {
+        self.sandbox.state.lock().unwrap().legacy_sandbox_key.as_ref() == Some(key)
+    }
+
+    pub(crate) fn sandbox_tracks_key(&self, key: &PublicKey) -> bool {
+        let s = self.sandbox.state.lock().unwrap();
+        let key_str = key.to_string();
+        if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key)
+            || s.active.enrolled_public_key.as_deref() == Some(key_str.as_str())
+            || s.verified.as_ref().is_some_and(|(pk, _)| pk == &key_str)
+        {
+            return true;
+        }
+        s.manager.as_ref().is_some_and(
+            |m| matches!(s.active.load_identity(m.paths()), IdentityLoad::Valid(id) if id.public_key == key_str),
+        )
+    }
+
+    pub(crate) fn invalidate_sandbox_auth_for_key(&self, key: &PublicKey) {
+        let mut s = self.sandbox.state.lock().unwrap();
+        if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key) {
+            s.authenticated = None;
+            s.lifecycle_rev += 1;
+        }
+    }
+
+    /// Clear cached sandbox authentication immediately on host key rotation (`yori key --new`).
+    pub(crate) fn invalidate_all_sandbox_auth(&self) {
+        let changed = {
+            let mut s = self.sandbox.state.lock().unwrap();
+            let had_state = s.authenticated.is_some()
+                || s.auth_failed_endpoint.is_some()
+                || s.auth_retry_after.is_some()
+                || s.live.phase == SandboxPhase::Running;
+            (s.authenticated, s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None, None);
+            if s.live.phase == SandboxPhase::Running {
+                s.live.phase = SandboxPhase::Authenticating;
+                s.live.detail = Some("host device key changed; restart sandbox to reseed".into());
+                s.verified = None;
+            }
+            if had_state {
+                s.lifecycle_rev += 1;
+            }
+            had_state
+        };
+        if changed {
+            self.sandbox.tell();
+        }
+    }
 }
 
 fn check_no_conflicting_host_grant(t: &yori_net::Trust, key: &PublicKey) -> Result<()> {

@@ -1,9 +1,8 @@
-//! Process discovery, instance/VM locking, and detached helper spawning for
+//! Helper discovery, readiness evaluation, and detached helper spawning for
 //! macOS `yori-vm`.
 
 pub use crate::clone_pack::MAX_CLONE_ARCHIVE_BYTES;
-use crate::image::create_private_dir;
-use crate::protocol::{ControlRequest, send_request};
+use crate::macos_locks::VmLockGuard;
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,211 +13,48 @@ use std::time::Duration;
 /// Override path to the `yori-vm` helper binary (for development and tests).
 pub const YORI_VM_BIN_ENV: &str = "YORI_VM_BIN";
 
-/// Exclusive `flock` guard held across start/stop/reset to prevent concurrent
-/// supervisor launches or socket races.
-pub(crate) struct InstanceLock {
-    _file: fs::File,
-}
-
-impl Drop for InstanceLock {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::io::AsRawFd;
-            // Unlock explicitly before close so a concurrent sibling-thread fork()
-            // between acquire and execve cannot briefly keep the flock alive.
-            unsafe {
-                libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
-            }
-        }
-    }
-}
-
-pub(crate) fn acquire_instance_lock_in(dir: &Path) -> Result<InstanceLock, SandboxError> {
-    create_private_dir(dir)?;
-    let lock_path = dir.join("sandbox.lock");
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        // SAFETY: `file` is a valid open descriptor; `flock` blocks until lock acquired.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(SandboxError::Io(format!("lock {}: {}", lock_path.display(), std::io::Error::last_os_error())));
-        }
-    }
-    Ok(InstanceLock { _file: file })
-}
-
-/// Tri-state inspection result for a generation's `vm.lock` file so callers
-/// distinguish an unlocked VM from a running one or an inspect error.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum VmLockState {
-    Unlocked,
-    Held,
-    Unknown(String),
-}
-
-pub(crate) fn vm_lock_state_in(dir: &Path) -> VmLockState {
-    let lock_path = dir.join("vm.lock");
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        let file = match fs::OpenOptions::new().read(true).write(true).open(&lock_path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return VmLockState::Unlocked,
-            Err(e) => return VmLockState::Unknown(format!("open {}: {e}", lock_path.display())),
-        };
-        // SAFETY: `file` is valid; non-blocking probe returns `EWOULDBLOCK` if held.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if rc == 0 {
-            let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-            VmLockState::Unlocked
-        } else {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::WouldBlock {
-                VmLockState::Held
-            } else {
-                VmLockState::Unknown(format!("probe {}: {err}", lock_path.display()))
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = lock_path;
-        VmLockState::Unlocked
-    }
-}
-
-/// Exclusive `flock` guard held across destructive generation cleanup or
-/// supervisor launch handoff so no concurrent launcher can touch `disk.img`,
-/// `seed/`, or `launch.json` while `vm.lock` is held.
-pub(crate) struct VmLockGuard {
-    _file: fs::File,
-    unlock_on_drop: bool,
-}
-
-impl VmLockGuard {
-    #[cfg(unix)]
-    pub(crate) fn raw_fd(&self) -> std::os::unix::io::RawFd {
-        use std::os::unix::io::AsRawFd;
-        self._file.as_raw_fd()
-    }
-
-    /// Drop the parent's descriptor WITHOUT unlocking the underlying open file
-    /// description because a spawned child has already inherited it.
-    pub(crate) fn finish_handoff(mut self) {
-        self.unlock_on_drop = false;
-    }
-}
-
-impl Drop for VmLockGuard {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if self.unlock_on_drop {
-            use std::os::unix::io::AsRawFd;
-            // Unlock explicitly before close so a concurrent sibling-thread fork()
-            // between acquire and execve cannot briefly keep the flock alive.
-            unsafe {
-                libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
-            }
-        }
-    }
-}
-
-pub(crate) fn acquire_vm_lock_nonblocking_in(dir: &Path) -> Result<Option<VmLockGuard>, SandboxError> {
-    if !dir.exists() {
-        return Ok(None);
-    }
-    let lock_path = dir.join("vm.lock");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        use std::os::unix::io::AsRawFd;
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&lock_path)
-            .map_err(|e| {
-                SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {e}"))
-            })?;
-        // SAFETY: `file` is a valid descriptor; non-blocking exclusive flock fails with EWOULDBLOCK if held.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(VmLockGuard { _file: file, unlock_on_drop: true }));
-        }
-        let err = std::io::Error::last_os_error();
-        if err.kind() == std::io::ErrorKind::WouldBlock {
-            return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
-        }
-        Err(SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {err}")))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = lock_path;
-        Ok(None)
-    }
-}
-
-pub(crate) fn is_vm_lock_held_in(dir: &Path) -> bool {
-    matches!(vm_lock_state_in(dir), VmLockState::Held)
-}
-
-pub(crate) fn is_terminated(pid: Option<u32>, sock: &Path, dir: &Path) -> bool {
-    if vm_lock_state_in(dir) != VmLockState::Unlocked {
-        return false;
-    }
-    if let Some(p) = pid {
-        #[cfg(unix)]
-        {
-            // SAFETY: signal 0 only checks process existence without delivering a signal.
-            let alive = unsafe { libc::kill(p as libc::pid_t, 0) } == 0
-                || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-            if alive {
-                return false;
-            }
-        }
-        #[cfg(not(unix))]
-        let _ = p;
-    }
-    send_request(sock, &ControlRequest::Status, Duration::from_millis(500)).is_err()
-}
-
 /// Locate the signed `yori-vm` supervisor binary beside the daemon's own
 /// install directory, in `YORI_HOME/bin`, or via `YORI_VM_BIN`.
 pub fn locate_helper_for(updater_dir: Option<&Path>, yori_home: &Path) -> Result<PathBuf, SandboxError> {
-    if let Ok(explicit) = std::env::var(YORI_VM_BIN_ENV) {
+    if let Ok(explicit) = std::env::var(YORI_VM_BIN_ENV)
+        && !explicit.is_empty()
+    {
         let path = PathBuf::from(explicit);
-        if path.is_file() {
-            return Ok(path);
-        }
+        return is_executable_file(&path).then_some(path.clone()).ok_or_else(|| {
+            SandboxError::HelperMissing(format!("{YORI_VM_BIN_ENV} is not an executable file: {}", path.display()))
+        });
     }
     let mut candidates = Vec::new();
     if let Some(dir) = updater_dir {
-        candidates.push(dir.join("yori-vm"));
-        candidates.push(dir.join("yori-vm-macos-aarch64"));
+        candidates.extend([dir.join("yori-vm"), dir.join("yori-vm-macos-aarch64")]);
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        candidates.push(dir.join("yori-vm"));
-        candidates.push(dir.join("yori-vm-macos-aarch64"));
+        candidates.extend([dir.join("yori-vm"), dir.join("yori-vm-macos-aarch64")]);
     }
     candidates.push(yori_home.join("bin/yori-vm"));
-    if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+    if let Some(found) = candidates.into_iter().find(|p| is_executable_file(p)) {
         return Ok(found);
     }
     Err(SandboxError::HelperMissing(
         "yori-vm helper binary not found next to yori or in ~/.yori/bin/yori-vm; run 'yori update' to install the verified helper"
             .into(),
     ))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(path.as_os_str().as_bytes())
+            .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 })
+    }
+    #[cfg(not(unix))]
+    true
 }
 
 enum ChildState {
