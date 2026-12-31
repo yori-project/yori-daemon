@@ -41,6 +41,7 @@ pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
     SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
 };
+pub use reset::stop_extra_generations;
 pub use resources::{EffectiveResources, HostResources, ResourceMode, detect_host_resources, resolve_resources};
 
 /// Return the [`RecipeKind`] for the current host OS.
@@ -213,12 +214,21 @@ impl SandboxManager {
         (cfg, problems)
     }
 
-    /// Reload `config.toml` before a partial patch, failing closed to `Offline`
-    /// if an existing disk (or unreadable metadata) omits an explicit network policy.
+    /// Complete any pending legacy migration first, then reload `config.toml`
+    /// before a partial patch, propagating failed imports when no destination
+    /// config exists yet and failing closed to `Offline` if an existing disk
+    /// (or unreadable metadata) omits an explicit network policy.
     pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
+        let state = match self.active_state() {
+            Ok(s) => Some(s),
+            Err(err) if !self.paths.config_file().is_file() && !matches!(err, SandboxError::RecoveryRequired(_)) => {
+                return Err(err);
+            }
+            Err(_) => None,
+        };
         let (mut cfg, has_network) = SandboxConfig::load_strict_detailed(&self.paths.config_file())?
             .unwrap_or((SandboxConfig::default(), false));
-        if !has_network && self.has_existing_disk_or_unknown() {
+        if !has_network && (state.is_none() || has_existing_disk(&self.paths, state.as_ref())) {
             cfg.network = NetworkMode::Offline;
         }
         Ok(cfg)

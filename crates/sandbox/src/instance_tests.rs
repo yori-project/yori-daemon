@@ -284,9 +284,21 @@ fn scratch_home_rejects_symlinked_legacy_sandbox_pointing_into_real_user_app_hom
     fs::create_dir_all(fake_app.join("sandbox")).unwrap();
     std::os::unix::fs::symlink(&real_default, fake_app.join("sandbox/default")).unwrap();
 
-    let paths = SandboxPaths::for_daemon(root.join("scratch-yori"), Some(fake_app), None, Some(user_home), None);
+    let paths =
+        SandboxPaths::for_daemon(root.join("scratch-yori"), Some(fake_app), None, Some(user_home.clone()), None);
     let err = ensure_migrated_state(&paths, |_| false).expect_err("must reject symlink into real Yori app folder");
     assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
+
+    let fake_app2 = root.join("fake-app-seed");
+    let leg2 = fake_app2.join("sandbox/default");
+    fs::create_dir_all(&leg2).unwrap();
+    fs::write(leg2.join("disk.img"), b"scratch-disk").unwrap();
+    let real_seed = real_default.join("seed");
+    fs::create_dir_all(&real_seed).unwrap();
+    std::os::unix::fs::symlink(&real_seed, leg2.join("seed")).unwrap();
+    let paths2 = SandboxPaths::for_daemon(root.join("scratch-yori-2"), Some(fake_app2), None, Some(user_home), None);
+    let err2 = ensure_migrated_state(&paths2, |_| false).expect_err("must reject symlinked legacy seed dir");
+    assert!(matches!(err2, SandboxError::Config(_)), "unexpected error: {err2}");
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -303,11 +315,11 @@ fn malformed_legacy_config_fails_retryably_without_overwriting_destination() {
     let err = ensure_migrated_state(&paths, |_| false).expect_err("malformed legacy config must fail migration");
     assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
     assert!(!paths.config_file().exists(), "must not save fallback defaults over destination");
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+    assert!(mgr.load_config_for_mutation().is_err(), "partial mutation must not bypass failed legacy import");
 
     fs::write(cfg_home.join("sandbox.toml"), "cpus = 6\nnetwork = \"offline\"\n").unwrap();
-    let _ = ensure_migrated_state(&paths, |_| false).expect("retry succeeds once legacy config is repaired");
-    let (cfg, problems) = SandboxConfig::load(&paths.config_file());
-    assert!(problems.is_empty());
+    let cfg = mgr.load_config_for_mutation().expect("partial mutation imports repaired legacy config first");
     assert_eq!(cfg.cpus, 6);
     assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
     let _ = fs::remove_dir_all(&root);

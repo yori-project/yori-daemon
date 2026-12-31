@@ -302,9 +302,54 @@ fn fenced_reset_for_gen1_never_sweeps_unconfirmed_gen2_orphan() {
     let mgr = yori_sandbox::SandboxManager::for_host(paths.clone());
     let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
     super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
+    let committed = mgr.active_state().unwrap();
+    assert!(
+        yori_sandbox::stop_extra_generations(&committed, &paths).is_empty(),
+        "fenced Resetting intent must not stop unconfirmed gen-2"
+    );
     mgr.wipe_stopped_generation(Some(1)).unwrap();
     assert!(!paths.generation_dir(1).exists(), "confirmed gen-1 must be wiped");
     assert!(paths.generation_dir(2).join("disk.img").is_file(), "unconfirmed gen-2 must survive");
+    let after = mgr.active_state().unwrap();
+    assert_eq!(yori_sandbox::stop_extra_generations(&after, &paths), vec![2]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn legacy_sandbox_key_is_blocked_even_when_legacy_config_is_malformed() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-badcfg-block-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, app_home, cfg_home) = (root.join("yori"), root.join("app"), root.join("cfg"));
+    let legacy_inst = app_home.join("sandbox/default");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    std::fs::create_dir_all(&legacy_inst).unwrap();
+    std::fs::create_dir_all(&cfg_home).unwrap();
+    std::fs::write(cfg_home.join("sandbox.toml"), "cpus = [broken\n").unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let id = yori_sandbox::PersistedSandboxIdentity {
+        generation: 1,
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+    };
+    yori_sandbox::save_persisted_identity_at(&legacy_inst.join("state.json"), &id).unwrap();
+
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon
+        .write_trust(move |t| {
+            t.add_device(sb_key, "legacy-grant", yori_net::trust::Added::Pair, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let paths =
+        yori_sandbox::SandboxPaths::for_daemon(yori_home, Some(app_home), Some(cfg_home), Some(root.clone()), None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::for_host(paths));
+    assert!(mgr.active_state().is_err(), "malformed legacy config fails active_state");
+    daemon.reconcile_legacy_sandbox_classification(&mgr).await;
+    assert!(daemon.identity.trusted(&sb_key).is_none(), "legacy key must still be blocked despite malformed config");
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -46,16 +46,13 @@ def get_or_open_udp(
         if entry is not None:
             table[cport] = (entry[0], now)
             return entry[0]
-        if len(table) >= MAX_UDP_SOCKETS:
-            prune_idle_udp(sel, table, now)
-        if len(table) >= MAX_UDP_SOCKETS:
-            return None
+        if len(table) >= MAX_UDP_SOCKETS: prune_idle_udp(sel, table, now)
+        if len(table) >= MAX_UDP_SOCKETS: return None
         us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         us.connect(("127.0.0.1", 4710))
         table[cport] = (us, now)
         sel.register(us, selectors.EVENT_READ, cport)
         return us
-
 
 def pump_quic_bridge(vs: socket.socket, shutdown_event: threading.Event) -> None:
     sel, udp_by_port, lock, stop_local = selectors.DefaultSelector(), {}, threading.Lock(), threading.Event()
@@ -276,6 +273,11 @@ def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.s
         if res.returncode != 0: return res.stderr.strip() or "git clone failed"
         err = _checkout_git_within_budget(staging, run_as_yori, max_expanded, dl)
         if err: return err
+        refs = _run_bounded(run_as_yori, ["git", "-C", staging, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/remotes/origin"], dl)
+        for line in (refs.stdout or "").splitlines() if refs.returncode == 0 else ():
+            parts = line.strip().split(" ", 1)
+            if len(parts) == 2 and parts[0] not in ("", "HEAD"):
+                _run_bounded(run_as_yori, ["git", "-C", staging, "branch", parts[0], parts[1]], dl)
         _run_bounded(run_as_yori, ["git", "-C", staging, "remote", "remove", "origin"], dl)
         return None
     return _stage_and_publish(dest, pw, "git", populate)

@@ -153,12 +153,15 @@ impl Daemon {
     /// Blocks any persisted sandbox key from inbound host admission regardless
     /// of whether an outbound machine entry is still present.
     pub(super) async fn reconcile_legacy_sandbox_classification(&self, mgr: &Arc<SandboxManager>) {
-        let Ok(active) = mgr.active_state() else { return };
-        let Some(key) = resolve_persisted_sandbox_key(&active, mgr.paths()) else { return };
+        let (key, is_legacy) = match mgr.active_state() {
+            Ok(active) => (resolve_persisted_sandbox_key(&active, mgr.paths()), active.legacy_dir.is_some()),
+            Err(_) => (yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()), true),
+        };
+        let Some(key) = key else { return };
         let _one = self.trust.changing.lock().await;
         self.identity.block_sandbox_key(Some(key));
         self.warn_if_legacy_sandbox_has_host_grant(&key);
-        if active.legacy_dir.is_none() {
+        if !is_legacy {
             return;
         }
         let matches_legacy_loopback = self
@@ -332,6 +335,8 @@ fn legacy_app_overlaps_real(candidate: &Path, real_app_home: &Path) -> bool {
         candidate.join("sandbox"),
         candidate.join("sandbox/default"),
         candidate.join("sandbox/default/disk.img"),
+        candidate.join("sandbox/default/seed"),
+        candidate.join("sandbox/default/staging"),
         candidate.join("sandbox/images/debian-arm64"),
     ];
     probes.iter().any(|p| path_inside_or_same(p, real_app_home))

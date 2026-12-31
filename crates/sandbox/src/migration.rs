@@ -2,6 +2,7 @@
 //! checks, and retryable legacy config import.
 
 use crate::config::{SandboxConfig, SandboxPaths};
+use crate::identity::{IdentityLoad, load_persisted_identity_at, parse_public_key};
 use crate::instance::{ActiveState, InstanceFormat, find_existing_generations};
 use crate::provider::SandboxError;
 use std::fs;
@@ -50,6 +51,26 @@ pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) 
     reject_scratch_pointing_at_real_legacy(legacy, paths)
 }
 
+/// Read any persisted legacy sandbox identity key directly from `legacy_dir`,
+/// independently of `sandbox.toml` migration, so malformed legacy configs never
+/// bypass host-admission blocking or machine classification on startup.
+pub fn discover_legacy_identity_key(paths: &SandboxPaths) -> Option<yori_net::PublicKey> {
+    let dir = paths.legacy_instance_dir()?;
+    if !inspect_path_kind(&dir, true).ok().unwrap_or(false)
+        || reject_scratch_pointing_at_real_legacy(&dir, paths).is_err()
+    {
+        return None;
+    }
+    let loaded = match load_persisted_identity_at(&dir.join("identity.json")) {
+        IdentityLoad::Missing => load_persisted_identity_at(&dir.join("state.json")),
+        other => other,
+    };
+    match loaded {
+        IdentityLoad::Valid(id) => parse_public_key(&id.public_key).ok(),
+        IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
+    }
+}
+
 fn has_legacy_files(dir: &Path) -> Result<bool, SandboxError> {
     Ok(inspect_path_kind(&dir.join("disk.img"), false)?
         || inspect_path_kind(&dir.join("state.json"), false)?
@@ -70,7 +91,22 @@ fn reject_scratch_pointing_at_real_legacy(legacy_dir: &Path, paths: &SandboxPath
         return Ok(());
     }
     let real_res = resolve_prefix(&user_home.join("Library/Application Support/Yori"));
-    for probe in [legacy_dir.to_path_buf(), legacy_dir.join("disk.img"), legacy_dir.join("state.json")] {
+    let probes = [
+        legacy_dir.to_path_buf(),
+        legacy_dir.join("disk.img"),
+        legacy_dir.join("state.json"),
+        legacy_dir.join("identity.json"),
+        legacy_dir.join("seed"),
+        legacy_dir.join("seed/host.pub"),
+        legacy_dir.join("seed/sandbox-config.json"),
+        legacy_dir.join("seed/yori-linux-aarch64"),
+        legacy_dir.join("staging"),
+        legacy_dir.join("vm.lock"),
+        legacy_dir.join("vm.sock"),
+        legacy_dir.join("launch.json"),
+        legacy_dir.join("console.log"),
+    ];
+    for probe in probes {
         let p = resolve_prefix(&probe);
         if p == real_res || p.starts_with(&real_res) {
             return Err(SandboxError::Config(

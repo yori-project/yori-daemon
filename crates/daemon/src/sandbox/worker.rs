@@ -349,6 +349,7 @@ impl Daemon {
         s.lifecycle_rev += 1;
         drop(s);
         self.sandbox.tell();
+        self.ensure_supervisor_observer();
     }
 
     pub(super) fn set_sandbox_progress(&self, progress: SandboxProgress) {

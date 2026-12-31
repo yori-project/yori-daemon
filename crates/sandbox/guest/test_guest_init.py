@@ -407,6 +407,7 @@ class StagedArchiveCloneTests(unittest.TestCase):
                 f.write("hello\n")
             subprocess.run(["git", "-C", src, "add", "README.md"], check=True)
             subprocess.run(["git", "-C", src, "commit", "-q", "-m", "init"], check=True)
+            subprocess.run(["git", "-C", src, "branch", "feature"], check=True)
             bundle = os.path.join(tmp, "repo.bundle")
             subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "--all"], check=True)
 
@@ -417,7 +418,31 @@ class StagedArchiveCloneTests(unittest.TestCase):
             os.unlink(bundle)
             remotes = subprocess.run(["git", "-C", dest, "remote"], check=True, capture_output=True, text=True).stdout.strip()
             self.assertEqual(remotes, "")
+            branches = subprocess.run(
+                ["git", "-C", dest, "for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertIn("feature", branches)
+            self.assertGreaterEqual(len(branches), 2)
             self.assertTrue(os.path.isfile(os.path.join(dest, "README.md")))
+
+            # Detached HEAD bundle must also preserve its local branches after removing origin.
+            subprocess.run(["git", "-C", src, "checkout", "-q", "--detach", "HEAD"], check=True)
+            bundle2 = os.path.join(tmp, "detached.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle2, "--all"], check=True)
+            dest2 = os.path.join(tmp, "projects", "detached")
+            reply2 = vsock._clone_git_bundle(bundle2, dest2, run_local)
+            self.assertTrue(reply2["ok"], reply2)
+            branches2 = subprocess.run(
+                ["git", "-C", dest2, "for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertIn("feature", branches2)
+            self.assertGreaterEqual(len(branches2), 2)
 
 
 if __name__ == "__main__":

@@ -282,7 +282,7 @@ pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Ve
         .collect()
 }
 
-pub use crate::migration::{ensure_migrated_state, validate_persisted_legacy_dir};
+pub use crate::migration::{discover_legacy_identity_key, ensure_migrated_state, validate_persisted_legacy_dir};
 
 #[cfg(test)]
 #[path = "instance_tests.rs"]

@@ -308,7 +308,7 @@ fn spawn_detached_helper_hands_off_vm_lock_without_unlocked_gap() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let helper = root.join("fake-helper.sh");
-    fs::write(&helper, "#!/bin/sh\nsleep 2\n").unwrap();
+    fs::write(&helper, "#!/bin/sh\nexec sleep 2\n").unwrap();
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
     let launch = root.join("launch.json");
     fs::write(&launch, "{}").unwrap();

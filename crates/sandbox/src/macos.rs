@@ -5,7 +5,7 @@ use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
-use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state};
+use crate::instance::{ActiveState, ensure_migrated_state};
 use crate::macos_helper::{
     SpawnedHelper, VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
     vm_lock_state_in,
@@ -269,14 +269,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
                 if let Some(dir) = state.active_dir(&self.paths) {
                     stop_supervisor_in(&dir, CONTROL_TIMEOUT)?;
                 }
-                let sweep = match &state.intent {
-                    Some(LifecycleIntent::Resetting { sweep_generations, .. }) => sweep_generations.as_slice(),
-                    _ => &[],
-                };
-                for gen_id in crate::instance::stale_orphan_generations(&state, &self.paths)
-                    .into_iter()
-                    .chain(sweep.iter().copied())
-                {
+                for gen_id in crate::reset::stop_extra_generations(&state, &self.paths) {
                     stop_supervisor_in(&self.paths.generation_dir(gen_id), CONTROL_TIMEOUT)?;
                 }
                 Ok(SandboxStatus::off())
