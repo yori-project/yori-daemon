@@ -372,7 +372,7 @@ def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) ->
                 write_lock = threading.Lock()
                 stop_conn = threading.Event()
                 with write_lock:
-                    vs.sendall((json.dumps({"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint}) + "\n").encode())
+                    vs.sendall((json.dumps({"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint, "guest_protocol": 2}) + "\n").encode())
                 threading.Thread(target=_send_mem_stats_loop, args=(vs, write_lock, stop_conn, runtime), daemon=True).start()
                 try:
                     serve_control_stream(vs, runtime, write_lock)

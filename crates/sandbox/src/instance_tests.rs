@@ -209,3 +209,41 @@ fn adopted_legacy_generation_with_missing_disk_requires_recovery() {
     assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn unreadable_legacy_dir_fails_migration_before_writing_internet_config() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("yori-sb-unreadable-leg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let yori_home = root.join("yori-home");
+    let app_home = root.join("app-home");
+    let cfg_home = root.join("cfg-home");
+    let legacy_inst = app_home.join("sandbox").join("default");
+    fs::create_dir_all(&legacy_inst).unwrap();
+    fs::create_dir_all(&cfg_home).unwrap();
+    fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
+    fs::write(cfg_home.join("sandbox.toml"), "cpus = 2\n").unwrap();
+
+    fs::set_permissions(&legacy_inst, fs::Permissions::from_mode(0o000)).unwrap();
+    let paths = SandboxPaths {
+        yori_home,
+        legacy_app_home: Some(app_home),
+        legacy_config_home: Some(cfg_home),
+        user_home: Some(root.clone()),
+        updater_dir: None,
+    };
+    let err = ensure_migrated_state(&paths, |_| false).expect_err("unreadable legacy dir must fail closed");
+    assert!(matches!(err, SandboxError::Io(_)), "unexpected error: {err}");
+    assert!(!paths.config_file().exists(), "must not persist internet config before inspecting legacy disk");
+
+    fs::set_permissions(&legacy_inst, fs::Permissions::from_mode(0o700)).unwrap();
+    let state = ensure_migrated_state(&paths, |_| false).expect("migration succeeds once readable");
+    assert_eq!(state.active_generation, Some(1));
+    let (cfg, _) = SandboxConfig::load(&paths.config_file());
+    assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
+    let _ = fs::remove_dir_all(&root);
+}

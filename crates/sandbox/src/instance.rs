@@ -189,7 +189,7 @@ impl ActiveState {
                 "sandbox disk for existing generation is missing; run Reset disk to recreate safely".into(),
             ));
         }
-        let already_fresh = self.is_fresh_starting(generation);
+        let already_fresh = is_fresh_first_boot(self);
         self.intent = Some(LifecycleIntent::Starting { generation, fresh_generation: already_fresh || !disk_exists });
         self.save(&paths.active_state_file())?;
         Ok((generation, dir))
@@ -205,14 +205,6 @@ impl ActiveState {
             ));
         }
         Ok(())
-    }
-
-    fn is_fresh_starting(&self, generation: u64) -> bool {
-        self.enrolled_public_key.is_none()
-            && matches!(
-                self.intent,
-                Some(LifecycleIntent::Starting { generation: g, fresh_generation: true }) if g == generation
-            )
     }
 
     /// Save the verified identity for the active generation.
@@ -310,15 +302,18 @@ pub fn ensure_migrated_state(
         return Ok(existing);
     }
     check_no_orphaned_generations(paths)?;
-    import_legacy_config_if_needed(paths)?;
-
-    let Some(legacy_dir) = paths.legacy_instance_dir() else { return Ok(ActiveState::default()) };
-    if !inspect_path_kind(&legacy_dir, true)?
-        || (!is_legacy_live(&legacy_dir) && !inspect_path_kind(&legacy_dir.join("disk.img"), false)?)
-    {
-        return Ok(ActiveState::default());
+    let legacy_dir = paths.legacy_instance_dir();
+    let has_legacy_instance = match legacy_dir.as_deref() {
+        Some(dir) if inspect_path_kind(dir, true)? => {
+            is_legacy_live(dir) || inspect_path_kind(&dir.join("disk.img"), false)?
+        }
+        _ => false,
+    };
+    import_legacy_config_if_needed(paths, has_legacy_instance)?;
+    match legacy_dir {
+        Some(dir) if has_legacy_instance => adopt_legacy_instance(paths, dir, &active_path),
+        _ => Ok(ActiveState::default()),
     }
-    adopt_legacy_instance(paths, legacy_dir, &active_path)
 }
 
 fn inspect_path_kind(path: &Path, want_dir: bool) -> Result<bool, SandboxError> {
@@ -356,7 +351,6 @@ fn adopt_legacy_instance(
     legacy_dir: PathBuf,
     active_path: &Path,
 ) -> Result<ActiveState, SandboxError> {
-    // Adopt in place so APFS CoW disks and live sockets aren't moved; fail closed to offline if config is missing.
     if !paths.config_file().is_file() {
         SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() }
             .save(&paths.config_file())?;
@@ -372,25 +366,32 @@ fn adopt_legacy_instance(
     Ok(state)
 }
 
-fn import_legacy_config_if_needed(paths: &SandboxPaths) -> Result<(), SandboxError> {
+fn import_legacy_config_if_needed(paths: &SandboxPaths, has_legacy_instance: bool) -> Result<(), SandboxError> {
     let dst = paths.config_file();
-    let Some(legacy_cfg) = (!dst.is_file()).then(|| paths.legacy_config_file().filter(|p| p.is_file())).flatten()
-    else {
+    if inspect_path_kind(&dst, false)? {
         return Ok(());
-    };
+    }
+    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(()) };
+    if !inspect_path_kind(&legacy_cfg, false)? {
+        return Ok(());
+    }
     let loaded = SandboxConfig::load_detailed(&legacy_cfg);
     let mut cfg = loaded.config;
-    if !loaded.has_network && paths.legacy_instance_dir().is_some_and(|d| d.join("disk.img").is_file()) {
+    if !loaded.has_network && has_legacy_instance {
         cfg.network = crate::config::NetworkMode::Offline;
     }
-    let has_mode = fs::read_to_string(&legacy_cfg)
-        .ok()
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .is_some_and(|tbl| tbl.contains_key("resource_mode"));
-    if !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB) {
+    if legacy_uses_manual_resources(&legacy_cfg, &cfg) {
         cfg.resource_mode = crate::resources::ResourceMode::Manual;
     }
     cfg.save(&dst)
+}
+
+fn legacy_uses_manual_resources(legacy_cfg: &Path, cfg: &SandboxConfig) -> bool {
+    let has_mode = fs::read_to_string(legacy_cfg)
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .is_some_and(|tbl| tbl.contains_key("resource_mode"));
+    !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB)
 }
 
 #[cfg(test)]

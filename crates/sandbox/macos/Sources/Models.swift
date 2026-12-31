@@ -42,6 +42,7 @@ struct ControlRequest: Codable {
 struct ControlResponse: Codable {
     let ok: Bool
     let protocol_version: UInt32?
+    let guest_protocol: UInt32?
     let generation: UInt64?
     let phase: String
     let error: String?
@@ -62,6 +63,7 @@ struct GuestReadyEvent: Codable {
     let event: String
     let pubkey: String?
     let fingerprint: String?
+    let guest_protocol: UInt32?
     let error: String?
     let total_kib: UInt64?
     let available_kib: UInt64?
@@ -80,6 +82,7 @@ final class VmState: @unchecked Sendable {
     private var errorMsg: String?
     private var pubkey: String?
     private var fingerprint: String?
+    private var guestProtocol: UInt32?
     private var udpPort: UInt16?
     private let network: NetworkMode
     private let configHash: String
@@ -124,11 +127,12 @@ final class VmState: @unchecked Sendable {
         self.udpPort = port
     }
 
-    func markReady(pubkey: String, fingerprint: String) {
+    func markReady(pubkey: String, fingerprint: String, guestProtocol: UInt32? = nil) {
         lock.lock()
         defer { lock.unlock() }
         self.pubkey = pubkey
         self.fingerprint = fingerprint
+        self.guestProtocol = guestProtocol
         self.phase = "running"
         self.errorMsg = nil
     }
@@ -138,6 +142,7 @@ final class VmState: @unchecked Sendable {
         defer { lock.unlock() }
         self.pubkey = nil
         self.fingerprint = nil
+        self.guestProtocol = nil
         if self.phase == "running" {
             self.phase = "starting"
         }
@@ -162,6 +167,7 @@ final class VmState: @unchecked Sendable {
         return ControlResponse(
             ok: phase != "error",
             protocol_version: 2,
+            guest_protocol: guestProtocol,
             generation: generation,
             phase: phase,
             error: errorMsg,

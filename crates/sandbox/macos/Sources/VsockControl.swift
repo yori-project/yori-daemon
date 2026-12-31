@@ -19,6 +19,7 @@ final class VsockControlChannel: @unchecked Sendable {
 
     private var conn: VsockManagedConn?
     private var readyPubkey: String?
+    private var readyGuestProtocol: UInt32?
     private var pendingCloneSem: DispatchSemaphore?
     private var pendingCloneReply: GuestCloneReply?
     private var clockTimer: DispatchSourceTimer?
@@ -36,6 +37,7 @@ final class VsockControlChannel: @unchecked Sendable {
         clockTimer?.cancel()
         clockTimer = nil
         readyPubkey = nil
+        readyGuestProtocol = nil
         let oldConn = conn
         conn = nil
         pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control shutting down")
@@ -53,6 +55,7 @@ final class VsockControlChannel: @unchecked Sendable {
         let oldConn = conn
         conn = managed
         readyPubkey = nil
+        readyGuestProtocol = nil
         let replacedSem = pendingCloneSem
         if replacedSem != nil {
             pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control channel replaced")
@@ -117,6 +120,10 @@ final class VsockControlChannel: @unchecked Sendable {
         guard let activeConn = conn, let liveKey = readyPubkey else {
             lock.unlock()
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control channel not ready")
+        }
+        if (readyGuestProtocol ?? 1) < 2 {
+            lock.unlock()
+            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "running sandbox guest image does not support bounded project cloning; run Repair image and restart sandbox")
         }
         if let wantKey = expectedPubkey, wantKey != liveKey {
             lock.unlock()
@@ -225,6 +232,7 @@ final class VsockControlChannel: @unchecked Sendable {
         if conn === target {
             conn = nil
             readyPubkey = nil
+            readyGuestProtocol = nil
             if let sem = pendingCloneSem {
                 pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: error)
                 pendingCloneSem = nil
@@ -308,7 +316,8 @@ final class VsockControlChannel: @unchecked Sendable {
                 let isCurrent = running && (conn === activeConn)
                 if isCurrent {
                     readyPubkey = key
-                    state.markReady(pubkey: key, fingerprint: fp)
+                    readyGuestProtocol = evt.guest_protocol
+                    state.markReady(pubkey: key, fingerprint: fp, guestProtocol: evt.guest_protocol)
                 }
                 lock.unlock()
                 if isCurrent {

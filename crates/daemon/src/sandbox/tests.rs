@@ -164,9 +164,24 @@ async fn migrated_sandbox_key_is_never_admitted_even_with_existing_host_grant() 
     assert!(daemon.identity.trusted(&sb_key).is_none());
     assert!(daemon.identity.admit(&sb_key).is_err());
 
-    // Reset must refuse to remove the sandbox entry while a conflicting host grant remains.
-    assert!(daemon.forget_sandbox_machine(sb_key, true).await.is_err());
+    // Reset must refuse to remove the sandbox entry while a conflicting host grant remains,
+    // and the printed fingerprint must resolve directly via `Trust::find`.
+    let err = daemon.forget_sandbox_machine(sb_key, true).await.unwrap_err().to_string();
+    let hex = sb_key.fingerprint().hex();
+    assert!(err.contains(&format!("yori trust rm {hex}")), "expected usable hex fingerprint in error: {err}");
+    assert!(daemon.store(|t| t.find(&hex).is_ok()).unwrap(), "printed hex must match Trust::find");
     assert!(daemon.store(|t| t.machine(&sb_key).is_some_and(|m| m.is_sandbox)).unwrap());
+
+    // Even if the outbound machine entry was already removed, forget_sandbox_machine must still refuse.
+    daemon
+        .write_trust(move |t| {
+            let _ = t.remove_machine(&sb_key);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(daemon.forget_sandbox_machine(sb_key, true).await.is_err());
+
     daemon
         .write_trust(move |t| {
             t.devices.retain(|d| d.key != sb_key);
@@ -176,6 +191,71 @@ async fn migrated_sandbox_key_is_never_admitted_even_with_existing_host_grant() 
         .unwrap();
     daemon.forget_sandbox_machine(sb_key, true).await.unwrap();
     assert!(daemon.store(|t| t.machine(&sb_key).is_none()).unwrap());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn legacy_sandbox_key_is_blocked_without_machine_entry_and_refused_reset_leaves_no_intent() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-nomach-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let gen1 = root.join("sandbox/instances/default/gen-1");
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"keep-me").unwrap();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(sb_key.to_string()),
+        ..yori_sandbox::ActiveState::default()
+    };
+    active.save(&root.join("sandbox/instances/default/active.json")).unwrap();
+    let id = yori_sandbox::PersistedSandboxIdentity {
+        generation: 1,
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+    };
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    active.save_identity(&paths, &id).unwrap();
+
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    // Add a conflicting host device grant WITHOUT any outbound machine entry.
+    daemon
+        .write_trust(move |t| {
+            t.add_device(sb_key, "stale-host-grant", yori_net::trust::Added::Pair, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mgr = daemon.sandbox_manager().unwrap();
+    daemon.reconcile_legacy_sandbox_classification(&mgr).await;
+    assert!(daemon.identity.trusted(&sb_key).is_none(), "persisted sandbox key must be blocked even without machine");
+    let hex = sb_key.fingerprint().hex();
+    assert!(
+        daemon
+            .sandbox
+            .state
+            .lock()
+            .unwrap()
+            .migration_problems
+            .iter()
+            .any(|p| p.contains(&format!("yori trust rm {hex}"))),
+        "warning must include usable hex fingerprint"
+    );
+
+    // Reserving ResetDisk must fail BEFORE writing LifecycleIntent::Resetting to active.json.
+    let err = daemon
+        .reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(1))
+        .await
+        .expect_err("reset must be refused while host grant exists");
+    assert!(err.to_string().contains(&hex), "unexpected error: {err:#}");
+    let reloaded = mgr.active_state().unwrap();
+    assert!(reloaded.intent.is_none(), "refused reset must never leave a Resetting intent on disk");
+    assert!(gen1.join("disk.img").is_file());
 
     let _ = std::fs::remove_dir_all(&root);
 }

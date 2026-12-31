@@ -189,6 +189,7 @@ impl Daemon {
         active.intent = None;
         active.enrolled_public_key = Some(auth.public_key.to_string());
         mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
+        self.identity.block_sandbox_key(Some(auth.public_key));
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = Some(auth);
         s.last_live_verified = Some(Instant::now());
@@ -247,24 +248,30 @@ impl Daemon {
         .await
     }
 
+    pub(super) async fn ensure_no_host_grants_for_reset(&self, keys: &[PublicKey]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let _one = self.trust.changing.lock().await;
+        self.ensure_sandbox_unsealed()?;
+        self.store(|t| {
+            for key in keys {
+                check_no_conflicting_host_grant(t, key)?;
+            }
+            Ok(())
+        })?
+    }
+
     pub(super) async fn forget_sandbox_machine(&self, key: PublicKey, allow_legacy_loopback: bool) -> Result<()> {
         let _one = self.trust.changing.lock().await;
         self.ensure_sandbox_unsealed()?;
-        let (removable, has_host_grant) = self.store(|t| {
-            let removable = t
-                .machine(&key)
-                .is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses)));
-            let grant = t.device(&key).is_some() || t.member(&key).is_some();
-            (removable, grant)
-        })?;
+        let removable = self.store(|t| -> Result<bool> {
+            check_no_conflicting_host_grant(t, &key)?;
+            Ok(t.machine(&key)
+                .is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses))))
+        })??;
         if !removable {
             return Ok(());
-        }
-        if has_host_grant {
-            let short = key.fingerprint().short();
-            bail!(
-                "sandbox key {short} still has a host device or session-member grant; remove it first with `yori trust rm {short}` before resetting"
-            );
         }
         self.write_trust(move |t| {
             let _ = t.remove_machine(&key);
@@ -272,6 +279,16 @@ impl Daemon {
         })
         .await
     }
+}
+
+fn check_no_conflicting_host_grant(t: &yori_net::Trust, key: &PublicKey) -> Result<()> {
+    if t.device(key).is_some() || t.member(key).is_some() {
+        let hex = key.fingerprint().hex();
+        bail!(
+            "sandbox key {hex} still has a host device or session-member grant; remove it first with `yori trust rm {hex}` before resetting"
+        );
+    }
+    Ok(())
 }
 
 fn machine_key_allowed(is_sandbox: bool, addresses: &[String], matches_expected: bool, allow_legacy: bool) -> bool {

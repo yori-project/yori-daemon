@@ -226,6 +226,7 @@ fn fresh_launch_rejects_outdated_generationless_helper_while_legacy_adoption_all
     let v1_reply = crate::protocol::ControlResponse {
         ok: true,
         protocol_version: None,
+        guest_protocol: None,
         generation: None,
         phase: "running".into(),
         error: None,
@@ -259,4 +260,40 @@ fn fresh_launch_rejects_outdated_generationless_helper_while_legacy_adoption_all
         .expect_err("must reject generation-less newly spawned helper");
     assert!(err.to_string().contains("outdated"), "unexpected error: {err}");
     assert!(crate::macos_helper::evaluate_ready_reply(&paths, &adopted, &v1_reply, (None, false)).is_some());
+}
+
+#[test]
+fn clone_requires_guest_protocol_v2_even_on_v2_supervisor() {
+    let key = yori_net::DeviceKey::generate().unwrap().public();
+    let fp = key.fingerprint().hex();
+    let state = crate::ActiveState { active_generation: Some(1), ..crate::ActiveState::default() };
+    let persisted =
+        crate::PersistedSandboxIdentity { generation: 1, public_key: key.to_string(), fingerprint: fp.clone() };
+    let target = crate::CloneTarget { generation: 1, public_key: key.to_string(), udp_addr: "127.0.0.1:41234".into() };
+    let mut reply = crate::protocol::ControlResponse {
+        ok: true,
+        protocol_version: Some(2),
+        guest_protocol: None,
+        generation: Some(1),
+        phase: "running".into(),
+        error: None,
+        pubkey: Some(key.to_string()),
+        fingerprint: Some(fp),
+        udp_port: Some(41234),
+        network: Some(crate::NetworkMode::Internet),
+        pid: Some(4242),
+        config_hash: None,
+        guest_path: None,
+        method: None,
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(4096),
+    };
+    let err = crate::macos_runtime::verify_live_clone_reply(&reply, &state, &target, &persisted)
+        .expect_err("old guest image without guest_protocol >= 2 must be rejected");
+    assert!(err.to_string().contains("bounded project cloning"), "unexpected error: {err}");
+
+    reply.guest_protocol = Some(2);
+    crate::macos_runtime::verify_live_clone_reply(&reply, &state, &target, &persisted)
+        .expect("guest_protocol 2 must be accepted");
 }

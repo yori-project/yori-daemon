@@ -18,20 +18,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Map a non-unlocked `vm.lock` inspection state to `SupervisorUnreachable`.
 pub(crate) fn status_for_lock_state(lock: crate::macos_helper::VmLockState) -> Option<SandboxStatus> {
     let detail = match lock {
-        crate::macos_helper::VmLockState::Held => {
-            "sandbox supervisor holds vm.lock without an answering control socket".into()
-        }
-        crate::macos_helper::VmLockState::Unknown(why) => format!("cannot inspect sandbox supervisor lock: {why}"),
+        crate::macos_helper::VmLockState::Held => "supervisor holds vm.lock without an answering control socket".into(),
+        crate::macos_helper::VmLockState::Unknown(why) => format!("cannot inspect vm.lock: {why}"),
         crate::macos_helper::VmLockState::Unlocked => return None,
     };
     Some(SandboxStatus::with_phase(SandboxPhase::SupervisorUnreachable, detail))
 }
 
-/// Convert a `yori-vm` control `Status` reply into a structured [`SandboxStatus`],
-/// using the exact same fail-closed effective policy as `SandboxManager::load_config`.
 pub(crate) fn status_from_reply(paths: &SandboxPaths, state: &ActiveState, reply: &ControlResponse) -> SandboxStatus {
     let loaded = SandboxConfig::load_detailed(&paths.config_file());
     let mut cfg = loaded.config;
@@ -60,24 +55,19 @@ pub(crate) struct LaunchSpecInput<'a> {
     pub control_socket: PathBuf,
 }
 
-/// Stage disk, seed directory, and `launch.json` for a new `yori-vm` spawn.
 pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdentity) -> Result<PathBuf, SandboxError> {
     crate::image::create_private_dir(input.dir)?;
     create_config_if_absent(&input.paths.config_file(), input.config)?;
-    crate::image::ensure_instance_disk(
-        &input.image.rootfs,
-        &SandboxPaths::disk_image_in(input.dir),
-        input.config.disk_gib,
-    )?;
+    let disk = SandboxPaths::disk_image_in(input.dir);
+    crate::image::ensure_instance_disk(&input.image.rootfs, &disk, input.config.disk_gib)?;
     let seed_dir = SandboxPaths::seed_dir_in(input.dir);
     crate::image::stage_seed_dir_in(&seed_dir, input.config, host)?;
     crate::image::verify_image_supports_seed_keys(&seed_dir, &input.image.version)?;
     write_launch_spec(input)
 }
 
-/// Write `launch.json` atomically for `yori-vm run --launch`.
 pub(crate) fn write_launch_spec(input: LaunchSpecInput<'_>) -> Result<PathBuf, SandboxError> {
-    let canonical_mounts = canonicalize_and_validate_mounts(&input.config.mounts, input.paths)?;
+    let mounts = canonicalize_and_validate_mounts(&input.config.mounts, input.paths)?;
     let eff = crate::resources::resolve_resources(input.config, crate::resources::detect_host_resources());
     let spec = LaunchSpec {
         state_dir: input.dir.to_path_buf(),
@@ -94,7 +84,7 @@ pub(crate) fn write_launch_spec(input: LaunchSpecInput<'_>) -> Result<PathBuf, S
         network: input.config.network,
         rosetta: input.config.rosetta,
         config_hash: boot_config_hash(input.config),
-        mounts: canonical_mounts,
+        mounts,
         generation: Some(input.generation),
     };
     let launch_path = input.dir.join("launch.json");
@@ -215,17 +205,13 @@ fn load_verified_clone_identity(
     Ok(persisted)
 }
 
-fn verify_live_clone_reply(
+pub(crate) fn verify_live_clone_reply(
     reply: &ControlResponse,
     state: &ActiveState,
     target: &CloneTarget,
     persisted: &crate::identity::PersistedSandboxIdentity,
 ) -> Result<(), SandboxError> {
-    if reply.protocol_version.unwrap_or(1) < 2 || reply.generation.is_none() {
-        return Err(SandboxError::Config(
-            "running sandbox supervisor does not enforce clone identity binding; restart sandbox before cloning".into(),
-        ));
-    }
+    check_clone_protocol_support(reply)?;
     if reply.generation != Some(target.generation) || state.active_generation != Some(target.generation) {
         return Err(SandboxError::Config("sandbox generation changed; refusing clone".into()));
     }
@@ -241,6 +227,20 @@ fn verify_live_clone_reply(
     Ok(())
 }
 
+fn check_clone_protocol_support(reply: &ControlResponse) -> Result<(), SandboxError> {
+    if reply.protocol_version.unwrap_or(1) < 2 || reply.generation.is_none() {
+        return Err(SandboxError::Config(
+            "running sandbox supervisor does not enforce clone identity binding; restart sandbox before cloning".into(),
+        ));
+    }
+    if reply.guest_protocol.unwrap_or(1) < 2 {
+        return Err(SandboxError::Config(
+            "running sandbox guest image does not support bounded project cloning; run Repair image and restart sandbox".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn supervisor_matches_state(reply: &ControlResponse, state: &ActiveState) -> bool {
     if let Some(live_gen) = reply.generation {
         return state.active_generation == Some(live_gen);
@@ -248,6 +248,7 @@ pub(crate) fn supervisor_matches_state(reply: &ControlResponse, state: &ActiveSt
     state.legacy_dir.is_some() && reply.protocol_version.unwrap_or(1) < 2
 }
 
+/// Remove all persisted files for `dir` (deleting `gen-<N>` or legacy files).
 pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
     if !is_legacy {
         return dir
@@ -330,11 +331,9 @@ pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Resul
         return match vm_lock_state_in(dir) {
             VmLockState::Unlocked => Ok(SandboxStatus::off()),
             VmLockState::Held => {
-                Err(SandboxError::HelperFailed("sandbox supervisor holds vm.lock without a control socket".into()))
+                Err(SandboxError::HelperFailed("supervisor holds vm.lock without control socket".into()))
             }
-            VmLockState::Unknown(why) => {
-                Err(SandboxError::HelperFailed(format!("cannot verify sandbox supervisor lock: {why}")))
-            }
+            VmLockState::Unknown(why) => Err(SandboxError::HelperFailed(format!("cannot verify vm.lock: {why}"))),
         };
     }
     let reply = match send_request(&sock, &ControlRequest::Stop, control_timeout) {

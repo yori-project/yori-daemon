@@ -22,6 +22,7 @@ final class LanFilterNet: @unchecked Sendable {
     private var guestMac: [UInt8] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
     private var ipId: UInt16 = 1
     private var readSource: DispatchSourceRead?
+    private var isShutDown = false
     private var routeFd: Int32 = -1
     private var routeSource: DispatchSourceRead?
     private var routeTimer: DispatchSourceTimer?
@@ -85,15 +86,15 @@ final class LanFilterNet: @unchecked Sendable {
     func shutdown() {
         pathMonitor.cancel()
         queue.sync {
-            routeSource?.cancel(); routeSource = nil
+            guard !isShutDown else { return }
+            isShutDown = true
+            if let src = routeSource { routeSource = nil; routeFd = -1; src.cancel() }
+            else if routeFd >= 0 { Darwin.close(routeFd); routeFd = -1 }
             routeTimer?.cancel(); routeTimer = nil
-            if routeFd >= 0 { Darwin.close(routeFd); routeFd = -1 }
-            readSource?.cancel(); readSource = nil
             tcpNat.shutdownAll()
             dnsProxy.revokeAllTcpSessions()
-            for (_, flow) in udpFlows { flow.source?.cancel(); Darwin.close(flow.fd) }
-            udpFlows.removeAll()
-            Darwin.close(hostFd)
+            closeUdpFlows { _, _ in true }
+            if let src = readSource { readSource = nil; src.cancel() } else { Darwin.close(hostFd) }
         }
     }
 
@@ -121,6 +122,7 @@ final class LanFilterNet: @unchecked Sendable {
             _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
             routeFd = fd
             let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            src.setCancelHandler { Darwin.close(fd) }
             routeSource = src
             src.setEventHandler { [weak self] in
                 guard let self else { return }
@@ -142,7 +144,9 @@ final class LanFilterNet: @unchecked Sendable {
     }
 
     private func startReading() {
-        let src = DispatchSource.makeReadSource(fileDescriptor: hostFd, queue: queue)
+        let fd = hostFd
+        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        src.setCancelHandler { Darwin.close(fd) }
         readSource = src
         src.setEventHandler { [weak self] in
             self?.drainFrames()
@@ -389,6 +393,7 @@ final class LanFilterNet: @unchecked Sendable {
 
     @discardableResult
     private func sendFrame(_ frame: [UInt8]) -> Bool {
-        frame.withUnsafeBytes { Darwin.send(hostFd, $0.baseAddress!, frame.count, 0) } == frame.count
+        guard readSource != nil else { return false }
+        return frame.withUnsafeBytes { Darwin.send(hostFd, $0.baseAddress!, frame.count, 0) } == frame.count
     }
 }

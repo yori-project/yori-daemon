@@ -34,6 +34,8 @@ pub struct ControlResponse {
     #[serde(default)]
     pub protocol_version: Option<u32>,
     #[serde(default)]
+    pub guest_protocol: Option<u32>,
+    #[serde(default)]
     pub generation: Option<u64>,
     #[serde(default)]
     pub phase: String,

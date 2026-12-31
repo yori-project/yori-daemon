@@ -143,24 +143,24 @@ impl Daemon {
 
     /// Reconcile `trust.json`'s `is_sandbox` flag on startup for an already-paired
     /// legacy v0.2.x loopback sandbox machine without granting any new pairing.
-    /// Keeps the classification authoritative in memory even if `trust.json`
-    /// cannot be persisted so clients never omit sandbox guardrails.
+    /// Blocks any persisted sandbox key from inbound host admission regardless
+    /// of whether an outbound machine entry is still present.
     pub(super) async fn reconcile_legacy_sandbox_classification(&self, mgr: &Arc<SandboxManager>) {
         let Ok(active) = mgr.active_state() else { return };
+        let Some(key) = resolve_persisted_sandbox_key(&active, mgr.paths()) else { return };
+        let _one = self.trust.changing.lock().await;
+        self.identity.block_sandbox_key(Some(key));
+        self.warn_if_legacy_sandbox_has_host_grant(&key);
         if active.legacy_dir.is_none() {
             return;
         }
-        let Ok(Some(key)) = persisted_key(&active, mgr.paths()) else { return };
-        let _one = self.trust.changing.lock().await;
         let matches_legacy_loopback = self
             .store(|t| t.machine(&key).is_some_and(|m| m.is_sandbox || super::trust::is_loopback_only(&m.addresses)))
             .unwrap_or(false);
         if !matches_legacy_loopback {
             return;
         }
-        self.identity.block_sandbox_key(Some(key));
         self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
-        self.warn_if_legacy_sandbox_has_host_grant(&key);
         let needs_flag = self
             .store(|t| t.machine(&key).is_some_and(|m| !m.is_sandbox && super::trust::is_loopback_only(&m.addresses)))
             .unwrap_or(false);
@@ -176,10 +176,10 @@ impl Daemon {
         if !self.store(|t| t.device(key).is_some() || t.member(key).is_some()).unwrap_or(false) {
             return;
         }
-        let short = key.fingerprint().short();
-        log!(self.config.log, "yori: migrated sandbox key {short} also has host trust; blocking inbound admission");
+        let hex = key.fingerprint().hex();
+        log!(self.config.log, "yori: sandbox key {hex} also has host trust; blocking inbound admission");
         self.sandbox.state.lock().unwrap().migration_problems.push(format!(
-            "sandbox key {short} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {short}`"
+            "sandbox key {hex} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {hex}`"
         ));
     }
 
@@ -321,6 +321,13 @@ struct ResetRecovery {
     public_key: Option<String>,
     extra_keys: Vec<String>,
     orphan_only: bool,
+}
+
+fn resolve_persisted_sandbox_key(active: &ActiveState, paths: &SandboxPaths) -> Option<yori_net::PublicKey> {
+    persisted_key(active, paths)
+        .ok()
+        .flatten()
+        .or_else(|| active.enrolled_public_key.as_deref().and_then(|s| yori_sandbox::parse_public_key(s).ok()))
 }
 
 fn peek_recoverable_reset_op(active: &ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {

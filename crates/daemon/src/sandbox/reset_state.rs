@@ -129,18 +129,25 @@ pub(super) async fn persist_operation_reservation(
     .and_then(|r| r)
 }
 
-pub(super) fn record_reset_intent(
-    mgr: &SandboxManager,
-    expected_generation: Option<u64>,
-) -> Result<(Option<u64>, bool, Vec<yori_net::PublicKey>)> {
+pub(super) struct PlannedReset {
+    pub generation: Option<u64>,
+    pub is_legacy: bool,
+    pub keys: Vec<yori_net::PublicKey>,
+    pub state_to_commit: Option<ActiveState>,
+}
+
+pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
     let mut active = match mgr.active_state() {
         Ok(a) => a,
         Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if !mgr.paths().active_state_file().exists() => {
+            if !mgr.is_supported() {
+                bail!("sandbox operation is not supported on this host");
+            }
             if expected_generation.is_some_and(|want| want != 0) {
                 bail!("sandbox generation changed; refresh and retry Reset disk");
             }
             let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
-            return Ok((None, false, keys));
+            return Ok(PlannedReset { generation: None, is_legacy: false, keys, state_to_commit: None });
         }
         Err(err) => return Err(anyhow::Error::from(err)),
     };
@@ -157,8 +164,7 @@ pub(super) fn record_reset_intent(
     let orphans = yori_sandbox::instance::stale_orphan_generations(&active, mgr.paths());
     let extra_public_keys = collect_extra_reset_keys(mgr, &active, &orphans, primary_str.as_deref());
     let sweep_generations = merge_sweep_generations(&active, &orphans);
-    let intent_gen = generation.or_else(|| sweep_generations.last().copied());
-    if let Some(gen_id) = intent_gen {
+    let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
             public_key: primary_str.clone(),
@@ -166,10 +172,31 @@ pub(super) fn record_reset_intent(
             sweep_generations,
             orphan_only: generation.is_none(),
         });
-        mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
+        active
+    });
+    let keys = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
+    Ok(PlannedReset { generation, is_legacy, keys, state_to_commit })
+}
+
+impl Daemon {
+    /// Validate reset generation + check conflicting host grants before
+    /// persisting any `ResetDisk` reservation or destructive `Resetting` intent.
+    pub(super) async fn preflight_reset_for_reservation(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        expected_generation: Option<u64>,
+    ) -> Result<()> {
+        let m = mgr.clone();
+        let plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
+        self.ensure_no_host_grants_for_reset(&plan.keys).await
     }
-    let all = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
-    Ok((generation, is_legacy, all))
+}
+
+pub(super) fn commit_reset_intent(mgr: &SandboxManager, plan: &PlannedReset) -> Result<()> {
+    if let Some(state) = &plan.state_to_commit {
+        mgr.save_active_state(state).map_err(anyhow::Error::from)?;
+    }
+    Ok(())
 }
 
 fn merge_sweep_generations(active: &ActiveState, orphans: &[u64]) -> Vec<u64> {

@@ -109,7 +109,7 @@ final class ControlServer: @unchecked Sendable {
     private func dispatch(line: Data) -> ControlResponse {
         guard let req = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
             return ControlResponse(
-                ok: false, protocol_version: 2, generation: nil, phase: "error", error: "invalid control request",
+                ok: false, protocol_version: 2, guest_protocol: nil, generation: nil, phase: "error", error: "invalid control request",
                 pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
                 pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
                 effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
@@ -125,7 +125,7 @@ final class ControlServer: @unchecked Sendable {
         case "clone_project":
             guard let name = req.project_name, let path = req.bundle_path else {
                 return ControlResponse(
-                    ok: false, protocol_version: 2, generation: nil, phase: "running", error: "missing clone parameters",
+                    ok: false, protocol_version: 2, guest_protocol: nil, generation: nil, phase: "running", error: "missing clone parameters",
                     pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
                     pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
                     effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
@@ -134,7 +134,7 @@ final class ControlServer: @unchecked Sendable {
             let current = state.statusResponse()
             if let wantGen = req.expected_generation, let liveGen = current.generation, wantGen != liveGen {
                 return ControlResponse(
-                    ok: false, protocol_version: current.protocol_version, generation: current.generation,
+                    ok: false, protocol_version: current.protocol_version, guest_protocol: current.guest_protocol, generation: current.generation,
                     phase: current.phase, error: "sandbox generation mismatch; refusing clone",
                     pubkey: current.pubkey, fingerprint: current.fingerprint, udp_port: current.udp_port,
                     network: current.network, pid: current.pid, config_hash: current.config_hash,
@@ -145,7 +145,7 @@ final class ControlServer: @unchecked Sendable {
             }
             if let wantKey = req.expected_pubkey, current.pubkey != wantKey {
                 return ControlResponse(
-                    ok: false, protocol_version: current.protocol_version, generation: current.generation,
+                    ok: false, protocol_version: current.protocol_version, guest_protocol: current.guest_protocol, generation: current.generation,
                     phase: current.phase, error: "sandbox public key mismatch; refusing clone",
                     pubkey: current.pubkey, fingerprint: current.fingerprint, udp_port: current.udp_port,
                     network: current.network, pid: current.pid, config_hash: current.config_hash,
@@ -157,7 +157,7 @@ final class ControlServer: @unchecked Sendable {
             let reply = onClone(name, path, req.is_git ?? true, req.expected_pubkey)
             let base = state.statusResponse()
             return ControlResponse(
-                ok: reply.ok, protocol_version: base.protocol_version, generation: base.generation, phase: base.phase, error: reply.error,
+                ok: reply.ok, protocol_version: base.protocol_version, guest_protocol: base.guest_protocol, generation: base.generation, phase: base.phase, error: reply.error,
                 pubkey: base.pubkey, fingerprint: base.fingerprint, udp_port: base.udp_port,
                 network: base.network, pid: base.pid, config_hash: base.config_hash,
                 guest_path: reply.guest_path, method: reply.method,
@@ -166,7 +166,7 @@ final class ControlServer: @unchecked Sendable {
             )
         default:
             return ControlResponse(
-                ok: false, protocol_version: 2, generation: nil, phase: "error", error: "unknown command \(req.cmd)",
+                ok: false, protocol_version: 2, guest_protocol: nil, generation: nil, phase: "error", error: "unknown command \(req.cmd)",
                 pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
                 pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
                 effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil

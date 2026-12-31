@@ -3,7 +3,9 @@
 //! recovery.
 
 use super::recovery::ProgressRelay;
-use super::reset_state::{persist_operation_outcome, persist_operation_reservation, record_reset_intent};
+use super::reset_state::{
+    commit_reset_intent, persist_operation_outcome, persist_operation_reservation, plan_reset_intent,
+};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use anyhow::{Context as _, Result, bail};
@@ -22,6 +24,9 @@ impl Daemon {
         expected_generation: Option<u64>,
     ) -> Result<u64> {
         let op_id = self.next_operation_id_unchecked()?;
+        if kind == OperationKind::ResetDisk {
+            self.preflight_reset_for_reservation(mgr, expected_generation).await?;
+        }
         persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await?;
         let mut s = self.sandbox.state.lock().unwrap();
         s.next_op_id = op_id + 1;
@@ -275,22 +280,22 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let (generation, is_legacy, old_keys) = record_reset_intent(&mgr, expected_generation)?;
+        let plan = plan_reset_intent(&mgr, expected_generation)?;
+        self.ensure_no_host_grants_for_reset(&plan.keys).await?;
+        self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Resetting, "Resetting sandbox disk…"));
         let stop_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
-        for key in old_keys {
-            self.forget_sandbox_machine(key, is_legacy).await?;
+        for key in plan.keys {
+            self.forget_sandbox_machine(key, plan.is_legacy).await?;
         }
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.ensure_sandbox_unsealed()?;
         let wipe_mgr = mgr.clone();
-        let expected_wipe = Some(generation.unwrap_or(0));
-        tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(expected_wipe)).await??;
+        tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(Some(plan.generation.unwrap_or(0))))
+            .await??;
         let mut s = self.sandbox.state.lock().unwrap();
-        s.authenticated = None;
-        s.auth_failure = None;
-        s.auth_failed_endpoint = None;
+        (s.authenticated, s.auth_failure, s.auth_failed_endpoint) = (None, None, None);
         s.lifecycle_rev += 1;
         drop(s);
         if let Some(err) = save_err {
