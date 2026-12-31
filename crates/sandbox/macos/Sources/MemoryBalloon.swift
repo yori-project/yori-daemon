@@ -35,14 +35,13 @@ struct MemoryBalloonPolicy {
         guest: GuestMemoryStats?,
         surplusDuration: TimeInterval
     ) -> UInt64? {
-        let cap = pressureCap(pressure: pressure, guest: guest)
+        let activeBytes = guest.map { boundedActiveBytes($0) }
+        let cap = pressureCap(pressure: pressure, activeBytes: activeBytes)
         let rawDesired: UInt64
-        if let g = guest {
-            let totalBytes = g.totalKiB * 1024
-            let availBytes = min(g.availableKiB * 1024, totalBytes)
-            let activeBytes = totalBytes - availBytes
-            let headroom = max(Self.minHeadroomBytes, activeBytes / 3)
-            rawDesired = min(cap, max(minBytes, activeBytes + headroom))
+        if let active = activeBytes {
+            let headroom = max(Self.minHeadroomBytes, active / 3)
+            let needed = saturatingAdd(active, headroom)
+            rawDesired = min(cap, max(minBytes, needed))
         } else {
             rawDesired = cap
         }
@@ -70,29 +69,44 @@ struct MemoryBalloonPolicy {
         return nil
     }
 
-    private func pressureCap(pressure: HostMemoryPressure, guest: GuestMemoryStats?) -> UInt64 {
+    /// Safely convert guest-reported KiB counters without trapping on hostile
+    /// or out-of-range values from an untrusted guest.
+    private func boundedActiveBytes(_ g: GuestMemoryStats) -> UInt64 {
+        let maxKiB = maxBytes / 1024
+        let totalKiB = min(g.totalKiB, maxKiB)
+        let availKiB = min(g.availableKiB, totalKiB)
+        return (totalKiB - availKiB) * 1024
+    }
+
+    private func pressureCap(pressure: HostMemoryPressure, activeBytes: UInt64?) -> UInt64 {
         switch pressure {
         case .normal:
             return maxBytes
         case .warning:
             let half = max(minBytes, maxBytes / 2)
-            if let g = guest {
-                let active = (g.totalKiB - min(g.availableKiB, g.totalKiB)) * 1024
-                return min(maxBytes, max(minBytes, min(half, active + 512 * 1024 * 1024)))
+            if let active = activeBytes {
+                let withHeadroom = saturatingAdd(active, 512 * 1024 * 1024)
+                return min(maxBytes, max(minBytes, min(half, withHeadroom)))
             }
             return half
         case .critical:
-            if let g = guest {
-                let active = (g.totalKiB - min(g.availableKiB, g.totalKiB)) * 1024
-                return min(max(minBytes, maxBytes / 2), max(minBytes, active + 256 * 1024 * 1024))
+            if let active = activeBytes {
+                let withHeadroom = saturatingAdd(active, 256 * 1024 * 1024)
+                return min(max(minBytes, maxBytes / 2), max(minBytes, withHeadroom))
             }
             return minBytes
         }
     }
 
+    private func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 {
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? UInt64.max : sum
+    }
+
     private func clampAligned(_ bytes: UInt64) -> UInt64 {
         let clamped = min(maxBytes, max(minBytes, bytes))
-        let rounded = ((clamped + Self.stepBytes - 1) / Self.stepBytes) * Self.stepBytes
+        let padded = saturatingAdd(clamped, Self.stepBytes - 1)
+        let rounded = (padded / Self.stepBytes) * Self.stepBytes
         return min(maxBytes, max(minBytes, rounded))
     }
 }
@@ -102,6 +116,7 @@ struct MemoryBalloonPolicy {
 final class MemoryBalloonController: @unchecked Sendable {
     private let policy: MemoryBalloonPolicy
     private let vmQueue: DispatchQueue
+    private weak var vm: VZVirtualMachine?
     private weak var balloon: VZVirtioTraditionalMemoryBalloonDevice?
     private let state: VmState
 
@@ -111,9 +126,10 @@ final class MemoryBalloonController: @unchecked Sendable {
     private var currentTargetBytes: UInt64
     private var surplusSince: Date?
     private var pressureSource: DispatchSourceMemoryPressure?
-    private var running = true
+    private var running = false
 
     init(
+        vm: VZVirtualMachine,
         balloon: VZVirtioTraditionalMemoryBalloonDevice,
         minBytes: UInt64,
         maxBytes: UInt64,
@@ -121,6 +137,7 @@ final class MemoryBalloonController: @unchecked Sendable {
         state: VmState
     ) {
         self.policy = MemoryBalloonPolicy(minBytes: minBytes, maxBytes: maxBytes)
+        self.vm = vm
         self.balloon = balloon
         self.vmQueue = vmQueue
         self.state = state
@@ -128,53 +145,53 @@ final class MemoryBalloonController: @unchecked Sendable {
         state.setTargetMemoryMiB(maxBytes / (1024 * 1024))
     }
 
+    /// Start observing macOS memory pressure once the VM has entered `.running`.
     func start() {
         let source = DispatchSource.makeMemoryPressureSource(
             eventMask: [.normal, .warning, .critical],
             queue: DispatchQueue.global(qos: .utility)
         )
-        source.setEventHandler { [weak self, weak source] in
-            guard let self, let event = source?.data else { return }
-            let level: HostMemoryPressure
-            if event.contains(.critical) {
-                level = .critical
-            } else if event.contains(.warning) {
-                level = .warning
-            } else {
-                level = .normal
-            }
-            self.onPressureChange(level)
+        source.setEventHandler { [weak self] in
+            self?.handlePressureEvent()
         }
-        source.resume()
         lock.lock()
+        guard pressureSource == nil else { lock.unlock(); return }
+        running = true
         pressureSource = source
         lock.unlock()
+        source.resume()
     }
 
     func stop() {
         lock.lock()
         running = false
-        pressureSource?.cancel()
+        let src = pressureSource
         pressureSource = nil
         lock.unlock()
+        src?.cancel()
     }
 
     func updateGuestStats(_ stats: GuestMemoryStats) {
         lock.lock()
         guard running else { lock.unlock(); return }
         guestStats = stats
-        let now = Date()
-        let next = evaluateLocked(now: now)
+        let next = evaluateLocked(now: Date())
         lock.unlock()
         if let target = next {
             applyTarget(target)
         }
     }
 
-    private func onPressureChange(_ level: HostMemoryPressure) {
+    private func handlePressureEvent() {
         lock.lock()
-        guard running else { lock.unlock(); return }
-        pressure = level
+        guard running, let event = pressureSource?.data else { lock.unlock(); return }
+        if event.contains(.critical) {
+            pressure = .critical
+        } else if event.contains(.warning) {
+            pressure = .warning
+        } else {
+            pressure = .normal
+        }
         let next = evaluateLocked(now: Date())
         lock.unlock()
         if let target = next {
@@ -213,7 +230,7 @@ final class MemoryBalloonController: @unchecked Sendable {
 
     private func applyTarget(_ targetBytes: UInt64) {
         vmQueue.async { [weak self] in
-            guard let self, let dev = self.balloon else { return }
+            guard let self, let vm = self.vm, vm.state == .running, let dev = self.balloon else { return }
             dev.targetVirtualMachineMemorySize = targetBytes
             self.state.setTargetMemoryMiB(targetBytes / (1024 * 1024))
         }

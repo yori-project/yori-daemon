@@ -82,6 +82,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             }
             if dynamicMem, let dev = machine.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice {
                 let controller = MemoryBalloonController(
+                    vm: machine,
                     balloon: dev,
                     minBytes: minMemBytes,
                     maxBytes: maxMemBytes,
@@ -89,10 +90,12 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
                     state: self.state
                 )
                 self.balloonController = controller
-                controller.start()
             }
             machine.start { result in
-                if case .failure(let err) = result {
+                switch result {
+                case .success:
+                    self.balloonController?.start()
+                case .failure(let err):
                     self.state.markError("VM start failed: \(err.localizedDescription)")
                     self.cleanupAndExit()
                 }
