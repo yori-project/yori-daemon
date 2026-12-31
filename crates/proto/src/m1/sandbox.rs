@@ -3,7 +3,7 @@
 use super::areas::{Area, Taken};
 use crate::sandbox::{
     Ask, Config, Format, MAX_MOUNTS, MAX_PROBLEMS, Mount, NetworkMode, OperationKind, OperationOutcome, Phase,
-    Progress, ProgressStage, Recipe, Reply, State,
+    Progress, ProgressStage, Recipe, Reply, ResourceMode, State,
 };
 use crate::wire::yori::client::m1 as wire;
 use crate::{ClientMsg, ServerMsg};
@@ -85,6 +85,7 @@ fn config_of(c: wire::SandboxConfig) -> Result<Config> {
         enabled: c.enabled,
         name: c.name,
         network: net_mode_of(c.network),
+        resource_mode: resource_mode_of(c.resource_mode),
         cpus: c.cpus,
         memory_mib: c.memory_mib,
         disk_gib: c.disk_gib,
@@ -98,6 +99,7 @@ fn wire_config(c: &Config) -> wire::SandboxConfig {
         enabled: c.enabled,
         name: c.name.clone(),
         network: wire_net_mode(c.network).into(),
+        resource_mode: wire_resource_mode(c.resource_mode).into(),
         cpus: c.cpus,
         memory_mib: c.memory_mib,
         disk_gib: c.disk_gib,
@@ -130,6 +132,9 @@ fn state_of(s: wire::SandboxState) -> Result<State> {
         last_operation: s.last_operation.map(outcome_of),
         detail: s.detail,
         problems: s.problems,
+        effective_cpus: s.effective_cpus,
+        effective_memory_mib: s.effective_memory_mib,
+        target_memory_mib: s.target_memory_mib,
     })
 }
 
@@ -152,6 +157,9 @@ fn wire_state(s: &State) -> wire::SandboxState {
         last_operation: s.last_operation.as_ref().map(wire_outcome),
         detail: s.detail.clone(),
         problems: s.problems.clone(),
+        effective_cpus: s.effective_cpus,
+        effective_memory_mib: s.effective_memory_mib,
+        target_memory_mib: s.target_memory_mib,
     }
 }
 
@@ -261,6 +269,22 @@ fn wire_net_mode(n: NetworkMode) -> wire::SandboxNetworkMode {
         NetworkMode::Offline => wire::SandboxNetworkMode::Offline,
         NetworkMode::Full => wire::SandboxNetworkMode::Full,
         NetworkMode::Unknown => wire::SandboxNetworkMode::Unspecified,
+    }
+}
+
+fn resource_mode_of(raw: i32) -> ResourceMode {
+    match wire::SandboxResourceMode::try_from(raw) {
+        Ok(wire::SandboxResourceMode::Unspecified) | Ok(wire::SandboxResourceMode::Auto) => ResourceMode::Auto,
+        Ok(wire::SandboxResourceMode::Manual) => ResourceMode::Manual,
+        Err(_) => ResourceMode::Unknown,
+    }
+}
+
+fn wire_resource_mode(m: ResourceMode) -> wire::SandboxResourceMode {
+    match m {
+        ResourceMode::Auto => wire::SandboxResourceMode::Auto,
+        ResourceMode::Manual => wire::SandboxResourceMode::Manual,
+        ResourceMode::Unknown => wire::SandboxResourceMode::Unspecified,
     }
 }
 

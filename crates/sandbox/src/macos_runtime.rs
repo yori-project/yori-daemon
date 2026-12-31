@@ -28,6 +28,10 @@ pub struct LaunchSpec {
     pub seed_dir: PathBuf,
     pub cpus: u32,
     pub memory_mib: u64,
+    #[serde(default)]
+    pub min_memory_mib: Option<u64>,
+    #[serde(default)]
+    pub dynamic_memory: bool,
     pub network: NetworkMode,
     pub rosetta: bool,
     pub config_hash: String,

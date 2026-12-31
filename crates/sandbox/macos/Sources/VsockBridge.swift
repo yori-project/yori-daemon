@@ -31,9 +31,9 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
     private let udpReadQueue = DispatchQueue(label: "yori.vm.vsock.udp")
     private var running = true
 
-    init(state: VmState) throws {
+    init(state: VmState, onMemStats: (@Sendable (GuestMemoryStats) -> Void)? = nil) throws {
         self.state = state
-        self.control = VsockControlChannel(state: state)
+        self.control = VsockControlChannel(state: state, onMemStats: onMemStats)
         let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else {
             throw NSError(domain: "VsockBridge", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "UDP socket failed"])

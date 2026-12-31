@@ -53,6 +53,9 @@ pub struct State {
     pub last_operation: Option<OperationOutcome>,
     pub detail: String,
     pub problems: Vec<String>,
+    pub effective_cpus: u32,
+    pub effective_memory_mib: u64,
+    pub target_memory_mib: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,11 +63,20 @@ pub struct Config {
     pub enabled: bool,
     pub name: String,
     pub network: NetworkMode,
+    pub resource_mode: ResourceMode,
     pub cpus: u32,
     pub memory_mib: u64,
     pub disk_gib: u64,
     pub rosetta: bool,
     pub mounts: Vec<Mount>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResourceMode {
+    #[default]
+    Auto,
+    Manual,
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

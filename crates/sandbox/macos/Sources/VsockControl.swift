@@ -10,6 +10,7 @@ final class VsockControlChannel: @unchecked Sendable {
     private static let clockSyncIntervalSecs = 30
 
     private let state: VmState
+    private let onMemStats: (@Sendable (GuestMemoryStats) -> Void)?
     private let lock = NSLock()
     private let cloneLock = NSLock()
     /// Serializes all host->guest writes on `conn` so clock sync frames never
@@ -23,8 +24,9 @@ final class VsockControlChannel: @unchecked Sendable {
     private var clockTimer: DispatchSourceTimer?
     private var running = true
 
-    init(state: VmState) {
+    init(state: VmState, onMemStats: (@Sendable (GuestMemoryStats) -> Void)? = nil) {
         self.state = state
+        self.onMemStats = onMemStats
         startClockSyncTimer()
     }
 
@@ -262,6 +264,12 @@ final class VsockControlChannel: @unchecked Sendable {
             }
             if evt.event == "error" {
                 state.markError(evt.error ?? "guest bootstrap failed")
+                return
+            }
+            if evt.event == "mem_stats",
+               let total = evt.total_kib, total > 0,
+               let avail = evt.available_kib {
+                onMemStats?(GuestMemoryStats(totalKiB: total, availableKiB: avail))
                 return
             }
         }

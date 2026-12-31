@@ -18,6 +18,7 @@ pub mod mounts;
 pub mod paths;
 pub mod protocol;
 pub mod provider;
+pub mod resources;
 pub mod windows;
 
 pub use config::{
@@ -37,6 +38,7 @@ pub use provider::{
     CloneOutcome, CloneTarget, HostIdentity, ProgressStage, RecipeKind, SandboxEndpoint, SandboxError, SandboxPhase,
     SandboxProgress, SandboxProvider, SandboxStatus,
 };
+pub use resources::{EffectiveResources, HostResources, ResourceMode, detect_host_resources, resolve_resources};
 
 /// Return the [`RecipeKind`] for the current host OS.
 pub fn host_recipe() -> RecipeKind {

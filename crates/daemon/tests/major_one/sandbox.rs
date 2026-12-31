@@ -63,6 +63,7 @@ async fn watch_save_config_and_mounts_round_trip_and_push_updates() {
         enabled: true,
         name: "Dev Sandbox".into(),
         network: NetworkMode::Offline,
+        resource_mode: yori_proto::sandbox::ResourceMode::Manual,
         cpus: 6,
         memory_mib: 6144,
         disk_gib: 48,

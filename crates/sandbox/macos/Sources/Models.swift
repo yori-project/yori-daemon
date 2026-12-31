@@ -21,6 +21,8 @@ struct LaunchSpec: Codable {
     let seed_dir: String
     let cpus: Int
     let memory_mib: UInt64
+    let min_memory_mib: UInt64?
+    let dynamic_memory: Bool?
     let network: NetworkMode
     let rosetta: Bool
     let config_hash: String
@@ -51,6 +53,9 @@ struct ControlResponse: Codable {
     let config_hash: String?
     let guest_path: String?
     let method: String?
+    let effective_cpus: Int?
+    let effective_memory_mib: UInt64?
+    let target_memory_mib: UInt64?
 }
 
 struct GuestReadyEvent: Codable {
@@ -58,6 +63,8 @@ struct GuestReadyEvent: Codable {
     let pubkey: String?
     let fingerprint: String?
     let error: String?
+    let total_kib: UInt64?
+    let available_kib: UInt64?
 }
 
 struct GuestCloneReply: Codable {
@@ -77,12 +84,30 @@ final class VmState: @unchecked Sendable {
     private let network: NetworkMode
     private let configHash: String
     private let generation: UInt64?
+    private let effectiveCpus: Int?
+    private let effectiveMemoryMiB: UInt64?
+    private var targetMemoryMiB: UInt64?
     private let pid: UInt32 = UInt32(getpid())
 
-    init(network: NetworkMode, configHash: String, generation: UInt64? = nil) {
+    init(
+        network: NetworkMode,
+        configHash: String,
+        generation: UInt64? = nil,
+        effectiveCpus: Int? = nil,
+        effectiveMemoryMiB: UInt64? = nil
+    ) {
         self.network = network
         self.configHash = configHash
         self.generation = generation
+        self.effectiveCpus = effectiveCpus
+        self.effectiveMemoryMiB = effectiveMemoryMiB
+        self.targetMemoryMiB = effectiveMemoryMiB
+    }
+
+    func setTargetMemoryMiB(_ mib: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.targetMemoryMiB = mib
     }
 
     func setUdpPort(_ port: UInt16) {
@@ -129,7 +154,10 @@ final class VmState: @unchecked Sendable {
             pid: pid,
             config_hash: configHash,
             guest_path: nil,
-            method: nil
+            method: nil,
+            effective_cpus: effectiveCpus,
+            effective_memory_mib: effectiveMemoryMiB,
+            target_memory_mib: targetMemoryMiB
         )
     }
 }

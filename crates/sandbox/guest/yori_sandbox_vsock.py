@@ -241,8 +241,43 @@ def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -
     return tmp_path, leftover
 
 
+def parse_meminfo_kib(text: str) -> tuple[int, int] | None:
+    vals: dict[str, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in ("MemTotal:", "MemAvailable:") and parts[1].isdigit():
+            vals[parts[0]] = int(parts[1])
+    total, available = vals.get("MemTotal:", 0), vals.get("MemAvailable:")
+    if total <= 0 or available is None:
+        return None
+    return total, min(available, total)
+
+
+def read_meminfo_kib() -> tuple[int, int] | None:
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            return parse_meminfo_kib(f.read())
+    except OSError:
+        return None
+
+
+def _send_mem_stats_loop(
+    vs: socket.socket, write_lock: threading.Lock, stop_conn: threading.Event, runtime: ControlRuntime
+) -> None:
+    while not stop_conn.wait(10.0) and not runtime.shutdown_event.is_set():
+        stats = read_meminfo_kib()
+        if stats is None:
+            continue
+        frame = (json.dumps({"event": "mem_stats", "total_kib": stats[0], "available_kib": stats[1]}) + "\n").encode()
+        with write_lock:
+            try:
+                vs.sendall(frame)
+            except OSError:
+                return
+
+
 def _dispatch_control_header(
-    vs: socket.socket, header: dict, buf: bytes, runtime: ControlRuntime
+    vs: socket.socket, header: dict, buf: bytes, runtime: ControlRuntime, write_lock: threading.Lock
 ) -> tuple[bool, bytes]:
     cmd = header.get("cmd")
     if cmd == "shutdown":
@@ -255,7 +290,8 @@ def _dispatch_control_header(
         return True, buf
     size = int(header.get("size", 0))
     if size < 0 or size > MAX_CLONE_BYTES:
-        vs.sendall((json.dumps({"ok": False, "error": "archive exceeds 2 GiB limit"}) + "\n").encode())
+        with write_lock:
+            vs.sendall((json.dumps({"ok": False, "error": "archive exceeds 2 GiB limit"}) + "\n").encode())
         return False, buf
     tmp_path, buf = stream_to_disk(vs, buf, size, bool(header.get("is_git", True)))
     try:
@@ -263,11 +299,12 @@ def _dispatch_control_header(
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
-    vs.sendall((json.dumps(reply) + "\n").encode())
+    with write_lock:
+        vs.sendall((json.dumps(reply) + "\n").encode())
     return True, buf
 
 
-def serve_control_stream(vs: socket.socket, runtime: ControlRuntime) -> None:
+def serve_control_stream(vs: socket.socket, runtime: ControlRuntime, write_lock: threading.Lock) -> None:
     buf = b""
     while not runtime.shutdown_event.is_set():
         chunk = vs.recv(4096)
@@ -277,7 +314,7 @@ def serve_control_stream(vs: socket.socket, runtime: ControlRuntime) -> None:
         while b"\n" in buf:
             raw_line, buf = buf.split(b"\n", 1)
             header = json.loads(raw_line.decode("utf-8"))
-            keep_going, buf = _dispatch_control_header(vs, header, buf, runtime)
+            keep_going, buf = _dispatch_control_header(vs, header, buf, runtime, write_lock)
             if not keep_going:
                 return
 
@@ -287,8 +324,15 @@ def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) ->
         try:
             with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as vs:
                 vs.connect((HOST_CID, VSOCK_CTRL_PORT))
-                vs.sendall((json.dumps({"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint}) + "\n").encode())
-                serve_control_stream(vs, runtime)
+                write_lock = threading.Lock()
+                stop_conn = threading.Event()
+                with write_lock:
+                    vs.sendall((json.dumps({"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint}) + "\n").encode())
+                threading.Thread(target=_send_mem_stats_loop, args=(vs, write_lock, stop_conn, runtime), daemon=True).start()
+                try:
+                    serve_control_stream(vs, runtime, write_lock)
+                finally:
+                    stop_conn.set()
         except OSError as exc:
             runtime.log(f"ctrl vsock retry: {exc}")
             time.sleep(0.5)

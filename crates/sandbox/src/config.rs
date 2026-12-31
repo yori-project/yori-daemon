@@ -9,6 +9,7 @@ use crate::mounts::{derive_safe_name, is_safe_guest_name, unique_guest_name, val
 pub use crate::paths::SandboxPaths;
 pub(crate) use crate::paths::{atomic_write_private, sync_dir};
 use crate::provider::SandboxError;
+use crate::resources::ResourceMode;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
@@ -97,6 +98,8 @@ pub struct SandboxConfig {
     pub name: String,
     pub visibility: HostVisibility,
     pub network: NetworkMode,
+    #[serde(default)]
+    pub resource_mode: ResourceMode,
     pub cpus: u32,
     pub memory_mib: u64,
     pub disk_gib: u64,
@@ -112,6 +115,7 @@ impl Default for SandboxConfig {
             name: DEFAULT_SANDBOX_NAME.to_string(),
             visibility: HostVisibility::Both,
             network: NetworkMode::Internet,
+            resource_mode: ResourceMode::Auto,
             cpus: DEFAULT_CPUS,
             memory_mib: DEFAULT_MEMORY_MIB,
             disk_gib: DEFAULT_DISK_GIB,
@@ -175,6 +179,17 @@ impl SandboxConfig {
                     self.network = NetworkMode::Offline;
                     problems.push("sandbox.toml: invalid network value; failing closed to offline".into());
                 }
+            }
+        }
+        self.apply_resource_mode(value, problems);
+    }
+
+    fn apply_resource_mode(&mut self, value: &toml::Table, problems: &mut Vec<String>) {
+        if let Some(raw) = value.get("resource_mode") {
+            match raw.as_str() {
+                Some("auto") => self.resource_mode = ResourceMode::Auto,
+                Some("manual") => self.resource_mode = ResourceMode::Manual,
+                _ => problems.push("sandbox.toml: invalid resource_mode; keeping auto".into()),
             }
         }
     }

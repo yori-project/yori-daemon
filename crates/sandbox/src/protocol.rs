@@ -55,6 +55,12 @@ pub struct ControlResponse {
     pub guest_path: Option<String>,
     #[serde(default)]
     pub method: Option<String>,
+    #[serde(default)]
+    pub effective_cpus: Option<u32>,
+    #[serde(default)]
+    pub effective_memory_mib: Option<u64>,
+    #[serde(default)]
+    pub target_memory_mib: Option<u64>,
 }
 
 impl ControlResponse {
@@ -66,6 +72,9 @@ impl ControlResponse {
             udp_addr: format!("127.0.0.1:{}", self.udp_port?),
             network: self.network.unwrap_or(NetworkMode::Internet),
             pid: self.pid.unwrap_or(0),
+            effective_cpus: self.effective_cpus,
+            effective_memory_mib: self.effective_memory_mib,
+            target_memory_mib: self.target_memory_mib,
         })
     }
 

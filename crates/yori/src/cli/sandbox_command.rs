@@ -23,6 +23,13 @@ pub enum NetworkChoice {
     Full,
 }
 
+/// Resource sizing choices for `yori sandbox config --resources`.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ResourceChoice {
+    Auto,
+    Manual,
+}
+
 /// Subcommands of `yori sandbox`.
 #[derive(Subcommand)]
 pub enum SandboxSubcommand {
@@ -48,6 +55,8 @@ pub enum SandboxSubcommand {
         name: Option<String>,
         #[arg(long)]
         network: Option<NetworkChoice>,
+        #[arg(long)]
+        resources: Option<ResourceChoice>,
         #[arg(long)]
         cpus: Option<u32>,
         #[arg(long)]

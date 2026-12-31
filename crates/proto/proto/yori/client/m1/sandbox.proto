@@ -62,6 +62,9 @@ message SandboxState {
   optional SandboxOperationOutcome last_operation = 15;
   string detail = 16;
   repeated string problems = 17;
+  uint32 effective_cpus = 18;
+  uint64 effective_memory_mib = 19;
+  optional uint64 target_memory_mib = 20;
 }
 
 message SandboxConfig {
@@ -73,6 +76,13 @@ message SandboxConfig {
   uint64 disk_gib = 6;
   bool rosetta = 7;
   repeated SandboxMount mounts = 8;
+  SandboxResourceMode resource_mode = 9;
+}
+
+enum SandboxResourceMode {
+  SANDBOX_RESOURCE_MODE_UNSPECIFIED = 0;
+  SANDBOX_RESOURCE_MODE_AUTO = 1;
+  SANDBOX_RESOURCE_MODE_MANUAL = 2;
 }
 
 message SandboxMount {

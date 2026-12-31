@@ -25,7 +25,7 @@ use new_command::NewArgs;
 pub(crate) use process_command::DaemonArgs;
 use process_command::ProcessCommand;
 use remote_command::RemoteCommand;
-pub(crate) use sandbox_command::{MountSubcommand, NetworkChoice, SandboxArgs, SandboxSubcommand};
+pub(crate) use sandbox_command::{MountSubcommand, NetworkChoice, ResourceChoice, SandboxArgs, SandboxSubcommand};
 pub(crate) use sharing_command::SharingCommand;
 use terminal_command::TerminalCommand;
 use upkeep_command::UpkeepCommand;

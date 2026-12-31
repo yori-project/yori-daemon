@@ -6904,6 +6904,12 @@ pub struct SandboxState {
     pub detail: ::prost::alloc::string::String,
     #[prost(string, repeated, tag = "17")]
     pub problems: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(uint32, tag = "18")]
+    pub effective_cpus: u32,
+    #[prost(uint64, tag = "19")]
+    pub effective_memory_mib: u64,
+    #[prost(uint64, optional, tag = "20")]
+    pub target_memory_mib: ::core::option::Option<u64>,
 }
 impl ::prost::Name for SandboxState {
     const NAME: &'static str = "SandboxState";
@@ -6933,6 +6939,8 @@ pub struct SandboxConfig {
     pub rosetta: bool,
     #[prost(message, repeated, tag = "8")]
     pub mounts: ::prost::alloc::vec::Vec<SandboxMount>,
+    #[prost(enumeration = "SandboxResourceMode", tag = "9")]
+    pub resource_mode: i32,
 }
 impl ::prost::Name for SandboxConfig {
     const NAME: &'static str = "SandboxConfig";
@@ -7001,6 +7009,35 @@ impl ::prost::Name for SandboxOperationOutcome {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.SandboxOperationOutcome".into()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SandboxResourceMode {
+    Unspecified = 0,
+    Auto = 1,
+    Manual = 2,
+}
+impl SandboxResourceMode {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SANDBOX_RESOURCE_MODE_UNSPECIFIED",
+            Self::Auto => "SANDBOX_RESOURCE_MODE_AUTO",
+            Self::Manual => "SANDBOX_RESOURCE_MODE_MANUAL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SANDBOX_RESOURCE_MODE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SANDBOX_RESOURCE_MODE_AUTO" => Some(Self::Auto),
+            "SANDBOX_RESOURCE_MODE_MANUAL" => Some(Self::Manual),
+            _ => None,
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]

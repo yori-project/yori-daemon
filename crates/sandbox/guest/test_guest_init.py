@@ -143,5 +143,13 @@ class TarValidationTests(unittest.TestCase):
             self.assertIsNotNone(vsock._validate_tar_archive(sym_path))
 
 
+class MemInfoTests(unittest.TestCase):
+    def test_parses_total_and_available_kib_and_handles_missing_fields(self):
+        sample = "MemTotal:       8388608 kB\nMemFree:        1024000 kB\nMemAvailable:   6291456 kB\n"
+        self.assertEqual(vsock.parse_meminfo_kib(sample), (8388608, 6291456))
+        self.assertIsNone(vsock.parse_meminfo_kib("MemTotal: 0 kB\nMemAvailable: 0 kB\n"))
+        self.assertIsNone(vsock.parse_meminfo_kib("MemFree: 1234 kB\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

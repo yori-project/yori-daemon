@@ -107,6 +107,7 @@ impl MacOsVirtualizationProvider {
         control_socket: PathBuf,
     ) -> Result<PathBuf, SandboxError> {
         let canonical_mounts = canonicalize_and_validate_mounts(&target.config.mounts, &self.paths)?;
+        let eff = crate::resources::resolve_resources(target.config, crate::resources::detect_host_resources());
         let spec = LaunchSpec {
             state_dir: target.dir.to_path_buf(),
             control_socket,
@@ -115,8 +116,10 @@ impl MacOsVirtualizationProvider {
             initrd: image.initrd.clone(),
             disk: SandboxPaths::disk_image_in(target.dir),
             seed_dir: SandboxPaths::seed_dir_in(target.dir),
-            cpus: target.config.cpus,
-            memory_mib: target.config.memory_mib,
+            cpus: eff.cpus,
+            memory_mib: eff.memory_mib,
+            min_memory_mib: Some(eff.min_memory_mib),
+            dynamic_memory: eff.dynamic_memory,
             network: target.config.network,
             rosetta: target.config.rosetta,
             config_hash: boot_config_hash(target.config),

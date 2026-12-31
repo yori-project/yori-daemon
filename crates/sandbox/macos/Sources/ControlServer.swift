@@ -111,7 +111,8 @@ final class ControlServer: @unchecked Sendable {
             return ControlResponse(
                 ok: false, protocol_version: 2, generation: nil, phase: "error", error: "invalid control request",
                 pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
-                pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil
+                pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
+                effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
             )
         }
         switch req.cmd {
@@ -126,7 +127,8 @@ final class ControlServer: @unchecked Sendable {
                 return ControlResponse(
                     ok: false, protocol_version: 2, generation: nil, phase: "running", error: "missing clone parameters",
                     pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
-                    pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil
+                    pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
+                    effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
                 )
             }
             let current = state.statusResponse()
@@ -136,7 +138,9 @@ final class ControlServer: @unchecked Sendable {
                     phase: current.phase, error: "sandbox generation mismatch; refusing clone",
                     pubkey: current.pubkey, fingerprint: current.fingerprint, udp_port: current.udp_port,
                     network: current.network, pid: current.pid, config_hash: current.config_hash,
-                    guest_path: nil, method: nil
+                    guest_path: nil, method: nil,
+                    effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
+                    target_memory_mib: current.target_memory_mib
                 )
             }
             if let wantKey = req.expected_pubkey, current.pubkey != wantKey {
@@ -145,7 +149,9 @@ final class ControlServer: @unchecked Sendable {
                     phase: current.phase, error: "sandbox public key mismatch; refusing clone",
                     pubkey: current.pubkey, fingerprint: current.fingerprint, udp_port: current.udp_port,
                     network: current.network, pid: current.pid, config_hash: current.config_hash,
-                    guest_path: nil, method: nil
+                    guest_path: nil, method: nil,
+                    effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
+                    target_memory_mib: current.target_memory_mib
                 )
             }
             let reply = onClone(name, path, req.is_git ?? true)
@@ -154,13 +160,16 @@ final class ControlServer: @unchecked Sendable {
                 ok: reply.ok, protocol_version: base.protocol_version, generation: base.generation, phase: base.phase, error: reply.error,
                 pubkey: base.pubkey, fingerprint: base.fingerprint, udp_port: base.udp_port,
                 network: base.network, pid: base.pid, config_hash: base.config_hash,
-                guest_path: reply.guest_path, method: reply.method
+                guest_path: reply.guest_path, method: reply.method,
+                effective_cpus: base.effective_cpus, effective_memory_mib: base.effective_memory_mib,
+                target_memory_mib: base.target_memory_mib
             )
         default:
             return ControlResponse(
                 ok: false, protocol_version: 2, generation: nil, phase: "error", error: "unknown command \(req.cmd)",
                 pubkey: nil, fingerprint: nil, udp_port: nil, network: nil,
-                pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil
+                pid: UInt32(getpid()), config_hash: nil, guest_path: nil, method: nil,
+                effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil
             )
         }
     }

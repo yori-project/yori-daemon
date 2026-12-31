@@ -27,7 +27,13 @@ struct YoriVmMain {
             exit(1)
         }
 
-        let state = VmState(network: spec.network, configHash: spec.config_hash, generation: spec.generation)
+        let state = VmState(
+            network: spec.network,
+            configHash: spec.config_hash,
+            generation: spec.generation,
+            effectiveCpus: spec.cpus,
+            effectiveMemoryMiB: spec.memory_mib
+        )
         let vmLockFd = acquireVmLock(stateDir: spec.state_dir)
         guard vmLockFd >= 0 else {
             fputs("yori-vm: another sandbox VM instance is already running for \(spec.state_dir)\n", stderr)
@@ -147,6 +153,19 @@ struct YoriVmMain {
         let syncBytes = VsockControlChannel.encodeClockSyncCommand(epochSec: 1_798_665_304.5)
         let syncJson = String(bytes: syncBytes, encoding: .utf8) ?? ""
         check(syncJson.hasPrefix("{\"cmd\":\"sync_clock\",\"epoch_sec\":") && syncJson.hasSuffix("\n"), "clock sync frame must be newline-delimited JSON")
+
+        // Verify dynamic memory balloon policy: immediate expansion, cooldown shrink, and pressure reclamation.
+        let gib: UInt64 = 1024 * 1024 * 1024
+        let balloon = MemoryBalloonPolicy(minBytes: 1 * gib, maxBytes: 8 * gib)
+        let lowLoad = GuestMemoryStats(totalKiB: 8 * 1024 * 1024, availableKiB: 7 * 1024 * 1024) // ~1 GiB used
+        check(balloon.nextTarget(currentBytes: 8 * gib, pressure: .normal, guest: lowLoad, surplusDuration: 5) == nil, "must not shrink before cooldown")
+        let shrunk = balloon.nextTarget(currentBytes: 8 * gib, pressure: .normal, guest: lowLoad, surplusDuration: 25)
+        check(shrunk != nil && shrunk! < 3 * gib, "must reclaim surplus memory after idle cooldown")
+        let highLoad = GuestMemoryStats(totalKiB: 8 * 1024 * 1024, availableKiB: 3 * 1024 * 1024) // ~5 GiB used
+        let expanded = balloon.nextTarget(currentBytes: 2 * gib, pressure: .normal, guest: highLoad, surplusDuration: 0)
+        check(expanded != nil && expanded! > 6 * gib, "must expand immediately when guest memory demand grows")
+        let pressured = balloon.nextTarget(currentBytes: 8 * gib, pressure: .critical, guest: nil, surplusDuration: 0)
+        check(pressured == 1 * gib, "critical host memory pressure must reclaim down to floor immediately")
 
         print("yori-vm self-test: ok")
     }

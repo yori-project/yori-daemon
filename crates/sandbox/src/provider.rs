@@ -52,6 +52,15 @@ pub struct SandboxEndpoint {
     pub network: NetworkMode,
     /// Supervisor process ID on the host.
     pub pid: u32,
+    /// Booted vCPU ceiling reported by the supervisor, if available.
+    #[serde(default)]
+    pub effective_cpus: Option<u32>,
+    /// Booted RAM ceiling in MiB reported by the supervisor, if available.
+    #[serde(default)]
+    pub effective_memory_mib: Option<u64>,
+    /// Current dynamic memory balloon target in MiB, if active.
+    #[serde(default)]
+    pub target_memory_mib: Option<u64>,
 }
 
 /// Structured progress stage for long-running sandbox operations (D27: daemon

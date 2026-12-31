@@ -10,6 +10,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
 
     private var vm: VZVirtualMachine?
     private var vsockBridge: VsockBridge?
+    private var balloonController: MemoryBalloonController?
     private var lanFilter: LanFilterNet?
     private var consoleOutPipe: Pipe?
     private var consoleInPipe: Pipe?
@@ -52,10 +53,22 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
         config.serialPorts = [try buildSerialPort()]
         config.networkDevices = try buildNetworkDevices()
+        let dynamicMem = spec.dynamic_memory ?? false
+        if dynamicMem {
+            config.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
+        }
 
         try config.validate()
 
-        let bridge = try VsockBridge(state: state)
+        let minMemBytes = max(
+            VZVirtualMachineConfiguration.minimumAllowedMemorySize,
+            min((spec.min_memory_mib ?? 1024) * 1024 * 1024, config.memorySize)
+        )
+        let maxMemBytes = config.memorySize
+
+        let bridge = try VsockBridge(state: state) { [weak self] stats in
+            self?.balloonController?.updateGuestStats(stats)
+        }
         self.vsockBridge = bridge
 
         let machine = VZVirtualMachine(configuration: config, queue: vmQueue)
@@ -66,6 +79,17 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             machine.delegate = self
             if let sockDev = machine.socketDevices.first as? VZVirtioSocketDevice {
                 bridge.attach(to: sockDev)
+            }
+            if dynamicMem, let dev = machine.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice {
+                let controller = MemoryBalloonController(
+                    balloon: dev,
+                    minBytes: minMemBytes,
+                    maxBytes: maxMemBytes,
+                    vmQueue: self.vmQueue,
+                    state: self.state
+                )
+                self.balloonController = controller
+                controller.start()
             }
             machine.start { result in
                 if case .failure(let err) = result {
@@ -224,6 +248,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
     }
 
     private func cleanupAndExit() {
+        balloonController?.stop()
         vsockBridge?.shutdown()
         lanFilter?.shutdown()
         try? consoleOutPipe?.fileHandleForWriting.close()

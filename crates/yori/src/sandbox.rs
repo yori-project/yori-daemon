@@ -1,10 +1,10 @@
 //! Implementation of `yori sandbox` subcommands talking to the local daemon
 //! via `yori-client`.
 
-use crate::cli::{MountSubcommand, NetworkChoice, SandboxArgs, SandboxSubcommand};
+use crate::cli::{MountSubcommand, NetworkChoice, ResourceChoice, SandboxArgs, SandboxSubcommand};
 use anyhow::{Context as _, Result, bail};
 use std::path::Path;
-use yori_client::sandbox::{Config, NetworkMode, OperationKind, Phase, State};
+use yori_client::sandbox::{Config, NetworkMode, OperationKind, Phase, ResourceMode, State};
 use yori_client::{Client, SandboxNews};
 
 pub async fn run(args: SandboxArgs, dials: &yori_client::Dials) -> Result<()> {
@@ -14,8 +14,8 @@ pub async fn run(args: SandboxArgs, dials: &yori_client::Dials) -> Result<()> {
     }
     match args.action {
         SandboxSubcommand::Status => run_status(&client, args.json).await,
-        SandboxSubcommand::Config { name, network, cpus, memory_mib, disk_gib, rosetta } => {
-            let patch = ConfigPatch { name, network, cpus, memory_mib, disk_gib, rosetta };
+        SandboxSubcommand::Config { name, network, resources, cpus, memory_mib, disk_gib, rosetta } => {
+            let patch = ConfigPatch { name, network, resources, cpus, memory_mib, disk_gib, rosetta };
             run_config(&client, patch, args.json).await
         }
         SandboxSubcommand::Mount { action } => run_mount(&client, action, args.json).await,
@@ -41,6 +41,7 @@ fn lifecycle_op(action: &SandboxSubcommand) -> Result<Option<OperationKind>> {
 struct ConfigPatch {
     name: Option<String>,
     network: Option<NetworkChoice>,
+    resources: Option<ResourceChoice>,
     cpus: Option<u32>,
     memory_mib: Option<u64>,
     disk_gib: Option<u64>,
@@ -109,6 +110,14 @@ fn apply_patch(cfg: &mut Config, patch: ConfigPatch) {
     if let Some(net) = patch.network {
         cfg.network = network_of(net);
     }
+    if let Some(res) = patch.resources {
+        cfg.resource_mode = match res {
+            ResourceChoice::Auto => ResourceMode::Auto,
+            ResourceChoice::Manual => ResourceMode::Manual,
+        };
+    } else if patch.cpus.is_some() || patch.memory_mib.is_some() {
+        cfg.resource_mode = ResourceMode::Manual;
+    }
     cfg.cpus = patch.cpus.unwrap_or(cfg.cpus);
     cfg.memory_mib = patch.memory_mib.unwrap_or(cfg.memory_mib);
     cfg.disk_gib = patch.disk_gib.unwrap_or(cfg.disk_gib);
@@ -159,6 +168,10 @@ fn print_json(state: &State) -> Result<()> {
         "name": state.config.name,
         "network": network_word(state.config.network),
         "effective_network": state.effective_network.map(network_word),
+        "resource_mode": resource_mode_word(state.config.resource_mode),
+        "effective_cpus": state.effective_cpus,
+        "effective_memory_mib": state.effective_memory_mib,
+        "target_memory_mib": state.target_memory_mib,
         "cpus": state.config.cpus,
         "memory_mib": state.config.memory_mib,
         "disk_gib": state.config.disk_gib,
@@ -186,11 +199,20 @@ fn print_human(state: &State) {
     if let Some(gen_id) = state.generation {
         println!("gen:     {gen_id}");
     }
+    let res_summary = match (state.config.resource_mode, state.target_memory_mib) {
+        (ResourceMode::Auto, Some(target)) => format!(
+            "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
+            state.effective_cpus, state.effective_memory_mib, target
+        ),
+        (ResourceMode::Auto, None) => {
+            format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
+        }
+        _ => format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib),
+    };
     println!(
-        "policy:  network={} cpus={} memory={}MiB disk={}GiB rosetta={}",
+        "policy:  network={} resources={} disk={}GiB rosetta={}",
         network_word(state.config.network),
-        state.config.cpus,
-        state.config.memory_mib,
+        res_summary,
         state.config.disk_gib,
         state.config.rosetta,
     );
@@ -240,5 +262,13 @@ fn network_word(network: NetworkMode) -> &'static str {
         NetworkMode::Offline => "offline",
         NetworkMode::Full => "full",
         NetworkMode::Unknown => "unknown",
+    }
+}
+
+fn resource_mode_word(mode: ResourceMode) -> &'static str {
+    match mode {
+        ResourceMode::Auto => "auto",
+        ResourceMode::Manual => "manual",
+        ResourceMode::Unknown => "unknown",
     }
 }

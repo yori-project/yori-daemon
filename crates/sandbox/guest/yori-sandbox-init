@@ -29,8 +29,12 @@ def setup_base_os() -> None:
         if not os.path.ismount(dst):
             mount_fs(src, dst, fs, opts)
     subprocess.run(["ip", "link", "set", "lo", "up"])
+    if shutil.which("modprobe"):
+        subprocess.run(["modprobe", "virtio_balloon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if os.path.exists("/dev/vda"):
         subprocess.run(["resize2fs", "/dev/vda"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if shutil.which("fstrim"):
+        subprocess.run(["fstrim", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def configure_network(mode: str) -> None:

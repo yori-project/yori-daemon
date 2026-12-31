@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use yori_proto::sandbox as proto;
 use yori_sandbox::{
     ActiveState, InstanceFormat, MountSpec, NetworkMode, OperationKind, OperationOutcome, ProgressStage, RecipeKind,
-    SandboxConfig, SandboxPhase, SandboxProgress, SandboxStatus,
+    ResourceMode, SandboxConfig, SandboxPhase, SandboxProgress, SandboxStatus, detect_host_resources,
+    resolve_resources,
 };
 
 pub(super) fn proto_config(cfg: &SandboxConfig) -> proto::Config {
@@ -14,6 +15,7 @@ pub(super) fn proto_config(cfg: &SandboxConfig) -> proto::Config {
         enabled: cfg.enabled,
         name: cfg.name.clone(),
         network: proto_network(cfg.network),
+        resource_mode: proto_resource_mode(cfg.resource_mode),
         cpus: cfg.cpus,
         memory_mib: cfg.memory_mib,
         disk_gib: cfg.disk_gib,
@@ -36,6 +38,11 @@ pub(super) fn sandbox_config(cfg: proto::Config, existing: &SandboxConfig) -> Re
         proto::NetworkMode::Full => NetworkMode::Full,
         proto::NetworkMode::Unknown => bail!("unknown sandbox network mode"),
     };
+    let resource_mode = match cfg.resource_mode {
+        proto::ResourceMode::Auto => ResourceMode::Auto,
+        proto::ResourceMode::Manual => ResourceMode::Manual,
+        proto::ResourceMode::Unknown => bail!("unknown sandbox resource mode"),
+    };
     let mounts = cfg
         .mounts
         .into_iter()
@@ -46,12 +53,20 @@ pub(super) fn sandbox_config(cfg: proto::Config, existing: &SandboxConfig) -> Re
         name: cfg.name,
         visibility: existing.visibility,
         network,
+        resource_mode,
         cpus: cfg.cpus,
         memory_mib: cfg.memory_mib,
         disk_gib: cfg.disk_gib,
         rosetta: cfg.rosetta,
         mounts,
     })
+}
+
+fn proto_resource_mode(mode: ResourceMode) -> proto::ResourceMode {
+    match mode {
+        ResourceMode::Auto => proto::ResourceMode::Auto,
+        ResourceMode::Manual => proto::ResourceMode::Manual,
+    }
 }
 
 pub(super) fn sandbox_operation(op: proto::OperationKind) -> Result<OperationKind> {
@@ -163,10 +178,18 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     let (recipe, unsupported_reason) = proto_recipe(input.recipe);
     let (verified_public_key, verified_fingerprint) =
         input.verified.map(|(k, fp)| (k.clone(), fp.clone())).unwrap_or_default();
-    let (effective_network, udp_addr) = match &input.live.endpoint {
-        Some(ep) => (Some(proto_network(ep.network)), ep.udp_addr.clone()),
-        None => (None, String::new()),
-    };
+    let eff = resolve_resources(input.config, detect_host_resources());
+    let (effective_network, udp_addr, effective_cpus, effective_memory_mib, target_memory_mib) =
+        match &input.live.endpoint {
+            Some(ep) => (
+                Some(proto_network(ep.network)),
+                ep.udp_addr.clone(),
+                ep.effective_cpus.unwrap_or(eff.cpus),
+                ep.effective_memory_mib.unwrap_or(eff.memory_mib),
+                ep.target_memory_mib,
+            ),
+            None => (None, String::new(), eff.cpus, eff.memory_mib, None),
+        };
     let unsupported_reason =
         if input.supported { String::new() } else { input.live.detail.clone().unwrap_or(unsupported_reason) };
     proto::State {
@@ -187,5 +210,8 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         last_operation: input.active.last_operation.as_ref().map(proto_outcome),
         detail: input.live.detail.clone().unwrap_or_default(),
         problems: input.problems.iter().take(proto::MAX_PROBLEMS).cloned().collect(),
+        effective_cpus,
+        effective_memory_mib,
+        target_memory_mib,
     }
 }

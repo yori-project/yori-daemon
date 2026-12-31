@@ -2,7 +2,7 @@
 
 use crate::sandbox::{
     Ask, Config, Format, Mount, NetworkMode, OperationKind, OperationOutcome, Phase, Progress, ProgressStage, Recipe,
-    Reply, State,
+    Reply, ResourceMode, State,
 };
 use crate::{ClientMsg, ServerMsg};
 
@@ -11,6 +11,7 @@ pub(super) fn requests() -> Vec<ClientMsg> {
         enabled: true,
         name: "Mac Sandbox".into(),
         network: NetworkMode::Internet,
+        resource_mode: ResourceMode::Auto,
         cpus: 4,
         memory_mib: 4096,
         disk_gib: 32,
@@ -42,6 +43,7 @@ pub(super) fn told() -> Vec<ServerMsg> {
         enabled: true,
         name: "Mac Sandbox".into(),
         network: NetworkMode::Offline,
+        resource_mode: ResourceMode::Auto,
         cpus: 4,
         memory_mib: 4096,
         disk_gib: 32,
@@ -92,7 +94,11 @@ pub(super) fn told() -> Vec<ServerMsg> {
             phase,
             format: formats[idx % formats.len()],
             generation: Some((idx as u64) + 1),
-            config: Config { network: networks[idx % networks.len()], ..base_config.clone() },
+            config: Config {
+                network: networks[idx % networks.len()],
+                resource_mode: if idx % 2 == 0 { ResourceMode::Auto } else { ResourceMode::Manual },
+                ..base_config.clone()
+            },
             effective_network: Some(networks[(idx + 1) % networks.len()]),
             restart_needed: idx % 2 == 1,
             verified_public_key: "key-abc".into(),
@@ -113,6 +119,9 @@ pub(super) fn told() -> Vec<ServerMsg> {
             }),
             detail: "detail".into(),
             problems: vec!["problem".into()],
+            effective_cpus: 8,
+            effective_memory_mib: 8192,
+            target_memory_mib: (idx % 2 == 0).then_some(2048),
         };
         replies.push(Reply::State(Box::new(state)));
     }
