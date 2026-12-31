@@ -56,6 +56,7 @@ impl Daemon {
     pub(crate) async fn hand_over(&self, successor: &Successor, check: bool) -> Result<u32> {
         let Some(home) = self.config.home.clone() else { bail!("this daemon has no home to save its screens in") };
         if check {
+            self.check_sandbox_idle_for_handover()?;
             let _one = self.holders.adopting.lock().await;
             return Ok(screens_in(&self.checked(successor, &home).await?));
         }
@@ -75,7 +76,6 @@ impl Daemon {
             bail!("the daemon is already handing over");
         }
         self.setup.seal();
-        self.sandbox.seal();
         Ok(())
     }
 

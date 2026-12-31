@@ -13,6 +13,8 @@ pub enum Ask {
     Watch,
     /// Validate and persist desired sandbox configuration.
     SaveConfig(Config),
+    /// Atomically apply a partial configuration patch under the daemon's lock.
+    PatchConfig(ConfigPatch),
     /// Start a long-running lifecycle operation.
     Action(OperationKind),
     /// Validate and add a host project folder mount.
@@ -56,6 +58,19 @@ pub struct State {
     pub effective_cpus: u32,
     pub effective_memory_mib: u64,
     pub target_memory_mib: Option<u64>,
+    pub state_rev: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConfigPatch {
+    pub enabled: Option<bool>,
+    pub name: Option<String>,
+    pub network: Option<NetworkMode>,
+    pub resource_mode: Option<ResourceMode>,
+    pub cpus: Option<u32>,
+    pub memory_mib: Option<u64>,
+    pub disk_gib: Option<u64>,
+    pub rosetta: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

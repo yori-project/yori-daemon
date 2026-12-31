@@ -1,8 +1,8 @@
 //! Every request and answer about sandbox supervision, each case once.
 
 use crate::sandbox::{
-    Ask, Config, Format, Mount, NetworkMode, OperationKind, OperationOutcome, Phase, Progress, ProgressStage, Recipe,
-    Reply, ResourceMode, State,
+    Ask, Config, ConfigPatch, Format, Mount, NetworkMode, OperationKind, OperationOutcome, Phase, Progress,
+    ProgressStage, Recipe, Reply, ResourceMode, State,
 };
 use crate::{ClientMsg, ServerMsg};
 
@@ -21,6 +21,16 @@ pub(super) fn requests() -> Vec<ClientMsg> {
     let mut asks = vec![
         Ask::Watch,
         Ask::SaveConfig(config),
+        Ask::PatchConfig(ConfigPatch {
+            enabled: Some(true),
+            name: Some("Mac Sandbox".into()),
+            network: Some(NetworkMode::Offline),
+            resource_mode: Some(ResourceMode::Manual),
+            cpus: Some(6),
+            memory_mib: Some(6144),
+            disk_gib: Some(48),
+            rosetta: Some(false),
+        }),
         Ask::AddMount { host_path: "/Users/kai/work".into() },
         Ask::RemoveMount { guest_name: "work".into() },
         Ask::CloneProject { host_path: "/Users/kai/work".into(), project_name: Some("work".into()) },
@@ -122,6 +132,7 @@ pub(super) fn told() -> Vec<ServerMsg> {
             effective_cpus: 8,
             effective_memory_mib: 8192,
             target_memory_mib: (idx % 2 == 0).then_some(2048),
+            state_rev: (idx as u64) + 1,
         };
         replies.push(Reply::State(Box::new(state)));
     }

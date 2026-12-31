@@ -199,6 +199,61 @@ def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd, run
     return {"ok": True, "guest_path": dest, "method": "copy"}
 
 
+def _dir_size_bytes(root: str, limit: int) -> int | None:
+    total = 0
+    for base, _, files in os.walk(root):
+        for fname in files:
+            try:
+                total += max(0, os.lstat(os.path.join(base, fname)).st_size)
+            except OSError:
+                continue
+            if total > limit:
+                return None
+    return total
+
+
+def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int) -> int | None:
+    res = run_as_yori(["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], capture=True)
+    if res.returncode != 0:
+        return 0
+    total = 0
+    for line in res.stdout.splitlines():
+        meta = line.split("\t", 1)[0].split()
+        if len(meta) >= 4 and meta[3].isdigit():
+            total += int(meta[3])
+            if total > limit:
+                return None
+    return total
+
+def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expanded: int) -> str | None:
+    git_bytes = _dir_size_bytes(staging, max_expanded)
+    tree_bytes = None if git_bytes is None else _git_tree_bytes(staging, run_as_yori, max_expanded - git_bytes)
+    if git_bytes is None or tree_bytes is None:
+        return "expanded git checkout exceeds 2 GiB limit"
+    res = run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "-C", staging, "checkout"], capture=True)
+    if res.returncode != 0:
+        return res.stderr.strip() or "git checkout failed"
+    return "expanded git checkout exceeds 2 GiB limit" if _dir_size_bytes(staging, max_expanded) is None else None
+
+
+def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, max_expanded: int = MAX_CLONE_BYTES) -> dict:
+    staging = f"{dest}.yori-clone-{os.getpid()}"
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        res = run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], capture=True)
+        if res.returncode != 0:
+            return {"ok": False, "error": res.stderr.strip() or "git clone failed"}
+        err = _checkout_git_within_budget(staging, run_as_yori, max_expanded)
+        if err:
+            return {"ok": False, "error": err}
+        os.rename(staging, dest)
+        return {"ok": True, "guest_path": dest, "method": "git"}
+    except OSError as exc:
+        return {"ok": False, "error": f"git clone failed: {exc}"}
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:
     name, is_git = header.get("project_name", ""), bool(header.get("is_git", True))
     if not _is_valid_project_name(name):
@@ -210,10 +265,7 @@ def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -
     os.chmod(tmp_path, 0o644)
     if not is_git:
         return _unpack_project_archive(tmp_path, dest, pw, runtime.run_as_yori)
-    res = runtime.run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "clone", tmp_path, dest], capture=True)
-    if res.returncode != 0:
-        return {"ok": False, "error": res.stderr.strip() or "git clone failed"}
-    return {"ok": True, "guest_path": dest, "method": "git"}
+    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori)
 
 
 def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -> tuple[str, bytes]:
@@ -261,9 +313,7 @@ def read_meminfo_kib() -> tuple[int, int] | None:
         return None
 
 
-def _send_mem_stats_loop(
-    vs: socket.socket, write_lock: threading.Lock, stop_conn: threading.Event, runtime: ControlRuntime
-) -> None:
+def _send_mem_stats_loop(vs: socket.socket, write_lock: threading.Lock, stop_conn: threading.Event, runtime: ControlRuntime) -> None:
     while not stop_conn.wait(10.0) and not runtime.shutdown_event.is_set():
         stats = read_meminfo_kib()
         if stats is None:
@@ -276,9 +326,7 @@ def _send_mem_stats_loop(
                 return
 
 
-def _dispatch_control_header(
-    vs: socket.socket, header: dict, buf: bytes, runtime: ControlRuntime, write_lock: threading.Lock
-) -> tuple[bool, bytes]:
+def _dispatch_control_header(vs: socket.socket, header: dict, buf: bytes, runtime: ControlRuntime, write_lock: threading.Lock) -> tuple[bool, bytes]:
     cmd = header.get("cmd")
     if cmd == "shutdown":
         runtime.shutdown_event.set()

@@ -148,6 +148,39 @@ class MemInfoTests(unittest.TestCase):
         sample = "MemTotal:       8388608 kB\nMemFree:        1024000 kB\nMemAvailable:   6291456 kB\n"
         self.assertEqual(vsock.parse_meminfo_kib(sample), (8388608, 6291456))
         self.assertIsNone(vsock.parse_meminfo_kib("MemTotal: 0 kB\nMemAvailable: 0 kB\n"))
+
+
+class GitBundleCloneLimitTests(unittest.TestCase):
+    def test_rejects_oversized_git_bundle_and_cleans_up_staging(self):
+        import subprocess
+
+        def run_local(cmd, capture=True):
+            return subprocess.run(cmd, check=False, capture_output=capture, text=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            os.makedirs(src)
+            run_local(["git", "-C", src, "init", "-q"])
+            run_local(["git", "-C", src, "config", "user.email", "test@example.com"])
+            run_local(["git", "-C", src, "config", "user.name", "Test"])
+            with open(os.path.join(src, "big.bin"), "wb") as f:
+                f.write(b"A" * 65536)
+            run_local(["git", "-C", src, "add", "big.bin"])
+            run_local(["git", "-C", src, "commit", "-q", "-m", "init"])
+            bundle = os.path.join(tmp, "src.bundle")
+            run_local(["git", "-C", src, "bundle", "create", bundle, "--all"])
+
+            dest_fail = os.path.join(tmp, "dest-fail")
+            res = vsock._clone_git_bundle(bundle, dest_fail, run_local, max_expanded=10_000)
+            self.assertFalse(res["ok"])
+            self.assertIn("limit", res["error"])
+            self.assertFalse(os.path.exists(dest_fail))
+            self.assertEqual([n for n in os.listdir(tmp) if "dest-fail" in n], [])
+
+            dest_ok = os.path.join(tmp, "dest-ok")
+            res_ok = vsock._clone_git_bundle(bundle, dest_ok, run_local, max_expanded=1_000_000)
+            self.assertTrue(res_ok["ok"], res_ok)
+            self.assertTrue(os.path.isfile(os.path.join(dest_ok, "big.bin")))
         self.assertIsNone(vsock.parse_meminfo_kib("MemFree: 1234 kB\n"))
 
 

@@ -184,10 +184,15 @@ impl SandboxManager {
 
     /// Remove the active generation directory (if `expected_generation` matches)
     /// and clear `active_generation` + `intent` after the VM is stopped and its
-    /// trust entry has already been forgotten.
+    /// trust entry has already been forgotten. Also recovers orphaned `gen-*`
+    /// directories when `active.json` was lost.
     pub fn wipe_stopped_generation(&self, expected_generation: Option<u64>) -> Result<SandboxStatus, SandboxError> {
         let _lock = macos_helper::acquire_instance_lock_in(&self.paths.instance_root())?;
-        let mut state = self.active_state()?;
+        let mut state = match self.active_state() {
+            Ok(s) => s,
+            Err(SandboxError::RecoveryRequired(_)) => return self.wipe_orphaned_generations(),
+            Err(err) => return Err(err),
+        };
         if let Some(want) = expected_generation
             && state.active_generation != Some(want)
         {
@@ -203,6 +208,17 @@ impl SandboxManager {
         state.intent = None;
         state.enrolled_public_key = None;
         state.save(&self.paths.active_state_file())?;
+        Ok(self.status())
+    }
+
+    fn wipe_orphaned_generations(&self) -> Result<SandboxStatus, SandboxError> {
+        let gens = instance::find_existing_generations(&self.paths.instance_root());
+        for gen_id in &gens {
+            remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
+        }
+        let next_generation = gens.last().copied().unwrap_or(0).saturating_add(1).max(1);
+        let fresh = ActiveState { next_generation, ..ActiveState::default() };
+        fresh.save(&self.paths.active_state_file())?;
         Ok(self.status())
     }
 
@@ -228,8 +244,14 @@ impl SandboxManager {
 }
 
 fn remove_generation_files(dir: &std::path::Path, is_legacy: bool) -> Result<(), SandboxError> {
-    if macos_helper::is_vm_lock_held_in(dir) {
-        return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
+    match macos_helper::vm_lock_state_in(dir) {
+        macos_helper::VmLockState::Unlocked => {}
+        macos_helper::VmLockState::Held => {
+            return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
+        }
+        macos_helper::VmLockState::Unknown(why) => {
+            return Err(SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {why}")));
+        }
     }
     if is_legacy {
         for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {

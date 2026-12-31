@@ -204,6 +204,7 @@ pub enum SandboxError {
     HelperMissing(String),
     HelperFailed(String),
     NotRunning(String),
+    RecoveryRequired(String),
     Io(String),
 }
 
@@ -217,6 +218,7 @@ impl fmt::Display for SandboxError {
             | Self::HelperMissing(m)
             | Self::HelperFailed(m)
             | Self::NotRunning(m)
+            | Self::RecoveryRequired(m)
             | Self::Io(m) => f.write_str(m),
         }
     }

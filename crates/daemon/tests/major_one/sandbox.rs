@@ -165,3 +165,46 @@ async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
         .await;
     assert!(disk.is_file(), "unsupported host must never delete disk.img on ResetDisk");
 }
+
+#[tokio::test]
+async fn concurrent_patch_configs_preserve_both_updates() {
+    let home = Scratch::new();
+    let daemon = daemon_in(&home).await;
+    let d1 = daemon.clone();
+    let d2 = daemon.clone();
+    let t1 = tokio::spawn(async move {
+        let mut c = One::let_in_listing(&d1, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+        ask(
+            &mut c,
+            Ask::PatchConfig(yori_proto::sandbox::ConfigPatch {
+                network: Some(NetworkMode::Offline),
+                ..Default::default()
+            }),
+        )
+        .await
+    });
+    let t2 = tokio::spawn(async move {
+        let mut c = One::let_in_listing(&d2, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+        ask(
+            &mut c,
+            Ask::PatchConfig(yori_proto::sandbox::ConfigPatch {
+                resource_mode: Some(yori_proto::sandbox::ResourceMode::Manual),
+                cpus: Some(3),
+                ..Default::default()
+            }),
+        )
+        .await
+    });
+    let (r1, r2) = tokio::join!(t1, t2);
+    assert!(matches!(r1.unwrap(), ServerMsg::Sandbox { reply: Reply::State(_), .. }));
+    assert!(matches!(r2.unwrap(), ServerMsg::Sandbox { reply: Reply::State(_), .. }));
+
+    let mut check = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let ServerMsg::Sandbox { reply: Reply::State(final_state), .. } = ask(&mut check, Ask::Watch).await else {
+        panic!("expected sandbox state");
+    };
+    assert_eq!(final_state.config.network, NetworkMode::Offline);
+    assert_eq!(final_state.config.resource_mode, yori_proto::sandbox::ResourceMode::Manual);
+    assert_eq!(final_state.config.cpus, 3);
+    assert!(final_state.state_rev >= 2);
+}

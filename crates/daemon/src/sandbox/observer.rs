@@ -56,7 +56,7 @@ impl Daemon {
                 {
                     let before = daemon.sandbox_snapshot();
                     daemon.refresh_sandbox_from(&mgr).await;
-                    if daemon.sandbox_snapshot() != before {
+                    if !super::same_snapshot(&before, &daemon.sandbox_snapshot()) {
                         daemon.sandbox.tell();
                     }
                 }
@@ -81,7 +81,21 @@ impl Daemon {
         if let Some((generation, ep)) = self.refresh_sandbox_snapshot(mgr).await
             && let Some(me) = self.me.upgrade()
         {
-            tokio::spawn(me.authenticate_adopted_running(generation, ep));
+            let ep_key = endpoint_auth_key(generation, &ep);
+            let should_spawn = {
+                let mut s = self.sandbox.state.lock().unwrap();
+                if s.auth_in_flight.as_deref() == Some(ep_key.as_str())
+                    || s.auth_failed_endpoint.as_deref() == Some(ep_key.as_str())
+                {
+                    false
+                } else {
+                    s.auth_in_flight = Some(ep_key.clone());
+                    true
+                }
+            };
+            if should_spawn {
+                tokio::spawn(me.authenticate_adopted_running(generation, ep, ep_key));
+            }
         }
     }
 
@@ -92,9 +106,18 @@ impl Daemon {
         };
         let m = mgr.clone();
         let loaded = tokio::task::spawn_blocking(move || {
-            let active = m.active_state().unwrap_or_default();
+            let (active, recovery_err) = match m.active_state() {
+                Ok(a) => (a, None),
+                Err(yori_sandbox::SandboxError::RecoveryRequired(why)) => (ActiveState::default(), Some(why)),
+                Err(_) => (ActiveState::default(), None),
+            };
             let (config, problems) = m.load_config();
-            let live = m.status();
+            let mut live = m.status();
+            if let Some(why) = recovery_err {
+                live.phase = SandboxPhase::RecoveryRequired;
+                live.detail = Some(why);
+                live.endpoint = None;
+            }
             let identity = active.load_identity(m.paths());
             LoadedSandboxState { config_rev, lifecycle_rev, active, config, problems, live, identity }
         })
@@ -161,24 +184,34 @@ fn reconcile_live_phase(
     }
     if live.phase != SandboxPhase::Running {
         s.authenticated = None;
+        s.auth_failed_endpoint = None;
         return None;
     }
-    let is_authed = live.endpoint.as_ref().is_some_and(|ep| {
-        s.authenticated.as_ref().is_some_and(|a| {
-            a.generation == active_gen && a.public_key.to_string() == ep.public_key && a.udp_addr == ep.udp_addr
-        })
+    let ep = live.endpoint.clone()?;
+    let ep_key = endpoint_auth_key(active_gen, &ep);
+    let is_authed = s.authenticated.as_ref().is_some_and(|a| {
+        a.generation == active_gen && a.public_key.to_string() == ep.public_key && a.udp_addr == ep.udp_addr
     });
     if is_authed {
         return None;
     }
-    if let Some((fail_phase, why)) = &s.auth_failure {
+    if s.auth_failed_endpoint.as_deref() == Some(ep_key.as_str())
+        && let Some((fail_phase, why)) = &s.auth_failure
+    {
         live.phase = fail_phase.clone();
         live.detail = Some(why.clone());
         live.endpoint = None;
         return None;
     }
-    let ep = live.endpoint.clone()?;
+    if s.auth_failed_endpoint.as_deref() != Some(ep_key.as_str()) {
+        s.auth_failure = None;
+        s.auth_failed_endpoint = None;
+    }
     live.phase = SandboxPhase::Authenticating;
     live.detail = Some("verifying sandbox identity over QUIC".into());
     Some((active_gen, ep))
+}
+
+pub(super) fn endpoint_auth_key(generation: u64, ep: &SandboxEndpoint) -> String {
+    format!("{generation}:{}:{}", ep.udp_addr, ep.public_key)
 }

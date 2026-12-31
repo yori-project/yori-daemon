@@ -124,6 +124,13 @@ fn parse_and_validate_manifest(raw_manifest: &[u8]) -> Result<ImageManifest, San
     if manifest.arch != "aarch64" {
         return Err(SandboxError::ImageCorrupt(format!("unexpected manifest arch '{}'", manifest.arch)));
     }
+    if !crate::image::base_image_is_current(&manifest.version) {
+        return Err(SandboxError::ImageCorrupt(format!(
+            "signed image version {} is older than minimum required {}",
+            manifest.version,
+            crate::image::MIN_BASE_IMAGE_VERSION
+        )));
+    }
     for name in [&manifest.kernel, &manifest.initrd, &manifest.rootfs] {
         if !is_safe_guest_name(name) {
             return Err(SandboxError::ImageCorrupt(format!("unsafe manifest file name '{name}'")));
@@ -205,7 +212,7 @@ fn publish_staging_dir(staging: &Path, image_dir: &Path) -> Result<BaseImageLayo
         return Err(SandboxError::Io(format!("publish sandbox image: {e}")));
     }
     sync_parent_dir(image_dir);
-    if had_existing {
+    if had_existing && ensure_safe_image_target(&backup).is_ok() {
         let _ = fs::remove_dir_all(&backup);
     }
     match inspect_base_image(image_dir) {
@@ -223,6 +230,7 @@ fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool
     if !image_dir.exists() {
         return Ok(false);
     }
+    ensure_safe_image_target(image_dir)?;
     fs::rename(image_dir, backup).map_err(|e| SandboxError::Io(format!("backup existing image dir: {e}")))?;
     sync_parent_dir(image_dir);
     Ok(true)

@@ -160,6 +160,22 @@ impl ActiveState {
     }
 }
 
+/// Scan `instance_root` for any existing `gen-<N>` directories (sorted).
+pub fn find_existing_generations(instance_root: &Path) -> Vec<u64> {
+    let Ok(entries) = fs::read_dir(instance_root) else { return Vec::new() };
+    let mut gens: Vec<u64> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let s = name.to_str()?;
+            let num = s.strip_prefix("gen-")?.parse::<u64>().ok()?;
+            e.path().is_dir().then_some(num)
+        })
+        .collect();
+    gens.sort_unstable();
+    gens
+}
+
 /// Idempotently adopt or import a legacy v0.2.x `YORI_APP_HOME` / `YORI_CONFIG_HOME`
 /// sandbox into `YORI_HOME/sandbox/` when `active.json` does not exist yet.
 /// Never deletes `YORI_CONFIG_HOME/sandbox.toml` (so `yori-app` can still read
@@ -172,19 +188,32 @@ pub fn ensure_migrated_state(
     if let Some(existing) = ActiveState::load(&active_path)? {
         return Ok(existing);
     }
-
+    check_no_orphaned_generations(paths)?;
     import_legacy_config_if_needed(paths)?;
-    let mut state = ActiveState::default();
 
     let Some(legacy_dir) = paths.legacy_instance_dir().filter(|d| d.is_dir()) else {
-        return Ok(state);
+        return Ok(ActiveState::default());
     };
-    let has_legacy_disk = legacy_dir.join("disk.img").is_file();
-    let live = is_legacy_live(&legacy_dir);
-    if !live && !has_legacy_disk {
-        return Ok(state);
+    if !is_legacy_live(&legacy_dir) && !legacy_dir.join("disk.img").is_file() {
+        return Ok(ActiveState::default());
     }
+    adopt_legacy_instance(paths, legacy_dir, &active_path)
+}
 
+fn check_no_orphaned_generations(paths: &SandboxPaths) -> Result<(), SandboxError> {
+    if let Some(&max_gen) = find_existing_generations(&paths.instance_root()).last() {
+        return Err(SandboxError::RecoveryRequired(format!(
+            "sandbox metadata (active.json) is missing while generation gen-{max_gen} exists on disk; run Reset disk to recover"
+        )));
+    }
+    Ok(())
+}
+
+fn adopt_legacy_instance(
+    paths: &SandboxPaths,
+    legacy_dir: PathBuf,
+    active_path: &Path,
+) -> Result<ActiveState, SandboxError> {
     // Adopt in place for both live and stopped legacy instances so large APFS
     // CoW disks and open sockets are never copied unnecessarily; ResetDisk
     // cleanly transitions subsequent instances into `instances/default/gen-N`.
@@ -194,11 +223,14 @@ pub fn ensure_migrated_state(
         let safe = SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() };
         safe.save(&paths.config_file())?;
     }
-    state.format = InstanceFormat::LegacyDirectBoot;
-    state.active_generation = Some(1);
-    state.next_generation = 2;
-    state.legacy_dir = Some(legacy_dir);
-    state.save(&active_path)?;
+    let state = ActiveState {
+        format: InstanceFormat::LegacyDirectBoot,
+        active_generation: Some(1),
+        next_generation: 2,
+        legacy_dir: Some(legacy_dir),
+        ..ActiveState::default()
+    };
+    state.save(active_path)?;
     Ok(state)
 }
 
@@ -292,6 +324,21 @@ mod tests {
         assert_eq!(state.active_generation, Some(1));
         let (cfg, _) = SandboxConfig::load(&paths.config_file());
         assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_active_json_with_orphaned_generation_requires_recovery() {
+        let root = std::env::temp_dir().join(format!("yori-sb-orphan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let paths = SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+        let gen1 = paths.generation_dir(1);
+        fs::create_dir_all(&gen1).unwrap();
+        fs::write(gen1.join("disk.img"), b"populated-disk").unwrap();
+
+        let err = ensure_migrated_state(&paths, |_| false).expect_err("must not silently reuse gen-1");
+        assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
+        assert_eq!(find_existing_generations(&paths.instance_root()), vec![1]);
         let _ = fs::remove_dir_all(&root);
     }
 }

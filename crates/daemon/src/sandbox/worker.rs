@@ -17,20 +17,6 @@ use yori_sandbox::{
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 
 impl Daemon {
-    pub(crate) async fn drain_sandbox_for_handover(&self) -> Result<()> {
-        let _cfg = self.sandbox.config_lock.lock().await;
-        let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
-            bail!("a sandbox operation is in progress; retry handover once it finishes");
-        };
-        Ok(())
-    }
-
-    pub(crate) fn resume_sandbox_observer_if_watched(&self) {
-        if !self.sandbox.watchers.lock().unwrap().is_empty() {
-            self.ensure_supervisor_observer();
-        }
-    }
-
     pub(super) async fn reserve_and_persist_operation(
         &self,
         mgr: &Arc<SandboxManager>,
@@ -45,6 +31,7 @@ impl Daemon {
             s.next_op_id = op_id + 1;
             s.busy = true;
             s.auth_failure = None;
+            s.auth_failed_endpoint = None;
             s.lifecycle_rev += 1;
             op_id
         };
@@ -96,22 +83,7 @@ impl Daemon {
     async fn do_sandbox_start(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        if !mgr.is_supported() {
-            bail!("sandbox is not supported on this host");
-        }
-        let (cfg, active) = {
-            let s = self.sandbox.state.lock().unwrap();
-            (s.config.clone(), s.active.clone())
-        };
-        check_existing_disk_identity(&active, mgr.paths())?;
-        let expected_existing = persisted_key(&active, mgr.paths())?;
-
-        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
-        let host = HostIdentity {
-            public_key: host_key.public().to_string(),
-            host_name: self.identity.name().to_string(),
-            linux_daemon_bin: None,
-        };
+        let (cfg, expected_existing, host_key, host) = self.prepare_start_inputs(&mgr)?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
         let status = self.run_start_blocking(mgr.clone(), cfg.clone(), host).await?;
         let endpoint = status.endpoint.clone().context("sandbox booted without reporting an endpoint")?;
@@ -130,7 +102,43 @@ impl Daemon {
             generation,
             allow_legacy_adoption: latest.legacy_dir.is_some(),
         };
-        self.authenticate_and_enroll(&mgr, enroll).await
+        self.authenticate_and_enroll(&mgr, enroll).await?;
+        self.patch_sandbox_enabled(&mgr, true).await
+    }
+
+    fn prepare_start_inputs(
+        &self,
+        mgr: &SandboxManager,
+    ) -> Result<(SandboxConfig, Option<PublicKey>, DeviceKey, HostIdentity)> {
+        if !mgr.is_supported() {
+            bail!("sandbox is not supported on this host");
+        }
+        let (cfg, active) = {
+            let s = self.sandbox.state.lock().unwrap();
+            (s.config.clone(), s.active.clone())
+        };
+        if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
+            bail!("previous sandbox disk reset did not finish; run Reset disk to complete recovery");
+        }
+        check_existing_disk_identity(&active, mgr.paths())?;
+        let expected_existing = persisted_key(&active, mgr.paths())?;
+        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
+        let host = HostIdentity {
+            public_key: host_key.public().to_string(),
+            host_name: self.identity.name().to_string(),
+            linux_daemon_bin: None,
+        };
+        Ok((cfg, expected_existing, host_key, host))
+    }
+
+    async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
+        let _cfg_guard = self.sandbox.config_lock.lock().await;
+        let mut next = self.sandbox.state.lock().unwrap().config.clone();
+        if next.enabled == enabled {
+            return Ok(());
+        }
+        next.enabled = enabled;
+        self.save_config_checked(mgr, next).await
     }
 
     async fn run_start_blocking(
@@ -220,12 +228,19 @@ impl Daemon {
     async fn do_sandbox_stop(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
+        let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Stopping, "Stopping sandbox…"));
-        tokio::task::spawn_blocking(move || mgr.stop()).await??;
+        let stop_mgr = mgr.clone();
+        tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = None;
         s.auth_failure = None;
+        s.auth_failed_endpoint = None;
         s.lifecycle_rev += 1;
+        drop(s);
+        if let Some(err) = save_err {
+            bail!("sandbox stopped, but saving enabled=false failed: {err:#}");
+        }
         Ok(())
     }
 
@@ -250,9 +265,11 @@ impl Daemon {
         self.ensure_sandbox_unsealed()?;
         let wipe_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(generation)).await??;
+        let _ = self.patch_sandbox_enabled(&mgr, false).await;
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = None;
         s.auth_failure = None;
+        s.auth_failed_endpoint = None;
         s.lifecycle_rev += 1;
         Ok(())
     }
@@ -291,9 +308,9 @@ impl Daemon {
     async fn finish_sandbox_operation(&self, mut outcome: OperationOutcome) {
         let mut persist_err = None;
         if let Ok(mgr) = self.sandbox_manager() {
-            if !self.sandbox.is_sealed()
-                && let Err(e) = persist_operation_outcome(&mgr, outcome.clone()).await
-            {
+            // `worker_lock` is held across this call, so handover cannot seal
+            // until after durable completion is persisted here.
+            if let Err(e) = persist_operation_outcome(&mgr, outcome.clone()).await {
                 persist_err = Some(format!("could not persist sandbox operation outcome: {e:#}"));
             }
             self.refresh_sandbox_from(&mgr).await;
@@ -344,7 +361,11 @@ async fn persist_operation_outcome(mgr: &Arc<SandboxManager>, outcome: Operation
 }
 
 fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, bool, Option<PublicKey>)> {
-    let mut active = mgr.active_state().map_err(anyhow::Error::from)?;
+    let mut active = match mgr.active_state() {
+        Ok(a) => a,
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) => return Ok((None, false, None)),
+        Err(err) => return Err(anyhow::Error::from(err)),
+    };
     let generation = active.active_generation;
     let is_legacy = active.legacy_dir.is_some();
     let old_key = persisted_key(&active, mgr.paths())

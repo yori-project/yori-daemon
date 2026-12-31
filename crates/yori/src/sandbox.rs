@@ -4,7 +4,7 @@
 use crate::cli::{MountSubcommand, NetworkChoice, ResourceChoice, SandboxArgs, SandboxSubcommand};
 use anyhow::{Context as _, Result, bail};
 use std::path::Path;
-use yori_client::sandbox::{Config, NetworkMode, OperationKind, Phase, ResourceMode, State};
+use yori_client::sandbox::{ConfigPatch as ProtoPatch, NetworkMode, OperationKind, Phase, ResourceMode, State};
 use yori_client::{Client, SandboxNews};
 
 pub async fn run(args: SandboxArgs, dials: &yori_client::Dials) -> Result<()> {
@@ -95,33 +95,24 @@ fn check_operation_outcome(state: &State, op_id: u64) -> Option<Result<()>> {
 }
 
 async fn run_config(client: &Client, patch: ConfigPatch, json: bool) -> Result<()> {
-    let mut news = client.watch_sandbox().await?;
-    let current = news.next().await.context("daemon closed before sending sandbox state")?;
-    let mut cfg = current.config.clone();
-    apply_patch(&mut cfg, patch);
-    let updated = client.sandbox_save_config(cfg).await?;
+    let resource_mode = match patch.resources {
+        Some(ResourceChoice::Auto) => Some(ResourceMode::Auto),
+        Some(ResourceChoice::Manual) => Some(ResourceMode::Manual),
+        None if patch.cpus.is_some() || patch.memory_mib.is_some() => Some(ResourceMode::Manual),
+        None => None,
+    };
+    let wire_patch = ProtoPatch {
+        enabled: None,
+        name: patch.name,
+        network: patch.network.map(network_of),
+        resource_mode,
+        cpus: patch.cpus,
+        memory_mib: patch.memory_mib,
+        disk_gib: patch.disk_gib,
+        rosetta: patch.rosetta,
+    };
+    let updated = client.sandbox_patch_config(wire_patch).await?;
     print_state(&updated, json)
-}
-
-fn apply_patch(cfg: &mut Config, patch: ConfigPatch) {
-    if let Some(name) = patch.name {
-        cfg.name = name;
-    }
-    if let Some(net) = patch.network {
-        cfg.network = network_of(net);
-    }
-    if let Some(res) = patch.resources {
-        cfg.resource_mode = match res {
-            ResourceChoice::Auto => ResourceMode::Auto,
-            ResourceChoice::Manual => ResourceMode::Manual,
-        };
-    } else if patch.cpus.is_some() || patch.memory_mib.is_some() {
-        cfg.resource_mode = ResourceMode::Manual;
-    }
-    cfg.cpus = patch.cpus.unwrap_or(cfg.cpus);
-    cfg.memory_mib = patch.memory_mib.unwrap_or(cfg.memory_mib);
-    cfg.disk_gib = patch.disk_gib.unwrap_or(cfg.disk_gib);
-    cfg.rosetta = patch.rosetta.unwrap_or(cfg.rosetta);
 }
 
 fn network_of(choice: NetworkChoice) -> NetworkMode {
@@ -192,23 +183,14 @@ fn print_json(state: &State) -> Result<()> {
 }
 
 fn print_human(state: &State) {
-    println!("sandbox: {} ({})", state.config.name, phase_word(state.phase));
+    println!("sandbox: {} ({})", sanitize_terminal(&state.config.name), phase_word(state.phase));
     if !state.supported && !state.unsupported_reason.is_empty() {
-        println!("note:    {}", state.unsupported_reason);
+        println!("note:    {}", sanitize_terminal(&state.unsupported_reason));
     }
     if let Some(gen_id) = state.generation {
         println!("gen:     {gen_id}");
     }
-    let res_summary = match (state.config.resource_mode, state.target_memory_mib) {
-        (ResourceMode::Auto, Some(target)) => format!(
-            "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
-            state.effective_cpus, state.effective_memory_mib, target
-        ),
-        (ResourceMode::Auto, None) => {
-            format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
-        }
-        _ => format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib),
-    };
+    let res_summary = format_resource_summary(state);
     println!(
         "policy:  network={} resources={} disk={}GiB rosetta={}",
         network_word(state.config.network),
@@ -218,11 +200,42 @@ fn print_human(state: &State) {
     );
     print_optional_fields(state);
     for m in &state.config.mounts {
-        println!("mount:   {} -> /workspace/{}", m.host_path, m.guest_name);
+        println!("mount:   {} -> /workspace/{}", sanitize_terminal(&m.host_path), sanitize_terminal(&m.guest_name));
     }
     for p in &state.problems {
-        println!("problem: {p}");
+        println!("problem: {}", sanitize_terminal(p));
     }
+}
+
+fn format_resource_summary(state: &State) -> String {
+    if state.phase == Phase::Running && (state.effective_cpus == 0 || state.effective_memory_mib == 0) {
+        return match state.config.resource_mode {
+            ResourceMode::Auto => "auto (legacy supervisor)".into(),
+            _ => "manual (legacy supervisor)".into(),
+        };
+    }
+    match (state.config.resource_mode, state.target_memory_mib) {
+        (ResourceMode::Auto, Some(target)) => format!(
+            "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
+            state.effective_cpus, state.effective_memory_mib, target
+        ),
+        (ResourceMode::Auto, None) => {
+            format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
+        }
+        _ => format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib),
+    }
+}
+
+fn sanitize_terminal(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn print_optional_fields(state: &State) {
@@ -230,7 +243,7 @@ fn print_optional_fields(state: &State) {
         [("key:    ", &state.verified_fingerprint), ("addr:   ", &state.udp_addr), ("detail: ", &state.detail)]
     {
         if !val.is_empty() {
-            println!("{label} {val}");
+            println!("{label} {}", sanitize_terminal(val));
         }
     }
     if state.restart_needed {

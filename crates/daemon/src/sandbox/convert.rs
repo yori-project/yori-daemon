@@ -31,18 +31,43 @@ pub(super) fn proto_config(cfg: &SandboxConfig) -> proto::Config {
     }
 }
 
-pub(super) fn sandbox_config(cfg: proto::Config, existing: &SandboxConfig) -> Result<SandboxConfig> {
-    let network = match cfg.network {
-        proto::NetworkMode::Internet => NetworkMode::Internet,
-        proto::NetworkMode::Offline => NetworkMode::Offline,
-        proto::NetworkMode::Full => NetworkMode::Full,
+pub(super) fn apply_config_patch(existing: &SandboxConfig, patch: proto::ConfigPatch) -> Result<SandboxConfig> {
+    let mut next = existing.clone();
+    next.enabled = patch.enabled.unwrap_or(next.enabled);
+    next.name = patch.name.unwrap_or(next.name);
+    if let Some(net) = patch.network {
+        next.network = parse_network_mode(net)?;
+    }
+    if let Some(mode) = patch.resource_mode {
+        next.resource_mode = parse_resource_mode(mode)?;
+    }
+    next.cpus = patch.cpus.unwrap_or(next.cpus);
+    next.memory_mib = patch.memory_mib.unwrap_or(next.memory_mib);
+    next.disk_gib = patch.disk_gib.unwrap_or(next.disk_gib);
+    next.rosetta = patch.rosetta.unwrap_or(next.rosetta);
+    Ok(next)
+}
+
+fn parse_network_mode(net: proto::NetworkMode) -> Result<NetworkMode> {
+    match net {
+        proto::NetworkMode::Internet => Ok(NetworkMode::Internet),
+        proto::NetworkMode::Offline => Ok(NetworkMode::Offline),
+        proto::NetworkMode::Full => Ok(NetworkMode::Full),
         proto::NetworkMode::Unknown => bail!("unknown sandbox network mode"),
-    };
-    let resource_mode = match cfg.resource_mode {
-        proto::ResourceMode::Auto => ResourceMode::Auto,
-        proto::ResourceMode::Manual => ResourceMode::Manual,
+    }
+}
+
+fn parse_resource_mode(mode: proto::ResourceMode) -> Result<ResourceMode> {
+    match mode {
+        proto::ResourceMode::Auto => Ok(ResourceMode::Auto),
+        proto::ResourceMode::Manual => Ok(ResourceMode::Manual),
         proto::ResourceMode::Unknown => bail!("unknown sandbox resource mode"),
-    };
+    }
+}
+
+pub(super) fn sandbox_config(cfg: proto::Config, existing: &SandboxConfig) -> Result<SandboxConfig> {
+    let network = parse_network_mode(cfg.network)?;
+    let resource_mode = parse_resource_mode(cfg.resource_mode)?;
     let mounts = cfg
         .mounts
         .into_iter()
@@ -172,6 +197,7 @@ pub(super) struct SnapshotInput<'a> {
     pub busy: bool,
     pub progress: Option<&'a SandboxProgress>,
     pub problems: &'a [String],
+    pub state_rev: u64,
 }
 
 pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
@@ -179,13 +205,16 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     let (verified_public_key, verified_fingerprint) =
         input.verified.map(|(k, fp)| (k.clone(), fp.clone())).unwrap_or_default();
     let eff = resolve_resources(input.config, detect_host_resources());
+    // Report measured live resources from the supervisor when running (0 if an
+    // adopted legacy v0.2.x supervisor does not expose them), and planned
+    // next-boot resources only when stopped.
     let (effective_network, udp_addr, effective_cpus, effective_memory_mib, target_memory_mib) =
         match &input.live.endpoint {
             Some(ep) => (
                 Some(proto_network(ep.network)),
                 ep.udp_addr.clone(),
-                ep.effective_cpus.unwrap_or(eff.cpus),
-                ep.effective_memory_mib.unwrap_or(eff.memory_mib),
+                ep.effective_cpus.unwrap_or(0),
+                ep.effective_memory_mib.unwrap_or(0),
                 ep.target_memory_mib,
             ),
             None => (None, String::new(), eff.cpus, eff.memory_mib, None),
@@ -213,5 +242,6 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         effective_cpus,
         effective_memory_mib,
         target_memory_mib,
+        state_rev: input.state_rev,
     }
 }

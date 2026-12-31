@@ -6,7 +6,7 @@ use crate::{Client, Error, Runtime, peer_text};
 use std::sync::Arc;
 use tokio::sync::watch;
 use yori_net::name::shown_lines;
-use yori_proto::sandbox::{Ask, Config, Mount, OperationKind, OperationOutcome, Progress, Reply, State};
+use yori_proto::sandbox::{Ask, Config, ConfigPatch, Mount, OperationKind, OperationOutcome, Progress, Reply, State};
 use yori_proto::{ClientMsg, Refusal, ServerMsg, capability};
 
 /// The latest sandbox snapshot; none before the first.
@@ -39,19 +39,13 @@ impl Client {
     /// Validate and persist desired sandbox configuration, returning the
     /// refreshed state.
     pub async fn sandbox_save_config(&self, config: Config) -> Result<State, Error> {
-        let core = self.core.clone();
-        self.runtime
-            .run(async move {
-                match core.ask_sandbox(&*core.current()?, Ask::SaveConfig(config)).await? {
-                    ServerMsg::Sandbox { reply: Reply::State(state), .. } => {
-                        let safe = state_safe_to_show(*state);
-                        core.news.sandbox.send_replace(Some(Arc::new(safe.clone())));
-                        Ok(safe)
-                    }
-                    other => Err(unexpected(other)),
-                }
-            })
-            .await?
+        self.ask_sandbox_state(Ask::SaveConfig(config)).await
+    }
+
+    /// Atomically apply a partial configuration patch under the daemon's
+    /// config lock, returning the refreshed state.
+    pub async fn sandbox_patch_config(&self, patch: ConfigPatch) -> Result<State, Error> {
+        self.ask_sandbox_state(Ask::PatchConfig(patch)).await
     }
 
     /// Start a long-running sandbox lifecycle operation (`Start`, `Stop`,
@@ -70,31 +64,23 @@ impl Client {
 
     /// Validate and add a host project folder mount, returning the updated state.
     pub async fn sandbox_add_mount(&self, host_path: String) -> Result<State, Error> {
-        let core = self.core.clone();
-        self.runtime
-            .run(async move {
-                match core.ask_sandbox(&*core.current()?, Ask::AddMount { host_path }).await? {
-                    ServerMsg::Sandbox { reply: Reply::State(state), .. } => {
-                        let safe = state_safe_to_show(*state);
-                        core.news.sandbox.send_replace(Some(Arc::new(safe.clone())));
-                        Ok(safe)
-                    }
-                    other => Err(unexpected(other)),
-                }
-            })
-            .await?
+        self.ask_sandbox_state(Ask::AddMount { host_path }).await
     }
 
     /// Remove a host project folder mount by its guest name, returning the
     /// updated state.
     pub async fn sandbox_remove_mount(&self, guest_name: String) -> Result<State, Error> {
+        self.ask_sandbox_state(Ask::RemoveMount { guest_name }).await
+    }
+
+    async fn ask_sandbox_state(&self, ask: Ask) -> Result<State, Error> {
         let core = self.core.clone();
         self.runtime
             .run(async move {
-                match core.ask_sandbox(&*core.current()?, Ask::RemoveMount { guest_name }).await? {
+                match core.ask_sandbox(&*core.current()?, ask).await? {
                     ServerMsg::Sandbox { reply: Reply::State(state), .. } => {
                         let safe = state_safe_to_show(*state);
-                        core.news.sandbox.send_replace(Some(Arc::new(safe.clone())));
+                        core.sandbox_told_safe(safe.clone());
                         Ok(safe)
                     }
                     other => Err(unexpected(other)),
@@ -175,7 +161,20 @@ impl Core {
     }
 
     pub(super) fn sandbox_told(&self, state: State) {
-        self.news.sandbox.send_replace(Some(Arc::new(state_safe_to_show(state))));
+        self.sandbox_told_safe(state_safe_to_show(state));
+    }
+
+    fn sandbox_told_safe(&self, safe: State) {
+        self.news.sandbox.send_if_modified(|slot| {
+            if let Some(prev) = slot
+                && safe.state_rev > 0
+                && prev.state_rev > safe.state_rev
+            {
+                return false;
+            }
+            *slot = Some(Arc::new(safe));
+            true
+        });
     }
 
     pub(super) fn resume_sandbox(self: &Arc<Self>, link: &Arc<Link>) {

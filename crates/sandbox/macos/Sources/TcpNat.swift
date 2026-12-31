@@ -88,7 +88,7 @@ final class TcpNat: @unchecked Sendable {
             _ = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
             maybeShutdownHostWrite(flow: flow)
         }
-        if flow.hostFin && flow.hostFinAcked && flow.guestFin && flow.unacked.isEmpty {
+        if flow.hostFin && flow.hostFinAcked && flow.guestFin && flow.unacked.isEmpty && flow.pendingHostWrite.isEmpty {
             closeFlow(key)
         }
     }
@@ -322,6 +322,9 @@ final class TcpNat: @unchecked Sendable {
         if flow.guestFin && flow.connected && flow.pendingHostWrite.isEmpty && !flow.hostWriteShutdown {
             flow.hostWriteShutdown = true
             Darwin.shutdown(flow.fd, SHUT_WR)
+        }
+        if flow.hostFin && flow.hostFinAcked && flow.guestFin && flow.unacked.isEmpty && flow.pendingHostWrite.isEmpty {
+            closeFlow(flow.key)
         }
     }
 

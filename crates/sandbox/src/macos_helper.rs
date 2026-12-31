@@ -46,11 +46,24 @@ pub(crate) fn acquire_instance_lock_in(dir: &Path) -> Result<InstanceLock, Sandb
     Ok(InstanceLock { _file: file })
 }
 
+/// Result of non-blocking `vm.lock` inspection in an instance directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VmLockState {
+    /// Lock file is absent or unlocked (confirmed no live supervisor).
+    Unlocked,
+    /// A live supervisor currently holds the exclusive lock.
+    Held,
+    /// Lock inspection failed (e.g. permission denied); supervisor state is unknown.
+    Unknown(String),
+}
+
 /// Non-blocking check for whether a live `yori-vm` supervisor holds `vm.lock` in `dir`.
-pub fn is_vm_lock_held_in(dir: &Path) -> bool {
+pub fn vm_lock_state_in(dir: &Path) -> VmLockState {
     let lock_path = dir.join("vm.lock");
-    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&lock_path) else {
-        return false;
+    let file = match fs::OpenOptions::new().read(true).write(true).open(&lock_path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return VmLockState::Unlocked,
+        Err(e) => return VmLockState::Unknown(format!("inspect {}: {e}", lock_path.display())),
     };
     #[cfg(unix)]
     {
@@ -58,22 +71,31 @@ pub fn is_vm_lock_held_in(dir: &Path) -> bool {
         // SAFETY: `file` is open and valid for the duration of the `flock` call.
         let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc != 0 {
-            let err = std::io::Error::last_os_error().raw_os_error();
-            return err == Some(libc::EWOULDBLOCK) || err == Some(libc::EAGAIN);
+            let err = std::io::Error::last_os_error();
+            let raw = err.raw_os_error();
+            if raw == Some(libc::EWOULDBLOCK) || raw == Some(libc::EAGAIN) {
+                return VmLockState::Held;
+            }
+            return VmLockState::Unknown(format!("flock {}: {err}", lock_path.display()));
         }
         // SAFETY: `file` holds the lock we just acquired; release before closing.
         let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        false
+        VmLockState::Unlocked
     }
     #[cfg(not(unix))]
     {
         let _ = file;
-        false
+        VmLockState::Unlocked
     }
 }
 
+/// Convenience wrapper for legacy migration checks where only confirmed live locks trigger adoption.
+pub fn is_vm_lock_held_in(dir: &Path) -> bool {
+    matches!(vm_lock_state_in(dir), VmLockState::Held)
+}
+
 pub(crate) fn is_terminated(pid: Option<u32>, sock: &Path, dir: &Path) -> bool {
-    if is_vm_lock_held_in(dir) {
+    if !matches!(vm_lock_state_in(dir), VmLockState::Unlocked) {
         return false;
     }
     #[cfg(unix)]
@@ -182,6 +204,13 @@ pub(crate) fn package_host_project(
 }
 
 fn stream_command_bounded(cmd: &mut Command, dst: &Path, limit: u64) -> Result<(), SandboxError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Isolate archive helper and child processes (e.g. `git-pack-objects`)
+        // into their own process group so aborting terminates the entire tree.
+        cmd.process_group(0);
+    }
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -191,7 +220,10 @@ fn stream_command_bounded(cmd: &mut Command, dst: &Path, limit: u64) -> Result<(
     let mut stdout = child.stdout.take().ok_or_else(|| SandboxError::Io("missing archive stdout".into()))?;
     let stderr_handle = child.stderr.take().map(|err| thread::spawn(move || drain_bounded_stderr(err, 8192)));
     if let Err(err) = copy_stream_bounded(&mut stdout, dst, limit) {
-        let _ = child.kill();
+        // Close stdout BEFORE killing/joining stderr so subprocesses writing
+        // to the pipe (like `git-pack-objects`) unblock immediately.
+        drop(stdout);
+        kill_process_tree(&mut child);
         let _ = child.wait();
         if let Some(h) = stderr_handle {
             let _ = h.join();
@@ -199,6 +231,7 @@ fn stream_command_bounded(cmd: &mut Command, dst: &Path, limit: u64) -> Result<(
         let _ = fs::remove_file(dst);
         return Err(err);
     }
+    drop(stdout);
     let status = child.wait().map_err(|e| SandboxError::Io(format!("wait archive helper: {e}")))?;
     let detail = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
     if !status.success() {
@@ -206,6 +239,18 @@ fn stream_command_bounded(cmd: &mut Command, dst: &Path, limit: u64) -> Result<(
         return Err(SandboxError::Io(if detail.is_empty() { "archive command failed".into() } else { detail }));
     }
     Ok(())
+}
+
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let pgid = child.id() as libc::pid_t;
+        if pgid > 0 {
+            // SAFETY: `child` was spawned with `process_group(0)` so `-pgid` targets only its tree.
+            unsafe { libc::kill(-pgid, libc::SIGKILL) };
+        }
+    }
+    let _ = child.kill();
 }
 
 fn drain_bounded_stderr(mut stderr: impl std::io::Read, max_keep: usize) -> String {
@@ -238,5 +283,22 @@ fn copy_stream_bounded(stdout: &mut impl std::io::Read, dst: &Path, limit: u64) 
             return Err(SandboxError::Config("packaged project archive exceeds 2 GiB limit".into()));
         }
         file.write_all(&buf[..n]).map_err(|e| SandboxError::Io(format!("write {}: {e}", dst.display())))?;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_stream_terminates_subprocesses_holding_stdout_and_stderr() {
+        let dst = std::env::temp_dir().join(format!("yori-stream-test-{}.bin", std::process::id()));
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "(sleep 30) & yes 0123456789abcdef"]);
+        let start = std::time::Instant::now();
+        let err = stream_command_bounded(&mut cmd, &dst, 1024).expect_err("must reject oversized stream");
+        assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
+        assert!(start.elapsed() < Duration::from_secs(5), "hung waiting for child stderr");
+        assert!(!dst.exists(), "partial output must be removed");
     }
 }

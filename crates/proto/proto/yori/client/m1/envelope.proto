@@ -207,6 +207,7 @@ message ToDaemon {
     SandboxAddMount sandbox_add_mount = 713;
     SandboxRemoveMount sandbox_remove_mount = 714;
     SandboxCloneProject sandbox_clone_project = 715;
+    SandboxPatchConfig sandbox_patch_config = 716;
   }
 }
 

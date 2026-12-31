@@ -58,6 +58,8 @@ pub(super) struct SandboxRuntime {
     verified: Option<(String, String)>,
     authenticated: Option<AuthenticatedEndpoint>,
     auth_failure: Option<(SandboxPhase, String)>,
+    auth_in_flight: Option<String>,
+    auth_failed_endpoint: Option<String>,
     busy: bool,
     progress: Option<SandboxProgress>,
     next_op_id: u64,
@@ -82,12 +84,14 @@ impl Default for Sandbox {
                 verified: None,
                 authenticated: None,
                 auth_failure: None,
+                auth_in_flight: None,
+                auth_failed_endpoint: None,
                 busy: false,
                 progress: None,
                 next_op_id: 1,
                 sealed: false,
             }),
-            changed: watch::channel(0).0,
+            changed: watch::channel(1).0,
             watchers: Mutex::new(BTreeMap::new()),
             observer: Mutex::new(None),
             config_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -174,6 +178,7 @@ impl Daemon {
         match ask {
             Ask::Watch => self.handle_watch_sandbox(conn, id).await,
             Ask::SaveConfig(cfg) => self.handle_save_config(id, cfg).await,
+            Ask::PatchConfig(patch) => self.handle_patch_config(id, patch).await,
             Ask::AddMount { host_path } => self.handle_add_mount(id, host_path).await,
             Ask::RemoveMount { guest_name } => self.handle_remove_mount(id, guest_name).await,
             Ask::Action(op) => self.handle_sandbox_action(id, op).await,
@@ -187,7 +192,11 @@ impl Daemon {
         if !self.sandbox.state.lock().unwrap().busy
             && let Ok(mgr) = self.sandbox_manager()
         {
+            let before = self.sandbox_snapshot();
             self.refresh_sandbox_from(&mgr).await;
+            if !same_snapshot(&before, &self.sandbox_snapshot()) {
+                self.sandbox.tell();
+            }
         }
         self.watch_sandbox(conn);
         self.ensure_supervisor_observer();
@@ -201,6 +210,17 @@ impl Daemon {
         let mgr = self.sandbox_manager()?;
         let existing = self.sandbox.state.lock().unwrap().config.clone();
         let next = convert::sandbox_config(incoming, &existing)?;
+        self.save_config_checked(&mgr, next).await?;
+        Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
+    }
+
+    async fn handle_patch_config(&self, id: u64, patch: yori_proto::sandbox::ConfigPatch) -> Result<ServerMsg> {
+        let _cfg_guard = self.sandbox.config_lock.lock().await;
+        self.not_handing_over()?;
+        self.ensure_sandbox_unsealed()?;
+        let mgr = self.sandbox_manager()?;
+        let existing = self.sandbox.state.lock().unwrap().config.clone();
+        let next = convert::apply_config_patch(&existing, patch)?;
         self.save_config_checked(&mgr, next).await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
@@ -241,7 +261,7 @@ impl Daemon {
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
-    async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
+    pub(super) async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
         let m = mgr.clone();
         let me = self.me.clone();
         let saved = tokio::task::spawn_blocking(move || {
@@ -318,6 +338,7 @@ impl Daemon {
     }
 
     pub(super) fn sandbox_snapshot(&self) -> ProtoState {
+        let state_rev = *self.sandbox.changed.borrow();
         let s = self.sandbox.state.lock().unwrap();
         convert::proto_state(convert::SnapshotInput {
             recipe: s.recipe,
@@ -329,6 +350,7 @@ impl Daemon {
             busy: s.busy,
             progress: s.progress.as_ref(),
             problems: &s.problems,
+            state_rev,
         })
     }
 
@@ -352,4 +374,12 @@ impl Daemon {
 
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+pub(super) fn same_snapshot(a: &ProtoState, b: &ProtoState) -> bool {
+    let mut a_cmp = a.clone();
+    let mut b_cmp = b.clone();
+    a_cmp.state_rev = 0;
+    b_cmp.state_rev = 0;
+    a_cmp == b_cmp
 }

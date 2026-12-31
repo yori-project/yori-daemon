@@ -2,8 +2,8 @@
 
 use super::areas::{Area, Taken};
 use crate::sandbox::{
-    Ask, Config, Format, MAX_MOUNTS, MAX_PROBLEMS, Mount, NetworkMode, OperationKind, OperationOutcome, Phase,
-    Progress, ProgressStage, Recipe, Reply, ResourceMode, State,
+    Ask, Config, ConfigPatch, Format, MAX_MOUNTS, MAX_PROBLEMS, Mount, NetworkMode, OperationKind, OperationOutcome,
+    Phase, Progress, ProgressStage, Recipe, Reply, ResourceMode, State,
 };
 use crate::wire::yori::client::m1 as wire;
 use crate::{ClientMsg, ServerMsg};
@@ -26,6 +26,7 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
         ToDaemon::SandboxSaveConfig(s) => {
             s.config.context("missing sandbox config").and_then(config_of).map(Ask::SaveConfig)
         }
+        ToDaemon::SandboxPatchConfig(p) => Ok(Ask::PatchConfig(patch_of(p))),
         ToDaemon::SandboxAction(a) => req_op_kind(a.kind).map(Ask::Action),
         ToDaemon::SandboxAddMount(m) => Ok(Ask::AddMount { host_path: m.host_path }),
         ToDaemon::SandboxRemoveMount(m) => Ok(Ask::RemoveMount { guest_name: m.guest_name }),
@@ -42,6 +43,7 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
     Some(match ask {
         Ask::Watch => ToDaemon::WatchSandbox(wire::WatchSandbox {}),
         Ask::SaveConfig(cfg) => ToDaemon::SandboxSaveConfig(wire::SandboxSaveConfig { config: Some(wire_config(cfg)) }),
+        Ask::PatchConfig(patch) => ToDaemon::SandboxPatchConfig(wire_patch(patch)),
         Ask::Action(kind) => ToDaemon::SandboxAction(wire::SandboxAction { kind: wire_op_kind(*kind).into() }),
         Ask::AddMount { host_path } => {
             ToDaemon::SandboxAddMount(wire::SandboxAddMount { host_path: host_path.clone() })
@@ -112,6 +114,32 @@ fn wire_config(c: &Config) -> wire::SandboxConfig {
     }
 }
 
+fn patch_of(p: wire::SandboxPatchConfig) -> ConfigPatch {
+    ConfigPatch {
+        enabled: p.enabled,
+        name: p.name,
+        network: p.network.map(net_mode_of),
+        resource_mode: p.resource_mode.map(resource_mode_of),
+        cpus: p.cpus,
+        memory_mib: p.memory_mib,
+        disk_gib: p.disk_gib,
+        rosetta: p.rosetta,
+    }
+}
+
+fn wire_patch(p: &ConfigPatch) -> wire::SandboxPatchConfig {
+    wire::SandboxPatchConfig {
+        enabled: p.enabled,
+        name: p.name.clone(),
+        network: p.network.map(|n| wire_net_mode(n).into()),
+        resource_mode: p.resource_mode.map(|m| wire_resource_mode(m).into()),
+        cpus: p.cpus,
+        memory_mib: p.memory_mib,
+        disk_gib: p.disk_gib,
+        rosetta: p.rosetta,
+    }
+}
+
 fn state_of(s: wire::SandboxState) -> Result<State> {
     ensure!(s.problems.len() <= MAX_PROBLEMS, "more than {MAX_PROBLEMS} sandbox problems");
     Ok(State {
@@ -135,6 +163,7 @@ fn state_of(s: wire::SandboxState) -> Result<State> {
         effective_cpus: s.effective_cpus,
         effective_memory_mib: s.effective_memory_mib,
         target_memory_mib: s.target_memory_mib,
+        state_rev: s.state_rev,
     })
 }
 
@@ -160,6 +189,7 @@ fn wire_state(s: &State) -> wire::SandboxState {
         effective_cpus: s.effective_cpus,
         effective_memory_mib: s.effective_memory_mib,
         target_memory_mib: s.target_memory_mib,
+        state_rev: s.state_rev,
     }
 }
 

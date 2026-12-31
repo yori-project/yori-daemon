@@ -10,13 +10,13 @@ use crate::image::{
 };
 use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state};
 use crate::macos_helper::{
-    acquire_instance_lock_in, is_terminated, is_vm_lock_held_in, locate_helper_for, package_host_project,
-    spawn_detached_helper,
+    VmLockState, acquire_instance_lock_in, is_terminated, is_vm_lock_held_in, locate_helper_for, package_host_project,
+    spawn_detached_helper, vm_lock_state_in,
 };
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
     canonicalize_and_validate_mounts, clear_generation_dir, inspect_effective_base_image_quick, resolve_base_image,
-    supervisor_matches_state, verify_running_identity,
+    status_for_lock_state, status_from_reply, supervisor_matches_state, verify_running_identity,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
@@ -61,23 +61,7 @@ impl MacOsVirtualizationProvider {
     }
 
     fn status_from_reply(&self, reply: &ControlResponse) -> SandboxStatus {
-        let (cfg, _) = SandboxConfig::load(&self.paths.config_file());
-        let wanted_hash = boot_config_hash(&cfg);
-        let restart_needed = reply.config_hash.as_deref().is_some_and(|running| running != wanted_hash);
-        match reply.phase.as_str() {
-            "running" => match reply.endpoint() {
-                Some(ep) => SandboxStatus::running(ep, restart_needed),
-                None => SandboxStatus::starting("waiting for sandbox daemon key"),
-            },
-            "starting" => SandboxStatus::starting("booting Linux sandbox VM"),
-            "stopping" => SandboxStatus {
-                phase: SandboxPhase::Stopping,
-                endpoint: None,
-                detail: Some("stopping sandbox VM".into()),
-                restart_needed: false,
-            },
-            _ => SandboxStatus::error(reply.error.clone().unwrap_or_else(|| "sandbox helper reported an error".into())),
-        }
+        status_from_reply(&self.paths, reply)
     }
 
     fn prepare_launch(
@@ -145,26 +129,34 @@ impl MacOsVirtualizationProvider {
         {
             return Ok(Some(self.status_from_reply(&reply)));
         }
-        if is_vm_lock_held_in(&dir) {
-            on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Waiting for sandbox VM…"));
-            return self.wait_for_ready(&dir, state, Instant::now() + BOOT_TIMEOUT).map(Some);
+        match vm_lock_state_in(&dir) {
+            VmLockState::Held => {
+                on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Waiting for sandbox VM…"));
+                self.wait_for_ready(&dir, state, Instant::now() + BOOT_TIMEOUT).map(Some)
+            }
+            VmLockState::Unknown(why) => {
+                Err(SandboxError::HelperFailed(format!("cannot verify sandbox supervisor lock: {why}")))
+            }
+            VmLockState::Unlocked => Ok(None),
         }
-        Ok(None)
     }
 
     fn stop_in(&self, dir: &Path) -> Result<SandboxStatus, SandboxError> {
         let sock = SandboxPaths::control_socket_in(dir);
         if !sock.exists() {
-            if is_vm_lock_held_in(dir) {
-                return Err(SandboxError::HelperFailed(
-                    "sandbox supervisor holds vm.lock without a control socket".into(),
-                ));
-            }
-            return Ok(SandboxStatus::off());
+            return match vm_lock_state_in(dir) {
+                VmLockState::Unlocked => Ok(SandboxStatus::off()),
+                VmLockState::Held => {
+                    Err(SandboxError::HelperFailed("sandbox supervisor holds vm.lock without a control socket".into()))
+                }
+                VmLockState::Unknown(why) => {
+                    Err(SandboxError::HelperFailed(format!("cannot verify sandbox supervisor lock: {why}")))
+                }
+            };
         }
         let reply = match send_request(&sock, &ControlRequest::Stop, CONTROL_TIMEOUT) {
             Ok(r) => r,
-            Err(SandboxError::NotRunning(_)) if !is_vm_lock_held_in(dir) => {
+            Err(SandboxError::NotRunning(_)) if vm_lock_state_in(dir) == VmLockState::Unlocked => {
                 let _ = fs::remove_file(&sock);
                 return Ok(SandboxStatus::off());
             }
@@ -222,6 +214,14 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     fn status(&self) -> SandboxStatus {
         let state = match self.load_state() {
             Ok(s) => s,
+            Err(SandboxError::RecoveryRequired(why)) => {
+                return SandboxStatus {
+                    phase: SandboxPhase::RecoveryRequired,
+                    endpoint: None,
+                    detail: Some(why),
+                    restart_needed: false,
+                };
+            }
             Err(e) => return SandboxStatus::error(e.to_string()),
         };
         if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
@@ -236,13 +236,8 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             if let Some(reply) = self.query_live_in(&dir, &state) {
                 return self.status_from_reply(&reply);
             }
-            if is_vm_lock_held_in(&dir) {
-                return SandboxStatus {
-                    phase: SandboxPhase::SupervisorUnreachable,
-                    endpoint: None,
-                    detail: Some("sandbox supervisor holds vm.lock without an answering control socket".into()),
-                    restart_needed: false,
-                };
+            if let Some(unreachable) = status_for_lock_state(vm_lock_state_in(&dir)) {
+                return unreachable;
             }
         }
         match inspect_effective_base_image_quick(&self.paths) {
@@ -269,6 +264,11 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         }
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         let mut state = self.load_state()?;
+        if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
+            return Err(SandboxError::RecoveryRequired(
+                "previous sandbox disk reset did not finish; run Reset disk to complete recovery".into(),
+            ));
+        }
         if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
             return Err(SandboxError::Config(format!("corrupt sandbox identity ({why}); use Reset disk")));
         }

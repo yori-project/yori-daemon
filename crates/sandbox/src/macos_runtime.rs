@@ -1,20 +1,58 @@
 //! Runtime validation, base-image resolution, and live identity verification
 //! helpers shared by the macOS virtualization provider.
 
-use crate::config::{MountSpec, NetworkMode, SandboxPaths};
+use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths};
 use crate::download::{download_signed_image_with_progress, recover_interrupted_image_publish};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
 use crate::image::{
-    BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, inspect_base_image,
-    inspect_base_image_quick,
+    BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, boot_config_hash,
+    inspect_base_image, inspect_base_image_quick,
 };
 use crate::instance::ActiveState;
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
-use crate::provider::{CloneTarget, SandboxError, SandboxProgress};
+use crate::provider::{CloneTarget, SandboxError, SandboxPhase, SandboxProgress, SandboxStatus};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// Map a non-unlocked `vm.lock` inspection state to `SupervisorUnreachable`.
+pub(crate) fn status_for_lock_state(lock: crate::macos_helper::VmLockState) -> Option<SandboxStatus> {
+    let detail = match lock {
+        crate::macos_helper::VmLockState::Held => {
+            "sandbox supervisor holds vm.lock without an answering control socket".into()
+        }
+        crate::macos_helper::VmLockState::Unknown(why) => format!("cannot inspect sandbox supervisor lock: {why}"),
+        crate::macos_helper::VmLockState::Unlocked => return None,
+    };
+    Some(SandboxStatus {
+        phase: SandboxPhase::SupervisorUnreachable,
+        endpoint: None,
+        detail: Some(detail),
+        restart_needed: false,
+    })
+}
+
+/// Convert a `yori-vm` control `Status` reply into a structured [`SandboxStatus`].
+pub(crate) fn status_from_reply(paths: &SandboxPaths, reply: &ControlResponse) -> SandboxStatus {
+    let (cfg, _) = SandboxConfig::load(&paths.config_file());
+    let wanted_hash = boot_config_hash(&cfg);
+    let restart_needed = reply.config_hash.as_deref().is_some_and(|running| running != wanted_hash);
+    match reply.phase.as_str() {
+        "running" => match reply.endpoint() {
+            Some(ep) => SandboxStatus::running(ep, restart_needed),
+            None => SandboxStatus::starting("waiting for sandbox daemon key"),
+        },
+        "starting" => SandboxStatus::starting("booting Linux sandbox VM"),
+        "stopping" => SandboxStatus {
+            phase: SandboxPhase::Stopping,
+            endpoint: None,
+            detail: Some("stopping sandbox VM".into()),
+            restart_needed: false,
+        },
+        _ => SandboxStatus::error(reply.error.clone().unwrap_or_else(|| "sandbox helper reported an error".into())),
+    }
+}
 
 /// JSON payload passed to `yori-vm run --launch <path>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]

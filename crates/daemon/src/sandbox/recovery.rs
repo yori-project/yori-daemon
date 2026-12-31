@@ -4,10 +4,46 @@ use super::trust::{check_existing_disk_identity, persisted_key};
 use super::worker::EnrollRequest;
 use crate::Daemon;
 use crate::log::log;
+use anyhow::{Result, bail};
 use std::sync::Arc;
 use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxEndpoint, SandboxManager, SandboxPhase};
 
 impl Daemon {
+    /// Non-mutating preflight check for `yori restart --check` / `yori update`.
+    pub(crate) fn check_sandbox_idle_for_handover(&self) -> Result<()> {
+        let Ok(_cfg) = self.sandbox.config_lock.try_lock() else {
+            bail!("a sandbox configuration update is in progress; retry handover once it finishes");
+        };
+        let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
+            bail!("a sandbox operation is in progress; retry handover once it finishes");
+        };
+        if self.sandbox.state.lock().unwrap().busy {
+            bail!("a sandbox operation is in progress; retry handover once it finishes");
+        }
+        Ok(())
+    }
+
+    /// Atomically confirm no sandbox config update or worker is active, then
+    /// seal while holding both locks so a refused handover can never suppress
+    /// an active worker's durable outcome persistence.
+    pub(crate) async fn drain_sandbox_for_handover(&self) -> Result<()> {
+        let _cfg = self.sandbox.config_lock.lock().await;
+        let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
+            bail!("a sandbox operation is in progress; retry handover once it finishes");
+        };
+        if self.sandbox.state.lock().unwrap().busy {
+            bail!("a sandbox operation is in progress; retry handover once it finishes");
+        }
+        self.sandbox.seal();
+        Ok(())
+    }
+
+    pub(crate) fn resume_sandbox_observer_if_watched(&self) {
+        if !self.sandbox.watchers.lock().unwrap().is_empty() {
+            self.ensure_supervisor_observer();
+        }
+    }
+
     /// Recover any interrupted operation or durable `LifecycleIntent` left
     /// behind by a crash or handover before this daemon started.
     pub(super) async fn recover_sandbox_intent(&self, mgr: &Arc<SandboxManager>) {
@@ -112,12 +148,30 @@ impl Daemon {
     }
 
     /// Authenticate a running supervisor adopted on daemon startup/refresh
-    /// before ever publishing `Phase::Running`.
-    pub(super) async fn authenticate_adopted_running(self: Arc<Self>, generation: u64, endpoint: SandboxEndpoint) {
+    /// before ever publishing `Phase::Running`. Coalesced per endpoint so
+    /// periodic observer ticks never pile up duplicate verification attempts.
+    pub(super) async fn authenticate_adopted_running(
+        self: Arc<Self>,
+        generation: u64,
+        endpoint: SandboxEndpoint,
+        ep_key: String,
+    ) {
+        let _in_flight = AuthInFlightGuard { daemon: self.clone(), ep_key: ep_key.clone() };
         let _guard = self.sandbox.worker_lock.lock().await;
-        if self.ensure_sandbox_unsealed().is_err() {
+        if self.ensure_sandbox_unsealed().is_err() || !self.still_needs_adopted_auth(&ep_key) {
             return;
         }
+        self.run_adopted_auth_locked(generation, endpoint, ep_key).await;
+    }
+
+    fn still_needs_adopted_auth(&self, ep_key: &str) -> bool {
+        let s = self.sandbox.state.lock().unwrap();
+        s.live.phase == SandboxPhase::Authenticating
+            && s.authenticated.is_none()
+            && s.auth_failed_endpoint.as_deref() != Some(ep_key)
+    }
+
+    async fn run_adopted_auth_locked(&self, generation: u64, endpoint: SandboxEndpoint, ep_key: String) {
         let Ok(mgr) = self.sandbox_manager() else { return };
         let cfg = self.sandbox.state.lock().unwrap().config.clone();
         let Ok(active) = mgr.active_state() else { return };
@@ -127,14 +181,14 @@ impl Daemon {
             return;
         }
         if let Err(why) = check_existing_disk_identity(&active, mgr.paths()) {
-            self.record_auth_failure(SandboxPhase::IdentityMismatch, why.to_string());
+            self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, why.to_string());
             return;
         }
         let Ok(host_key) = self.identity.device_key() else { return };
         let expected_existing = match persisted_key(&active, mgr.paths()) {
             Ok(k) => k,
             Err(why) => {
-                self.record_auth_failure(SandboxPhase::IdentityMismatch, why.to_string());
+                self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, why.to_string());
                 return;
             }
         };
@@ -147,10 +201,29 @@ impl Daemon {
             allow_legacy_adoption: active.legacy_dir.is_some(),
         };
         if let Err(err) = self.authenticate_and_enroll(&mgr, req).await {
-            self.record_auth_failure(SandboxPhase::IdentityMismatch, format!("{err:#}"));
+            self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, format!("{err:#}"));
         } else {
             let _ = self.refresh_sandbox_snapshot(&mgr).await;
             self.sandbox.tell();
+        }
+    }
+
+    fn record_adopted_auth_failure(&self, ep_key: String, phase: SandboxPhase, detail: String) {
+        self.sandbox.state.lock().unwrap().auth_failed_endpoint = Some(ep_key);
+        self.record_auth_failure(phase, detail);
+    }
+}
+
+struct AuthInFlightGuard {
+    daemon: Arc<Daemon>,
+    ep_key: String,
+}
+
+impl Drop for AuthInFlightGuard {
+    fn drop(&mut self) {
+        let mut s = self.daemon.sandbox.state.lock().unwrap();
+        if s.auth_in_flight.as_deref() == Some(self.ep_key.as_str()) {
+            s.auth_in_flight = None;
         }
     }
 }

@@ -6769,6 +6769,37 @@ impl ::prost::Name for SandboxSaveConfig {
         "/yori.client.m1.SandboxSaveConfig".into()
     }
 }
+/// Atomically apply a partial update to desired sandbox configuration under the
+/// daemon's config lock; answered `SandboxState`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxPatchConfig {
+    #[prost(bool, optional, tag = "1")]
+    pub enabled: ::core::option::Option<bool>,
+    #[prost(string, optional, tag = "2")]
+    pub name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(enumeration = "SandboxNetworkMode", optional, tag = "3")]
+    pub network: ::core::option::Option<i32>,
+    #[prost(enumeration = "SandboxResourceMode", optional, tag = "4")]
+    pub resource_mode: ::core::option::Option<i32>,
+    #[prost(uint32, optional, tag = "5")]
+    pub cpus: ::core::option::Option<u32>,
+    #[prost(uint64, optional, tag = "6")]
+    pub memory_mib: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "7")]
+    pub disk_gib: ::core::option::Option<u64>,
+    #[prost(bool, optional, tag = "8")]
+    pub rosetta: ::core::option::Option<bool>,
+}
+impl ::prost::Name for SandboxPatchConfig {
+    const NAME: &'static str = "SandboxPatchConfig";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxPatchConfig".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxPatchConfig".into()
+    }
+}
 /// Start a long-running sandbox lifecycle operation; answered `SandboxAccepted`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SandboxAction {
@@ -6910,6 +6941,8 @@ pub struct SandboxState {
     pub effective_memory_mib: u64,
     #[prost(uint64, optional, tag = "20")]
     pub target_memory_mib: ::core::option::Option<u64>,
+    #[prost(uint64, tag = "21")]
+    pub state_rev: u64,
 }
 impl ::prost::Name for SandboxState {
     const NAME: &'static str = "SandboxState";
@@ -9720,7 +9753,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662, 710, 711, 712, 713, 714, 715"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662, 710, 711, 712, 713, 714, 715, 716"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -9988,6 +10021,8 @@ pub mod to_daemon {
         SandboxRemoveMount(super::SandboxRemoveMount),
         #[prost(message, tag = "715")]
         SandboxCloneProject(super::SandboxCloneProject),
+        #[prost(message, tag = "716")]
+        SandboxPatchConfig(super::SandboxPatchConfig),
     }
 }
 impl ::prost::Name for ToDaemon {
