@@ -387,6 +387,38 @@ class StagedArchiveCloneTests(unittest.TestCase):
         self.assertIsNone(total)
         self.assertIn("file count limit", err)
 
+    def test_clone_git_bundle_removes_temporary_origin_remote(self):
+        import subprocess
+
+        def run_local(cmd, capture=True, timeout=None, on_line=None):
+            res = subprocess.run(cmd, check=False, capture_output=capture, text=True, timeout=timeout)
+            return res
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            os.makedirs(src)
+            for args in (
+                ["git", "-C", src, "init", "-q"],
+                ["git", "-C", src, "config", "user.email", "t@example.com"],
+                ["git", "-C", src, "config", "user.name", "T"],
+            ):
+                subprocess.run(args, check=True)
+            with open(os.path.join(src, "README.md"), "w", encoding="utf-8") as f:
+                f.write("hello\n")
+            subprocess.run(["git", "-C", src, "add", "README.md"], check=True)
+            subprocess.run(["git", "-C", src, "commit", "-q", "-m", "init"], check=True)
+            bundle = os.path.join(tmp, "repo.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "--all"], check=True)
+
+            dest = os.path.join(tmp, "projects", "repo")
+            os.makedirs(os.path.dirname(dest))
+            reply = vsock._clone_git_bundle(bundle, dest, run_local)
+            self.assertTrue(reply["ok"], reply)
+            os.unlink(bundle)
+            remotes = subprocess.run(["git", "-C", dest, "remote"], check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(remotes, "")
+            self.assertTrue(os.path.isfile(os.path.join(dest, "README.md")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ pub mod linux;
 pub mod macos;
 pub mod macos_helper;
 mod macos_runtime;
+mod migration;
 pub mod mounts;
 pub mod paths;
 pub mod protocol;

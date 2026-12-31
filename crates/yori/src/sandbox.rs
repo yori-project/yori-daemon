@@ -264,34 +264,41 @@ fn print_human(state: &State) {
 }
 
 fn format_resource_summary(state: &State) -> String {
-    if state.phase == Phase::Running && (state.effective_cpus == 0 || state.effective_memory_mib == 0) {
+    if state.phase == Phase::Running {
+        return format_running_resources(state);
+    }
+    if state.config.resource_mode == ResourceMode::Auto {
+        format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
+    } else {
+        format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
+    }
+}
+
+fn format_running_resources(state: &State) -> String {
+    if state.effective_cpus == 0 || state.effective_memory_mib == 0 {
         return match state.config.resource_mode {
             ResourceMode::Auto => "auto (legacy supervisor)".into(),
             _ => "manual (legacy supervisor)".into(),
         };
     }
-    if state.config.resource_mode == ResourceMode::Auto {
-        return match state.target_memory_mib {
-            Some(target) => format!(
-                "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
-                state.effective_cpus, state.effective_memory_mib, target
-            ),
-            None => format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib),
+    if let Some(target) = state.target_memory_mib {
+        let live = format!(
+            "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
+            state.effective_cpus, state.effective_memory_mib, target
+        );
+        return if state.config.resource_mode == ResourceMode::Auto {
+            live
+        } else {
+            format!("{live} (pending: manual {} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
         };
     }
-    format_manual_resources(state)
-}
-
-fn format_manual_resources(state: &State) -> String {
-    let live_differs = state.phase == Phase::Running
-        && (state.effective_cpus != state.config.cpus || state.effective_memory_mib != state.config.memory_mib);
-    if live_differs {
-        format!(
-            "{} vCPUs, {}MiB RAM (pending: manual {} vCPUs, {}MiB RAM)",
-            state.effective_cpus, state.effective_memory_mib, state.config.cpus, state.config.memory_mib
-        )
+    let live = format!("manual ({} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib);
+    if state.config.resource_mode == ResourceMode::Auto {
+        format!("{live} (pending: auto)")
+    } else if state.effective_cpus != state.config.cpus || state.effective_memory_mib != state.config.memory_mib {
+        format!("{live} (pending: manual {} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
     } else {
-        format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
+        live
     }
 }
 
@@ -352,5 +359,37 @@ fn resource_mode_word(mode: ResourceMode) -> &'static str {
         ResourceMode::Auto => "auto",
         ResourceMode::Manual => "manual",
         ResourceMode::Unknown => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_state(mode: ResourceMode, target: Option<u64>) -> State {
+        State {
+            phase: Phase::Running,
+            effective_cpus: 4,
+            effective_memory_mib: 4096,
+            target_memory_mib: target,
+            config: yori_client::sandbox::Config {
+                resource_mode: mode,
+                cpus: 2,
+                memory_mib: 2048,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn resource_summary_distinguishes_live_mode_from_pending_config() {
+        let manual_to_auto = sample_state(ResourceMode::Auto, None);
+        assert_eq!(format_resource_summary(&manual_to_auto), "manual (4 vCPUs, 4096MiB RAM) (pending: auto)");
+        let auto_to_manual = sample_state(ResourceMode::Manual, Some(2048));
+        assert_eq!(
+            format_resource_summary(&auto_to_manual),
+            "auto (up to 4 vCPUs, 4096MiB RAM, target 2048MiB) (pending: manual 2 vCPUs, 2048MiB RAM)"
+        );
     }
 }

@@ -161,7 +161,15 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
         .flatten()
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
     let primary_str = old_key.map(|k| k.to_string());
-    let orphans = yori_sandbox::instance::stale_orphan_generations(&active, mgr.paths());
+    // Only sweep newly discovered orphan generations when no specific active
+    // generation was fenced (`expected_generation.is_none()` or `generation.is_none()`),
+    // so confirming `expected_generation = Some(1)` never silently deletes `gen-2`.
+    let sweep_new_orphans = generation.is_none() || expected_generation.is_none();
+    let orphans = if sweep_new_orphans {
+        yori_sandbox::instance::stale_orphan_generations(&active, mgr.paths())
+    } else {
+        Vec::new()
+    };
     let extra_public_keys = collect_extra_reset_keys(mgr, &active, &orphans, primary_str.as_deref());
     let sweep_generations = merge_sweep_generations(&active, &orphans);
     let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {

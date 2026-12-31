@@ -34,10 +34,10 @@ impl Daemon {
             .unwrap_or_else(|| self.config.places.home.join(".config/yori"));
 
         let legacy_app_home = env_path("YORI_APP_HOME")
-            .filter(|p| is_default_home || !real_app_home.as_deref().is_some_and(|r| same_path(p, r)))
+            .filter(|p| is_default_home || !real_app_home.as_deref().is_some_and(|r| legacy_app_overlaps_real(p, r)))
             .or_else(|| is_default_home.then_some(real_app_home).flatten());
         let legacy_config_home = env_path("YORI_CONFIG_HOME")
-            .filter(|p| is_default_home || !same_path(p, &real_cfg_home))
+            .filter(|p| is_default_home || !legacy_cfg_overlaps_real(p, &real_cfg_home))
             .or_else(|| is_default_home.then_some(real_cfg_home));
         SandboxPaths::for_daemon(home.to_path_buf(), legacy_app_home, legacy_config_home, user_home, updater_dir)
     }
@@ -326,8 +326,45 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
-    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
+fn legacy_app_overlaps_real(candidate: &Path, real_app_home: &Path) -> bool {
+    let probes = [
+        candidate.to_path_buf(),
+        candidate.join("sandbox"),
+        candidate.join("sandbox/default"),
+        candidate.join("sandbox/default/disk.img"),
+        candidate.join("sandbox/images/debian-arm64"),
+    ];
+    probes.iter().any(|p| path_inside_or_same(p, real_app_home))
+}
+
+fn legacy_cfg_overlaps_real(candidate: &Path, real_cfg_home: &Path) -> bool {
+    path_inside_or_same(candidate, real_cfg_home) || path_inside_or_same(&candidate.join("sandbox.toml"), real_cfg_home)
+}
+
+fn path_inside_or_same(path: &Path, dir: &Path) -> bool {
+    let dir_res = resolve_existing_prefix(dir);
+    let path_res = resolve_existing_prefix(path);
+    path_res == dir_res || path_res.starts_with(&dir_res)
+}
+
+fn resolve_existing_prefix(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else { break };
+        if let Ok(mut resolved) = std::fs::canonicalize(parent) {
+            for part in tail.into_iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        cur = parent;
+    }
+    path.to_path_buf()
 }
 
 struct ResetRecovery {

@@ -66,10 +66,13 @@ pub struct ControlResponse {
 }
 
 impl ControlResponse {
-    /// Extract a [`SandboxEndpoint`] if the VM is ready and reported its key.
+    /// Extract a [`SandboxEndpoint`] if the VM is ready and reported its key,
+    /// normalizing valid Ed25519 keys to their canonical string form.
     pub fn endpoint(&self) -> Option<SandboxEndpoint> {
+        let raw_key = self.pubkey.clone()?;
+        let public_key = crate::identity::parse_public_key(&raw_key).map(|k| k.to_string()).unwrap_or(raw_key);
         Some(SandboxEndpoint {
-            public_key: self.pubkey.clone()?,
+            public_key,
             fingerprint: self.fingerprint.clone()?,
             udp_addr: format!("127.0.0.1:{}", self.udp_port?),
             network: self.network.unwrap_or(NetworkMode::Internet),

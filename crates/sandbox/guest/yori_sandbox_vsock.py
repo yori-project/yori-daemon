@@ -274,7 +274,10 @@ def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.s
     def populate(staging: str) -> str | None:
         res = _run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], dl)
         if res.returncode != 0: return res.stderr.strip() or "git clone failed"
-        return _checkout_git_within_budget(staging, run_as_yori, max_expanded, dl)
+        err = _checkout_git_within_budget(staging, run_as_yori, max_expanded, dl)
+        if err: return err
+        _run_bounded(run_as_yori, ["git", "-C", staging, "remote", "remove", "origin"], dl)
+        return None
     return _stage_and_publish(dest, pw, "git", populate)
 
 def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:

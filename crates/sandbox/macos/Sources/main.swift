@@ -32,7 +32,8 @@ struct YoriVmMain {
             configHash: spec.config_hash,
             generation: spec.generation,
             effectiveCpus: spec.cpus,
-            effectiveMemoryMiB: spec.memory_mib
+            effectiveMemoryMiB: spec.memory_mib,
+            dynamicMemory: spec.dynamic_memory ?? false
         )
         let vmLockFd = acquireVmLock(stateDir: spec.state_dir)
         guard vmLockFd >= 0 else {
@@ -205,6 +206,11 @@ struct YoriVmMain {
         let hostile = GuestMemoryStats(totalKiB: UInt64.max, availableKiB: 0)
         let bounded = balloon.nextTarget(currentBytes: 2 * gib, pressure: .normal, guest: hostile, surplusDuration: 0)
         check(bounded == 8 * gib, "hostile UInt64.max guest mem_stats must clamp safely without overflow")
+        let t0 = Date(timeIntervalSince1970: 1000)
+        check(MemoryBalloonPolicy.freshGuestStats(lowLoad, recordedAt: t0, now: t0.addingTimeInterval(10)) != nil, "fresh stats stay active")
+        let expired = MemoryBalloonPolicy.freshGuestStats(lowLoad, recordedAt: t0, now: t0.addingTimeInterval(40))
+        check(expired == nil, "stale guest stats must expire")
+        check(balloon.nextTarget(currentBytes: 2 * gib, pressure: .normal, guest: expired, surplusDuration: 0) == 8 * gib, "expired stats must restore full ceiling")
 
         print("yori-vm self-test: ok")
     }

@@ -1,7 +1,7 @@
 //! Durable sandbox instance generations, lifecycle intents, operation outcomes,
 //! and backward-compatible v0.2.x legacy migration/adoption (Phase 1).
 
-use crate::config::{SandboxConfig, SandboxPaths, atomic_write_private};
+use crate::config::{SandboxPaths, atomic_write_private};
 use crate::identity::{IdentityLoad, PersistedSandboxIdentity, load_persisted_identity_at, save_persisted_identity_at};
 use crate::provider::SandboxError;
 use serde::{Deserialize, Serialize};
@@ -282,112 +282,7 @@ pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Ve
         .collect()
 }
 
-/// Idempotently adopt or import a legacy v0.2.x sandbox into `YORI_HOME/sandbox/`.
-pub fn ensure_migrated_state(
-    paths: &SandboxPaths,
-    is_legacy_live: impl Fn(&Path) -> bool,
-) -> Result<ActiveState, SandboxError> {
-    let active_path = paths.active_state_file();
-    if let Some(existing) = ActiveState::load(&active_path)? {
-        validate_persisted_legacy_dir(&existing, paths)?;
-        return Ok(existing);
-    }
-    check_no_orphaned_generations(paths)?;
-    let legacy_dir = paths.legacy_instance_dir();
-    let has_legacy_instance = match legacy_dir.as_deref() {
-        Some(dir) if inspect_path_kind(dir, true)? => is_legacy_live(dir) || has_legacy_files(dir)?,
-        _ => false,
-    };
-    import_legacy_config_if_needed(paths, has_legacy_instance)?;
-    match legacy_dir {
-        Some(dir) if has_legacy_instance => adopt_legacy_instance(paths, dir, &active_path),
-        _ => Ok(ActiveState::default()),
-    }
-}
-
-fn has_legacy_files(dir: &Path) -> Result<bool, SandboxError> {
-    Ok(inspect_path_kind(&dir.join("disk.img"), false)?
-        || inspect_path_kind(&dir.join("state.json"), false)?
-        || inspect_path_kind(&dir.join("identity.json"), false)?)
-}
-
-fn inspect_path_kind(path: &Path, want_dir: bool) -> Result<bool, SandboxError> {
-    match fs::metadata(path) {
-        Ok(meta) => Ok(if want_dir { meta.is_dir() } else { meta.is_file() }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", path.display()))),
-    }
-}
-
-/// Ensure a persisted `legacy_dir` belongs to this daemon home before reading it.
-pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
-    let Some(legacy) = state.legacy_dir.as_deref() else { return Ok(()) };
-    if paths.legacy_instance_dir().as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {
-        return Ok(());
-    }
-    Err(SandboxError::Config(
-        "persisted legacy sandbox path does not belong to this home; restore YORI_APP_HOME or inspect active.json before resetting".into(),
-    ))
-}
-
-fn same_or_canonical(a: &Path, b: &Path) -> bool {
-    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
-}
-
-fn check_no_orphaned_generations(paths: &SandboxPaths) -> Result<(), SandboxError> {
-    let Some(&max_gen) = find_existing_generations(&paths.instance_root()).last() else { return Ok(()) };
-    Err(SandboxError::RecoveryRequired(format!(
-        "sandbox metadata (active.json) is missing while generation gen-{max_gen} exists on disk; run Reset disk to recover"
-    )))
-}
-
-fn adopt_legacy_instance(
-    paths: &SandboxPaths,
-    legacy_dir: PathBuf,
-    active_path: &Path,
-) -> Result<ActiveState, SandboxError> {
-    if !paths.config_file().is_file() {
-        SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() }
-            .save(&paths.config_file())?;
-    }
-    let state = ActiveState {
-        format: InstanceFormat::LegacyDirectBoot,
-        active_generation: Some(1),
-        next_generation: 2,
-        legacy_dir: Some(legacy_dir),
-        ..ActiveState::default()
-    };
-    state.save(active_path)?;
-    Ok(state)
-}
-
-fn import_legacy_config_if_needed(paths: &SandboxPaths, has_legacy_instance: bool) -> Result<(), SandboxError> {
-    let dst = paths.config_file();
-    if inspect_path_kind(&dst, false)? {
-        return Ok(());
-    }
-    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(()) };
-    if !inspect_path_kind(&legacy_cfg, false)? {
-        return Ok(());
-    }
-    let loaded = SandboxConfig::load_detailed(&legacy_cfg);
-    let mut cfg = loaded.config;
-    if !loaded.has_network && has_legacy_instance {
-        cfg.network = crate::config::NetworkMode::Offline;
-    }
-    if legacy_uses_manual_resources(&legacy_cfg, &cfg) {
-        cfg.resource_mode = crate::resources::ResourceMode::Manual;
-    }
-    cfg.save(&dst)
-}
-
-fn legacy_uses_manual_resources(legacy_cfg: &Path, cfg: &SandboxConfig) -> bool {
-    let has_mode = fs::read_to_string(legacy_cfg)
-        .ok()
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .is_some_and(|tbl| tbl.contains_key("resource_mode"));
-    !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB)
-}
+pub use crate::migration::{ensure_migrated_state, validate_persisted_legacy_dir};
 
 #[cfg(test)]
 #[path = "instance_tests.rs"]

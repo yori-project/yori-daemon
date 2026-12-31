@@ -286,6 +286,28 @@ fn wipe_stopped_generation_records_completed_outcome_atomically() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn fenced_reset_for_gen1_never_sweeps_unconfirmed_gen2_orphan() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-fence-gen2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    for g in [1, 2] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
+    }
+    let active = yori_sandbox::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
+    active.save(&paths.active_state_file()).unwrap();
+
+    let mgr = yori_sandbox::SandboxManager::for_host(paths.clone());
+    let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
+    super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
+    mgr.wipe_stopped_generation(Some(1)).unwrap();
+    assert!(!paths.generation_dir(1).exists(), "confirmed gen-1 must be wiped");
+    assert!(paths.generation_dir(2).join("disk.img").is_file(), "unconfirmed gen-2 must survive");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn in_memory_legacy_sandbox_filters_non_loopback_addresses_and_relay() {
     let root = std::env::temp_dir().join(format!("yori-daemon-sb-inmem-{}", std::process::id()));

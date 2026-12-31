@@ -328,8 +328,7 @@ final class TcpNat: @unchecked Sendable {
                 return
             }
         }
-        flow.writeSource?.cancel()
-        flow.writeSource = nil
+        flow.cancelWriteSource()
         if hadZeroWindow && drained { _ = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: []) }
         maybeShutdownHostWrite(flow: flow)
     }
@@ -374,7 +373,7 @@ final class TcpNat: @unchecked Sendable {
                 flow.readPaused = true; flow.readSource?.suspend()
             }
         } else if n == 0 {
-            flow.readSource?.cancel(); flow.readSource = nil; flow.hostEof = true; maybeSendHostFin(flow: flow)
+            flow.cancelReadSource(); flow.hostEof = true; maybeSendHostFin(flow: flow)
         } else if errno != EAGAIN && errno != EWOULDBLOCK {
             sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
             closeFlow(flow.key)

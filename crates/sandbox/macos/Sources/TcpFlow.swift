@@ -39,6 +39,7 @@ final class TcpNatFlow {
     var hostFinAcked = false
     var hostEof = false
     var fdClosed = false
+    private var pendingCancels = 0
     var closingDeadline: Date?
     var readSource: DispatchSourceRead?
     var readPaused = false
@@ -77,25 +78,38 @@ final class TcpNatFlow {
         self.guestNextSeq = guestSynSeq &+ 1
     }
 
+    func cancelReadSource() {
+        if readPaused { readSource?.resume(); readPaused = false }
+        guard let rs = readSource else { return }
+        readSource = nil
+        pendingCancels += 1
+        rs.setCancelHandler { [self] in self.finishSourceCancel() }
+        rs.cancel()
+    }
+
+    func cancelWriteSource() {
+        guard let ws = writeSource else { return }
+        writeSource = nil
+        pendingCancels += 1
+        ws.setCancelHandler { [self] in self.finishSourceCancel() }
+        ws.cancel()
+    }
+
     func releaseSocket() {
         guard !fdClosed else { return }
         fdClosed = true
-        if readPaused { readSource?.resume(); readPaused = false }
-        let rs = readSource; readSource = nil
-        let ws = writeSource; writeSource = nil
-        let rawFd = fd
-        var pending = (rs != nil ? 1 : 0) + (ws != nil ? 1 : 0)
-        guard pending > 0 else { Darwin.close(rawFd); return }
-        // Both sources run on TcpNat's serial queue, so `pending` decrements
-        // serially and closes `rawFd` only after libdispatch releases both.
-        let onCancel: () -> Void = {
-            pending -= 1
-            if pending == 0 { Darwin.close(rawFd) }
+        cancelReadSource()
+        cancelWriteSource()
+        if pendingCancels == 0 {
+            Darwin.close(fd)
         }
-        rs?.setCancelHandler(handler: onCancel)
-        ws?.setCancelHandler(handler: onCancel)
-        rs?.cancel()
-        ws?.cancel()
+    }
+
+    private func finishSourceCancel() {
+        pendingCancels -= 1
+        if fdClosed && pendingCancels == 0 {
+            Darwin.close(fd)
+        }
     }
 
     var readyForClosingGrace: Bool {

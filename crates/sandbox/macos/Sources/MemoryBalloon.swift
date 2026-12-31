@@ -23,6 +23,20 @@ struct MemoryBalloonPolicy {
     static let shrinkHysteresisBytes: UInt64 = 256 * 1024 * 1024
     static let minHeadroomBytes: UInt64 = 512 * 1024 * 1024
     static let shrinkCooldownSecs: TimeInterval = 20
+    static let statsStaleAfterSecs: TimeInterval = 35
+
+    /// Return `stats` only while it is younger than `maxAge`, otherwise `nil`
+    /// so the policy falls back to safe no-telemetry caps instead of pinning
+    /// the VM at a stale low-demand allocation.
+    static func freshGuestStats(
+        _ stats: GuestMemoryStats?,
+        recordedAt: Date?,
+        now: Date,
+        maxAge: TimeInterval = statsStaleAfterSecs
+    ) -> GuestMemoryStats? {
+        guard let stats, let recordedAt, now.timeIntervalSince(recordedAt) < maxAge else { return nil }
+        return stats
+    }
 
     let minBytes: UInt64
     let maxBytes: UInt64
@@ -123,9 +137,11 @@ final class MemoryBalloonController: @unchecked Sendable {
     private let lock = NSLock()
     private var pressure: HostMemoryPressure = .normal
     private var guestStats: GuestMemoryStats?
+    private var guestStatsAt: Date?
     private var currentTargetBytes: UInt64
     private var surplusSince: Date?
     private var pressureSource: DispatchSourceMemoryPressure?
+    private var staleTimer: DispatchSourceTimer?
     private var running = false
     private var targetSeq: UInt64 = 0
 
@@ -146,38 +162,66 @@ final class MemoryBalloonController: @unchecked Sendable {
         state.setTargetMemoryMiB(maxBytes / (1024 * 1024))
     }
 
-    /// Start observing macOS memory pressure once the VM has entered `.running`.
+    /// Start observing macOS memory pressure and telemetry staleness once running.
     func start() {
+        let queue = DispatchQueue.global(qos: .utility)
         let source = DispatchSource.makeMemoryPressureSource(
             eventMask: [.normal, .warning, .critical],
-            queue: DispatchQueue.global(qos: .utility)
+            queue: queue
         )
         source.setEventHandler { [weak self] in
             self?.handlePressureEvent()
+        }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 15, repeating: 15, leeway: .seconds(2))
+        timer.setEventHandler { [weak self] in
+            self?.handleStaleCheck()
         }
         lock.lock()
         guard pressureSource == nil else { lock.unlock(); return }
         running = true
         pressureSource = source
+        staleTimer = timer
         lock.unlock()
         source.resume()
+        timer.resume()
     }
 
     func stop() {
         lock.lock()
         running = false
         let src = pressureSource
+        let timer = staleTimer
         pressureSource = nil
+        staleTimer = nil
         lock.unlock()
         src?.cancel()
+        timer?.cancel()
     }
 
     func updateGuestStats(_ stats: GuestMemoryStats) {
         lock.lock()
         guard running else { lock.unlock(); return }
+        let now = Date()
         guestStats = stats
-        if let target = evaluateLocked(now: Date()) {
+        guestStatsAt = now
+        if let target = evaluateLocked(now: now) {
             enqueueTargetLocked(target)
+        }
+        lock.unlock()
+    }
+
+    private func handleStaleCheck() {
+        lock.lock()
+        guard running else { lock.unlock(); return }
+        let now = Date()
+        if guestStats != nil,
+           MemoryBalloonPolicy.freshGuestStats(guestStats, recordedAt: guestStatsAt, now: now) == nil {
+            guestStats = nil
+            guestStatsAt = nil
+            if let target = evaluateLocked(now: now) {
+                enqueueTargetLocked(target)
+            }
         }
         lock.unlock()
     }
@@ -199,11 +243,16 @@ final class MemoryBalloonController: @unchecked Sendable {
     }
 
     private func evaluateLocked(now: Date) -> UInt64? {
+        let freshStats = MemoryBalloonPolicy.freshGuestStats(guestStats, recordedAt: guestStatsAt, now: now)
+        if freshStats == nil {
+            guestStats = nil
+            guestStatsAt = nil
+        }
         // Track how long guest has had reclaimable surplus before shrinking.
         let instantCheck = policy.nextTarget(
             currentBytes: currentTargetBytes,
             pressure: pressure,
-            guest: guestStats,
+            guest: freshStats,
             surplusDuration: MemoryBalloonPolicy.shrinkCooldownSecs
         )
         if let candidate = instantCheck, candidate < currentTargetBytes, pressure == .normal {
@@ -217,7 +266,7 @@ final class MemoryBalloonController: @unchecked Sendable {
         guard let next = policy.nextTarget(
             currentBytes: currentTargetBytes,
             pressure: pressure,
-            guest: guestStats,
+            guest: freshStats,
             surplusDuration: elapsed
         ) else {
             return nil

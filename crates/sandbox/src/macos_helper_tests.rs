@@ -294,8 +294,10 @@ fn clone_requires_guest_protocol_v2_even_on_v2_supervisor() {
     assert!(err.to_string().contains("bounded project cloning"), "unexpected error: {err}");
 
     reply.guest_protocol = Some(2);
+    reply.pubkey = Some(key.to_string().to_ascii_uppercase());
+    assert_eq!(reply.endpoint().unwrap().public_key, key.to_string(), "endpoint must canonicalize valid keys");
     crate::macos_runtime::verify_live_clone_reply(&reply, &state, &target, &persisted)
-        .expect("guest_protocol 2 must be accepted");
+        .expect("guest_protocol 2 with uppercase key must normalize and pass");
 }
 
 #[cfg(unix)]
