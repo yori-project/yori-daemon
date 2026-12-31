@@ -243,10 +243,11 @@ impl SandboxManager {
         Ok(cfg)
     }
 
-    /// Validate and persist `config.toml` atomically with private permissions.
+    /// Validate, canonicalize mounts, and persist `config.toml` atomically.
     pub fn save_config(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
-        config.validate(&self.paths)?;
-        config.save(&self.paths.config_file())
+        let mut pinned = config.clone();
+        pinned.canonicalize_mounts(&self.paths)?;
+        pinned.save(&self.paths.config_file())
     }
 
     /// Persist `config.toml` after validating scalar fields only (for mount cleanup).

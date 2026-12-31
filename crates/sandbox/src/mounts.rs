@@ -8,9 +8,23 @@ use crate::provider::SandboxError;
 use std::fs;
 use std::path::Path;
 
+/// Validate and pin every mount's `host_path` to its approved canonical
+/// directory, rejecting duplicate canonical targets.
+pub(crate) fn canonicalize_mounts(mounts: &mut [MountSpec], paths: &SandboxPaths) -> Result<(), SandboxError> {
+    let mut seen_paths = std::collections::BTreeSet::new();
+    for mount in mounts {
+        let canonical = validate_mount(mount, paths)?;
+        if !seen_paths.insert(canonical.clone()) {
+            return Err(SandboxError::Config(format!("duplicate mount folder '{}'", canonical.display())));
+        }
+        mount.host_path = canonical;
+    }
+    Ok(())
+}
+
 /// Validate one mount against host security boundaries (never `/`, `$HOME`, or
-/// Yori's private key/state/config folders).
-pub fn validate_mount(mount: &MountSpec, paths: &SandboxPaths) -> Result<(), SandboxError> {
+/// Yori's private key/state/config folders), returning its canonical host path.
+pub fn validate_mount(mount: &MountSpec, paths: &SandboxPaths) -> Result<std::path::PathBuf, SandboxError> {
     if !is_safe_guest_name(&mount.guest_name) {
         return Err(SandboxError::Config(format!("invalid mount guest name '{}'", mount.guest_name)));
     }
@@ -26,7 +40,8 @@ pub fn validate_mount(mount: &MountSpec, paths: &SandboxPaths) -> Result<(), San
     if canonical.parent().is_none() {
         return Err(SandboxError::Config("refusing to mount filesystem root '/'".into()));
     }
-    reject_sensitive_paths(&canonical, paths)
+    reject_sensitive_paths(&canonical, paths)?;
+    Ok(canonical)
 }
 
 fn reject_sensitive_paths(canonical: &Path, paths: &SandboxPaths) -> Result<(), SandboxError> {

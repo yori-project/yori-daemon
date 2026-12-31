@@ -1,9 +1,4 @@
 //! Background authentication of an adopted running sandbox supervisor.
-//!
-//! Runs QUIC proof-of-possession without holding `worker_lock` so explicit
-//! user recovery actions (`Stop`, `Restart`, `ResetDisk`) can preempt slow
-//! unreachable-guest retries immediately, acquiring `worker_lock` only to
-//! revalidate and commit enrollment.
 
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
@@ -15,8 +10,7 @@ const ADOPTED_AUTH_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 
 impl Daemon {
     /// Authenticate a running supervisor adopted on daemon startup/refresh
-    /// before ever publishing `Phase::Running`. Coalesced per endpoint so
-    /// periodic observer ticks never pile up duplicate verification attempts.
+    /// before ever publishing `Phase::Running`.
     pub(super) async fn authenticate_adopted_running(
         self: Arc<Self>,
         generation: u64,
@@ -109,6 +103,9 @@ impl Daemon {
             return;
         }
         if let Err(err) = self.enroll_verified_candidate(mgr, req, candidate).await {
+            if err.to_string().contains("collides with an existing trusted device or member") {
+                self.sandbox.state.lock().unwrap().host_grant_warning_key = Some(candidate);
+            }
             self.apply_adopted_auth_error_locked(target, err);
         } else {
             self.sandbox.state.lock().unwrap().auth_retry_after = None;
@@ -134,10 +131,9 @@ impl Daemon {
 
     async fn handle_adopted_auth_error(&self, target: AdoptedTarget<'_>, err: anyhow::Error) {
         let _guard = self.sandbox.worker_lock.lock().await;
-        if self.ensure_sandbox_unsealed().is_err() {
-            return;
+        if self.ensure_sandbox_unsealed().is_ok() {
+            self.apply_adopted_auth_error_locked(target, err);
         }
-        self.apply_adopted_auth_error_locked(target, err);
     }
 
     fn apply_adopted_auth_error_locked(&self, target: AdoptedTarget<'_>, err: anyhow::Error) {
@@ -360,13 +356,17 @@ fn check_host_key_and_auth(
 }
 
 fn is_permanent_identity_conflict(msg: &str) -> bool {
-    msg.contains("guest key changed")
-        || msg.contains("failed key proof-of-possession")
-        || msg.contains("collides with")
-        || msg.contains("host's own device key")
-        || msg.contains("corrupt sandbox identity")
-        || msg.contains("without a verified identity.json")
-        || msg.contains("reset is pending")
+    [
+        "guest key changed",
+        "failed key proof-of-possession",
+        "collides with",
+        "host's own device key",
+        "corrupt sandbox identity",
+        "without a verified identity.json",
+        "reset is pending",
+    ]
+    .iter()
+    .any(|m| msg.contains(m))
 }
 
 #[derive(Clone, Copy)]

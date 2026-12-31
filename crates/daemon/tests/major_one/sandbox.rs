@@ -390,4 +390,18 @@ async fn add_mount_validates_expected_generation() {
     let ok =
         ask(&mut owner, Ask::AddMount { host_path: proj.0.display().to_string(), expected_generation: Some(1) }).await;
     assert!(matches!(ok, ServerMsg::Sandbox { reply: Reply::State(s), .. } if s.config.mounts.len() == 1));
+
+    // Once a Resetting intent is recorded for generation 1, mounting for generation 1 must be refused.
+    std::fs::write(
+        home.0.join("sandbox/instances/default/active.json"),
+        r#"{"schema":1,"format":"legacy-direct-boot","next_generation":2,"active_generation":1,"intent":{"kind":"resetting","generation":1,"public_key":null}}"#,
+    )
+    .unwrap();
+    let proj2 = Scratch::new();
+    let during_reset =
+        ask(&mut owner, Ask::AddMount { host_path: proj2.0.display().to_string(), expected_generation: Some(1) }).await;
+    assert!(
+        matches!(during_reset, ServerMsg::Error { ref message, .. } if message.contains("reset is in progress")),
+        "expected reset-in-progress error, got {during_reset:?}"
+    );
 }

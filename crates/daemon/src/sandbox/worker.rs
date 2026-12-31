@@ -3,10 +3,7 @@
 //! recovery.
 
 use super::recovery::ProgressRelay;
-use super::reset_state::{
-    commit_reset_intent, persist_operation_outcome, persist_operation_reservation, plan_reset_intent,
-    reset_completed_outcome,
-};
+use super::reset_state::{persist_operation_outcome, persist_operation_reservation};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use anyhow::{Context as _, Result, bail};
@@ -72,38 +69,57 @@ impl Daemon {
     }
 
     async fn do_sandbox_start(&self) -> Result<()> {
+        self.do_sandbox_start_with_image(None).await
+    }
+
+    async fn do_sandbox_start_with_image(&self, preverified: Option<BaseImageLayout>) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        let live_mgr = mgr.clone();
-        let has_live = tokio::task::spawn_blocking(move || live_mgr.has_live_supervisor()).await?;
-        let preverified_image = if has_live {
-            None
-        } else {
-            self.preflight_before_image_download(&mgr).await?;
-            self.ensure_base_image_blocking(mgr.clone()).await?
-        };
+        let preverified_image = self.resolve_start_image(&mgr, preverified).await?;
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
-        let cfg = self.load_latest_config_for_mutation(&mgr).await?;
-        let needs_persist = !mgr.paths().config_file().is_file()
-            || matches!(SandboxConfig::load_strict_detailed(&mgr.paths().config_file()), Ok(Some((_, false))));
-        if needs_persist {
-            self.save_config_checked(&mgr, cfg.clone()).await?;
-        } else {
-            self.sandbox.state.lock().unwrap().config = cfg.clone();
-        }
+        let cfg = self.load_and_persist_start_config(&mgr).await?;
         let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr).await?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
-        let start_input = StartLaunchInput { cfg: cfg.clone(), host, preverified_image };
-        let status = self.run_start_blocking(mgr.clone(), start_input, cfg_guard).await?;
+        let status = self
+            .run_start_blocking(mgr.clone(), StartLaunchInput { cfg: cfg.clone(), host, preverified_image }, cfg_guard)
+            .await?;
         let spawned_new = status.spawned_new;
         let ctx = StartEnrollContext { cfg: &cfg, host_key: &host_key, expected_existing };
         if let Err(err) = self.verify_and_enroll_started(&mgr, ctx, status).await {
             return Err(self.stop_newly_spawned_on_error(&mgr, spawned_new, err).await);
         }
         self.patch_sandbox_enabled(&mgr, true).await
+    }
+
+    async fn resolve_start_image(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        preverified: Option<BaseImageLayout>,
+    ) -> Result<Option<BaseImageLayout>> {
+        let live_mgr = mgr.clone();
+        if tokio::task::spawn_blocking(move || live_mgr.has_live_supervisor()).await? {
+            return Ok(None);
+        }
+        if preverified.is_some() {
+            return Ok(preverified);
+        }
+        self.preflight_before_image_download(mgr).await?;
+        self.ensure_base_image_blocking(mgr.clone()).await
+    }
+
+    async fn load_and_persist_start_config(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
+        let cfg = self.load_latest_config_for_mutation(mgr).await?;
+        let needs_persist = !mgr.paths().config_file().is_file()
+            || matches!(SandboxConfig::load_strict_detailed(&mgr.paths().config_file()), Ok(Some((_, false))));
+        if needs_persist {
+            self.save_config_checked(mgr, cfg.clone()).await?;
+        } else {
+            self.sandbox.state.lock().unwrap().config = cfg.clone();
+        }
+        Ok(cfg)
     }
 
     async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<()> {
@@ -265,46 +281,16 @@ impl Daemon {
         Ok(())
     }
 
-    async fn do_sandbox_restart(&self) -> Result<()> {
+    pub(super) async fn do_sandbox_restart(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
         self.preflight_before_image_download(&mgr).await?;
+        let preverified = self.ensure_base_image_blocking(mgr.clone()).await?;
         self.do_sandbox_stop().await?;
-        self.do_sandbox_start().await
-    }
-
-    async fn do_sandbox_reset(&self, op_id: u64, expected_generation: Option<u64>) -> Result<()> {
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        if !mgr.is_supported() {
-            bail!("sandbox reset is not supported on this host");
-        }
-        let plan = plan_reset_intent(&mgr, expected_generation)?;
-        self.ensure_no_host_grants_for_reset(&plan.keys).await?;
-        self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;
-        self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Resetting, "Resetting sandbox disk…"));
-        let stop_mgr = mgr.clone();
-        tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
-        for key in plan.keys {
-            self.forget_sandbox_machine(key, plan.is_legacy).await?;
-        }
-        let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
-        self.ensure_sandbox_unsealed()?;
-        let outcome = reset_completed_outcome(op_id, save_err.as_ref());
-        let (wipe_mgr, expected) = (mgr.clone(), Some(plan.generation.unwrap_or(0)));
-        tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation_with_outcome(expected, Some(outcome)))
-            .await??;
-        let mut s = self.sandbox.state.lock().unwrap();
-        (s.authenticated, s.auth_failure, s.auth_failed_endpoint) = (None, None, None);
-        s.lifecycle_rev += 1;
-        drop(s);
-        if let Some(err) = save_err {
-            bail!("sandbox disk reset, but saving enabled=false failed: {err:#}");
-        }
-        Ok(())
+        self.do_sandbox_start_with_image(preverified).await
     }
 
     async fn do_sandbox_repair(&self) -> Result<()> {
@@ -375,11 +361,8 @@ impl Daemon {
 
     pub(super) fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
         let mut s = self.sandbox.state.lock().unwrap();
-        s.authenticated = None;
-        s.auth_failure = Some((phase.clone(), detail.clone()));
-        s.live.phase = phase;
-        s.live.detail = Some(detail);
-        s.live.endpoint = None;
+        (s.authenticated, s.auth_failure) = (None, Some((phase.clone(), detail.clone())));
+        (s.live.phase, s.live.detail, s.live.endpoint) = (phase, Some(detail), None);
         s.lifecycle_rev += 1;
         drop(s);
         self.sandbox.tell();

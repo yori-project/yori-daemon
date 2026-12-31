@@ -175,3 +175,136 @@ async fn failed_reset_is_not_silently_completed_on_daemon_restart() {
     ));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn resolved_host_grant_collision_clears_latched_failure_while_key_mismatch_stays() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-grant-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.add_device(sb_key, "conflicting-grant", yori_net::trust::Added::Pair, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.host_grant_warning_key = Some(sb_key);
+        s.migration_problems.push("sandbox key also has a host device or session-member grant".into());
+        s.auth_failed_endpoint = Some("1:127.0.0.1:41234:key".into());
+        s.auth_failure = Some((
+            yori_sandbox::SandboxPhase::IdentityMismatch,
+            "sandbox key collides with an existing trusted device or member".into(),
+        ));
+        s.live.phase = yori_sandbox::SandboxPhase::IdentityMismatch;
+    }
+    // Removing the grant must clear both the warning AND the latched collision endpoint so re-auth runs.
+    daemon
+        .write_trust(move |t| {
+            t.devices.retain(|d| d.key != sb_key);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    daemon.clear_resolved_host_grant_conflict();
+    {
+        let s = daemon.sandbox.state.lock().unwrap();
+        assert!(s.host_grant_warning_key.is_none());
+        assert!(s.auth_failed_endpoint.is_none() && s.auth_failure.is_none());
+        assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
+    }
+    // A genuine guest key mismatch must remain permanently latched even when a host grant clears.
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.host_grant_warning_key = Some(sb_key);
+        s.auth_failed_endpoint = Some("1:127.0.0.1:41234:key".into());
+        s.auth_failure = Some((
+            yori_sandbox::SandboxPhase::IdentityMismatch,
+            "sandbox guest key changed from persisted identity; use Reset disk".into(),
+        ));
+        s.live.phase = yori_sandbox::SandboxPhase::IdentityMismatch;
+    }
+    daemon.clear_resolved_host_grant_conflict();
+    {
+        let s = daemon.sandbox.state.lock().unwrap();
+        assert!(s.auth_failed_endpoint.is_some());
+        assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::IdentityMismatch);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn restart_fails_before_stopping_vm_when_base_image_verification_fails() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use yori_sandbox::{
+        BaseImageLayout, CloneOutcome, CloneTarget, HostIdentity, RecipeKind, SandboxConfig, SandboxError,
+        SandboxProvider, SandboxStatus,
+    };
+
+    struct FailingImageProvider {
+        stop_called: Arc<AtomicBool>,
+    }
+    impl SandboxProvider for FailingImageProvider {
+        fn recipe(&self) -> RecipeKind {
+            RecipeKind::MacOsVirtualization
+        }
+        fn is_supported(&self) -> bool {
+            true
+        }
+        fn status(&self) -> SandboxStatus {
+            SandboxStatus::off()
+        }
+        fn preflight_start(&self, _config: &SandboxConfig) -> Result<(), SandboxError> {
+            Ok(())
+        }
+        fn ensure_base_image_with_progress(
+            &self,
+            _on_progress: &mut dyn FnMut(yori_sandbox::SandboxProgress),
+        ) -> Result<Option<BaseImageLayout>, SandboxError> {
+            Err(SandboxError::ImageCorrupt("digest mismatch".into()))
+        }
+        fn start(&self, _config: &SandboxConfig, _host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn stop(&self) -> Result<SandboxStatus, SandboxError> {
+            self.stop_called.store(true, Ordering::SeqCst);
+            Ok(SandboxStatus::off())
+        }
+        fn reset(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
+            unreachable!()
+        }
+        fn clone_project(&self, _: &std::path::Path, _: &str, _: &CloneTarget) -> Result<CloneOutcome, SandboxError> {
+            unreachable!()
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-restart-img-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("sandbox")).unwrap();
+    let cfg_path = root.join("sandbox/config.toml");
+    std::fs::write(&cfg_path, "enabled = true\nnetwork = \"offline\"\n").unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let stop_called = Arc::new(AtomicBool::new(false));
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(FailingImageProvider { stop_called: stop_called.clone() }),
+    ));
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr);
+
+    let err = daemon.do_sandbox_restart().await.expect_err("corrupt image must abort restart before stop");
+    assert!(err.to_string().contains("digest mismatch"), "unexpected error: {err:#}");
+    assert!(!stop_called.load(Ordering::SeqCst), "restart must not stop working VM when base image fails");
+    assert!(std::fs::read_to_string(&cfg_path).unwrap().contains("enabled = true"));
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -156,11 +156,15 @@ pub(crate) fn canonicalize_and_validate_mounts(
     mounts
         .iter()
         .map(|m| {
-            let canon = fs::canonicalize(&m.host_path)
-                .map_err(|e| SandboxError::Config(format!("mount '{}' is inaccessible: {e}", m.host_path.display())))?;
-            let spec = MountSpec { host_path: canon, guest_name: m.guest_name.clone() };
-            crate::mounts::validate_mount(&spec, paths)?;
-            Ok(spec)
+            let canon = crate::mounts::validate_mount(m, paths)?;
+            if canon != m.host_path {
+                return Err(SandboxError::Config(format!(
+                    "mount '{}' now resolves to '{}'; remove and re-add the mount to confirm",
+                    m.host_path.display(),
+                    canon.display()
+                )));
+            }
+            Ok(MountSpec { host_path: canon, guest_name: m.guest_name.clone() })
         })
         .collect()
 }
@@ -173,14 +177,12 @@ pub(crate) fn verify_running_identity(
     timeout: Duration,
 ) -> Result<crate::identity::PersistedSandboxIdentity, SandboxError> {
     let persisted = load_verified_clone_identity(paths, state, target)?;
-    let sock = SandboxPaths::control_socket_in(dir);
-    let reply = send_request(&sock, &ControlRequest::Status, timeout)
+    let reply = send_request(&SandboxPaths::control_socket_in(dir), &ControlRequest::Status, timeout)
         .map_err(|_| SandboxError::NotRunning("start sandbox before cloning a project".into()))?;
     if !crate::macos_helper::is_vm_lock_held_in(dir) {
         return Err(SandboxError::NotRunning("sandbox supervisor does not hold vm.lock; refusing clone".into()));
     }
-    verify_live_clone_reply(&reply, state, target, &persisted)?;
-    Ok(persisted)
+    verify_live_clone_reply(&reply, state, target, &persisted).map(|()| persisted)
 }
 
 fn load_verified_clone_identity(
@@ -248,43 +250,15 @@ pub(crate) fn supervisor_matches_state(reply: &ControlResponse, state: &ActiveSt
     state.legacy_dir.is_some() && reply.protocol_version.unwrap_or(1) < 2
 }
 
-/// Remove all persisted files for `dir` (deleting `gen-<N>` or legacy files).
-pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
-    if !is_legacy {
-        return dir
-            .exists()
-            .then(|| fs::remove_dir_all(dir))
-            .transpose()
-            .map(|_| ())
-            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())));
-    }
-    for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
-        let p = dir.join(rel);
-        match fs::remove_file(&p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
-        }
-    }
-    remove_path_if_present(&dir.join("staging"))
-}
-
-fn remove_path_if_present(path: &Path) -> Result<(), SandboxError> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(SandboxError::Io(format!("inspect legacy sandbox path {}: {e}", path.display()))),
-    };
-    let res = if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
-    res.map_err(|e| SandboxError::Io(format!("remove legacy sandbox path {}: {e}", path.display())))
-}
-
 pub(crate) fn parse_clone_reply(reply: ControlResponse) -> Result<CloneOutcome, SandboxError> {
     if !reply.ok {
         let raw = reply.error.unwrap_or_else(|| "clone into sandbox failed".into());
         let safe = yori_net::name::shown_lines(&raw).replace('\n', " ");
-        let msg = if safe.trim().is_empty() { "clone into sandbox failed".into() } else { safe };
-        return Err(SandboxError::HelperFailed(msg));
+        return Err(SandboxError::HelperFailed(if safe.trim().is_empty() {
+            "clone into sandbox failed".into()
+        } else {
+            safe
+        }));
     }
     reply.clone_outcome().ok_or_else(|| SandboxError::HelperFailed("sandbox clone succeeded without guest path".into()))
 }
@@ -395,5 +369,5 @@ pub(crate) fn clear_reset_state(state: &mut ActiveState) {
 }
 pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
     let _vm_lock = crate::macos_helper::acquire_vm_lock_nonblocking_in(dir)?;
-    clear_generation_dir(dir, is_legacy)
+    crate::reset::clear_generation_dir(dir, is_legacy)
 }

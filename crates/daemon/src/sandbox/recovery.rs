@@ -176,6 +176,25 @@ impl Daemon {
         }
     }
 
+    pub(super) fn clear_resolved_host_grant_conflict(&self) {
+        let Some(k) = self.sandbox.state.lock().unwrap().host_grant_warning_key else { return };
+        if !self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false) {
+            return;
+        }
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.migration_problems.retain(|p| !p.contains("host device or session-member"));
+        s.host_grant_warning_key = None;
+        if s.auth_failure
+            .as_ref()
+            .is_some_and(|(_, m)| m.contains("collides with an existing trusted device or member"))
+        {
+            (s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None);
+            if s.live.phase == SandboxPhase::IdentityMismatch {
+                s.live.phase = SandboxPhase::Authenticating;
+            }
+        }
+    }
+
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
         let ResetRecovery { active, generation, public_key: key, extra_keys, orphan_only, reset_op } = reset;
         let is_legacy = active.legacy_dir.is_some();
@@ -227,12 +246,7 @@ impl Daemon {
         // `Some(0)` requires `active_generation == None` under `instance_lock`,
         // preventing an orphan-only sweep from deleting a newer active disk.
         let expected = Some(if active_matches { generation } else { 0 });
-        let m = mgr.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation_with_outcome(expected, completed))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|r| r.map_err(anyhow::Error::from))
-        {
+        if let Err(e) = self.wipe_generation_serialized(mgr, expected, completed).await {
             log!(self.config.log, "yori: sandbox reset recovery failed: {e:#}");
             return Err(e);
         }

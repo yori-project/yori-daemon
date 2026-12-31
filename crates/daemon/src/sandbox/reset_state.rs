@@ -198,6 +198,57 @@ impl Daemon {
         let plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
         self.ensure_no_host_grants_for_reset(&plan.keys).await
     }
+
+    pub(super) async fn do_sandbox_reset(&self, op_id: u64, expected_generation: Option<u64>) -> Result<()> {
+        self.ensure_sandbox_unsealed()?;
+        let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox reset is not supported on this host");
+        }
+        let plan = plan_reset_intent(&mgr, expected_generation)?;
+        self.ensure_no_host_grants_for_reset(&plan.keys).await?;
+        let cfg_guard = self.sandbox.config_lock.lock().await;
+        self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;
+        drop(cfg_guard);
+        self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
+            yori_sandbox::ProgressStage::Resetting,
+            "Resetting sandbox disk…",
+        ));
+        let stop_mgr = mgr.clone();
+        tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
+        for key in plan.keys {
+            self.forget_sandbox_machine(key, plan.is_legacy).await?;
+        }
+        let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
+        let outcome = reset_completed_outcome(op_id, save_err.as_ref());
+        self.wipe_generation_serialized(&mgr, Some(plan.generation.unwrap_or(0)), Some(outcome)).await?;
+        let mut s = self.sandbox.state.lock().unwrap();
+        (s.authenticated, s.auth_failure, s.auth_failed_endpoint) = (None, None, None);
+        s.lifecycle_rev += 1;
+        drop(s);
+        if let Some(err) = save_err {
+            bail!("sandbox disk reset, but saving enabled=false failed: {err:#}");
+        }
+        Ok(())
+    }
+
+    pub(super) async fn wipe_generation_serialized(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        expected: Option<u64>,
+        outcome: Option<OperationOutcome>,
+    ) -> Result<()> {
+        let _cfg_guard = self.sandbox.config_lock.lock().await;
+        let (wipe_mgr, me) = (mgr.clone(), self.me.clone());
+        tokio::task::spawn_blocking(move || {
+            let d = me.upgrade().ok_or_else(|| anyhow::anyhow!("the daemon is restarting; try again in a moment"))?;
+            d.sandbox.commit_disk_if_unsealed(|| {
+                wipe_mgr.wipe_stopped_generation_with_outcome(expected, outcome).map_err(anyhow::Error::from)
+            })
+        })
+        .await??;
+        Ok(())
+    }
 }
 
 pub(super) fn reset_completed_outcome(op_id: u64, save_err: Option<&anyhow::Error>) -> OperationOutcome {

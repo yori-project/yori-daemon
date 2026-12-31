@@ -26,8 +26,6 @@ impl SandboxManager {
             return self.wipe_orphaned_generations(completed);
         };
         if generation_mismatch(expected_generation, state.active_generation) {
-            state.intent = None;
-            state.save(&self.paths.active_state_file())?;
             return Err(SandboxError::Config(
                 "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
             ));
@@ -130,4 +128,35 @@ fn apply_completed_outcome(state: &mut ActiveState, completed: Option<OperationO
         state.next_operation_id = state.next_operation_id.max(outcome.id + 1);
         state.last_operation = Some(outcome);
     }
+}
+
+/// Remove all persisted files for `dir` (deleting `gen-<N>` or legacy files).
+pub(crate) fn clear_generation_dir(dir: &std::path::Path, is_legacy: bool) -> Result<(), SandboxError> {
+    if !is_legacy {
+        return dir
+            .exists()
+            .then(|| std::fs::remove_dir_all(dir))
+            .transpose()
+            .map(|_| ())
+            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())));
+    }
+    for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
+        let p = dir.join(rel);
+        match std::fs::remove_file(&p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
+        }
+    }
+    remove_path_if_present(&dir.join("staging"))
+}
+
+fn remove_path_if_present(path: &std::path::Path) -> Result<(), SandboxError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(SandboxError::Io(format!("inspect legacy sandbox path {}: {e}", path.display()))),
+    };
+    let res = if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+    res.map_err(|e| SandboxError::Io(format!("remove legacy sandbox path {}: {e}", path.display())))
 }

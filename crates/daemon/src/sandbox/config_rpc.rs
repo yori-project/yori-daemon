@@ -51,15 +51,15 @@ impl Daemon {
         let me = self.me.clone();
         let saved = tokio::task::spawn_blocking(move || {
             let mut next = next;
-            ensure_unsealed_daemon(&me)?;
-            if let Some(want) = expected_generation {
-                let actual = m.inspect_active_state()?.active_generation.unwrap_or(0);
-                if actual != want {
-                    anyhow::bail!("sandbox generation changed; refresh and retry mounting");
-                }
-            }
+            let d = ensure_unsealed_daemon(&me)?;
+            ensure_generation_for_mount(&m, expected_generation)?;
             next.add_mount(PathBuf::from(host_path), m.paths())?;
-            validate_and_commit_config(&me, &m, next)
+            next.canonicalize_mounts(m.paths())?;
+            d.sandbox.commit_disk_if_unsealed(|| {
+                ensure_generation_for_mount(&m, expected_generation)?;
+                m.save_config_scalars_only(&next).map_err(anyhow::Error::from)
+            })?;
+            Ok::<_, anyhow::Error>(next)
         })
         .await??;
         self.finish_saved_config(&mgr, saved).await;
@@ -216,13 +216,25 @@ fn ensure_unsealed_daemon(me: &Weak<Daemon>) -> Result<Arc<Daemon>> {
     Ok(d)
 }
 
+fn ensure_generation_for_mount(mgr: &SandboxManager, expected: Option<u64>) -> Result<()> {
+    let Some(want) = expected else { return Ok(()) };
+    let active = mgr.inspect_active_state()?;
+    if matches!(active.intent, Some(yori_sandbox::LifecycleIntent::Resetting { .. })) {
+        anyhow::bail!("sandbox reset is in progress; wait for reset to finish before mounting");
+    }
+    if active.active_generation.unwrap_or(0) != want {
+        anyhow::bail!("sandbox generation changed; refresh and retry mounting");
+    }
+    Ok(())
+}
+
 fn validate_and_commit_config(
     me: &Weak<Daemon>,
     mgr: &Arc<SandboxManager>,
-    next: SandboxConfig,
+    mut next: SandboxConfig,
 ) -> Result<SandboxConfig> {
     let d = ensure_unsealed_daemon(me)?;
-    next.validate(mgr.paths())?;
+    next.canonicalize_mounts(mgr.paths())?;
     d.sandbox.commit_disk_if_unsealed(|| mgr.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
     Ok(next)
 }

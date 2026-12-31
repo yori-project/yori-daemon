@@ -245,3 +245,7 @@ fn legacy_uses_manual_resources(legacy_cfg: &Path, cfg: &SandboxConfig) -> bool 
         .is_some_and(|tbl| tbl.contains_key("resource_mode"));
     !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB)
 }
+
+#[cfg(test)]
+#[path = "migration_tests.rs"]
+mod tests;

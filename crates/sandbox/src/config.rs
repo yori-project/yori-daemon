@@ -313,33 +313,36 @@ impl SandboxConfig {
         if self.mounts.len() > MAX_MOUNTS {
             return Err(SandboxError::Config(format!("at most {MAX_MOUNTS} project mounts allowed")));
         }
-        let mut seen_names = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for mount in &self.mounts {
-            if !seen_names.insert(mount.guest_name.clone()) {
+            if !seen.insert(&mount.guest_name) {
                 return Err(SandboxError::Config(format!("duplicate mount name '{}'", mount.guest_name)));
             }
         }
         Ok(())
     }
 
-    /// Validate mounts and resource limits against host paths at every boundary
-    /// (loaded files, RPC mutations, and provider launches).
+    /// Validate mounts and resource limits against host paths.
     pub fn validate(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
         self.validate_scalars()?;
-        for mount in &self.mounts {
-            validate_mount(mount, paths)?;
-        }
-        Ok(())
+        self.mounts.iter().try_for_each(|m| validate_mount(m, paths).map(|_| ()))
     }
 
-    /// Build a validated [`MountSpec`] from a host directory path, deriving a
-    /// safe unique guest folder name.
+    /// Validate and pin every mount's `host_path` to its canonical directory.
+    pub fn canonicalize_mounts(&mut self, paths: &SandboxPaths) -> Result<(), SandboxError> {
+        self.validate_scalars()?;
+        crate::mounts::canonicalize_mounts(&mut self.mounts, paths)
+    }
+
+    /// Build a validated [`MountSpec`] pinned to the canonical host directory.
     pub fn add_mount(&mut self, host_path: PathBuf, paths: &SandboxPaths) -> Result<MountSpec, SandboxError> {
-        let base_name = derive_safe_name(&host_path)?;
-        let guest_name = unique_guest_name(&base_name, &self.mounts);
-        let spec = MountSpec { host_path, guest_name };
-        validate_mount(&spec, paths)?;
-        if self.mounts.iter().any(|m| m.host_path == spec.host_path) {
+        let guest_name = unique_guest_name(&derive_safe_name(&host_path)?, &self.mounts);
+        let canonical = validate_mount(&MountSpec { host_path, guest_name: guest_name.clone() }, paths)?;
+        let spec = MountSpec { host_path: canonical, guest_name };
+        let dup = self.mounts.iter().any(|m| {
+            m.host_path == spec.host_path || fs::canonicalize(&m.host_path).ok().as_deref() == Some(&*spec.host_path)
+        });
+        if dup {
             return Err(SandboxError::Config("that project folder is already mounted".into()));
         }
         if self.mounts.len() >= MAX_MOUNTS {
@@ -353,7 +356,6 @@ impl SandboxConfig {
     pub fn remove_mount(&mut self, guest_name: &str) -> bool {
         self.remove_mount_matching(guest_name, None)
     }
-
     /// Remove a mount by guest name, optionally requiring its host path to match.
     pub fn remove_mount_matching(&mut self, guest_name: &str, expected_host_path: Option<&str>) -> bool {
         let before = self.mounts.len();
@@ -378,18 +380,15 @@ fn clamp_int(value: &toml::Table, key: &str, min: i64, max: i64, problems: &mut 
 
 fn parse_mount_entry(item: &toml::Value, mounts: &mut Vec<MountSpec>, problems: &mut Vec<String>) {
     let Some(table) = item.as_table() else {
-        problems.push("sandbox.toml: mount entry must be a table".into());
-        return;
+        return problems.push("sandbox.toml: mount entry must be a table".into());
     };
     let (Some(host_path), Some(guest_name)) =
         (table.get("host_path").and_then(toml::Value::as_str), table.get("guest_name").and_then(toml::Value::as_str))
     else {
-        problems.push("sandbox.toml: mount entry missing host_path or guest_name".into());
-        return;
+        return problems.push("sandbox.toml: mount entry missing host_path or guest_name".into());
     };
     if !is_safe_guest_name(guest_name) {
-        problems.push(format!("sandbox.toml: ignoring unsafe mount guest_name '{guest_name}'"));
-        return;
+        return problems.push(format!("sandbox.toml: ignoring unsafe mount guest_name '{guest_name}'"));
     }
     mounts.push(MountSpec { host_path: PathBuf::from(host_path), guest_name: guest_name.into() });
 }

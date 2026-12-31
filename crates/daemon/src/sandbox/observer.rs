@@ -71,15 +71,16 @@ impl Daemon {
 
     fn should_poll_supervisor(&self) -> bool {
         let s = self.sandbox.state.lock().unwrap();
+        let active_phase = matches!(
+            s.live.phase,
+            SandboxPhase::Running
+                | SandboxPhase::Starting
+                | SandboxPhase::Authenticating
+                | SandboxPhase::Stopping
+                | SandboxPhase::SupervisorUnreachable
+        );
         !s.busy
-            && matches!(
-                s.live.phase,
-                SandboxPhase::Running
-                    | SandboxPhase::Starting
-                    | SandboxPhase::Authenticating
-                    | SandboxPhase::Stopping
-                    | SandboxPhase::SupervisorUnreachable
-            )
+            && (active_phase || (s.live.phase == SandboxPhase::IdentityMismatch && s.host_grant_warning_key.is_some()))
     }
 
     pub(super) async fn refresh_sandbox_from(&self, mgr: &Arc<SandboxManager>) {
@@ -132,11 +133,9 @@ impl Daemon {
             if s.authenticated.as_ref() != Some(expected) {
                 false
             } else {
-                s.authenticated = None;
-                s.last_live_verified = None;
-                s.verified = None;
-                s.live.phase = SandboxPhase::Authenticating;
-                s.live.detail = Some(format!("sandbox guest re-verification failed: {err:#}"));
+                (s.authenticated, s.last_live_verified, s.verified) = (None, None, None);
+                (s.live.phase, s.live.detail) =
+                    (SandboxPhase::Authenticating, Some(format!("sandbox guest re-verification failed: {err:#}")));
                 s.lifecycle_rev += 1;
                 true
             }
@@ -147,6 +146,7 @@ impl Daemon {
     }
 
     pub(super) async fn refresh_sandbox_snapshot(&self, mgr: &Arc<SandboxManager>) -> Option<(u64, SandboxEndpoint)> {
+        self.clear_resolved_host_grant_conflict();
         let (config_rev, lifecycle_rev) = {
             let s = self.sandbox.state.lock().unwrap();
             (s.config_rev, s.lifecycle_rev)
@@ -180,12 +180,6 @@ impl Daemon {
             .map(|a| a.public_key);
         let has_mounts = !loaded.config.mounts.is_empty();
         let adopt = self.apply_refreshed_state(loaded, current_host_key, trust_matches_key);
-        let warn_key = self.sandbox.state.lock().unwrap().host_grant_warning_key;
-        if warn_key.is_some_and(|k| self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false)) {
-            let mut s = self.sandbox.state.lock().unwrap();
-            s.migration_problems.retain(|p| !p.contains("host device or session-member"));
-            s.host_grant_warning_key = None;
-        }
         if has_mounts {
             self.spawn_mount_diagnostics_probe(mgr.clone());
         }
@@ -254,9 +248,10 @@ impl Daemon {
         {
             return true;
         }
-        s.manager.as_ref().is_some_and(
-            |mgr| matches!(s.active.load_identity(mgr.paths()), IdentityLoad::Valid(id) if id.public_key == key_str),
-        )
+        if let Some(m) = s.manager.as_ref() {
+            return matches!(s.active.load_identity(m.paths()), IdentityLoad::Valid(id) if id.public_key == key_str);
+        }
+        false
     }
 
     pub(crate) fn invalidate_sandbox_auth_for_key(&self, key: &yori_net::PublicKey) {
