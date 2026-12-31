@@ -245,6 +245,15 @@ pub struct CloneTarget {
     pub udp_addr: String,
 }
 
+/// Parameters for [`SandboxProvider::start_prepared_with_progress`], allowing
+/// a pre-verified base image layout to be reused without hashing the rootfs twice.
+#[derive(Debug, Clone, Copy)]
+pub struct StartRequest<'a> {
+    pub config: &'a SandboxConfig,
+    pub host: &'a HostIdentity,
+    pub base_image: Option<&'a crate::image::BaseImageLayout>,
+}
+
 /// Callback invoked right before transferring a packaged clone bundle to the guest.
 pub type CloneTransferCheck = dyn Fn() -> Result<(), SandboxError> + Sync;
 
@@ -299,14 +308,20 @@ pub trait SandboxProvider: Send + Sync {
     /// Inspect live VM status without launching anything.
     fn status(&self) -> SandboxStatus;
 
+    /// True when an active supervisor is already running or holding `vm.lock`
+    /// so starting can reconnect offline without resolving the base image.
+    fn has_live_supervisor(&self) -> bool {
+        false
+    }
+
     /// Ensure the signed base image is present and verified locally (downloading
     /// if missing) before taking config locks to launch a VM.
     fn ensure_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
-    ) -> Result<(), SandboxError> {
+    ) -> Result<Option<crate::image::BaseImageLayout>, SandboxError> {
         let _ = on_progress;
-        Ok(())
+        Ok(None)
     }
 
     /// Boot the sandbox (or reconnect to an already-running supervisor).
@@ -321,6 +336,15 @@ pub trait SandboxProvider: Send + Sync {
     ) -> Result<SandboxStatus, SandboxError> {
         let _ = on_progress;
         self.start(config, host)
+    }
+
+    /// Boot the sandbox using an optional pre-verified base image layout.
+    fn start_prepared_with_progress(
+        &self,
+        req: StartRequest<'_>,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        self.start_with_progress(req.config, req.host, on_progress)
     }
 
     /// Gracefully shut down the sandbox VM.

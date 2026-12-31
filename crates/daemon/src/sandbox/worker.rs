@@ -9,8 +9,8 @@ use anyhow::{Context as _, Result, bail};
 use std::sync::Arc;
 use yori_net::{DeviceKey, PublicKey};
 use yori_sandbox::{
-    HostIdentity, LifecycleIntent, OperationKind, OperationOutcome, ProgressStage, SandboxConfig, SandboxManager,
-    SandboxPhase, SandboxProgress, SandboxStatus,
+    BaseImageLayout, HostIdentity, LifecycleIntent, OperationKind, OperationOutcome, ProgressStage, SandboxConfig,
+    SandboxManager, SandboxPhase, SandboxProgress, SandboxStatus, StartRequest,
 };
 
 impl Daemon {
@@ -75,7 +75,9 @@ impl Daemon {
     async fn do_sandbox_start(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        self.ensure_base_image_blocking(mgr.clone()).await?;
+        let live_mgr = mgr.clone();
+        let has_live = tokio::task::spawn_blocking(move || live_mgr.has_live_supervisor()).await?;
+        let preverified_image = if has_live { None } else { self.ensure_base_image_blocking(mgr.clone()).await? };
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
         let cfg = self.load_latest_config_for_mutation(&mgr).await?;
         if !mgr.paths().config_file().is_file() {
@@ -85,7 +87,8 @@ impl Daemon {
         }
         let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr).await?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
-        let status = self.run_start_blocking(mgr.clone(), cfg.clone(), host, cfg_guard).await?;
+        let start_input = StartLaunchInput { cfg: cfg.clone(), host, preverified_image };
+        let status = self.run_start_blocking(mgr.clone(), start_input, cfg_guard).await?;
         let spawned_new = status.spawned_new;
         let ctx = StartEnrollContext { cfg: &cfg, host_key: &host_key, expected_existing };
         if let Err(err) = self.verify_and_enroll_started(&mgr, ctx, status).await {
@@ -160,7 +163,7 @@ impl Daemon {
         Ok((expected_existing, host_key, host))
     }
 
-    async fn ensure_base_image_blocking(&self, mgr: Arc<SandboxManager>) -> Result<()> {
+    async fn ensure_base_image_blocking(&self, mgr: Arc<SandboxManager>) -> Result<Option<BaseImageLayout>> {
         let me = self.me.clone();
         tokio::task::spawn_blocking(move || {
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
@@ -189,8 +192,7 @@ impl Daemon {
     async fn run_start_blocking(
         &self,
         mgr: Arc<SandboxManager>,
-        cfg: SandboxConfig,
-        host: HostIdentity,
+        input: StartLaunchInput,
         cfg_guard: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<SandboxStatus> {
         let me = self.me.clone();
@@ -200,7 +202,9 @@ impl Daemon {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
             let mut relay = ProgressRelay::new(me);
-            mgr.start_with_progress(&cfg, &host, &mut |progress| {
+            let req =
+                StartRequest { config: &input.cfg, host: &input.host, base_image: input.preverified_image.as_ref() };
+            mgr.start_prepared_with_progress(req, &mut |progress| {
                 // Release `config_lock` as soon as `launch.json` has been written
                 // and `yori-vm` spawned so concurrent config edits aren't blocked
                 // across the 60s boot wait.
@@ -335,6 +339,12 @@ impl Daemon {
     }
 }
 
+struct StartLaunchInput {
+    cfg: SandboxConfig,
+    host: HostIdentity,
+    preverified_image: Option<BaseImageLayout>,
+}
+
 struct StartEnrollContext<'a> {
     cfg: &'a SandboxConfig,
     host_key: &'a DeviceKey,
@@ -372,7 +382,9 @@ async fn persist_operation_reservation(
 fn load_active_for_operation(mgr: &SandboxManager, kind: OperationKind) -> Result<yori_sandbox::ActiveState> {
     match mgr.active_state() {
         Ok(a) => Ok(a),
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::ResetDisk => {
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_))
+            if kind == OperationKind::ResetDisk && !mgr.paths().active_state_file().exists() =>
+        {
             if !mgr.is_supported() {
                 bail!("sandbox reset is not supported on this host");
             }

@@ -19,6 +19,9 @@ pub const MANIFEST_COMMENT_PREFIX: &str = "yori-sandbox-manifest:";
 /// Explicit dev opt-in to accept unsigned locally built base images.
 pub const ALLOW_UNSIGNED_ENV: &str = "YORI_SANDBOX_ALLOW_UNSIGNED";
 /// Minimum base image version carrying user-local `yori` migration and vsock clock sync.
+/// Newer `0.3.0-debian12` images built from `v0.3.0` also emit `/proc/meminfo`
+/// stats and reconcile rotated host keys; `0.2.0-debian12` remains accepted
+/// while `sandbox-image-v2` is the default download and degrades gracefully.
 pub const MIN_BASE_IMAGE_VERSION: &str = "0.2.0-debian12";
 
 /// Digests and filenames of a verified Linux ARM64 base image.

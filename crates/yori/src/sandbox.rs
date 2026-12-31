@@ -60,8 +60,13 @@ async fn run_status(client: &Client, json: bool) -> Result<()> {
 async fn run_action(client: &Client, op: OperationKind) -> Result<()> {
     let mut news = client.watch_sandbox().await?;
     let mut conn = client.connection();
-    let _ = news.next().await;
-    let op_id = client.sandbox_action(op).await?;
+    let initial = news.next().await;
+    let op_id = if op == OperationKind::ResetDisk {
+        let expected_gen = initial.as_ref().and_then(|s| s.generation);
+        client.sandbox_action_for_generation(op, expected_gen).await?
+    } else {
+        client.sandbox_action(op).await?
+    };
     wait_for_operation(&mut news, &mut conn, op_id).await
 }
 

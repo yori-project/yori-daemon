@@ -179,6 +179,29 @@ impl ActiveState {
         IdentityLoad::Valid(id)
     }
 
+    /// Validate an active generation for starting, allocating one if absent,
+    /// checking that enrolled generations still have a disk, and persisting
+    /// `LifecycleIntent::Starting`.
+    pub fn prepare_starting_generation(&mut self, paths: &SandboxPaths) -> Result<(u64, PathBuf), SandboxError> {
+        let generation = self.active_generation.unwrap_or_else(|| self.allocate_generation());
+        let dir = self.active_dir(paths).unwrap_or_else(|| paths.generation_dir(generation));
+        let disk_exists = SandboxPaths::disk_image_in(&dir).is_file();
+        if self.enrolled_public_key.is_some() && !disk_exists {
+            return Err(SandboxError::RecoveryRequired(
+                "sandbox disk for enrolled generation is missing; run Reset disk to recreate safely".into(),
+            ));
+        }
+        let already_fresh = self.enrolled_public_key.is_none()
+            && matches!(
+                self.intent,
+                Some(LifecycleIntent::Starting { generation: g, fresh_generation: true }) if g == generation
+            );
+        let fresh_generation = already_fresh || !disk_exists;
+        self.intent = Some(LifecycleIntent::Starting { generation, fresh_generation });
+        self.save(&paths.active_state_file())?;
+        Ok((generation, dir))
+    }
+
     /// Save the verified identity for the active generation.
     pub fn save_identity(&self, paths: &SandboxPaths, id: &PersistedSandboxIdentity) -> Result<(), SandboxError> {
         let Some(dir) = self.active_dir(paths) else {
@@ -187,6 +210,55 @@ impl ActiveState {
         let target = if self.legacy_dir.is_some() { dir.join("state.json") } else { dir.join("identity.json") };
         save_persisted_identity_at(&target, id)
     }
+}
+
+/// Verify `state` has no unfinished reset intent or corrupt persisted identity before starting.
+pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
+    if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
+        return Err(SandboxError::RecoveryRequired(
+            "previous sandbox disk reset did not finish; run Reset disk to complete recovery".into(),
+        ));
+    }
+    if let IdentityLoad::Corrupt(why) = state.load_identity(paths) {
+        return Err(SandboxError::Config(format!("corrupt sandbox identity ({why}); use Reset disk")));
+    }
+    Ok(())
+}
+
+/// True when any active or orphaned generation directory currently holds `disk.img`.
+pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
+    if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| SandboxPaths::disk_image_in(&d).is_file()) {
+        return true;
+    }
+    find_existing_generations(&paths.instance_root())
+        .into_iter()
+        .any(|g| SandboxPaths::disk_image_in(&paths.generation_dir(g)).is_file())
+}
+
+/// Surface `IdentityMismatch` when a disk exists outside first-boot without `identity.json`.
+pub(crate) fn check_disk_identity_status(
+    state: &ActiveState,
+    paths: &SandboxPaths,
+    disk_exists: bool,
+) -> Option<crate::provider::SandboxStatus> {
+    (disk_exists && !is_fresh_first_boot(state) && matches!(state.load_identity(paths), IdentityLoad::Missing)).then(
+        || {
+            crate::provider::SandboxStatus::with_phase(
+                crate::provider::SandboxPhase::IdentityMismatch,
+                "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely",
+            )
+        },
+    )
+}
+
+/// True when `state` is in its first-boot window before `identity.json` exists.
+pub(crate) fn is_fresh_first_boot(state: &ActiveState) -> bool {
+    state.enrolled_public_key.is_none()
+        && matches!(
+            state.intent,
+            Some(LifecycleIntent::Starting { generation, fresh_generation: true })
+            if state.active_generation == Some(generation)
+        )
 }
 
 /// Scan `instance_root` for any existing `gen-<N>` directories (sorted).
@@ -238,8 +310,8 @@ fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> R
     if permitted.as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {
         return Ok(());
     }
-    Err(SandboxError::RecoveryRequired(
-        "persisted legacy sandbox path does not belong to this home; refusing to touch external installation".into(),
+    Err(SandboxError::Config(
+        "persisted legacy sandbox path does not belong to this home; restore YORI_APP_HOME or inspect active.json before resetting".into(),
     ))
 }
 

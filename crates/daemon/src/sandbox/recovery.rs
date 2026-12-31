@@ -302,7 +302,7 @@ pub(super) fn record_reset_intent(
 ) -> Result<(Option<u64>, bool, Vec<yori_net::PublicKey>)> {
     let mut active = match mgr.active_state() {
         Ok(a) => a,
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) => {
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if !mgr.paths().active_state_file().exists() => {
             if expected_generation.is_some() {
                 bail!("sandbox generation changed; refresh and retry Reset disk");
             }

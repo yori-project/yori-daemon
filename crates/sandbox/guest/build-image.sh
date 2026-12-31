@@ -106,7 +106,7 @@ r_sha="$(sha "$out_dir/rootfs.img")"
 
 cat > "$out_dir/manifest.json" <<EOF
 {
-  "version": "0.2.0-debian12",
+  "version": "0.3.0-debian12",
   "arch": "aarch64",
   "kernel": "vmlinux",
   "kernel_sha256": "$k_sha",

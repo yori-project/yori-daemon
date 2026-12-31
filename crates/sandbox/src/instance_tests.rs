@@ -112,7 +112,7 @@ fn rejects_copied_active_json_pointing_at_foreign_legacy_dir() {
     state.save(&scratch_paths.active_state_file()).unwrap();
 
     let err = ensure_migrated_state(&scratch_paths, |_| false).expect_err("foreign legacy_dir must be rejected");
-    assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
+    assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);
 }
 

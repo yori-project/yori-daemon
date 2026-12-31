@@ -133,6 +133,7 @@ pub fn locate_helper_for(updater_dir: Option<&Path>, yori_home: &Path) -> Result
 }
 
 pub(crate) struct SpawnedHelper {
+    pid: u32,
     exit_code: std::sync::Arc<std::sync::Mutex<Option<i32>>>,
     stderr_log: PathBuf,
 }
@@ -148,6 +149,31 @@ impl SpawnedHelper {
             Some(format!("sandbox supervisor exited early (code {code})"))
         } else {
             Some(format!("sandbox supervisor exited early (code {code}): {diag}"))
+        }
+    }
+
+    /// Terminate this newly spawned supervisor if it has not already exited,
+    /// using the reaper-guarded PID so a failed fresh boot never leaves an
+    /// orphan VM running.
+    pub(crate) fn terminate_if_running(&self) {
+        if self.exit_code.lock().unwrap().is_some() {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            // SAFETY: `self.pid` has not been reaped yet (`exit_code` is `None`
+            // while the reaper thread holds `Child`), so the PID cannot be reused.
+            let _ = unsafe { libc::kill(self.pid as libc::pid_t, libc::SIGTERM) };
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                if self.exit_code.lock().unwrap().is_some() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            if self.exit_code.lock().unwrap().is_none() {
+                let _ = unsafe { libc::kill(self.pid as libc::pid_t, libc::SIGKILL) };
+            }
         }
     }
 }
@@ -188,11 +214,12 @@ pub(crate) fn spawn_detached_helper(
     }
 
     let mut child = cmd.spawn().map_err(|e| SandboxError::HelperFailed(format!("launch {}: {e}", helper.display())))?;
+    let pid = child.id();
     let exit_code = std::sync::Arc::new(std::sync::Mutex::new(None));
     let slot = exit_code.clone();
     let _ = thread::Builder::new().name("yori-vm-reaper".into()).spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
         *slot.lock().unwrap() = Some(code);
     });
-    Ok(SpawnedHelper { exit_code, stderr_log: stderr_log.to_path_buf() })
+    Ok(SpawnedHelper { pid, exit_code, stderr_log: stderr_log.to_path_buf() })
 }

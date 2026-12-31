@@ -306,3 +306,27 @@ async fn reset_disk_with_stale_expected_generation_is_rejected() {
     );
     assert!(gen2.join("disk.img").is_file(), "gen-2 disk must remain untouched");
 }
+
+#[tokio::test]
+async fn reset_disk_preserves_existing_active_json_when_legacy_dir_is_foreign() {
+    let home = Scratch::new();
+    let foreign = Scratch::new();
+    let inst_root = home.0.join("sandbox/instances/default");
+    std::fs::create_dir_all(&inst_root).unwrap();
+    let active_json = inst_root.join("active.json");
+    let raw = serde_json::json!({
+        "schema": 1,
+        "format": "legacy-direct-boot",
+        "next_generation": 4,
+        "active_generation": 3,
+        "legacy_dir": foreign.0,
+    })
+    .to_string();
+    std::fs::write(&active_json, &raw).unwrap();
+
+    let daemon = daemon_in(&home).await;
+    let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let reply = ask(&mut owner, Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None }).await;
+    assert!(matches!(reply, ServerMsg::Error { .. }), "foreign legacy_dir must refuse reset: {reply:?}");
+    assert_eq!(std::fs::read_to_string(&active_json).unwrap(), raw, "active.json must not be overwritten");
+}

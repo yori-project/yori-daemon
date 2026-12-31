@@ -58,6 +58,7 @@ pub(super) struct SandboxRuntime {
     live: SandboxStatus,
     verified: Option<(String, String)>,
     authenticated: Option<AuthenticatedEndpoint>,
+    last_live_verified: Option<std::time::Instant>,
     auth_failure: Option<(SandboxPhase, String)>,
     auth_in_flight: Option<String>,
     auth_failed_endpoint: Option<String>,
@@ -85,6 +86,7 @@ impl Default for Sandbox {
                 live: SandboxStatus::off(),
                 verified: None,
                 authenticated: None,
+                last_live_verified: None,
                 auth_failure: None,
                 auth_in_flight: None,
                 auth_failed_endpoint: None,
@@ -165,6 +167,7 @@ impl Daemon {
         self.recover_sandbox_intent(&mgr).await;
         self.reconcile_legacy_sandbox_classification(&mgr).await;
         self.refresh_sandbox_from(&mgr).await;
+        self.ensure_supervisor_observer();
         Ok(())
     }
 
@@ -272,14 +275,16 @@ impl Daemon {
         host_path: String,
         project_name: Option<String>,
     ) -> Result<ServerMsg> {
+        // Bind to the live authenticated endpoint BEFORE waiting on `worker_lock`
+        // so a clone issued before or during a VM replacement never lands on the
+        // replacement VM.
+        let initial = self.authenticated_clone_target()?;
         let _guard = self.sandbox.worker_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
-        let (auth_expected, target) = self.authenticated_clone_target()?;
+        let (auth_expected, target) = self.revalidate_clone_target(&initial).await?;
         let mgr = self.sandbox_manager()?;
         let me = self.me.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            let verify_host = move || verify_clone_host_auth(&me, &auth_expected);
+            let verify_host = move || observer::verify_clone_host_auth(&me, &auth_expected);
             verify_host().map_err(anyhow::Error::from)?;
             mgr.clone_project_checked(Path::new(&host_path), project_name.as_deref(), &target, &verify_host)
                 .map_err(anyhow::Error::from)
@@ -288,10 +293,32 @@ impl Daemon {
         Ok(ServerMsg::Sandbox { id, reply: Reply::Cloned { guest_path: outcome.guest_path, method: outcome.method } })
     }
 
+    async fn revalidate_clone_target(
+        &self,
+        initial: &(AuthenticatedEndpoint, yori_sandbox::CloneTarget),
+    ) -> Result<(AuthenticatedEndpoint, yori_sandbox::CloneTarget)> {
+        self.not_handing_over()?;
+        self.ensure_sandbox_unsealed()?;
+        let current = self.authenticated_clone_target()?;
+        if current != *initial {
+            bail!("sandbox endpoint changed while waiting to clone; retry");
+        }
+        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
+        if let Err(err) = trust::verify_guest_quic_once(host_key, &current.1.udp_addr, current.0.public_key).await {
+            self.invalidate_stale_guest_auth(&current.0, &err);
+            return Err(err);
+        }
+        self.sandbox.state.lock().unwrap().last_live_verified = Some(std::time::Instant::now());
+        Ok(current)
+    }
+
     fn authenticated_clone_target(&self) -> Result<(AuthenticatedEndpoint, yori_sandbox::CloneTarget)> {
         let live_host_key =
             self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?.public();
         let s = self.sandbox.state.lock().unwrap();
+        if s.busy {
+            bail!("cannot clone while a sandbox lifecycle operation is in progress");
+        }
         let auth = s.authenticated.as_ref().ok_or_else(|| {
             anyhow::anyhow!("sandbox identity is not authenticated yet; start sandbox before cloning")
         })?;
@@ -339,30 +366,6 @@ impl Daemon {
         }
         Ok(())
     }
-}
-
-fn verify_clone_host_auth(
-    me: &std::sync::Weak<Daemon>,
-    expected: &AuthenticatedEndpoint,
-) -> std::result::Result<(), yori_sandbox::SandboxError> {
-    let Some(d) = me.upgrade() else {
-        return Err(yori_sandbox::SandboxError::HelperFailed("daemon stopped".into()));
-    };
-    if d.sandbox.is_sealed() {
-        return Err(yori_sandbox::SandboxError::HelperFailed("the daemon is restarting; try again in a moment".into()));
-    }
-    let current_key = d
-        .identity
-        .device_key()
-        .map_err(|e| yori_sandbox::SandboxError::Config(format!("host key unavailable: {e}")))?
-        .public();
-    let still_authed = d.sandbox.state.lock().unwrap().authenticated.as_ref() == Some(expected);
-    if current_key != expected.host_key || !still_authed {
-        return Err(yori_sandbox::SandboxError::Config(
-            "host device key or sandbox authentication changed during packaging; aborting clone".into(),
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn same_snapshot(a: &ProtoState, b: &ProtoState) -> bool {

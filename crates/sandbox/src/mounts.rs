@@ -38,11 +38,8 @@ fn reject_sensitive_paths(canonical: &Path, paths: &SandboxPaths) -> Result<(), 
             "refusing to mount entire home directory; select a specific project folder".into(),
         ));
     }
-    let sensitive_dirs = std::iter::once(paths.yori_home.as_path())
-        .chain(paths.legacy_app_home.as_deref())
-        .chain(paths.legacy_config_home.as_deref());
-    for sensitive in sensitive_dirs {
-        let Ok(canon_sensitive) = fs::canonicalize(sensitive) else { continue };
+    for sensitive in collect_sensitive_dirs(paths) {
+        let Ok(canon_sensitive) = fs::canonicalize(&sensitive) else { continue };
         if canonical.starts_with(&canon_sensitive) || canon_sensitive.starts_with(canonical) {
             return Err(SandboxError::Config(
                 "refusing to mount a folder overlapping Yori's private keys or state".into(),
@@ -50,6 +47,25 @@ fn reject_sensitive_paths(canonical: &Path, paths: &SandboxPaths) -> Result<(), 
         }
     }
     Ok(())
+}
+
+fn collect_sensitive_dirs(paths: &SandboxPaths) -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![paths.yori_home.clone()];
+    if let Some(app) = &paths.legacy_app_home {
+        dirs.push(app.clone());
+    }
+    if let Some(cfg) = &paths.legacy_config_home {
+        dirs.push(cfg.clone());
+    }
+    if let Some(home) = &paths.user_home {
+        dirs.push(home.join(".yori"));
+        dirs.push(home.join(".config/yori"));
+        dirs.push(home.join("Library/Application Support/Yori"));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        dirs.push(std::path::PathBuf::from(xdg).join("yori"));
+    }
+    dirs
 }
 
 /// Validate a host folder for cloning into the VM (rejecting `/`, `$HOME`,
@@ -121,4 +137,30 @@ pub fn is_safe_guest_name(name: &str) -> bool {
         && name != ".."
         && !name.starts_with('.')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_daemon_home_still_protects_real_user_yori_state() {
+        let root = std::env::temp_dir().join(format!("yori-sb-mounts-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sim_home = root.join("home");
+        let real_yori = sim_home.join(".yori");
+        let real_cfg = sim_home.join(".config/yori");
+        let scratch_yori = root.join("scratch-yori");
+        let ok_proj = sim_home.join("work/project");
+        for d in [&real_yori, &real_cfg, &scratch_yori, &ok_proj] {
+            fs::create_dir_all(d).unwrap();
+        }
+        // Scratch daemon with legacy dirs cleared (like a dev/test YORI_HOME).
+        let paths = SandboxPaths::for_daemon(scratch_yori, None, None, Some(sim_home), None);
+        assert!(validate_mount(&MountSpec { host_path: real_yori.clone(), guest_name: "dot".into() }, &paths).is_err());
+        assert!(validate_clone_source(&real_yori, &paths, None).is_err());
+        assert!(validate_mount(&MountSpec { host_path: real_cfg, guest_name: "cfg".into() }, &paths).is_err());
+        assert!(validate_mount(&MountSpec { host_path: ok_proj, guest_name: "project".into() }, &paths).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

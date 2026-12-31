@@ -155,24 +155,33 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         seedDev.share = seedShare
         devices.append(seedDev)
 
-        if !spec.mounts.isEmpty {
+        if !spec.mounts.isEmpty() {
             var map: [String: VZSharedDirectory] = [:]
             for m in spec.mounts {
-                guard let cResolved = Darwin.realpath(m.host_path, nil) else { continue }
+                guard let cResolved = Darwin.realpath(m.host_path, nil) else {
+                    throw NSError(
+                        domain: "yori-vm",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path is inaccessible: \(m.host_path)"]
+                    )
+                }
                 let resolved = String(cString: cResolved)
                 free(cResolved)
                 var isDir: ObjCBool = false
-                if resolved == m.host_path,
-                   FileManager.default.fileExists(atPath: resolved, isDirectory: &isDir),
-                   isDir.boolValue {
-                    map[m.guest_name] = VZSharedDirectory(url: URL(fileURLWithPath: resolved), readOnly: false)
+                guard resolved == m.host_path,
+                      FileManager.default.fileExists(atPath: resolved, isDirectory: &isDir),
+                      isDir.boolValue else {
+                    throw NSError(
+                        domain: "yori-vm",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path changed or is not a directory: \(m.host_path)"]
+                    )
                 }
+                map[m.guest_name] = VZSharedDirectory(url: URL(fileURLWithPath: resolved), readOnly: false)
             }
-            if !map.isEmpty {
-                let mountsDev = VZVirtioFileSystemDeviceConfiguration(tag: "yori-mounts")
-                mountsDev.share = VZMultipleDirectoryShare(directories: map)
-                devices.append(mountsDev)
-            }
+            let mountsDev = VZVirtioFileSystemDeviceConfiguration(tag: "yori-mounts")
+            mountsDev.share = VZMultipleDirectoryShare(directories: map)
+            devices.append(mountsDev)
         }
 
         if spec.rosetta {

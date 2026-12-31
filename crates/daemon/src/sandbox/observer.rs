@@ -15,6 +15,7 @@ use yori_sandbox::{
 };
 
 const SUPERVISOR_WATCH_INTERVAL: Duration = Duration::from_secs(3);
+const LIVE_REVERIFY_INTERVAL: Duration = Duration::from_secs(15);
 
 impl Daemon {
     pub(super) fn watch_sandbox(&self, conn: &Conn) {
@@ -33,38 +34,42 @@ impl Daemon {
         });
     }
 
-    /// Poll supervisor health off async threads only while watchers are active
-    /// and a VM is running or starting, so crashes are pushed without a manual
-    /// refresh.
+    /// Poll supervisor health off async threads while watchers are active OR
+    /// startup adoption/authentication is still completing, so crashes and
+    /// delayed boot adoption are tracked without requiring an attached UI.
     pub(super) fn ensure_supervisor_observer(&self) {
         let mut slot = self.sandbox.observer.lock().unwrap();
-        if slot.is_some()
-            || self.sandbox.watchers.lock().unwrap().is_empty()
-            || !self.sandbox.state.lock().unwrap().supported
-        {
+        if slot.is_some() || !self.observer_should_run() {
             return;
         }
         let me = self.me.clone();
-        *slot = Some(TaskGuard::spawn(async move {
-            let mut tick = tokio::time::interval(SUPERVISOR_WATCH_INTERVAL);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tick.tick().await;
-                let Some(daemon) = me.upgrade() else { break };
-                if daemon.sandbox.is_sealed() || daemon.sandbox.watchers.lock().unwrap().is_empty() {
-                    break;
-                }
-                if daemon.should_poll_supervisor()
-                    && let Ok(mgr) = daemon.sandbox_manager()
-                {
-                    let before = daemon.sandbox_snapshot();
-                    daemon.refresh_sandbox_from(&mgr).await;
-                    if !super::same_snapshot(&before, &daemon.sandbox_snapshot()) {
-                        daemon.sandbox.tell();
-                    }
-                }
+        *slot = Some(TaskGuard::spawn(run_supervisor_observer_loop(me)));
+    }
+
+    fn observer_should_run(&self) -> bool {
+        let has_watchers = !self.sandbox.watchers.lock().unwrap().is_empty();
+        self.sandbox.state.lock().unwrap().supported && (has_watchers || self.needs_background_adoption())
+    }
+
+    fn needs_background_adoption(&self) -> bool {
+        let s = self.sandbox.state.lock().unwrap();
+        s.supported
+            && !s.busy
+            && s.authenticated.is_none()
+            && s.auth_failed_endpoint.is_none()
+            && matches!(s.live.phase, SandboxPhase::Starting | SandboxPhase::Authenticating)
+    }
+
+    async fn poll_supervisor_once(&self) {
+        if self.should_poll_supervisor()
+            && let Ok(mgr) = self.sandbox_manager()
+        {
+            let before = self.sandbox_snapshot();
+            self.refresh_sandbox_from(&mgr).await;
+            if !super::same_snapshot(&before, &self.sandbox_snapshot()) {
+                self.sandbox.tell();
             }
-        }));
+        }
     }
 
     fn should_poll_supervisor(&self) -> bool {
@@ -101,6 +106,46 @@ impl Daemon {
             if should_spawn {
                 tokio::spawn(me.authenticate_adopted_running(generation, ep, ep_key));
             }
+        } else {
+            self.maybe_revalidate_live_guest().await;
+        }
+    }
+
+    async fn maybe_revalidate_live_guest(&self) {
+        let candidate = {
+            let s = self.sandbox.state.lock().unwrap();
+            let stale = s.last_live_verified.is_none_or(|t| t.elapsed() >= LIVE_REVERIFY_INTERVAL);
+            if !s.busy && s.live.phase == SandboxPhase::Running && stale { s.authenticated.clone() } else { None }
+        };
+        let Some(auth) = candidate else { return };
+        let Ok(host_key) = self.identity.device_key() else { return };
+        if host_key.public() != auth.host_key {
+            self.invalidate_all_sandbox_auth();
+            return;
+        }
+        match super::trust::verify_guest_quic_once(host_key, &auth.udp_addr, auth.public_key).await {
+            Ok(()) => self.sandbox.state.lock().unwrap().last_live_verified = Some(std::time::Instant::now()),
+            Err(err) => self.invalidate_stale_guest_auth(&auth, &err),
+        }
+    }
+
+    pub(super) fn invalidate_stale_guest_auth(&self, expected: &super::AuthenticatedEndpoint, err: &anyhow::Error) {
+        let changed = {
+            let mut s = self.sandbox.state.lock().unwrap();
+            if s.authenticated.as_ref() != Some(expected) {
+                false
+            } else {
+                s.authenticated = None;
+                s.last_live_verified = None;
+                s.verified = None;
+                s.live.phase = SandboxPhase::Authenticating;
+                s.live.detail = Some(format!("sandbox guest re-verification failed: {err:#}"));
+                s.lifecycle_rev += 1;
+                true
+            }
+        };
+        if changed {
+            self.sandbox.tell();
         }
     }
 
@@ -175,8 +220,15 @@ impl Daemon {
     pub(crate) fn sandbox_tracks_key(&self, key: &yori_net::PublicKey) -> bool {
         let s = self.sandbox.state.lock().unwrap();
         let key_str = key.to_string();
-        s.authenticated.as_ref().is_some_and(|a| &a.public_key == key)
+        if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key)
             || s.active.enrolled_public_key.as_deref() == Some(key_str.as_str())
+            || s.verified.as_ref().is_some_and(|(pk, _)| pk == &key_str)
+        {
+            return true;
+        }
+        s.manager.as_ref().is_some_and(
+            |mgr| matches!(s.active.load_identity(mgr.paths()), IdentityLoad::Valid(id) if id.public_key == key_str),
+        )
     }
 
     pub(crate) fn invalidate_sandbox_auth_for_key(&self, key: &yori_net::PublicKey) {
@@ -214,6 +266,22 @@ impl Daemon {
         if changed {
             self.sandbox.tell();
         }
+    }
+}
+
+async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>) {
+    let mut tick = tokio::time::interval(SUPERVISOR_WATCH_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let Some(daemon) = me.upgrade() else { break };
+        if daemon.sandbox.is_sealed() || !daemon.observer_should_run() {
+            break;
+        }
+        daemon.poll_supervisor_once().await;
+    }
+    if let Some(daemon) = me.upgrade() {
+        *daemon.sandbox.observer.lock().unwrap() = None;
     }
 }
 
@@ -270,6 +338,39 @@ fn reconcile_live_phase(
     live.phase = SandboxPhase::Authenticating;
     live.detail = Some("verifying sandbox identity over QUIC".into());
     Some((active_gen, ep))
+}
+
+pub(super) fn verify_clone_host_auth(
+    me: &std::sync::Weak<Daemon>,
+    expected: &super::AuthenticatedEndpoint,
+) -> std::result::Result<(), yori_sandbox::SandboxError> {
+    let Some(d) = me.upgrade() else {
+        return Err(yori_sandbox::SandboxError::HelperFailed("daemon stopped".into()));
+    };
+    if d.sandbox.is_sealed() {
+        return Err(yori_sandbox::SandboxError::HelperFailed("the daemon is restarting; try again in a moment".into()));
+    }
+    let live_key = d
+        .identity
+        .device_key()
+        .map_err(|e| yori_sandbox::SandboxError::Config(format!("host key unavailable: {e}")))?;
+    let still_authed = d.sandbox.state.lock().unwrap().authenticated.as_ref() == Some(expected);
+    if live_key.public() != expected.host_key || !still_authed {
+        return Err(yori_sandbox::SandboxError::Config(
+            "host device key or sandbox authentication changed during packaging; aborting clone".into(),
+        ));
+    }
+    // Re-prove live guest key possession and Owner admission right before
+    // handing the packaged archive over to the guest.
+    if let Err(err) = tokio::runtime::Handle::current().block_on(super::trust::verify_guest_quic_once(
+        live_key,
+        &expected.udp_addr,
+        expected.public_key,
+    )) {
+        d.invalidate_stale_guest_auth(expected, &err);
+        return Err(yori_sandbox::SandboxError::Config(format!("sandbox guest failed live re-verification: {err:#}")));
+    }
+    Ok(())
 }
 
 pub(super) fn endpoint_auth_key(generation: u64, ep: &SandboxEndpoint) -> String {

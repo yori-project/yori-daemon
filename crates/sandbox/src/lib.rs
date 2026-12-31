@@ -37,7 +37,7 @@ pub use instance::{
 };
 pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
-    SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus,
+    SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
 };
 pub use resources::{EffectiveResources, HostResources, ResourceMode, detect_host_resources, resolve_resources};
 
@@ -244,12 +244,17 @@ impl SandboxManager {
         self.provider.status()
     }
 
+    /// True when an active supervisor is already running or holding `vm.lock`.
+    pub fn has_live_supervisor(&self) -> bool {
+        self.provider.has_live_supervisor()
+    }
+
     /// Ensure the signed base image is present and verified locally without
     /// holding config locks during potentially slow network downloads.
     pub fn ensure_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
-    ) -> Result<(), SandboxError> {
+    ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.provider.ensure_base_image_with_progress(on_progress)
     }
 
@@ -263,6 +268,16 @@ impl SandboxManager {
     ) -> Result<SandboxStatus, SandboxError> {
         config.validate(&self.paths)?;
         self.provider.start_with_progress(config, host, on_progress)
+    }
+
+    /// Start (or reconnect to) the sandbox VM reusing an optional pre-verified base image.
+    pub fn start_prepared_with_progress(
+        &self,
+        req: StartRequest<'_>,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        req.config.validate(&self.paths)?;
+        self.provider.start_prepared_with_progress(req, on_progress)
     }
 
     /// Gracefully stop the running sandbox VM.
@@ -283,7 +298,9 @@ impl SandboxManager {
         let _lock = macos_helper::acquire_instance_lock_in(&self.paths.instance_root())?;
         let mut state = match self.active_state() {
             Ok(s) => s,
-            Err(SandboxError::RecoveryRequired(_)) => return self.wipe_orphaned_generations(),
+            Err(SandboxError::RecoveryRequired(_)) if !self.paths.active_state_file().exists() => {
+                return self.wipe_orphaned_generations();
+            }
             Err(err) => return Err(err),
         };
         if let Some(want) = expected_generation
@@ -318,16 +335,15 @@ impl SandboxManager {
 
     fn wipe_orphaned_generations(&self) -> Result<SandboxStatus, SandboxError> {
         let gens = instance::find_existing_generations(&self.paths.instance_root());
-        let next_generation = gens.last().copied().unwrap_or(0).saturating_add(1).max(1);
         let max_gen = gens.last().copied();
         let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
-        let extra_public_keys: Vec<String> = self
+        let extra_public_keys = self
             .orphaned_generation_keys()
             .into_iter()
             .filter(|k| primary_key.as_deref() != Some(k.as_str()))
             .collect();
         let mut recovery = ActiveState {
-            next_generation,
+            next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
             active_generation: max_gen,
             intent: max_gen.map(|g| LifecycleIntent::Resetting {
                 generation: g,
@@ -381,11 +397,4 @@ impl SandboxManager {
     }
 }
 
-pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
-    if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| SandboxPaths::disk_image_in(&d).is_file()) {
-        return true;
-    }
-    instance::find_existing_generations(&paths.instance_root())
-        .into_iter()
-        .any(|g| SandboxPaths::disk_image_in(&paths.generation_dir(g)).is_file())
-}
+pub(crate) use instance::has_existing_disk;

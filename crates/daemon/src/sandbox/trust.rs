@@ -32,6 +32,20 @@ const QUIC_VERIFY_ATTEMPTS: usize = 4;
 const QUIC_VERIFY_BACKOFF: Duration = Duration::from_millis(400);
 const ADOPTED_AUTH_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 
+/// Single-attempt QUIC proof-of-possession + major-1 `Hello`/`Welcome(Owner)`
+/// check used for live guest revalidation before cloning or on periodic health checks.
+pub(super) async fn verify_guest_quic_once(host_key: DeviceKey, udp_addr: &str, expected: PublicKey) -> Result<()> {
+    let dialer = Dialer::new(host_key, Timers::default()).patience(QUIC_VERIFY_PATIENCE);
+    let addr = udp_addr.to_string();
+    match dialer.dial("sandbox", std::slice::from_ref(&addr), Expect::Key(expected), ALPN_1).await {
+        Ok(conn) => verify_guest_admission(conn).await,
+        Err(DialError::WrongKey(why)) => {
+            bail!("sandbox guest failed key proof-of-possession ({why}); refusing to enroll");
+        }
+        Err(err) => bail!("sandbox guest at {udp_addr} did not complete QUIC key verification: {err}"),
+    }
+}
+
 /// Prove that the running guest daemon listening at `udp_addr` possesses the
 /// private key corresponding to `expected` AND admits this host as an Owner
 /// by completing a raw-public-key QUIC handshake pinned to `expected` followed
@@ -41,15 +55,11 @@ pub(super) async fn verify_guest_quic_possession(
     udp_addr: &str,
     expected: PublicKey,
 ) -> Result<()> {
-    let dialer = Dialer::new(host_key, Timers::default()).patience(QUIC_VERIFY_PATIENCE);
-    let addr = udp_addr.to_string();
     let mut last_err = String::new();
     for attempt in 0..QUIC_VERIFY_ATTEMPTS {
-        match dialer.dial("sandbox", std::slice::from_ref(&addr), Expect::Key(expected), ALPN_1).await {
-            Ok(conn) => return verify_guest_admission(conn).await,
-            Err(DialError::WrongKey(why)) => {
-                bail!("sandbox guest failed key proof-of-possession ({why}); refusing to enroll");
-            }
+        match verify_guest_quic_once(host_key.clone(), udp_addr, expected).await {
+            Ok(()) => return Ok(()),
+            Err(err) if is_terminal_quic_verify_error(&err) => return Err(err),
             Err(err) => {
                 last_err = err.to_string();
                 if attempt + 1 < QUIC_VERIFY_ATTEMPTS {
@@ -58,7 +68,12 @@ pub(super) async fn verify_guest_quic_possession(
             }
         }
     }
-    bail!("sandbox guest at {udp_addr} did not complete QUIC key verification: {last_err}")
+    bail!("{last_err}")
+}
+
+fn is_terminal_quic_verify_error(err: &anyhow::Error) -> bool {
+    let msg = err.to_string();
+    msg.contains("proof-of-possession") || msg.contains("refused this host key") || msg.contains("instead of Owner")
 }
 
 async fn verify_guest_admission(conn: yori_net::quic::Connection) -> Result<()> {
@@ -158,6 +173,7 @@ impl Daemon {
         mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = Some(auth);
+        s.last_live_verified = Some(Instant::now());
         s.auth_failure = None;
         s.lifecycle_rev += 1;
         Ok(())

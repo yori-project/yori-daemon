@@ -6,7 +6,7 @@ use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
-use crate::image::{ImageStatus, create_private_dir};
+use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
 use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state};
 use crate::macos_helper::{
     SpawnedHelper, VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
@@ -21,7 +21,7 @@ use crate::macos_runtime::{
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind, SandboxError,
-    SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus,
+    SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -74,16 +74,17 @@ impl MacOsVirtualizationProvider {
         Some(reply)
     }
 
-    fn status_from_reply(&self, state: &ActiveState, reply: &ControlResponse) -> SandboxStatus {
-        status_from_reply(&self.paths, state, reply)
-    }
-
     fn prepare_launch(
         &self,
         target: LaunchTarget<'_>,
+        preverified: Option<&BaseImageLayout>,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<(PathBuf, PathBuf), SandboxError> {
-        let image = resolve_base_image(&self.paths, &self.cancelled, on_progress)?;
+        let fetched = match preverified {
+            Some(_) => None,
+            None => Some(resolve_base_image(&self.paths, &self.cancelled, on_progress)?),
+        };
+        let image = preverified.or(fetched.as_ref()).expect("base image resolved above");
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
@@ -93,7 +94,7 @@ impl MacOsVirtualizationProvider {
                 dir: target.dir,
                 generation: target.generation,
                 config: target.config,
-                image: &image,
+                image,
                 control_socket: SandboxPaths::control_socket_in(target.dir),
             },
             target.host,
@@ -111,7 +112,7 @@ impl MacOsVirtualizationProvider {
             && reply.phase == "running"
             && reply.endpoint().is_some()
         {
-            return Ok(Some(self.status_from_reply(state, &reply)));
+            return Ok(Some(status_from_reply(&self.paths, state, &reply)));
         }
         match vm_lock_state_in(&dir) {
             VmLockState::Held => {
@@ -140,7 +141,7 @@ impl MacOsVirtualizationProvider {
             self.check_cancelled()?;
             if let Some(reply) = self.query_live_in(dir, state) {
                 if reply.phase == "running" && reply.endpoint().is_some() {
-                    return Ok(self.status_from_reply(state, &reply));
+                    return Ok(status_from_reply(&self.paths, state, &reply));
                 }
                 if reply.phase == "error" {
                     let msg = reply.error.unwrap_or_else(|| "sandbox failed during boot".into());
@@ -161,20 +162,11 @@ impl MacOsVirtualizationProvider {
 
     fn active_dir_status(&self, dir: &Path, state: &ActiveState) -> Option<SandboxStatus> {
         let disk_exists = SandboxPaths::disk_image_in(dir).is_file();
-        let fresh_boot = state.enrolled_public_key.is_none()
-            && matches!(
-                state.intent,
-                Some(LifecycleIntent::Starting { generation, fresh_generation: true })
-                if state.active_generation == Some(generation)
-            );
-        if disk_exists && !fresh_boot && matches!(state.load_identity(&self.paths), IdentityLoad::Missing) {
-            return Some(SandboxStatus::with_phase(
-                SandboxPhase::IdentityMismatch,
-                "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely",
-            ));
+        if let Some(mismatch) = crate::instance::check_disk_identity_status(state, &self.paths, disk_exists) {
+            return Some(mismatch);
         }
         if let Some(reply) = self.query_live_in(dir, state) {
-            return Some(self.status_from_reply(state, &reply));
+            return Some(status_from_reply(&self.paths, state, &reply));
         }
         if let Some(unreachable) = status_for_lock_state(vm_lock_state_in(dir)) {
             return Some(unreachable);
@@ -220,22 +212,23 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         }
     }
 
+    fn has_live_supervisor(&self) -> bool {
+        let Ok(state) = self.load_state() else { return false };
+        let Some(dir) = state.active_dir(&self.paths) else { return false };
+        self.query_live_in(&dir, &state).is_some() || vm_lock_state_in(&dir) != VmLockState::Unlocked
+    }
+
     fn ensure_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
-    ) -> Result<(), SandboxError> {
-        if !self.is_supported() {
-            return Err(SandboxError::UnsupportedPlatform(
-                "Apple Virtualization.framework requires macOS on Apple Silicon".into(),
-            ));
-        }
+    ) -> Result<Option<BaseImageLayout>, SandboxError> {
+        self.require_supported()?;
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        resolve_base_image(&self.paths, &self.cancelled, on_progress)?;
-        Ok(())
+        resolve_base_image(&self.paths, &self.cancelled, on_progress).map(Some)
     }
 
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
-        self.start_with_progress(config, host, &mut |_| {})
+        self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, &mut |_| {})
     }
 
     fn start_with_progress(
@@ -244,53 +237,22 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         host: &HostIdentity,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
-        if !self.is_supported() {
-            return Err(SandboxError::UnsupportedPlatform(
-                "Apple Virtualization.framework requires macOS on Apple Silicon".into(),
-            ));
-        }
+        self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, on_progress)
+    }
+
+    fn start_prepared_with_progress(
+        &self,
+        req: StartRequest<'_>,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        self.require_supported()?;
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         let mut state = self.load_state()?;
-        if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
-            return Err(SandboxError::RecoveryRequired(
-                "previous sandbox disk reset did not finish; run Reset disk to complete recovery".into(),
-            ));
-        }
-        if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
-            return Err(SandboxError::Config(format!("corrupt sandbox identity ({why}); use Reset disk")));
-        }
-
+        crate::instance::validate_startable_state(&state, &self.paths)?;
         if let Some(live) = self.try_reconnect_live(&state, on_progress)? {
             return Ok(live);
         }
-
-        let generation = state.active_generation.unwrap_or_else(|| state.allocate_generation());
-        let dir = state.active_dir(&self.paths).unwrap_or_else(|| self.paths.generation_dir(generation));
-        let disk_exists = SandboxPaths::disk_image_in(&dir).is_file();
-        if state.enrolled_public_key.is_some() && !disk_exists {
-            return Err(SandboxError::RecoveryRequired(
-                "sandbox disk for enrolled generation is missing; run Reset disk to recreate safely".into(),
-            ));
-        }
-        let already_fresh = state.enrolled_public_key.is_none()
-            && matches!(
-                state.intent,
-                Some(LifecycleIntent::Starting { generation: g, fresh_generation: true }) if g == generation
-            );
-        let fresh_generation = already_fresh || !disk_exists;
-        self.check_cancelled()?;
-        state.intent = Some(LifecycleIntent::Starting { generation, fresh_generation });
-        state.save(&self.paths.active_state_file())?;
-
-        let target = LaunchTarget { dir: &dir, generation, config, host };
-        let (helper, launch_path) = self.prepare_launch(target, on_progress)?;
-        self.check_cancelled()?;
-        on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
-        let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"))?;
-        on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
-        let mut status = self.wait_for_ready(&dir, &state, Some(&spawned), Instant::now() + BOOT_TIMEOUT)?;
-        status.spawned_new = true;
-        Ok(status)
+        self.launch_new_supervisor(&mut state, req, on_progress)
     }
 
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
@@ -384,6 +346,42 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 }
 
 impl MacOsVirtualizationProvider {
+    fn require_supported(&self) -> Result<(), SandboxError> {
+        if !self.is_supported() {
+            return Err(SandboxError::UnsupportedPlatform(
+                "Apple Virtualization.framework requires macOS on Apple Silicon".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn launch_new_supervisor(
+        &self,
+        state: &mut ActiveState,
+        req: StartRequest<'_>,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        self.check_cancelled()?;
+        let (generation, dir) = state.prepare_starting_generation(&self.paths)?;
+        let target = LaunchTarget { dir: &dir, generation, config: req.config, host: req.host };
+        let (helper, launch_path) = self.prepare_launch(target, req.base_image, on_progress)?;
+        self.check_cancelled()?;
+        on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
+        let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"))?;
+        on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
+        match self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT) {
+            Ok(mut status) => {
+                status.spawned_new = true;
+                Ok(status)
+            }
+            Err(err) => {
+                let _ = self.stop_in(&dir);
+                spawned.terminate_if_running();
+                Err(err)
+            }
+        }
+    }
+
     fn require_running_control_socket(&self) -> Result<(ActiveState, PathBuf, PathBuf), SandboxError> {
         let state = self.load_state()?;
         let dir = state
