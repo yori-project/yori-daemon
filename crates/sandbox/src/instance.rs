@@ -211,7 +211,16 @@ fn import_legacy_config_if_needed(paths: &SandboxPaths) -> Result<(), SandboxErr
         return Ok(());
     };
     // Fail closed to offline if the legacy config cannot be read or parsed.
-    let (cfg, _) = SandboxConfig::load(&legacy_cfg);
+    let (mut cfg, _) = SandboxConfig::load(&legacy_cfg);
+    // Preserve explicit non-default CPU/RAM limits from pre-auto legacy configs
+    // as Manual, while upgrading default-sized configs seamlessly to Auto.
+    let has_mode = fs::read_to_string(&legacy_cfg)
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .is_some_and(|tbl| tbl.contains_key("resource_mode"));
+    if !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB) {
+        cfg.resource_mode = crate::resources::ResourceMode::Manual;
+    }
     cfg.save(&dst)
 }
 
@@ -257,6 +266,7 @@ mod tests {
         let (imported, problems) = SandboxConfig::load(&paths.config_file());
         assert!(problems.is_empty());
         assert_eq!(imported.cpus, 6);
+        assert_eq!(imported.resource_mode, crate::resources::ResourceMode::Manual);
         assert_eq!(imported.network, crate::config::NetworkMode::Offline);
         let _ = fs::remove_dir_all(&root);
     }

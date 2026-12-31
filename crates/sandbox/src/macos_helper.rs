@@ -189,19 +189,38 @@ fn stream_command_bounded(cmd: &mut Command, dst: &Path, limit: u64) -> Result<(
         .spawn()
         .map_err(|e| SandboxError::Io(format!("spawn archive helper: {e}")))?;
     let mut stdout = child.stdout.take().ok_or_else(|| SandboxError::Io("missing archive stdout".into()))?;
+    let stderr_handle = child.stderr.take().map(|err| thread::spawn(move || drain_bounded_stderr(err, 8192)));
     if let Err(err) = copy_stream_bounded(&mut stdout, dst, limit) {
         let _ = child.kill();
         let _ = child.wait();
+        if let Some(h) = stderr_handle {
+            let _ = h.join();
+        }
         let _ = fs::remove_file(dst);
         return Err(err);
     }
-    let output = child.wait_with_output().map_err(|e| SandboxError::Io(format!("wait archive helper: {e}")))?;
-    if !output.status.success() {
+    let status = child.wait().map_err(|e| SandboxError::Io(format!("wait archive helper: {e}")))?;
+    let detail = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    if !status.success() {
         let _ = fs::remove_file(dst);
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(SandboxError::Io(if detail.is_empty() { "archive command failed".into() } else { detail }));
     }
     Ok(())
+}
+
+fn drain_bounded_stderr(mut stderr: impl std::io::Read, max_keep: usize) -> String {
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = stderr.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        let room = max_keep.saturating_sub(kept.len());
+        if room > 0 {
+            kept.extend_from_slice(&buf[..n.min(room)]);
+        }
+    }
+    String::from_utf8_lossy(&kept).trim().to_string()
 }
 
 fn copy_stream_bounded(stdout: &mut impl std::io::Read, dst: &Path, limit: u64) -> Result<(), SandboxError> {

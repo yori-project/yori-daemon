@@ -66,7 +66,15 @@ impl Daemon {
 
     fn should_poll_supervisor(&self) -> bool {
         let s = self.sandbox.state.lock().unwrap();
-        !s.busy && matches!(s.live.phase, SandboxPhase::Running | SandboxPhase::Starting | SandboxPhase::Authenticating)
+        !s.busy
+            && matches!(
+                s.live.phase,
+                SandboxPhase::Running
+                    | SandboxPhase::Starting
+                    | SandboxPhase::Authenticating
+                    | SandboxPhase::Stopping
+                    | SandboxPhase::SupervisorUnreachable
+            )
     }
 
     pub(super) async fn refresh_sandbox_from(&self, mgr: &Arc<SandboxManager>) {
@@ -78,14 +86,17 @@ impl Daemon {
     }
 
     pub(super) async fn refresh_sandbox_snapshot(&self, mgr: &Arc<SandboxManager>) -> Option<(u64, SandboxEndpoint)> {
-        let config_rev = self.sandbox.state.lock().unwrap().config_rev;
+        let (config_rev, lifecycle_rev) = {
+            let s = self.sandbox.state.lock().unwrap();
+            (s.config_rev, s.lifecycle_rev)
+        };
         let m = mgr.clone();
         let loaded = tokio::task::spawn_blocking(move || {
             let active = m.active_state().unwrap_or_default();
             let (config, problems) = m.load_config();
             let live = m.status();
             let identity = active.load_identity(m.paths());
-            LoadedSandboxState { config_rev, active, config, problems, live, identity }
+            LoadedSandboxState { config_rev, lifecycle_rev, active, config, problems, live, identity }
         })
         .await;
         let Ok(loaded) = loaded else { return None };
@@ -93,8 +104,15 @@ impl Daemon {
     }
 
     fn apply_refreshed_state(&self, loaded: LoadedSandboxState) -> Option<(u64, SandboxEndpoint)> {
-        let LoadedSandboxState { config_rev, active, config, problems, mut live, identity } = loaded;
+        let LoadedSandboxState { config_rev, lifecycle_rev, active, config, problems, mut live, identity } = loaded;
         let mut s = self.sandbox.state.lock().unwrap();
+        if s.config_rev == config_rev {
+            s.config = config;
+            s.problems = problems;
+        }
+        if s.lifecycle_rev != lifecycle_rev {
+            return None;
+        }
         let last_op = active.last_operation.clone().or_else(|| s.active.last_operation.clone());
         let active_gen = active.active_generation.unwrap_or(1);
         s.active = active;
@@ -103,10 +121,6 @@ impl Daemon {
         }
         let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
         s.next_op_id = s.next_op_id.max(op_floor);
-        if s.config_rev == config_rev {
-            s.config = config;
-            s.problems = problems;
-        }
 
         let adopt = reconcile_live_phase(&mut s, &mut live, active_gen);
         let persisted = match identity {
@@ -125,6 +139,7 @@ impl Daemon {
 
 struct LoadedSandboxState {
     config_rev: u64,
+    lifecycle_rev: u64,
     active: ActiveState,
     config: SandboxConfig,
     problems: Vec<String>,

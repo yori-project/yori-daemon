@@ -59,6 +59,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         }
 
         try config.validate()
+        state.setEffectiveResources(cpus: config.cpuCount, memoryMiB: config.memorySize / (1024 * 1024))
 
         let minMemBytes = max(
             VZVirtualMachineConfiguration.minimumAllowedMemorySize,

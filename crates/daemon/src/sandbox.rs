@@ -51,6 +51,7 @@ pub(super) struct SandboxRuntime {
     supported: bool,
     config: SandboxConfig,
     config_rev: u64,
+    lifecycle_rev: u64,
     problems: Vec<String>,
     active: ActiveState,
     live: SandboxStatus,
@@ -74,6 +75,7 @@ impl Default for Sandbox {
                 supported,
                 config: SandboxConfig::default(),
                 config_rev: 0,
+                lifecycle_rev: 0,
                 problems: Vec::new(),
                 active: ActiveState::default(),
                 live: SandboxStatus::off(),
@@ -139,6 +141,7 @@ impl Daemon {
             s.manager = Some(mgr.clone());
         }
         self.recover_sandbox_intent(&mgr).await;
+        self.reconcile_legacy_sandbox_classification(&mgr).await;
         self.refresh_sandbox_from(&mgr).await;
         Ok(())
     }
@@ -162,20 +165,6 @@ impl Daemon {
             })
         });
         SandboxPaths::for_daemon(home.to_path_buf(), legacy_app_home, legacy_config_home, user_home, updater_dir)
-    }
-
-    pub(crate) async fn drain_sandbox_for_handover(&self) -> Result<()> {
-        let _cfg = self.sandbox.config_lock.lock().await;
-        let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
-            bail!("a sandbox operation is in progress; retry handover once it finishes");
-        };
-        Ok(())
-    }
-
-    pub(crate) fn resume_sandbox_observer_if_watched(&self) {
-        if !self.sandbox.watchers.lock().unwrap().is_empty() {
-            self.ensure_supervisor_observer();
-        }
     }
 
     pub(crate) async fn sandbox_request(&self, conn: &Conn, id: u64, ask: Ask) -> Result<ServerMsg> {
@@ -281,44 +270,19 @@ impl Daemon {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         let kind = convert::sandbox_operation(op)?;
+        let guard = self
+            .sandbox
+            .worker_lock
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| anyhow::anyhow!("a sandbox operation is already in progress"))?;
+        self.not_handing_over()?;
+        self.ensure_sandbox_unsealed()?;
         let op_id = self.reserve_and_persist_operation(&mgr, kind).await?;
         self.sandbox.tell();
         let me = self.me.upgrade().expect("a daemon answering is alive");
-        tokio::spawn(me.run_sandbox_action(op_id, kind));
+        tokio::spawn(me.run_sandbox_action(guard, op_id, kind));
         Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: op_id } })
-    }
-
-    async fn reserve_and_persist_operation(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        kind: yori_sandbox::OperationKind,
-    ) -> Result<u64> {
-        let op_id = {
-            let mut s = self.sandbox.state.lock().unwrap();
-            if s.busy {
-                bail!("a sandbox operation is already in progress");
-            }
-            let op_id = s.next_op_id.max(s.active.next_operation_id).max(1);
-            s.next_op_id = op_id + 1;
-            s.busy = true;
-            s.auth_failure = None;
-            op_id
-        };
-        let m = mgr.clone();
-        let persisted = tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut active = m.active_state().map_err(anyhow::Error::from)?;
-            active.next_operation_id = active.next_operation_id.max(op_id + 1);
-            active.active_operation = Some((op_id, kind));
-            m.save_active_state(&active).map_err(anyhow::Error::from)
-        })
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|r| r);
-        if let Err(err) = persisted {
-            self.sandbox.state.lock().unwrap().busy = false;
-            return Err(err);
-        }
-        Ok(op_id)
     }
 
     async fn handle_clone_project(

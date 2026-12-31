@@ -130,6 +130,7 @@ async fn concurrent_add_mounts_serialize_without_losing_updates() {
     assert_eq!(final_state.config.mounts.len(), projects.len(), "every concurrent AddMount must persist");
 }
 
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 #[tokio::test]
 async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
     let home = Scratch::new();

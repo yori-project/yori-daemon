@@ -31,11 +31,32 @@ impl Daemon {
         let Some(intent) = active.intent.clone() else { return };
         match intent {
             LifecycleIntent::Resetting { generation, public_key } => {
+                if !mgr.is_supported() {
+                    log!(self.config.log, "yori: deferring pending sandbox reset recovery on unsupported host");
+                    return;
+                }
                 self.finish_reset_intent(mgr, active, generation, public_key).await;
             }
             LifecycleIntent::Starting { generation } => {
                 self.finish_start_intent(mgr, active, generation).await;
             }
+        }
+    }
+
+    /// Reconcile `trust.json`'s `is_sandbox` flag on startup for an already-paired
+    /// legacy v0.2.x loopback sandbox machine without granting any new pairing.
+    pub(super) async fn reconcile_legacy_sandbox_classification(&self, mgr: &Arc<SandboxManager>) {
+        let Ok(active) = mgr.active_state() else { return };
+        if active.legacy_dir.is_none() {
+            return;
+        }
+        let Ok(Some(key)) = persisted_key(&active, mgr.paths()) else { return };
+        let _one = self.trust.changing.lock().await;
+        let needs_flag = self
+            .store(|t| t.machine(&key).is_some_and(|m| !m.is_sandbox && super::trust::is_loopback_only(&m.addresses)))
+            .unwrap_or(false);
+        if needs_flag {
+            let _ = self.write_trust(move |t| t.set_machine_sandbox(&key, true)).await;
         }
     }
 

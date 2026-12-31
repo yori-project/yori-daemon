@@ -84,8 +84,8 @@ final class VmState: @unchecked Sendable {
     private let network: NetworkMode
     private let configHash: String
     private let generation: UInt64?
-    private let effectiveCpus: Int?
-    private let effectiveMemoryMiB: UInt64?
+    private var effectiveCpus: Int?
+    private var effectiveMemoryMiB: UInt64?
     private var targetMemoryMiB: UInt64?
     private let pid: UInt32 = UInt32(getpid())
 
@@ -102,6 +102,14 @@ final class VmState: @unchecked Sendable {
         self.effectiveCpus = effectiveCpus
         self.effectiveMemoryMiB = effectiveMemoryMiB
         self.targetMemoryMiB = effectiveMemoryMiB
+    }
+
+    func setEffectiveResources(cpus: Int, memoryMiB: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.effectiveCpus = cpus
+        self.effectiveMemoryMiB = memoryMiB
+        self.targetMemoryMiB = memoryMiB
     }
 
     func setTargetMemoryMiB(_ mib: UInt64) {

@@ -86,12 +86,9 @@ impl Daemon {
     pub(super) async fn forget_sandbox_machine(&self, key: PublicKey, allow_legacy_loopback: bool) -> Result<()> {
         let _one = self.trust.changing.lock().await;
         self.ensure_sandbox_unsealed()?;
-        let removable = self
-            .store(|t| {
-                t.machine(&key)
-                    .is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses)))
-            })
-            .unwrap_or(false);
+        let removable = self.store(|t| {
+            t.machine(&key).is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses)))
+        })?;
         if !removable {
             return Ok(());
         }
