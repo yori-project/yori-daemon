@@ -81,6 +81,7 @@ mod tests {
             seen_ago: None,
             relay: None,
             let_in: vec![],
+            is_sandbox: false,
         };
         let (a, b) = (yori_net::DeviceKey::generate().unwrap(), yori_net::DeviceKey::generate().unwrap());
         let (a, b) = (a.public(), b.public());

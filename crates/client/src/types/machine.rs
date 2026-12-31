@@ -36,6 +36,8 @@ pub struct Machine {
     /// told nothing (a Yori from before relays, or never reached since), or
     /// from a daemon before relays.
     pub relay: Option<Result<MachineRelay, NoRelay>>,
+    /// True when this machine is a sandbox VM supervised by the host daemon.
+    pub is_sandbox: bool,
 }
 
 /// A machine's home relay, as the home that dials it keeps it

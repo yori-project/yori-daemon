@@ -8,55 +8,54 @@ fn key() -> PublicKey {
     DeviceKey::generate().unwrap().public()
 }
 
+fn machine_entry(name: &str, addresses: Vec<String>, gives: Gives, since: u64) -> Machine {
+    Machine {
+        key: key(),
+        name: name.into(),
+        addresses,
+        gives: OrUnknown::Known(gives),
+        since,
+        refused: None,
+        ssh: None,
+        last_seen: None,
+        let_in: Vec::new(),
+        relay: None,
+        no_relay: None,
+        told: Vec::new(),
+        is_sandbox: false,
+        other: OtherKeys::default(),
+    }
+}
+
 /// One of everything the file holds.
 fn full() -> Trust {
     let mut t = Trust::default();
     t.add_device(key(), "laptop", Added::Pair, 1_730_800_000).unwrap();
     t.seen(&t.devices[0].key.clone(), 1_730_800_100);
     t.give(key(), "kai", 0x9e37_79b9_7f4a_7c15, TrustRole::Editor, Some(7), 5).unwrap();
-    t.machines.push(Machine {
-        key: key(),
-        name: "studio".into(),
-        addresses: vec!["dev".into(), "203.0.113.7:4710".into()],
-        gives: OrUnknown::Known(Gives::Sessions(vec![GivenSession {
-            session: 1,
-            name: "pair".into(),
-            role: OrUnknown::Known(TrustRole::Viewer),
-            other: OtherKeys::default(),
-        }])),
-        since: 3,
-        refused: Some(Refused {
-            why: "this machine doesn't trust your key 4f2c…a91e".into(),
-            since: 5,
-            other: OtherKeys::default(),
-        }),
-        ssh: Some(Ssh { address: "alice@studio".into(), port: Some(2222), other: OtherKeys::default() }),
-        last_seen: Some(1_730_800_200),
-        let_in: Vec::new(),
-        relay: Some(OrUnknown::Known(MachineRelay {
-            at: crate::relay::RelayAddress::parse("relay.example.org").unwrap(),
-            on: true,
-            other: OtherKeys::default(),
-        })),
-        no_relay: None,
-        told: Vec::new(),
+    let studio_gives = Gives::Sessions(vec![GivenSession {
+        session: 1,
+        name: "pair".into(),
+        role: OrUnknown::Known(TrustRole::Viewer),
+        other: OtherKeys::default(),
+    }]);
+    let mut studio = machine_entry("studio", vec!["dev".into(), "203.0.113.7:4710".into()], studio_gives, 3);
+    studio.refused = Some(Refused {
+        why: "this machine doesn't trust your key 4f2c…a91e".into(),
+        since: 5,
         other: OtherKeys::default(),
     });
-    t.machines.push(Machine {
-        key: key(),
-        name: "dev".into(),
-        addresses: vec![],
-        gives: OrUnknown::Known(Gives::Owner),
-        since: 4,
-        refused: None,
-        ssh: Some(Ssh { address: "dev".into(), port: None, other: OtherKeys::default() }),
-        last_seen: None,
-        let_in: Vec::new(),
-        relay: None,
-        no_relay: None,
-        told: Vec::new(),
+    studio.ssh = Some(Ssh { address: "alice@studio".into(), port: Some(2222), other: OtherKeys::default() });
+    studio.last_seen = Some(1_730_800_200);
+    studio.relay = Some(OrUnknown::Known(MachineRelay {
+        at: crate::relay::RelayAddress::parse("relay.example.org").unwrap(),
+        on: true,
         other: OtherKeys::default(),
-    });
+    }));
+    t.machines.push(studio);
+    let mut dev = machine_entry("dev", vec![], Gives::Owner, 4);
+    dev.ssh = Some(Ssh { address: "dev".into(), port: None, other: OtherKeys::default() });
+    t.machines.push(dev);
     t.invites.push(Invite {
         id: u64::MAX,
         session: 0,
@@ -282,22 +281,7 @@ fn a_full_store_says_so_before_a_pairing_would_record_anything() {
     let known = DeviceKey::generate().unwrap().public();
     t.add_machine(known, "known", &["10.0.0.1".into()], Gives::Owner, 1).unwrap();
     for n in 1..MAX_MACHINES {
-        let k = DeviceKey::generate().unwrap().public();
-        t.machines.push(Machine {
-            key: k,
-            name: format!("m{n}"),
-            addresses: vec![],
-            gives: OrUnknown::Known(Gives::Owner),
-            since: 1,
-            refused: None,
-            ssh: None,
-            last_seen: None,
-            let_in: Vec::new(),
-            relay: None,
-            no_relay: None,
-            told: Vec::new(),
-            other: OtherKeys::default(),
-        });
+        t.machines.push(machine_entry(&format!("m{n}"), vec![], Gives::Owner, 1));
     }
     let new = DeviceKey::generate().unwrap().public();
     assert!(t.has_room_for(&new, false).unwrap_err().to_string().contains("already dials"));

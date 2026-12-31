@@ -1,0 +1,243 @@
+//! Cross-platform sandbox machine API and platform VM recipes.
+//!
+//! Each host operating system implements [`SandboxProvider`] through its own
+//! recipe (Apple `Virtualization.framework` on macOS; Linux KVM and Windows
+//! follow behind the same interface). `yori-daemon` owns [`SandboxManager`]
+//! and exposes sandbox lifecycle over `m1/sandbox.proto`.
+
+pub mod config;
+pub mod download;
+pub mod identity;
+pub mod image;
+pub mod instance;
+pub mod linux;
+pub mod macos;
+pub mod macos_helper;
+mod macos_runtime;
+pub mod mounts;
+pub mod paths;
+pub mod protocol;
+pub mod provider;
+pub mod windows;
+
+pub use config::{
+    DEFAULT_CPUS, DEFAULT_DISK_GIB, DEFAULT_MEMORY_MIB, DEFAULT_SANDBOX_NAME, HostVisibility,
+    LEGACY_SANDBOX_CONFIG_FILE, MountSpec, NetworkMode, SANDBOX_CONFIG_FILE, SandboxConfig, SandboxPaths,
+};
+pub use identity::{
+    IdentityLoad, PersistedSandboxIdentity, derive_key_fingerprint, load_persisted_identity_at, parse_public_key,
+    save_persisted_identity_at,
+};
+pub use image::{BaseImageLayout, ImageManifest, ImageStatus};
+pub use instance::{
+    ACTIVE_STATE_SCHEMA, ActiveState, InstanceFormat, LifecycleIntent, OperationKind, OperationOutcome,
+    ensure_migrated_state,
+};
+pub use provider::{
+    CloneOutcome, HostIdentity, ProgressStage, RecipeKind, SandboxEndpoint, SandboxError, SandboxPhase,
+    SandboxProgress, SandboxProvider, SandboxStatus,
+};
+
+/// Return the [`RecipeKind`] for the current host OS.
+pub fn host_recipe() -> RecipeKind {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        RecipeKind::MacOsVirtualization
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        RecipeKind::Unsupported("Apple Silicon (arm64) is required for Mac Sandbox")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        RecipeKind::LinuxKvm
+    }
+    #[cfg(target_os = "windows")]
+    {
+        RecipeKind::WindowsWsl
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        RecipeKind::Unsupported("sandbox machines are not supported on this operating system")
+    }
+}
+
+/// Construct the platform-appropriate [`SandboxProvider`] for the current host.
+pub fn host_provider(paths: SandboxPaths) -> Box<dyn SandboxProvider> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        Box::new(macos::MacOsVirtualizationProvider::new(paths))
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        let _ = paths;
+        Box::new(linux::UnsupportedProvider::new(RecipeKind::Unsupported(
+            "Apple Silicon (arm64) is required for Mac Sandbox",
+        )))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxSandboxProvider::new(paths))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsSandboxProvider::new(paths))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = paths;
+        Box::new(linux::UnsupportedProvider::new(host_recipe()))
+    }
+}
+
+/// High-level facade coordinating config persistence, durable generations, and
+/// a [`SandboxProvider`].
+pub struct SandboxManager {
+    paths: SandboxPaths,
+    provider: Box<dyn SandboxProvider>,
+}
+
+impl SandboxManager {
+    /// Build a manager backed by the current host's recipe.
+    pub fn for_host(paths: SandboxPaths) -> Self {
+        let provider = host_provider(paths.clone());
+        Self { paths, provider }
+    }
+
+    /// Build a manager backed by a custom [`SandboxProvider`] (for tests).
+    pub fn with_provider(paths: SandboxPaths, provider: Box<dyn SandboxProvider>) -> Self {
+        Self { paths, provider }
+    }
+
+    /// The recipe backing this manager.
+    pub fn recipe(&self) -> RecipeKind {
+        self.provider.recipe()
+    }
+
+    /// Whether this host recipe is implemented and ready to run VMs.
+    pub fn is_supported(&self) -> bool {
+        self.provider.is_supported()
+    }
+
+    /// Sandbox host directories.
+    pub fn paths(&self) -> &SandboxPaths {
+        &self.paths
+    }
+
+    /// Load (or adopt/migrate from legacy v0.2.x) the durable instance state.
+    pub fn active_state(&self) -> Result<ActiveState, SandboxError> {
+        ensure_migrated_state(&self.paths, macos_helper::is_vm_lock_held_in)
+    }
+
+    /// Persist updated durable instance state (`active.json`).
+    pub fn save_active_state(&self, state: &ActiveState) -> Result<(), SandboxError> {
+        state.save(&self.paths.active_state_file())
+    }
+
+    /// Load `config.toml` (migrating legacy `sandbox.toml` if needed) and
+    /// surface mount/resource validation diagnostics in `problems`.
+    pub fn load_config(&self) -> (SandboxConfig, Vec<String>) {
+        let _ = self.active_state();
+        let (cfg, mut problems) = SandboxConfig::load(&self.paths.config_file());
+        for mount in &cfg.mounts {
+            if let Err(err) = mounts::validate_mount(mount, &self.paths) {
+                problems.push(format!("mount '{}': {err}", mount.guest_name));
+            }
+        }
+        (cfg, problems)
+    }
+
+    /// Validate and persist `config.toml` atomically with private permissions.
+    pub fn save_config(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+        config.validate(&self.paths)?;
+        config.save(&self.paths.config_file())
+    }
+
+    /// Query the current live sandbox status without starting anything.
+    pub fn status(&self) -> SandboxStatus {
+        self.provider.status()
+    }
+
+    /// Start (or reconnect to an already-running) sandbox VM while streaming
+    /// live progress updates.
+    pub fn start_with_progress(
+        &self,
+        config: &SandboxConfig,
+        host: &HostIdentity,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        config.validate(&self.paths)?;
+        self.provider.start_with_progress(config, host, on_progress)
+    }
+
+    /// Gracefully stop the running sandbox VM.
+    pub fn stop(&self) -> Result<SandboxStatus, SandboxError> {
+        self.provider.stop()
+    }
+
+    /// Stop the VM and wipe its mutable disk back to a fresh base-image clone.
+    pub fn reset(&self) -> Result<SandboxStatus, SandboxError> {
+        self.provider.reset()
+    }
+
+    /// Remove the active generation directory (if `expected_generation` matches)
+    /// and clear `active_generation` + `intent` after the VM is stopped and its
+    /// trust entry has already been forgotten.
+    pub fn wipe_stopped_generation(&self, expected_generation: Option<u64>) -> Result<SandboxStatus, SandboxError> {
+        let _lock = macos_helper::acquire_instance_lock_in(&self.paths.instance_root())?;
+        let mut state = self.active_state()?;
+        if let Some(want) = expected_generation
+            && state.active_generation != Some(want)
+        {
+            state.intent = None;
+            state.save(&self.paths.active_state_file())?;
+            return Ok(self.status());
+        }
+        if let Some(dir) = state.active_dir(&self.paths) {
+            remove_generation_files(&dir, state.legacy_dir.is_some())?;
+        }
+        state.active_generation = None;
+        state.legacy_dir = None;
+        state.intent = None;
+        state.save(&self.paths.active_state_file())?;
+        Ok(self.status())
+    }
+
+    /// Re-download and verify the signed base image without touching `disk.img`.
+    pub fn repair_base_image_with_progress(
+        &self,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        self.provider.repair_base_image_with_progress(on_progress)
+    }
+
+    /// Clone a host project folder into the running sandbox's isolated disk.
+    pub fn clone_project(
+        &self,
+        host_folder: &std::path::Path,
+        project_name: Option<&str>,
+    ) -> Result<CloneOutcome, SandboxError> {
+        let (canonical, name) = config::validate_clone_source(host_folder, &self.paths, project_name)?;
+        self.provider.clone_project(&canonical, &name)
+    }
+}
+
+fn remove_generation_files(dir: &std::path::Path, is_legacy: bool) -> Result<(), SandboxError> {
+    if macos_helper::is_vm_lock_held_in(dir) {
+        return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
+    }
+    if is_legacy {
+        for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
+            let p = dir.join(rel);
+            if p.exists() {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+        return Ok(());
+    }
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)
+            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))?;
+    }
+    Ok(())
+}

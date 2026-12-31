@@ -1,0 +1,19 @@
+[package]
+name = "yori-sandbox"
+description = "Cross-platform sandbox machine provider API and platform VM recipes for Yori."
+version.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+rustls.workspace = true
+rustls-native-certs = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
+yori-net.workspace = true
+yori-release.workspace = true

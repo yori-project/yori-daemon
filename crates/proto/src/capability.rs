@@ -262,6 +262,11 @@ pub const SETUP: &str = "setup";
 /// The release [`SETUP`] came in.
 pub const SETUP_SINCE: &str = "0.2.2";
 
+/// `sandbox`: the client protocol's, since 0.2.7.
+pub const SANDBOX: &str = "sandbox";
+/// The release [`SANDBOX`] came in.
+pub const SANDBOX_SINCE: &str = "0.2.7";
+
 /// `checked-spawn`: the holder protocol's, since 0.1.34.
 pub const CHECKED_SPAWN: &str = "checked-spawn";
 /// The release [`CHECKED_SPAWN`] came in.
@@ -326,6 +331,7 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     MIC,
     FILE_OPS,
     SETUP,
+    SANDBOX,
 ];
 
 /// The holder protocol's capabilities, in the registry's order.

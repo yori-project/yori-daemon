@@ -75,6 +75,7 @@ impl Trust {
             relay: None,
             no_relay: None,
             told: Vec::new(),
+            is_sandbox: false,
             other: OtherKeys::default(),
         });
         Ok(self.machines.last().expect("just pushed"))
@@ -157,6 +158,40 @@ impl Trust {
             bail!("this home doesn't dial {}", key.fingerprint().short())
         };
         Ok(self.machines.remove(i))
+    }
+
+    /// Mark or unmark a dialed machine as a daemon-hosted sandbox VM.
+    pub fn set_machine_sandbox(&mut self, key: &PublicKey, is_sandbox: bool) -> Result<()> {
+        let Some(m) = self.machines.iter_mut().find(|m| m.key == *key) else {
+            bail!("this home doesn't dial {}", key.fingerprint().short())
+        };
+        m.is_sandbox = is_sandbox;
+        Ok(())
+    }
+
+    /// Add or update a daemon-hosted sandbox machine at a single current
+    /// loopback `address`, replacing stale ephemeral ports instead of
+    /// accumulating them.
+    pub fn set_sandbox_machine(&mut self, key: PublicKey, name: &str, address: &str, now: u64) -> Result<&Machine> {
+        let address = address.trim().to_string();
+        crate::address::parse(&address, crate::quic::PORT).with_context(|| format!("{address:?}"))?;
+        if let Some(i) = self.machines.iter().position(|m| m.key == key) {
+            let m = &mut self.machines[i];
+            m.addresses = vec![address];
+            m.gives = OrUnknown::Known(Gives::Owner);
+            m.refused = None;
+            m.is_sandbox = true;
+            return Ok(&self.machines[i]);
+        }
+        self.add_machine(key, name, &[address], Gives::Owner, now)?;
+        self.set_machine_sandbox(&key, true)?;
+        Ok(self.machine(&key).expect("just added"))
+    }
+
+    /// Whether `key` is already claimed as a trusted device, session member,
+    /// or dialed machine in this store.
+    pub fn has_key_anywhere(&self, key: &PublicKey) -> bool {
+        self.device(key).is_some() || self.member(key).is_some() || self.machine(key).is_some()
     }
 
     /// What a client of this home was told when it last dialed machine

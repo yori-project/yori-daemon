@@ -1249,6 +1249,7 @@ fn client_variant(m: &ClientMsg) -> usize {
         | ClientMsg::OpenInApp { .. }
         | ClientMsg::WatchAppActions { .. }
         | ClientMsg::Setup { .. }
+        | ClientMsg::Sandbox { .. }
         | ClientMsg::UsageId { .. }
         | ClientMsg::ForkConversation { .. }
         | ClientMsg::AgentHandover { .. }
@@ -1358,6 +1359,7 @@ fn server_variant(m: &ServerMsg) -> usize {
         | ServerMsg::OpenedInApp { .. }
         | ServerMsg::OpenAsked(_)
         | ServerMsg::Setup { .. }
+        | ServerMsg::Sandbox { .. }
         | ServerMsg::UsageId { .. }
         | ServerMsg::InputMode(_)
         | ServerMsg::AgentHandover { .. }

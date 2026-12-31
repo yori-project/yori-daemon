@@ -5,6 +5,7 @@
 
 use super::*;
 mod agent_handover_samples;
+mod sandbox_samples;
 mod setup_samples;
 use crate::wire::yori::client::m1 as wire;
 use crate::{Build, Made, Role};

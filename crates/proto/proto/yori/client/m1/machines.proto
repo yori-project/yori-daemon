@@ -38,6 +38,8 @@ message MachineInfo {
   Relay relay = 10;
   // Who let this home in there.
   repeated Letter let_in = 11;
+  // True when this machine is a sandbox VM hosted by this daemon.
+  bool is_sandbox = 12;
 
   // A machine's home relay as this home keeps it, or why it has none.
   message Relay {

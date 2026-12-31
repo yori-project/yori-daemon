@@ -44,10 +44,7 @@ impl Daemon {
         if let Some(home) = daemon.config.home.clone() {
             // Made here, once: the state files written in the background as
             // things change never make it (or the home) again.
-            state::make_dir(&home)?;
-            daemon.put_yori_on_path(&home).await?;
-            daemon.tend_browser_tools(&home);
-            daemon.start_setup(&home).await?;
+            daemon.start_host_services(&home).await?;
             // What a write left behind when its daemon stopped mid-way.
             state::clean_temps(&home.join("state"));
             state::clean_temps(&state::screens_dir(&home));
@@ -86,6 +83,16 @@ impl Daemon {
         Ok(daemon)
     }
 
+    /// Initialize the home directory and host-level daemon services before
+    /// restoring sessions and holders.
+    async fn start_host_services(&self, home: &Path) -> Result<()> {
+        state::make_dir(home)?;
+        self.put_yori_on_path(home).await?;
+        self.tend_browser_tools(home);
+        self.start_setup(home).await?;
+        self.start_sandbox(home).await
+    }
+
     /// Solo sessions' tabs are gone from the file, nothing copied.
     fn say_dropped_solo_tabs(&self) {
         let dropped = self.sessions.lock().unwrap().take_dropped_solo();
@@ -111,53 +118,42 @@ impl Daemon {
 
     /// A daemon made from `config`, holding nothing yet.
     pub(crate) fn with(config: Config) -> Arc<Self> {
-        let (identity, said, token_key) = Self::identity_and_notes(&config);
-        let events = Events::of_machine(identity.name());
-        let history =
-            history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
-        let join_log = config.log.clone();
-        let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
-        let (left_alone, relay_device_key, worktrees_kept, initial_home_relay) = (
-            identity.left_alone().into_iter().collect(),
-            identity.device_key(),
-            worktrees::Kept::of(&config, identity.settings().worktrees.clone()),
-            identity.settings().network.relay.clone(),
-        );
-        let mic = mic_hub_from(&config);
+        let parts = DaemonParts::from_config(&config);
         Arc::new_cyclic(|me: &Weak<Daemon>| {
-            mic.wire_events(me.clone());
+            parts.mic.wire_events(me.clone());
             Daemon {
                 me: me.clone(),
-                sessions: Mutex::new(Self::sessions_telling(me, &events, &history)),
-                events,
+                sessions: Mutex::new(Self::sessions_telling(me, &parts.events, &parts.history)),
+                events: parts.events,
                 app_actions: Default::default(),
                 setup: Default::default(),
-                history,
-                identity: Arc::new(identity),
+                sandbox: Default::default(),
+                history: parts.history,
+                identity: Arc::new(parts.identity),
                 trust: TrustState::new(),
                 helpers_starting: tokio::sync::Mutex::new(()),
                 ended_tokens: Mutex::new(std::collections::VecDeque::new()),
                 unknown_programs: Mutex::new(BTreeMap::new()),
-                token_key,
+                token_key: parts.token_key,
                 usage_id: Default::default(),
                 starts_in_flight: Default::default(),
                 conns: Mutex::new(BTreeMap::new()),
                 moving: tokio::sync::Mutex::new(()),
-                mic,
+                mic: parts.mic,
                 listening: Mutex::new(network::Listening::default()),
                 browsers: Default::default(),
                 forwards: crate::forwards::Forwards::new(config.forward_addresses.clone()),
                 pairings: Mutex::new(pairing::Pairings::default()),
                 invites: invites::Invites::default(),
-                join_refusals,
+                join_refusals: parts.join_refusals,
                 member_starts: Mutex::new(BTreeMap::new()),
                 conversation_starts: Default::default(),
                 holders: HolderLinks::default(),
-                chat_relays: chat_relay::ChatRelays::of(me.clone(), &config, relay_device_key),
+                chat_relays: chat_relay::ChatRelays::of(me.clone(), &config, parts.relay_device_key),
                 chat_tending: Mutex::new(None),
                 browser_tools_tending: Mutex::new(None),
-                worktrees_kept,
-                left_alone: Mutex::new(left_alone),
+                worktrees_kept: parts.worktrees_kept,
+                left_alone: Mutex::new(parts.left_alone),
                 set_aside: Mutex::new(Vec::new()),
                 lost: Mutex::new(Vec::new()),
                 ended: Mutex::new(Vec::new()),
@@ -169,10 +165,10 @@ impl Daemon {
                 kept_terminals: Mutex::new(BTreeMap::new()),
                 handover: HandoverState::new(),
                 memory_set: Mutex::new(Ok(())),
-                said: Mutex::new(said),
+                said: Mutex::new(parts.said),
                 latest_release: release_check::Latest::default(),
                 networks_bound: watch::channel(0).0,
-                home_relay_setting: watch::channel(initial_home_relay).0,
+                home_relay_setting: watch::channel(parts.initial_home_relay).0,
                 hosted_relay: watch::channel(None).0,
                 stops: Default::default(),
                 writes: Writes::default(),
@@ -309,6 +305,49 @@ impl Daemon {
 
 /// Why an in-process daemon has no memory guard.
 const IN_PROCESS_MEMORY: &str = "the daemon runs inside another program (a test or an in-process machine)";
+
+struct DaemonParts {
+    identity: Identity,
+    said: Vec<String>,
+    token_key: TokenKey,
+    events: Arc<Events>,
+    history: Arc<history::History>,
+    join_refusals: yori_net::quic::Said,
+    left_alone: std::collections::BTreeSet<yori_proto::FileLeftAlone>,
+    relay_device_key: std::result::Result<yori_net::DeviceKey, String>,
+    worktrees_kept: worktrees::Kept,
+    initial_home_relay: crate::settings::HomeRelay,
+    mic: Arc<crate::mic::authority::MicHub>,
+}
+
+impl DaemonParts {
+    fn from_config(config: &Config) -> Self {
+        let (identity, said, token_key) = Daemon::identity_and_notes(config);
+        let events = Events::of_machine(identity.name());
+        let history =
+            history::History::new(config.home.as_deref(), events.clone(), config.log.clone(), history::wall_clock());
+        let join_log = config.log.clone();
+        let join_refusals = yori_net::quic::Said::new(Arc::new(move |line| log!(join_log, "{line}")));
+        let left_alone = identity.left_alone().into_iter().collect();
+        let relay_device_key = identity.device_key();
+        let worktrees_kept = worktrees::Kept::of(config, identity.settings().worktrees.clone());
+        let initial_home_relay = identity.settings().network.relay.clone();
+        let mic = mic_hub_from(config);
+        Self {
+            identity,
+            said,
+            token_key,
+            events,
+            history,
+            join_refusals,
+            left_alone,
+            relay_device_key,
+            worktrees_kept,
+            initial_home_relay,
+            mic,
+        }
+    }
+}
 
 fn mic_hub_from(config: &Config) -> Arc<crate::mic::authority::MicHub> {
     let yori_bin = match &config.launch {

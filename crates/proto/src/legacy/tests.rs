@@ -67,13 +67,14 @@ where
 /// device, whom a checked end counts a member as, who ended or removed a
 /// terminal, and why a transfer failed as a value.
 fn as_legacy_shows(value: &impl Debug) -> String {
-    const UNSAID: [&str; 6] = [
+    const UNSAID: [&str; 7] = [
         ", this_device: false",
         ", counted_as: None, this_connection: false",
         ", ended_by: None",
         ", mic: false",
         ", mic_ready: false",
         ", refusal: None",
+        ", is_sandbox: false",
     ];
     let shown = UNSAID.iter().fold(format!("{value:?}"), |shown, unsaid| shown.replace(unsaid, ""));
     let shown = without_in(&shown, "TerminalEnded {", ", by: None");

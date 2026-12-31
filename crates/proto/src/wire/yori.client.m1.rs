@@ -5253,6 +5253,9 @@ pub struct MachineInfo {
     /// Who let this home in there.
     #[prost(message, repeated, tag = "11")]
     pub let_in: ::prost::alloc::vec::Vec<Letter>,
+    /// True when this machine is a sandbox VM hosted by this daemon.
+    #[prost(bool, tag = "12")]
+    pub is_sandbox: bool,
 }
 /// Nested message and enum types in `MachineInfo`.
 pub mod machine_info {
@@ -6734,6 +6737,513 @@ impl ::prost::Name for SetHomeRelay {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.SetHomeRelay".into()
+    }
+}
+/// Answered `SandboxState`, and pushed `SandboxState` again with id 0 on each
+/// state or progress change until the connection ends.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WatchSandbox {}
+impl ::prost::Name for WatchSandbox {
+    const NAME: &'static str = "WatchSandbox";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.WatchSandbox".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.WatchSandbox".into()
+    }
+}
+/// Validate and persist desired sandbox configuration; answered `SandboxState`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SandboxSaveConfig {
+    #[prost(message, optional, tag = "1")]
+    pub config: ::core::option::Option<SandboxConfig>,
+}
+impl ::prost::Name for SandboxSaveConfig {
+    const NAME: &'static str = "SandboxSaveConfig";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxSaveConfig".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxSaveConfig".into()
+    }
+}
+/// Start a long-running sandbox lifecycle operation; answered `SandboxAccepted`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxAction {
+    #[prost(enumeration = "SandboxOperationKind", tag = "1")]
+    pub kind: i32,
+}
+impl ::prost::Name for SandboxAction {
+    const NAME: &'static str = "SandboxAction";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxAction".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxAction".into()
+    }
+}
+/// Validate and add a read-write host project mount; answered `SandboxState`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxAddMount {
+    #[prost(string, tag = "1")]
+    pub host_path: ::prost::alloc::string::String,
+}
+impl ::prost::Name for SandboxAddMount {
+    const NAME: &'static str = "SandboxAddMount";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxAddMount".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxAddMount".into()
+    }
+}
+/// Remove a mounted host folder by guest name; answered `SandboxState`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxRemoveMount {
+    #[prost(string, tag = "1")]
+    pub guest_name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for SandboxRemoveMount {
+    const NAME: &'static str = "SandboxRemoveMount";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxRemoveMount".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxRemoveMount".into()
+    }
+}
+/// Clone a host project folder into the running sandbox's isolated disk;
+/// answered `SandboxCloned`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxCloneProject {
+    #[prost(string, tag = "1")]
+    pub host_path: ::prost::alloc::string::String,
+    #[prost(string, optional, tag = "2")]
+    pub project_name: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for SandboxCloneProject {
+    const NAME: &'static str = "SandboxCloneProject";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxCloneProject".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxCloneProject".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxAccepted {
+    #[prost(uint64, tag = "1")]
+    pub operation_id: u64,
+}
+impl ::prost::Name for SandboxAccepted {
+    const NAME: &'static str = "SandboxAccepted";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxAccepted".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxAccepted".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxCloned {
+    #[prost(string, tag = "1")]
+    pub guest_path: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub method: ::prost::alloc::string::String,
+}
+impl ::prost::Name for SandboxCloned {
+    const NAME: &'static str = "SandboxCloned";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxCloned".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxCloned".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SandboxState {
+    #[prost(enumeration = "SandboxRecipe", tag = "1")]
+    pub recipe: i32,
+    #[prost(bool, tag = "2")]
+    pub supported: bool,
+    #[prost(string, tag = "3")]
+    pub unsupported_reason: ::prost::alloc::string::String,
+    #[prost(enumeration = "SandboxPhase", tag = "4")]
+    pub phase: i32,
+    #[prost(enumeration = "SandboxFormat", tag = "5")]
+    pub format: i32,
+    #[prost(uint64, optional, tag = "6")]
+    pub generation: ::core::option::Option<u64>,
+    #[prost(message, optional, tag = "7")]
+    pub config: ::core::option::Option<SandboxConfig>,
+    #[prost(enumeration = "SandboxNetworkMode", optional, tag = "8")]
+    pub effective_network: ::core::option::Option<i32>,
+    #[prost(bool, tag = "9")]
+    pub restart_needed: bool,
+    #[prost(string, tag = "10")]
+    pub verified_public_key: ::prost::alloc::string::String,
+    #[prost(string, tag = "11")]
+    pub verified_fingerprint: ::prost::alloc::string::String,
+    #[prost(string, tag = "12")]
+    pub udp_addr: ::prost::alloc::string::String,
+    #[prost(bool, tag = "13")]
+    pub busy: bool,
+    #[prost(message, optional, tag = "14")]
+    pub progress: ::core::option::Option<SandboxProgress>,
+    #[prost(message, optional, tag = "15")]
+    pub last_operation: ::core::option::Option<SandboxOperationOutcome>,
+    #[prost(string, tag = "16")]
+    pub detail: ::prost::alloc::string::String,
+    #[prost(string, repeated, tag = "17")]
+    pub problems: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+impl ::prost::Name for SandboxState {
+    const NAME: &'static str = "SandboxState";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxState".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxState".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SandboxConfig {
+    #[prost(bool, tag = "1")]
+    pub enabled: bool,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(enumeration = "SandboxNetworkMode", tag = "3")]
+    pub network: i32,
+    #[prost(uint32, tag = "4")]
+    pub cpus: u32,
+    #[prost(uint64, tag = "5")]
+    pub memory_mib: u64,
+    #[prost(uint64, tag = "6")]
+    pub disk_gib: u64,
+    #[prost(bool, tag = "7")]
+    pub rosetta: bool,
+    #[prost(message, repeated, tag = "8")]
+    pub mounts: ::prost::alloc::vec::Vec<SandboxMount>,
+}
+impl ::prost::Name for SandboxConfig {
+    const NAME: &'static str = "SandboxConfig";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxConfig".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxConfig".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxMount {
+    #[prost(string, tag = "1")]
+    pub host_path: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub guest_name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for SandboxMount {
+    const NAME: &'static str = "SandboxMount";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxMount".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxMount".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxProgress {
+    #[prost(enumeration = "SandboxProgressStage", tag = "1")]
+    pub stage: i32,
+    #[prost(string, tag = "2")]
+    pub label: ::prost::alloc::string::String,
+    #[prost(uint64, optional, tag = "3")]
+    pub downloaded_bytes: ::core::option::Option<u64>,
+    #[prost(uint64, optional, tag = "4")]
+    pub total_bytes: ::core::option::Option<u64>,
+}
+impl ::prost::Name for SandboxProgress {
+    const NAME: &'static str = "SandboxProgress";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxProgress".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxProgress".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxOperationOutcome {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(enumeration = "SandboxOperationKind", tag = "2")]
+    pub kind: i32,
+    #[prost(bool, tag = "3")]
+    pub ok: bool,
+    #[prost(string, optional, tag = "4")]
+    pub error: ::core::option::Option<::prost::alloc::string::String>,
+}
+impl ::prost::Name for SandboxOperationOutcome {
+    const NAME: &'static str = "SandboxOperationOutcome";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxOperationOutcome".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxOperationOutcome".into()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SandboxRecipe {
+    Unspecified = 0,
+    MacosVirtualization = 1,
+    LinuxKvm = 2,
+    WindowsWsl = 3,
+    Unsupported = 4,
+}
+impl SandboxRecipe {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SANDBOX_RECIPE_UNSPECIFIED",
+            Self::MacosVirtualization => "SANDBOX_RECIPE_MACOS_VIRTUALIZATION",
+            Self::LinuxKvm => "SANDBOX_RECIPE_LINUX_KVM",
+            Self::WindowsWsl => "SANDBOX_RECIPE_WINDOWS_WSL",
+            Self::Unsupported => "SANDBOX_RECIPE_UNSUPPORTED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SANDBOX_RECIPE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SANDBOX_RECIPE_MACOS_VIRTUALIZATION" => Some(Self::MacosVirtualization),
+            "SANDBOX_RECIPE_LINUX_KVM" => Some(Self::LinuxKvm),
+            "SANDBOX_RECIPE_WINDOWS_WSL" => Some(Self::WindowsWsl),
+            "SANDBOX_RECIPE_UNSUPPORTED" => Some(Self::Unsupported),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SandboxFormat {
+    Unspecified = 0,
+    LegacyDirectBoot = 1,
+    UefiCloud = 2,
+}
+impl SandboxFormat {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SANDBOX_FORMAT_UNSPECIFIED",
+            Self::LegacyDirectBoot => "SANDBOX_FORMAT_LEGACY_DIRECT_BOOT",
+            Self::UefiCloud => "SANDBOX_FORMAT_UEFI_CLOUD",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SANDBOX_FORMAT_UNSPECIFIED" => Some(Self::Unspecified),
+            "SANDBOX_FORMAT_LEGACY_DIRECT_BOOT" => Some(Self::LegacyDirectBoot),
+            "SANDBOX_FORMAT_UEFI_CLOUD" => Some(Self::UefiCloud),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SandboxNetworkMode {
+    Unspecified = 0,
+    Internet = 1,
+    Offline = 2,
+    Full = 3,
+}
+impl SandboxNetworkMode {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SANDBOX_NETWORK_MODE_UNSPECIFIED",
+            Self::Internet => "SANDBOX_NETWORK_MODE_INTERNET",
+            Self::Offline => "SANDBOX_NETWORK_MODE_OFFLINE",
+            Self::Full => "SANDBOX_NETWORK_MODE_FULL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SANDBOX_NETWORK_MODE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SANDBOX_NETWORK_MODE_INTERNET" => Some(Self::Internet),
+            "SANDBOX_NETWORK_MODE_OFFLINE" => Some(Self::Offline),
+            "SANDBOX_NETWORK_MODE_FULL" => Some(Self::Full),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SandboxPhase {
+    Unspecified = 0,
+    Off = 1,
+    Starting = 2,
+    Authenticating = 3,
+    Running = 4,
+    Stopping = 5,
+    ImageMissing = 6,
+    Unsupported = 7,
+    IdentityMismatch = 8,
+    SupervisorUnreachable = 9,
+    RecoveryRequired = 10,
+    Error = 11,
+}
+impl SandboxPhase {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SANDBOX_PHASE_UNSPECIFIED",
+            Self::Off => "SANDBOX_PHASE_OFF",
+            Self::Starting => "SANDBOX_PHASE_STARTING",
+            Self::Authenticating => "SANDBOX_PHASE_AUTHENTICATING",
+            Self::Running => "SANDBOX_PHASE_RUNNING",
+            Self::Stopping => "SANDBOX_PHASE_STOPPING",
+            Self::ImageMissing => "SANDBOX_PHASE_IMAGE_MISSING",
+            Self::Unsupported => "SANDBOX_PHASE_UNSUPPORTED",
+            Self::IdentityMismatch => "SANDBOX_PHASE_IDENTITY_MISMATCH",
+            Self::SupervisorUnreachable => "SANDBOX_PHASE_SUPERVISOR_UNREACHABLE",
+            Self::RecoveryRequired => "SANDBOX_PHASE_RECOVERY_REQUIRED",
+            Self::Error => "SANDBOX_PHASE_ERROR",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SANDBOX_PHASE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SANDBOX_PHASE_OFF" => Some(Self::Off),
+            "SANDBOX_PHASE_STARTING" => Some(Self::Starting),
+            "SANDBOX_PHASE_AUTHENTICATING" => Some(Self::Authenticating),
+            "SANDBOX_PHASE_RUNNING" => Some(Self::Running),
+            "SANDBOX_PHASE_STOPPING" => Some(Self::Stopping),
+            "SANDBOX_PHASE_IMAGE_MISSING" => Some(Self::ImageMissing),
+            "SANDBOX_PHASE_UNSUPPORTED" => Some(Self::Unsupported),
+            "SANDBOX_PHASE_IDENTITY_MISMATCH" => Some(Self::IdentityMismatch),
+            "SANDBOX_PHASE_SUPERVISOR_UNREACHABLE" => Some(Self::SupervisorUnreachable),
+            "SANDBOX_PHASE_RECOVERY_REQUIRED" => Some(Self::RecoveryRequired),
+            "SANDBOX_PHASE_ERROR" => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SandboxOperationKind {
+    Unspecified = 0,
+    Start = 1,
+    Stop = 2,
+    Restart = 3,
+    ResetDisk = 4,
+    RepairImage = 5,
+}
+impl SandboxOperationKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SANDBOX_OPERATION_KIND_UNSPECIFIED",
+            Self::Start => "SANDBOX_OPERATION_KIND_START",
+            Self::Stop => "SANDBOX_OPERATION_KIND_STOP",
+            Self::Restart => "SANDBOX_OPERATION_KIND_RESTART",
+            Self::ResetDisk => "SANDBOX_OPERATION_KIND_RESET_DISK",
+            Self::RepairImage => "SANDBOX_OPERATION_KIND_REPAIR_IMAGE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SANDBOX_OPERATION_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "SANDBOX_OPERATION_KIND_START" => Some(Self::Start),
+            "SANDBOX_OPERATION_KIND_STOP" => Some(Self::Stop),
+            "SANDBOX_OPERATION_KIND_RESTART" => Some(Self::Restart),
+            "SANDBOX_OPERATION_KIND_RESET_DISK" => Some(Self::ResetDisk),
+            "SANDBOX_OPERATION_KIND_REPAIR_IMAGE" => Some(Self::RepairImage),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SandboxProgressStage {
+    Unspecified = 0,
+    Working = 1,
+    Checking = 2,
+    DownloadingImage = 3,
+    VerifyingImage = 4,
+    PreparingDisk = 5,
+    Booting = 6,
+    Authenticating = 7,
+    Stopping = 8,
+    Resetting = 9,
+    Cloning = 10,
+}
+impl SandboxProgressStage {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "SANDBOX_PROGRESS_STAGE_UNSPECIFIED",
+            Self::Working => "SANDBOX_PROGRESS_STAGE_WORKING",
+            Self::Checking => "SANDBOX_PROGRESS_STAGE_CHECKING",
+            Self::DownloadingImage => "SANDBOX_PROGRESS_STAGE_DOWNLOADING_IMAGE",
+            Self::VerifyingImage => "SANDBOX_PROGRESS_STAGE_VERIFYING_IMAGE",
+            Self::PreparingDisk => "SANDBOX_PROGRESS_STAGE_PREPARING_DISK",
+            Self::Booting => "SANDBOX_PROGRESS_STAGE_BOOTING",
+            Self::Authenticating => "SANDBOX_PROGRESS_STAGE_AUTHENTICATING",
+            Self::Stopping => "SANDBOX_PROGRESS_STAGE_STOPPING",
+            Self::Resetting => "SANDBOX_PROGRESS_STAGE_RESETTING",
+            Self::Cloning => "SANDBOX_PROGRESS_STAGE_CLONING",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SANDBOX_PROGRESS_STAGE_UNSPECIFIED" => Some(Self::Unspecified),
+            "SANDBOX_PROGRESS_STAGE_WORKING" => Some(Self::Working),
+            "SANDBOX_PROGRESS_STAGE_CHECKING" => Some(Self::Checking),
+            "SANDBOX_PROGRESS_STAGE_DOWNLOADING_IMAGE" => Some(Self::DownloadingImage),
+            "SANDBOX_PROGRESS_STAGE_VERIFYING_IMAGE" => Some(Self::VerifyingImage),
+            "SANDBOX_PROGRESS_STAGE_PREPARING_DISK" => Some(Self::PreparingDisk),
+            "SANDBOX_PROGRESS_STAGE_BOOTING" => Some(Self::Booting),
+            "SANDBOX_PROGRESS_STAGE_AUTHENTICATING" => Some(Self::Authenticating),
+            "SANDBOX_PROGRESS_STAGE_STOPPING" => Some(Self::Stopping),
+            "SANDBOX_PROGRESS_STAGE_RESETTING" => Some(Self::Resetting),
+            "SANDBOX_PROGRESS_STAGE_CLONING" => Some(Self::Cloning),
+            _ => None,
+        }
     }
 }
 /// A session's structure, in its listing: its tabs in order.
@@ -9173,7 +9683,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662, 710, 711, 712, 713, 714, 715"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -9428,6 +9938,19 @@ pub mod to_daemon {
         PlanSetup(super::PlanSetup),
         #[prost(message, tag = "662")]
         AnswerSetup(super::AnswerSetup),
+        /// Sandbox VM supervision (block 710..759): channel 0.
+        #[prost(message, tag = "710")]
+        WatchSandbox(super::WatchSandbox),
+        #[prost(message, tag = "711")]
+        SandboxSaveConfig(super::SandboxSaveConfig),
+        #[prost(message, tag = "712")]
+        SandboxAction(super::SandboxAction),
+        #[prost(message, tag = "713")]
+        SandboxAddMount(super::SandboxAddMount),
+        #[prost(message, tag = "714")]
+        SandboxRemoveMount(super::SandboxRemoveMount),
+        #[prost(message, tag = "715")]
+        SandboxCloneProject(super::SandboxCloneProject),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -9450,7 +9973,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 660, 661, 662"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 660, 661, 662, 710, 711, 712"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -9736,6 +10259,13 @@ pub mod from_daemon {
         SetupPlan(super::SetupPlan),
         #[prost(message, tag = "662")]
         SetupStepChanged(super::SetupStepChanged),
+        /// Sandbox VM supervision (block 710..759): channel 0.
+        #[prost(message, tag = "710")]
+        SandboxState(super::SandboxState),
+        #[prost(message, tag = "711")]
+        SandboxAccepted(super::SandboxAccepted),
+        #[prost(message, tag = "712")]
+        SandboxCloned(super::SandboxCloned),
     }
 }
 impl ::prost::Name for FromDaemon {

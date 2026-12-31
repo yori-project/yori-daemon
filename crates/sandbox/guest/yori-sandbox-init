@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Minimal PID-1 init for Yori's Linux ARM64 sandbox VM."""
+
+import ctypes, json, os, pwd, shutil, signal, subprocess, sys, threading
+import yori_sandbox_vsock as vsock
+
+SEED_DIR, YORI_USER, YORI_HOME = "/mnt/yori-seed", "yori", "/home/yori/.yori"
+LEGACY_YORI_BIN = "/usr/local/bin/yori"
+shutdown_event = threading.Event()
+
+
+def log(msg: str) -> None:
+    sys.stderr.write(f"[yori-sandbox-init] {msg}\n")
+    sys.stderr.flush()
+
+
+def mount_fs(src: str, target: str, fstype: str, opts: str = "") -> bool:
+    os.makedirs(target, exist_ok=True)
+    cmd = ["mount", "-t", fstype] + (["-o", opts] if opts else []) + [src, target]
+    return subprocess.run(cmd).returncode == 0
+
+
+def setup_base_os() -> None:
+    for src, dst, fs, opts in [
+        ("proc", "/proc", "proc", ""), ("sysfs", "/sys", "sysfs", ""), ("devtmpfs", "/dev", "devtmpfs", ""),
+        ("devpts", "/dev/pts", "devpts", "gid=5,mode=620"), ("tmpfs", "/dev/shm", "tmpfs", ""),
+        ("tmpfs", "/run", "tmpfs", "mode=755"), ("tmpfs", "/tmp", "tmpfs", "mode=1777"),
+    ]:
+        if not os.path.ismount(dst):
+            mount_fs(src, dst, fs, opts)
+    subprocess.run(["ip", "link", "set", "lo", "up"])
+    if os.path.exists("/dev/vda"):
+        subprocess.run(["resize2fs", "/dev/vda"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def configure_network(mode: str) -> None:
+    if mode == "offline" or not os.path.exists("/sys/class/net/eth0"):
+        return
+    subprocess.run(["ip", "link", "set", "eth0", "up"])
+    if mode == "internet":
+        subprocess.run(["ip", "addr", "flush", "dev", "eth0"])
+        subprocess.run(["ip", "addr", "add", "10.204.0.2/24", "dev", "eth0"])
+        subprocess.run(["ip", "route", "replace", "default", "via", "10.204.0.1"])
+        with open("/etc/resolv.conf", "w", encoding="utf-8") as f:
+            f.write("nameserver 10.204.0.1\n")
+    elif mode == "full":
+        if shutil.which("udhcpc"):
+            subprocess.run(["udhcpc", "-i", "eth0", "-q", "-n"])
+        elif shutil.which("dhclient"):
+            subprocess.run(["dhclient", "-1", "eth0"])
+
+
+def setup_rosetta(enabled: bool) -> None:
+    if not enabled or not mount_fs("rosetta", "/mnt/rosetta", "virtiofs", "ro"):
+        return
+    if not os.path.ismount("/proc/sys/fs/binfmt_misc"):
+        mount_fs("binfmt_misc", "/proc/sys/fs/binfmt_misc", "binfmt_misc")
+    reg = "/proc/sys/fs/binfmt_misc/register"
+    entry = (
+        ":rosetta:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00"
+        "\\x02\\x00\\x3e\\x00:\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff"
+        "\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:/mnt/rosetta/rosetta:OCF\n"
+    )
+    if os.path.exists(reg) and not os.path.exists("/proc/sys/fs/binfmt_misc/rosetta"):
+        try:
+            with open(reg, "w", encoding="utf-8") as f:
+                f.write(entry)
+        except OSError as exc:
+            log(f"rosetta binfmt skipped: {exc}")
+
+
+def install_yori_binary(
+    seed_dir: str,
+    user_home: str,
+    legacy_bin: str,
+    owner: tuple[int, int] | None = None,
+) -> str:
+    """Install or migrate the guest `yori` binary into `<user_home>/.local/bin/yori`
+    owned by the `yori` user so in-guest `yori update` passes install-folder checks
+    and has write permission to replace itself. Keeps `legacy_bin` as a symlink."""
+    local_dir = os.path.join(user_home, ".local")
+    bin_dir = os.path.join(local_dir, "bin")
+    target = os.path.join(bin_dir, "yori")
+    os.makedirs(bin_dir, mode=0o755, exist_ok=True)
+    if owner is not None:
+        os.chown(local_dir, owner[0], owner[1])
+        os.chown(bin_dir, owner[0], owner[1])
+
+    staged = os.path.join(seed_dir, "yori-linux-aarch64")
+    src = None
+    if os.path.isfile(staged):
+        src = staged
+    elif not os.path.isfile(target) and os.path.isfile(legacy_bin) and not os.path.islink(legacy_bin):
+        src = legacy_bin
+
+    if src is not None:
+        tmp = target + ".tmp"
+        shutil.copy2(src, tmp)
+        os.chmod(tmp, 0o755)
+        if owner is not None:
+            os.chown(tmp, owner[0], owner[1])
+        os.replace(tmp, target)
+
+    if os.path.isfile(target) and not (os.path.islink(legacy_bin) and os.readlink(legacy_bin) == target):
+        os.makedirs(os.path.dirname(legacy_bin), exist_ok=True)
+        link_tmp = legacy_bin + ".tmp"
+        if os.path.lexists(link_tmp):
+            os.unlink(link_tmp)
+        os.symlink(target, link_tmp)
+        os.replace(link_tmp, legacy_bin)
+    return target
+
+
+def setup_mounts_and_seed() -> tuple[dict, str, str]:
+    mount_fs("yori-seed", SEED_DIR, "virtiofs", "ro")
+    cfg = {"name": "Mac Sandbox", "host_name": "mac", "network": "internet", "rosetta": True, "mounts": []}
+    cfg_path = os.path.join(SEED_DIR, "sandbox-config.json")
+    if os.path.isfile(cfg_path):
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            cfg.update(json.load(f))
+    host_pub_path = os.path.join(SEED_DIR, "host.pub")
+    host_pub = open(host_pub_path, "r", encoding="utf-8").read().strip() if os.path.isfile(host_pub_path) else ""
+    pw = pwd.getpwnam(YORI_USER)
+    yori_bin = install_yori_binary(SEED_DIR, pw.pw_dir, LEGACY_YORI_BIN, (pw.pw_uid, pw.pw_gid))
+    if cfg.get("mounts"):
+        os.makedirs("/workspace", exist_ok=True)
+        mount_fs("yori-mounts", "/workspace", "virtiofs", "rw")
+    hostname = "".join(c if (c.isalnum() or c == "-") else "-" for c in cfg["name"].lower()).strip("-") or "yori-sandbox"
+    subprocess.run(["hostname", hostname[:63]])
+    return cfg, host_pub, yori_bin
+
+
+def run_as_yori(args: list[str], capture: bool = False) -> subprocess.CompletedProcess:
+    pw = pwd.getpwnam(YORI_USER)
+    env = {
+        "HOME": pw.pw_dir, "USER": YORI_USER, "LOGNAME": YORI_USER,
+        "YORI_HOME": YORI_HOME,
+        "PATH": f"{pw.pw_dir}/.local/bin:{YORI_HOME}/bin:/usr/local/bin:/usr/bin:/bin",
+        "TERM": "xterm-256color",
+    }
+    def demote() -> None:
+        os.setgid(pw.pw_gid)
+        os.setuid(pw.pw_uid)
+    return subprocess.run(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, capture_output=capture, text=True)
+
+
+def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str, str]:
+    if not os.path.isfile(yori_bin):
+        raise RuntimeError(f"missing {yori_bin} daemon binary in guest image")
+    if not host_pub:
+        raise RuntimeError("missing host public key in yori-seed/host.pub")
+    pw = pwd.getpwnam(YORI_USER)
+    projects = os.path.join(pw.pw_dir, "projects")
+    os.makedirs(YORI_HOME, mode=0o700, exist_ok=True)
+    os.makedirs(projects, mode=0o755, exist_ok=True)
+    os.chown(YORI_HOME, pw.pw_uid, pw.pw_gid)
+    os.chown(projects, pw.pw_uid, pw.pw_gid)
+
+    escaped_name = cfg["name"].replace("\\", "\\\\").replace('"', '\\"')
+    cfg_file = os.path.join(YORI_HOME, "config.toml")
+    with open(cfg_file, "w", encoding="utf-8") as f:
+        f.write(f'name = "{escaped_name}"\n\n[network]\nlisten = ["127.0.0.1"]\nannounce = false\nrelay = "off"\n')
+    os.chmod(cfg_file, 0o600)
+    os.chown(cfg_file, pw.pw_uid, pw.pw_gid)
+
+    ls_res = run_as_yori([yori_bin, "ls"], capture=True)
+    if ls_res.returncode != 0:
+        raise RuntimeError(f"yori daemon start failed: {ls_res.stderr.strip() or ls_res.stdout.strip()}")
+    host_label = "".join(c if (c.isalnum() or c in "-_.") else "-" for c in cfg.get("host_name", "mac")) or "mac"
+    trust_res = run_as_yori(
+        [yori_bin, "trust", "add", "--device", host_pub, "--name", host_label[:48]], capture=True
+    )
+    if trust_res.returncode != 0 and "already" not in (trust_res.stderr or trust_res.stdout).lower():
+        raise RuntimeError(f"yori trust add failed: {(trust_res.stderr or trust_res.stdout).strip()}")
+
+    key_out = run_as_yori([yori_bin, "key", "--json"], capture=True)
+    if key_out.returncode != 0:
+        raise RuntimeError(f"yori key failed: {key_out.stderr.strip()}")
+    parsed = json.loads(key_out.stdout)
+    pubkey = str(parsed.get("key", "")).strip()
+    fp = "".join(c for c in str(parsed.get("fingerprint", "")) if c in "0123456789abcdefABCDEF").lower()
+    if not pubkey or len(fp) < 16:
+        raise RuntimeError("yori key --json returned incomplete identity")
+    log(f"daemon ready: fp={fp[:16]}")
+    return pubkey, fp[:16]
+
+
+def poweroff_vm(yori_bin: str) -> None:
+    try:
+        run_as_yori([yori_bin, "stop"])
+    except Exception:
+        pass
+    os.sync()
+    ctypes.CDLL("libc.so.6").reboot(0x4321FEDC)
+
+
+def main() -> None:
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGPWR):
+        signal.signal(sig, lambda s, _: (log(f"signal {s}: shutting down"), shutdown_event.set()))
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    yori_bin = LEGACY_YORI_BIN
+    try:
+        setup_base_os()
+        cfg, host_pub, yori_bin = setup_mounts_and_seed()
+        configure_network(cfg.get("network", "internet"))
+        setup_rosetta(bool(cfg.get("rosetta", True)))
+        pubkey, fingerprint = bootstrap_yori_daemon(cfg, host_pub, yori_bin)
+    except Exception as exc:
+        vsock.report_bootstrap_error(str(exc), log)
+        shutdown_event.wait(2.0)
+        poweroff_vm(yori_bin)
+        return
+
+    runtime = vsock.ControlRuntime(shutdown_event=shutdown_event, yori_user=YORI_USER, run_as_yori=run_as_yori, log=log)
+    threading.Thread(target=vsock.run_vsock_quic_bridge, args=(shutdown_event, log), daemon=True).start()
+    threading.Thread(target=vsock.run_vsock_control, args=(pubkey, fingerprint, runtime), daemon=True).start()
+    while not shutdown_event.is_set():
+        try:
+            os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            pass
+        shutdown_event.wait(0.5)
+    poweroff_vm(yori_bin)
+
+
+if __name__ == "__main__":
+    main()

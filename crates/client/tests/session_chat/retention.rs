@@ -95,6 +95,7 @@ fn dialed(machine: [u8; 32], ago: u64) -> proto::MachineInfo {
         seen_ago: Some(ago),
         relay: None,
         let_in: vec![],
+        is_sandbox: false,
     }
 }
 

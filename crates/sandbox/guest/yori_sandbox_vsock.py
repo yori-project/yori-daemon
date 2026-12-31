@@ -1,0 +1,306 @@
+"""VirtioVsock QUIC UDP bridge, host clock sync, and clone responder for
+Yori's Linux ARM64 sandbox guest init."""
+
+from dataclasses import dataclass
+import json, math, os, pwd, selectors, shutil, socket, struct, tarfile, tempfile, threading, time
+from collections.abc import Callable
+
+HOST_CID, VSOCK_QUIC_PORT, VSOCK_CTRL_PORT, MAX_DGRAM = 2, 4710, 4711, 65507
+MAX_UDP_SOCKETS, UDP_IDLE_SECS, MAX_CLONE_BYTES = 256, 120.0, 2 * 1024 * 1024 * 1024
+MIN_VALID_EPOCH = 1_577_836_800.0  # 2020-01-01T00:00:00Z
+CLOCK_SYNC_THRESHOLD_SECS = 2.0
+
+
+@dataclass(frozen=True)
+class ControlRuntime:
+    shutdown_event: threading.Event
+    yori_user: str
+    run_as_yori: Callable
+    log: Callable[[str], None]
+
+
+def read_exact(sock: socket.socket, n: int) -> bytes | None:
+    chunks, remaining = [], n
+    while remaining > 0:
+        data = sock.recv(remaining)
+        if not data:
+            return None
+        chunks.append(data)
+        remaining -= len(data)
+    return b"".join(chunks)
+
+
+def close_udp_entry(sel: selectors.BaseSelector, sock: socket.socket) -> None:
+    try:
+        sel.unregister(sock)
+    except (KeyError, ValueError):
+        pass
+    sock.close()
+
+
+def prune_idle_udp(sel: selectors.BaseSelector, table: dict[int, tuple[socket.socket, float]], now: float) -> None:
+    for port in [p for p, (_, ts) in table.items() if now - ts > UDP_IDLE_SECS]:
+        close_udp_entry(sel, table.pop(port)[0])
+
+
+def get_or_open_udp(
+    sel: selectors.BaseSelector, table: dict[int, tuple[socket.socket, float]], lock: threading.Lock, cport: int
+) -> socket.socket | None:
+    now = time.monotonic()
+    with lock:
+        entry = table.get(cport)
+        if entry is not None:
+            table[cport] = (entry[0], now)
+            return entry[0]
+        if len(table) >= MAX_UDP_SOCKETS:
+            prune_idle_udp(sel, table, now)
+        if len(table) >= MAX_UDP_SOCKETS:
+            return None
+        us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        us.connect(("127.0.0.1", 4710))
+        table[cport] = (us, now)
+        sel.register(us, selectors.EVENT_READ, cport)
+        return us
+
+
+def pump_quic_bridge(vs: socket.socket, shutdown_event: threading.Event) -> None:
+    sel, udp_by_port, lock, stop_local = selectors.DefaultSelector(), {}, threading.Lock(), threading.Event()
+
+    def udp_reader() -> None:
+        while not stop_local.is_set() and not shutdown_event.is_set():
+            try:
+                events = sel.select(timeout=0.2)
+            except OSError:
+                continue
+            now = time.monotonic()
+            for key, _ in events:
+                us, cport = key.fileobj, key.data
+                try:
+                    data = us.recv(MAX_DGRAM)
+                except OSError:
+                    continue
+                if not data:
+                    continue
+                with lock:
+                    if cport in udp_by_port:
+                        udp_by_port[cport] = (us, now)
+                try:
+                    vs.sendall(struct.pack("!HH", cport, len(data)) + data)
+                except OSError:
+                    stop_local.set()
+                    return
+            with lock:
+                prune_idle_udp(sel, udp_by_port, now)
+
+    threading.Thread(target=udp_reader, daemon=True).start()
+    try:
+        while not stop_local.is_set() and not shutdown_event.is_set():
+            hdr = read_exact(vs, 4)
+            if not hdr:
+                break
+            cport, plen = struct.unpack("!HH", hdr)
+            payload = read_exact(vs, plen) if 0 < plen <= MAX_DGRAM else None
+            if payload is None:
+                break
+            us = get_or_open_udp(sel, udp_by_port, lock, cport)
+            if us is not None:
+                try:
+                    us.send(payload)
+                except OSError:
+                    pass
+    finally:
+        stop_local.set()
+        vs.close()
+        with lock:
+            for us, _ in udp_by_port.values():
+                close_udp_entry(sel, us)
+            udp_by_port.clear()
+        sel.close()
+
+
+def run_vsock_quic_bridge(shutdown_event: threading.Event, log: Callable[[str], None]) -> None:
+    while not shutdown_event.is_set():
+        try:
+            vs = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+            vs.connect((HOST_CID, VSOCK_QUIC_PORT))
+            pump_quic_bridge(vs, shutdown_event)
+        except OSError as exc:
+            log(f"quic vsock retry: {exc}")
+            time.sleep(0.5)
+
+
+def handle_sync_clock(
+    epoch_sec: object,
+    log: Callable[[str], None],
+    now_fn: Callable[[], float] = time.time,
+    set_fn: Callable[[float], None] | None = None,
+) -> bool:
+    if isinstance(epoch_sec, bool) or not isinstance(epoch_sec, (int, float)):
+        return False
+    target = float(epoch_sec)
+    if not math.isfinite(target) or target < MIN_VALID_EPOCH:
+        return False
+    drift = target - float(now_fn())
+    if abs(drift) < CLOCK_SYNC_THRESHOLD_SECS:
+        return False
+    setter = set_fn or (lambda t: time.clock_settime(time.CLOCK_REALTIME, t))
+    try:
+        setter(target)
+    except OSError as exc:
+        log(f"clock sync failed: {exc}")
+        return False
+    log(f"clock synced (drift {drift:+.1f}s)")
+    return True
+
+
+def _is_valid_project_name(name: str) -> bool:
+    return bool(name) and "/" not in name and ".." not in name and not name.startswith(".")
+
+
+def _validate_tar_member(member: tarfile.TarInfo) -> str | None:
+    norm = os.path.normpath(member.name)
+    if os.path.isabs(member.name) or norm == ".." or norm.startswith("../"):
+        return f"unsafe path in archive: {member.name}"
+    if member.issym() or member.islnk():
+        link = member.linkname
+        if os.path.isabs(link) or os.path.normpath(os.path.join(os.path.dirname(norm), link)).startswith(".."):
+            return f"unsafe link in archive: {member.name}"
+    if member.isdev() or member.isfifo():
+        return f"unsupported special file in archive: {member.name}"
+    return None
+
+
+def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES) -> str | None:
+    total = 0
+    try:
+        with tarfile.open(tmp_path, "r:gz") as tf:
+            for member in tf.getmembers():
+                err = _validate_tar_member(member)
+                if err:
+                    return err
+                total += max(0, member.size)
+                if total > max_expanded:
+                    return "expanded archive exceeds 2 GiB limit"
+    except (tarfile.TarError, OSError) as exc:
+        return f"invalid archive: {exc}"
+    return None
+
+
+def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd, run_as_yori: Callable) -> dict:
+    err = _validate_tar_archive(tmp_path)
+    if err:
+        return {"ok": False, "error": err}
+    os.makedirs(dest, exist_ok=True)
+    os.chown(dest, pw.pw_uid, pw.pw_gid)
+    res = run_as_yori(["tar", "-xzf", tmp_path, "-C", dest], capture=True)
+    if res.returncode != 0:
+        shutil.rmtree(dest, ignore_errors=True)
+        return {"ok": False, "error": res.stderr.strip() or "tar extract failed"}
+    return {"ok": True, "guest_path": dest, "method": "copy"}
+
+
+def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:
+    name, is_git = header.get("project_name", ""), bool(header.get("is_git", True))
+    if not _is_valid_project_name(name):
+        return {"ok": False, "error": "invalid project name"}
+    pw = pwd.getpwnam(runtime.yori_user)
+    dest = os.path.join(pw.pw_dir, "projects", name)
+    if os.path.exists(dest):
+        return {"ok": False, "error": f"project folder already exists at {dest}"}
+    os.chmod(tmp_path, 0o644)
+    if not is_git:
+        return _unpack_project_archive(tmp_path, dest, pw, runtime.run_as_yori)
+    res = runtime.run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "clone", tmp_path, dest], capture=True)
+    if res.returncode != 0:
+        return {"ok": False, "error": res.stderr.strip() or "git clone failed"}
+    return {"ok": True, "guest_path": dest, "method": "git"}
+
+
+def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -> tuple[str, bytes]:
+    cache_dir = "/var/tmp/yori-clone"
+    os.makedirs(cache_dir, mode=0o755, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix="clone-", suffix=".bundle" if is_git else ".tar.gz", dir=cache_dir)
+    written = 0
+    try:
+        with os.fdopen(fd, "wb") as f:
+            take = min(len(initial), size)
+            if take:
+                f.write(initial[:take])
+                written += take
+            leftover = initial[take:]
+            while written < size:
+                chunk = vs.recv(min(65536, size - written))
+                if not chunk:
+                    raise OSError("unexpected EOF while streaming clone archive")
+                f.write(chunk)
+                written += len(chunk)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+    return tmp_path, leftover
+
+
+def _dispatch_control_header(
+    vs: socket.socket, header: dict, buf: bytes, runtime: ControlRuntime
+) -> tuple[bool, bytes]:
+    cmd = header.get("cmd")
+    if cmd == "shutdown":
+        runtime.shutdown_event.set()
+        return False, buf
+    if cmd == "sync_clock":
+        handle_sync_clock(header.get("epoch_sec"), runtime.log)
+        return True, buf
+    if cmd != "clone_project":
+        return True, buf
+    size = int(header.get("size", 0))
+    if size < 0 or size > MAX_CLONE_BYTES:
+        vs.sendall((json.dumps({"ok": False, "error": "archive exceeds 2 GiB limit"}) + "\n").encode())
+        return False, buf
+    tmp_path, buf = stream_to_disk(vs, buf, size, bool(header.get("is_git", True)))
+    try:
+        reply = handle_clone_project(header, tmp_path, runtime)
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    vs.sendall((json.dumps(reply) + "\n").encode())
+    return True, buf
+
+
+def serve_control_stream(vs: socket.socket, runtime: ControlRuntime) -> None:
+    buf = b""
+    while not runtime.shutdown_event.is_set():
+        chunk = vs.recv(4096)
+        if not chunk:
+            return
+        buf += chunk
+        while b"\n" in buf:
+            raw_line, buf = buf.split(b"\n", 1)
+            header = json.loads(raw_line.decode("utf-8"))
+            keep_going, buf = _dispatch_control_header(vs, header, buf, runtime)
+            if not keep_going:
+                return
+
+
+def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) -> None:
+    while not runtime.shutdown_event.is_set():
+        try:
+            with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as vs:
+                vs.connect((HOST_CID, VSOCK_CTRL_PORT))
+                vs.sendall((json.dumps({"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint}) + "\n").encode())
+                serve_control_stream(vs, runtime)
+        except OSError as exc:
+            runtime.log(f"ctrl vsock retry: {exc}")
+            time.sleep(0.5)
+
+
+def report_bootstrap_error(message: str, log: Callable[[str], None]) -> None:
+    log(f"bootstrap error: {message}")
+    for _ in range(10):
+        try:
+            with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as vs:
+                vs.connect((HOST_CID, VSOCK_CTRL_PORT))
+                vs.sendall((json.dumps({"event": "error", "error": message}) + "\n").encode())
+                return
+        except OSError:
+            time.sleep(0.3)

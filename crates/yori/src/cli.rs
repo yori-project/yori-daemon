@@ -12,6 +12,7 @@ mod new_command;
 mod orchestrate_command;
 mod process_command;
 mod remote_command;
+mod sandbox_command;
 mod sharing_command;
 mod terminal_command;
 mod trust_command;
@@ -24,6 +25,7 @@ use new_command::NewArgs;
 pub(crate) use process_command::DaemonArgs;
 use process_command::ProcessCommand;
 use remote_command::RemoteCommand;
+pub(crate) use sandbox_command::{MountSubcommand, NetworkChoice, SandboxArgs, SandboxSubcommand};
 pub(crate) use sharing_command::SharingCommand;
 use terminal_command::TerminalCommand;
 use upkeep_command::UpkeepCommand;
@@ -65,6 +67,8 @@ pub(super) enum Command {
     RememberChat,
     /// Control an embedded browser pane in an attached Yori app (or run MCP).
     Browser(BrowserArgs),
+    /// Manage this machine's daemon-hosted sandbox VM.
+    Sandbox(SandboxArgs),
     #[command(flatten)]
     AgentTools(agent_tools::AgentTools),
     #[command(flatten)]

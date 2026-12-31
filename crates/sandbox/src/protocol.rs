@@ -1,0 +1,117 @@
+//! Host-only Unix control socket protocol (`vm.sock`) between `yori-sandbox`
+//! and the detached `yori-vm` supervisor binary.
+
+use crate::config::NetworkMode;
+use crate::provider::{CloneOutcome, SandboxEndpoint, SandboxError};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::time::Duration;
+
+/// JSON request sent over `vm.sock` (one newline-delimited JSON line).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum ControlRequest {
+    Status,
+    Stop,
+    CloneProject {
+        project_name: String,
+        bundle_path: String,
+        is_git: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_generation: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_pubkey: Option<String>,
+    },
+}
+
+/// JSON response returned by `yori-vm` over `vm.sock`.
+/// Optional fields preserve backward compatibility with v0.2.x `yori-vm`
+/// supervisors adopted during upgrade.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControlResponse {
+    pub ok: bool,
+    #[serde(default)]
+    pub protocol_version: Option<u32>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub pubkey: Option<String>,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub udp_port: Option<u16>,
+    #[serde(default)]
+    pub network: Option<NetworkMode>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub config_hash: Option<String>,
+    #[serde(default)]
+    pub guest_path: Option<String>,
+    #[serde(default)]
+    pub method: Option<String>,
+}
+
+impl ControlResponse {
+    /// Extract a [`SandboxEndpoint`] if the VM is ready and reported its key.
+    pub fn endpoint(&self) -> Option<SandboxEndpoint> {
+        Some(SandboxEndpoint {
+            public_key: self.pubkey.clone()?,
+            fingerprint: self.fingerprint.clone()?,
+            udp_addr: format!("127.0.0.1:{}", self.udp_port?),
+            network: self.network.unwrap_or(NetworkMode::Internet),
+            pid: self.pid.unwrap_or(0),
+        })
+    }
+
+    /// Extract a [`CloneOutcome`] on a successful clone response.
+    pub fn clone_outcome(&self) -> Option<CloneOutcome> {
+        Some(CloneOutcome {
+            guest_path: self.guest_path.clone()?,
+            method: self.method.clone().unwrap_or_else(|| "git".into()),
+        })
+    }
+}
+
+/// Send one request to `vm.sock` and decode its single-line JSON answer.
+#[cfg(unix)]
+pub fn send_request(
+    socket_path: &Path,
+    request: &ControlRequest,
+    timeout: Duration,
+) -> Result<ControlResponse, SandboxError> {
+    use std::os::unix::net::UnixStream;
+
+    let mut stream = UnixStream::connect(socket_path)
+        .map_err(|e| SandboxError::NotRunning(format!("connect {}: {e}", socket_path.display())))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    let mut line = serde_json::to_string(request)
+        .map_err(|e| SandboxError::HelperFailed(format!("encode control request: {e}")))?;
+    line.push('\n');
+    stream.write_all(line.as_bytes()).map_err(|e| SandboxError::HelperFailed(format!("write control socket: {e}")))?;
+
+    let mut reader = BufReader::new(stream);
+    let mut reply = String::new();
+    let n =
+        reader.read_line(&mut reply).map_err(|e| SandboxError::HelperFailed(format!("read control socket: {e}")))?;
+    if n == 0 {
+        return Err(SandboxError::HelperFailed("yori-vm closed control socket without reply".into()));
+    }
+    serde_json::from_str(&reply).map_err(|e| SandboxError::HelperFailed(format!("invalid yori-vm reply: {e}")))
+}
+
+#[cfg(not(unix))]
+pub fn send_request(
+    _socket_path: &Path,
+    _request: &ControlRequest,
+    _timeout: Duration,
+) -> Result<ControlResponse, SandboxError> {
+    Err(SandboxError::UnsupportedPlatform("Unix control socket unavailable on this OS".into()))
+}

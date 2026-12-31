@@ -31,6 +31,7 @@ mod chat_wire;
 mod checked_end;
 mod closing;
 mod connect;
+pub(crate) mod sandbox;
 pub(crate) mod setup;
 use connect::default_name;
 pub(crate) mod connection_told;

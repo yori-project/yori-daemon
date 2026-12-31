@@ -188,6 +188,7 @@ fn machine_of(m: wire::MachineInfo) -> Result<MachineInfo> {
         let_in: m.let_in.into_iter().map(letter_of).collect::<Result<_>>()?,
         name: m.name,
         addresses: m.addresses,
+        is_sandbox: m.is_sandbox,
     })
 }
 
@@ -221,6 +222,7 @@ fn wire_machine(m: &MachineInfo) -> wire::MachineInfo {
         seen_ago: m.seen_ago,
         relay: m.relay.as_ref().map(wire_relay),
         let_in: m.let_in.iter().map(wire_letter).collect(),
+        is_sandbox: m.is_sandbox,
     }
 }
 

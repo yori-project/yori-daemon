@@ -108,6 +108,7 @@ impl ClientMsg {
             | ClientMsg::OpenInApp { id, .. }
             | ClientMsg::WatchAppActions { id }
             | ClientMsg::Setup { id, .. }
+            | ClientMsg::Sandbox { id, .. }
             | ClientMsg::UsageId { id } => Some(*id),
             _ => None,
         }

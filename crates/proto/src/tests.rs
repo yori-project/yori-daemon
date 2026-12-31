@@ -398,7 +398,6 @@ fn device() -> TrustedDevice {
     }
 }
 
-/// A machine this home dials, last reached `seen_ago` seconds ago.
 fn a_machine(seen_ago: Option<u64>) -> MachineInfo {
     MachineInfo {
         name: "build".into(),
@@ -412,6 +411,7 @@ fn a_machine(seen_ago: Option<u64>) -> MachineInfo {
         seen_ago,
         relay: None,
         let_in: vec![],
+        is_sandbox: false,
     }
 }
 

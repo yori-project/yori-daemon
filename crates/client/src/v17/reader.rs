@@ -86,6 +86,10 @@ fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
         core.setup_told(steps);
         return;
     }
+    if let ServerMsg::Sandbox { id: 0, reply: yori_proto::sandbox::Reply::State(state) } = msg {
+        core.sandbox_told(*state);
+        return;
+    }
     // Another machine's words, made safe as they come in.
     if let ServerMsg::LetInNoMore { why } = &msg {
         *link.cut_off.lock().unwrap() = Some(crate::peer_text(why));

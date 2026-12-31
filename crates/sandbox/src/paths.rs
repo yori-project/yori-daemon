@@ -1,0 +1,178 @@
+//! Daemon-owned sandbox filesystem layout and atomic private file helpers.
+
+use crate::config::{LEGACY_SANDBOX_CONFIG_FILE, SANDBOX_CONFIG_FILE};
+use crate::provider::SandboxError;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Host-side directories owned by `yori-daemon` for sandbox state, plus
+/// optional legacy v0.2.x desktop paths for non-breaking migration/adoption.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxPaths {
+    pub yori_home: PathBuf,
+    pub legacy_app_home: Option<PathBuf>,
+    pub legacy_config_home: Option<PathBuf>,
+    pub user_home: Option<PathBuf>,
+    /// Install folder of `DaemonConfig::updater` so in-place daemon handovers
+    /// running from `YORI_HOME/builds/<build>/yori` still locate `yori-vm`.
+    pub updater_dir: Option<PathBuf>,
+}
+
+impl SandboxPaths {
+    /// Standard daemon-owned sandbox paths under `yori_home`.
+    pub fn for_daemon(
+        yori_home: PathBuf,
+        legacy_app_home: Option<PathBuf>,
+        legacy_config_home: Option<PathBuf>,
+        user_home: Option<PathBuf>,
+        updater_dir: Option<PathBuf>,
+    ) -> Self {
+        Self { yori_home, legacy_app_home, legacy_config_home, user_home, updater_dir }
+    }
+
+    /// Root runtime state directory (`YORI_HOME/sandbox`).
+    pub fn sandbox_root(&self) -> PathBuf {
+        self.yori_home.join("sandbox")
+    }
+
+    /// Path to `YORI_HOME/sandbox/config.toml`.
+    pub fn config_file(&self) -> PathBuf {
+        self.sandbox_root().join(SANDBOX_CONFIG_FILE)
+    }
+
+    /// Optional legacy v0.2.x config file (`YORI_CONFIG_HOME/sandbox.toml`).
+    pub fn legacy_config_file(&self) -> Option<PathBuf> {
+        self.legacy_config_home.as_ref().map(|d| d.join(LEGACY_SANDBOX_CONFIG_FILE))
+    }
+
+    /// Optional legacy v0.2.x instance directory (`YORI_APP_HOME/sandbox/default`).
+    pub fn legacy_instance_dir(&self) -> Option<PathBuf> {
+        self.legacy_app_home.as_ref().map(|d| d.join("sandbox").join("default"))
+    }
+
+    /// Optional legacy v0.2.x base image directory (`YORI_APP_HOME/sandbox/images/debian-arm64`).
+    pub fn legacy_image_dir(&self) -> Option<PathBuf> {
+        self.legacy_app_home.as_ref().map(|d| d.join("sandbox").join("images").join("debian-arm64"))
+    }
+
+    /// Base Linux image directory (`YORI_HOME/sandbox/images/debian-arm64`),
+    /// overridable via `YORI_SANDBOX_IMAGE_DIR` for tests and local builds.
+    pub fn image_dir(&self) -> PathBuf {
+        if let Some(over) = env_path("YORI_SANDBOX_IMAGE_DIR") {
+            return over;
+        }
+        self.sandbox_root().join("images").join("debian-arm64")
+    }
+
+    /// Container directory for the default sandbox instance (`YORI_HOME/sandbox/instances/default`).
+    pub fn instance_root(&self) -> PathBuf {
+        self.sandbox_root().join("instances").join("default")
+    }
+
+    /// Durable instance state file (`YORI_HOME/sandbox/instances/default/active.json`).
+    pub fn active_state_file(&self) -> PathBuf {
+        self.instance_root().join("active.json")
+    }
+
+    /// Immutable directory for one monotonic generation (`instances/default/gen-<N>`).
+    pub fn generation_dir(&self, generation: u64) -> PathBuf {
+        self.instance_root().join(format!("gen-{generation}"))
+    }
+
+    /// Default instance directory (used by helpers/tests when no generation is active yet).
+    pub fn instance_dir(&self) -> PathBuf {
+        self.instance_root()
+    }
+
+    /// Path to the detached helper's Unix control socket inside `dir`.
+    pub fn control_socket_in(dir: &Path) -> PathBuf {
+        dir.join("vm.sock")
+    }
+
+    /// Path to the mutable disk image inside `dir`.
+    pub fn disk_image_in(dir: &Path) -> PathBuf {
+        dir.join("disk.img")
+    }
+
+    /// Path to the read-only VirtioFS bootstrap directory inside `dir`.
+    pub fn seed_dir_in(dir: &Path) -> PathBuf {
+        dir.join("seed")
+    }
+
+    /// Path to the VM serial console log inside `dir`.
+    pub fn console_log_in(dir: &Path) -> PathBuf {
+        dir.join("console.log")
+    }
+
+    /// Legacy single-directory helpers retained for callers inspecting an explicit dir.
+    pub fn control_socket(&self) -> PathBuf {
+        Self::control_socket_in(&self.instance_dir())
+    }
+
+    pub fn disk_image(&self) -> PathBuf {
+        Self::disk_image_in(&self.instance_dir())
+    }
+
+    pub fn seed_dir(&self) -> PathBuf {
+        Self::seed_dir_in(&self.instance_dir())
+    }
+
+    pub fn state_file(&self) -> PathBuf {
+        self.instance_dir().join("identity.json")
+    }
+
+    pub fn console_log(&self) -> PathBuf {
+        Self::console_log_in(&self.instance_dir())
+    }
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Atomically write a private file (`0600` on Unix) via sibling temp file + rename.
+pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), SandboxError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| SandboxError::Io(format!("create dir {}: {e}", parent.display())))?;
+    }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| SandboxError::Io(format!("write {}: {e}", tmp.display())))?;
+        f.write_all(bytes).and_then(|()| f.sync_all()).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            SandboxError::Io(format!("sync {}: {e}", tmp.display()))
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(&tmp, bytes).map_err(|e| SandboxError::Io(format!("write {}: {e}", tmp.display())))?;
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        SandboxError::Io(format!("rename to {}: {e}", path.display()))
+    })?;
+    if let Some(parent) = path.parent() {
+        sync_dir(parent);
+    }
+    Ok(())
+}
+
+/// Best-effort directory `fsync` after atomic rename so metadata reaches disk.
+pub(crate) fn sync_dir(dir: &Path) {
+    if let Ok(handle) = fs::File::open(dir) {
+        let _ = handle.sync_all();
+    }
+}

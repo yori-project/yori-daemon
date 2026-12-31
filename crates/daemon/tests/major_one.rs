@@ -44,6 +44,7 @@ mod not_there;
 mod orchestration;
 mod pairing;
 mod roles;
+mod sandbox;
 mod session_history;
 mod setup;
 mod structure;

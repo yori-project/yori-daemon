@@ -165,6 +165,7 @@ fn a_machines_last_reach_read_again_a_moment_later_is_no_change() {
         last_seen,
         let_in: vec![],
         relay: None,
+        is_sandbox: false,
     };
     let old = vec![one(Some(at))];
     let mut again = vec![one(Some(at + Duration::from_millis(1_400)))];
@@ -214,5 +215,6 @@ pub(crate) fn machine(m: &proto::MachineInfo) -> crate::Machine {
                 relay_only: r.relay_only,
             })
         }),
+        is_sandbox: m.is_sandbox,
     }
 }

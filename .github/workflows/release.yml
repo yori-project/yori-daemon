@@ -275,6 +275,10 @@ jobs:
             echo "::error::the build says \"$said\", not release ${YORI_RELEASE#v} of commit ${YORI_COMMIT:0:7}"
             exit 1
           fi
+      - name: yori-vm
+        run: |
+          crates/sandbox/macos/build-yori-vm.sh out/yori-vm-macos-aarch64
+          out/yori-vm-macos-aarch64 self-test
       - name: record the sources' times
         id: stamps
         if: ${{ runner.environment == 'self-hosted' || (!startsWith(github.ref, 'refs/tags/v') && steps.cargo.outputs.cache-hit != 'true') }}
@@ -451,6 +455,7 @@ jobs:
             dist/yori-linux-x86_64
             dist/yori-linux-aarch64
             dist/yori-macos-aarch64
+            dist/yori-vm-macos-aarch64
             dist/yori-browser-tools-linux-x86_64.tar.zst
             dist/yori-browser-tools-linux-aarch64.tar.zst
             dist/yori-browser-tools-macos-aarch64.tar.zst

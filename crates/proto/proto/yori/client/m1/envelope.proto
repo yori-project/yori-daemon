@@ -12,7 +12,8 @@
 // history 260 to 309, orchestration, worktrees, files, updates and
 // leaving a session for good 310 to 359, forwards 360 to 409, ports and handovers
 // 410 to 459, agent tools 460 to 509, browser control 510 to 559,
-// microphone 560 to 609, file operations 610 to 659, and setup 660 to 709.
+// microphone 560 to 609, file operations 610 to 659, setup 660 to 709,
+// and sandbox 710 to 759.
 // An area's messages are in its own files.
 syntax = "proto3";
 
@@ -41,6 +42,7 @@ import "yori/client/m1/orchestration.proto";
 import "yori/client/m1/pairing.proto";
 import "yori/client/m1/ports.proto";
 import "yori/client/m1/relays.proto";
+import "yori/client/m1/sandbox.proto";
 import "yori/client/m1/sessions.proto";
 import "yori/client/m1/setup.proto";
 import "yori/client/m1/status.proto";
@@ -198,6 +200,13 @@ message ToDaemon {
     WatchSetup watch_setup = 660;
     PlanSetup plan_setup = 661;
     AnswerSetup answer_setup = 662;
+    // Sandbox VM supervision (block 710..759): channel 0.
+    WatchSandbox watch_sandbox = 710;
+    SandboxSaveConfig sandbox_save_config = 711;
+    SandboxAction sandbox_action = 712;
+    SandboxAddMount sandbox_add_mount = 713;
+    SandboxRemoveMount sandbox_remove_mount = 714;
+    SandboxCloneProject sandbox_clone_project = 715;
   }
 }
 
@@ -370,5 +379,9 @@ message FromDaemon {
     SetupSteps setup_steps = 660;
     SetupPlan setup_plan = 661;
     SetupStepChanged setup_step_changed = 662;
+    // Sandbox VM supervision (block 710..759): channel 0.
+    SandboxState sandbox_state = 710;
+    SandboxAccepted sandbox_accepted = 711;
+    SandboxCloned sandbox_cloned = 712;
   }
 }

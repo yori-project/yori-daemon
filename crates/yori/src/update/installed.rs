@@ -77,17 +77,29 @@ impl Installed {
     pub async fn replace_with(&self, new: &Path, sums: &Sums, scratch: &Path) -> Result<()> {
         let putting = || format!("putting the new build in place of {}", self.path().display());
         match self {
-            Installed::Binary(exe) => {
-                if std::env::consts::OS == "macos"
-                    && let Some(apps) = installed_app()
-                {
-                    app(sums, scratch, self.folder()?, &apps).await?;
-                }
-                std::fs::rename(new, exe).with_context(putting)
-            }
+            Installed::Binary(exe) => self.replace_binary(exe, new, sums, scratch).await,
             Installed::App(app) => yori_daemon::platform::exchange::exchange(new, app).with_context(putting),
         }
     }
+
+    async fn replace_binary(&self, exe: &Path, new: &Path, sums: &Sums, scratch: &Path) -> Result<()> {
+        let vm = fetch_macos_vm_helper(sums, scratch).await?;
+        if std::env::consts::OS == "macos"
+            && let Some(apps) = installed_app()
+        {
+            app(sums, scratch, self.folder()?, &apps, vm.as_deref()).await?;
+        }
+        if let Some(vm_src) = vm {
+            install_vm_helper(&vm_src, self.folder()?)?;
+        }
+        std::fs::rename(new, exe).with_context(|| format!("putting the new build in place of {}", exe.display()))
+    }
+}
+
+fn install_vm_helper(vm_src: &Path, bin_dir: &Path) -> Result<()> {
+    let vm_dst = bin_dir.join("yori-vm");
+    std::fs::copy(vm_src, &vm_dst).with_context(|| format!("installing yori-vm at {}", vm_dst.display()))?;
+    executable(&vm_dst)
 }
 
 fn executable(path: &Path) -> Result<()> {
@@ -106,10 +118,20 @@ fn installed_app() -> Option<PathBuf> {
     apps.join("Yori.app").is_dir().then_some(apps)
 }
 
+async fn fetch_macos_vm_helper(sums: &Sums, scratch: &Path) -> Result<Option<PathBuf>> {
+    const VM_ASSET: &str = "yori-vm-macos-aarch64";
+    if std::env::consts::OS != "macos" || sums.sha(VM_ASSET).is_none() {
+        return Ok(None);
+    }
+    let path = release::fetch_file(sums, VM_ASSET, scratch).await?;
+    executable(&path)?;
+    Ok(Some(path))
+}
+
 /// Install the release's app: unzip it and run its installer, which builds
 /// the bundle beside the old one and swaps it in (a running app keeps
 /// running the old one until it is reopened).
-async fn app(sums: &Sums, scratch: &Path, bin_dir: &Path, apps: &Path) -> Result<()> {
+async fn app(sums: &Sums, scratch: &Path, bin_dir: &Path, apps: &Path, vm_helper: Option<&Path>) -> Result<()> {
     let zip = release::fetch_file(sums, yori_release::APP_MACOS, scratch).await?;
     let out = scratch.join("app");
     let unzipped = tokio::process::Command::from(yori_daemon::platform::command::new("ditto"))
@@ -121,6 +143,11 @@ async fn app(sums: &Sums, scratch: &Path, bin_dir: &Path, apps: &Path) -> Result
         .await;
     if !unzipped.is_ok_and(|s| s.success()) {
         bail!("unzipping {} failed: nothing was installed", yori_release::APP_MACOS);
+    }
+    if let Some(vm_src) = vm_helper {
+        let vm_dst = out.join("yori-vm");
+        std::fs::copy(vm_src, &vm_dst).with_context(|| format!("staging yori-vm into {}", vm_dst.display()))?;
+        executable(&vm_dst)?;
     }
     let (app, helper) = (out.join("yori-app"), out.join("yori-app-install"));
     if !app.is_file() || !helper.is_file() {

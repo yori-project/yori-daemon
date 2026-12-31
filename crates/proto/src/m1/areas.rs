@@ -46,6 +46,7 @@ const AREAS: &[Area] = &[
     super::browser::AREA,
     super::mic::AREA,
     super::setup::AREA,
+    super::sandbox::AREA,
 ];
 
 /// One area's messages each way, as Yori's own types and back. Each

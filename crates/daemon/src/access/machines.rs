@@ -59,6 +59,7 @@ impl Daemon {
                 })
             }),
             let_in: m.let_in.iter().filter_map(|kept| kept.letter()).collect(),
+            is_sandbox: m.is_sandbox,
         }
     }
 

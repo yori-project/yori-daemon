@@ -74,6 +74,7 @@ impl Daemon {
             bail!("the daemon is already handing over");
         }
         self.setup.seal();
+        self.sandbox.seal();
         Ok(())
     }
 
@@ -82,6 +83,7 @@ impl Daemon {
     fn give_up_hand_over(&self) {
         self.handover.under_way.store(false, Ordering::SeqCst);
         self.setup.unseal();
+        self.sandbox.unseal();
     }
 
     /// Hand over to `successor`, claimed and checked, `restart` being the

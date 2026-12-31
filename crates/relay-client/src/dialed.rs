@@ -73,6 +73,7 @@ mod tests {
             seen_ago: None,
             relay,
             let_in: Vec::new(),
+            is_sandbox: false,
         }
     }
 

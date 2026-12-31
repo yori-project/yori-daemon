@@ -254,6 +254,9 @@ pub struct Machine {
     /// too ([`Machine::dialed_at`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub told: Vec<String>,
+    /// True when this machine is a sandbox VM supervised by this daemon.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_sandbox: bool,
     #[serde(flatten)]
     pub other: OtherKeys,
 }

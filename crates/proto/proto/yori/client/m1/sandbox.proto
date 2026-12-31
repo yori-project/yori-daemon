@@ -1,0 +1,154 @@
+// Sandbox VM supervision: requests on channel 0 from an owner of the machine
+// (capability `sandbox`, envelope block 710..759).
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Answered `SandboxState`, and pushed `SandboxState` again with id 0 on each
+// state or progress change until the connection ends.
+message WatchSandbox {}
+
+// Validate and persist desired sandbox configuration; answered `SandboxState`.
+message SandboxSaveConfig {
+  SandboxConfig config = 1;
+}
+
+// Start a long-running sandbox lifecycle operation; answered `SandboxAccepted`.
+message SandboxAction {
+  SandboxOperationKind kind = 1;
+}
+
+// Validate and add a read-write host project mount; answered `SandboxState`.
+message SandboxAddMount {
+  string host_path = 1;
+}
+
+// Remove a mounted host folder by guest name; answered `SandboxState`.
+message SandboxRemoveMount {
+  string guest_name = 1;
+}
+
+// Clone a host project folder into the running sandbox's isolated disk;
+// answered `SandboxCloned`.
+message SandboxCloneProject {
+  string host_path = 1;
+  optional string project_name = 2;
+}
+
+message SandboxAccepted {
+  uint64 operation_id = 1;
+}
+
+message SandboxCloned {
+  string guest_path = 1;
+  string method = 2;
+}
+
+message SandboxState {
+  SandboxRecipe recipe = 1;
+  bool supported = 2;
+  string unsupported_reason = 3;
+  SandboxPhase phase = 4;
+  SandboxFormat format = 5;
+  optional uint64 generation = 6;
+  SandboxConfig config = 7;
+  optional SandboxNetworkMode effective_network = 8;
+  bool restart_needed = 9;
+  string verified_public_key = 10;
+  string verified_fingerprint = 11;
+  string udp_addr = 12;
+  bool busy = 13;
+  optional SandboxProgress progress = 14;
+  optional SandboxOperationOutcome last_operation = 15;
+  string detail = 16;
+  repeated string problems = 17;
+}
+
+message SandboxConfig {
+  bool enabled = 1;
+  string name = 2;
+  SandboxNetworkMode network = 3;
+  uint32 cpus = 4;
+  uint64 memory_mib = 5;
+  uint64 disk_gib = 6;
+  bool rosetta = 7;
+  repeated SandboxMount mounts = 8;
+}
+
+message SandboxMount {
+  string host_path = 1;
+  string guest_name = 2;
+}
+
+message SandboxProgress {
+  SandboxProgressStage stage = 1;
+  string label = 2;
+  optional uint64 downloaded_bytes = 3;
+  optional uint64 total_bytes = 4;
+}
+
+message SandboxOperationOutcome {
+  uint64 id = 1;
+  SandboxOperationKind kind = 2;
+  bool ok = 3;
+  optional string error = 4;
+}
+
+enum SandboxRecipe {
+  SANDBOX_RECIPE_UNSPECIFIED = 0;
+  SANDBOX_RECIPE_MACOS_VIRTUALIZATION = 1;
+  SANDBOX_RECIPE_LINUX_KVM = 2;
+  SANDBOX_RECIPE_WINDOWS_WSL = 3;
+  SANDBOX_RECIPE_UNSUPPORTED = 4;
+}
+
+enum SandboxFormat {
+  SANDBOX_FORMAT_UNSPECIFIED = 0;
+  SANDBOX_FORMAT_LEGACY_DIRECT_BOOT = 1;
+  SANDBOX_FORMAT_UEFI_CLOUD = 2;
+}
+
+enum SandboxNetworkMode {
+  SANDBOX_NETWORK_MODE_UNSPECIFIED = 0;
+  SANDBOX_NETWORK_MODE_INTERNET = 1;
+  SANDBOX_NETWORK_MODE_OFFLINE = 2;
+  SANDBOX_NETWORK_MODE_FULL = 3;
+}
+
+enum SandboxPhase {
+  SANDBOX_PHASE_UNSPECIFIED = 0;
+  SANDBOX_PHASE_OFF = 1;
+  SANDBOX_PHASE_STARTING = 2;
+  SANDBOX_PHASE_AUTHENTICATING = 3;
+  SANDBOX_PHASE_RUNNING = 4;
+  SANDBOX_PHASE_STOPPING = 5;
+  SANDBOX_PHASE_IMAGE_MISSING = 6;
+  SANDBOX_PHASE_UNSUPPORTED = 7;
+  SANDBOX_PHASE_IDENTITY_MISMATCH = 8;
+  SANDBOX_PHASE_SUPERVISOR_UNREACHABLE = 9;
+  SANDBOX_PHASE_RECOVERY_REQUIRED = 10;
+  SANDBOX_PHASE_ERROR = 11;
+}
+
+enum SandboxOperationKind {
+  SANDBOX_OPERATION_KIND_UNSPECIFIED = 0;
+  SANDBOX_OPERATION_KIND_START = 1;
+  SANDBOX_OPERATION_KIND_STOP = 2;
+  SANDBOX_OPERATION_KIND_RESTART = 3;
+  SANDBOX_OPERATION_KIND_RESET_DISK = 4;
+  SANDBOX_OPERATION_KIND_REPAIR_IMAGE = 5;
+}
+
+enum SandboxProgressStage {
+  SANDBOX_PROGRESS_STAGE_UNSPECIFIED = 0;
+  SANDBOX_PROGRESS_STAGE_WORKING = 1;
+  SANDBOX_PROGRESS_STAGE_CHECKING = 2;
+  SANDBOX_PROGRESS_STAGE_DOWNLOADING_IMAGE = 3;
+  SANDBOX_PROGRESS_STAGE_VERIFYING_IMAGE = 4;
+  SANDBOX_PROGRESS_STAGE_PREPARING_DISK = 5;
+  SANDBOX_PROGRESS_STAGE_BOOTING = 6;
+  SANDBOX_PROGRESS_STAGE_AUTHENTICATING = 7;
+  SANDBOX_PROGRESS_STAGE_STOPPING = 8;
+  SANDBOX_PROGRESS_STAGE_RESETTING = 9;
+  SANDBOX_PROGRESS_STAGE_CLONING = 10;
+}

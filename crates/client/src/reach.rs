@@ -234,6 +234,7 @@ pub(crate) mod tests {
             seen_ago: None,
             relay: None,
             let_in: Vec::new(),
+            is_sandbox: false,
         }
     }
 

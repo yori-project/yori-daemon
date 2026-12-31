@@ -1,0 +1,277 @@
+import Darwin
+import Foundation
+import Virtualization
+
+/// Manages the VirtioVsock control stream (port 4711): guest readiness
+/// reporting, host-to-guest wall-clock sync (for sleep/wake drift recovery),
+/// clean guest shutdown, and bounded streaming of project clone archives.
+final class VsockControlChannel: @unchecked Sendable {
+    private static let maxControlLine = 65_536
+    private static let clockSyncIntervalSecs = 30
+
+    private let state: VmState
+    private let lock = NSLock()
+    private let cloneLock = NSLock()
+    /// Serializes all host->guest writes on `conn` so clock sync frames never
+    /// interleave with a streaming clone archive or shutdown command.
+    private let writeLock = NSLock()
+    private let queue = DispatchQueue(label: "yori.vm.vsock.ctrl")
+
+    private var conn: VZVirtioSocketConnection?
+    private var pendingCloneSem: DispatchSemaphore?
+    private var pendingCloneReply: GuestCloneReply?
+    private var clockTimer: DispatchSourceTimer?
+    private var running = true
+
+    init(state: VmState) {
+        self.state = state
+        startClockSyncTimer()
+    }
+
+    func shutdown() {
+        lock.lock()
+        running = false
+        clockTimer?.cancel()
+        clockTimer = nil
+        conn?.close()
+        conn = nil
+        lock.unlock()
+    }
+
+    func acceptConnection(_ connection: VZVirtioSocketConnection) {
+        lock.lock()
+        conn?.close()
+        conn = connection
+        lock.unlock()
+
+        let fd = connection.fileDescriptor
+        queue.async { [weak self] in
+            self?.pumpReads(fd: fd, conn: connection)
+        }
+    }
+
+    /// Notify the guest PID-1 init over vsock port 4711 to stop `yori-daemon`,
+    /// sync ext4, and power off cleanly (bounded by a 1 s send timeout).
+    func requestGuestShutdown() {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let fd = currentFd()
+        guard fd >= 0 else { return }
+        setSendTimeout(fd: fd, seconds: 1)
+        let msg = Array("{\"cmd\":\"shutdown\"}\n".utf8)
+        _ = writeAll(fd: fd, bytes: msg)
+    }
+
+    /// Push the Mac host's current Unix epoch time to the guest over port 4711.
+    /// Skips quietly while a clone archive is streaming or awaiting guest extraction.
+    func sendClockSync() {
+        guard writeLock.try() else { return }
+        defer { writeLock.unlock() }
+        let fd = currentFdForClockSync()
+        guard fd >= 0 else { return }
+        setSendTimeout(fd: fd, seconds: 1)
+        let msg = Self.encodeClockSyncCommand(epochSec: Date().timeIntervalSince1970)
+        _ = writeAll(fd: fd, bytes: msg)
+    }
+
+    static func encodeClockSyncCommand(epochSec: Double) -> [UInt8] {
+        let formatted = String(format: "%.3f", epochSec)
+        return Array("{\"cmd\":\"sync_clock\",\"epoch_sec\":\(formatted)}\n".utf8)
+    }
+
+    /// Stream a staged git bundle or tar.gz archive in bounded 64 KiB chunks
+    /// over vsock port 4711 into the guest (no full-file buffering in RAM).
+    func cloneProject(projectName: String, bundlePath: String, isGit: Bool) -> GuestCloneReply {
+        cloneLock.lock()
+        defer { cloneLock.unlock() }
+        let maxArchiveBytes: UInt64 = 2 * 1024 * 1024 * 1024
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: bundlePath),
+              let fileSize = attrs[.size] as? UInt64,
+              fileSize <= maxArchiveBytes,
+              let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: bundlePath)) else {
+            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "could not open staged archive (or exceeds 2 GiB limit)")
+        }
+        defer { try? file.close() }
+
+        let sem = DispatchSemaphore(value: 0)
+        lock.lock()
+        guard let activeConn = conn else {
+            lock.unlock()
+            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control channel not connected")
+        }
+        let fd = activeConn.fileDescriptor
+        pendingCloneReply = nil
+        pendingCloneSem = sem
+        lock.unlock()
+
+        let streamed = streamCloneArchive(
+            fd: fd,
+            file: file,
+            projectName: projectName,
+            isGit: isGit,
+            fileSize: fileSize
+        )
+        if !streamed {
+            // Invalidate the control stream after a partial archive write so
+            // the guest exits `stream_to_disk` on EOF and reconnects cleanly.
+            lock.lock()
+            pendingCloneSem = nil
+            if conn === activeConn {
+                conn?.close()
+                conn = nil
+            }
+            lock.unlock()
+            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "failed to stream archive to guest")
+        }
+        let reply = awaitCloneReply(sem: sem)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            self?.sendClockSync()
+        }
+        return reply
+    }
+
+    private func streamCloneArchive(
+        fd: Int32,
+        file: FileHandle,
+        projectName: String,
+        isGit: Bool,
+        fileSize: UInt64
+    ) -> Bool {
+        let headerObj: [String: Any] = [
+            "cmd": "clone_project",
+            "project_name": projectName,
+            "is_git": isGit,
+            "size": fileSize
+        ]
+        guard var headerData = try? JSONSerialization.data(withJSONObject: headerObj) else {
+            return false
+        }
+        headerData.append(0x0A)
+
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        setSendTimeout(fd: fd, seconds: 15)
+        var ok = headerData.withUnsafeBytes { raw in
+            writeAllPtr(fd: fd, base: raw.baseAddress!, count: headerData.count)
+        }
+        var remaining = fileSize
+        while ok && remaining > 0 {
+            let chunk = (try? file.read(upToCount: 65_536)) ?? Data()
+            if chunk.isEmpty { ok = false; break }
+            ok = chunk.withUnsafeBytes { raw in
+                writeAllPtr(fd: fd, base: raw.baseAddress!, count: chunk.count)
+            }
+            remaining -= UInt64(chunk.count)
+        }
+        return ok
+    }
+
+    private func awaitCloneReply(sem: DispatchSemaphore) -> GuestCloneReply {
+        if sem.wait(timeout: .now() + 90) == .timedOut {
+            lock.lock()
+            pendingCloneSem = nil
+            conn?.close()
+            conn = nil
+            lock.unlock()
+            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest clone timed out")
+        }
+        lock.lock()
+        let reply = pendingCloneReply
+        lock.unlock()
+        return reply ?? GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "empty guest clone reply")
+    }
+
+    private func startClockSyncTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(
+            deadline: .now() + .seconds(Self.clockSyncIntervalSecs),
+            repeating: .seconds(Self.clockSyncIntervalSecs),
+            leeway: .seconds(2)
+        )
+        timer.setEventHandler { [weak self] in
+            self?.sendClockSync()
+        }
+        timer.resume()
+        lock.lock()
+        clockTimer = timer
+        lock.unlock()
+    }
+
+    private func currentFd() -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard running, let activeConn = conn else { return -1 }
+        return activeConn.fileDescriptor
+    }
+
+    private func currentFdForClockSync() -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard running, pendingCloneSem == nil, let activeConn = conn else { return -1 }
+        return activeConn.fileDescriptor
+    }
+
+    private func setSendTimeout(fd: Int32, seconds: Int) {
+        var tv = timeval(tv_sec: seconds, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    private func pumpReads(fd: Int32, conn activeConn: VZVirtioSocketConnection) {
+        var lineBuf = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while isRunning() {
+            let n = Darwin.read(fd, &chunk, chunk.count)
+            if n <= 0 { break }
+            if lineBuf.count + n > Self.maxControlLine {
+                break
+            }
+            lineBuf.append(contentsOf: chunk[0..<n])
+            while let nl = lineBuf.firstIndex(of: 0x0A) {
+                let line = lineBuf.subdata(in: lineBuf.startIndex..<nl)
+                lineBuf.removeSubrange(lineBuf.startIndex...nl)
+                handleGuestLine(line)
+            }
+        }
+        activeConn.close()
+        lock.lock()
+        if conn === activeConn {
+            conn = nil
+            pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control closed")
+            pendingCloneSem?.signal()
+            pendingCloneSem = nil
+        }
+        lock.unlock()
+    }
+
+    private func isRunning() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running
+    }
+
+    private func handleGuestLine(_ data: Data) {
+        if let evt = try? JSONDecoder().decode(GuestReadyEvent.self, from: data) {
+            if evt.event == "ready",
+               let key = evt.pubkey, !key.isEmpty,
+               let fp = evt.fingerprint, !fp.isEmpty {
+                state.markReady(pubkey: key, fingerprint: fp)
+                DispatchQueue.global(qos: .utility).async { [weak self] in
+                    self?.sendClockSync()
+                }
+                return
+            }
+            if evt.event == "error" {
+                state.markError(evt.error ?? "guest bootstrap failed")
+                return
+            }
+        }
+        if let cloneReply = try? JSONDecoder().decode(GuestCloneReply.self, from: data) {
+            lock.lock()
+            pendingCloneReply = cloneReply
+            let sem = pendingCloneSem
+            pendingCloneSem = nil
+            lock.unlock()
+            sem?.signal()
+        }
+    }
+}

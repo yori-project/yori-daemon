@@ -1,0 +1,241 @@
+//! Process discovery, instance/VM locking, detached helper spawning, and
+//! size-bounded host project archive packaging for macOS `yori-vm`.
+
+use crate::image::create_private_dir;
+use crate::protocol::{ControlRequest, send_request};
+use crate::provider::SandboxError;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+
+static CLONE_SEQ: AtomicU64 = AtomicU64::new(0);
+use std::time::Duration;
+
+/// Override path to the `yori-vm` helper binary (for development and tests).
+pub const YORI_VM_BIN_ENV: &str = "YORI_VM_BIN";
+
+/// Hard upper bound on cloned project archives (2 GiB).
+pub const MAX_CLONE_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Exclusive `flock` guard held across start/stop/reset to prevent concurrent
+/// supervisor launches or socket races.
+pub(crate) struct InstanceLock {
+    _file: fs::File,
+}
+
+pub(crate) fn acquire_instance_lock_in(dir: &Path) -> Result<InstanceLock, SandboxError> {
+    create_private_dir(dir)?;
+    let lock_path = dir.join("sandbox.lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: `file` is open and valid for the duration of the `flock` call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(SandboxError::Io(format!("lock {}: {}", lock_path.display(), std::io::Error::last_os_error())));
+        }
+    }
+    Ok(InstanceLock { _file: file })
+}
+
+/// Non-blocking check for whether a live `yori-vm` supervisor holds `vm.lock` in `dir`.
+pub fn is_vm_lock_held_in(dir: &Path) -> bool {
+    let lock_path = dir.join("vm.lock");
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&lock_path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: `file` is open and valid for the duration of the `flock` call.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error().raw_os_error();
+            return err == Some(libc::EWOULDBLOCK) || err == Some(libc::EAGAIN);
+        }
+        // SAFETY: `file` holds the lock we just acquired; release before closing.
+        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        false
+    }
+}
+
+pub(crate) fn is_terminated(pid: Option<u32>, sock: &Path, dir: &Path) -> bool {
+    if is_vm_lock_held_in(dir) {
+        return false;
+    }
+    #[cfg(unix)]
+    if let Some(p) = pid {
+        // SAFETY: `kill(pid, 0)` only checks process existence without sending a signal.
+        let rc = unsafe { libc::kill(p as libc::pid_t, 0) };
+        if rc == 0 {
+            return false;
+        }
+        let err = std::io::Error::last_os_error();
+        return err.raw_os_error() == Some(libc::ESRCH);
+    }
+    !sock.exists() || send_request(sock, &ControlRequest::Status, Duration::from_millis(500)).is_err()
+}
+
+/// Locate the `yori-vm` binary: `YORI_VM_BIN`, sibling of `current_exe()`,
+/// sibling of `updater_dir` (covers in-place daemon restarts running from
+/// `YORI_HOME/builds/<build>/yori`), then `YORI_HOME/bin/yori-vm`.
+pub fn locate_helper_for(updater_dir: Option<&Path>, yori_home: &Path) -> Result<PathBuf, SandboxError> {
+    if let Some(env_bin) = std::env::var_os(YORI_VM_BIN_ENV).filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(env_bin);
+        if p.is_file() {
+            return Ok(p);
+        }
+        return Err(SandboxError::HelperMissing(format!("{YORI_VM_BIN_ENV} points to missing binary {}", p.display())));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("yori-vm");
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+    }
+    if let Some(dir) = updater_dir {
+        let beside_updater = dir.join("yori-vm");
+        if beside_updater.is_file() {
+            return Ok(beside_updater);
+        }
+    }
+    let home_bin = yori_home.join("bin").join("yori-vm");
+    if home_bin.is_file() {
+        return Ok(home_bin);
+    }
+    Err(SandboxError::HelperMissing(
+        "yori-vm helper binary not found beside yori (set YORI_VM_BIN for local builds)".into(),
+    ))
+}
+
+pub(crate) fn spawn_detached_helper(helper: &Path, launch_path: &Path) -> Result<(), SandboxError> {
+    let mut cmd = Command::new(helper);
+    cmd.arg("run").arg("--launch").arg(launch_path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `setsid()` is async-signal-safe and detaches `yori-vm` into
+        // its own session so restarting `yori-daemon` keeps the VM alive.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+
+    let mut child = cmd.spawn().map_err(|e| SandboxError::HelperFailed(format!("launch {}: {e}", helper.display())))?;
+    let _ = thread::Builder::new().name("yori-vm-reaper".into()).spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Package a host project directory into either a `git bundle` (preserving full
+/// git history cleanly) or a `.tar.gz` archive (for plain folders), enforcing
+/// [`MAX_CLONE_ARCHIVE_BYTES`].
+pub(crate) fn package_host_project(
+    host_folder: &Path,
+    staging_dir: &Path,
+    project_name: &str,
+) -> Result<(PathBuf, bool), SandboxError> {
+    let seq = CLONE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stamp = format!("{}-{seq}", std::process::id());
+    ensure_uncompressed_dir_bounded(host_folder, MAX_CLONE_ARCHIVE_BYTES)?;
+    if host_folder.join(".git").exists() {
+        let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(host_folder)
+            .args(["bundle", "create"])
+            .arg(&bundle)
+            .arg("--all")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| SandboxError::Io(format!("run git bundle: {e}")))?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&bundle);
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(SandboxError::Io(format!(
+                "git bundle failed for '{}' (make at least one commit before cloning into sandbox): {detail}",
+                host_folder.display()
+            )));
+        }
+        enforce_archive_cap(&bundle)?;
+        return Ok((bundle, true));
+    }
+
+    let archive = staging_dir.join(format!("{project_name}-{stamp}.tar.gz"));
+    let status = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(host_folder)
+        .arg(".")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .status()
+        .map_err(|e| SandboxError::Io(format!("run tar archive: {e}")))?;
+    if !status.success() {
+        let _ = fs::remove_file(&archive);
+        return Err(SandboxError::Io(format!(
+            "could not package '{}' for cloning into sandbox",
+            host_folder.display()
+        )));
+    }
+    enforce_archive_cap(&archive)?;
+    Ok((archive, false))
+}
+
+fn enforce_archive_cap(path: &Path) -> Result<(), SandboxError> {
+    let len = fs::metadata(path).map_err(|e| SandboxError::Io(format!("stat {}: {e}", path.display())))?.len();
+    if len > MAX_CLONE_ARCHIVE_BYTES {
+        let _ = fs::remove_file(path);
+        return Err(SandboxError::Config("packaged project archive exceeds 2 GiB limit".into()));
+    }
+    Ok(())
+}
+
+fn ensure_uncompressed_dir_bounded(root: &Path, limit: u64) -> Result<(), SandboxError> {
+    let mut stack = vec![root.to_path_buf()];
+    let mut total = 0u64;
+    while let Some(dir) = stack.pop() {
+        let entries = fs::read_dir(&dir).map_err(|e| SandboxError::Io(format!("read {}: {e}", dir.display())))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| SandboxError::Io(format!("read dir entry: {e}")))?;
+            let meta = fs::symlink_metadata(entry.path())
+                .map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+                if total > limit {
+                    return Err(SandboxError::Config("project folder exceeds 2 GiB clone limit".into()));
+                }
+            }
+        }
+    }
+    Ok(())
+}

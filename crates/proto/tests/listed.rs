@@ -37,5 +37,6 @@ pub fn machine(gives: yori_proto::Gives) -> yori_proto::MachineInfo {
             covers: yori_proto::letter::Covers::Session(9),
             machine_itself: false,
         }],
+        is_sandbox: false,
     }
 }

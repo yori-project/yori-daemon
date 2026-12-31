@@ -157,3 +157,28 @@ fn set_home_relay_and_custom_flag_round_trip_in_major_1() {
         assert!(matches!(decode_told(&frame).unwrap(), Told::Message { msg: got, .. } if got == msg));
     }
 }
+
+#[test]
+fn machine_is_sandbox_round_trips_in_major_1() {
+    use crate::m1::encode_server;
+
+    for is_sandbox in [false, true] {
+        let machine = MachineInfo {
+            name: "Mac Sandbox".into(),
+            fingerprint: crate::Fingerprint([1; 8]),
+            key: [2; 32],
+            addresses: vec!["127.0.0.1:43210".into()],
+            gives: crate::Gives::Owner,
+            since: 42,
+            refused: None,
+            ssh: None,
+            seen_ago: None,
+            relay: None,
+            let_in: Vec::new(),
+            is_sandbox,
+        };
+        let msg = ServerMsg::Machines { id: 7, machines: vec![machine] };
+        let frame = encode_server(0, &msg).expect("major 1 carries Machines");
+        assert!(matches!(decode_told(&frame).unwrap(), Told::Message { msg: got, .. } if got == msg));
+    }
+}

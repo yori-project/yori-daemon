@@ -1,0 +1,303 @@
+//! Typed sandbox configuration (`sandbox.toml`), validation, and paths.
+//!
+//! Configuration fails closed: an invalid network mode falls back to
+//! [`NetworkMode::Offline`] (never `Full`), and mount paths are rejected if
+//! they point at `/` or sensitive Yori/home directories.
+
+pub use crate::mounts::validate_clone_source;
+use crate::mounts::{derive_safe_name, is_safe_guest_name, unique_guest_name, validate_mount};
+pub use crate::paths::SandboxPaths;
+pub(crate) use crate::paths::{atomic_write_private, sync_dir};
+use crate::provider::SandboxError;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Config file name inside `YORI_HOME/sandbox/` (and legacy `YORI_CONFIG_HOME`).
+pub const SANDBOX_CONFIG_FILE: &str = "config.toml";
+/// Legacy v0.2.x config file name inside `YORI_CONFIG_HOME`.
+pub const LEGACY_SANDBOX_CONFIG_FILE: &str = "sandbox.toml";
+/// Default display name for the local sandbox machine.
+pub const DEFAULT_SANDBOX_NAME: &str = "Mac Sandbox";
+/// Default vCPU count for the local sandbox VM.
+pub const DEFAULT_CPUS: u32 = 4;
+/// Default memory size in MiB for the local sandbox VM.
+pub const DEFAULT_MEMORY_MIB: u64 = 4096;
+/// Default sparse disk ceiling in GiB for the local sandbox VM.
+pub const DEFAULT_DISK_GIB: u64 = 32;
+/// Hard bounds for VM resources.
+pub const MIN_CPUS: u32 = 1;
+pub const MAX_CPUS: u32 = 32;
+pub const MIN_MEMORY_MIB: u64 = 1024;
+pub const MAX_MEMORY_MIB: u64 = 65536;
+pub const MIN_DISK_GIB: u64 = 8;
+pub const MAX_DISK_GIB: u64 = 256;
+/// Maximum number of host project folders mounted into one sandbox.
+pub const MAX_MOUNTS: usize = 32;
+
+/// How `This Mac` and `Mac Sandbox` appear in the sidebar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostVisibility {
+    /// Show both `This machine` and the sandbox in the sidebar.
+    #[default]
+    Both,
+    /// Hide `This machine` while the sandbox is enabled; sandbox is the default.
+    SandboxOnly,
+}
+
+impl HostVisibility {
+    /// Toggle between showing both and showing only the sandbox.
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Both => Self::SandboxOnly,
+            Self::SandboxOnly => Self::Both,
+        }
+    }
+}
+
+/// Configurable network isolation policy for the sandbox VM.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkMode {
+    /// Full internet access in/out, with host-side blocking of RFC1918,
+    /// loopback, link-local, and local LAN subnets.
+    #[default]
+    Internet,
+    /// No virtual NIC attached; Yori remains connected over VirtioVsock only.
+    Offline,
+    /// Standard NAT without LAN filtering (explicit opt-in).
+    Full,
+}
+
+impl NetworkMode {
+    /// Cycle through network modes in UI order.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Internet => Self::Offline,
+            Self::Offline => Self::Full,
+            Self::Full => Self::Internet,
+        }
+    }
+}
+
+/// A host project folder mounted read-write into `/workspace/<guest_name>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MountSpec {
+    pub host_path: PathBuf,
+    pub guest_name: String,
+}
+
+/// Complete sandbox configuration stored in `YORI_CONFIG_HOME/sandbox.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SandboxConfig {
+    pub enabled: bool,
+    pub name: String,
+    pub visibility: HostVisibility,
+    pub network: NetworkMode,
+    pub cpus: u32,
+    pub memory_mib: u64,
+    pub disk_gib: u64,
+    pub rosetta: bool,
+    #[serde(default)]
+    pub mounts: Vec<MountSpec>,
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            name: DEFAULT_SANDBOX_NAME.to_string(),
+            visibility: HostVisibility::Both,
+            network: NetworkMode::Internet,
+            cpus: DEFAULT_CPUS,
+            memory_mib: DEFAULT_MEMORY_MIB,
+            disk_gib: DEFAULT_DISK_GIB,
+            rosetta: true,
+            mounts: Vec::new(),
+        }
+    }
+}
+
+impl SandboxConfig {
+    /// Parse `sandbox.toml` text, returning clamped/validated config plus any
+    /// non-fatal parse diagnostics. Unknown/invalid network values fail closed
+    /// to [`NetworkMode::Offline`].
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
+        let mut problems = Vec::new();
+        let Ok(value) = text.parse::<toml::Table>() else {
+            problems.push("sandbox.toml could not be parsed; failing closed to offline defaults".into());
+            let safe = Self { network: NetworkMode::Offline, ..Self::default() };
+            return (safe, problems);
+        };
+        let mut cfg = Self::default();
+        cfg.apply_identity(&value, &mut problems);
+        cfg.apply_policies(&value, &mut problems);
+        cfg.apply_resources(&value, &mut problems);
+        if let Some(arr) = value.get("mounts").and_then(toml::Value::as_array) {
+            for item in arr.iter().take(MAX_MOUNTS) {
+                parse_mount_entry(item, &mut cfg.mounts, &mut problems);
+            }
+        }
+        (cfg, problems)
+    }
+
+    fn apply_identity(&mut self, value: &toml::Table, problems: &mut Vec<String>) {
+        if let Some(v) = value.get("enabled").and_then(toml::Value::as_bool) {
+            self.enabled = v;
+        }
+        if let Some(v) = value.get("name").and_then(toml::Value::as_str) {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() && trimmed.len() <= 64 {
+                self.name = trimmed.to_string();
+            } else {
+                problems.push("sandbox.toml: name must be 1..=64 characters".into());
+            }
+        }
+    }
+
+    fn apply_policies(&mut self, value: &toml::Table, problems: &mut Vec<String>) {
+        if let Some(raw) = value.get("visibility") {
+            match raw.as_str() {
+                Some("both") => self.visibility = HostVisibility::Both,
+                Some("sandbox_only") => self.visibility = HostVisibility::SandboxOnly,
+                _ => problems.push("sandbox.toml: invalid visibility; keeping default".into()),
+            }
+        }
+        if let Some(raw) = value.get("network") {
+            match raw.as_str() {
+                Some("internet") => self.network = NetworkMode::Internet,
+                Some("offline") => self.network = NetworkMode::Offline,
+                Some("full") => self.network = NetworkMode::Full,
+                _ => {
+                    self.network = NetworkMode::Offline;
+                    problems.push("sandbox.toml: invalid network value; failing closed to offline".into());
+                }
+            }
+        }
+    }
+
+    fn apply_resources(&mut self, value: &toml::Table, problems: &mut Vec<String>) {
+        if let Some(v) = clamp_int(value, "cpus", i64::from(MIN_CPUS), i64::from(MAX_CPUS), problems) {
+            self.cpus = v as u32;
+        }
+        if let Some(v) = clamp_int(value, "memory_mib", MIN_MEMORY_MIB as i64, MAX_MEMORY_MIB as i64, problems) {
+            self.memory_mib = v as u64;
+        }
+        if let Some(v) = clamp_int(value, "disk_gib", MIN_DISK_GIB as i64, MAX_DISK_GIB as i64, problems) {
+            self.disk_gib = v as u64;
+        }
+        if let Some(v) = value.get("rosetta").and_then(toml::Value::as_bool) {
+            self.rosetta = v;
+        }
+    }
+
+    /// Load `sandbox.toml` from disk; returns defaults when genuinely absent,
+    /// and fails closed (`NetworkMode::Offline`) on unreadable or invalid UTF-8 files.
+    pub fn load(path: &Path) -> (Self, Vec<String>) {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (Self::default(), Vec::new()),
+            Err(err) => (
+                Self { network: NetworkMode::Offline, ..Self::default() },
+                vec![format!("could not read sandbox.toml (failing closed to offline): {err}")],
+            ),
+        }
+    }
+
+    /// Serialize and atomically persist `sandbox.toml` with private permissions.
+    pub fn save(&self, path: &Path) -> Result<(), SandboxError> {
+        let encoded = toml::to_string_pretty(self)
+            .map_err(|e| SandboxError::Config(format!("failed to encode sandbox.toml: {e}")))?;
+        atomic_write_private(path, encoded.as_bytes())
+    }
+
+    /// Validate mounts and resource limits against host paths at every boundary
+    /// (loaded files, RPC mutations, and provider launches).
+    pub fn validate(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
+        if self.name.trim().is_empty() || self.name.len() > 64 {
+            return Err(SandboxError::Config("sandbox name must be 1..=64 characters".into()));
+        }
+        if !(MIN_CPUS..=MAX_CPUS).contains(&self.cpus) {
+            return Err(SandboxError::Config(format!("sandbox cpus must be in {MIN_CPUS}..={MAX_CPUS}")));
+        }
+        if !(MIN_MEMORY_MIB..=MAX_MEMORY_MIB).contains(&self.memory_mib) {
+            return Err(SandboxError::Config(format!(
+                "sandbox memory_mib must be in {MIN_MEMORY_MIB}..={MAX_MEMORY_MIB}"
+            )));
+        }
+        if !(MIN_DISK_GIB..=MAX_DISK_GIB).contains(&self.disk_gib) {
+            return Err(SandboxError::Config(format!("sandbox disk_gib must be in {MIN_DISK_GIB}..={MAX_DISK_GIB}")));
+        }
+        if self.mounts.len() > MAX_MOUNTS {
+            return Err(SandboxError::Config(format!("at most {MAX_MOUNTS} project mounts allowed")));
+        }
+        let mut seen_names = BTreeSet::new();
+        for mount in &self.mounts {
+            validate_mount(mount, paths)?;
+            if !seen_names.insert(mount.guest_name.clone()) {
+                return Err(SandboxError::Config(format!("duplicate mount name '{}'", mount.guest_name)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Build a validated [`MountSpec`] from a host directory path, deriving a
+    /// safe unique guest folder name.
+    pub fn add_mount(&mut self, host_path: PathBuf, paths: &SandboxPaths) -> Result<MountSpec, SandboxError> {
+        let base_name = derive_safe_name(&host_path)?;
+        let guest_name = unique_guest_name(&base_name, &self.mounts);
+        let spec = MountSpec { host_path, guest_name };
+        validate_mount(&spec, paths)?;
+        if self.mounts.iter().any(|m| m.host_path == spec.host_path) {
+            return Err(SandboxError::Config("that project folder is already mounted".into()));
+        }
+        if self.mounts.len() >= MAX_MOUNTS {
+            return Err(SandboxError::Config(format!("at most {MAX_MOUNTS} project mounts allowed")));
+        }
+        self.mounts.push(spec.clone());
+        Ok(spec)
+    }
+
+    /// Remove a mount by its guest name.
+    pub fn remove_mount(&mut self, guest_name: &str) -> bool {
+        let before = self.mounts.len();
+        self.mounts.retain(|m| m.guest_name != guest_name);
+        self.mounts.len() != before
+    }
+}
+
+fn clamp_int(value: &toml::Table, key: &str, min: i64, max: i64, problems: &mut Vec<String>) -> Option<i64> {
+    let raw = value.get(key).and_then(toml::Value::as_integer)?;
+    let clamped = raw.clamp(min, max);
+    if clamped != raw {
+        problems.push(format!("sandbox.toml: {key} {raw} clamped to {clamped}"));
+    }
+    Some(clamped)
+}
+
+fn parse_mount_entry(item: &toml::Value, mounts: &mut Vec<MountSpec>, problems: &mut Vec<String>) {
+    let Some(table) = item.as_table() else {
+        problems.push("sandbox.toml: mount entry must be a table".into());
+        return;
+    };
+    let Some(host_path) = table.get("host_path").and_then(toml::Value::as_str) else {
+        problems.push("sandbox.toml: mount entry missing host_path".into());
+        return;
+    };
+    let Some(guest_name) = table.get("guest_name").and_then(toml::Value::as_str) else {
+        problems.push("sandbox.toml: mount entry missing guest_name".into());
+        return;
+    };
+    if !is_safe_guest_name(guest_name) {
+        problems.push(format!("sandbox.toml: ignoring unsafe mount guest_name '{guest_name}'"));
+        return;
+    }
+    mounts.push(MountSpec { host_path: PathBuf::from(host_path), guest_name: guest_name.into() });
+}
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

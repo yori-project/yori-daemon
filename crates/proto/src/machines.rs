@@ -57,6 +57,10 @@ pub struct MachineInfo {
     /// Who let this home in there ([`letter`]), as the daemon keeps it:
     /// what the continuity rule reads.
     pub let_in: Vec<letter::Letter>,
+    /// True when this machine is a sandbox VM hosted by this daemon.
+    /// Major 1 only; omitted on the frozen 0.1.1 legacy wire format.
+    #[serde(skip)]
+    pub is_sandbox: bool,
 }
 
 impl MachineInfo {

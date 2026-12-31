@@ -20,6 +20,7 @@ fn machine(name: &str, fp: [u8; 8], key: [u8; 32]) -> MachineInfo {
         seen_ago: None,
         relay: None,
         let_in: vec![],
+        is_sandbox: false,
     }
 }
 

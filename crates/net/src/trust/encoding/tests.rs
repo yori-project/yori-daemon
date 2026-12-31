@@ -305,6 +305,7 @@ fn studio() -> Machine {
         })),
         no_relay: None,
         told: vec!["192.0.2.7:4710".into()],
+        is_sandbox: false,
         other: other(json!({ "color": "amber" })),
     }
 }
@@ -325,6 +326,7 @@ fn lab() -> Machine {
         relay: Some(OrUnknown::Unknown(json!({ "at": "yori+quic://relay.example.org", "on": true }))),
         no_relay: Some(OrUnknown::Unknown(json!("busy"))),
         told: Vec::new(),
+        is_sandbox: false,
         other: none(),
     }
 }

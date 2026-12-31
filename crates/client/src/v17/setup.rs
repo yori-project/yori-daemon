@@ -124,6 +124,7 @@ impl Core {
     pub(super) fn resume_watches(self: &Arc<Self>, link: &Arc<Link>) {
         self.resume_actions(link);
         self.resume_setup(link);
+        self.resume_sandbox(link);
     }
 
     fn resume_setup(self: &Arc<Self>, link: &Arc<Link>) {

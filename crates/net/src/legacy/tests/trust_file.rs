@@ -141,6 +141,7 @@ fn studio() -> Machine {
         })),
         no_relay: None,
         told: vec!["192.0.2.7:4710".into()],
+        is_sandbox: false,
         other: OtherKeys::default(),
     }
 }
@@ -160,6 +161,7 @@ fn lab() -> Machine {
         relay: None,
         no_relay: Some(OrUnknown::Known(NoRelay::Off)),
         told: Vec::new(),
+        is_sandbox: false,
         other: OtherKeys::default(),
     }
 }

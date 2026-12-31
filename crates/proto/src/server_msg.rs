@@ -434,26 +434,20 @@ pub enum ServerMsg {
     /// Number of listening connections that accepted the request.
     #[serde(skip)]
     OpenedInApp { id: u64, delivered_to: u32 },
-    /// How setting up this machine stands (`setup`, major 1 only): told with
-    /// id 0 at each change.
     #[serde(skip)]
     Setup { id: u64, reply: crate::setup::Reply },
-    /// Live only, without a request id.
+    #[serde(skip)]
+    Sandbox { id: u64, reply: crate::sandbox::Reply },
     #[serde(skip)]
     OpenAsked(crate::agent_tools::OpenAsked),
-    /// Browser agent control (major 1 only).
     #[serde(skip)]
     Browser(crate::browser::BrowserServerMsg),
-    /// Daemon authorized microphone pass-through on this channel. Major 1 only.
     #[serde(skip)]
     MicStarted { id: u64, started: crate::mic::MicStarted },
-    /// Daemon stopped an active microphone stream on this channel. Major 1 only.
     #[serde(skip)]
     MicStopped { reason: crate::mic::MicStopReason },
-    /// Daemon reports whether a program in this terminal has an uncorked capture stream.
     #[serde(skip)]
     MicRecording { recording: bool },
-    /// The answer to a request that changes files (`file-ops`). Major 1 only.
     #[serde(skip)]
     FileOp(crate::file_ops::FileOpTold),
 }

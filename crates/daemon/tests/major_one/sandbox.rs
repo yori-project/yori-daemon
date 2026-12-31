@@ -1,0 +1,130 @@
+//! Who may watch or manage a machine's sandbox, config persistence, mount
+//! validation, and Phase 1 local-only enforcement.
+
+use super::*;
+use yori_proto::Refusal;
+use yori_proto::sandbox::{Ask, Config as SandboxConfig, NetworkMode, OperationKind, Reply};
+
+const SANDBOX: [&str; 2] = [capability::SESSIONS, capability::SANDBOX];
+
+async fn ask(who: &mut One, ask: Ask) -> ServerMsg {
+    who.ask(|id| ClientMsg::Sandbox { id, ask }).await
+}
+
+#[tokio::test]
+async fn only_a_local_owner_with_sandbox_capability_may_manage_sandbox() {
+    let home = Scratch::new();
+    let daemon = daemon_in(&home).await;
+
+    // Non-owners (Editor/Viewer) are refused even on the local socket.
+    for role in [Role::Editor, Role::Viewer] {
+        let let_in = LetIn::Granted(Grant::sessions([(1, role)]));
+        let mut member = One::let_in_listing(&daemon, let_in, 1 << 20, &SANDBOX).await;
+        for asked in [Ask::Watch, Ask::Action(OperationKind::Start)] {
+            let told = ask(&mut member, asked.clone()).await;
+            assert!(matches!(told, ServerMsg::Refused { refusal: Refusal::NotAllowed, .. }), "{role:?}: {told:?}");
+        }
+    }
+
+    // A local owner who did not advertise `sandbox` capability is refused.
+    let mut without_cap =
+        One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &[capability::SESSIONS]).await;
+    let told = ask(&mut without_cap, Ask::Watch).await;
+    assert!(matches!(told, ServerMsg::Refused { refusal: Refusal::NotAllowed, .. }), "{told:?}");
+
+    // A remote network owner is refused in Phase 1 (local-only gate).
+    let laptop = DeviceKey::generate().unwrap().public();
+    let mut local = One::owner(&daemon).await;
+    let add = |id| ClientMsg::TrustAdd { id, key: *laptop.as_bytes(), name: "laptop".into() };
+    assert!(matches!(local.ask(add).await, ServerMsg::Trusted { .. }));
+    let mut remote =
+        One::let_in_listing(&daemon, LetIn::Admitted(daemon.admit(&laptop).unwrap()), 1 << 20, &SANDBOX).await;
+    for asked in [Ask::Watch, Ask::Action(OperationKind::Start)] {
+        let told = ask(&mut remote, asked.clone()).await;
+        assert!(matches!(told, ServerMsg::Refused { refusal: Refusal::NotAllowed, .. }), "remote {asked:?}: {told:?}");
+    }
+}
+
+#[tokio::test]
+async fn watch_save_config_and_mounts_round_trip_and_push_updates() {
+    let home = Scratch::new();
+    let daemon = daemon_in(&home).await;
+    let project = Scratch::new();
+    let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let mut watcher = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+
+    let ServerMsg::Sandbox { reply: Reply::State(initial), .. } = ask(&mut watcher, Ask::Watch).await else {
+        panic!("expected initial sandbox state");
+    };
+    assert_eq!(initial.config.cpus, 4);
+    assert!(initial.config.mounts.is_empty());
+
+    let next_cfg = SandboxConfig {
+        enabled: true,
+        name: "Dev Sandbox".into(),
+        network: NetworkMode::Offline,
+        cpus: 6,
+        memory_mib: 6144,
+        disk_gib: 48,
+        rosetta: false,
+        mounts: Vec::new(),
+    };
+    let ServerMsg::Sandbox { reply: Reply::State(saved), .. } = ask(&mut owner, Ask::SaveConfig(next_cfg)).await else {
+        panic!("expected saved sandbox state");
+    };
+    assert_eq!(saved.config.name, "Dev Sandbox");
+    assert_eq!(saved.config.network, NetworkMode::Offline);
+    assert_eq!(saved.config.cpus, 6);
+
+    // Watcher receives the pushed snapshot on id = 0.
+    watcher
+        .until_on(
+            0,
+            |msg| matches!(msg, ServerMsg::Sandbox { id: 0, reply: Reply::State(s) } if s.config.name == "Dev Sandbox"),
+        )
+        .await;
+
+    // Adding a valid project mount succeeds; mounting `/` is rejected.
+    let bad = ask(&mut owner, Ask::AddMount { host_path: "/".into() }).await;
+    assert!(matches!(bad, ServerMsg::Error { .. }), "expected mount rejection: {bad:?}");
+
+    let ServerMsg::Sandbox { reply: Reply::State(mounted), .. } =
+        ask(&mut owner, Ask::AddMount { host_path: project.0.display().to_string() }).await
+    else {
+        panic!("expected mounted state");
+    };
+    assert_eq!(mounted.config.mounts.len(), 1);
+    let guest_name = mounted.config.mounts[0].guest_name.clone();
+
+    let ServerMsg::Sandbox { reply: Reply::State(unmounted), .. } =
+        ask(&mut owner, Ask::RemoveMount { guest_name }).await
+    else {
+        panic!("expected unmounted state");
+    };
+    assert!(unmounted.config.mounts.is_empty());
+}
+
+#[tokio::test]
+async fn concurrent_add_mounts_serialize_without_losing_updates() {
+    let home = Scratch::new();
+    let daemon = daemon_in(&home).await;
+    let projects: Vec<Scratch> = (0..8).map(|_| Scratch::new()).collect();
+    let mut handles = Vec::new();
+    for project in &projects {
+        let daemon = daemon.clone();
+        let path = project.0.display().to_string();
+        handles.push(tokio::spawn(async move {
+            let mut client = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+            ask(&mut client, Ask::AddMount { host_path: path }).await
+        }));
+    }
+    for handle in handles {
+        let reply = handle.await.unwrap();
+        assert!(matches!(reply, ServerMsg::Sandbox { reply: Reply::State(_), .. }), "unexpected reply: {reply:?}");
+    }
+    let mut check = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let ServerMsg::Sandbox { reply: Reply::State(final_state), .. } = ask(&mut check, Ask::Watch).await else {
+        panic!("expected sandbox state");
+    };
+    assert_eq!(final_state.config.mounts.len(), projects.len(), "every concurrent AddMount must persist");
+}

@@ -1,0 +1,260 @@
+//! Platform-agnostic [`SandboxProvider`] trait, status types, and errors.
+
+use crate::config::{NetworkMode, SandboxConfig};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::path::Path;
+
+/// Which platform VM recipe backs the sandbox provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipeKind {
+    MacOsVirtualization,
+    LinuxKvm,
+    WindowsWsl,
+    Unsupported(&'static str),
+}
+
+impl RecipeKind {
+    /// Stable human-readable label for diagnostics and logs.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MacOsVirtualization => "Apple Virtualization.framework",
+            Self::LinuxKvm => "Linux KVM (planned)",
+            Self::WindowsWsl => "Windows WSL2 (planned)",
+            Self::Unsupported(why) => why,
+        }
+    }
+}
+
+/// Host Yori identity passed to the sandbox during bootstrap (public key only;
+/// the host private key never enters the VM).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostIdentity {
+    /// Host Ed25519 public key in Yori's `yori-key-...` / parsed text format.
+    pub public_key: String,
+    /// Host machine's display name recorded in the sandbox's `trust.json`.
+    pub host_name: String,
+    /// Optional path to a static `yori-linux-aarch64` daemon binary to stage
+    /// into the sandbox seed folder.
+    pub linux_daemon_bin: Option<std::path::PathBuf>,
+}
+
+/// Live connection details for a running sandbox VM's `yori-daemon`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxEndpoint {
+    /// Sandbox `yori-daemon` Ed25519 public key (as printed by `yori key`).
+    pub public_key: String,
+    /// 16-hex-digit fingerprint identifying the sandbox machine in Yori.
+    pub fingerprint: String,
+    /// Host loopback UDP address (`127.0.0.1:<port>`) bridged via VirtioVsock.
+    pub udp_addr: String,
+    /// Active network policy the running VM was booted with.
+    pub network: NetworkMode,
+    /// Supervisor process ID on the host.
+    pub pid: u32,
+}
+
+/// Structured progress stage for long-running sandbox operations (D27: daemon
+/// emits structured facts, clients choose wording).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressStage {
+    #[default]
+    Working,
+    Checking,
+    DownloadingImage,
+    VerifyingImage,
+    PreparingDisk,
+    Booting,
+    Authenticating,
+    Stopping,
+    Resetting,
+    Cloning,
+}
+
+/// Live progress update reported during long-running sandbox operations
+/// (image download, verification, disk setup, VM boot, or repair).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxProgress {
+    /// Structured operation stage.
+    #[serde(default)]
+    pub stage: ProgressStage,
+    /// Optional fallback description of the active step.
+    pub label: String,
+    /// Completed bytes in the active transfer, if determinate.
+    pub downloaded_bytes: Option<u64>,
+    /// Total expected bytes in the active transfer, if determinate.
+    pub total_bytes: Option<u64>,
+}
+
+impl SandboxProgress {
+    /// Indeterminate progress step (shows an animated spinner and sweeping bar).
+    pub fn indeterminate(label: impl Into<String>) -> Self {
+        Self::with_stage(ProgressStage::Working, label)
+    }
+
+    /// Indeterminate progress step with an explicit structured stage.
+    pub fn with_stage(stage: ProgressStage, label: impl Into<String>) -> Self {
+        Self { stage, label: label.into(), downloaded_bytes: None, total_bytes: None }
+    }
+
+    /// Determinate transfer step with byte counts.
+    pub fn transfer(label: impl Into<String>, downloaded_bytes: u64, total_bytes: Option<u64>) -> Self {
+        Self {
+            stage: ProgressStage::DownloadingImage,
+            label: label.into(),
+            downloaded_bytes: Some(downloaded_bytes),
+            total_bytes,
+        }
+    }
+
+    /// Fraction in `0.0..=1.0` when `total_bytes` is known and non-zero.
+    pub fn fraction(&self) -> Option<f32> {
+        let done = self.downloaded_bytes?;
+        let total = self.total_bytes.filter(|&t| t > 0)?;
+        Some((done as f64 / total as f64).clamp(0.0, 1.0) as f32)
+    }
+}
+
+/// Lifecycle phase of the local sandbox VM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxPhase {
+    Off,
+    Starting,
+    Authenticating,
+    Running,
+    Stopping,
+    ImageMissing,
+    Unsupported,
+    IdentityMismatch,
+    SupervisorUnreachable,
+    RecoveryRequired,
+    Error,
+}
+
+/// Snapshot of the sandbox's live state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxStatus {
+    pub phase: SandboxPhase,
+    pub endpoint: Option<SandboxEndpoint>,
+    pub detail: Option<String>,
+    /// True when `sandbox.toml` changed a boot-time option (mounts, network,
+    /// CPU/RAM) that will apply on next restart.
+    pub restart_needed: bool,
+}
+
+impl SandboxStatus {
+    pub fn off() -> Self {
+        Self { phase: SandboxPhase::Off, endpoint: None, detail: None, restart_needed: false }
+    }
+
+    pub fn starting(detail: impl Into<String>) -> Self {
+        Self { phase: SandboxPhase::Starting, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+    }
+
+    pub fn running(endpoint: SandboxEndpoint, restart_needed: bool) -> Self {
+        Self { phase: SandboxPhase::Running, endpoint: Some(endpoint), detail: None, restart_needed }
+    }
+
+    pub fn image_missing(detail: impl Into<String>) -> Self {
+        Self { phase: SandboxPhase::ImageMissing, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+    }
+
+    pub fn unsupported(detail: impl Into<String>) -> Self {
+        Self { phase: SandboxPhase::Unsupported, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+    }
+
+    pub fn error(detail: impl Into<String>) -> Self {
+        Self { phase: SandboxPhase::Error, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+    }
+}
+
+/// Result of cloning a host project folder into the VM's isolated disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloneOutcome {
+    pub guest_path: String,
+    pub method: String,
+}
+
+/// Typed sandbox failures surfaced to callers and UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SandboxError {
+    UnsupportedPlatform(String),
+    Config(String),
+    ImageMissing(String),
+    ImageCorrupt(String),
+    HelperMissing(String),
+    HelperFailed(String),
+    NotRunning(String),
+    Io(String),
+}
+
+impl fmt::Display for SandboxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedPlatform(m)
+            | Self::Config(m)
+            | Self::ImageMissing(m)
+            | Self::ImageCorrupt(m)
+            | Self::HelperMissing(m)
+            | Self::HelperFailed(m)
+            | Self::NotRunning(m)
+            | Self::Io(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for SandboxError {}
+
+/// Single cross-platform contract implemented by each OS recipe.
+pub trait SandboxProvider: Send + Sync {
+    /// Which OS recipe backs this provider.
+    fn recipe(&self) -> RecipeKind;
+
+    /// Whether this provider can actually start sandboxes on the current OS.
+    fn is_supported(&self) -> bool;
+
+    /// Inspect live VM status without launching anything.
+    fn status(&self) -> SandboxStatus;
+
+    /// Boot the sandbox (or reconnect to an already-running supervisor).
+    fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError>;
+
+    /// Boot the sandbox while streaming live progress updates.
+    fn start_with_progress(
+        &self,
+        config: &SandboxConfig,
+        host: &HostIdentity,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        let _ = on_progress;
+        self.start(config, host)
+    }
+
+    /// Gracefully shut down the sandbox VM.
+    fn stop(&self) -> Result<SandboxStatus, SandboxError>;
+
+    /// Stop the VM and replace its mutable disk with a fresh CoW base clone.
+    fn reset(&self) -> Result<SandboxStatus, SandboxError>;
+
+    /// Re-download and verify the signed base Linux image without touching the
+    /// user's mutable VM disk or paired identity.
+    fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
+        Err(SandboxError::UnsupportedPlatform("base image download is not supported on this host".into()))
+    }
+
+    /// Re-download and verify the signed base Linux image while streaming
+    /// live progress updates.
+    fn repair_base_image_with_progress(
+        &self,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        let _ = on_progress;
+        self.repair_base_image()
+    }
+
+    /// Clone a host project folder into `/home/yori/projects/<project_name>`
+    /// inside the running sandbox's isolated disk.
+    fn clone_project(&self, host_folder: &Path, project_name: &str) -> Result<CloneOutcome, SandboxError>;
+}

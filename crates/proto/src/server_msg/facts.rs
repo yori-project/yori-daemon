@@ -60,6 +60,7 @@ impl ServerMsg {
             | ServerMsg::PortList { id, .. }
             | ServerMsg::OpenedInApp { id, .. }
             | ServerMsg::Setup { id, .. }
+            | ServerMsg::Sandbox { id, .. }
             | ServerMsg::MicStarted { id, .. }
             | ServerMsg::UsageId { id, .. }
             | ServerMsg::ChatWatching { id, .. }

@@ -977,35 +977,33 @@ pub enum ClientMsg {
         id: u64,
         ask: crate::agent_tools::OpenInApp,
     },
-    /// Setting up this machine. Its owners only, and major 1 only.
     #[serde(skip)]
     Setup {
         id: u64,
         ask: crate::setup::Ask,
     },
-    /// Receive live opens on this connection.
+    #[serde(skip)]
+    Sandbox {
+        id: u64,
+        ask: crate::sandbox::Ask,
+    },
     #[serde(skip)]
     WatchAppActions {
         id: u64,
     },
-    /// Browser agent control (major 1 only).
     #[serde(skip)]
     Browser(crate::browser::BrowserClientMsg),
-    /// Start passing microphone audio into this channel's terminal. Major 1 only.
     #[serde(skip)]
     MicStart {
         id: u64,
         start: crate::mic::MicStart,
     },
-    /// Stop passing microphone audio on this channel. Major 1 only.
     #[serde(skip)]
     MicStop {
         id: u64,
     },
-    /// Encoded microphone audio frame on a local Unix socket / in-process channel.
     #[serde(skip)]
     MicAudio(crate::mic::MicAudio),
-    /// Filesystem mutations (`file-ops`, major 1 only).
     #[serde(skip)]
     FileOp(crate::file_ops::FileOpAsk),
 }

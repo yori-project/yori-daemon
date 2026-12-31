@@ -133,5 +133,6 @@ pub(crate) fn machine_info(m: &yori_net::trust::Machine, now: Option<u64>) -> Ma
             })
         }),
         let_in: m.let_in.iter().filter_map(|kept| kept.letter()).collect(),
+        is_sandbox: m.is_sandbox,
     }
 }

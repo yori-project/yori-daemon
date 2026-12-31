@@ -23,6 +23,8 @@ pub(super) struct OwnerNews {
     pub direct_paths: watch::Sender<crate::DirectPaths>,
     /// How setting the machine up stands: `None` until it tells.
     pub setup: super::setup::Told,
+    /// How this machine's sandbox VM stands: `None` until it tells.
+    pub sandbox: super::sandbox::Told,
 }
 
 impl Default for OwnerNews {
@@ -32,6 +34,7 @@ impl Default for OwnerNews {
             home_relay: watch::channel(None).0,
             direct_paths: watch::channel(crate::DirectPaths::On).0,
             setup: watch::channel(None).0,
+            sandbox: watch::channel(None).0,
         }
     }
 }

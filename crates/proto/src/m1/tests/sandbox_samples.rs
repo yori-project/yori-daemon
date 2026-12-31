@@ -1,0 +1,122 @@
+//! Every request and answer about sandbox supervision, each case once.
+
+use crate::sandbox::{
+    Ask, Config, Format, Mount, NetworkMode, OperationKind, OperationOutcome, Phase, Progress, ProgressStage, Recipe,
+    Reply, State,
+};
+use crate::{ClientMsg, ServerMsg};
+
+pub(super) fn requests() -> Vec<ClientMsg> {
+    let config = Config {
+        enabled: true,
+        name: "Mac Sandbox".into(),
+        network: NetworkMode::Internet,
+        cpus: 4,
+        memory_mib: 4096,
+        disk_gib: 32,
+        rosetta: true,
+        mounts: vec![Mount { host_path: "/Users/kai/work".into(), guest_name: "work".into() }],
+    };
+    let mut asks = vec![
+        Ask::Watch,
+        Ask::SaveConfig(config),
+        Ask::AddMount { host_path: "/Users/kai/work".into() },
+        Ask::RemoveMount { guest_name: "work".into() },
+        Ask::CloneProject { host_path: "/Users/kai/work".into(), project_name: Some("work".into()) },
+        Ask::CloneProject { host_path: "/Users/kai/work".into(), project_name: None },
+    ];
+    for op in [
+        OperationKind::Start,
+        OperationKind::Stop,
+        OperationKind::Restart,
+        OperationKind::ResetDisk,
+        OperationKind::RepairImage,
+    ] {
+        asks.push(Ask::Action(op));
+    }
+    asks.into_iter().map(|ask| ClientMsg::Sandbox { id: 9, ask }).collect()
+}
+
+pub(super) fn told() -> Vec<ServerMsg> {
+    let base_config = Config {
+        enabled: true,
+        name: "Mac Sandbox".into(),
+        network: NetworkMode::Offline,
+        cpus: 4,
+        memory_mib: 4096,
+        disk_gib: 32,
+        rosetta: false,
+        mounts: vec![Mount { host_path: "/Users/kai/work".into(), guest_name: "work".into() }],
+    };
+    let phases = [
+        Phase::Off,
+        Phase::Starting,
+        Phase::Authenticating,
+        Phase::Running,
+        Phase::Stopping,
+        Phase::ImageMissing,
+        Phase::Unsupported,
+        Phase::IdentityMismatch,
+        Phase::SupervisorUnreachable,
+        Phase::RecoveryRequired,
+        Phase::Error,
+    ];
+    let recipes = [Recipe::MacOsVirtualization, Recipe::LinuxKvm, Recipe::WindowsWsl, Recipe::Unsupported];
+    let formats = [Format::LegacyDirectBoot, Format::UefiCloud];
+    let networks = [NetworkMode::Internet, NetworkMode::Offline, NetworkMode::Full];
+    let stages = [
+        ProgressStage::Working,
+        ProgressStage::Checking,
+        ProgressStage::DownloadingImage,
+        ProgressStage::VerifyingImage,
+        ProgressStage::PreparingDisk,
+        ProgressStage::Booting,
+        ProgressStage::Authenticating,
+        ProgressStage::Stopping,
+        ProgressStage::Resetting,
+        ProgressStage::Cloning,
+    ];
+    let ops = [
+        OperationKind::Start,
+        OperationKind::Stop,
+        OperationKind::Restart,
+        OperationKind::ResetDisk,
+        OperationKind::RepairImage,
+    ];
+    let mut replies = Vec::new();
+    for (idx, phase) in phases.into_iter().enumerate() {
+        let state = State {
+            recipe: recipes[idx % recipes.len()],
+            supported: idx != 6,
+            unsupported_reason: if idx == 6 { "requires Apple silicon".into() } else { String::new() },
+            phase,
+            format: formats[idx % formats.len()],
+            generation: Some((idx as u64) + 1),
+            config: Config { network: networks[idx % networks.len()], ..base_config.clone() },
+            effective_network: Some(networks[(idx + 1) % networks.len()]),
+            restart_needed: idx % 2 == 1,
+            verified_public_key: "key-abc".into(),
+            verified_fingerprint: "abcd-1234".into(),
+            udp_addr: "127.0.0.1:43210".into(),
+            busy: idx == 1,
+            progress: Some(Progress {
+                stage: stages[idx % stages.len()],
+                label: "Working".into(),
+                downloaded_bytes: Some(128),
+                total_bytes: Some(256),
+            }),
+            last_operation: Some(OperationOutcome {
+                id: (idx as u64) + 1,
+                kind: ops[idx % ops.len()],
+                ok: idx % 2 == 0,
+                error: (idx % 2 == 1).then(|| "failed".into()),
+            }),
+            detail: "detail".into(),
+            problems: vec!["problem".into()],
+        };
+        replies.push(Reply::State(Box::new(state)));
+    }
+    replies.push(Reply::Accepted { operation_id: 7 });
+    replies.push(Reply::Cloned { guest_path: "/home/yori/work/app".into(), method: "tar".into() });
+    replies.into_iter().map(|reply| ServerMsg::Sandbox { id: 9, reply }).collect()
+}

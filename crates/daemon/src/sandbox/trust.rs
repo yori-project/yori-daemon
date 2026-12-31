@@ -1,0 +1,134 @@
+//! Sandbox guest proof-of-possession QUIC verification, persisted identity
+//! checks, and collision-checked `trust.json` enrollment and cleanup.
+
+use crate::Daemon;
+use crate::identity;
+use anyhow::{Result, bail};
+use std::time::Duration;
+use yori_net::quic::{ALPN, DialError, Dialer, Timers};
+use yori_net::tls::Expect;
+use yori_net::{DeviceKey, PublicKey};
+use yori_sandbox::{ActiveState, IdentityLoad, SandboxPaths};
+
+const QUIC_VERIFY_PATIENCE: Duration = Duration::from_secs(4);
+const QUIC_VERIFY_ATTEMPTS: usize = 4;
+const QUIC_VERIFY_BACKOFF: Duration = Duration::from_millis(400);
+
+/// Prove that the running guest daemon listening at `udp_addr` possesses the
+/// private key corresponding to `expected` by completing a raw-public-key QUIC
+/// handshake pinning `expected`.
+pub(super) async fn verify_guest_quic_possession(
+    host_key: DeviceKey,
+    udp_addr: &str,
+    expected: PublicKey,
+) -> Result<()> {
+    let dialer = Dialer::new(host_key, Timers::default()).patience(QUIC_VERIFY_PATIENCE);
+    let addr = udp_addr.to_string();
+    let mut last_err = String::new();
+    for attempt in 0..QUIC_VERIFY_ATTEMPTS {
+        match dialer.dial("sandbox", std::slice::from_ref(&addr), Expect::Key(expected), ALPN).await {
+            Ok(conn) => {
+                drop(conn);
+                return Ok(());
+            }
+            Err(DialError::WrongKey(why)) => {
+                bail!("sandbox guest failed key proof-of-possession ({why}); refusing to enroll");
+            }
+            Err(err) => {
+                last_err = err.to_string();
+                if attempt + 1 < QUIC_VERIFY_ATTEMPTS {
+                    tokio::time::sleep(QUIC_VERIFY_BACKOFF).await;
+                }
+            }
+        }
+    }
+    bail!("sandbox guest at {udp_addr} did not complete QUIC key verification: {last_err}")
+}
+
+impl Daemon {
+    pub(super) fn check_key_collision(
+        &self,
+        candidate: &PublicKey,
+        expected_existing: Option<PublicKey>,
+        allow_legacy_adoption: bool,
+    ) -> Result<()> {
+        if self.identity.key_info().is_ok_and(|k| k.key == *candidate.as_bytes()) {
+            bail!("sandbox key collides with this host's own device key");
+        }
+        self.store(|t| {
+            if t.device(candidate).is_some() || t.member(candidate).is_some() {
+                bail!("sandbox key collides with an existing trusted device or member");
+            }
+            if let Some(existing) = t.machine(candidate)
+                && !machine_key_allowed(
+                    existing.is_sandbox,
+                    &existing.addresses,
+                    expected_existing == Some(*candidate),
+                    allow_legacy_adoption,
+                )
+            {
+                bail!("sandbox key collides with an existing dialed machine");
+            }
+            Ok(())
+        })?
+    }
+
+    pub(super) async fn commit_sandbox_trust_locked(&self, candidate: PublicKey, name: &str, addr: &str) -> Result<()> {
+        let name = name.to_string();
+        let addr = addr.to_string();
+        self.write_trust(move |t| {
+            t.set_sandbox_machine(candidate, &name, &addr, identity::now())?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub(super) async fn forget_sandbox_machine(&self, key: PublicKey, allow_legacy_loopback: bool) -> Result<()> {
+        let _one = self.trust.changing.lock().await;
+        self.ensure_sandbox_unsealed()?;
+        let removable = self
+            .store(|t| {
+                t.machine(&key)
+                    .is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses)))
+            })
+            .unwrap_or(false);
+        if !removable {
+            return Ok(());
+        }
+        self.write_trust(move |t| {
+            let _ = t.remove_machine(&key);
+            Ok(())
+        })
+        .await
+    }
+}
+
+fn machine_key_allowed(is_sandbox: bool, addresses: &[String], matches_expected: bool, allow_legacy: bool) -> bool {
+    matches_expected && (is_sandbox || (allow_legacy && is_loopback_only(addresses)))
+}
+
+pub(super) fn is_loopback_only(addresses: &[String]) -> bool {
+    !addresses.is_empty() && addresses.iter().all(|a| a.starts_with("127.0.0.1:"))
+}
+
+pub(super) fn persisted_key(active: &ActiveState, paths: &SandboxPaths) -> Result<Option<PublicKey>> {
+    match active.load_identity(paths) {
+        IdentityLoad::Missing => Ok(None),
+        IdentityLoad::Valid(id) => Ok(Some(yori_sandbox::parse_public_key(&id.public_key)?)),
+        IdentityLoad::Corrupt(why) => bail!("corrupt sandbox identity ({why}); use Reset disk"),
+    }
+}
+
+pub(super) fn check_existing_disk_identity(active: &ActiveState, paths: &SandboxPaths) -> Result<()> {
+    let Some(dir) = active.active_dir(paths) else { return Ok(()) };
+    if active.intent.is_some() || !SandboxPaths::disk_image_in(&dir).is_file() {
+        return Ok(());
+    }
+    match active.load_identity(paths) {
+        IdentityLoad::Valid(_) => Ok(()),
+        IdentityLoad::Missing => {
+            bail!("sandbox disk exists without a verified identity.json; use Reset disk to recreate safely")
+        }
+        IdentityLoad::Corrupt(why) => bail!("corrupt sandbox identity ({why}); use Reset disk"),
+    }
+}

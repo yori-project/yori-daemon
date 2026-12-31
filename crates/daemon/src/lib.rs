@@ -108,6 +108,7 @@ mod relay_asks;
 pub mod release_check;
 mod request;
 mod resume_chat;
+mod sandbox;
 mod serve;
 mod served;
 pub mod session;
@@ -200,6 +201,7 @@ pub struct Daemon {
     events: Arc<Events>,
     app_actions: agent_tools::AppActions,
     setup: setup::Setup,
+    sandbox: sandbox::Sandbox,
     /// Each session's history. Its lock is taken after the
     /// sessions' and any terminal's, and before the events'.
     history: Arc<history::History>,

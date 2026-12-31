@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Build a verified Debian minimal ARM64 guest image (vmlinux, initrd.img,
+# rootfs.img, manifest.json) for Yori's macOS Virtualization.framework sandbox.
+# Builds the ext4 filesystem INSIDE the Linux container so Linux root/UID/GID
+# ownership and setuid bits (e.g. /usr/bin/sudo) are preserved accurately.
+#
+# Usage: crates/sandbox/guest/build-image.sh <output-dir> <yori-linux-aarch64>
+
+set -euo pipefail
+
+if [ "$#" -lt 2 ]; then
+  echo "usage: $0 <output-dir> <yori-linux-aarch64>" >&2
+  exit 2
+fi
+
+here="$(cd "$(dirname "$0")" && pwd)"
+out_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
+yori_linux_bin="$2"
+if [ ! -f "$yori_linux_bin" ]; then
+  echo "error: static Linux ARM64 yori binary not found at $yori_linux_bin" >&2
+  exit 2
+fi
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/yori-sandbox-img.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+mkdir -p "$work/ctx"
+cp "$here/yori-sandbox-init" "$work/ctx/yori-sandbox-init"
+cp "$here/yori_sandbox_vsock.py" "$work/ctx/yori_sandbox_vsock.py"
+cp "$yori_linux_bin" "$work/ctx/yori-linux-aarch64"
+chmod 0755 "$work/ctx/yori-sandbox-init" "$work/ctx/yori-linux-aarch64"
+chmod 0644 "$work/ctx/yori_sandbox_vsock.py"
+
+cat > "$work/ctx/Dockerfile" <<'EOF'
+FROM --platform=linux/arm64 debian:bookworm-slim AS rootfs
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    linux-image-arm64 \
+    initramfs-tools \
+    e2fsprogs \
+    file \
+    iproute2 \
+    isc-dhcp-client \
+    ca-certificates \
+    curl \
+    git \
+    jq \
+    openssh-client \
+    python3 \
+    ripgrep \
+    sudo \
+    build-essential \
+    less \
+    procps \
+    locales \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd -m -s /bin/bash -G sudo yori \
+  && echo "yori ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/yori \
+  && chmod 0440 /etc/sudoers.d/yori \
+  && printf 'virtio_blk\nvirtio_net\nvirtio_pci\nvirtio_console\nvirtiofs\nvsock\nvmw_vsock_virtio_transport\next4\n' >> /etc/initramfs-tools/modules
+
+COPY yori-sandbox-init /usr/local/sbin/yori-sandbox-init
+COPY yori_sandbox_vsock.py /usr/local/sbin/yori_sandbox_vsock.py
+RUN install -d -o yori -g yori -m 0755 /home/yori/.local /home/yori/.local/bin
+COPY --chown=yori:yori yori-linux-aarch64 /home/yori/.local/bin/yori
+RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori \
+  && chmod 0644 /usr/local/sbin/yori_sandbox_vsock.py \
+  && ln -sf /home/yori/.local/bin/yori /usr/local/bin/yori \
+  && printf 'export PATH="$HOME/.local/bin:$HOME/.yori/bin:$PATH"\n' > /etc/profile.d/yori-path.sh \
+  && printf '\nexport PATH="$HOME/.local/bin:$HOME/.yori/bin:$PATH"\n' >> /home/yori/.bashrc \
+  && chown yori:yori /home/yori/.bashrc \
+  && printf '#!/bin/sh\n[ "${1:-}" = prereqs ] && exit 0\nmkdir -p "${DESTDIR}/usr/local/sbin"\ncp -p /usr/local/sbin/yori-sandbox-init "${DESTDIR}/usr/local/sbin/yori-sandbox-init"\ncp -p /usr/local/sbin/yori_sandbox_vsock.py "${DESTDIR}/usr/local/sbin/yori_sandbox_vsock.py"\n' > /etc/initramfs-tools/hooks/yori-init \
+  && chmod 0755 /etc/initramfs-tools/hooks/yori-init \
+  && printf '#!/bin/sh\n[ "$1" = prereqs ] && exit 0\n[ -e "${rootmnt}/dev/console" ] || mount -t devtmpfs devtmpfs "${rootmnt}/dev"\nif [ -d "${rootmnt}/usr/local/sbin" ] && [ -f /usr/local/sbin/yori-sandbox-init ]; then\n  cp -p /usr/local/sbin/yori-sandbox-init "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" && mv -f "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" "${rootmnt}/usr/local/sbin/yori-sandbox-init" || true\n  if [ -f /usr/local/sbin/yori_sandbox_vsock.py ]; then\n    cp -p /usr/local/sbin/yori_sandbox_vsock.py "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp" && mv -f "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp" "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py" || true\n  fi\nfi\n' > /etc/initramfs-tools/scripts/init-bottom/yori-dev \
+  && chmod 0755 /etc/initramfs-tools/scripts/init-bottom/yori-dev \
+  && update-initramfs -u -k all
+
+FROM --platform=linux/arm64 debian:bookworm-slim AS pack
+RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs file gzip && rm -rf /var/lib/apt/lists/*
+COPY --from=rootfs / /rootfs
+RUN mkdir -p /out \
+  && vmlinuz="$(ls /rootfs/boot/vmlinuz-* | sort -V | tail -n 1)" \
+  && initrd="$(ls /rootfs/boot/initrd.img-* | sort -V | tail -n 1)" \
+  && if file "$vmlinuz" | grep -qi gzip; then gzip -dc "$vmlinuz" > /out/vmlinux; else cp "$vmlinuz" /out/vmlinux; fi \
+  && cp "$initrd" /out/initrd.img \
+  && truncate -s 1536M /out/rootfs.img \
+  && mke2fs -t ext4 -d /rootfs -L yori-sandbox -F /out/rootfs.img
+EOF
+
+image_tag="yori-sandbox-pack:arm64-build"
+docker build --platform linux/arm64 -t "$image_tag" "$work/ctx"
+
+cid="$(docker create --platform linux/arm64 "$image_tag")"
+trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+
+docker cp "$cid:/out/vmlinux" "$out_dir/vmlinux"
+docker cp "$cid:/out/initrd.img" "$out_dir/initrd.img"
+docker cp "$cid:/out/rootfs.img" "$out_dir/rootfs.img"
+docker rm -f "$cid" >/dev/null
+
+sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+k_sha="$(sha "$out_dir/vmlinux")"
+i_sha="$(sha "$out_dir/initrd.img")"
+r_sha="$(sha "$out_dir/rootfs.img")"
+
+cat > "$out_dir/manifest.json" <<EOF
+{
+  "version": "0.2.0-debian12",
+  "arch": "aarch64",
+  "kernel": "vmlinux",
+  "kernel_sha256": "$k_sha",
+  "initrd": "initrd.img",
+  "initrd_sha256": "$i_sha",
+  "rootfs": "rootfs.img",
+  "rootfs_sha256": "$r_sha"
+}
+EOF
+
+printf 'sandbox base image ready in %s (for local unsigned testing, set YORI_SANDBOX_ALLOW_UNSIGNED=1)\n' "$out_dir"

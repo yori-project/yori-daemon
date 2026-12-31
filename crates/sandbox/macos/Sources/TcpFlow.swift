@@ -1,0 +1,75 @@
+import Darwin
+import Foundation
+
+/// Per-connection state, sequence tracking, and RFC 7323 window-scaling limits
+/// for a single `TcpNat` flow.
+final class TcpNatFlow {
+    struct Key: Hashable {
+        let guestPort: UInt16
+        let dstIp: UInt32
+        let dstPort: UInt16
+    }
+
+    static let hostWindowScale: UInt8 = 2
+    static let maxHostSendQueue = 256 * 1024
+    static let maxInFlight = 1024 * 1024
+
+    let key: Key
+    let guestIp: UInt32
+    let fd: Int32
+    var mss: Int
+    var guestWindowScale: UInt8
+    var hostWindowScale: UInt8
+    var unackedSeq: UInt32
+    var unacked = Data()
+    /// Bytes from start of `unacked` already transmitted to the guest.
+    var sendOffset: Int = 0
+    var sendBlocked = false
+    var dupAckCount = 0
+    var lastFastRetransmitAt = Date.distantPast
+    var lastSendAt = Date()
+    var guestNextSeq: UInt32
+    var guestWindow: UInt32 = 65535
+    var connected = false
+    var guestFin = false
+    var hostWriteShutdown = false
+    var hostFin = false
+    var hostFinAcked = false
+    var hostEof = false
+    var readSource: DispatchSourceRead?
+    var readPaused = false
+    var writeSource: DispatchSourceWrite?
+    var pendingHostWrite = Data()
+    var lastActivity = Date()
+
+    var nextHostSeq: UInt32 { unackedSeq &+ UInt32(sendOffset) }
+
+    var endpoints: TcpSegmentEndpoints {
+        TcpSegmentEndpoints(srcIp: key.dstIp, dstIp: guestIp, srcPort: key.dstPort, dstPort: key.guestPort)
+    }
+
+    var targetBufferLimit: Int {
+        min(Int(guestWindow), Self.maxInFlight)
+    }
+
+    var sendWindowLimit: Int {
+        min(unacked.count, targetBufferLimit)
+    }
+
+    var advertisedWindow: UInt16 {
+        let free = max(0, Self.maxHostSendQueue - pendingHostWrite.count)
+        let scaled = free >> Int(hostWindowScale)
+        return UInt16(min(scaled, 65535))
+    }
+
+    init(key: Key, guestIp: UInt32, fd: Int32, guestSynSeq: UInt32, opts: TcpSynOptions) {
+        self.key = key
+        self.guestIp = guestIp
+        self.fd = fd
+        self.mss = opts.mss
+        self.guestWindowScale = opts.windowScale ?? 0
+        self.hostWindowScale = opts.windowScale != nil ? Self.hostWindowScale : 0
+        self.unackedSeq = UInt32.random(in: 1000...UInt32.max - 100_000)
+        self.guestNextSeq = guestSynSeq &+ 1
+    }
+}
