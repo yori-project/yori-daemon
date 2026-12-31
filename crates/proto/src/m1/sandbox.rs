@@ -2,8 +2,8 @@
 
 use super::areas::{Area, Taken};
 use crate::sandbox::{
-    Ask, Config, ConfigPatch, Format, MAX_MOUNTS, MAX_PROBLEMS, Mount, NetworkMode, OperationKind, OperationOutcome,
-    Phase, Progress, ProgressStage, Recipe, Reply, ResourceMode, State,
+    ActiveOperation, Ask, Config, ConfigPatch, Format, MAX_MOUNTS, MAX_PROBLEMS, Mount, NetworkMode, OperationKind,
+    OperationOutcome, Phase, Progress, ProgressStage, Recipe, Reply, ResourceMode, State,
 };
 use crate::wire::yori::client::m1 as wire;
 use crate::{ClientMsg, ServerMsg};
@@ -164,6 +164,7 @@ fn state_of(s: wire::SandboxState) -> Result<State> {
         effective_memory_mib: s.effective_memory_mib,
         target_memory_mib: s.target_memory_mib,
         state_rev: s.state_rev,
+        active_operation: s.active_operation.map(active_op_of),
     })
 }
 
@@ -190,7 +191,16 @@ fn wire_state(s: &State) -> wire::SandboxState {
         effective_memory_mib: s.effective_memory_mib,
         target_memory_mib: s.target_memory_mib,
         state_rev: s.state_rev,
+        active_operation: s.active_operation.map(wire_active_op),
     }
+}
+
+fn active_op_of(a: wire::SandboxActiveOperation) -> ActiveOperation {
+    ActiveOperation { id: a.id, kind: op_kind_of(a.kind) }
+}
+
+fn wire_active_op(a: ActiveOperation) -> wire::SandboxActiveOperation {
+    wire::SandboxActiveOperation { id: a.id, kind: wire_op_kind(a.kind).into() }
 }
 
 fn progress_of(p: wire::SandboxProgress) -> Progress {

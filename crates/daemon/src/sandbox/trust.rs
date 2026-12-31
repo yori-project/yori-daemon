@@ -1,14 +1,29 @@
 //! Sandbox guest proof-of-possession QUIC verification, persisted identity
 //! checks, and collision-checked `trust.json` enrollment and cleanup.
 
+use super::AuthenticatedEndpoint;
 use crate::Daemon;
 use crate::identity;
 use anyhow::{Result, bail};
+use std::sync::Arc;
 use std::time::Duration;
 use yori_net::quic::{ALPN, DialError, Dialer, Timers};
 use yori_net::tls::Expect;
 use yori_net::{DeviceKey, PublicKey};
-use yori_sandbox::{ActiveState, IdentityLoad, LifecycleIntent, SandboxPaths};
+use yori_sandbox::{
+    ActiveState, IdentityLoad, LifecycleIntent, PersistedSandboxIdentity, SandboxConfig, SandboxEndpoint,
+    SandboxManager, SandboxPaths, SandboxPhase,
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct EnrollRequest<'a> {
+    pub cfg: &'a SandboxConfig,
+    pub host_key: &'a DeviceKey,
+    pub endpoint: &'a SandboxEndpoint,
+    pub expected_existing: Option<PublicKey>,
+    pub generation: u64,
+    pub allow_legacy_adoption: bool,
+}
 
 const QUIC_VERIFY_PATIENCE: Duration = Duration::from_secs(4);
 const QUIC_VERIFY_ATTEMPTS: usize = 4;
@@ -46,6 +61,62 @@ pub(super) async fn verify_guest_quic_possession(
 }
 
 impl Daemon {
+    pub(super) async fn authenticate_and_enroll(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        req: EnrollRequest<'_>,
+    ) -> Result<()> {
+        let candidate = self.verify_candidate_key(req).await?;
+        let active = mgr.active_state().map_err(anyhow::Error::from)?;
+        if active.active_generation.unwrap_or(1) != req.generation {
+            bail!("sandbox generation changed during authentication");
+        }
+        if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
+            bail!("sandbox reset is pending; refusing to enroll");
+        }
+        let persisted = PersistedSandboxIdentity {
+            generation: req.generation,
+            public_key: candidate.to_string(),
+            fingerprint: candidate.fingerprint().hex(),
+        };
+        let _one = self.trust.changing.lock().await;
+        self.ensure_sandbox_unsealed()?;
+        self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
+        active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from)?;
+        self.commit_sandbox_trust_locked(candidate, &req.cfg.name, &req.endpoint.udp_addr).await?;
+
+        let mut cleared = active;
+        cleared.intent = None;
+        cleared.enrolled_public_key = Some(candidate.to_string());
+        mgr.save_active_state(&cleared).map_err(anyhow::Error::from)?;
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.authenticated = Some(AuthenticatedEndpoint {
+            generation: req.generation,
+            public_key: candidate,
+            udp_addr: req.endpoint.udp_addr.clone(),
+        });
+        s.auth_failure = None;
+        s.lifecycle_rev += 1;
+        Ok(())
+    }
+
+    async fn verify_candidate_key(&self, req: EnrollRequest<'_>) -> Result<PublicKey> {
+        let candidate = yori_sandbox::parse_public_key(&req.endpoint.public_key)
+            .map_err(|e| anyhow::anyhow!("guest reported an invalid Ed25519 key: {e}"))?;
+        if req.expected_existing.is_some_and(|expected| candidate != expected) {
+            self.record_auth_failure(
+                SandboxPhase::IdentityMismatch,
+                "sandbox guest key changed from persisted identity; use Reset disk".into(),
+            );
+            bail!("sandbox guest key changed from persisted identity; use Reset disk");
+        }
+        if candidate == req.host_key.public() {
+            bail!("refusing to enroll sandbox claiming this host's own device key");
+        }
+        verify_guest_quic_possession(req.host_key.clone(), &req.endpoint.udp_addr, candidate).await?;
+        Ok(candidate)
+    }
+
     pub(super) fn check_key_collision(
         &self,
         candidate: &PublicKey,

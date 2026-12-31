@@ -148,6 +148,11 @@ def run_as_yori(args: list[str], capture: bool = False) -> subprocess.CompletedP
     return subprocess.run(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, capture_output=capture, text=True)
 
 
+def render_guest_config(name: str) -> str:
+    encoded_name = json.dumps(str(name), ensure_ascii=False)
+    return f'name = {encoded_name}\n\n[network]\nlisten = ["127.0.0.1"]\nannounce = false\nrelay = "off"\n'
+
+
 def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str, str]:
     if not os.path.isfile(yori_bin):
         raise RuntimeError(f"missing {yori_bin} daemon binary in guest image")
@@ -160,10 +165,9 @@ def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str,
     os.chown(YORI_HOME, pw.pw_uid, pw.pw_gid)
     os.chown(projects, pw.pw_uid, pw.pw_gid)
 
-    encoded_name = json.dumps(str(cfg.get("name", "Mac Sandbox")))
     cfg_file = os.path.join(YORI_HOME, "config.toml")
     with open(cfg_file, "w", encoding="utf-8") as f:
-        f.write(f'name = {encoded_name}\n\n[network]\nlisten = ["127.0.0.1"]\nannounce = false\nrelay = "off"\n')
+        f.write(render_guest_config(cfg.get("name", "Mac Sandbox")))
     os.chmod(cfg_file, 0o600)
     os.chown(cfg_file, pw.pw_uid, pw.pw_gid)
 

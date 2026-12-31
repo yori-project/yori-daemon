@@ -5,6 +5,7 @@
 //! intents, handover fencing, and verified `trust.json` enrollment. In Phase 1
 //! all sandbox RPCs are local-owner-only (`!conn.peer.is_network()`).
 
+mod config_rpc;
 mod convert;
 mod observer;
 mod recovery;
@@ -18,7 +19,7 @@ use crate::conn::Conn;
 use crate::task_guard::TaskGuard;
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use yori_net::PublicKey;
@@ -103,13 +104,14 @@ impl Default for Sandbox {
 
 impl Sandbox {
     pub(crate) fn forget(&self, conn: u64) {
+        let mut obs = self.observer.lock().unwrap();
         let empty = {
             let mut w = self.watchers.lock().unwrap();
             w.remove(&conn);
             w.is_empty()
         };
         if empty {
-            *self.observer.lock().unwrap() = None;
+            *obs = None;
         }
     }
 
@@ -197,128 +199,51 @@ impl Daemon {
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
-    async fn handle_save_config(&self, id: u64, incoming: yori_proto::sandbox::Config) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        let existing = self.sandbox.state.lock().unwrap().config.clone();
-        let next = convert::sandbox_config(incoming, &existing)?;
-        self.save_config_checked(&mgr, next).await?;
-        Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
-    }
-
-    async fn handle_patch_config(&self, id: u64, patch: yori_proto::sandbox::ConfigPatch) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        let existing = self.load_latest_config_for_mutation(&mgr).await?;
-        let next = convert::apply_config_patch(&existing, patch)?;
-        self.save_config_checked(&mgr, next).await?;
-        Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
-    }
-
-    async fn handle_add_mount(&self, id: u64, host_path: String) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        let mut next = self.load_latest_config_for_mutation(&mgr).await?;
-        let m = mgr.clone();
-        let me = self.me.clone();
-        let saved = tokio::task::spawn_blocking(move || {
-            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-            }
-            next.add_mount(PathBuf::from(host_path), m.paths())?;
-            m.save_config(&next)?;
-            Ok(next)
-        })
-        .await??;
-        self.commit_saved_config(saved);
-        self.refresh_sandbox_from(&mgr).await;
-        self.sandbox.tell();
-        Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
-    }
-
-    async fn handle_remove_mount(&self, id: u64, guest_name: String) -> Result<ServerMsg> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        let mut next = self.load_latest_config_for_mutation(&mgr).await?;
-        if !next.remove_mount(&guest_name) {
-            return Ok(ServerMsg::Refused { id, refusal: Refusal::NotFound });
-        }
-        self.save_config_scalars_checked(&mgr, next).await?;
-        Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
-    }
-
-    pub(super) async fn load_latest_config_for_mutation(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
-        let m = mgr.clone();
-        tokio::task::spawn_blocking(move || m.load_config_for_mutation().map_err(anyhow::Error::from)).await?
-    }
-
-    pub(super) async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
-        let m = mgr.clone();
-        let me = self.me.clone();
-        let saved = tokio::task::spawn_blocking(move || {
-            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-            }
-            m.save_config(&next)?;
-            Ok(next)
-        })
-        .await??;
-        self.commit_saved_config(saved);
-        self.refresh_sandbox_from(mgr).await;
-        self.sandbox.tell();
-        Ok(())
-    }
-
-    async fn save_config_scalars_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
-        let m = mgr.clone();
-        let me = self.me.clone();
-        let saved = tokio::task::spawn_blocking(move || {
-            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-            }
-            m.save_config_scalars_only(&next)?;
-            Ok(next)
-        })
-        .await??;
-        self.commit_saved_config(saved);
-        self.refresh_sandbox_from(mgr).await;
-        self.sandbox.tell();
-        Ok(())
-    }
-
-    fn commit_saved_config(&self, cfg: SandboxConfig) {
-        let mut s = self.sandbox.state.lock().unwrap();
-        s.config = cfg;
-        s.problems.clear();
-        s.config_rev += 1;
-    }
-
     async fn handle_sandbox_action(&self, id: u64, op: yori_proto::sandbox::OperationKind) -> Result<ServerMsg> {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         let kind = convert::sandbox_operation(op)?;
-        let guard = self
-            .sandbox
-            .worker_lock
-            .clone()
-            .try_lock_owned()
-            .map_err(|_| anyhow::anyhow!("a sandbox operation is already in progress"))?;
+        let guard = match self.sandbox.worker_lock.clone().try_lock_owned() {
+            Ok(g) => g,
+            Err(_) => return self.duplicate_or_busy_action(id, kind),
+        };
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
-        let op_id = self.reserve_and_persist_operation(&mgr, kind).await?;
-        self.sandbox.tell();
-        let me = self.me.upgrade().expect("a daemon answering is alive");
-        tokio::spawn(me.run_sandbox_action(guard, op_id, kind));
+        let op_id = self.spawn_sandbox_action(mgr, guard, kind).await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: op_id } })
+    }
+
+    fn duplicate_or_busy_action(&self, id: u64, kind: yori_sandbox::OperationKind) -> Result<ServerMsg> {
+        if let Some((active_id, active_kind)) = self.sandbox.state.lock().unwrap().active.active_operation
+            && active_kind == kind
+        {
+            return Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: active_id } });
+        }
+        bail!("a sandbox operation is already in progress")
+    }
+
+    async fn spawn_sandbox_action(
+        &self,
+        mgr: Arc<SandboxManager>,
+        guard: tokio::sync::OwnedMutexGuard<()>,
+        kind: yori_sandbox::OperationKind,
+    ) -> Result<u64> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let me = self.me.upgrade().expect("a daemon answering is alive");
+        tokio::spawn(async move {
+            match me.reserve_and_persist_operation(&mgr, kind).await {
+                Ok(op_id) => {
+                    me.sandbox.tell();
+                    let _ = tx.send(Ok(op_id));
+                    me.run_sandbox_action(guard, op_id, kind).await;
+                }
+                Err(err) => {
+                    let _ = tx.send(Err(err));
+                }
+            }
+        });
+        rx.await.map_err(|_| anyhow::anyhow!("sandbox operation worker exited unexpectedly"))?
     }
 
     async fn handle_clone_project(

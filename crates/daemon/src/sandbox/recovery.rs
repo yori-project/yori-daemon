@@ -1,7 +1,6 @@
 //! Startup sandbox intent recovery and adopted live-supervisor authentication.
 
-use super::trust::{check_existing_disk_identity, persisted_key};
-use super::worker::EnrollRequest;
+use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use crate::config::Launch;
 use crate::log::log;
@@ -79,9 +78,7 @@ impl Daemon {
     }
 
     pub(crate) fn resume_sandbox_observer_if_watched(&self) {
-        if !self.sandbox.watchers.lock().unwrap().is_empty() {
-            self.ensure_supervisor_observer();
-        }
+        self.ensure_supervisor_observer();
     }
 
     /// Recover any interrupted operation or durable `LifecycleIntent` left
@@ -106,12 +103,16 @@ impl Daemon {
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
-            LifecycleIntent::Resetting { generation, public_key } => {
+            LifecycleIntent::Resetting { generation, public_key, extra_public_keys } => {
                 if !mgr.is_supported() {
                     log!(self.config.log, "yori: deferring pending sandbox reset recovery on unsupported host");
                     return;
                 }
-                self.finish_reset_intent(mgr, active, generation, public_key).await;
+                self.finish_reset_intent(
+                    mgr,
+                    ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys },
+                )
+                .await;
             }
             LifecycleIntent::Starting { generation, fresh_generation } => {
                 self.finish_start_intent(mgr, active, generation, fresh_generation).await;
@@ -136,13 +137,8 @@ impl Daemon {
         }
     }
 
-    async fn finish_reset_intent(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        active: ActiveState,
-        generation: u64,
-        key: Option<String>,
-    ) {
+    async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) {
+        let ResetRecovery { active, generation, public_key: key, extra_keys } = reset;
         let is_legacy = active.legacy_dir.is_some();
         if active.active_generation == Some(generation) {
             let m = mgr.clone();
@@ -159,13 +155,22 @@ impl Daemon {
                 return;
             }
         }
-        let cleanup_key = key.or_else(|| active.enrolled_public_key.clone());
-        if let Some(key_str) = cleanup_key.as_deref()
-            && let Ok(parsed) = yori_sandbox::parse_public_key(key_str)
-            && let Err(e) = self.forget_sandbox_machine(parsed, is_legacy).await
+        let mut all_keys = std::collections::BTreeSet::new();
+        for k in key
+            .into_iter()
+            .chain(extra_keys)
+            .chain(active.enrolled_public_key.clone())
+            .chain(mgr.orphaned_generation_keys())
         {
-            log!(self.config.log, "yori: sandbox reset trust cleanup failed: {e:#}");
-            return;
+            all_keys.insert(k);
+        }
+        for key_str in all_keys {
+            if let Ok(parsed) = yori_sandbox::parse_public_key(&key_str)
+                && let Err(e) = self.forget_sandbox_machine(parsed, is_legacy).await
+            {
+                log!(self.config.log, "yori: sandbox reset trust cleanup failed: {e:#}");
+                return;
+            }
         }
         let m = mgr.clone();
         if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation(Some(generation)))
@@ -305,6 +310,13 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+struct ResetRecovery {
+    active: ActiveState,
+    generation: u64,
+    public_key: Option<String>,
+    extra_keys: Vec<String>,
+}
+
 struct AuthInFlightGuard {
     daemon: Arc<Daemon>,
     ep_key: String,
@@ -323,11 +335,7 @@ pub(super) fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, 
     let mut active = match mgr.active_state() {
         Ok(a) => a,
         Err(yori_sandbox::SandboxError::RecoveryRequired(_)) => {
-            let keys = mgr
-                .orphaned_generation_keys()
-                .into_iter()
-                .filter_map(|k| yori_sandbox::parse_public_key(&k).ok())
-                .collect();
+            let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
             return Ok((None, false, keys));
         }
         Err(err) => return Err(anyhow::Error::from(err)),
@@ -338,10 +346,41 @@ pub(super) fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, 
         .ok()
         .flatten()
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
+    let primary_str = old_key.map(|k| k.to_string());
+    let mut extra_set = std::collections::BTreeSet::new();
+    if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
+        for k in public_key.iter().chain(extra_public_keys.iter()) {
+            extra_set.insert(k.clone());
+        }
+    }
+    for k in mgr.orphaned_generation_keys() {
+        extra_set.insert(k);
+    }
+    if let Some(ref p) = primary_str {
+        extra_set.remove(p);
+    }
+    let extra_public_keys: Vec<String> = extra_set.into_iter().collect();
     if let Some(gen_id) = generation {
-        active.intent =
-            Some(LifecycleIntent::Resetting { generation: gen_id, public_key: old_key.map(|k| k.to_string()) });
+        active.intent = Some(LifecycleIntent::Resetting {
+            generation: gen_id,
+            public_key: primary_str.clone(),
+            extra_public_keys: extra_public_keys.clone(),
+        });
         mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
     }
-    Ok((generation, is_legacy, old_key.into_iter().collect()))
+    let all = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
+    Ok((generation, is_legacy, all))
+}
+
+fn dedup_parsed_keys(keys: impl IntoIterator<Item = String>) -> Vec<yori_net::PublicKey> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for k in keys {
+        if seen.insert(k.clone())
+            && let Ok(parsed) = yori_sandbox::parse_public_key(&k)
+        {
+            out.push(parsed);
+        }
+    }
+    out
 }

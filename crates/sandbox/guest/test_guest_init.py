@@ -188,7 +188,18 @@ class GitBundleCloneLimitTests(unittest.TestCase):
             self.assertTrue(res_ok["ok"], res_ok)
             self.assertTrue(os.path.isfile(os.path.join(dest_ok, "big.bin")))
             self.assertTrue(os.path.isfile(os.path.join(untouched, "keep.txt")))
-        self.assertIsNone(vsock.parse_meminfo_kib("MemFree: 1234 kB\n"))
+
+
+class GuestConfigRenderTests(unittest.TestCase):
+    def test_non_bmp_emoji_name_renders_valid_toml(self):
+        import tomllib
+
+        for name in ["Dev 🚀", 'Mac "Sandbox" \\ Test', "日本語サンドボックス 🦊"]:
+            rendered = init_mod.render_guest_config(name)
+            parsed = tomllib.loads(rendered)
+            self.assertEqual(parsed["name"], name)
+            self.assertEqual(parsed["network"]["listen"], ["127.0.0.1"])
+            self.assertEqual(parsed["network"]["relay"], "off")
 
 
 if __name__ == "__main__":

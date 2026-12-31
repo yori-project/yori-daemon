@@ -2,16 +2,15 @@
 //! verification, collision-checked `trust.json` enrollment, and startup intent
 //! recovery.
 
-use super::AuthenticatedEndpoint;
-use super::trust::{check_existing_disk_identity, persisted_key, verify_guest_quic_possession};
+use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use anyhow::{Context as _, Result, bail};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use yori_net::{DeviceKey, PublicKey};
 use yori_sandbox::{
-    HostIdentity, LifecycleIntent, OperationKind, OperationOutcome, PersistedSandboxIdentity, ProgressStage,
-    SandboxConfig, SandboxEndpoint, SandboxManager, SandboxPhase, SandboxProgress, SandboxStatus,
+    HostIdentity, LifecycleIntent, OperationKind, OperationOutcome, ProgressStage, SandboxConfig, SandboxManager,
+    SandboxPhase, SandboxProgress, SandboxStatus,
 };
 
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
@@ -44,19 +43,10 @@ impl Daemon {
             let mut active = match m.active_state() {
                 Ok(a) => a,
                 Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::ResetDisk => {
-                    let gens = yori_sandbox::instance::find_existing_generations(&m.paths().instance_root());
-                    let max_gen = gens.last().copied().unwrap_or(0);
-                    let first_key = m.orphaned_generation_keys().into_iter().next();
-                    yori_sandbox::ActiveState {
-                        next_generation: max_gen.saturating_add(1).max(1),
-                        active_generation: gens.last().copied(),
-                        intent: gens
-                            .last()
-                            .copied()
-                            .map(|g| LifecycleIntent::Resetting { generation: g, public_key: first_key.clone() }),
-                        enrolled_public_key: first_key,
-                        ..yori_sandbox::ActiveState::default()
+                    if !m.is_supported() {
+                        return Err(anyhow::anyhow!("sandbox reset is not supported on this host"));
                     }
+                    synthetic_recovery_reset_state(&m)
                 }
                 Err(err) => return Err(anyhow::Error::from(err)),
             };
@@ -70,8 +60,14 @@ impl Daemon {
         if let Err(err) = persisted {
             let mut s = self.sandbox.state.lock().unwrap();
             s.busy = false;
+            s.active.active_operation = None;
             s.lifecycle_rev += 1;
             return Err(err);
+        }
+        {
+            let mut s = self.sandbox.state.lock().unwrap();
+            s.active.active_operation = Some((op_id, kind));
+            s.active.next_operation_id = s.active.next_operation_id.max(op_id + 1);
         }
         Ok(op_id)
     }
@@ -101,7 +97,13 @@ impl Daemon {
     async fn do_sandbox_start(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let (cfg, expected_existing, host_key, host) = self.prepare_start_inputs(&mgr)?;
+        let cfg = {
+            let _cfg_guard = self.sandbox.config_lock.lock().await;
+            let latest = self.load_latest_config_for_mutation(&mgr).await?;
+            self.sandbox.state.lock().unwrap().config = latest.clone();
+            latest
+        };
+        let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr)?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
         let status = self.run_start_blocking(mgr.clone(), cfg.clone(), host).await?;
         let endpoint = status.endpoint.clone().context("sandbox booted without reporting an endpoint")?;
@@ -124,17 +126,11 @@ impl Daemon {
         self.patch_sandbox_enabled(&mgr, true).await
     }
 
-    fn prepare_start_inputs(
-        &self,
-        mgr: &SandboxManager,
-    ) -> Result<(SandboxConfig, Option<PublicKey>, DeviceKey, HostIdentity)> {
+    fn prepare_start_inputs(&self, mgr: &SandboxManager) -> Result<(Option<PublicKey>, DeviceKey, HostIdentity)> {
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        let (cfg, active) = {
-            let s = self.sandbox.state.lock().unwrap();
-            (s.config.clone(), s.active.clone())
-        };
+        let active = self.sandbox.state.lock().unwrap().active.clone();
         if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
             bail!("previous sandbox disk reset did not finish; run Reset disk to complete recovery");
         }
@@ -146,7 +142,7 @@ impl Daemon {
             host_name: self.identity.name().to_string(),
             linux_daemon_bin: None,
         };
-        Ok((cfg, expected_existing, host_key, host))
+        Ok((expected_existing, host_key, host))
     }
 
     async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
@@ -185,62 +181,6 @@ impl Daemon {
             .map_err(anyhow::Error::from)
         })
         .await?
-    }
-
-    pub(super) async fn authenticate_and_enroll(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        req: EnrollRequest<'_>,
-    ) -> Result<()> {
-        let candidate = self.verify_candidate_key(req).await?;
-        let active = mgr.active_state().map_err(anyhow::Error::from)?;
-        if active.active_generation.unwrap_or(1) != req.generation {
-            bail!("sandbox generation changed during authentication");
-        }
-        if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
-            bail!("sandbox reset is pending; refusing to enroll");
-        }
-        let persisted = PersistedSandboxIdentity {
-            generation: req.generation,
-            public_key: candidate.to_string(),
-            fingerprint: candidate.fingerprint().hex(),
-        };
-        let _one = self.trust.changing.lock().await;
-        self.ensure_sandbox_unsealed()?;
-        self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
-        active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from)?;
-        self.commit_sandbox_trust_locked(candidate, &req.cfg.name, &req.endpoint.udp_addr).await?;
-
-        let mut cleared = active;
-        cleared.intent = None;
-        cleared.enrolled_public_key = Some(candidate.to_string());
-        mgr.save_active_state(&cleared).map_err(anyhow::Error::from)?;
-        let mut s = self.sandbox.state.lock().unwrap();
-        s.authenticated = Some(AuthenticatedEndpoint {
-            generation: req.generation,
-            public_key: candidate,
-            udp_addr: req.endpoint.udp_addr.clone(),
-        });
-        s.auth_failure = None;
-        s.lifecycle_rev += 1;
-        Ok(())
-    }
-
-    async fn verify_candidate_key(&self, req: EnrollRequest<'_>) -> Result<PublicKey> {
-        let candidate = yori_sandbox::parse_public_key(&req.endpoint.public_key)
-            .map_err(|e| anyhow::anyhow!("guest reported an invalid Ed25519 key: {e}"))?;
-        if req.expected_existing.is_some_and(|expected| candidate != expected) {
-            self.record_auth_failure(
-                SandboxPhase::IdentityMismatch,
-                "sandbox guest key changed from persisted identity; use Reset disk".into(),
-            );
-            bail!("sandbox guest key changed from persisted identity; use Reset disk");
-        }
-        if candidate == req.host_key.public() {
-            bail!("refusing to enroll sandbox claiming this host's own device key");
-        }
-        verify_guest_quic_possession(req.host_key.clone(), &req.endpoint.udp_addr, candidate).await?;
-        Ok(candidate)
     }
 
     async fn do_sandbox_stop(&self) -> Result<()> {
@@ -341,6 +281,7 @@ impl Daemon {
         let mut s = self.sandbox.state.lock().unwrap();
         s.busy = false;
         s.progress = None;
+        s.active.active_operation = None;
         s.active.last_operation = Some(outcome);
         s.lifecycle_rev += 1;
         drop(s);
@@ -365,6 +306,25 @@ impl Daemon {
     }
 }
 
+fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> yori_sandbox::ActiveState {
+    let gens = yori_sandbox::instance::find_existing_generations(&mgr.paths().instance_root());
+    let max_gen = gens.last().copied().unwrap_or(0);
+    let primary_key = gens.last().copied().and_then(|g| mgr.generation_public_key(g));
+    let extra_public_keys: Vec<String> =
+        mgr.orphaned_generation_keys().into_iter().filter(|k| primary_key.as_deref() != Some(k.as_str())).collect();
+    yori_sandbox::ActiveState {
+        next_generation: max_gen.saturating_add(1).max(1),
+        active_generation: gens.last().copied(),
+        intent: gens.last().copied().map(|g| LifecycleIntent::Resetting {
+            generation: g,
+            public_key: primary_key.clone(),
+            extra_public_keys,
+        }),
+        enrolled_public_key: primary_key,
+        ..yori_sandbox::ActiveState::default()
+    }
+}
+
 async fn persist_operation_outcome(mgr: &Arc<SandboxManager>, outcome: OperationOutcome) -> Result<()> {
     let m = mgr.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -376,14 +336,4 @@ async fn persist_operation_outcome(mgr: &Arc<SandboxManager>, outcome: Operation
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r)
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct EnrollRequest<'a> {
-    pub cfg: &'a SandboxConfig,
-    pub host_key: &'a DeviceKey,
-    pub endpoint: &'a SandboxEndpoint,
-    pub expected_existing: Option<PublicKey>,
-    pub generation: u64,
-    pub allow_legacy_adoption: bool,
 }

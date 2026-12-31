@@ -1,0 +1,108 @@
+use super::*;
+
+#[test]
+fn generation_counter_stays_monotonic_across_reset() {
+    let mut s = ActiveState::default();
+    assert_eq!(s.allocate_generation(), 1);
+    assert_eq!(s.next_generation, 2);
+    s.active_generation = None;
+    assert_eq!(s.allocate_generation(), 2);
+    assert_eq!(s.next_generation, 3);
+}
+
+#[test]
+fn adopts_legacy_v02_instance_and_imports_config_without_deleting_legacy_toml() {
+    let root = std::env::temp_dir().join(format!("yori-sb-mig-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let yori_home = root.join("yori-home");
+    let app_home = root.join("app-home");
+    let cfg_home = root.join("cfg-home");
+    let legacy_inst = app_home.join("sandbox").join("default");
+    fs::create_dir_all(&legacy_inst).unwrap();
+    fs::create_dir_all(&cfg_home).unwrap();
+    fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
+    fs::write(cfg_home.join("sandbox.toml"), "enabled = true\nnetwork = \"offline\"\ncpus = 6\n").unwrap();
+
+    let paths = SandboxPaths {
+        yori_home,
+        legacy_app_home: Some(app_home),
+        legacy_config_home: Some(cfg_home.clone()),
+        user_home: Some(root.clone()),
+        updater_dir: None,
+    };
+    let state = ensure_migrated_state(&paths, |_| false).unwrap();
+    assert_eq!(state.active_generation, Some(1));
+    assert_eq!(state.next_generation, 2);
+    assert_eq!(state.legacy_dir, Some(legacy_inst));
+    assert!(cfg_home.join("sandbox.toml").is_file(), "legacy sandbox.toml preserved for app visibility");
+    let (imported, problems) = SandboxConfig::load(&paths.config_file());
+    assert!(problems.is_empty());
+    assert_eq!(imported.cpus, 6);
+    assert_eq!(imported.resource_mode, crate::resources::ResourceMode::Manual);
+    assert_eq!(imported.network, crate::config::NetworkMode::Offline);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn legacy_disk_without_config_fails_closed_to_offline() {
+    let root = std::env::temp_dir().join(format!("yori-sb-mig-off-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let yori_home = root.join("yori-home");
+    let app_home = root.join("app-home");
+    let legacy_inst = app_home.join("sandbox").join("default");
+    fs::create_dir_all(&legacy_inst).unwrap();
+    fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
+
+    let paths = SandboxPaths {
+        yori_home,
+        legacy_app_home: Some(app_home),
+        legacy_config_home: None,
+        user_home: Some(root.clone()),
+        updater_dir: None,
+    };
+    let state = ensure_migrated_state(&paths, |_| false).unwrap();
+    assert_eq!(state.active_generation, Some(1));
+    let (cfg, _) = SandboxConfig::load(&paths.config_file());
+    assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn missing_active_json_with_orphaned_generation_requires_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-sb-orphan-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    fs::create_dir_all(&gen1).unwrap();
+    fs::write(gen1.join("disk.img"), b"populated-disk").unwrap();
+
+    let err = ensure_migrated_state(&paths, |_| false).expect_err("must not silently reuse gen-1");
+    assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
+    assert_eq!(find_existing_generations(&paths.instance_root()), vec![1]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn load_identity_rejects_mismatched_generation_and_enrolled_key() {
+    let root = std::env::temp_dir().join(format!("yori-sb-gen-id-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+    let key = yori_net::DeviceKey::generate().unwrap().public();
+    let other = yori_net::DeviceKey::generate().unwrap().public();
+    let mut state = ActiveState::default();
+    let g = state.allocate_generation();
+    assert_eq!(g, 1);
+    let id =
+        PersistedSandboxIdentity { generation: 2, public_key: key.to_string(), fingerprint: key.fingerprint().hex() };
+    state.save_identity(&paths, &id).unwrap();
+    assert!(matches!(state.load_identity(&paths), IdentityLoad::Corrupt(_)));
+
+    let matching = PersistedSandboxIdentity { generation: 1, ..id };
+    state.save_identity(&paths, &matching).unwrap();
+    state.enrolled_public_key = Some(other.to_string());
+    assert!(matches!(state.load_identity(&paths), IdentityLoad::Corrupt(_)));
+
+    state.enrolled_public_key = Some(key.to_string());
+    assert!(matches!(state.load_identity(&paths), IdentityLoad::Valid(_)));
+    let _ = fs::remove_dir_all(&root);
+}

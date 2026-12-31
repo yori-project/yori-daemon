@@ -38,7 +38,10 @@ impl Daemon {
     /// refresh.
     pub(super) fn ensure_supervisor_observer(&self) {
         let mut slot = self.sandbox.observer.lock().unwrap();
-        if slot.is_some() || !self.sandbox.state.lock().unwrap().supported {
+        if slot.is_some()
+            || self.sandbox.watchers.lock().unwrap().is_empty()
+            || !self.sandbox.state.lock().unwrap().supported
+        {
             return;
         }
         let me = self.me.clone();

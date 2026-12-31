@@ -140,24 +140,39 @@ impl SandboxConfig {
         cfg.apply_identity(&value, &mut problems);
         cfg.apply_policies(&value, &mut problems);
         cfg.apply_resources(&value, &mut problems);
-        if let Some(arr) = value.get("mounts").and_then(toml::Value::as_array) {
-            for item in arr.iter().take(MAX_MOUNTS) {
-                parse_mount_entry(item, &mut cfg.mounts, &mut problems);
+        if let Some(raw) = value.get("mounts") {
+            if let Some(arr) = raw.as_array() {
+                if arr.len() > MAX_MOUNTS {
+                    problems.push(format!("sandbox.toml: mounts exceeds maximum of {MAX_MOUNTS}"));
+                }
+                for item in arr.iter().take(MAX_MOUNTS) {
+                    parse_mount_entry(item, &mut cfg.mounts, &mut problems);
+                }
+            } else {
+                problems.push("sandbox.toml: mounts must be an array".into());
             }
         }
         (cfg, problems)
     }
 
     fn apply_identity(&mut self, value: &toml::Table, problems: &mut Vec<String>) {
-        if let Some(v) = value.get("enabled").and_then(toml::Value::as_bool) {
-            self.enabled = v;
+        if let Some(raw) = value.get("enabled") {
+            match raw.as_bool() {
+                Some(v) => self.enabled = v,
+                None => problems.push("sandbox.toml: enabled must be a boolean".into()),
+            }
         }
-        if let Some(v) = value.get("name").and_then(toml::Value::as_str) {
-            let trimmed = v.trim();
-            if !trimmed.is_empty() && trimmed.len() <= 64 && !trimmed.chars().any(char::is_control) {
-                self.name = trimmed.to_string();
-            } else {
-                problems.push("sandbox.toml: name must be 1..=64 printable characters".into());
+        if let Some(raw) = value.get("name") {
+            match raw.as_str() {
+                Some(v) => {
+                    let trimmed = v.trim();
+                    if !trimmed.is_empty() && trimmed.len() <= 64 && !trimmed.chars().any(char::is_control) {
+                        self.name = trimmed.to_string();
+                    } else {
+                        problems.push("sandbox.toml: name must be 1..=64 printable characters".into());
+                    }
+                }
+                None => problems.push("sandbox.toml: name must be a string".into()),
             }
         }
     }
@@ -204,8 +219,11 @@ impl SandboxConfig {
         if let Some(v) = clamp_int(value, "disk_gib", MIN_DISK_GIB as i64, MAX_DISK_GIB as i64, problems) {
             self.disk_gib = v as u64;
         }
-        if let Some(v) = value.get("rosetta").and_then(toml::Value::as_bool) {
-            self.rosetta = v;
+        if let Some(raw) = value.get("rosetta") {
+            match raw.as_bool() {
+                Some(v) => self.rosetta = v,
+                None => problems.push("sandbox.toml: rosetta must be a boolean".into()),
+            }
         }
     }
 
@@ -310,7 +328,11 @@ impl SandboxConfig {
 }
 
 fn clamp_int(value: &toml::Table, key: &str, min: i64, max: i64, problems: &mut Vec<String>) -> Option<i64> {
-    let raw = value.get(key).and_then(toml::Value::as_integer)?;
+    let raw_val = value.get(key)?;
+    let Some(raw) = raw_val.as_integer() else {
+        problems.push(format!("sandbox.toml: {key} must be an integer"));
+        return None;
+    };
     let clamped = raw.clamp(min, max);
     if clamped != raw {
         problems.push(format!("sandbox.toml: {key} {raw} clamped to {clamped}"));

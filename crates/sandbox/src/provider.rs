@@ -117,12 +117,31 @@ impl SandboxProgress {
         }
     }
 
+    /// Format a transfer progress label and byte counts for an image download.
+    pub fn download_step(label: &str, done: u64, total: Option<u64>) -> Self {
+        let text = match total.filter(|&t| t > 0) {
+            Some(t) => {
+                let pct = ((done as f64 / t as f64) * 100.0).clamp(0.0, 100.0).round() as u32;
+                format!("Downloading {label} ({} / {} · {pct}%)…", format_bytes(done), format_bytes(t))
+            }
+            None if done > 0 => format!("Downloading {label} ({})…", format_bytes(done)),
+            None => format!("Downloading {label}…"),
+        };
+        Self::transfer(text, done, total)
+    }
+
     /// Fraction in `0.0..=1.0` when `total_bytes` is known and non-zero.
     pub fn fraction(&self) -> Option<f32> {
         let done = self.downloaded_bytes?;
         let total = self.total_bytes.filter(|&t| t > 0)?;
         Some((done as f64 / total as f64).clamp(0.0, 1.0) as f32)
     }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    const GIB: f64 = 1024.0 * MIB;
+    if bytes as f64 >= GIB { format!("{:.2} GB", bytes as f64 / GIB) } else { format!("{:.0} MB", bytes as f64 / MIB) }
 }
 
 /// Lifecycle phase of the local sandbox VM.

@@ -10,7 +10,9 @@ use crate::image::{
 };
 use crate::instance::ActiveState;
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
-use crate::provider::{CloneTarget, SandboxError, SandboxPhase, SandboxProgress, SandboxStatus};
+use crate::provider::{
+    CloneOutcome, CloneTarget, HostIdentity, SandboxError, SandboxPhase, SandboxProgress, SandboxStatus,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -250,4 +252,18 @@ pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), Sa
             .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))?;
     }
     Ok(())
+}
+
+pub(crate) fn parse_clone_reply(reply: ControlResponse) -> Result<CloneOutcome, SandboxError> {
+    if !reply.ok {
+        return Err(SandboxError::HelperFailed(reply.error.unwrap_or_else(|| "clone into sandbox failed".into())));
+    }
+    reply.clone_outcome().ok_or_else(|| SandboxError::HelperFailed("sandbox clone succeeded without guest path".into()))
+}
+
+pub(crate) struct LaunchTarget<'a> {
+    pub dir: &'a Path,
+    pub generation: u64,
+    pub config: &'a SandboxConfig,
+    pub host: &'a HostIdentity,
 }

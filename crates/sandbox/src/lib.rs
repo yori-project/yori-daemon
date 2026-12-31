@@ -132,18 +132,21 @@ impl SandboxManager {
         self.cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// Read the persisted public key for one specific generation, if valid.
+    pub fn generation_public_key(&self, gen_id: u64) -> Option<String> {
+        let id_path = self.paths.generation_dir(gen_id).join("identity.json");
+        match load_persisted_identity_at(&id_path) {
+            IdentityLoad::Valid(id) => Some(id.public_key),
+            IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
+        }
+    }
+
     /// Collect any persisted public keys found inside orphaned `gen-*`
     /// directories so recovery reset can retire their `trust.json` entries.
     pub fn orphaned_generation_keys(&self) -> Vec<String> {
         instance::find_existing_generations(&self.paths.instance_root())
             .into_iter()
-            .filter_map(|gen_id| {
-                let id_path = self.paths.generation_dir(gen_id).join("identity.json");
-                match load_persisted_identity_at(&id_path) {
-                    IdentityLoad::Valid(id) => Some(id.public_key),
-                    IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
-                }
-            })
+            .filter_map(|gen_id| self.generation_public_key(gen_id))
             .collect()
     }
 
@@ -293,10 +296,21 @@ impl SandboxManager {
     fn wipe_orphaned_generations(&self) -> Result<SandboxStatus, SandboxError> {
         let gens = instance::find_existing_generations(&self.paths.instance_root());
         let next_generation = gens.last().copied().unwrap_or(0).saturating_add(1).max(1);
+        let max_gen = gens.last().copied();
+        let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
+        let extra_public_keys: Vec<String> = self
+            .orphaned_generation_keys()
+            .into_iter()
+            .filter(|k| primary_key.as_deref() != Some(k.as_str()))
+            .collect();
         let mut recovery = ActiveState {
             next_generation,
-            active_generation: gens.last().copied(),
-            intent: gens.last().copied().map(|g| LifecycleIntent::Resetting { generation: g, public_key: None }),
+            active_generation: max_gen,
+            intent: max_gen.map(|g| LifecycleIntent::Resetting {
+                generation: g,
+                public_key: primary_key,
+                extra_public_keys,
+            }),
             ..ActiveState::default()
         };
         recovery.save(&self.paths.active_state_file())?;

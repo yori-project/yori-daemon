@@ -4,8 +4,11 @@
 use crate::cli::{MountSubcommand, NetworkChoice, ResourceChoice, SandboxArgs, SandboxSubcommand};
 use anyhow::{Context as _, Result, bail};
 use std::path::Path;
+use std::time::Duration;
 use yori_client::sandbox::{ConfigPatch as ProtoPatch, NetworkMode, OperationKind, Phase, ResourceMode, State};
-use yori_client::{Client, SandboxNews};
+use yori_client::{Client, Connection, ConnectionTold, SandboxNews};
+
+const RECONNECT_GRACE: Duration = Duration::from_secs(5);
 
 pub async fn run(args: SandboxArgs, dials: &yori_client::Dials) -> Result<()> {
     let client = Client::connect_with(crate::attach::options(dials)?).await?;
@@ -56,30 +59,67 @@ async fn run_status(client: &Client, json: bool) -> Result<()> {
 
 async fn run_action(client: &Client, op: OperationKind) -> Result<()> {
     let mut news = client.watch_sandbox().await?;
+    let mut conn = client.connection();
     let _ = news.next().await;
     let op_id = client.sandbox_action(op).await?;
-    wait_for_operation(&mut news, op_id).await
+    wait_for_operation(&mut news, &mut conn, op_id).await
 }
 
-async fn wait_for_operation(news: &mut SandboxNews, op_id: u64) -> Result<()> {
+async fn wait_for_operation(news: &mut SandboxNews, conn: &mut ConnectionTold, op_id: u64) -> Result<()> {
     let mut last_label = String::new();
     let mut saw_busy = false;
-    while let Some(state) = news.next().await {
-        saw_busy |= state.busy;
-        if let Some(progress) = &state.progress
-            && progress.label != last_label
-        {
-            last_label = progress.label.clone();
-            eprintln!("sandbox: {last_label}");
-        }
-        if let Some(done) = check_operation_outcome(&state, op_id) {
-            return done;
-        }
-        if saw_busy && !state.busy {
-            bail!("sandbox operation {op_id} ended without reporting an outcome");
+    let mut lost_deadline =
+        matches!(conn.now(), Connection::Lost).then(|| tokio::time::Instant::now() + RECONNECT_GRACE);
+    loop {
+        let sleep_fut = async {
+            match lost_deadline {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        tokio::select! {
+            state = news.next() => {
+                let Some(state) = state else {
+                    bail!("connection closed while waiting for sandbox operation {op_id}");
+                };
+                if let Some(done) = process_operation_state(&state, op_id, &mut saw_busy, &mut last_label) {
+                    return done;
+                }
+            }
+            changed = conn.next() => match changed {
+                Some(Connection::Serving { .. }) => lost_deadline = None,
+                Some(Connection::Lost) => {
+                    lost_deadline.get_or_insert_with(|| tokio::time::Instant::now() + RECONNECT_GRACE);
+                }
+                None => bail!("connection closed while waiting for sandbox operation {op_id}"),
+            },
+            () = sleep_fut => {
+                bail!("lost connection to daemon while waiting for sandbox operation {op_id}");
+            }
         }
     }
-    bail!("connection closed while waiting for sandbox operation {op_id}")
+}
+
+fn process_operation_state(
+    state: &State,
+    op_id: u64,
+    saw_busy: &mut bool,
+    last_label: &mut String,
+) -> Option<Result<()>> {
+    *saw_busy |= state.busy;
+    if let Some(progress) = &state.progress
+        && progress.label != *last_label
+    {
+        *last_label = progress.label.clone();
+        eprintln!("sandbox: {last_label}");
+    }
+    if let Some(done) = check_operation_outcome(state, op_id) {
+        return Some(done);
+    }
+    if *saw_busy && !state.busy {
+        return Some(Err(anyhow::anyhow!("sandbox operation {op_id} ended without reporting an outcome")));
+    }
+    None
 }
 
 fn check_operation_outcome(state: &State, op_id: u64) -> Option<Result<()>> {

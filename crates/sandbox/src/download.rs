@@ -27,6 +27,8 @@ pub const IMAGE_BASE_URL_ENV: &str = "YORI_SANDBOX_IMAGE_URL";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_PAYLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_SLICE_TIMEOUT: Duration = Duration::from_secs(2);
+const IDLE_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 struct DownloadCtx<'a> {
@@ -77,7 +79,7 @@ pub(crate) fn download_signed_image_cancellable(
     ensure_safe_image_target(image_dir)?;
     let agent = build_https_agent();
     on_progress(SandboxProgress::indeterminate("Checking signed sandbox image manifest…"));
-    let verified = fetch_verified_manifest(&agent, base)?;
+    let verified = fetch_verified_manifest(&agent, base, cancelled)?;
     check_cancelled(cancelled)?;
 
     let parent = image_dir.parent().unwrap_or(image_dir);
@@ -123,9 +125,13 @@ fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
     Ok(())
 }
 
-fn fetch_verified_manifest(agent: &ureq::Agent, base: &str) -> Result<VerifiedManifest, SandboxError> {
-    let raw_manifest = fetch_bytes(agent, &format!("{base}/{IMAGE_MANIFEST_FILE}"), MAX_MANIFEST_BYTES)?;
-    let raw_sig = fetch_bytes(agent, &format!("{base}/{IMAGE_MANIFEST_SIG_FILE}"), MAX_MANIFEST_BYTES)?;
+fn fetch_verified_manifest(
+    agent: &ureq::Agent,
+    base: &str,
+    cancelled: &AtomicBool,
+) -> Result<VerifiedManifest, SandboxError> {
+    let raw_manifest = fetch_bytes(agent, &format!("{base}/{IMAGE_MANIFEST_FILE}"), MAX_MANIFEST_BYTES, cancelled)?;
+    let raw_sig = fetch_bytes(agent, &format!("{base}/{IMAGE_MANIFEST_SIG_FILE}"), MAX_MANIFEST_BYTES, cancelled)?;
     let sig_text = std::str::from_utf8(&raw_sig)
         .map_err(|_| SandboxError::ImageCorrupt("sandbox manifest signature is not UTF-8".into()))?;
 
@@ -279,39 +285,81 @@ fn build_https_agent() -> ureq::Agent {
         .max_redirects(5)
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_recv_response(Some(CONNECT_TIMEOUT))
+        .timeout_per_read(Some(READ_SLICE_TIMEOUT))
         .timeout_recv_body(Some(BODY_TIMEOUT))
         .build()
         .into()
 }
 
-fn fetch_bytes(agent: &ureq::Agent, url: &str, max_bytes: u64) -> Result<Vec<u8>, SandboxError> {
+fn is_per_read_timeout(err: &std::io::Error) -> bool {
+    matches!(err.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)
+        || matches!(
+            err.get_ref().and_then(|e| e.downcast_ref::<ureq::Error>()),
+            Some(ureq::Error::Timeout(ureq::Timeout::PerRead))
+        )
+}
+
+fn read_chunk_cancellable(
+    reader: &mut dyn Read,
+    buf: &mut [u8],
+    cancelled: &AtomicBool,
+    url: &str,
+) -> Result<usize, SandboxError> {
+    let mut stalled_since: Option<Instant> = None;
+    loop {
+        check_cancelled(cancelled)?;
+        match reader.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(e) if is_per_read_timeout(&e) => {
+                check_cancelled(cancelled)?;
+                let started = *stalled_since.get_or_insert_with(Instant::now);
+                if started.elapsed() >= IDLE_STALL_TIMEOUT {
+                    return Err(SandboxError::ImageMissing(format!("read {url} stalled: {e}")));
+                }
+            }
+            Err(e) => return Err(SandboxError::ImageMissing(format!("read {url}: {e}"))),
+        }
+    }
+}
+
+fn fetch_bytes(
+    agent: &ureq::Agent,
+    url: &str,
+    max_bytes: u64,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, SandboxError> {
+    check_cancelled(cancelled)?;
     let mut resp =
         agent.get(url).call().map_err(|e| SandboxError::ImageMissing(format!("download {url} failed: {e}")))?;
+    let mut reader = resp.body_mut().as_reader();
     let mut out = Vec::new();
-    resp.body_mut()
-        .as_reader()
-        .take(max_bytes + 1)
-        .read_to_end(&mut out)
-        .map_err(|e| SandboxError::ImageMissing(format!("read {url}: {e}")))?;
-    if out.len() as u64 > max_bytes {
-        return Err(SandboxError::ImageCorrupt(format!("{url} exceeded size limit")));
+    let mut buf = [0u8; 8 * 1024];
+    loop {
+        let n = read_chunk_cancellable(&mut reader, &mut buf, cancelled, url)?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+        if out.len() as u64 > max_bytes {
+            return Err(SandboxError::ImageCorrupt(format!("{url} exceeded size limit")));
+        }
     }
     Ok(out)
 }
 
 fn fetch_to_file(ctx: &mut DownloadCtx<'_>, url: &str, dest: &Path, label: &str) -> Result<(), SandboxError> {
+    check_cancelled(ctx.cancelled)?;
     let mut resp =
         ctx.agent.get(url).call().map_err(|e| SandboxError::ImageMissing(format!("download {url} failed: {e}")))?;
     let expected =
         resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse::<u64>().ok());
-    (ctx.on_progress)(format_transfer_progress(label, 0, expected));
+    (ctx.on_progress)(SandboxProgress::download_step(label, 0, expected));
     let mut out = File::create(dest).map_err(|e| SandboxError::Io(format!("create {}: {e}", dest.display())))?;
     let mut reader = resp.body_mut().as_reader();
     let mut buf = [0u8; 64 * 1024];
     let (mut total, mut last_bytes, mut last_emit) = (0u64, 0u64, Instant::now());
     loop {
-        check_cancelled(ctx.cancelled)?;
-        let n = reader.read(&mut buf).map_err(|e| SandboxError::ImageMissing(format!("read {url}: {e}")))?;
+        let n = read_chunk_cancellable(&mut reader, &mut buf, ctx.cancelled, url)?;
         if n == 0 {
             break;
         }
@@ -323,47 +371,13 @@ fn fetch_to_file(ctx: &mut DownloadCtx<'_>, url: &str, dest: &Path, label: &str)
         if total.saturating_sub(last_bytes) >= PROGRESS_STEP_BYTES || last_emit.elapsed() >= PROGRESS_STEP_TIME {
             last_bytes = total;
             last_emit = Instant::now();
-            (ctx.on_progress)(format_transfer_progress(label, total, expected));
+            (ctx.on_progress)(SandboxProgress::download_step(label, total, expected));
         }
     }
-    (ctx.on_progress)(format_transfer_progress(label, total, expected.or(Some(total))));
+    (ctx.on_progress)(SandboxProgress::download_step(label, total, expected.or(Some(total))));
     out.sync_all().map_err(|e| SandboxError::Io(format!("sync {}: {e}", dest.display())))
 }
 
-fn format_transfer_progress(label: &str, done: u64, total: Option<u64>) -> SandboxProgress {
-    let text = match total.filter(|&t| t > 0) {
-        Some(t) => {
-            let pct = ((done as f64 / t as f64) * 100.0).clamp(0.0, 100.0).round() as u32;
-            format!("Downloading {label} ({} / {} · {pct}%)…", format_bytes(done), format_bytes(t))
-        }
-        None if done > 0 => format!("Downloading {label} ({})…", format_bytes(done)),
-        None => format!("Downloading {label}…"),
-    };
-    SandboxProgress::transfer(text, done, total)
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const MIB: f64 = 1024.0 * 1024.0;
-    const GIB: f64 = 1024.0 * MIB;
-    if bytes as f64 >= GIB { format!("{:.2} GB", bytes as f64 / GIB) } else { format!("{:.0} MB", bytes as f64 / MIB) }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refuses_to_overwrite_non_empty_custom_image_dir_with_unrelated_files() {
-        let dir = std::env::temp_dir().join(format!("yori-sb-dl-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        assert!(ensure_safe_image_target(&dir).is_ok());
-
-        fs::write(dir.join("manifest.json"), b"{}").unwrap();
-        assert!(ensure_safe_image_target(&dir).is_ok());
-
-        fs::write(dir.join("my-notes.txt"), b"keep me").unwrap();
-        assert!(matches!(ensure_safe_image_target(&dir), Err(SandboxError::Config(_))));
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "download_tests.rs"]
+mod tests;

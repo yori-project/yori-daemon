@@ -1,8 +1,8 @@
 //! Every request and answer about sandbox supervision, each case once.
 
 use crate::sandbox::{
-    Ask, Config, ConfigPatch, Format, Mount, NetworkMode, OperationKind, OperationOutcome, Phase, Progress,
-    ProgressStage, Recipe, Reply, ResourceMode, State,
+    ActiveOperation, Ask, Config, ConfigPatch, Format, Mount, NetworkMode, OperationKind, OperationOutcome, Phase,
+    Progress, ProgressStage, Recipe, Reply, ResourceMode, State,
 };
 use crate::{ClientMsg, ServerMsg};
 
@@ -133,6 +133,7 @@ pub(super) fn told() -> Vec<ServerMsg> {
             effective_memory_mib: 8192,
             target_memory_mib: (idx % 2 == 0).then_some(2048),
             state_rev: (idx as u64) + 1,
+            active_operation: (idx == 1).then_some(ActiveOperation { id: 2, kind: OperationKind::Start }),
         };
         replies.push(Reply::State(Box::new(state)));
     }

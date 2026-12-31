@@ -136,16 +136,10 @@ final class VsockControlChannel: @unchecked Sendable {
         if !streamed {
             // Invalidate the control stream after a partial archive write so
             // the guest exits `stream_to_disk` on EOF and reconnects cleanly.
-            lock.lock()
-            pendingCloneSem = nil
-            if conn === activeConn {
-                conn?.close()
-                conn = nil
-            }
-            lock.unlock()
+            invalidateConnection(activeConn, error: "failed to stream archive to guest")
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "failed to stream archive to guest")
         }
-        let reply = awaitCloneReply(sem: sem)
+        let reply = awaitCloneReply(sem: sem, conn: activeConn)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.sendClockSync()
         }
@@ -188,19 +182,37 @@ final class VsockControlChannel: @unchecked Sendable {
         return ok
     }
 
-    private func awaitCloneReply(sem: DispatchSemaphore) -> GuestCloneReply {
+    private func awaitCloneReply(sem: DispatchSemaphore, conn activeConn: VZVirtioSocketConnection) -> GuestCloneReply {
         if sem.wait(timeout: .now() + 90) == .timedOut {
-            lock.lock()
-            pendingCloneSem = nil
-            conn?.close()
-            conn = nil
-            lock.unlock()
+            invalidateConnection(activeConn, error: "guest clone timed out")
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest clone timed out")
         }
         lock.lock()
         let reply = pendingCloneReply
         lock.unlock()
         return reply ?? GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "empty guest clone reply")
+    }
+
+    private func invalidateConnection(_ target: VZVirtioSocketConnection, error: String) {
+        target.close()
+        var semToSignal: DispatchSemaphore?
+        var closedActive = false
+        lock.lock()
+        if conn === target {
+            conn = nil
+            readyPubkey = nil
+            closedActive = true
+            if let sem = pendingCloneSem {
+                pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: error)
+                pendingCloneSem = nil
+                semToSignal = sem
+            }
+        }
+        lock.unlock()
+        semToSignal?.signal()
+        if closedActive {
+            state.markNotReady()
+        }
     }
 
     private func startClockSyncTimer() {
@@ -254,21 +266,7 @@ final class VsockControlChannel: @unchecked Sendable {
                 handleGuestLine(line, from: activeConn)
             }
         }
-        activeConn.close()
-        var closedActive = false
-        lock.lock()
-        if conn === activeConn {
-            conn = nil
-            readyPubkey = nil
-            closedActive = true
-            pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control closed")
-            pendingCloneSem?.signal()
-            pendingCloneSem = nil
-        }
-        lock.unlock()
-        if closedActive {
-            state.markNotReady()
-        }
+        invalidateConnection(activeConn, error: "guest control closed")
     }
 
     private func isRunning() -> Bool {

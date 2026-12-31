@@ -6943,6 +6943,8 @@ pub struct SandboxState {
     pub target_memory_mib: ::core::option::Option<u64>,
     #[prost(uint64, tag = "21")]
     pub state_rev: u64,
+    #[prost(message, optional, tag = "22")]
+    pub active_operation: ::core::option::Option<SandboxActiveOperation>,
 }
 impl ::prost::Name for SandboxState {
     const NAME: &'static str = "SandboxState";
@@ -6952,6 +6954,23 @@ impl ::prost::Name for SandboxState {
     }
     fn type_url() -> ::prost::alloc::string::String {
         "/yori.client.m1.SandboxState".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SandboxActiveOperation {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(enumeration = "SandboxOperationKind", tag = "2")]
+    pub kind: i32,
+}
+impl ::prost::Name for SandboxActiveOperation {
+    const NAME: &'static str = "SandboxActiveOperation";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.SandboxActiveOperation".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.SandboxActiveOperation".into()
     }
 }
 #[derive(Clone, PartialEq, ::prost::Message)]

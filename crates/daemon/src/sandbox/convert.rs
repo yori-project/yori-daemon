@@ -243,5 +243,9 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         effective_memory_mib,
         target_memory_mib,
         state_rev: input.state_rev,
+        active_operation: input
+            .active
+            .active_operation
+            .map(|(id, kind)| proto::ActiveOperation { id, kind: proto_operation(kind) }),
     }
 }

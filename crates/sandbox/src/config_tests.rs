@@ -106,3 +106,25 @@ fn validate_rejects_out_of_range_resources() {
     assert!(SandboxConfig::default().validate(&paths).is_ok());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn load_strict_rejects_wrong_scalar_types_and_invalid_mounts() {
+    let root = std::env::temp_dir().join(format!("yori-sb-strict-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let cfg_path = root.join(SANDBOX_CONFIG_FILE);
+
+    for bad in [
+        "cpus = \"8\"\n",
+        "rosetta = \"false\"\n",
+        "enabled = \"true\"\n",
+        "name = 123\n",
+        "mounts = \"not-an-array\"\n",
+    ] {
+        fs::write(&cfg_path, bad).unwrap();
+        let (_, problems) = SandboxConfig::parse(bad);
+        assert!(!problems.is_empty(), "expected diagnostic for {bad:?}");
+        assert!(SandboxConfig::load_strict(&cfg_path).is_err(), "load_strict must reject {bad:?}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}

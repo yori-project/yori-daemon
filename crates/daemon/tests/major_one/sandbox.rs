@@ -166,6 +166,24 @@ async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
     assert!(disk.is_file(), "unsupported host must never delete disk.img on ResetDisk");
 }
 
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[tokio::test]
+async fn unsupported_recovery_reset_does_not_schedule_resetting_intent() {
+    let home = Scratch::new();
+    let gen1 = home.0.join("sandbox/instances/default/gen-1");
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"keep-me").unwrap();
+    let active_json = home.0.join("sandbox/instances/default/active.json");
+    assert!(!active_json.exists());
+
+    let daemon = daemon_in(&home).await;
+    let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let reply = ask(&mut owner, Ask::Action(OperationKind::ResetDisk)).await;
+    assert!(matches!(reply, ServerMsg::Error { .. }), "expected refusal on unsupported host: {reply:?}");
+    assert!(!active_json.exists(), "must not persist Resetting intent on unsupported host");
+    assert!(gen1.join("disk.img").is_file());
+}
+
 #[tokio::test]
 async fn concurrent_patch_configs_preserve_both_updates() {
     let home = Scratch::new();

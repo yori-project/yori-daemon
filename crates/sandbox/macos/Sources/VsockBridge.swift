@@ -22,6 +22,7 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
     let udpPort: UInt16
 
     private let quicLock = NSLock()
+    private let quicWriteLock = NSLock()
     private var quicConn: VZVirtioSocketConnection?
     private var quicWriteFd: Int32 = -1
 
@@ -80,10 +81,22 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
         running = false
         Darwin.close(udpFd)
         quicLock.lock()
-        quicConn?.close()
+        let oldConn = quicConn
+        let oldFd = quicWriteFd
         quicConn = nil
         quicWriteFd = -1
         quicLock.unlock()
+        if oldFd >= 0 {
+            Darwin.shutdown(oldFd, SHUT_RDWR)
+        }
+        if let oldConn {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                guard let self else { oldConn.close(); return }
+                self.quicWriteLock.lock()
+                oldConn.close()
+                self.quicWriteLock.unlock()
+            }
+        }
         control.shutdown()
     }
 
@@ -135,13 +148,29 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
     }
 
     private func acceptQuicConnection(_ connection: VZVirtioSocketConnection) {
+        let fd = connection.fileDescriptor
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
         quicLock.lock()
-        quicConn?.close()
+        let oldConn = quicConn
+        let oldFd = quicWriteFd
         quicConn = connection
-        quicWriteFd = connection.fileDescriptor
+        quicWriteFd = fd
         quicLock.unlock()
 
-        let fd = connection.fileDescriptor
+        if oldFd >= 0 {
+            Darwin.shutdown(oldFd, SHUT_RDWR)
+        }
+        if let oldConn {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                guard let self else { oldConn.close(); return }
+                self.quicWriteLock.lock()
+                oldConn.close()
+                self.quicWriteLock.unlock()
+            }
+        }
+
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             self?.pumpVsockToUdp(fd: fd, conn: connection)
         }
@@ -173,17 +202,21 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
     }
 
     private func sendFramedToGuest(clientPort: UInt16, payload: [UInt8], count: Int) {
-        quicLock.lock()
-        let fd = quicWriteFd
-        defer { quicLock.unlock() }
-        guard fd >= 0, count <= Self.maxDatagram else { return }
-
+        guard count <= Self.maxDatagram else { return }
         var frame = [UInt8](repeating: 0, count: 4 + count)
         frame[0] = UInt8(clientPort >> 8)
         frame[1] = UInt8(clientPort & 0xFF)
         frame[2] = UInt8((count >> 8) & 0xFF)
         frame[3] = UInt8(count & 0xFF)
         frame.replaceSubrange(4..<(4 + count), with: payload[0..<count])
+
+        quicWriteLock.lock()
+        defer { quicWriteLock.unlock() }
+        quicLock.lock()
+        let activeConn = quicConn
+        let fd = quicWriteFd
+        quicLock.unlock()
+        guard activeConn != nil, fd >= 0 else { return }
         _ = writeAll(fd: fd, bytes: frame)
     }
 

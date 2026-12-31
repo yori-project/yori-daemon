@@ -59,6 +59,13 @@ pub struct State {
     pub effective_memory_mib: u64,
     pub target_memory_mib: Option<u64>,
     pub state_rev: u64,
+    pub active_operation: Option<ActiveOperation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveOperation {
+    pub id: u64,
+    pub kind: OperationKind,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

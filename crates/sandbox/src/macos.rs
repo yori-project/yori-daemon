@@ -13,8 +13,9 @@ use crate::macos_helper::{
 };
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
-    LaunchSpecInput, clear_generation_dir, inspect_effective_base_image_quick, resolve_base_image,
-    status_for_lock_state, status_from_reply, supervisor_matches_state, verify_running_identity, write_launch_spec,
+    LaunchSpecInput, LaunchTarget, clear_generation_dir, inspect_effective_base_image_quick, parse_clone_reply,
+    resolve_base_image, status_for_lock_state, status_from_reply, supervisor_matches_state, verify_running_identity,
+    write_launch_spec,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
@@ -86,6 +87,9 @@ impl MacOsVirtualizationProvider {
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
         create_private_dir(target.dir)?;
+        if !self.paths.config_file().is_file() {
+            target.config.save(&self.paths.config_file())?;
+        }
         ensure_instance_disk(&image.rootfs, &SandboxPaths::disk_image_in(target.dir), target.config.disk_gib)?;
         stage_seed_dir_in(&SandboxPaths::seed_dir_in(target.dir), target.config, target.host)?;
 
@@ -311,7 +315,8 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
         };
         if let Some(generation) = state.active_generation {
-            state.intent = Some(LifecycleIntent::Resetting { generation, public_key: old_key });
+            state.intent =
+                Some(LifecycleIntent::Resetting { generation, public_key: old_key, extra_public_keys: Vec::new() });
             state.save(&self.paths.active_state_file())?;
         }
         if let Some(dir) = state.active_dir(&self.paths) {
@@ -381,18 +386,4 @@ impl MacOsVirtualizationProvider {
         }
         Ok((state, dir, sock))
     }
-}
-
-fn parse_clone_reply(reply: ControlResponse) -> Result<CloneOutcome, SandboxError> {
-    if !reply.ok {
-        return Err(SandboxError::HelperFailed(reply.error.unwrap_or_else(|| "clone into sandbox failed".into())));
-    }
-    reply.clone_outcome().ok_or_else(|| SandboxError::HelperFailed("sandbox clone succeeded without guest path".into()))
-}
-
-struct LaunchTarget<'a> {
-    dir: &'a Path,
-    generation: u64,
-    config: &'a SandboxConfig,
-    host: &'a HostIdentity,
 }
