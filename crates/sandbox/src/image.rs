@@ -259,6 +259,7 @@ pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentit
     if key_trimmed.is_empty() {
         return Err(SandboxError::Config("host public key is required to pair sandbox".into()));
     }
+    record_retired_seed_host_key(seed, key_trimmed)?;
     atomic_write_private(&seed.join("host.pub"), format!("{key_trimmed}\n").as_bytes())?;
 
     let guest_cfg = GuestSeedConfig {
@@ -273,6 +274,26 @@ pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentit
     atomic_write_private(&seed.join("sandbox-config.json"), &encoded)?;
 
     sync_staged_daemon(seed, host.linux_daemon_bin.as_deref())
+}
+
+fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), SandboxError> {
+    let prev = fs::read_to_string(seed.join("host.pub")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let retired_path = seed.join("retired-hosts.pub");
+    let mut retired: Vec<String> = fs::read_to_string(&retired_path)
+        .ok()
+        .map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    if let Some(old) = prev
+        && old != new_key
+        && !retired.iter().any(|k| k == &old)
+    {
+        retired.push(old);
+    }
+    retired.retain(|k| k != new_key);
+    if !retired.is_empty() {
+        atomic_write_private(&retired_path, format!("{}\n", retired.join("\n")).as_bytes())?;
+    }
+    Ok(())
 }
 
 /// Stage `seed/` at the default instance path.

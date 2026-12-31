@@ -3,9 +3,7 @@
 //! recovery.
 
 use super::recovery::ProgressRelay;
-use super::reset_state::{
-    load_active_for_operation, persist_operation_outcome, record_reset_intent, reset_generation_matches,
-};
+use super::reset_state::{persist_operation_outcome, persist_operation_reservation, record_reset_intent};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use anyhow::{Context as _, Result, bail};
@@ -75,7 +73,12 @@ impl Daemon {
         }
         let live_mgr = mgr.clone();
         let has_live = tokio::task::spawn_blocking(move || live_mgr.has_live_supervisor()).await?;
-        let preverified_image = if has_live { None } else { self.ensure_base_image_blocking(mgr.clone()).await? };
+        let preverified_image = if has_live {
+            None
+        } else {
+            self.preflight_before_image_download(&mgr).await?;
+            self.ensure_base_image_blocking(mgr.clone()).await?
+        };
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
         let cfg = self.load_latest_config_for_mutation(&mgr).await?;
         let needs_persist = !mgr.paths().config_file().is_file()
@@ -95,6 +98,13 @@ impl Daemon {
             return Err(self.stop_newly_spawned_on_error(&mgr, spawned_new, err).await);
         }
         self.patch_sandbox_enabled(&mgr, true).await
+    }
+
+    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<()> {
+        let cfg = self.load_latest_config_for_mutation(mgr).await?;
+        let _ = self.prepare_start_inputs(mgr).await?;
+        let m = mgr.clone();
+        tokio::task::spawn_blocking(move || m.preflight_start(&cfg).map_err(anyhow::Error::from)).await?
     }
 
     async fn verify_and_enroll_started(
@@ -363,37 +373,4 @@ struct StartEnrollContext<'a> {
     cfg: &'a SandboxConfig,
     host_key: &'a DeviceKey,
     expected_existing: Option<PublicKey>,
-}
-
-async fn persist_operation_reservation(
-    mgr: &Arc<SandboxManager>,
-    me: std::sync::Weak<Daemon>,
-    op_id: u64,
-    kind: OperationKind,
-    expected_generation: Option<u64>,
-) -> Result<()> {
-    let m = mgr.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-            return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-        }
-        // Allow non-destructive Stop during missing-active.json orphan recovery
-        // without creating active.json or a Resetting intent.
-        if kind == OperationKind::Stop
-            && !m.paths().active_state_file().exists()
-            && matches!(m.active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)))
-        {
-            return Ok(());
-        }
-        let mut active = load_active_for_operation(&m, kind, expected_generation)?;
-        if kind == OperationKind::ResetDisk && !reset_generation_matches(&active, expected_generation) {
-            bail!("sandbox generation changed; refresh and retry Reset disk");
-        }
-        active.next_operation_id = active.next_operation_id.max(op_id + 1);
-        active.active_operation = Some((op_id, kind));
-        m.save_active_state(&active).map_err(anyhow::Error::from)
-    })
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|r| r)
 }

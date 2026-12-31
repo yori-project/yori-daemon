@@ -164,27 +164,6 @@ impl Daemon {
         self.record_auth_failure(phase, detail);
     }
 
-    pub(super) async fn revalidate_clone_target(
-        &self,
-        initial: &(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget),
-    ) -> anyhow::Result<(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget)> {
-        self.not_handing_over()?;
-        self.ensure_sandbox_unsealed()?;
-        let current = self.authenticated_clone_target()?;
-        if current != *initial {
-            anyhow::bail!("sandbox endpoint changed while waiting to clone; retry");
-        }
-        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
-        if let Err(err) =
-            super::trust::verify_guest_quic_once(host_key, &current.1.udp_addr, current.0.public_key).await
-        {
-            self.invalidate_stale_guest_auth(&current.0, &err);
-            return Err(err);
-        }
-        self.sandbox.state.lock().unwrap().last_live_verified = Some(Instant::now());
-        Ok(current)
-    }
-
     pub(super) fn authenticated_clone_target(
         &self,
     ) -> anyhow::Result<(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget)> {
@@ -208,9 +187,50 @@ impl Daemon {
         Ok((auth.clone(), target))
     }
 
+    pub(super) fn start_detached_clone(
+        &self,
+        conn: &crate::conn::Conn,
+        id: u64,
+        host_path: String,
+        project_name: Option<String>,
+    ) -> anyhow::Result<()> {
+        self.not_handing_over()?;
+        self.ensure_sandbox_unsealed()?;
+        let guard = self
+            .sandbox
+            .worker_lock
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| anyhow::anyhow!("a sandbox operation is already in progress"))?;
+        let initial = self.authenticated_clone_target()?;
+        let mgr = self.sandbox_manager()?;
+        let daemon = self.me.upgrade().ok_or_else(|| anyhow::anyhow!("daemon stopped"))?;
+        {
+            let mut s = self.sandbox.state.lock().unwrap();
+            s.busy = true;
+            s.lifecycle_rev += 1;
+        }
+        self.sandbox.tell();
+        let conn = conn.clone();
+        let job = DetachedCloneJob { guard, mgr, initial, host_path, project_name };
+        tokio::spawn(async move {
+            let reply = daemon.run_detached_clone(job).await;
+            let msg = match reply {
+                Ok(out) => yori_proto::ServerMsg::Sandbox {
+                    id,
+                    reply: yori_proto::sandbox::Reply::Cloned { guest_path: out.guest_path, method: out.method },
+                },
+                Err(err) => conn.refused(Some(id), &err),
+            };
+            let _ = conn.out.send((0, msg)).await;
+        });
+        Ok(())
+    }
+
     pub(super) async fn run_detached_clone(&self, job: DetachedCloneJob) -> anyhow::Result<yori_sandbox::CloneOutcome> {
-        let _guard = self.sandbox.worker_lock.lock().await;
-        let (auth_expected, target) = self.revalidate_clone_target(&job.initial).await?;
+        let _guard = job.guard;
+        let _busy = CloneBusyGuard { daemon: self };
+        let (auth_expected, target) = self.revalidate_clone_target_while_busy(&job.initial).await?;
         let me = self.me.clone();
         tokio::task::spawn_blocking(move || {
             let verify_host = move || verify_clone_host_auth(&me, &auth_expected);
@@ -226,9 +246,61 @@ impl Daemon {
         })
         .await?
     }
+
+    async fn revalidate_clone_target_while_busy(
+        &self,
+        initial: &(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget),
+    ) -> anyhow::Result<(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget)> {
+        self.not_handing_over()?;
+        self.ensure_sandbox_unsealed()?;
+        let live_host_key =
+            self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?.public();
+        let current = {
+            let s = self.sandbox.state.lock().unwrap();
+            let auth = s.authenticated.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("sandbox identity is not authenticated yet; start sandbox before cloning")
+            })?;
+            if auth.host_key != live_host_key {
+                anyhow::bail!("host device key changed since sandbox authentication; restart sandbox before cloning");
+            }
+            let target = yori_sandbox::CloneTarget {
+                generation: auth.generation,
+                public_key: auth.public_key.to_string(),
+                udp_addr: auth.udp_addr.clone(),
+            };
+            (auth.clone(), target)
+        };
+        if current != *initial {
+            anyhow::bail!("sandbox endpoint changed while waiting to clone; retry");
+        }
+        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
+        if let Err(err) =
+            super::trust::verify_guest_quic_once(host_key, &current.1.udp_addr, current.0.public_key).await
+        {
+            self.invalidate_stale_guest_auth(&current.0, &err);
+            return Err(err);
+        }
+        self.sandbox.state.lock().unwrap().last_live_verified = Some(Instant::now());
+        Ok(current)
+    }
+}
+
+struct CloneBusyGuard<'a> {
+    daemon: &'a Daemon,
+}
+
+impl Drop for CloneBusyGuard<'_> {
+    fn drop(&mut self) {
+        let mut s = self.daemon.sandbox.state.lock().unwrap();
+        s.busy = false;
+        s.lifecycle_rev += 1;
+        drop(s);
+        self.daemon.sandbox.tell();
+    }
 }
 
 pub(super) struct DetachedCloneJob {
+    pub guard: tokio::sync::OwnedMutexGuard<()>,
     pub mgr: Arc<yori_sandbox::SandboxManager>,
     pub initial: (super::AuthenticatedEndpoint, yori_sandbox::CloneTarget),
     pub host_path: String,

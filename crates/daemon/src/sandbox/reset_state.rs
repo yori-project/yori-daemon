@@ -72,7 +72,10 @@ pub(super) async fn persist_operation_outcome(
 ) -> Result<()> {
     let m = mgr.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
-        if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+        let Some(d) = me.upgrade() else {
+            return Ok(());
+        };
+        if d.sandbox.is_sealed() {
             return Ok(());
         }
         let mut active = match m.active_state() {
@@ -86,7 +89,44 @@ pub(super) async fn persist_operation_outcome(
         };
         active.active_operation = None;
         active.last_operation = Some(outcome);
-        m.save_active_state(&active).map_err(anyhow::Error::from)
+        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r)
+}
+
+pub(super) async fn persist_operation_reservation(
+    mgr: &Arc<SandboxManager>,
+    me: std::sync::Weak<Daemon>,
+    op_id: u64,
+    kind: yori_sandbox::OperationKind,
+    expected_generation: Option<u64>,
+) -> Result<()> {
+    let m = mgr.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let Some(d) = me.upgrade() else {
+            return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+        };
+        if d.sandbox.is_sealed() {
+            return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+        }
+        if kind == yori_sandbox::OperationKind::Stop
+            && !m.paths().active_state_file().exists()
+            && matches!(m.active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)))
+        {
+            if expected_generation.is_some_and(|want| want != 0) {
+                bail!("sandbox generation changed; refresh and retry");
+            }
+            return Ok(());
+        }
+        let mut active = load_active_for_operation(&m, kind, expected_generation)?;
+        if !reset_generation_matches(&active, expected_generation) {
+            bail!("sandbox generation changed; refresh and retry");
+        }
+        active.next_operation_id = active.next_operation_id.max(op_id + 1);
+        active.active_operation = Some((op_id, kind));
+        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))
     })
     .await
     .map_err(anyhow::Error::from)

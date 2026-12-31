@@ -16,6 +16,7 @@ final class LanFilterNet: @unchecked Sendable {
     private let queue = DispatchQueue(label: "yori.vm.lanfilter")
     private let filterLock = NSLock()
     private var filter = IpFilter()
+    private var cachedResolvers: [String] = []
     private var filterRevision: UInt64 = 0
     private let pathMonitor = NWPathMonitor()
     private var guestMac: [UInt8] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
@@ -56,6 +57,7 @@ final class LanFilterNet: @unchecked Sendable {
         self.hostFd = pair[0]
         self.guestFileHandle = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
 
+        self.cachedResolvers = self.filter.allowedResolvers()
         self.tcpNat = TcpNat(queue: queue, filterProvider: { [weak self] in self?.snapshotFilter().1 ?? IpFilter() }) { [weak self] srcIp, dstIp, proto, seg in
             self?.sendIpv4(srcIp: srcIp, dstIp: dstIp, proto: proto, payload: seg) ?? false
         }
@@ -83,22 +85,13 @@ final class LanFilterNet: @unchecked Sendable {
     func shutdown() {
         pathMonitor.cancel()
         queue.sync {
-            routeSource?.cancel()
-            routeSource = nil
-            routeTimer?.cancel()
-            routeTimer = nil
-            if routeFd >= 0 {
-                Darwin.close(routeFd)
-                routeFd = -1
-            }
-            readSource?.cancel()
-            readSource = nil
+            routeSource?.cancel(); routeSource = nil
+            routeTimer?.cancel(); routeTimer = nil
+            if routeFd >= 0 { Darwin.close(routeFd); routeFd = -1 }
+            readSource?.cancel(); readSource = nil
             tcpNat.shutdownAll()
             dnsProxy.revokeAllTcpSessions()
-            for (_, flow) in udpFlows {
-                flow.source?.cancel()
-                Darwin.close(flow.fd)
-            }
+            for (_, flow) in udpFlows { flow.source?.cancel(); Darwin.close(flow.fd) }
             udpFlows.removeAll()
             Darwin.close(hostFd)
         }
@@ -106,10 +99,16 @@ final class LanFilterNet: @unchecked Sendable {
 
     private func refreshFilter() {
         let next = IpFilter()
+        let nextResolvers = next.allowedResolvers()
         filterLock.lock()
-        filter = next
-        filterRevision &+= 1
+        let unchanged = (next == filter && nextResolvers == cachedResolvers)
+        if !unchanged {
+            filter = next
+            cachedResolvers = nextResolvers
+            filterRevision &+= 1
+        }
         filterLock.unlock()
+        guard !unchanged else { return }
         tcpNat.revokeBlockedFlows(using: next)
         revokeBlockedUdpFlows(using: next)
         dnsProxy.revokeAllTcpSessions()

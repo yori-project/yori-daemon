@@ -46,6 +46,7 @@ impl Told {
     }
 
     pub(super) fn close(&self) {
+        let _guard = self.rev.lock().unwrap();
         self.tx.send_replace(Some(WatchItem::Closed));
     }
 
@@ -252,11 +253,13 @@ impl Core {
     }
 
     fn sandbox_told_safe(&self, link: &Arc<Link>, mut safe: State) -> State {
-        // Drop late messages from superseded connections.
-        if self.current().is_ok_and(|cur| !Arc::ptr_eq(&cur, link)) {
+        let mut guard = self.news.sandbox.rev.lock().unwrap();
+        let now = self.link.borrow();
+        let is_current = !self.closed.load(std::sync::atomic::Ordering::Acquire)
+            && now.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link));
+        if !is_current {
             return self.news.sandbox.current_state().unwrap_or(safe);
         }
-        let mut guard = self.news.sandbox.rev.lock().unwrap();
         let same_link = guard.0.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, link));
         if !same_link {
             guard.0 = Arc::downgrade(link);
@@ -271,6 +274,16 @@ impl Core {
         safe
     }
 
+    fn publish_sandbox_watch_item_if_current(&self, link: &Arc<Link>, item: WatchItem) {
+        let _guard = self.news.sandbox.rev.lock().unwrap();
+        let now = self.link.borrow();
+        if !self.closed.load(std::sync::atomic::Ordering::Acquire)
+            && now.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link))
+        {
+            self.news.sandbox.tx.send_replace(Some(item));
+        }
+    }
+
     pub(super) fn resume_sandbox(self: &Arc<Self>, link: &Arc<Link>) {
         if self.news.sandbox.receiver_count() == 0 {
             return;
@@ -278,20 +291,18 @@ impl Core {
         if !link.can_sandbox() {
             let why =
                 format!("update Yori on this machine to {} or later to manage its sandbox", capability::SANDBOX_SINCE);
-            self.news.sandbox.tx.send_replace(Some(WatchItem::Unsupported(why)));
+            self.publish_sandbox_watch_item_if_current(link, WatchItem::Unsupported(why));
             return;
         }
         let (core, link) = (self.clone(), link.clone());
         tokio::spawn(async move {
             if let Err(e) = core.watch_sandbox(&link).await {
                 tracing::warn!("couldn't watch the machine's sandbox: {e}");
-                if core.current().is_ok_and(|cur| Arc::ptr_eq(&cur, &link)) {
-                    let item = match e {
-                        Error::Unsupported(why) => WatchItem::Unsupported(peer_text(&why)),
-                        other => WatchItem::Failed(peer_text(&other.to_string())),
-                    };
-                    core.news.sandbox.tx.send_replace(Some(item));
-                }
+                let item = match e {
+                    Error::Unsupported(why) => WatchItem::Unsupported(peer_text(&why)),
+                    other => WatchItem::Failed(peer_text(&other.to_string())),
+                };
+                core.publish_sandbox_watch_item_if_current(&link, item);
             }
         });
     }

@@ -158,7 +158,7 @@ impl Daemon {
                 Err(yori_sandbox::SandboxError::RecoveryRequired(why)) => (ActiveState::default(), Some(why)),
                 Err(_) => (ActiveState::default(), None),
             };
-            let (config, problems) = m.load_config();
+            let (config, problems) = m.load_config_fast();
             let mut live = m.status();
             if let Some(why) = recovery_err {
                 live.phase = SandboxPhase::RecoveryRequired;
@@ -181,7 +181,12 @@ impl Daemon {
                     && self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
             })
             .map(|a| a.public_key);
-        self.apply_refreshed_state(loaded, current_host_key, trust_matches_key)
+        let probe_cfg = (!loaded.config.mounts.is_empty()).then(|| (loaded.config_rev, loaded.config.clone()));
+        let adopt = self.apply_refreshed_state(loaded, current_host_key, trust_matches_key);
+        if let Some((rev, cfg)) = probe_cfg {
+            self.spawn_mount_diagnostics_probe(mgr.clone(), rev, cfg);
+        }
+        adopt
     }
 
     fn apply_refreshed_state(

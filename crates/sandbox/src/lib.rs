@@ -176,54 +176,50 @@ impl SandboxManager {
         state.save(&self.paths.active_state_file())
     }
 
-    /// Load `config.toml` (migrating legacy `sandbox.toml` if needed) and
-    /// surface mount/resource validation diagnostics in `problems`. If an
-    /// existing sandbox disk is present while `config.toml` is missing, fail
-    /// closed to `NetworkMode::Offline` so an offline sandbox never silently
-    /// regains networking.
-    pub fn load_config(&self) -> (SandboxConfig, Vec<String>) {
+    /// Read `config.toml` and fail-closed network policy without canonicalizing
+    /// configured mounts (never stalls startup or recovery on disconnected NFS).
+    pub fn load_config_fast(&self) -> (SandboxConfig, Vec<String>) {
         let active = self.active_state().ok();
         let cfg_file = self.paths.config_file();
         let loaded = SandboxConfig::load_detailed(&cfg_file);
         let (mut cfg, mut problems) = (loaded.config, loaded.problems);
         if !loaded.has_network && has_existing_disk(&self.paths, active.as_ref()) {
             cfg.network = NetworkMode::Offline;
-            let msg = if cfg_file.is_file() {
-                "sandbox config.toml omits network policy for an existing disk; failing closed to offline"
-            } else {
-                "sandbox config.toml is missing for an existing disk; failing closed to offline"
-            };
-            problems.push(msg.into());
-        }
-        for mount in &cfg.mounts {
-            if let Err(err) = mounts::validate_mount(mount, &self.paths) {
-                problems.push(format!("mount '{}': {err}", mount.guest_name));
-            }
+            let state = if cfg_file.is_file() { "omits network policy" } else { "is missing" };
+            problems.push(format!("sandbox config.toml {state} for an existing disk; failing closed to offline"));
         }
         (cfg, problems)
     }
 
+    /// Validate configured mounts independently of fast config loading.
+    pub fn validate_mounts_problems(&self, cfg: &SandboxConfig) -> Vec<String> {
+        cfg.mounts
+            .iter()
+            .filter_map(|m| {
+                mounts::validate_mount(m, &self.paths).err().map(|e| format!("mount '{}': {e}", m.guest_name))
+            })
+            .collect()
+    }
+
+    /// Read `sandbox.toml` with mount validation diagnostics in `problems`.
+    pub fn load_config(&self) -> (SandboxConfig, Vec<String>) {
+        let (cfg, mut problems) = self.load_config_fast();
+        problems.extend(self.validate_mounts_problems(&cfg));
+        (cfg, problems)
+    }
+
     /// Reload the latest saved `config.toml` before applying a partial patch,
-    /// refusing to overwrite unreadable or malformed settings, and failing
-    /// closed to `Offline` if an existing disk lacks an explicit network policy.
+    /// refusing unreadable/malformed settings and failing closed to `Offline`
+    /// if an existing disk lacks an explicit network policy.
     pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
         let active = self.active_state().ok();
         let disk_exists = has_existing_disk(&self.paths, active.as_ref());
-        match SandboxConfig::load_strict_detailed(&self.paths.config_file())? {
-            Some((mut cfg, has_network)) => {
-                if !has_network && disk_exists {
-                    cfg.network = NetworkMode::Offline;
-                }
-                Ok(cfg)
-            }
-            None => {
-                let mut cfg = SandboxConfig::default();
-                if disk_exists {
-                    cfg.network = NetworkMode::Offline;
-                }
-                Ok(cfg)
-            }
+        let (mut cfg, has_network) = SandboxConfig::load_strict_detailed(&self.paths.config_file())?
+            .unwrap_or((SandboxConfig::default(), false));
+        if !has_network && disk_exists {
+            cfg.network = NetworkMode::Offline;
         }
+        Ok(cfg)
     }
 
     /// Validate and persist `config.toml` atomically with private permissions.
@@ -247,6 +243,12 @@ impl SandboxManager {
     /// True when an active supervisor is already running or holding `vm.lock`.
     pub fn has_live_supervisor(&self) -> bool {
         self.provider.has_live_supervisor()
+    }
+
+    /// Check local startup prerequisites before downloading a base image.
+    pub fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+        config.validate(&self.paths)?;
+        self.provider.preflight_start(config)
     }
 
     /// Ensure the signed base image is present and verified locally.

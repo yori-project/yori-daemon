@@ -37,6 +37,7 @@ pub(crate) struct Sandbox {
     initialized: watch::Sender<bool>,
     watchers: Mutex<BTreeMap<u64, TaskGuard>>,
     observer: Mutex<(u64, Option<(u64, TaskGuard)>)>,
+    disk_commit_lock: Mutex<()>,
     config_lock: Arc<tokio::sync::Mutex<()>>,
     worker_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -105,6 +106,7 @@ impl Default for Sandbox {
             initialized: watch::channel(true).0,
             watchers: Mutex::new(BTreeMap::new()),
             observer: Mutex::new((0, None)),
+            disk_commit_lock: Mutex::new(()),
             config_lock: Arc::new(tokio::sync::Mutex::new(())),
             worker_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -126,15 +128,28 @@ impl Sandbox {
 
     /// Fence all durable sandbox mutations and late worker commits during handover or shutdown.
     pub(crate) fn seal(&self) {
+        let _commit = self.disk_commit_lock.lock().unwrap();
         let mgr = {
             let mut s = self.state.lock().unwrap();
             s.sealed = true;
             s.manager.clone()
         };
+        drop(_commit);
         if let Some(m) = mgr {
             m.cancel_in_flight();
         }
         self.observer.lock().unwrap().1 = None;
+    }
+
+    /// Run a local atomic file commit (`config.toml` / `active.json`) while
+    /// holding `disk_commit_lock` so no stale blocking writer can overwrite
+    /// daemon files after `seal()` returns.
+    pub(super) fn commit_disk_if_unsealed<T>(&self, write: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _commit = self.disk_commit_lock.lock().unwrap();
+        if self.is_sealed() {
+            bail!("the daemon is restarting; try again in a moment");
+        }
+        write()
     }
 
     /// Resume sandbox mutations if a handover failed after sealing.
@@ -318,25 +333,7 @@ impl Daemon {
         host_path: String,
         project_name: Option<String>,
     ) -> Result<()> {
-        // Bind to the live authenticated endpoint synchronously, then run
-        // packaging and transfer off the serial `request_worker` so unrelated
-        // RPCs on this connection never stall behind a long clone.
-        let initial = self.authenticated_clone_target()?;
-        let mgr = self.sandbox_manager()?;
-        let daemon = self.me.upgrade().ok_or_else(|| anyhow::anyhow!("daemon stopped"))?;
-        let conn = conn.clone();
-        let job = adopt::DetachedCloneJob { mgr, initial, host_path, project_name };
-        tokio::spawn(async move {
-            let reply = daemon.run_detached_clone(job).await;
-            let msg = match reply {
-                Ok(out) => {
-                    ServerMsg::Sandbox { id, reply: Reply::Cloned { guest_path: out.guest_path, method: out.method } }
-                }
-                Err(err) => conn.refused(Some(id), &err),
-            };
-            let _ = conn.out.send((0, msg)).await;
-        });
-        Ok(())
+        self.start_detached_clone(conn, id, host_path, project_name)
     }
 
     pub(super) fn sandbox_snapshot(&self) -> ProtoState {

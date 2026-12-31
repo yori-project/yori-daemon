@@ -277,6 +277,18 @@ class ManagedHostKeyRotationTests(unittest.TestCase):
             with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read().strip().splitlines(), ["yori-key-final"])
 
+            # Upgrading a v0.2.x disk with no marker file retires prior seed keys passed via retired_keys.
+            v02_home = os.path.join(tmp, "v02-home")
+            os.makedirs(v02_home)
+            devices[:] = [
+                {"name": "mac", "fingerprint": "1111222233334444", "key": "yori-key-v02"},
+                {"name": "laptop", "fingerprint": "aaaabbbbccccdddd", "key": "yori-key-other"},
+            ]
+            init_mod.reconcile_managed_host_key(
+                v02_home, "yori-key-v03", "mac", "yori", fake_run, retired_keys=["yori-key-v02"]
+            )
+            self.assertEqual([d["key"] for d in devices], ["yori-key-other", "yori-key-v03"])
+
 
 class StagedArchiveCloneTests(unittest.TestCase):
     def test_unpack_stages_privately_and_never_replaces_existing_destination(self):

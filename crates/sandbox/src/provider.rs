@@ -314,6 +314,13 @@ pub trait SandboxProvider: Send + Sync {
         false
     }
 
+    /// Fast local prerequisite check run before downloading a multi-GB base
+    /// image (verifying helper availability, config validity, and startable state).
+    fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+        let _ = config;
+        Ok(())
+    }
+
     /// Ensure the signed base image is present and verified locally (downloading
     /// if missing) before taking config locks to launch a VM.
     fn ensure_base_image_with_progress(
@@ -353,14 +360,12 @@ pub trait SandboxProvider: Send + Sync {
     /// Stop the VM and replace its mutable disk with a fresh CoW base clone.
     fn reset(&self) -> Result<SandboxStatus, SandboxError>;
 
-    /// Re-download and verify the signed base Linux image without touching the
-    /// user's mutable VM disk or paired identity.
+    /// Re-download and verify the signed base image without touching `disk.img`.
     fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
         Err(SandboxError::UnsupportedPlatform("base image download is not supported on this host".into()))
     }
 
-    /// Re-download and verify the signed base Linux image while streaming
-    /// live progress updates.
+    /// Re-download and verify the signed base image while streaming progress.
     fn repair_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
@@ -369,8 +374,7 @@ pub trait SandboxProvider: Send + Sync {
         self.repair_base_image()
     }
 
-    /// Clone a host project folder into `/home/yori/projects/<project_name>`
-    /// inside the running sandbox's isolated disk, bound to `target`.
+    /// Clone a host project folder into `/home/yori/projects/<project_name>`.
     fn clone_project(
         &self,
         host_folder: &Path,
@@ -378,9 +382,7 @@ pub trait SandboxProvider: Send + Sync {
         target: &CloneTarget,
     ) -> Result<CloneOutcome, SandboxError>;
 
-    /// Clone a host project folder, running `before_transfer` right before
-    /// handing the staged archive to the guest (after packaging finishes) so
-    /// host key rotation or daemon sealing aborts before transfer.
+    /// Clone a host project folder, running `before_transfer` before transfer.
     fn clone_project_checked(
         &self,
         req: CloneRequest<'_>,

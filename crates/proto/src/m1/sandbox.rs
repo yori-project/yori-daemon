@@ -319,9 +319,9 @@ fn wire_net_mode(n: NetworkMode) -> wire::SandboxNetworkMode {
 
 fn resource_mode_of(raw: i32) -> ResourceMode {
     match wire::SandboxResourceMode::try_from(raw) {
-        Ok(wire::SandboxResourceMode::Unspecified) | Ok(wire::SandboxResourceMode::Auto) => ResourceMode::Auto,
+        Ok(wire::SandboxResourceMode::Auto) => ResourceMode::Auto,
         Ok(wire::SandboxResourceMode::Manual) => ResourceMode::Manual,
-        Err(_) => ResourceMode::Unknown,
+        Ok(wire::SandboxResourceMode::Unspecified) | Err(_) => ResourceMode::Unknown,
     }
 }
 

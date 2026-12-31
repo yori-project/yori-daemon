@@ -4,8 +4,8 @@ import Foundation
 /// Fail-closed IPv4 address policy that blocks RFC1918, CGNAT, loopback,
 /// link-local, multicast, reserved ranges, and the Mac host's active local
 /// interface subnets.
-struct IpFilter {
-    struct Subnet {
+struct IpFilter: Equatable {
+    struct Subnet: Equatable {
         let network: UInt32
         let mask: UInt32
     }

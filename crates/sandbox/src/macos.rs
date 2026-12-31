@@ -52,10 +52,9 @@ impl MacOsVirtualizationProvider {
     }
 
     fn check_cancelled(&self) -> Result<(), SandboxError> {
-        if self.cancelled.load(Ordering::SeqCst) {
-            return Err(SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()));
-        }
-        Ok(())
+        (!self.cancelled.load(Ordering::SeqCst))
+            .then_some(())
+            .ok_or_else(|| SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()))
     }
 
     fn load_state(&self) -> Result<ActiveState, SandboxError> {
@@ -80,10 +79,8 @@ impl MacOsVirtualizationProvider {
         preverified: Option<&BaseImageLayout>,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<(PathBuf, PathBuf), SandboxError> {
-        let fetched = match preverified {
-            Some(_) => None,
-            None => Some(resolve_base_image(&self.paths, &self.cancelled, on_progress)?),
-        };
+        let fetched =
+            preverified.is_none().then(|| resolve_base_image(&self.paths, &self.cancelled, on_progress)).transpose()?;
         let image = preverified.or(fetched.as_ref()).expect("base image resolved above");
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
@@ -222,6 +219,13 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         self.query_live_in(&dir, &state).is_some() || vm_lock_state_in(&dir) != VmLockState::Unlocked
     }
 
+    fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
+        self.require_supported()?;
+        config.validate(&self.paths)?;
+        locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
+        crate::instance::validate_startable_state(&self.load_state()?, &self.paths)
+    }
+
     fn ensure_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
@@ -332,9 +336,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         )?;
         // Re-verify live supervisor identity and host authorization right before
         // transfer so a swap or host key rotation during packaging aborts cleanly.
-        if let Err(err) = before_transfer()
-            .and_then(|()| verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT).map(|_| ()))
-        {
+        let recheck = before_transfer()
+            .and_then(|()| verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT).map(|_| ()));
+        if let Err(err) = recheck {
             let _ = fs::remove_file(&bundle_path);
             return Err(err);
         }
@@ -385,14 +389,10 @@ impl MacOsVirtualizationProvider {
     }
 
     fn require_running_control_socket(&self) -> Result<(ActiveState, PathBuf, PathBuf), SandboxError> {
+        let not_running = || SandboxError::NotRunning("start sandbox before cloning a project".into());
         let state = self.load_state()?;
-        let dir = state
-            .active_dir(&self.paths)
-            .ok_or_else(|| SandboxError::NotRunning("start sandbox before cloning a project".into()))?;
+        let dir = state.active_dir(&self.paths).ok_or_else(not_running)?;
         let sock = SandboxPaths::control_socket_in(&dir);
-        if !sock.exists() {
-            return Err(SandboxError::NotRunning("start sandbox before cloning a project".into()));
-        }
-        Ok((state, dir, sock))
+        sock.exists().then_some((state, dir, sock)).ok_or_else(not_running)
     }
 }
