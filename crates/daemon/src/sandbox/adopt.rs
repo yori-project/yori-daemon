@@ -163,6 +163,50 @@ impl Daemon {
         self.sandbox.state.lock().unwrap().auth_failed_endpoint = Some(target.ep_key.to_string());
         self.record_auth_failure(phase, detail);
     }
+
+    pub(super) async fn revalidate_clone_target(
+        &self,
+        initial: &(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget),
+    ) -> anyhow::Result<(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget)> {
+        self.not_handing_over()?;
+        self.ensure_sandbox_unsealed()?;
+        let current = self.authenticated_clone_target()?;
+        if current != *initial {
+            anyhow::bail!("sandbox endpoint changed while waiting to clone; retry");
+        }
+        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
+        if let Err(err) =
+            super::trust::verify_guest_quic_once(host_key, &current.1.udp_addr, current.0.public_key).await
+        {
+            self.invalidate_stale_guest_auth(&current.0, &err);
+            return Err(err);
+        }
+        self.sandbox.state.lock().unwrap().last_live_verified = Some(Instant::now());
+        Ok(current)
+    }
+
+    pub(super) fn authenticated_clone_target(
+        &self,
+    ) -> anyhow::Result<(super::AuthenticatedEndpoint, yori_sandbox::CloneTarget)> {
+        let live_host_key =
+            self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?.public();
+        let s = self.sandbox.state.lock().unwrap();
+        if s.busy {
+            anyhow::bail!("cannot clone while a sandbox lifecycle operation is in progress");
+        }
+        let auth = s.authenticated.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("sandbox identity is not authenticated yet; start sandbox before cloning")
+        })?;
+        if auth.host_key != live_host_key {
+            anyhow::bail!("host device key changed since sandbox authentication; restart sandbox before cloning");
+        }
+        let target = yori_sandbox::CloneTarget {
+            generation: auth.generation,
+            public_key: auth.public_key.to_string(),
+            udp_addr: auth.udp_addr.clone(),
+        };
+        Ok((auth.clone(), target))
+    }
 }
 
 pub(super) fn verify_clone_host_auth(
@@ -172,6 +216,26 @@ pub(super) fn verify_clone_host_auth(
     let Some(d) = me.upgrade() else {
         return Err(yori_sandbox::SandboxError::HelperFailed("daemon stopped".into()));
     };
+    let live_key = check_host_key_and_auth(&d, expected)?;
+    // Re-prove live guest key possession and Owner admission right before
+    // handing the packaged archive over to the guest, then serialize final
+    // authorization re-check with `trust.changing` so concurrent `yori key --new`
+    // cannot rotate the host key while the proof was in flight.
+    let rt = tokio::runtime::Handle::current();
+    if let Err(err) =
+        rt.block_on(super::trust::verify_guest_quic_once(live_key, &expected.udp_addr, expected.public_key))
+    {
+        d.invalidate_stale_guest_auth(expected, &err);
+        return Err(yori_sandbox::SandboxError::Config(format!("sandbox guest failed live re-verification: {err:#}")));
+    }
+    let _trust_guard = rt.block_on(d.trust.changing.lock());
+    check_host_key_and_auth(&d, expected).map(|_| ())
+}
+
+fn check_host_key_and_auth(
+    d: &Daemon,
+    expected: &super::AuthenticatedEndpoint,
+) -> std::result::Result<yori_net::DeviceKey, yori_sandbox::SandboxError> {
     if d.sandbox.is_sealed() {
         return Err(yori_sandbox::SandboxError::HelperFailed("the daemon is restarting; try again in a moment".into()));
     }
@@ -182,20 +246,10 @@ pub(super) fn verify_clone_host_auth(
     let still_authed = d.sandbox.state.lock().unwrap().authenticated.as_ref() == Some(expected);
     if live_key.public() != expected.host_key || !still_authed {
         return Err(yori_sandbox::SandboxError::Config(
-            "host device key or sandbox authentication changed during packaging; aborting clone".into(),
+            "host device key or sandbox authentication changed before transfer; aborting clone".into(),
         ));
     }
-    // Re-prove live guest key possession and Owner admission right before
-    // handing the packaged archive over to the guest.
-    if let Err(err) = tokio::runtime::Handle::current().block_on(super::trust::verify_guest_quic_once(
-        live_key,
-        &expected.udp_addr,
-        expected.public_key,
-    )) {
-        d.invalidate_stale_guest_auth(expected, &err);
-        return Err(yori_sandbox::SandboxError::Config(format!("sandbox guest failed live re-verification: {err:#}")));
-    }
-    Ok(())
+    Ok(live_key)
 }
 
 fn is_permanent_identity_conflict(msg: &str) -> bool {

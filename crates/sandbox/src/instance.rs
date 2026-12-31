@@ -37,9 +37,7 @@ pub enum OperationKind {
 pub enum LifecycleIntent {
     Starting {
         generation: u64,
-        /// True only when this start is creating a brand-new disk with no
-        /// prior identity; allows first-boot recovery without weakening
-        /// identity enforcement on existing disks.
+        /// True only when creating a brand-new disk with no prior identity.
         #[serde(default)]
         fresh_generation: bool,
     },
@@ -48,6 +46,9 @@ pub enum LifecycleIntent {
         public_key: Option<String>,
         #[serde(default)]
         extra_public_keys: Vec<String>,
+        /// Generations to stop and wipe during missing-`active.json` recovery.
+        #[serde(default)]
+        sweep_generations: Vec<u64>,
     },
 }
 
@@ -179,11 +180,23 @@ impl ActiveState {
         IdentityLoad::Valid(id)
     }
 
-    /// Validate an active generation for starting, allocating one if absent,
-    /// checking that enrolled generations still have a disk, and persisting
-    /// `LifecycleIntent::Starting`.
+    /// Validate an active generation or allocate a fresh one without reusing
+    /// any existing `gen-*` directory, then persist `LifecycleIntent::Starting`.
     pub fn prepare_starting_generation(&mut self, paths: &SandboxPaths) -> Result<(u64, PathBuf), SandboxError> {
-        let generation = self.active_generation.unwrap_or_else(|| self.allocate_generation());
+        let generation = match self.active_generation {
+            Some(g) => g,
+            None => {
+                if find_existing_generations(&paths.instance_root()).iter().any(|&g| g >= self.next_generation)
+                    || paths.generation_dir(self.next_generation).exists()
+                {
+                    return Err(SandboxError::RecoveryRequired(
+                        "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely"
+                            .into(),
+                    ));
+                }
+                self.allocate_generation()
+            }
+        };
         let dir = self.active_dir(paths).unwrap_or_else(|| paths.generation_dir(generation));
         let disk_exists = SandboxPaths::disk_image_in(&dir).is_file();
         if self.enrolled_public_key.is_some() && !disk_exists {
@@ -316,13 +329,7 @@ fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> R
 }
 
 fn same_or_canonical(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
 }
 
 fn check_no_orphaned_generations(paths: &SandboxPaths) -> Result<(), SandboxError> {

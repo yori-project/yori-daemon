@@ -322,6 +322,11 @@ impl SandboxManager {
         if let Some(dir) = state.active_dir(&self.paths) {
             macos_runtime::remove_generation_files(&dir, state.legacy_dir.is_some())?;
         }
+        if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &state.intent {
+            for &gen_id in sweep_generations {
+                macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
+            }
+        }
         macos_runtime::clear_reset_state(&mut state);
         state.save(&self.paths.active_state_file())?;
         Ok(self.status())
@@ -343,6 +348,7 @@ impl SandboxManager {
                 generation: g,
                 public_key: primary_key,
                 extra_public_keys,
+                sweep_generations: gens.clone(),
             }),
             ..ActiveState::default()
         };

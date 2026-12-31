@@ -57,11 +57,11 @@ impl Daemon {
         let _one = self.trust.changing.lock().await;
         let identity = self.identity.clone();
         let key = tokio::task::spawn_blocking(move || identity.new_key()).await??;
+        self.invalidate_all_sandbox_auth();
         let info = self.identity.info(&key.public());
         self.chat_rebound(&key).await;
         // Listened on again, proving the new key.
         self.trust_changed().await;
-        self.invalidate_all_sandbox_auth();
         log!(
             self.config.log,
             "yori: this machine has a new key ({}): every machine that trusted the old one must pair again",

@@ -147,7 +147,7 @@ def handle_sync_clock(
 
 
 def _is_valid_project_name(name: str) -> bool:
-    return bool(name) and "/" not in name and ".." not in name and not name.startswith(".")
+    return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name and not name.startswith(".") and all(ord(c) >= 0x20 for c in name)
 
 
 def _validate_tar_member(member: tarfile.TarInfo) -> str | None:

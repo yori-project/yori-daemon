@@ -7,7 +7,7 @@ use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
-use crate::instance::{ActiveState, ensure_migrated_state};
+use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state};
 use crate::macos_helper::{
     SpawnedHelper, VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
     vm_lock_state_in,
@@ -266,6 +266,11 @@ impl SandboxProvider for MacOsVirtualizationProvider {
                 if let Some(dir) = state.active_dir(&self.paths) {
                     self.stop_in(&dir)?;
                 }
+                if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &state.intent {
+                    for &gen_id in sweep_generations {
+                        self.stop_in(&self.paths.generation_dir(gen_id))?;
+                    }
+                }
                 Ok(SandboxStatus::off())
             }
             Err(SandboxError::RecoveryRequired(_)) => {
@@ -348,12 +353,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
 impl MacOsVirtualizationProvider {
     fn require_supported(&self) -> Result<(), SandboxError> {
-        if !self.is_supported() {
-            return Err(SandboxError::UnsupportedPlatform(
-                "Apple Virtualization.framework requires macOS on Apple Silicon".into(),
-            ));
-        }
-        Ok(())
+        self.is_supported().then_some(()).ok_or_else(|| {
+            SandboxError::UnsupportedPlatform("Apple Virtualization.framework requires macOS on Apple Silicon".into())
+        })
     }
 
     fn launch_new_supervisor(

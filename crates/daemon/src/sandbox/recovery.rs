@@ -19,10 +19,14 @@ impl Daemon {
     /// Resolve daemon sandbox paths, ensuring scratch `YORI_HOME` daemons
     /// never inherit or adopt the real desktop app/config sandbox installation.
     pub(super) fn sandbox_paths(&self, home: &Path) -> SandboxPaths {
-        let is_process = matches!(self.config.launch, Launch::Process { .. });
-        let is_default_home = is_process && home == self.config.places.home.join(".yori");
         let user_home = Some(self.config.places.home.clone());
         let updater_dir = self.config.updater.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        if !matches!(self.config.launch, Launch::Process { .. }) {
+            // In-process scratch daemons stay strictly isolated under `home`
+            // and never inherit desktop or environment legacy sandbox paths.
+            return SandboxPaths::for_daemon(home.to_path_buf(), None, None, user_home, updater_dir);
+        }
+        let is_default_home = home == self.config.places.home.join(".yori");
         let real_app_home =
             cfg!(target_os = "macos").then(|| self.config.places.home.join("Library/Application Support/Yori"));
         let real_cfg_home = env_path("XDG_CONFIG_HOME")
@@ -106,7 +110,7 @@ impl Daemon {
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
-            LifecycleIntent::Resetting { generation, public_key, extra_public_keys } => {
+            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, .. } => {
                 if !mgr.is_supported() {
                     log!(self.config.log, "yori: deferring pending sandbox reset recovery on unsupported host");
                     return;
@@ -274,6 +278,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> ActiveStat
             generation: g,
             public_key: primary_key.clone(),
             extra_public_keys,
+            sweep_generations: gens,
         }),
         enrolled_public_key: primary_key,
         ..ActiveState::default()
@@ -349,11 +354,16 @@ pub(super) fn record_reset_intent(
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
     let primary_str = old_key.map(|k| k.to_string());
     let extra_public_keys = collect_extra_reset_keys(&active, primary_str.as_deref());
+    let sweep_generations = match &active.intent {
+        Some(LifecycleIntent::Resetting { sweep_generations, .. }) => sweep_generations.clone(),
+        _ => Vec::new(),
+    };
     if let Some(gen_id) = generation {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
             public_key: primary_str.clone(),
             extra_public_keys: extra_public_keys.clone(),
+            sweep_generations,
         });
         mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
     }

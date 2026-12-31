@@ -22,9 +22,8 @@ final class LanFilterNet: @unchecked Sendable {
     private var ipId: UInt16 = 1
     private var readSource: DispatchSourceRead?
     private var tcpNat: TcpNat!
+    private var dnsProxy: DnsProxy!
     private var udpFlows: [UdpKey: UdpFlow] = [:]
-    private var inFlightDns = 0
-    private let maxInFlightDns = 64
 
     private struct UdpKey: Hashable {
         let guestPort: UInt16
@@ -57,6 +56,19 @@ final class LanFilterNet: @unchecked Sendable {
         self.tcpNat = TcpNat(queue: queue, filterProvider: { [weak self] in self?.snapshotFilter().1 ?? IpFilter() }) { [weak self] srcIp, dstIp, proto, seg in
             self?.sendIpv4(srcIp: srcIp, dstIp: dstIp, proto: proto, payload: seg) ?? false
         }
+        self.dnsProxy = DnsProxy(
+            queue: queue,
+            gatewayIp: Self.gatewayIp,
+            guestIp: Self.guestIp,
+            snapshotFilter: { [weak self] in self?.snapshotFilter() ?? (0, IpFilter()) },
+            filterForRevision: { [weak self] rev in self?.filterIfRevisionMatches(rev) },
+            sendUdp: { [weak self] srcIp, dstIp, srcPort, dstPort, body in
+                self?.sendUdp(srcIp: srcIp, dstIp: dstIp, srcPort: srcPort, dstPort: dstPort, body: body)
+            },
+            sendIpPacket: { [weak self] srcIp, dstIp, proto, seg in
+                self?.sendIpv4(srcIp: srcIp, dstIp: dstIp, proto: proto, payload: seg) ?? false
+            }
+        )
         pathMonitor.pathUpdateHandler = { [weak self] _ in
             guard let self else { return }
             let next = IpFilter()
@@ -66,6 +78,7 @@ final class LanFilterNet: @unchecked Sendable {
             self.filterLock.unlock()
             self.tcpNat.revokeBlockedFlows(using: next)
             self.revokeBlockedUdpFlows(using: next)
+            self.dnsProxy.revokeAllTcpSessions()
         }
         pathMonitor.start(queue: queue)
         startReading()
@@ -77,6 +90,7 @@ final class LanFilterNet: @unchecked Sendable {
             readSource?.cancel()
             readSource = nil
             tcpNat.shutdownAll()
+            dnsProxy.revokeAllTcpSessions()
             for (_, flow) in udpFlows {
                 flow.source?.cancel()
                 Darwin.close(flow.fd)
@@ -149,7 +163,12 @@ final class LanFilterNet: @unchecked Sendable {
 
         switch proto {
         case 1: handleIcmp(srcIp: srcIp, dstIp: dstIp, icmp: payload)
-        case 6: tcpNat.handleSegment(guestIp: Self.guestIp, dstIp: dstIp, tcp: payload)
+        case 6:
+            if dstIp == Self.gatewayIp && payload.count >= 4 && readU16(payload, 2) == 53 {
+                dnsProxy.handleTcpSegment(tcp: payload)
+            } else {
+                tcpNat.handleSegment(guestIp: Self.guestIp, dstIp: dstIp, tcp: payload)
+            }
         case 17: handleUdp(srcIp: srcIp, dstIp: dstIp, udp: payload)
         default: break
         }
@@ -176,7 +195,7 @@ final class LanFilterNet: @unchecked Sendable {
             return
         }
         if dstIp == Self.gatewayIp && dstPort == 53 {
-            handleDnsQuery(guestPort: srcPort, query: body)
+            dnsProxy.handleUdpQuery(guestPort: srcPort, query: body)
             return
         }
         if filter.isBlocked(dstIp) { return }
@@ -228,65 +247,6 @@ final class LanFilterNet: @unchecked Sendable {
     private func filterIfRevisionMatches(_ expected: UInt64) -> IpFilter? {
         filterLock.lock(); defer { filterLock.unlock() }
         return (filterRevision == expected) ? filter : nil
-    }
-
-    private func handleDnsQuery(guestPort: UInt16, query: [UInt8]) {
-        guard inFlightDns < maxInFlightDns else {
-            let reply = IpFilter.dnsServfailReply(forQuery: query)
-            if !reply.isEmpty {
-                sendUdp(srcIp: Self.gatewayIp, dstIp: Self.guestIp, srcPort: 53, dstPort: guestPort, body: reply)
-            }
-            return
-        }
-        let (rev, filterCopy) = snapshotFilter()
-        let resolvers = filterCopy.allowedResolvers()
-        guard !resolvers.isEmpty else {
-            let reply = IpFilter.dnsRefusedReply(forQuery: query)
-            if !reply.isEmpty {
-                sendUdp(srcIp: Self.gatewayIp, dstIp: Self.guestIp, srcPort: 53, dstPort: guestPort, body: reply)
-            }
-            return
-        }
-        inFlightDns += 1
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let response = self?.runDnsResolvers(resolvers: resolvers, query: query, rev: rev)
-            self?.queue.async {
-                guard let self else { return }
-                self.inFlightDns = max(0, self.inFlightDns - 1)
-                guard self.filterIfRevisionMatches(rev) != nil, let finalPkt = response else { return }
-                self.sendUdp(srcIp: Self.gatewayIp, dstIp: Self.guestIp, srcPort: 53, dstPort: guestPort, body: finalPkt)
-            }
-        }
-    }
-
-    private func runDnsResolvers(resolvers: [String], query: [UInt8], rev: UInt64) -> [UInt8]? {
-        for server in resolvers {
-            guard filterIfRevisionMatches(rev) != nil else { return nil }
-            let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
-            if fd < 0 { continue }
-            defer { Darwin.close(fd) }
-            var tv = timeval(tv_sec: 2, tv_usec: 0)
-            _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-            var addr = sockaddr_in()
-            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            addr.sin_family = sa_family_t(AF_INET)
-            addr.sin_port = UInt16(53).bigEndian
-            addr.sin_addr = in_addr(s_addr: inet_addr(server))
-            let ok = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-                }
-            }
-            if !ok || Darwin.send(fd, query, query.count, 0) <= 0 { continue }
-            var resp = [UInt8](repeating: 0, count: 4096)
-            let n = Darwin.recv(fd, &resp, resp.count, 0)
-            if n > 0 {
-                guard let active = filterIfRevisionMatches(rev) else { return nil }
-                let pkt = Array(resp[0..<n])
-                return active.dnsResponseContainsBlockedAddress(pkt) ? IpFilter.dnsRefusedReply(forQuery: query) : pkt
-            }
-        }
-        return nil
     }
 
     private func forwardUdp(guestPort: UInt16, dstIp: UInt32, dstPort: UInt16, body: [UInt8]) {

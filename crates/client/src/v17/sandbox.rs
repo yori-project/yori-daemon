@@ -1,6 +1,11 @@
 //! Daemon-owned sandbox VM supervision: live state watch, configuration,
 //! lifecycle actions, project folder mounts, and isolated project cloning.
 
+#[path = "sandbox_session.rs"]
+mod session;
+
+pub use session::SandboxSession;
+
 use super::{Core, Link, speech::Speech};
 use crate::{Client, Error, Runtime, peer_text};
 use std::sync::{Arc, Mutex, Weak};
@@ -67,8 +72,15 @@ impl Client {
     pub async fn watch_sandbox(&self) -> Result<SandboxNews, Error> {
         let core = self.core.clone();
         let told = core.news.sandbox.subscribe();
-        self.runtime.run(async move { core.watch_sandbox(&core.current()?).await }).await??;
-        Ok(SandboxNews { told, read_one: false, _runtime: self.runtime.clone() })
+        let link = self
+            .runtime
+            .run(async move {
+                let link = core.current()?;
+                core.watch_sandbox(&link).await?;
+                Ok::<_, Error>(Arc::downgrade(&link))
+            })
+            .await??;
+        Ok(SandboxNews { told, read_one: false, core: self.core.clone(), link, runtime: self.runtime.clone() })
     }
 
     /// Validate and persist desired sandbox configuration, returning the
@@ -163,10 +175,19 @@ impl Client {
 pub struct SandboxNews {
     told: watch::Receiver<Option<WatchItem>>,
     read_one: bool,
-    _runtime: Arc<Runtime>,
+    core: Arc<Core>,
+    link: Weak<Link>,
+    runtime: Arc<Runtime>,
 }
 
 impl SandboxNews {
+    /// Connection-pinned RPC handle bound to the exact daemon connection that
+    /// opened this watch stream. Mutations dispatched through this handle fail
+    /// with [`Error::Disconnected`] if the client has reconnected.
+    pub fn session(&self) -> SandboxSession {
+        SandboxSession { core: self.core.clone(), link: self.link.clone(), runtime: self.runtime.clone() }
+    }
+
     /// The next snapshot not yet read, immediately if one is already waiting.
     /// Returns `None` once the client closes or watch restoration fails.
     pub async fn next(&mut self) -> Option<Arc<State>> {

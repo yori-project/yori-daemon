@@ -294,6 +294,16 @@ class StagedArchiveCloneTests(unittest.TestCase):
                 self.assertEqual(f.read(), "hello")
             self.assertEqual(sorted(os.listdir(projects)), ["existing", "fresh"])
 
+    def test_host_label_and_project_name_normalization(self):
+        self.assertEqual(init_mod.normalize_host_label("🚀 Mac"), "Mac")
+        self.assertEqual(init_mod.normalize_host_label("---"), "mac")
+        self.assertEqual(init_mod.normalize_host_label("-"), "mac")
+        self.assertEqual(init_mod.normalize_host_label("Alice-Mac_01"), "Alice-Mac_01")
+        self.assertTrue(vsock._is_valid_project_name("release..candidate"))
+        self.assertFalse(vsock._is_valid_project_name(".."))
+        self.assertFalse(vsock._is_valid_project_name(".hidden"))
+        self.assertFalse(vsock._is_valid_project_name("a/b"))
+
 
 if __name__ == "__main__":
     unittest.main()

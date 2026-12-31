@@ -220,6 +220,12 @@ def reconcile_managed_host_key(
     os.replace(tmp, marker)
 
 
+def normalize_host_label(raw: object) -> str:
+    text = str(raw or "").strip()
+    cleaned = "".join(c if (c.isalnum() or c in "-_.") else "-" for c in text).lstrip("-")
+    return cleaned if cleaned and cleaned != "-" else "mac"
+
+
 def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str, str]:
     if not os.path.isfile(yori_bin):
         raise RuntimeError(f"missing {yori_bin} daemon binary in guest image")
@@ -241,7 +247,7 @@ def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str,
     ls_res = run_as_yori([yori_bin, "ls"], capture=True)
     if ls_res.returncode != 0:
         raise RuntimeError(f"yori daemon start failed: {ls_res.stderr.strip() or ls_res.stdout.strip()}")
-    host_label = "".join(c if (c.isalnum() or c in "-_.") else "-" for c in cfg.get("host_name", "mac")) or "mac"
+    host_label = normalize_host_label(cfg.get("host_name", "mac"))
     reconcile_managed_host_key(YORI_HOME, host_pub, host_label, yori_bin, run_as_yori, (pw.pw_uid, pw.pw_gid))
 
     key_out = run_as_yori([yori_bin, "key", "--json"], capture=True)

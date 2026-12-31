@@ -192,13 +192,11 @@ impl Daemon {
     ) -> Option<(u64, SandboxEndpoint)> {
         let LoadedSandboxState { config_rev, lifecycle_rev, active, config, problems, mut live, identity } = loaded;
         let mut s = self.sandbox.state.lock().unwrap();
-        if s.config_rev == config_rev {
-            s.config = config;
-            s.problems = problems;
-        }
-        if s.lifecycle_rev != lifecycle_rev {
+        if s.config_rev != config_rev || s.lifecycle_rev != lifecycle_rev {
             return None;
         }
+        s.config = config;
+        s.problems = problems;
         let last_op = active.last_operation.clone().or_else(|| s.active.last_operation.clone());
         let active_gen = active.active_generation.unwrap_or(1);
         s.active = active;
