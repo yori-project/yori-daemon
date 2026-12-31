@@ -6837,10 +6837,13 @@ impl ::prost::Name for SandboxAddMount {
     }
 }
 /// Remove a mounted host folder by guest name; answered `SandboxState`.
+/// `expected_host_path`, when set, binds removal to the displayed host folder.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SandboxRemoveMount {
     #[prost(string, tag = "1")]
     pub guest_name: ::prost::alloc::string::String,
+    #[prost(string, optional, tag = "2")]
+    pub expected_host_path: ::core::option::Option<::prost::alloc::string::String>,
 }
 impl ::prost::Name for SandboxRemoveMount {
     const NAME: &'static str = "SandboxRemoveMount";

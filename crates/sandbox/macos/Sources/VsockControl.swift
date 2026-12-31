@@ -131,12 +131,14 @@ final class VsockControlChannel: @unchecked Sendable {
         pendingCloneSem = sem
         lock.unlock()
 
+        let deadline = Date().addingTimeInterval(90)
         let streamed = streamCloneArchive(
             target: activeConn,
             file: file,
             projectName: projectName,
             isGit: isGit,
-            fileSize: fileSize
+            fileSize: fileSize,
+            deadline: deadline
         )
         if !streamed {
             // Invalidate the control stream after a partial archive write so
@@ -144,7 +146,7 @@ final class VsockControlChannel: @unchecked Sendable {
             invalidateConnection(activeConn, error: "failed to stream archive to guest")
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "failed to stream archive to guest")
         }
-        let reply = awaitCloneReply(sem: sem, conn: activeConn)
+        let reply = awaitCloneReply(sem: sem, conn: activeConn, deadline: deadline)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.sendClockSync()
         }
@@ -156,7 +158,8 @@ final class VsockControlChannel: @unchecked Sendable {
         file: FileHandle,
         projectName: String,
         isGit: Bool,
-        fileSize: UInt64
+        fileSize: UInt64,
+        deadline: Date
     ) -> Bool {
         let headerObj: [String: Any] = [
             "cmd": "clone_project",
@@ -180,12 +183,17 @@ final class VsockControlChannel: @unchecked Sendable {
         lock.unlock()
         guard stillActive, fd >= 0 else { return false }
 
-        setSendTimeout(fd: fd, seconds: 15)
+        let initialRem = deadline.timeIntervalSinceNow
+        guard initialRem > 0 else { return false }
+        setSendTimeout(fd: fd, seconds: max(1, min(15, Int(ceil(initialRem)))))
         var ok = headerData.withUnsafeBytes { raw in
             writeAllPtr(fd: fd, base: raw.baseAddress!, count: headerData.count)
         }
         var remaining = fileSize
         while ok && remaining > 0 {
+            let rem = deadline.timeIntervalSinceNow
+            if rem <= 0 { ok = false; break }
+            setSendTimeout(fd: fd, seconds: max(1, min(15, Int(ceil(rem)))))
             let chunk = (try? file.read(upToCount: 65_536)) ?? Data()
             if chunk.isEmpty { ok = false; break }
             ok = chunk.withUnsafeBytes { raw in
@@ -196,10 +204,20 @@ final class VsockControlChannel: @unchecked Sendable {
         return ok
     }
 
-    private func awaitCloneReply(sem: DispatchSemaphore, conn activeConn: VZVirtioSocketConnection) -> GuestCloneReply {
-        if sem.wait(timeout: .now() + 90) == .timedOut {
+    private func awaitCloneReply(
+        sem: DispatchSemaphore,
+        conn activeConn: VZVirtioSocketConnection,
+        deadline: Date
+    ) -> GuestCloneReply {
+        let rem = deadline.timeIntervalSinceNow
+        if rem <= 0 || sem.wait(timeout: .now() + rem) == .timedOut {
             invalidateConnection(activeConn, error: "guest clone timed out")
-            return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest clone timed out")
+            return GuestCloneReply(
+                ok: false,
+                guest_path: nil,
+                method: nil,
+                error: "guest clone timed out (check /home/yori/projects in sandbox if extraction already started)"
+            )
         }
         lock.lock()
         let reply = pendingCloneReply

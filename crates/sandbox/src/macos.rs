@@ -67,10 +67,7 @@ impl MacOsVirtualizationProvider {
             return None;
         }
         let reply = send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok()?;
-        if !supervisor_matches_state(&reply, state) {
-            return None;
-        }
-        Some(reply)
+        supervisor_matches_state(&reply, state).then_some(reply)
     }
 
     fn prepare_launch(
@@ -206,6 +203,12 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         {
             return status;
         }
+        if !crate::instance::stale_orphan_generations(&state, &self.paths).is_empty() {
+            return SandboxStatus::with_phase(
+                SandboxPhase::RecoveryRequired,
+                "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely",
+            );
+        }
         match inspect_effective_base_image_quick(&self.paths) {
             ImageStatus::Ready(_) => SandboxStatus::off(),
             ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
@@ -278,8 +281,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
                 Ok(SandboxStatus::off())
             }
             Err(SandboxError::RecoveryRequired(_)) => {
-                stop_all_generations_in(&self.paths, CONTROL_TIMEOUT)?;
-                Ok(SandboxStatus::off())
+                stop_all_generations_in(&self.paths, CONTROL_TIMEOUT).map(|()| SandboxStatus::off())
             }
             Err(err) => Err(err),
         }

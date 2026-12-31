@@ -99,10 +99,10 @@ impl Daemon {
                 return;
             }
         };
-        let reset_op = take_recoverable_reset_op(&mut active, mgr.is_supported());
-        if reset_op.is_some() {
-            let _ = mgr.save_active_state(&active);
-        } else if let Some((op_id, action)) = active.active_operation.take() {
+        let reset_op = peek_recoverable_reset_op(&active, mgr.is_supported());
+        if reset_op.is_none()
+            && let Some((op_id, action)) = active.active_operation.take()
+        {
             active.next_operation_id = active.next_operation_id.max(op_id + 1);
             active.last_operation = Some(OperationOutcome {
                 id: op_id,
@@ -114,7 +114,7 @@ impl Daemon {
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
-            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, .. } => {
+            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, sweep_generations } => {
                 if !mgr.is_supported() {
                     log!(self.config.log, "yori: deferring pending sandbox reset recovery on unsupported host");
                     return;
@@ -122,7 +122,13 @@ impl Daemon {
                 let res = self
                     .finish_reset_intent(
                         mgr,
-                        ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys },
+                        ResetRecovery {
+                            active,
+                            generation,
+                            public_key,
+                            extra_keys: extra_public_keys,
+                            has_sweep: !sweep_generations.is_empty(),
+                        },
                     )
                     .await;
                 if let Some((op_id, action)) = reset_op {
@@ -165,9 +171,10 @@ impl Daemon {
     }
 
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
-        let ResetRecovery { active, generation, public_key: key, extra_keys } = reset;
+        let ResetRecovery { active, generation, public_key: key, extra_keys, has_sweep } = reset;
         let is_legacy = active.legacy_dir.is_some();
-        if active.active_generation == Some(generation) {
+        let active_matches = active.active_generation == Some(generation);
+        if active_matches || has_sweep {
             let m = mgr.clone();
             let stopped = tokio::task::spawn_blocking(move || m.stop())
                 .await
@@ -197,8 +204,9 @@ impl Daemon {
         if let Err(e) = self.patch_sandbox_enabled(mgr, false).await {
             log!(self.config.log, "yori: sandbox reset recovery could not save enabled=false: {e:#}");
         }
+        let expected = active_matches.then_some(generation);
         let m = mgr.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation(Some(generation)))
+        if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation(expected))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|r| r.map_err(anyhow::Error::from))
@@ -217,6 +225,7 @@ impl Daemon {
         res: Result<()>,
     ) {
         let Ok(mut state) = mgr.active_state() else { return };
+        state.active_operation = None;
         state.next_operation_id = state.next_operation_id.max(op_id + 1);
         state.last_operation = Some(match res {
             Ok(()) => OperationOutcome { id: op_id, action, ok: true, error: None },
@@ -286,16 +295,15 @@ struct ResetRecovery {
     generation: u64,
     public_key: Option<String>,
     extra_keys: Vec<String>,
+    has_sweep: bool,
 }
 
-fn take_recoverable_reset_op(active: &mut ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {
-    if !supported
-        || !matches!(active.intent, Some(LifecycleIntent::Resetting { .. }))
-        || !matches!(active.active_operation, Some((_, yori_sandbox::OperationKind::ResetDisk)))
-    {
+fn peek_recoverable_reset_op(active: &ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {
+    if !supported || !matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
         return None;
     }
-    let (op_id, action) = active.active_operation.take()?;
-    active.next_operation_id = active.next_operation_id.max(op_id + 1);
-    Some((op_id, action))
+    match active.active_operation {
+        Some((op_id, yori_sandbox::OperationKind::ResetDisk)) => Some((op_id, yori_sandbox::OperationKind::ResetDisk)),
+        _ => None,
+    }
 }

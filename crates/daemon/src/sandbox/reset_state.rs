@@ -158,12 +158,11 @@ pub(super) fn record_reset_intent(
         .flatten()
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
     let primary_str = old_key.map(|k| k.to_string());
-    let extra_public_keys = collect_extra_reset_keys(&active, primary_str.as_deref());
-    let sweep_generations = match &active.intent {
-        Some(LifecycleIntent::Resetting { sweep_generations, .. }) => sweep_generations.clone(),
-        _ => Vec::new(),
-    };
-    if let Some(gen_id) = generation {
+    let orphans = yori_sandbox::instance::stale_orphan_generations(&active, mgr.paths());
+    let extra_public_keys = collect_extra_reset_keys(mgr, &active, &orphans, primary_str.as_deref());
+    let sweep_generations = merge_sweep_generations(&active, &orphans);
+    let intent_gen = generation.or_else(|| sweep_generations.last().copied());
+    if let Some(gen_id) = intent_gen {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
             public_key: primary_str.clone(),
@@ -176,10 +175,29 @@ pub(super) fn record_reset_intent(
     Ok((generation, is_legacy, all))
 }
 
-fn collect_extra_reset_keys(active: &ActiveState, primary: Option<&str>) -> Vec<String> {
+fn merge_sweep_generations(active: &ActiveState, orphans: &[u64]) -> Vec<u64> {
+    let mut set = std::collections::BTreeSet::new();
+    if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &active.intent {
+        set.extend(sweep_generations.iter().copied());
+    }
+    set.extend(orphans.iter().copied());
+    set.into_iter().collect()
+}
+
+fn collect_extra_reset_keys(
+    mgr: &SandboxManager,
+    active: &ActiveState,
+    orphans: &[u64],
+    primary: Option<&str>,
+) -> Vec<String> {
     let mut extra_set = std::collections::BTreeSet::new();
     if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
         extra_set.extend(public_key.iter().chain(extra_public_keys.iter()).cloned());
+    }
+    for &gen_id in orphans {
+        if let Some(key) = mgr.generation_public_key(gen_id) {
+            extra_set.insert(key);
+        }
     }
     if let Some(p) = primary {
         extra_set.remove(p);

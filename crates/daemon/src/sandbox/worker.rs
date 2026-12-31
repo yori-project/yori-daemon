@@ -243,13 +243,17 @@ impl Daemon {
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Stopping, "Stopping sandbox…"));
         let stop_mgr = mgr.clone();
-        tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
-        let mut s = self.sandbox.state.lock().unwrap();
-        s.authenticated = None;
-        s.auth_failure = None;
-        s.auth_failed_endpoint = None;
-        s.lifecycle_rev += 1;
-        drop(s);
+        let stopped = tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
+        {
+            let mut s = self.sandbox.state.lock().unwrap();
+            s.live = stopped;
+            s.authenticated = None;
+            s.verified = None;
+            s.auth_failure = None;
+            s.auth_failed_endpoint = None;
+            s.lifecycle_rev += 1;
+        }
+        self.sandbox.tell();
         if let Some(err) = save_err {
             bail!("sandbox stopped, but saving enabled=false failed: {err:#}");
         }
@@ -346,7 +350,22 @@ impl Daemon {
     }
 
     pub(super) fn set_sandbox_progress(&self, progress: SandboxProgress) {
-        self.sandbox.state.lock().unwrap().progress = Some(progress);
+        let mut s = self.sandbox.state.lock().unwrap();
+        let next_phase = match progress.stage {
+            ProgressStage::Stopping | ProgressStage::Resetting => Some(SandboxPhase::Stopping),
+            ProgressStage::Authenticating if s.live.phase != SandboxPhase::Running => {
+                Some(SandboxPhase::Authenticating)
+            }
+            ProgressStage::Cloning => None,
+            _ if s.live.phase != SandboxPhase::Running => Some(SandboxPhase::Starting),
+            _ => None,
+        };
+        if let Some(phase) = next_phase {
+            s.live.phase = phase;
+            s.live.endpoint = None;
+        }
+        s.progress = Some(progress);
+        drop(s);
         self.sandbox.tell();
     }
 

@@ -246,7 +246,9 @@ impl Daemon {
             Ask::SaveConfig(cfg) => self.handle_save_config(id, cfg).await.map(Some),
             Ask::PatchConfig(patch) => self.handle_patch_config(id, patch).await.map(Some),
             Ask::AddMount { host_path } => self.handle_add_mount(id, host_path).await.map(Some),
-            Ask::RemoveMount { guest_name } => self.handle_remove_mount(id, guest_name).await.map(Some),
+            Ask::RemoveMount { guest_name, expected_host_path } => {
+                self.handle_remove_mount(id, guest_name, expected_host_path).await.map(Some)
+            }
             Ask::Action { kind, expected_generation } => {
                 self.handle_sandbox_action(id, kind, expected_generation).await.map(Some)
             }

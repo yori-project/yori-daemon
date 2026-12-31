@@ -52,8 +52,8 @@ impl SandboxSession {
     }
 
     /// Remove a host project folder mount on this exact connection.
-    pub async fn remove_mount(&self, guest_name: String) -> Result<State, Error> {
-        self.ask_state(Ask::RemoveMount { guest_name }).await
+    pub async fn remove_mount(&self, guest_name: String, expected_host_path: Option<String>) -> Result<State, Error> {
+        self.ask_state(Ask::RemoveMount { guest_name, expected_host_path }).await
     }
 
     /// Clone a host project folder into the running sandbox on this exact connection.

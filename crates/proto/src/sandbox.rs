@@ -21,7 +21,7 @@ pub enum Ask {
     /// Validate and add a host project folder mount.
     AddMount { host_path: String },
     /// Remove a mounted host folder by guest name.
-    RemoveMount { guest_name: String },
+    RemoveMount { guest_name: String, expected_host_path: Option<String> },
     /// Clone a host project folder into the running sandbox's isolated disk.
     CloneProject { host_path: String, project_name: Option<String> },
 }

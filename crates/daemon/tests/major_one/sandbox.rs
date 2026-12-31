@@ -98,7 +98,7 @@ async fn watch_save_config_and_mounts_round_trip_and_push_updates() {
     let guest_name = mounted.config.mounts[0].guest_name.clone();
 
     let ServerMsg::Sandbox { reply: Reply::State(unmounted), .. } =
-        ask(&mut owner, Ask::RemoveMount { guest_name }).await
+        ask(&mut owner, Ask::RemoveMount { guest_name, expected_host_path: None }).await
     else {
         panic!("expected unmounted state");
     };
@@ -254,13 +254,13 @@ async fn patch_config_reloads_manual_toml_edits_and_remove_mount_works_with_inac
 
     // Removing the first stale mount must succeed even while the second is inaccessible.
     let ServerMsg::Sandbox { reply: Reply::State(after1), .. } =
-        ask(&mut owner, Ask::RemoveMount { guest_name: name1 }).await
+        ask(&mut owner, Ask::RemoveMount { guest_name: name1, expected_host_path: None }).await
     else {
         panic!("expected first stale mount removal to succeed");
     };
     assert_eq!(after1.config.mounts.len(), 1);
     let ServerMsg::Sandbox { reply: Reply::State(after2), .. } =
-        ask(&mut owner, Ask::RemoveMount { guest_name: name2 }).await
+        ask(&mut owner, Ask::RemoveMount { guest_name: name2, expected_host_path: None }).await
     else {
         panic!("expected second stale mount removal to succeed");
     };

@@ -55,13 +55,19 @@ impl Daemon {
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
-    pub(super) async fn handle_remove_mount(&self, id: u64, guest_name: String) -> Result<ServerMsg> {
+    pub(super) async fn handle_remove_mount(
+        &self,
+        id: u64,
+        guest_name: String,
+        expected_host_path: Option<String>,
+    ) -> Result<ServerMsg> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         let mut next = self.load_latest_config_for_mutation(&mgr).await?;
-        if !next.remove_mount(&guest_name) {
+        let want = expected_host_path.as_deref().filter(|s| !s.is_empty());
+        if !next.remove_mount_matching(&guest_name, want) {
             return Ok(ServerMsg::Refused { id, refusal: Refusal::NotFound });
         }
         self.save_config_scalars_checked(&mgr, next).await?;

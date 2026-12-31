@@ -134,7 +134,7 @@ impl Client {
     /// Remove a host project folder mount by its guest name, returning the
     /// updated state.
     pub async fn sandbox_remove_mount(&self, guest_name: String) -> Result<State, Error> {
-        self.ask_sandbox_state(Ask::RemoveMount { guest_name }).await
+        self.ask_sandbox_state(Ask::RemoveMount { guest_name, expected_host_path: None }).await
     }
 
     async fn ask_sandbox_state(&self, ask: Ask) -> Result<State, Error> {
@@ -235,7 +235,7 @@ impl Core {
             )));
         }
         let id = self.id();
-        link.ask(id, ClientMsg::Sandbox { id, ask }).await
+        link.ask(id, ClientMsg::Sandbox { id, ask }).await.map_err(sanitize_sandbox_error)
     }
 
     async fn watch_sandbox(&self, link: &Arc<Link>) -> Result<(), Error> {
@@ -331,6 +331,13 @@ fn state_safe_to_show(state: State) -> State {
         detail: peer_text(&state.detail),
         problems: state.problems.into_iter().map(|p| peer_text(&p)).collect(),
         ..state
+    }
+}
+
+fn sanitize_sandbox_error(err: Error) -> Error {
+    match err {
+        Error::Refused(msg) => Error::Refused(peer_text(&msg)),
+        other => other,
     }
 }
 

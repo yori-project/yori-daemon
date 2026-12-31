@@ -31,7 +31,9 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
             req_op_kind(a.kind).map(|kind| Ask::Action { kind, expected_generation: a.expected_generation })
         }
         ToDaemon::SandboxAddMount(m) => Ok(Ask::AddMount { host_path: m.host_path }),
-        ToDaemon::SandboxRemoveMount(m) => Ok(Ask::RemoveMount { guest_name: m.guest_name }),
+        ToDaemon::SandboxRemoveMount(m) => {
+            Ok(Ask::RemoveMount { guest_name: m.guest_name, expected_host_path: m.expected_host_path })
+        }
         ToDaemon::SandboxCloneProject(c) => {
             Ok(Ask::CloneProject { host_path: c.host_path, project_name: c.project_name })
         }
@@ -53,9 +55,10 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
         Ask::AddMount { host_path } => {
             ToDaemon::SandboxAddMount(wire::SandboxAddMount { host_path: host_path.clone() })
         }
-        Ask::RemoveMount { guest_name } => {
-            ToDaemon::SandboxRemoveMount(wire::SandboxRemoveMount { guest_name: guest_name.clone() })
-        }
+        Ask::RemoveMount { guest_name, expected_host_path } => ToDaemon::SandboxRemoveMount(wire::SandboxRemoveMount {
+            guest_name: guest_name.clone(),
+            expected_host_path: expected_host_path.clone(),
+        }),
         Ask::CloneProject { host_path, project_name } => ToDaemon::SandboxCloneProject(wire::SandboxCloneProject {
             host_path: host_path.clone(),
             project_name: project_name.clone(),

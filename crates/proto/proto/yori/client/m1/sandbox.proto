@@ -40,8 +40,10 @@ message SandboxAddMount {
 }
 
 // Remove a mounted host folder by guest name; answered `SandboxState`.
+// `expected_host_path`, when set, binds removal to the displayed host folder.
 message SandboxRemoveMount {
   string guest_name = 1;
+  optional string expected_host_path = 2;
 }
 
 // Clone a host project folder into the running sandbox's isolated disk;

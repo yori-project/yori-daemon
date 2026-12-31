@@ -32,7 +32,7 @@ pub(super) fn requests() -> Vec<ClientMsg> {
             rosetta: Some(false),
         }),
         Ask::AddMount { host_path: "/Users/kai/work".into() },
-        Ask::RemoveMount { guest_name: "work".into() },
+        Ask::RemoveMount { guest_name: "work".into(), expected_host_path: Some("/Users/kai/work".into()) },
         Ask::CloneProject { host_path: "/Users/kai/work".into(), project_name: Some("work".into()) },
         Ask::CloneProject { host_path: "/Users/kai/work".into(), project_name: None },
     ];

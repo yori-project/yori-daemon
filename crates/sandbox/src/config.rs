@@ -351,15 +351,21 @@ impl SandboxConfig {
 
     /// Remove a mount by its guest name.
     pub fn remove_mount(&mut self, guest_name: &str) -> bool {
+        self.remove_mount_matching(guest_name, None)
+    }
+
+    /// Remove a mount by guest name, optionally requiring its host path to match.
+    pub fn remove_mount_matching(&mut self, guest_name: &str, expected_host_path: Option<&str>) -> bool {
         let before = self.mounts.len();
-        self.mounts.retain(|m| m.guest_name != guest_name);
+        self.mounts.retain(|m| {
+            m.guest_name != guest_name || expected_host_path.is_some_and(|w| m.host_path.to_string_lossy() != w)
+        });
         self.mounts.len() != before
     }
 }
 
 fn clamp_int(value: &toml::Table, key: &str, min: i64, max: i64, problems: &mut Vec<String>) -> Option<i64> {
-    let raw_val = value.get(key)?;
-    let Some(raw) = raw_val.as_integer() else {
+    let Some(raw) = value.get(key)?.as_integer() else {
         problems.push(format!("sandbox.toml: {key} must be an integer"));
         return None;
     };
@@ -375,12 +381,10 @@ fn parse_mount_entry(item: &toml::Value, mounts: &mut Vec<MountSpec>, problems: 
         problems.push("sandbox.toml: mount entry must be a table".into());
         return;
     };
-    let Some(host_path) = table.get("host_path").and_then(toml::Value::as_str) else {
-        problems.push("sandbox.toml: mount entry missing host_path".into());
-        return;
-    };
-    let Some(guest_name) = table.get("guest_name").and_then(toml::Value::as_str) else {
-        problems.push("sandbox.toml: mount entry missing guest_name".into());
+    let (Some(host_path), Some(guest_name)) =
+        (table.get("host_path").and_then(toml::Value::as_str), table.get("guest_name").and_then(toml::Value::as_str))
+    else {
+        problems.push("sandbox.toml: mount entry missing host_path or guest_name".into());
         return;
     };
     if !is_safe_guest_name(guest_name) {

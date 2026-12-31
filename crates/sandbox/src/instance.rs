@@ -66,24 +66,21 @@ pub struct OperationOutcome {
 pub struct ActiveState {
     pub schema: u32,
     pub format: InstanceFormat,
-    /// Strictly monotonic counter; incremented on every new disk creation and
-    /// never reset even after `ResetDisk`.
+    /// Strictly monotonic counter; incremented on every new disk creation.
     pub next_generation: u64,
     pub active_generation: Option<u64>,
-    /// Set when adopting a live v0.2.x legacy supervisor in place so we never
-    /// move an open `disk.img` or `vm.sock`.
+    /// Set when adopting a live v0.2.x legacy supervisor in place.
     #[serde(default)]
     pub legacy_dir: Option<PathBuf>,
     #[serde(default)]
     pub intent: Option<LifecycleIntent>,
-    /// Next operation ID to allocate (persisted before acknowledging `Accepted`).
+    /// Next operation ID to allocate (persisted before `Accepted`).
     #[serde(default)]
     pub next_operation_id: u64,
     /// In-flight lifecycle operation recorded before returning `Accepted`.
     #[serde(default)]
     pub active_operation: Option<(u64, OperationKind)>,
-    /// Enrolled sandbox public key persisted independently of `identity.json`
-    /// so `ResetDisk` can still retire `trust.json` when `identity.json` is damaged.
+    /// Enrolled sandbox public key persisted independently of `identity.json`.
     #[serde(default)]
     pub enrolled_public_key: Option<String>,
     #[serde(default)]
@@ -150,13 +147,9 @@ impl ActiveState {
         self.active_generation.map(|g| paths.generation_dir(g))
     }
 
-    /// Load the active generation's identity file (`identity.json`, falling back
-    /// to legacy `state.json` inside an adopted legacy directory), validating
-    /// owning generation and enrolled key consistency.
+    /// Load the active generation's identity (`identity.json` or legacy `state.json`).
     pub fn load_identity(&self, paths: &SandboxPaths) -> IdentityLoad {
-        let Some(dir) = self.active_dir(paths) else {
-            return IdentityLoad::Missing;
-        };
+        let Some(dir) = self.active_dir(paths) else { return IdentityLoad::Missing };
         let primary = dir.join("identity.json");
         let loaded = match load_persisted_identity_at(&primary) {
             IdentityLoad::Missing if self.legacy_dir.is_some() => load_persisted_identity_at(&dir.join("state.json")),
@@ -172,9 +165,7 @@ impl ActiveState {
                 id.generation
             ));
         }
-        if let Some(enrolled) = &self.enrolled_public_key
-            && enrolled != &id.public_key
-        {
+        if self.enrolled_public_key.as_deref().is_some_and(|e| e != id.public_key) {
             return IdentityLoad::Corrupt("sandbox identity key disagrees with enrolled active state".into());
         }
         IdentityLoad::Valid(id)
@@ -290,10 +281,15 @@ pub fn find_existing_generations(instance_root: &Path) -> Vec<u64> {
     gens
 }
 
-/// Idempotently adopt or import a legacy v0.2.x `YORI_APP_HOME` / `YORI_CONFIG_HOME`
-/// sandbox into `YORI_HOME/sandbox/` when `active.json` does not exist yet.
-/// Never deletes `YORI_CONFIG_HOME/sandbox.toml` (so `yori-app` can still read
-/// its legacy sidebar visibility preference once).
+/// Generations on disk that are orphaned relative to `state` (stale metadata).
+pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Vec<u64> {
+    find_existing_generations(&paths.instance_root())
+        .into_iter()
+        .filter(|&g| state.active_generation.is_none() || g >= state.next_generation)
+        .collect()
+}
+
+/// Idempotently adopt or import a legacy v0.2.x sandbox into `YORI_HOME/sandbox/`.
 pub fn ensure_migrated_state(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
@@ -306,21 +302,26 @@ pub fn ensure_migrated_state(
     check_no_orphaned_generations(paths)?;
     import_legacy_config_if_needed(paths)?;
 
-    let Some(legacy_dir) = paths.legacy_instance_dir().filter(|d| d.is_dir()) else {
-        return Ok(ActiveState::default());
-    };
-    if !is_legacy_live(&legacy_dir) && !legacy_dir.join("disk.img").is_file() {
+    let Some(legacy_dir) = paths.legacy_instance_dir() else { return Ok(ActiveState::default()) };
+    if !inspect_path_kind(&legacy_dir, true)?
+        || (!is_legacy_live(&legacy_dir) && !inspect_path_kind(&legacy_dir.join("disk.img"), false)?)
+    {
         return Ok(ActiveState::default());
     }
     adopt_legacy_instance(paths, legacy_dir, &active_path)
 }
 
+fn inspect_path_kind(path: &Path, want_dir: bool) -> Result<bool, SandboxError> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(if want_dir { meta.is_dir() } else { meta.is_file() }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", path.display()))),
+    }
+}
+
 fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
-    let Some(legacy) = state.legacy_dir.as_deref() else {
-        return Ok(());
-    };
-    let permitted = paths.legacy_instance_dir();
-    if permitted.as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {
+    let Some(legacy) = state.legacy_dir.as_deref() else { return Ok(()) };
+    if paths.legacy_instance_dir().as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {
         return Ok(());
     }
     Err(SandboxError::Config(
@@ -333,12 +334,10 @@ fn same_or_canonical(a: &Path, b: &Path) -> bool {
 }
 
 fn check_no_orphaned_generations(paths: &SandboxPaths) -> Result<(), SandboxError> {
-    if let Some(&max_gen) = find_existing_generations(&paths.instance_root()).last() {
-        return Err(SandboxError::RecoveryRequired(format!(
-            "sandbox metadata (active.json) is missing while generation gen-{max_gen} exists on disk; run Reset disk to recover"
-        )));
-    }
-    Ok(())
+    let Some(&max_gen) = find_existing_generations(&paths.instance_root()).last() else { return Ok(()) };
+    Err(SandboxError::RecoveryRequired(format!(
+        "sandbox metadata (active.json) is missing while generation gen-{max_gen} exists on disk; run Reset disk to recover"
+    )))
 }
 
 fn adopt_legacy_instance(
