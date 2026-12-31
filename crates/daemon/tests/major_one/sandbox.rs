@@ -128,3 +128,38 @@ async fn concurrent_add_mounts_serialize_without_losing_updates() {
     };
     assert_eq!(final_state.config.mounts.len(), projects.len(), "every concurrent AddMount must persist");
 }
+
+#[tokio::test]
+async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
+    let home = Scratch::new();
+    let legacy_dir = home.0.join("sandbox/instances/default/gen-1");
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    let disk = legacy_dir.join("disk.img");
+    std::fs::write(&disk, b"keep-me").unwrap();
+    std::fs::write(
+        home.0.join("sandbox/instances/default/active.json"),
+        r#"{"schema":1,"format":"legacy-direct-boot","next_generation":2,"active_generation":1}"#,
+    )
+    .unwrap();
+
+    let daemon = daemon_in(&home).await;
+    let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let ServerMsg::Sandbox { reply: Reply::State(_), .. } = ask(&mut owner, Ask::Watch).await else {
+        panic!("expected initial watch state");
+    };
+    let ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } =
+        ask(&mut owner, Ask::Action(OperationKind::ResetDisk)).await
+    else {
+        panic!("expected accepted operation");
+    };
+    owner
+        .until_on(0, |msg| {
+            matches!(
+                msg,
+                ServerMsg::Sandbox { id: 0, reply: Reply::State(s) }
+                if s.last_operation.as_ref().is_some_and(|o| o.id == operation_id && !o.ok)
+            )
+        })
+        .await;
+    assert!(disk.is_file(), "unsupported host must never delete disk.img on ResetDisk");
+}

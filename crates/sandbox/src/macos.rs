@@ -2,7 +2,7 @@
 //! detached `yori-vm` Swift helper binary. Supports monotonic instance
 //! generations, durable intents, and backward-compatible v0.2.x adoption.
 
-use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
+use crate::config::{SandboxConfig, SandboxPaths, atomic_write_private};
 use crate::download::download_signed_image_with_progress;
 use crate::identity::IdentityLoad;
 use crate::image::{
@@ -13,15 +13,16 @@ use crate::macos_helper::{
     acquire_instance_lock_in, is_terminated, is_vm_lock_held_in, locate_helper_for, package_host_project,
     spawn_detached_helper,
 };
+pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
-    canonicalize_and_validate_mounts, inspect_effective_base_image_quick, resolve_base_image, verify_running_identity,
+    canonicalize_and_validate_mounts, clear_generation_dir, inspect_effective_base_image_quick, resolve_base_image,
+    supervisor_matches_state, verify_running_identity,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
-    CloneOutcome, HostIdentity, ProgressStage, RecipeKind, SandboxError, SandboxPhase, SandboxProgress,
+    CloneOutcome, CloneTarget, HostIdentity, ProgressStage, RecipeKind, SandboxError, SandboxPhase, SandboxProgress,
     SandboxProvider, SandboxStatus,
 };
-use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -32,26 +33,6 @@ pub use crate::macos_helper::{YORI_VM_BIN_ENV, locate_helper_for as locate_helpe
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// JSON payload passed to `yori-vm run --launch <path>`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LaunchSpec {
-    pub state_dir: PathBuf,
-    pub control_socket: PathBuf,
-    pub console_log: PathBuf,
-    pub kernel: PathBuf,
-    pub initrd: PathBuf,
-    pub disk: PathBuf,
-    pub seed_dir: PathBuf,
-    pub cpus: u32,
-    pub memory_mib: u64,
-    pub network: NetworkMode,
-    pub rosetta: bool,
-    pub config_hash: String,
-    pub mounts: Vec<MountSpec>,
-    #[serde(default)]
-    pub generation: Option<u64>,
-}
 
 /// Apple Silicon `Virtualization.framework` provider.
 pub struct MacOsVirtualizationProvider {
@@ -67,12 +48,16 @@ impl MacOsVirtualizationProvider {
         ensure_migrated_state(&self.paths, is_vm_lock_held_in)
     }
 
-    fn query_live_in(&self, dir: &Path) -> Option<ControlResponse> {
+    fn query_live_in(&self, dir: &Path, state: &ActiveState) -> Option<ControlResponse> {
         let sock = SandboxPaths::control_socket_in(dir);
-        if !sock.exists() {
+        if !sock.exists() || !is_vm_lock_held_in(dir) {
             return None;
         }
-        send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok()
+        let reply = send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok()?;
+        if !supervisor_matches_state(&reply, state) {
+            return None;
+        }
+        Some(reply)
     }
 
     fn status_from_reply(&self, reply: &ControlResponse) -> SandboxStatus {
@@ -151,7 +136,7 @@ impl MacOsVirtualizationProvider {
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<Option<SandboxStatus>, SandboxError> {
         let Some(dir) = state.active_dir(&self.paths) else { return Ok(None) };
-        if let Some(reply) = self.query_live_in(&dir)
+        if let Some(reply) = self.query_live_in(&dir, state)
             && reply.phase == "running"
             && reply.endpoint().is_some()
         {
@@ -159,7 +144,7 @@ impl MacOsVirtualizationProvider {
         }
         if is_vm_lock_held_in(&dir) {
             on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Waiting for sandbox VM…"));
-            return self.wait_for_ready(&dir, Instant::now() + BOOT_TIMEOUT).map(Some);
+            return self.wait_for_ready(&dir, state, Instant::now() + BOOT_TIMEOUT).map(Some);
         }
         Ok(None)
     }
@@ -196,9 +181,14 @@ impl MacOsVirtualizationProvider {
         ))
     }
 
-    fn wait_for_ready(&self, dir: &Path, deadline: Instant) -> Result<SandboxStatus, SandboxError> {
+    fn wait_for_ready(
+        &self,
+        dir: &Path,
+        state: &ActiveState,
+        deadline: Instant,
+    ) -> Result<SandboxStatus, SandboxError> {
         while Instant::now() < deadline {
-            if let Some(reply) = self.query_live_in(dir) {
+            if let Some(reply) = self.query_live_in(dir, state) {
                 if reply.phase == "running" && reply.endpoint().is_some() {
                     return Ok(self.status_from_reply(&reply));
                 }
@@ -240,7 +230,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             };
         }
         if let Some(dir) = state.active_dir(&self.paths) {
-            if let Some(reply) = self.query_live_in(&dir) {
+            if let Some(reply) = self.query_live_in(&dir, &state) {
                 return self.status_from_reply(&reply);
             }
             if is_vm_lock_held_in(&dir) {
@@ -294,7 +284,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
         spawn_detached_helper(&helper, &launch_path)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
-        self.wait_for_ready(&dir, Instant::now() + BOOT_TIMEOUT)
+        self.wait_for_ready(&dir, &state, Instant::now() + BOOT_TIMEOUT)
     }
 
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
@@ -341,7 +331,12 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         Ok(self.status())
     }
 
-    fn clone_project(&self, host_folder: &Path, project_name: &str) -> Result<CloneOutcome, SandboxError> {
+    fn clone_project(
+        &self,
+        host_folder: &Path,
+        project_name: &str,
+        target: &CloneTarget,
+    ) -> Result<CloneOutcome, SandboxError> {
         let state = self.load_state()?;
         let dir = state
             .active_dir(&self.paths)
@@ -350,16 +345,21 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         if !sock.exists() {
             return Err(SandboxError::NotRunning("start sandbox before cloning a project".into()));
         }
-        let persisted = verify_running_identity(&self.paths, &state, &dir, CONTROL_TIMEOUT)?;
+        let persisted = verify_running_identity(&self.paths, &state, &dir, target, CONTROL_TIMEOUT)?;
         let staging = dir.join("staging");
         create_private_dir(&staging)?;
 
         let (bundle_path, is_git) = package_host_project(host_folder, &staging, project_name)?;
+        // Re-verify right before transfer so a supervisor swap during packaging cannot receive the archive.
+        if let Err(err) = verify_running_identity(&self.paths, &state, &dir, target, CONTROL_TIMEOUT) {
+            let _ = fs::remove_file(&bundle_path);
+            return Err(err);
+        }
         let req = ControlRequest::CloneProject {
             project_name: project_name.to_string(),
             bundle_path: bundle_path.to_string_lossy().into_owned(),
             is_git,
-            expected_generation: state.active_generation,
+            expected_generation: Some(target.generation),
             expected_pubkey: Some(persisted.public_key),
         };
         let reply = send_request(&sock, &req, CLONE_TIMEOUT);
@@ -380,21 +380,4 @@ struct LaunchTarget<'a> {
     generation: u64,
     config: &'a SandboxConfig,
     host: &'a HostIdentity,
-}
-
-fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
-    if is_legacy {
-        for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
-            let p = dir.join(rel);
-            if p.exists() {
-                let _ = fs::remove_file(&p);
-            }
-        }
-        return Ok(());
-    }
-    if dir.exists() {
-        fs::remove_dir_all(dir)
-            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))?;
-    }
-    Ok(())
 }

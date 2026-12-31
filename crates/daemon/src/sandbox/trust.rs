@@ -8,7 +8,7 @@ use std::time::Duration;
 use yori_net::quic::{ALPN, DialError, Dialer, Timers};
 use yori_net::tls::Expect;
 use yori_net::{DeviceKey, PublicKey};
-use yori_sandbox::{ActiveState, IdentityLoad, SandboxPaths};
+use yori_sandbox::{ActiveState, IdentityLoad, LifecycleIntent, SandboxPaths};
 
 const QUIC_VERIFY_PATIENCE: Duration = Duration::from_secs(4);
 const QUIC_VERIFY_ATTEMPTS: usize = 4;
@@ -121,7 +121,7 @@ pub(super) fn persisted_key(active: &ActiveState, paths: &SandboxPaths) -> Resul
 
 pub(super) fn check_existing_disk_identity(active: &ActiveState, paths: &SandboxPaths) -> Result<()> {
     let Some(dir) = active.active_dir(paths) else { return Ok(()) };
-    if active.intent.is_some() || !SandboxPaths::disk_image_in(&dir).is_file() {
+    if matches!(active.intent, Some(LifecycleIntent::Starting { .. })) || !SandboxPaths::disk_image_in(&dir).is_file() {
         return Ok(());
     }
     match active.load_identity(paths) {

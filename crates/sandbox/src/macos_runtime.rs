@@ -1,21 +1,43 @@
 //! Runtime validation, base-image resolution, and live identity verification
 //! helpers shared by the macOS virtualization provider.
 
-use crate::config::{MountSpec, SandboxPaths};
-use crate::download::download_signed_image_with_progress;
+use crate::config::{MountSpec, NetworkMode, SandboxPaths};
+use crate::download::{download_signed_image_with_progress, recover_interrupted_image_publish};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
 use crate::image::{
     BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, inspect_base_image,
     inspect_base_image_quick,
 };
 use crate::instance::ActiveState;
-use crate::protocol::{ControlRequest, send_request};
-use crate::provider::{SandboxError, SandboxProgress};
+use crate::protocol::{ControlRequest, ControlResponse, send_request};
+use crate::provider::{CloneTarget, SandboxError, SandboxProgress};
+use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// JSON payload passed to `yori-vm run --launch <path>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LaunchSpec {
+    pub state_dir: PathBuf,
+    pub control_socket: PathBuf,
+    pub console_log: PathBuf,
+    pub kernel: PathBuf,
+    pub initrd: PathBuf,
+    pub disk: PathBuf,
+    pub seed_dir: PathBuf,
+    pub cpus: u32,
+    pub memory_mib: u64,
+    pub network: NetworkMode,
+    pub rosetta: bool,
+    pub config_hash: String,
+    pub mounts: Vec<MountSpec>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
 pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageStatus {
+    recover_interrupted_image_publish(&paths.image_dir());
     match inspect_base_image_quick(&paths.image_dir()) {
         ImageStatus::Missing(_) => match paths.legacy_image_dir() {
             Some(legacy) => inspect_base_image_quick(&legacy),
@@ -30,6 +52,7 @@ pub(crate) fn resolve_base_image(
     on_progress: &mut dyn FnMut(SandboxProgress),
 ) -> Result<BaseImageLayout, SandboxError> {
     let image_dir = paths.image_dir();
+    recover_interrupted_image_publish(&image_dir);
     match inspect_base_image(&image_dir) {
         ImageStatus::Ready(layout) if base_image_is_current(&layout.version) || allow_unsigned_dev_images() => {
             return Ok(layout);
@@ -66,7 +89,24 @@ pub(crate) fn verify_running_identity(
     paths: &SandboxPaths,
     state: &ActiveState,
     dir: &Path,
+    target: &CloneTarget,
     timeout: Duration,
+) -> Result<crate::identity::PersistedSandboxIdentity, SandboxError> {
+    let persisted = load_verified_clone_identity(paths, state, target)?;
+    let sock = SandboxPaths::control_socket_in(dir);
+    let reply = send_request(&sock, &ControlRequest::Status, timeout)
+        .map_err(|_| SandboxError::NotRunning("start sandbox before cloning a project".into()))?;
+    if !crate::macos_helper::is_vm_lock_held_in(dir) {
+        return Err(SandboxError::NotRunning("sandbox supervisor does not hold vm.lock; refusing clone".into()));
+    }
+    verify_live_clone_reply(&reply, state, target, &persisted)?;
+    Ok(persisted)
+}
+
+fn load_verified_clone_identity(
+    paths: &SandboxPaths,
+    state: &ActiveState,
+    target: &CloneTarget,
 ) -> Result<crate::identity::PersistedSandboxIdentity, SandboxError> {
     let persisted = match state.load_identity(paths) {
         IdentityLoad::Valid(id) => id,
@@ -79,22 +119,55 @@ pub(crate) fn verify_running_identity(
             return Err(SandboxError::Config(format!("corrupt sandbox identity ({why}); use Reset disk")));
         }
     };
-    let sock = SandboxPaths::control_socket_in(dir);
-    let reply = send_request(&sock, &ControlRequest::Status, timeout)
-        .map_err(|_| SandboxError::NotRunning("start sandbox before cloning a project".into()))?;
-    if let (Some(live_gen), Some(expected_gen)) = (reply.generation, state.active_generation)
-        && live_gen != expected_gen
-    {
+    if persisted.public_key != target.public_key || state.active_generation != Some(target.generation) {
+        return Err(SandboxError::Config("sandbox identity changed since authentication; refusing clone".into()));
+    }
+    Ok(persisted)
+}
+
+fn verify_live_clone_reply(
+    reply: &ControlResponse,
+    state: &ActiveState,
+    target: &CloneTarget,
+    persisted: &crate::identity::PersistedSandboxIdentity,
+) -> Result<(), SandboxError> {
+    if !supervisor_matches_state(reply, state) {
         return Err(SandboxError::Config("sandbox generation changed; refusing clone".into()));
     }
     let ep = reply
         .endpoint()
         .ok_or_else(|| SandboxError::NotRunning("sandbox VM is not ready for project cloning".into()))?;
     let live_fp = derive_key_fingerprint(&ep.public_key)?;
-    if ep.public_key != persisted.public_key || live_fp != persisted.fingerprint {
+    if ep.public_key != target.public_key || ep.udp_addr != target.udp_addr || live_fp != persisted.fingerprint {
         return Err(SandboxError::Config(
-            "refusing to clone into sandbox with unverified device key; use Reset disk".into(),
+            "refusing to clone into sandbox whose live endpoint changed; re-authenticate or reset".into(),
         ));
     }
-    Ok(persisted)
+    Ok(())
+}
+
+pub(crate) fn supervisor_matches_state(reply: &ControlResponse, state: &ActiveState) -> bool {
+    if let Some(live_gen) = reply.generation {
+        return state.active_generation == Some(live_gen);
+    }
+    reply.protocol_version.unwrap_or(1) < 2 || state.legacy_dir.is_some()
+}
+
+pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
+    if is_legacy {
+        for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
+            let p = dir.join(rel);
+            match fs::remove_file(&p) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
+            }
+        }
+        return Ok(());
+    }
+    if dir.exists() {
+        fs::remove_dir_all(dir)
+            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))?;
+    }
+    Ok(())
 }

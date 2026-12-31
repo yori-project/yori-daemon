@@ -177,6 +177,14 @@ pub struct CloneOutcome {
     pub method: String,
 }
 
+/// Authenticated live sandbox endpoint verified by the daemon before cloning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloneTarget {
+    pub generation: u64,
+    pub public_key: String,
+    pub udp_addr: String,
+}
+
 /// Typed sandbox failures surfaced to callers and UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SandboxError {
@@ -255,6 +263,11 @@ pub trait SandboxProvider: Send + Sync {
     }
 
     /// Clone a host project folder into `/home/yori/projects/<project_name>`
-    /// inside the running sandbox's isolated disk.
-    fn clone_project(&self, host_folder: &Path, project_name: &str) -> Result<CloneOutcome, SandboxError>;
+    /// inside the running sandbox's isolated disk, bound to `target`.
+    fn clone_project(
+        &self,
+        host_folder: &Path,
+        project_name: &str,
+        target: &CloneTarget,
+    ) -> Result<CloneOutcome, SandboxError>;
 }

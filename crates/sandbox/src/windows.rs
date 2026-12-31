@@ -1,7 +1,9 @@
 //! Windows sandbox recipe placeholder (WSL2 / Hyper-V milestone to follow).
 
 use crate::config::{SandboxConfig, SandboxPaths};
-use crate::provider::{CloneOutcome, HostIdentity, RecipeKind, SandboxError, SandboxProvider, SandboxStatus};
+use crate::provider::{
+    CloneOutcome, CloneTarget, HostIdentity, RecipeKind, SandboxError, SandboxProvider, SandboxStatus,
+};
 use std::path::Path;
 
 /// Windows WSL2 sandbox recipe stub implementing [`SandboxProvider`].
@@ -40,7 +42,12 @@ impl SandboxProvider for WindowsSandboxProvider {
         Err(SandboxError::UnsupportedPlatform("Windows WSL2 sandbox recipe is not yet implemented".into()))
     }
 
-    fn clone_project(&self, _host_folder: &Path, _project_name: &str) -> Result<CloneOutcome, SandboxError> {
+    fn clone_project(
+        &self,
+        _host_folder: &Path,
+        _project_name: &str,
+        _target: &CloneTarget,
+    ) -> Result<CloneOutcome, SandboxError> {
         Err(SandboxError::UnsupportedPlatform("Windows WSL2 sandbox recipe is not yet implemented".into()))
     }
 }

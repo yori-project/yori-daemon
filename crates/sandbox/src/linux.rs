@@ -1,7 +1,9 @@
 //! Linux sandbox recipe placeholder (KVM / microVM milestone to follow).
 
 use crate::config::{SandboxConfig, SandboxPaths};
-use crate::provider::{CloneOutcome, HostIdentity, RecipeKind, SandboxError, SandboxProvider, SandboxStatus};
+use crate::provider::{
+    CloneOutcome, CloneTarget, HostIdentity, RecipeKind, SandboxError, SandboxProvider, SandboxStatus,
+};
 use std::path::Path;
 
 /// Linux KVM sandbox recipe stub implementing [`SandboxProvider`].
@@ -40,7 +42,12 @@ impl SandboxProvider for LinuxSandboxProvider {
         Err(SandboxError::UnsupportedPlatform("Linux KVM sandbox recipe is not yet implemented".into()))
     }
 
-    fn clone_project(&self, _host_folder: &Path, _project_name: &str) -> Result<CloneOutcome, SandboxError> {
+    fn clone_project(
+        &self,
+        _host_folder: &Path,
+        _project_name: &str,
+        _target: &CloneTarget,
+    ) -> Result<CloneOutcome, SandboxError> {
         Err(SandboxError::UnsupportedPlatform("Linux KVM sandbox recipe is not yet implemented".into()))
     }
 }
@@ -81,7 +88,12 @@ impl SandboxProvider for UnsupportedProvider {
         Err(SandboxError::UnsupportedPlatform(self.kind.label().into()))
     }
 
-    fn clone_project(&self, _host_folder: &Path, _project_name: &str) -> Result<CloneOutcome, SandboxError> {
+    fn clone_project(
+        &self,
+        _host_folder: &Path,
+        _project_name: &str,
+        _target: &CloneTarget,
+    ) -> Result<CloneOutcome, SandboxError> {
         Err(SandboxError::UnsupportedPlatform(self.kind.label().into()))
     }
 }

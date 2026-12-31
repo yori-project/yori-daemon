@@ -98,8 +98,17 @@ impl Installed {
 
 fn install_vm_helper(vm_src: &Path, bin_dir: &Path) -> Result<()> {
     let vm_dst = bin_dir.join("yori-vm");
-    std::fs::copy(vm_src, &vm_dst).with_context(|| format!("installing yori-vm at {}", vm_dst.display()))?;
-    executable(&vm_dst)
+    let tmp = bin_dir.join(format!(".yori-vm.new.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::copy(vm_src, &tmp).with_context(|| format!("staging yori-vm at {}", tmp.display()))?;
+    if let Err(err) = executable(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    std::fs::rename(&tmp, &vm_dst).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::anyhow!("installing yori-vm at {}: {e}", vm_dst.display())
+    })
 }
 
 fn executable(path: &Path) -> Result<()> {

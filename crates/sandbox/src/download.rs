@@ -175,12 +175,34 @@ fn download_verified_file(
     Ok(())
 }
 
+/// Restore a verified base image directory if a previous repair crashed between
+/// moving the old image to `<image_dir>.prev` and renaming staging into place.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn recover_interrupted_image_publish(image_dir: &Path) {
+    let backup = image_backup_path(image_dir);
+    if !image_dir.exists() && backup.is_dir() {
+        let _ = fs::rename(&backup, image_dir);
+        if let Some(parent) = image_dir.parent() {
+            crate::config::sync_dir(parent);
+        }
+    }
+}
+
+fn image_backup_path(image_dir: &Path) -> std::path::PathBuf {
+    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
+    image_dir.with_file_name(format!("{name}.prev"))
+}
+
 fn publish_staging_dir(staging: &Path, image_dir: &Path) -> Result<BaseImageLayout, SandboxError> {
-    let backup = image_dir.with_extension(format!("prev.{}", std::process::id()));
+    recover_interrupted_image_publish(image_dir);
+    let backup = image_backup_path(image_dir);
     let _ = fs::remove_dir_all(&backup);
     let had_existing = image_dir.exists();
     if had_existing {
         fs::rename(image_dir, &backup).map_err(|e| SandboxError::Io(format!("backup existing image dir: {e}")))?;
+        if let Some(parent) = image_dir.parent() {
+            crate::config::sync_dir(parent);
+        }
     }
     if let Err(e) = fs::rename(staging, image_dir) {
         if had_existing {

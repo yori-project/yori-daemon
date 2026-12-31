@@ -63,6 +63,16 @@ pub struct ActiveState {
     pub legacy_dir: Option<PathBuf>,
     #[serde(default)]
     pub intent: Option<LifecycleIntent>,
+    /// Next operation ID to allocate (persisted before acknowledging `Accepted`).
+    #[serde(default)]
+    pub next_operation_id: u64,
+    /// In-flight lifecycle operation recorded before returning `Accepted`.
+    #[serde(default)]
+    pub active_operation: Option<(u64, OperationKind)>,
+    /// Enrolled sandbox public key persisted independently of `identity.json`
+    /// so `ResetDisk` can still retire `trust.json` when `identity.json` is damaged.
+    #[serde(default)]
+    pub enrolled_public_key: Option<String>,
     #[serde(default)]
     pub last_operation: Option<OperationOutcome>,
 }
@@ -76,6 +86,9 @@ impl Default for ActiveState {
             active_generation: None,
             legacy_dir: None,
             intent: None,
+            next_operation_id: 1,
+            active_operation: None,
+            enrolled_public_key: None,
             last_operation: None,
         }
     }
@@ -175,6 +188,12 @@ pub fn ensure_migrated_state(
     // Adopt in place for both live and stopped legacy instances so large APFS
     // CoW disks and open sockets are never copied unnecessarily; ResetDisk
     // cleanly transitions subsequent instances into `instances/default/gen-N`.
+    if !paths.config_file().is_file() {
+        // Legacy disk exists without a readable config: fail closed to offline
+        // so a previously offline VM never silently reconnects with internet.
+        let safe = SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() };
+        safe.save(&paths.config_file())?;
+    }
     state.format = InstanceFormat::LegacyDirectBoot;
     state.active_generation = Some(1);
     state.next_generation = 2;
@@ -239,6 +258,30 @@ mod tests {
         assert!(problems.is_empty());
         assert_eq!(imported.cpus, 6);
         assert_eq!(imported.network, crate::config::NetworkMode::Offline);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_disk_without_config_fails_closed_to_offline() {
+        let root = std::env::temp_dir().join(format!("yori-sb-mig-off-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let yori_home = root.join("yori-home");
+        let app_home = root.join("app-home");
+        let legacy_inst = app_home.join("sandbox").join("default");
+        fs::create_dir_all(&legacy_inst).unwrap();
+        fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
+
+        let paths = SandboxPaths {
+            yori_home,
+            legacy_app_home: Some(app_home),
+            legacy_config_home: None,
+            user_home: Some(root.clone()),
+            updater_dir: None,
+        };
+        let state = ensure_migrated_state(&paths, |_| false).unwrap();
+        assert_eq!(state.active_generation, Some(1));
+        let (cfg, _) = SandboxConfig::load(&paths.config_file());
+        assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
         let _ = fs::remove_dir_all(&root);
     }
 }

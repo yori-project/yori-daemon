@@ -151,7 +151,8 @@ pub(crate) fn spawn_detached_helper(helper: &Path, launch_path: &Path) -> Result
 
 /// Package a host project directory into either a `git bundle` (preserving full
 /// git history cleanly) or a `.tar.gz` archive (for plain folders), enforcing
-/// [`MAX_CLONE_ARCHIVE_BYTES`].
+/// [`MAX_CLONE_ARCHIVE_BYTES`] incrementally while streaming child stdout so
+/// oversized repos/worktrees never fill host disk.
 pub(crate) fn package_host_project(
     host_folder: &Path,
     staging_dir: &Path,
@@ -159,83 +160,64 @@ pub(crate) fn package_host_project(
 ) -> Result<(PathBuf, bool), SandboxError> {
     let seq = CLONE_SEQ.fetch_add(1, Ordering::Relaxed);
     let stamp = format!("{}-{seq}", std::process::id());
-    ensure_uncompressed_dir_bounded(host_folder, MAX_CLONE_ARCHIVE_BYTES)?;
     if host_folder.join(".git").exists() {
         let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(host_folder)
-            .args(["bundle", "create"])
-            .arg(&bundle)
-            .arg("--all")
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| SandboxError::Io(format!("run git bundle: {e}")))?;
-        if !output.status.success() {
-            let _ = fs::remove_file(&bundle);
-            let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(SandboxError::Io(format!(
-                "git bundle failed for '{}' (make at least one commit before cloning into sandbox): {detail}",
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(host_folder).args(["bundle", "create", "-", "--all"]);
+        stream_command_bounded(&mut cmd, &bundle, MAX_CLONE_ARCHIVE_BYTES).map_err(|e| match e {
+            SandboxError::Config(_) => e,
+            other => SandboxError::Io(format!(
+                "git bundle failed for '{}' (make at least one commit before cloning into sandbox): {other}",
                 host_folder.display()
-            )));
-        }
-        enforce_archive_cap(&bundle)?;
+            )),
+        })?;
         return Ok((bundle, true));
     }
 
     let archive = staging_dir.join(format!("{project_name}-{stamp}.tar.gz"));
-    let status = Command::new("tar")
-        .arg("-czf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(host_folder)
-        .arg(".")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .status()
-        .map_err(|e| SandboxError::Io(format!("run tar archive: {e}")))?;
-    if !status.success() {
-        let _ = fs::remove_file(&archive);
-        return Err(SandboxError::Io(format!(
-            "could not package '{}' for cloning into sandbox",
-            host_folder.display()
-        )));
-    }
-    enforce_archive_cap(&archive)?;
+    let mut cmd = Command::new("tar");
+    cmd.args(["-czf", "-", "-C"]).arg(host_folder).arg(".");
+    stream_command_bounded(&mut cmd, &archive, MAX_CLONE_ARCHIVE_BYTES)?;
     Ok((archive, false))
 }
 
-fn enforce_archive_cap(path: &Path) -> Result<(), SandboxError> {
-    let len = fs::metadata(path).map_err(|e| SandboxError::Io(format!("stat {}: {e}", path.display())))?.len();
-    if len > MAX_CLONE_ARCHIVE_BYTES {
-        let _ = fs::remove_file(path);
-        return Err(SandboxError::Config("packaged project archive exceeds 2 GiB limit".into()));
+fn stream_command_bounded(cmd: &mut Command, dst: &Path, limit: u64) -> Result<(), SandboxError> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| SandboxError::Io(format!("spawn archive helper: {e}")))?;
+    let mut stdout = child.stdout.take().ok_or_else(|| SandboxError::Io("missing archive stdout".into()))?;
+    if let Err(err) = copy_stream_bounded(&mut stdout, dst, limit) {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_file(dst);
+        return Err(err);
+    }
+    let output = child.wait_with_output().map_err(|e| SandboxError::Io(format!("wait archive helper: {e}")))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(dst);
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(SandboxError::Io(if detail.is_empty() { "archive command failed".into() } else { detail }));
     }
     Ok(())
 }
 
-fn ensure_uncompressed_dir_bounded(root: &Path, limit: u64) -> Result<(), SandboxError> {
-    let mut stack = vec![root.to_path_buf()];
+fn copy_stream_bounded(stdout: &mut impl std::io::Read, dst: &Path, limit: u64) -> Result<(), SandboxError> {
+    use std::io::Write;
+    let mut file = fs::File::create(dst).map_err(|e| SandboxError::Io(format!("create {}: {e}", dst.display())))?;
     let mut total = 0u64;
-    while let Some(dir) = stack.pop() {
-        let entries = fs::read_dir(&dir).map_err(|e| SandboxError::Io(format!("read {}: {e}", dir.display())))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| SandboxError::Io(format!("read dir entry: {e}")))?;
-            let meta = fs::symlink_metadata(entry.path())
-                .map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            if meta.is_dir() {
-                stack.push(entry.path());
-            } else if meta.is_file() {
-                total = total.saturating_add(meta.len());
-                if total > limit {
-                    return Err(SandboxError::Config("project folder exceeds 2 GiB clone limit".into()));
-                }
-            }
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = stdout.read(&mut buf).map_err(|e| SandboxError::Io(format!("read archive stream: {e}")))?;
+        if n == 0 {
+            return Ok(());
         }
+        total = total.saturating_add(n as u64);
+        if total > limit {
+            return Err(SandboxError::Config("packaged project archive exceeds 2 GiB limit".into()));
+        }
+        file.write_all(&buf[..n]).map_err(|e| SandboxError::Io(format!("write {}: {e}", dst.display())))?;
     }
-    Ok(())
 }

@@ -34,7 +34,7 @@ pub use instance::{
     ensure_migrated_state,
 };
 pub use provider::{
-    CloneOutcome, HostIdentity, ProgressStage, RecipeKind, SandboxEndpoint, SandboxError, SandboxPhase,
+    CloneOutcome, CloneTarget, HostIdentity, ProgressStage, RecipeKind, SandboxEndpoint, SandboxError, SandboxPhase,
     SandboxProgress, SandboxProvider, SandboxStatus,
 };
 
@@ -199,6 +199,7 @@ impl SandboxManager {
         state.active_generation = None;
         state.legacy_dir = None;
         state.intent = None;
+        state.enrolled_public_key = None;
         state.save(&self.paths.active_state_file())?;
         Ok(self.status())
     }
@@ -211,14 +212,16 @@ impl SandboxManager {
         self.provider.repair_base_image_with_progress(on_progress)
     }
 
-    /// Clone a host project folder into the running sandbox's isolated disk.
+    /// Clone a host project folder into the running sandbox's isolated disk,
+    /// bound to the daemon-authenticated `target` endpoint.
     pub fn clone_project(
         &self,
         host_folder: &std::path::Path,
         project_name: Option<&str>,
+        target: &CloneTarget,
     ) -> Result<CloneOutcome, SandboxError> {
         let (canonical, name) = config::validate_clone_source(host_folder, &self.paths, project_name)?;
-        self.provider.clone_project(&canonical, &name)
+        self.provider.clone_project(&canonical, &name, target)
     }
 }
 
@@ -229,8 +232,10 @@ fn remove_generation_files(dir: &std::path::Path, is_legacy: bool) -> Result<(),
     if is_legacy {
         for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
             let p = dir.join(rel);
-            if p.exists() {
-                let _ = std::fs::remove_file(&p);
+            match std::fs::remove_file(&p) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
             }
         }
         return Ok(());

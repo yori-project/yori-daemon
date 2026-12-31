@@ -10,7 +10,8 @@ use std::time::Duration;
 use yori_proto::ServerMsg;
 use yori_proto::sandbox::Reply;
 use yori_sandbox::{
-    ActiveState, IdentityLoad, SandboxConfig, SandboxEndpoint, SandboxManager, SandboxPhase, SandboxStatus,
+    ActiveState, IdentityLoad, LifecycleIntent, SandboxConfig, SandboxEndpoint, SandboxManager, SandboxPhase,
+    SandboxStatus,
 };
 
 const SUPERVISOR_WATCH_INTERVAL: Duration = Duration::from_secs(3);
@@ -77,13 +78,14 @@ impl Daemon {
     }
 
     pub(super) async fn refresh_sandbox_snapshot(&self, mgr: &Arc<SandboxManager>) -> Option<(u64, SandboxEndpoint)> {
+        let config_rev = self.sandbox.state.lock().unwrap().config_rev;
         let m = mgr.clone();
         let loaded = tokio::task::spawn_blocking(move || {
             let active = m.active_state().unwrap_or_default();
             let (config, problems) = m.load_config();
             let live = m.status();
             let identity = active.load_identity(m.paths());
-            LoadedSandboxState { active, config, problems, live, identity }
+            LoadedSandboxState { config_rev, active, config, problems, live, identity }
         })
         .await;
         let Ok(loaded) = loaded else { return None };
@@ -91,7 +93,7 @@ impl Daemon {
     }
 
     fn apply_refreshed_state(&self, loaded: LoadedSandboxState) -> Option<(u64, SandboxEndpoint)> {
-        let LoadedSandboxState { active, config, problems, mut live, identity } = loaded;
+        let LoadedSandboxState { config_rev, active, config, problems, mut live, identity } = loaded;
         let mut s = self.sandbox.state.lock().unwrap();
         let last_op = active.last_operation.clone().or_else(|| s.active.last_operation.clone());
         let active_gen = active.active_generation.unwrap_or(1);
@@ -99,9 +101,12 @@ impl Daemon {
         if s.active.last_operation.is_none() {
             s.active.last_operation = last_op;
         }
-        s.next_op_id = s.next_op_id.max(s.active.last_operation.as_ref().map_or(1, |o| o.id + 1));
-        s.config = config;
-        s.problems = problems;
+        let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
+        s.next_op_id = s.next_op_id.max(op_floor);
+        if s.config_rev == config_rev {
+            s.config = config;
+            s.problems = problems;
+        }
 
         let adopt = reconcile_live_phase(&mut s, &mut live, active_gen);
         let persisted = match identity {
@@ -119,6 +124,7 @@ impl Daemon {
 }
 
 struct LoadedSandboxState {
+    config_rev: u64,
     active: ActiveState,
     config: SandboxConfig,
     problems: Vec<String>,
@@ -131,6 +137,13 @@ fn reconcile_live_phase(
     live: &mut SandboxStatus,
     active_gen: u64,
 ) -> Option<(u64, SandboxEndpoint)> {
+    if matches!(s.active.intent, Some(LifecycleIntent::Resetting { .. })) {
+        s.authenticated = None;
+        live.phase = SandboxPhase::RecoveryRequired;
+        live.detail = Some("previous sandbox reset did not complete; run Reset disk again".into());
+        live.endpoint = None;
+        return None;
+    }
     if live.phase != SandboxPhase::Running {
         s.authenticated = None;
         return None;

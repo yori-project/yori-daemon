@@ -60,6 +60,7 @@ impl Daemon {
             return Ok(screens_in(&self.checked(successor, &home).await?));
         }
         self.claim_hand_over()?;
+        self.drain_sandbox_for_handover().await.inspect_err(|_| self.give_up_hand_over())?;
         // No holder that answered again is adopted while this checks and
         // saves.
         let _one = self.holders.adopting.lock().await;
@@ -84,6 +85,7 @@ impl Daemon {
         self.handover.under_way.store(false, Ordering::SeqCst);
         self.setup.unseal();
         self.sandbox.unseal();
+        self.resume_sandbox_observer_if_watched();
     }
 
     /// Hand over to `successor`, claimed and checked, `restart` being the
@@ -228,6 +230,7 @@ impl Daemon {
             bail!("only a daemon process with a home restarts in place");
         };
         self.claim_hand_over()?;
+        self.drain_sandbox_for_handover().await.inspect_err(|_| self.give_up_hand_over())?;
         // No holder that answered again is adopted until this is done with.
         let _one = self.holders.adopting.lock().await;
         let restart = self.checked(successor, &home).await.inspect_err(|_| self.give_up_hand_over())?;

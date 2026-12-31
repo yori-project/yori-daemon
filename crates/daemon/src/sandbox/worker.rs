@@ -5,115 +5,18 @@
 use super::AuthenticatedEndpoint;
 use super::trust::{check_existing_disk_identity, persisted_key, verify_guest_quic_possession};
 use crate::Daemon;
-use crate::log::log;
 use anyhow::{Context as _, Result, bail};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use yori_net::{DeviceKey, PublicKey};
 use yori_sandbox::{
-    ActiveState, HostIdentity, LifecycleIntent, OperationKind, OperationOutcome, PersistedSandboxIdentity,
-    ProgressStage, SandboxConfig, SandboxEndpoint, SandboxManager, SandboxPhase, SandboxProgress, SandboxStatus,
+    HostIdentity, LifecycleIntent, OperationKind, OperationOutcome, PersistedSandboxIdentity, ProgressStage,
+    SandboxConfig, SandboxEndpoint, SandboxManager, SandboxPhase, SandboxProgress, SandboxStatus,
 };
 
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 
 impl Daemon {
-    /// Recover any durable `LifecycleIntent` left behind by a crash or handover
-    /// before this daemon started.
-    pub(super) async fn recover_sandbox_intent(&self, mgr: &Arc<SandboxManager>) {
-        let active = match mgr.active_state() {
-            Ok(a) => a,
-            Err(e) => {
-                log!(self.config.log, "yori: sandbox state could not be read: {e}");
-                return;
-            }
-        };
-        let Some(intent) = active.intent.clone() else { return };
-        match intent {
-            LifecycleIntent::Resetting { generation, public_key } => {
-                self.finish_reset_intent(mgr, active, generation, public_key).await;
-            }
-            LifecycleIntent::Starting { generation } => {
-                self.finish_start_intent(mgr, active, generation).await;
-            }
-        }
-    }
-
-    async fn finish_reset_intent(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        active: ActiveState,
-        generation: u64,
-        key: Option<String>,
-    ) {
-        let is_legacy = active.legacy_dir.is_some();
-        if active.active_generation == Some(generation) {
-            let m = mgr.clone();
-            let _ = tokio::task::spawn_blocking(move || m.stop()).await;
-        }
-        if let Some(key_str) = key.as_deref()
-            && let Ok(parsed) = yori_sandbox::parse_public_key(key_str)
-            && let Err(e) = self.forget_sandbox_machine(parsed, is_legacy).await
-        {
-            log!(self.config.log, "yori: sandbox reset trust cleanup failed: {e:#}");
-            return;
-        }
-        let m = mgr.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation(Some(generation)))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|r| r.map_err(anyhow::Error::from))
-        {
-            log!(self.config.log, "yori: sandbox reset recovery failed: {e:#}");
-        }
-    }
-
-    /// Never commit `trust.json` without live QUIC proof-of-possession: simply
-    /// clear the interrupted `Starting` intent and let adopted live-VM
-    /// authentication verify any running supervisor.
-    async fn finish_start_intent(&self, mgr: &Arc<SandboxManager>, mut active: ActiveState, generation: u64) {
-        if active.active_generation == Some(generation) {
-            active.intent = None;
-            let _ = mgr.save_active_state(&active);
-        }
-    }
-
-    /// Authenticate a running supervisor adopted on daemon startup/refresh
-    /// before ever publishing `Phase::Running`.
-    pub(super) async fn authenticate_adopted_running(self: Arc<Self>, generation: u64, endpoint: SandboxEndpoint) {
-        let _guard = self.sandbox.worker_lock.lock().await;
-        let Ok(mgr) = self.sandbox_manager() else { return };
-        let (cfg, active) = {
-            let s = self.sandbox.state.lock().unwrap();
-            (s.config.clone(), s.active.clone())
-        };
-        if active.active_generation.unwrap_or(1) != generation {
-            return;
-        }
-        let Ok(host_key) = self.identity.device_key() else { return };
-        let expected_existing = match persisted_key(&active, mgr.paths()) {
-            Ok(k) => k,
-            Err(why) => {
-                self.record_auth_failure(SandboxPhase::IdentityMismatch, why.to_string());
-                return;
-            }
-        };
-        let req = EnrollRequest {
-            cfg: &cfg,
-            host_key: &host_key,
-            endpoint: &endpoint,
-            expected_existing,
-            generation,
-            allow_legacy_adoption: active.legacy_dir.is_some(),
-        };
-        if let Err(err) = self.authenticate_and_enroll(&mgr, req).await {
-            self.record_auth_failure(SandboxPhase::IdentityMismatch, format!("{err:#}"));
-        } else {
-            let _ = self.refresh_sandbox_snapshot(&mgr).await;
-            self.sandbox.tell();
-        }
-    }
-
     /// Execute a queued sandbox lifecycle operation serialized by `worker_lock`.
     pub(super) async fn run_sandbox_action(self: Arc<Self>, op_id: u64, kind: OperationKind) {
         let _guard = self.sandbox.worker_lock.lock().await;
@@ -134,6 +37,9 @@ impl Daemon {
     async fn do_sandbox_start(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox is not supported on this host");
+        }
         let (cfg, active) = {
             let s = self.sandbox.state.lock().unwrap();
             (s.config.clone(), s.active.clone())
@@ -196,11 +102,18 @@ impl Daemon {
         .await?
     }
 
-    async fn authenticate_and_enroll(&self, mgr: &Arc<SandboxManager>, req: EnrollRequest<'_>) -> Result<()> {
+    pub(super) async fn authenticate_and_enroll(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        req: EnrollRequest<'_>,
+    ) -> Result<()> {
         let candidate = self.verify_candidate_key(req).await?;
         let active = mgr.active_state().map_err(anyhow::Error::from)?;
         if active.active_generation.unwrap_or(1) != req.generation {
             bail!("sandbox generation changed during authentication");
+        }
+        if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
+            bail!("sandbox reset is pending; refusing to enroll");
         }
         let persisted = PersistedSandboxIdentity {
             generation: req.generation,
@@ -215,6 +128,7 @@ impl Daemon {
 
         let mut cleared = active;
         cleared.intent = None;
+        cleared.enrolled_public_key = Some(candidate.to_string());
         mgr.save_active_state(&cleared).map_err(anyhow::Error::from)?;
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = Some(AuthenticatedEndpoint {
@@ -262,6 +176,9 @@ impl Daemon {
     async fn do_sandbox_reset(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox reset is not supported on this host");
+        }
         let (generation, is_legacy, old_key) = record_reset_intent(&mgr)?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Resetting, "Resetting sandbox disk…"));
         let stop_mgr = mgr.clone();
@@ -281,6 +198,9 @@ impl Daemon {
     async fn do_sandbox_repair(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox image repair is not supported on this host");
+        }
         self.set_sandbox_progress(SandboxProgress::with_stage(
             ProgressStage::DownloadingImage,
             "Repairing sandbox base image…",
@@ -311,6 +231,7 @@ impl Daemon {
             if !self.sandbox.is_sealed()
                 && let Ok(mut active) = mgr.active_state()
             {
+                active.active_operation = None;
                 active.last_operation = Some(outcome.clone());
                 let _ = mgr.save_active_state(&active);
             }
@@ -329,7 +250,7 @@ impl Daemon {
         self.sandbox.tell();
     }
 
-    fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
+    pub(super) fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = None;
         s.auth_failure = Some((phase.clone(), detail.clone()));
@@ -345,7 +266,10 @@ fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, bool, Optio
     let mut active = mgr.active_state().map_err(anyhow::Error::from)?;
     let generation = active.active_generation;
     let is_legacy = active.legacy_dir.is_some();
-    let old_key = persisted_key(&active, mgr.paths()).ok().flatten();
+    let old_key = persisted_key(&active, mgr.paths())
+        .ok()
+        .flatten()
+        .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
     if let Some(gen_id) = generation {
         active.intent =
             Some(LifecycleIntent::Resetting { generation: gen_id, public_key: old_key.map(|k| k.to_string()) });
@@ -355,11 +279,11 @@ fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, bool, Optio
 }
 
 #[derive(Clone, Copy)]
-struct EnrollRequest<'a> {
-    cfg: &'a SandboxConfig,
-    host_key: &'a DeviceKey,
-    endpoint: &'a SandboxEndpoint,
-    expected_existing: Option<PublicKey>,
-    generation: u64,
-    allow_legacy_adoption: bool,
+pub(super) struct EnrollRequest<'a> {
+    pub cfg: &'a SandboxConfig,
+    pub host_key: &'a DeviceKey,
+    pub endpoint: &'a SandboxEndpoint,
+    pub expected_existing: Option<PublicKey>,
+    pub generation: u64,
+    pub allow_legacy_adoption: bool,
 }

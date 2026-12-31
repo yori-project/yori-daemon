@@ -7,6 +7,7 @@
 
 mod convert;
 mod observer;
+mod recovery;
 #[cfg(test)]
 mod tests;
 mod trust;
@@ -49,6 +50,7 @@ pub(super) struct SandboxRuntime {
     recipe: RecipeKind,
     supported: bool,
     config: SandboxConfig,
+    config_rev: u64,
     problems: Vec<String>,
     active: ActiveState,
     live: SandboxStatus,
@@ -71,6 +73,7 @@ impl Default for Sandbox {
                 recipe,
                 supported,
                 config: SandboxConfig::default(),
+                config_rev: 0,
                 problems: Vec::new(),
                 active: ActiveState::default(),
                 live: SandboxStatus::off(),
@@ -142,20 +145,37 @@ impl Daemon {
 
     fn sandbox_paths(&self, home: &Path) -> SandboxPaths {
         let is_process = matches!(self.config.launch, Launch::Process { .. });
+        let is_default_home = is_process && home == self.config.places.home.join(".yori");
         let user_home = Some(self.config.places.home.clone());
         let updater_dir = self.config.updater.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        // Only fall back to the real desktop app/config folders when running on
+        // the default `~/.yori` home so scratch `YORI_HOME` daemons stay isolated.
         let legacy_app_home = env_path("YORI_APP_HOME").or_else(|| {
-            (is_process && cfg!(target_os = "macos"))
+            (is_default_home && cfg!(target_os = "macos"))
                 .then(|| self.config.places.home.join("Library/Application Support/Yori"))
         });
         let legacy_config_home = env_path("YORI_CONFIG_HOME").or_else(|| {
-            is_process.then(|| {
+            is_default_home.then(|| {
                 env_path("XDG_CONFIG_HOME")
                     .map(|d| d.join("yori"))
                     .unwrap_or_else(|| self.config.places.home.join(".config/yori"))
             })
         });
         SandboxPaths::for_daemon(home.to_path_buf(), legacy_app_home, legacy_config_home, user_home, updater_dir)
+    }
+
+    pub(crate) async fn drain_sandbox_for_handover(&self) -> Result<()> {
+        let _cfg = self.sandbox.config_lock.lock().await;
+        let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
+            bail!("a sandbox operation is in progress; retry handover once it finishes");
+        };
+        Ok(())
+    }
+
+    pub(crate) fn resume_sandbox_observer_if_watched(&self) {
+        if !self.sandbox.watchers.lock().unwrap().is_empty() {
+            self.ensure_supervisor_observer();
+        }
     }
 
     pub(crate) async fn sandbox_request(&self, conn: &Conn, id: u64, ask: Ask) -> Result<ServerMsg> {
@@ -204,15 +224,16 @@ impl Daemon {
         let mut next = self.sandbox.state.lock().unwrap().config.clone();
         let m = mgr.clone();
         let me = self.me.clone();
-        tokio::task::spawn_blocking(move || {
+        let saved = tokio::task::spawn_blocking(move || {
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
             next.add_mount(PathBuf::from(host_path), m.paths())?;
             m.save_config(&next)?;
-            Ok(())
+            Ok(next)
         })
         .await??;
+        self.commit_saved_config(saved);
         self.refresh_sandbox_from(&mgr).await;
         self.sandbox.tell();
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
@@ -234,39 +255,70 @@ impl Daemon {
     async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
         let m = mgr.clone();
         let me = self.me.clone();
-        tokio::task::spawn_blocking(move || {
+        let saved = tokio::task::spawn_blocking(move || {
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
             m.save_config(&next)?;
-            Ok(())
+            Ok(next)
         })
         .await??;
+        self.commit_saved_config(saved);
         self.refresh_sandbox_from(mgr).await;
         self.sandbox.tell();
         Ok(())
     }
 
+    fn commit_saved_config(&self, cfg: SandboxConfig) {
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.config = cfg;
+        s.problems.clear();
+        s.config_rev += 1;
+    }
+
     async fn handle_sandbox_action(&self, id: u64, op: yori_proto::sandbox::OperationKind) -> Result<ServerMsg> {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
-        let _ = self.sandbox_manager()?;
+        let mgr = self.sandbox_manager()?;
         let kind = convert::sandbox_operation(op)?;
+        let op_id = self.reserve_and_persist_operation(&mgr, kind).await?;
+        self.sandbox.tell();
+        let me = self.me.upgrade().expect("a daemon answering is alive");
+        tokio::spawn(me.run_sandbox_action(op_id, kind));
+        Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: op_id } })
+    }
+
+    async fn reserve_and_persist_operation(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        kind: yori_sandbox::OperationKind,
+    ) -> Result<u64> {
         let op_id = {
             let mut s = self.sandbox.state.lock().unwrap();
             if s.busy {
                 bail!("a sandbox operation is already in progress");
             }
-            let op_id = s.next_op_id;
-            s.next_op_id += 1;
+            let op_id = s.next_op_id.max(s.active.next_operation_id).max(1);
+            s.next_op_id = op_id + 1;
             s.busy = true;
             s.auth_failure = None;
             op_id
         };
-        self.sandbox.tell();
-        let me = self.me.upgrade().expect("a daemon answering is alive");
-        tokio::spawn(me.run_sandbox_action(op_id, kind));
-        Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: op_id } })
+        let m = mgr.clone();
+        let persisted = tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut active = m.active_state().map_err(anyhow::Error::from)?;
+            active.next_operation_id = active.next_operation_id.max(op_id + 1);
+            active.active_operation = Some((op_id, kind));
+            m.save_active_state(&active).map_err(anyhow::Error::from)
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r);
+        if let Err(err) = persisted {
+            self.sandbox.state.lock().unwrap().busy = false;
+            return Err(err);
+        }
+        Ok(op_id)
     }
 
     async fn handle_clone_project(
@@ -278,16 +330,24 @@ impl Daemon {
         let _guard = self.sandbox.worker_lock.lock().await;
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
-        if self.sandbox.state.lock().unwrap().authenticated.is_none() {
-            bail!("sandbox identity is not authenticated yet; start sandbox before cloning");
-        }
+        let target = {
+            let s = self.sandbox.state.lock().unwrap();
+            let auth = s.authenticated.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("sandbox identity is not authenticated yet; start sandbox before cloning")
+            })?;
+            yori_sandbox::CloneTarget {
+                generation: auth.generation,
+                public_key: auth.public_key.to_string(),
+                udp_addr: auth.udp_addr.clone(),
+            }
+        };
         let mgr = self.sandbox_manager()?;
         let me = self.me.clone();
         let outcome = tokio::task::spawn_blocking(move || {
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
-            mgr.clone_project(Path::new(&host_path), project_name.as_deref()).map_err(anyhow::Error::from)
+            mgr.clone_project(Path::new(&host_path), project_name.as_deref(), &target).map_err(anyhow::Error::from)
         })
         .await??;
         Ok(ServerMsg::Sandbox { id, reply: Reply::Cloned { guest_path: outcome.guest_path, method: outcome.method } })
