@@ -19,6 +19,7 @@ pub mod mounts;
 pub mod paths;
 pub mod protocol;
 pub mod provider;
+mod reset;
 pub mod resources;
 pub mod windows;
 
@@ -285,80 +286,6 @@ impl SandboxManager {
     /// Stop the VM and wipe its mutable disk back to a fresh base-image clone.
     pub fn reset(&self) -> Result<SandboxStatus, SandboxError> {
         self.provider.reset()
-    }
-
-    /// Remove the confirmed stopped generation directory (or recover orphaned
-    /// `gen-*` directories when `active.json` was lost) and clear reset state.
-    pub fn wipe_stopped_generation(&self, expected_generation: Option<u64>) -> Result<SandboxStatus, SandboxError> {
-        let _lock = macos_helper::acquire_instance_lock_in(&self.paths.instance_root())?;
-        let mut state = match self.active_state() {
-            Ok(s) => s,
-            Err(SandboxError::RecoveryRequired(_)) if !self.paths.active_state_file().exists() => {
-                if matches!(expected_generation, Some(g) if g > 0) {
-                    return Err(SandboxError::Config(
-                        "sandbox metadata disappeared before disk wipe; refresh and retry Reset disk".into(),
-                    ));
-                }
-                return self.wipe_orphaned_generations();
-            }
-            Err(err) => return Err(err),
-        };
-        if matches!(expected_generation, Some(0) if state.active_generation.is_some())
-            || matches!(expected_generation, Some(want) if want > 0 && state.active_generation != Some(want))
-        {
-            state.intent = None;
-            state.save(&self.paths.active_state_file())?;
-            return Err(SandboxError::Config(
-                "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
-            ));
-        }
-        let max_gen = instance::find_existing_generations(&self.paths.instance_root()).last().copied().unwrap_or(0);
-        let floor = max_gen.saturating_add(1).max(1);
-        if state.next_generation < floor {
-            state.next_generation = floor;
-            state.save(&self.paths.active_state_file())?;
-        }
-        if let Some(dir) = state.active_dir(&self.paths) {
-            macos_runtime::remove_generation_files(&dir, state.legacy_dir.is_some())?;
-        }
-        if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &state.intent {
-            for &gen_id in sweep_generations {
-                macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
-            }
-        }
-        macos_runtime::clear_reset_state(&mut state);
-        state.save(&self.paths.active_state_file())?;
-        Ok(self.status())
-    }
-
-    fn wipe_orphaned_generations(&self) -> Result<SandboxStatus, SandboxError> {
-        let gens = instance::find_existing_generations(&self.paths.instance_root());
-        let max_gen = gens.last().copied();
-        let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
-        let extra_public_keys = self
-            .orphaned_generation_keys()
-            .into_iter()
-            .filter(|k| primary_key.as_deref() != Some(k.as_str()))
-            .collect();
-        let mut recovery = ActiveState {
-            next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
-            active_generation: max_gen,
-            intent: max_gen.map(|g| LifecycleIntent::Resetting {
-                generation: g,
-                public_key: primary_key,
-                extra_public_keys,
-                sweep_generations: gens.clone(),
-                orphan_only: true,
-            }),
-            ..ActiveState::default()
-        };
-        recovery.save(&self.paths.active_state_file())?;
-        for gen_id in &gens {
-            macos_runtime::remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
-        }
-        macos_runtime::clear_reset_state(&mut recovery);
-        recovery.save(&self.paths.active_state_file())?;
-        Ok(self.status())
     }
 
     /// Re-download and verify the signed base image without touching `disk.img`.

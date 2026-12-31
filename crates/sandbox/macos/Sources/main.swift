@@ -74,6 +74,21 @@ struct YoriVmMain {
 
     private static func acquireVmLock(stateDir: String) -> Int32 {
         let lockPath = stateDir + "/vm.lock"
+        if let raw = ProcessInfo.processInfo.environment["YORI_VM_LOCK_FD"],
+           let inherited = Int32(raw), inherited >= 3 {
+            var fdStat = stat()
+            var pathStat = stat()
+            if fstat(inherited, &fdStat) == 0,
+               stat(lockPath, &pathStat) == 0,
+               fdStat.st_dev == pathStat.st_dev,
+               fdStat.st_ino == pathStat.st_ino,
+               c_flock(inherited, LOCK_EX | LOCK_NB) == 0 {
+                _ = fcntl(inherited, F_SETFD, FD_CLOEXEC)
+                return inherited
+            }
+            Darwin.close(inherited)
+            return -1
+        }
         let fd = Darwin.open(lockPath, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { return -1 }
         if c_flock(fd, LOCK_EX | LOCK_NB) != 0 {

@@ -289,7 +289,6 @@ impl Daemon {
 struct CloneBusyGuard<'a> {
     daemon: &'a Daemon,
 }
-
 impl Drop for CloneBusyGuard<'_> {
     fn drop(&mut self) {
         let mut s = self.daemon.sandbox.state.lock().unwrap();
@@ -297,6 +296,7 @@ impl Drop for CloneBusyGuard<'_> {
         s.lifecycle_rev += 1;
         drop(s);
         self.daemon.sandbox.tell();
+        self.daemon.ensure_supervisor_observer();
     }
 }
 

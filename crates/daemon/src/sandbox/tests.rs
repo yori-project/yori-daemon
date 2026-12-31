@@ -259,3 +259,65 @@ async fn legacy_sandbox_key_is_blocked_without_machine_entry_and_refused_reset_l
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn wipe_stopped_generation_records_completed_outcome_atomically() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-wipe-atom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"disk").unwrap();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        active_operation: Some((7, yori_sandbox::OperationKind::ResetDisk)),
+        ..yori_sandbox::ActiveState::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+
+    let mgr = yori_sandbox::SandboxManager::for_host(paths);
+    let outcome =
+        yori_sandbox::OperationOutcome { id: 7, action: yori_sandbox::OperationKind::ResetDisk, ok: true, error: None };
+    mgr.wipe_stopped_generation_with_outcome(Some(1), Some(outcome.clone())).unwrap();
+    let after = mgr.active_state().unwrap();
+    assert!(after.active_generation.is_none() && after.intent.is_none() && after.active_operation.is_none());
+    assert_eq!(after.last_operation, Some(outcome));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn in_memory_legacy_sandbox_filters_non_loopback_addresses_and_relay() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-inmem-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    let legacy_key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(
+                legacy_key,
+                "Legacy Sandbox",
+                &["127.0.0.1:41234".into(), "10.0.0.5:4710".into()],
+                Gives::Owner,
+                1,
+            )?;
+            let relay = yori_net::relay::RelayAddress::parse("relay.example.org:8443").unwrap();
+            let _ = t.machine_relay_is(&legacy_key, Ok(relay));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    daemon.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(legacy_key);
+    let raw = daemon.store(|t| t.machine(&legacy_key).cloned()).unwrap().unwrap();
+    assert!(!raw.is_sandbox, "persisted flag remains false in trust.json");
+    let info = daemon.machine_info(&raw, None);
+    assert!(info.is_sandbox);
+    assert_eq!(info.addresses, vec!["127.0.0.1:41234".to_string()]);
+    assert!(info.relay.is_none());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -1,0 +1,123 @@
+//! Confirmed stopped-generation wiping and orphaned-generation cleanup with
+//! atomic operation-outcome persistence in `active.json`.
+
+use crate::SandboxManager;
+use crate::instance::{self, ActiveState, LifecycleIntent, OperationOutcome};
+use crate::provider::{SandboxError, SandboxStatus};
+use crate::{macos_helper, macos_runtime};
+
+impl SandboxManager {
+    /// Remove the confirmed stopped generation directory (or recover orphaned
+    /// `gen-*` directories when `active.json` was lost) and clear reset state.
+    pub fn wipe_stopped_generation(&self, expected_generation: Option<u64>) -> Result<SandboxStatus, SandboxError> {
+        self.wipe_stopped_generation_with_outcome(expected_generation, None)
+    }
+
+    /// Same as [`Self::wipe_stopped_generation`], atomically recording `completed`
+    /// and clearing `active_operation` in the same `active.json` write as clearing
+    /// `intent` so a crash immediately afterward never marks the reset failed.
+    pub fn wipe_stopped_generation_with_outcome(
+        &self,
+        expected_generation: Option<u64>,
+        completed: Option<OperationOutcome>,
+    ) -> Result<SandboxStatus, SandboxError> {
+        let _lock = macos_helper::acquire_instance_lock_in(&self.paths.instance_root())?;
+        let Some(mut state) = self.load_state_for_wipe(expected_generation)? else {
+            return self.wipe_orphaned_generations(completed);
+        };
+        if generation_mismatch(expected_generation, state.active_generation) {
+            state.intent = None;
+            state.save(&self.paths.active_state_file())?;
+            return Err(SandboxError::Config(
+                "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
+            ));
+        }
+        self.advance_generation_floor(&mut state)?;
+        self.remove_reset_targets(&state)?;
+        macos_runtime::clear_reset_state(&mut state);
+        apply_completed_outcome(&mut state, completed);
+        state.save(&self.paths.active_state_file())?;
+        Ok(self.status())
+    }
+
+    fn load_state_for_wipe(&self, expected_generation: Option<u64>) -> Result<Option<ActiveState>, SandboxError> {
+        match self.active_state() {
+            Ok(s) => Ok(Some(s)),
+            Err(SandboxError::RecoveryRequired(_)) if !self.paths.active_state_file().exists() => {
+                if matches!(expected_generation, Some(g) if g > 0) {
+                    return Err(SandboxError::Config(
+                        "sandbox metadata disappeared before disk wipe; refresh and retry Reset disk".into(),
+                    ));
+                }
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn advance_generation_floor(&self, state: &mut ActiveState) -> Result<(), SandboxError> {
+        let max_gen = instance::find_existing_generations(&self.paths.instance_root()).last().copied().unwrap_or(0);
+        let floor = max_gen.saturating_add(1).max(1);
+        if state.next_generation < floor {
+            state.next_generation = floor;
+            state.save(&self.paths.active_state_file())?;
+        }
+        Ok(())
+    }
+
+    fn remove_reset_targets(&self, state: &ActiveState) -> Result<(), SandboxError> {
+        if let Some(dir) = state.active_dir(&self.paths) {
+            macos_runtime::remove_generation_files(&dir, state.legacy_dir.is_some())?;
+        }
+        if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &state.intent {
+            for &gen_id in sweep_generations {
+                macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn wipe_orphaned_generations(&self, completed: Option<OperationOutcome>) -> Result<SandboxStatus, SandboxError> {
+        let gens = instance::find_existing_generations(&self.paths.instance_root());
+        let max_gen = gens.last().copied();
+        let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
+        let extra_public_keys = self
+            .orphaned_generation_keys()
+            .into_iter()
+            .filter(|k| primary_key.as_deref() != Some(k.as_str()))
+            .collect();
+        let mut recovery = ActiveState {
+            next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
+            active_generation: max_gen,
+            intent: max_gen.map(|g| LifecycleIntent::Resetting {
+                generation: g,
+                public_key: primary_key,
+                extra_public_keys,
+                sweep_generations: gens.clone(),
+                orphan_only: true,
+            }),
+            ..ActiveState::default()
+        };
+        recovery.save(&self.paths.active_state_file())?;
+        for gen_id in &gens {
+            macos_runtime::remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
+        }
+        macos_runtime::clear_reset_state(&mut recovery);
+        apply_completed_outcome(&mut recovery, completed);
+        recovery.save(&self.paths.active_state_file())?;
+        Ok(self.status())
+    }
+}
+
+fn generation_mismatch(expected: Option<u64>, actual: Option<u64>) -> bool {
+    matches!(expected, Some(0) if actual.is_some())
+        || matches!(expected, Some(want) if want > 0 && actual != Some(want))
+}
+
+fn apply_completed_outcome(state: &mut ActiveState, completed: Option<OperationOutcome>) {
+    if let Some(outcome) = completed {
+        state.active_operation = None;
+        state.next_operation_id = state.next_operation_id.max(outcome.id + 1);
+        state.last_operation = Some(outcome);
+    }
+}

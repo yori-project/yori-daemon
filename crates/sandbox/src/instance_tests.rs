@@ -247,3 +247,25 @@ fn unreadable_legacy_dir_fails_migration_before_writing_internet_config() {
     assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn legacy_identity_without_disk_still_migrates_and_requires_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-sb-leg-id-only-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let app_home = root.join("app-home");
+    let legacy_inst = app_home.join("sandbox").join("default");
+    fs::create_dir_all(&legacy_inst).unwrap();
+    let key = yori_net::DeviceKey::generate().unwrap().public();
+    let id =
+        PersistedSandboxIdentity { generation: 1, public_key: key.to_string(), fingerprint: key.fingerprint().hex() };
+    save_persisted_identity_at(&legacy_inst.join("state.json"), &id).unwrap();
+
+    let paths = SandboxPaths::for_daemon(root.join("yori-home"), Some(app_home), None, Some(root.clone()), None);
+    let mut state = ensure_migrated_state(&paths, |_| false).expect("legacy identity must trigger adoption");
+    assert_eq!(state.legacy_dir, Some(legacy_inst));
+    assert!(matches!(state.load_identity(&paths), IdentityLoad::Valid(v) if v.public_key == key.to_string()));
+    let (cfg, _) = SandboxConfig::load(&paths.config_file());
+    assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
+    assert!(matches!(state.prepare_starting_generation(&paths), Err(SandboxError::RecoveryRequired(_))));
+    let _ = fs::remove_dir_all(&root);
+}

@@ -95,17 +95,32 @@ pub(crate) fn vm_lock_state_in(dir: &Path) -> VmLockState {
     }
 }
 
-/// Exclusive `flock` guard held across destructive generation cleanup so no
-/// supervisor (including an adopted legacy `yori-vm`) can acquire `vm.lock`
-/// while disk or staging files are being removed.
+/// Exclusive `flock` guard held across destructive generation cleanup or
+/// supervisor launch handoff so no concurrent launcher can touch `disk.img`,
+/// `seed/`, or `launch.json` while `vm.lock` is held.
 pub(crate) struct VmLockGuard {
     _file: fs::File,
+    unlock_on_drop: bool,
+}
+
+impl VmLockGuard {
+    #[cfg(unix)]
+    pub(crate) fn raw_fd(&self) -> std::os::unix::io::RawFd {
+        use std::os::unix::io::AsRawFd;
+        self._file.as_raw_fd()
+    }
+
+    /// Drop the parent's descriptor WITHOUT unlocking the underlying open file
+    /// description because a spawned child has already inherited it.
+    pub(crate) fn finish_handoff(mut self) {
+        self.unlock_on_drop = false;
+    }
 }
 
 impl Drop for VmLockGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        {
+        if self.unlock_on_drop {
             use std::os::unix::io::AsRawFd;
             // Unlock explicitly before close so a concurrent sibling-thread fork()
             // between acquire and execve cannot briefly keep the flock alive.
@@ -137,7 +152,7 @@ pub(crate) fn acquire_vm_lock_nonblocking_in(dir: &Path) -> Result<Option<VmLock
             })?;
         // SAFETY: `file` is a valid descriptor; non-blocking exclusive flock fails with EWOULDBLOCK if held.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(VmLockGuard { _file: file }));
+            return Ok(Some(VmLockGuard { _file: file, unlock_on_drop: true }));
         }
         let err = std::io::Error::last_os_error();
         if err.kind() == std::io::ErrorKind::WouldBlock {
@@ -323,6 +338,7 @@ pub(crate) fn spawn_detached_helper(
     helper: &Path,
     launch_path: &Path,
     stderr_log: &Path,
+    vm_lock: Option<VmLockGuard>,
 ) -> Result<SpawnedHelper, SandboxError> {
     let mut err_opts = fs::OpenOptions::new();
     err_opts.create(true).write(true).truncate(true);
@@ -342,11 +358,23 @@ pub(crate) fn spawn_detached_helper(
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // SAFETY: `setsid()` is async-signal-safe and detaches `yori-vm` into
-        // its own session so restarting `yori-daemon` keeps the VM alive.
+        let inherit_fd = vm_lock.as_ref().map(VmLockGuard::raw_fd);
+        if let Some(fd) = inherit_fd {
+            cmd.env("YORI_VM_LOCK_FD", fd.to_string());
+        } else {
+            cmd.env_remove("YORI_VM_LOCK_FD");
+        }
+        // SAFETY: `setsid()` and `fcntl(F_SETFD)` are async-signal-safe. Clearing
+        // `FD_CLOEXEC` only in the child hands the already-held `vm.lock` flock to
+        // `yori-vm` with zero unlocked gap.
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if let Some(fd) = inherit_fd
+                    && libc::fcntl(fd, libc::F_SETFD, 0) == -1
+                {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -355,6 +383,9 @@ pub(crate) fn spawn_detached_helper(
     }
 
     let child = cmd.spawn().map_err(|e| SandboxError::HelperFailed(format!("launch {}: {e}", helper.display())))?;
+    if let Some(guard) = vm_lock {
+        guard.finish_handoff();
+    }
     let pid = child.id();
     Ok(SpawnedHelper {
         pid,

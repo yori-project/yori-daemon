@@ -148,18 +148,23 @@ pub(crate) fn derive_safe_name(path: &Path) -> Result<String, SandboxError> {
     Ok(trimmed.to_string())
 }
 
-/// Pick a unique guest mount name, appending `-2`, `-3`, … on collision.
+/// Pick a unique guest mount name within the 64-byte limit, appending `-2`, `-3`, … on collision.
 pub(crate) fn unique_guest_name(base: &str, existing: &[MountSpec]) -> String {
     if !existing.iter().any(|m| m.guest_name == base) {
         return base.to_string();
     }
+    let with_suffix = |suffix: &str| {
+        let max_base = 64usize.saturating_sub(suffix.len());
+        let stem = base[..base.len().min(max_base)].trim_end_matches('.');
+        format!("{}{suffix}", if stem.is_empty() { "mount" } else { stem })
+    };
     for suffix in 2..=99 {
-        let candidate = format!("{base}-{suffix}");
+        let candidate = with_suffix(&format!("-{suffix}"));
         if !existing.iter().any(|m| m.guest_name == candidate) {
             return candidate;
         }
     }
-    format!("{base}-mount")
+    with_suffix("-mount")
 }
 
 /// Check whether a guest folder name is a single safe path segment.
@@ -197,5 +202,15 @@ mod tests {
         assert!(validate_mount(&MountSpec { host_path: cfg_parent, guest_name: "cfg".into() }, &paths).is_err());
         assert!(validate_mount(&MountSpec { host_path: ok_proj, guest_name: "project".into() }, &paths).is_ok());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unique_guest_name_keeps_64_byte_collisions_within_limit() {
+        let long = "a".repeat(64);
+        let existing = vec![MountSpec { host_path: std::path::PathBuf::from("/tmp/a"), guest_name: long.clone() }];
+        let next = unique_guest_name(&long, &existing);
+        assert!(next.len() <= 64, "got {} bytes: {next}", next.len());
+        assert!(is_safe_guest_name(&next), "must remain a valid guest name: {next}");
+        assert_ne!(next, long);
     }
 }

@@ -366,7 +366,6 @@ impl MacOsVirtualizationProvider {
             SandboxError::UnsupportedPlatform("Apple Virtualization.framework requires macOS on Apple Silicon".into())
         })
     }
-
     fn launch_new_supervisor(
         &self,
         state: &mut ActiveState,
@@ -375,11 +374,13 @@ impl MacOsVirtualizationProvider {
     ) -> Result<SandboxStatus, SandboxError> {
         self.check_cancelled()?;
         let (generation, dir) = state.prepare_starting_generation(&self.paths)?;
+        create_private_dir(&dir)?;
+        let vm_lock = crate::macos_helper::acquire_vm_lock_nonblocking_in(&dir)?;
         let target = LaunchTarget { dir: &dir, generation, config: req.config, host: req.host };
         let (helper, launch_path) = self.prepare_launch(target, req.base_image, on_progress)?;
         self.check_cancelled()?;
         on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
-        let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"))?;
+        let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"), vm_lock)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
         let res = self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT);
         if res.is_ok() {
@@ -389,7 +390,6 @@ impl MacOsVirtualizationProvider {
         }
         res
     }
-
     fn require_running_control_socket(&self) -> Result<(ActiveState, PathBuf, PathBuf), SandboxError> {
         let not_running = || SandboxError::NotRunning("start sandbox before cloning a project".into());
         let state = self.load_state()?;

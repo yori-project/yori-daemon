@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 /// Current schema version of `active.json`.
 pub const ACTIVE_STATE_SCHEMA: u32 = 1;
 
-/// Boot/disk format of a sandbox instance.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum InstanceFormat {
@@ -20,7 +19,6 @@ pub enum InstanceFormat {
     UefiCloud,
 }
 
-/// Long-running sandbox lifecycle action recorded for durable recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OperationKind {
@@ -106,7 +104,6 @@ impl Default for ActiveState {
 }
 
 impl ActiveState {
-    /// Load `active.json` if present, returning `Ok(None)` when genuinely absent.
     pub fn load(path: &Path) -> Result<Option<Self>, SandboxError> {
         let text = match fs::read_to_string(path) {
             Ok(t) => t,
@@ -124,14 +121,12 @@ impl ActiveState {
         Ok(Some(state))
     }
 
-    /// Persist `active.json` atomically (`0600` + parent-dir fsync).
     pub fn save(&self, path: &Path) -> Result<(), SandboxError> {
         let bytes =
             serde_json::to_vec_pretty(self).map_err(|e| SandboxError::Io(format!("encode active.json: {e}")))?;
         atomic_write_private(path, &bytes)
     }
 
-    /// Allocate the next monotonic generation without resetting the counter.
     pub fn allocate_generation(&mut self) -> u64 {
         let generation = self.next_generation.max(1);
         self.next_generation = generation + 1;
@@ -140,12 +135,8 @@ impl ActiveState {
         generation
     }
 
-    /// Directory holding the active generation's disk, socket, and identity.
     pub fn active_dir(&self, paths: &SandboxPaths) -> Option<PathBuf> {
-        if let Some(dir) = &self.legacy_dir {
-            return Some(dir.clone());
-        }
-        self.active_generation.map(|g| paths.generation_dir(g))
+        self.legacy_dir.clone().or_else(|| self.active_generation.map(|g| paths.generation_dir(g)))
     }
 
     /// Load the active generation's identity (`identity.json` or legacy `state.json`).
@@ -304,9 +295,7 @@ pub fn ensure_migrated_state(
     check_no_orphaned_generations(paths)?;
     let legacy_dir = paths.legacy_instance_dir();
     let has_legacy_instance = match legacy_dir.as_deref() {
-        Some(dir) if inspect_path_kind(dir, true)? => {
-            is_legacy_live(dir) || inspect_path_kind(&dir.join("disk.img"), false)?
-        }
+        Some(dir) if inspect_path_kind(dir, true)? => is_legacy_live(dir) || has_legacy_files(dir)?,
         _ => false,
     };
     import_legacy_config_if_needed(paths, has_legacy_instance)?;
@@ -314,6 +303,12 @@ pub fn ensure_migrated_state(
         Some(dir) if has_legacy_instance => adopt_legacy_instance(paths, dir, &active_path),
         _ => Ok(ActiveState::default()),
     }
+}
+
+fn has_legacy_files(dir: &Path) -> Result<bool, SandboxError> {
+    Ok(inspect_path_kind(&dir.join("disk.img"), false)?
+        || inspect_path_kind(&dir.join("state.json"), false)?
+        || inspect_path_kind(&dir.join("identity.json"), false)?)
 }
 
 fn inspect_path_kind(path: &Path, want_dir: bool) -> Result<bool, SandboxError> {

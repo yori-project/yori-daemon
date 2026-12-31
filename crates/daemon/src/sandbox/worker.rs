@@ -5,6 +5,7 @@
 use super::recovery::ProgressRelay;
 use super::reset_state::{
     commit_reset_intent, persist_operation_outcome, persist_operation_reservation, plan_reset_intent,
+    reset_completed_outcome,
 };
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
@@ -60,7 +61,7 @@ impl Daemon {
             OperationKind::Start => self.do_sandbox_start().await,
             OperationKind::Stop => self.do_sandbox_stop().await,
             OperationKind::Restart => self.do_sandbox_restart().await,
-            OperationKind::ResetDisk => self.do_sandbox_reset(expected_generation).await,
+            OperationKind::ResetDisk => self.do_sandbox_reset(op_id, expected_generation).await,
             OperationKind::RepairImage => self.do_sandbox_repair().await,
         };
         let (ok, error) = match result {
@@ -274,7 +275,7 @@ impl Daemon {
         self.do_sandbox_start().await
     }
 
-    async fn do_sandbox_reset(&self, expected_generation: Option<u64>) -> Result<()> {
+    async fn do_sandbox_reset(&self, op_id: u64, expected_generation: Option<u64>) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
@@ -291,8 +292,9 @@ impl Daemon {
         }
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.ensure_sandbox_unsealed()?;
-        let wipe_mgr = mgr.clone();
-        tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(Some(plan.generation.unwrap_or(0))))
+        let outcome = reset_completed_outcome(op_id, save_err.as_ref());
+        let (wipe_mgr, expected) = (mgr.clone(), Some(plan.generation.unwrap_or(0)));
+        tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation_with_outcome(expected, Some(outcome)))
             .await??;
         let mut s = self.sandbox.state.lock().unwrap();
         (s.authenticated, s.auth_failure, s.auth_failed_endpoint) = (None, None, None);
@@ -329,9 +331,7 @@ impl Daemon {
     async fn finish_sandbox_operation(&self, mut outcome: OperationOutcome) {
         let mut persist_err = None;
         if let Ok(mgr) = self.sandbox_manager() {
-            // `worker_lock` is held across this call, so handover cannot seal
-            // until after durable completion is persisted here. If shutdown
-            // sealed and timed out waiting for us, refuse late disk writes.
+            // `worker_lock` stays held here so handover cannot seal before durable completion.
             if let Err(e) = persist_operation_outcome(&mgr, self.me.clone(), outcome.clone()).await {
                 persist_err = Some(format!("could not persist sandbox operation outcome: {e:#}"));
             }
@@ -340,14 +340,11 @@ impl Daemon {
             }
         }
         if let Some(err) = persist_err {
-            outcome.ok = false;
-            outcome.error = Some(err.clone());
+            (outcome.ok, outcome.error) = (false, Some(err.clone()));
             self.record_auth_failure(SandboxPhase::RecoveryRequired, err);
         }
         let mut s = self.sandbox.state.lock().unwrap();
-        s.busy = false;
-        s.progress = None;
-        s.active.active_operation = None;
+        (s.busy, s.progress, s.active.active_operation) = (false, None, None);
         s.active.last_operation = Some(outcome);
         s.lifecycle_rev += 1;
         drop(s);
@@ -392,7 +389,6 @@ struct StartLaunchInput {
     host: HostIdentity,
     preverified_image: Option<BaseImageLayout>,
 }
-
 struct StartEnrollContext<'a> {
     cfg: &'a SandboxConfig,
     host_key: &'a DeviceKey,

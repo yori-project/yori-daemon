@@ -128,7 +128,14 @@ impl Daemon {
                 let res = self
                     .finish_reset_intent(
                         mgr,
-                        ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys, orphan_only },
+                        ResetRecovery {
+                            active,
+                            generation,
+                            public_key,
+                            extra_keys: extra_public_keys,
+                            orphan_only,
+                            reset_op,
+                        },
                     )
                     .await;
                 if let Some((op_id, action)) = reset_op {
@@ -184,7 +191,7 @@ impl Daemon {
     }
 
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
-        let ResetRecovery { active, generation, public_key: key, extra_keys, orphan_only } = reset;
+        let ResetRecovery { active, generation, public_key: key, extra_keys, orphan_only, reset_op } = reset;
         let is_legacy = active.legacy_dir.is_some();
         let active_matches = active.active_generation == Some(generation);
         let orphan_only_sweep = active.active_generation.is_none() && orphan_only;
@@ -223,11 +230,19 @@ impl Daemon {
             }
         }
         let save_err = self.patch_sandbox_enabled(mgr, false).await.err();
+        let completed = reset_op.map(|(op_id, action)| OperationOutcome {
+            id: op_id,
+            action,
+            ok: save_err.is_none(),
+            error: save_err
+                .as_ref()
+                .map(|e| format!("sandbox disk reset completed, but saving enabled=false failed: {e:#}")),
+        });
         // `Some(0)` requires `active_generation == None` under `instance_lock`,
         // preventing an orphan-only sweep from deleting a newer active disk.
         let expected = Some(if active_matches { generation } else { 0 });
         let m = mgr.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation(expected))
+        if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation_with_outcome(expected, completed))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|r| r.map_err(anyhow::Error::from))
@@ -321,6 +336,7 @@ struct ResetRecovery {
     public_key: Option<String>,
     extra_keys: Vec<String>,
     orphan_only: bool,
+    reset_op: Option<(u64, yori_sandbox::OperationKind)>,
 }
 
 fn resolve_persisted_sandbox_key(active: &ActiveState, paths: &SandboxPaths) -> Option<yori_net::PublicKey> {

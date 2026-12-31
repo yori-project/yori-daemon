@@ -297,3 +297,33 @@ fn clone_requires_guest_protocol_v2_even_on_v2_supervisor() {
     crate::macos_runtime::verify_live_clone_reply(&reply, &state, &target, &persisted)
         .expect("guest_protocol 2 must be accepted");
 }
+
+#[cfg(unix)]
+#[test]
+fn spawn_detached_helper_hands_off_vm_lock_without_unlocked_gap() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-vm-lock-handoff-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let helper = root.join("fake-helper.sh");
+    fs::write(&helper, "#!/bin/sh\nsleep 2\n").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    let launch = root.join("launch.json");
+    fs::write(&launch, "{}").unwrap();
+
+    let guard = crate::macos_helper::acquire_vm_lock_nonblocking_in(&root).unwrap().expect("lock acquired");
+    let spawned =
+        crate::macos_helper::spawn_detached_helper(&helper, &launch, &root.join("startup.err"), Some(guard)).unwrap();
+    assert_eq!(
+        crate::macos_helper::vm_lock_state_in(&root),
+        crate::macos_helper::VmLockState::Held,
+        "child must keep vm.lock continuously held after parent handoff"
+    );
+    spawned.terminate_if_running();
+    assert_eq!(
+        crate::macos_helper::vm_lock_state_in(&root),
+        crate::macos_helper::VmLockState::Unlocked,
+        "vm.lock must release once child terminates"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

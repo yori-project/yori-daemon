@@ -92,6 +92,8 @@ final class TcpNat: @unchecked Sendable {
                 enqueueHostWrite(flow: flow, bytes: payload)
             }
             _ = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
+        } else if seq != flow.guestNextSeq && (flags & TcpWire.flagFin) == 0 {
+            _ = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
         }
         let finSeq = seq &+ UInt32(payload.count)
         if (flags & TcpWire.flagFin) != 0 {

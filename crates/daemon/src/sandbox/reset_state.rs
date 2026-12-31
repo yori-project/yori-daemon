@@ -192,6 +192,15 @@ impl Daemon {
     }
 }
 
+pub(super) fn reset_completed_outcome(op_id: u64, save_err: Option<&anyhow::Error>) -> OperationOutcome {
+    OperationOutcome {
+        id: op_id,
+        action: yori_sandbox::OperationKind::ResetDisk,
+        ok: save_err.is_none(),
+        error: save_err.map(|e| format!("sandbox disk reset, but saving enabled=false failed: {e:#}")),
+    }
+}
+
 pub(super) fn commit_reset_intent(mgr: &SandboxManager, plan: &PlannedReset) -> Result<()> {
     if let Some(state) = &plan.state_to_commit {
         mgr.save_active_state(state).map_err(anyhow::Error::from)?;
