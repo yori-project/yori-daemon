@@ -177,10 +177,17 @@ class GitBundleCloneLimitTests(unittest.TestCase):
             self.assertFalse(os.path.exists(dest_fail))
             self.assertEqual([n for n in os.listdir(tmp) if "dest-fail" in n], [])
 
+            # Pre-existing sibling with predictable name must never be touched.
+            untouched = os.path.join(tmp, f"dest-ok.yori-clone-{os.getpid()}")
+            os.makedirs(untouched)
+            with open(os.path.join(untouched, "keep.txt"), "w", encoding="utf-8") as f:
+                f.write("keep")
+
             dest_ok = os.path.join(tmp, "dest-ok")
             res_ok = vsock._clone_git_bundle(bundle, dest_ok, run_local, max_expanded=1_000_000)
             self.assertTrue(res_ok["ok"], res_ok)
             self.assertTrue(os.path.isfile(os.path.join(dest_ok, "big.bin")))
+            self.assertTrue(os.path.isfile(os.path.join(untouched, "keep.txt")))
         self.assertIsNone(vsock.parse_meminfo_kib("MemFree: 1234 kB\n"))
 
 

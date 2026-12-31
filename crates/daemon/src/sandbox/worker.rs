@@ -41,7 +41,13 @@ impl Daemon {
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
-            let mut active = m.active_state().map_err(anyhow::Error::from)?;
+            let mut active = match m.active_state() {
+                Ok(a) => a,
+                Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::ResetDisk => {
+                    return Ok(());
+                }
+                Err(err) => return Err(anyhow::Error::from(err)),
+            };
             active.next_operation_id = active.next_operation_id.max(op_id + 1);
             active.active_operation = Some((op_id, kind));
             m.save_active_state(&active).map_err(anyhow::Error::from)
@@ -255,11 +261,11 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let (generation, is_legacy, old_key) = record_reset_intent(&mgr)?;
+        let (generation, is_legacy, old_keys) = super::recovery::record_reset_intent(&mgr)?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Resetting, "Resetting sandbox disk…"));
         let stop_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
-        if let Some(key) = old_key {
+        for key in old_keys {
             self.forget_sandbox_machine(key, is_legacy).await?;
         }
         self.ensure_sandbox_unsealed()?;
@@ -358,26 +364,6 @@ async fn persist_operation_outcome(mgr: &Arc<SandboxManager>, outcome: Operation
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r)
-}
-
-fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, bool, Option<PublicKey>)> {
-    let mut active = match mgr.active_state() {
-        Ok(a) => a,
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) => return Ok((None, false, None)),
-        Err(err) => return Err(anyhow::Error::from(err)),
-    };
-    let generation = active.active_generation;
-    let is_legacy = active.legacy_dir.is_some();
-    let old_key = persisted_key(&active, mgr.paths())
-        .ok()
-        .flatten()
-        .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
-    if let Some(gen_id) = generation {
-        active.intent =
-            Some(LifecycleIntent::Resetting { generation: gen_id, public_key: old_key.map(|k| k.to_string()) });
-        mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
-    }
-    Ok((generation, is_legacy, old_key))
 }
 
 #[derive(Clone, Copy)]

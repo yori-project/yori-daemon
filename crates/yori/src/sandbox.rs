@@ -190,13 +190,17 @@ fn print_human(state: &State) {
     if let Some(gen_id) = state.generation {
         println!("gen:     {gen_id}");
     }
+    let net_summary = match state.effective_network {
+        Some(live) if live != state.config.network => {
+            format!("{} (pending: {})", network_word(live), network_word(state.config.network))
+        }
+        Some(live) => network_word(live).to_string(),
+        None => network_word(state.config.network).to_string(),
+    };
     let res_summary = format_resource_summary(state);
     println!(
         "policy:  network={} resources={} disk={}GiB rosetta={}",
-        network_word(state.config.network),
-        res_summary,
-        state.config.disk_gib,
-        state.config.rosetta,
+        net_summary, res_summary, state.config.disk_gib, state.config.rosetta,
     );
     print_optional_fields(state);
     for m in &state.config.mounts {
@@ -214,15 +218,28 @@ fn format_resource_summary(state: &State) -> String {
             _ => "manual (legacy supervisor)".into(),
         };
     }
-    match (state.config.resource_mode, state.target_memory_mib) {
-        (ResourceMode::Auto, Some(target)) => format!(
-            "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
-            state.effective_cpus, state.effective_memory_mib, target
-        ),
-        (ResourceMode::Auto, None) => {
-            format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
-        }
-        _ => format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib),
+    if state.config.resource_mode == ResourceMode::Auto {
+        return match state.target_memory_mib {
+            Some(target) => format!(
+                "auto (up to {} vCPUs, {}MiB RAM, target {}MiB)",
+                state.effective_cpus, state.effective_memory_mib, target
+            ),
+            None => format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib),
+        };
+    }
+    format_manual_resources(state)
+}
+
+fn format_manual_resources(state: &State) -> String {
+    let live_differs = state.phase == Phase::Running
+        && (state.effective_cpus != state.config.cpus || state.effective_memory_mib != state.config.memory_mib);
+    if live_differs {
+        format!(
+            "{} vCPUs, {}MiB RAM (pending: manual {} vCPUs, {}MiB RAM)",
+            state.effective_cpus, state.effective_memory_mib, state.config.cpus, state.config.memory_mib
+        )
+    } else {
+        format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
     }
 }
 

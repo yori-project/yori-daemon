@@ -165,14 +165,13 @@ pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), Sand
         SandboxError::Io(format!("rename to {}: {e}", path.display()))
     })?;
     if let Some(parent) = path.parent() {
-        sync_dir(parent);
+        sync_dir(parent)?;
     }
     Ok(())
 }
 
-/// Best-effort directory `fsync` after atomic rename so metadata reaches disk.
-pub(crate) fn sync_dir(dir: &Path) {
-    if let Ok(handle) = fs::File::open(dir) {
-        let _ = handle.sync_all();
-    }
+/// Sync parent directory metadata after atomic rename so durable state reaches disk.
+pub(crate) fn sync_dir(dir: &Path) -> Result<(), SandboxError> {
+    let handle = fs::File::open(dir).map_err(|e| SandboxError::Io(format!("open dir {}: {e}", dir.display())))?;
+    handle.sync_all().map_err(|e| SandboxError::Io(format!("sync dir {}: {e}", dir.display())))
 }

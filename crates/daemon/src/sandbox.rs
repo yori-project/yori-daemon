@@ -112,15 +112,29 @@ impl Sandbox {
         }
     }
 
-    /// Fence all durable sandbox mutations and late worker commits during handover.
+    /// Fence all durable sandbox mutations and late worker commits during handover or shutdown.
     pub(crate) fn seal(&self) {
-        self.state.lock().unwrap().sealed = true;
+        let mgr = {
+            let mut s = self.state.lock().unwrap();
+            s.sealed = true;
+            s.manager.clone()
+        };
+        if let Some(m) = mgr {
+            m.cancel_in_flight();
+        }
         *self.observer.lock().unwrap() = None;
     }
 
     /// Resume sandbox mutations if a handover failed after sealing.
     pub(crate) fn unseal(&self) {
-        self.state.lock().unwrap().sealed = false;
+        let mgr = {
+            let mut s = self.state.lock().unwrap();
+            s.sealed = false;
+            s.manager.clone()
+        };
+        if let Some(m) = mgr {
+            m.reset_cancellation();
+        }
     }
 
     pub(crate) fn is_sealed(&self) -> bool {

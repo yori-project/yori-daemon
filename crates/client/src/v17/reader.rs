@@ -87,7 +87,7 @@ fn on_channel_0(link: &Arc<Link>, core: &Core, msg: ServerMsg) {
         return;
     }
     if let ServerMsg::Sandbox { id: 0, reply: yori_proto::sandbox::Reply::State(state) } = msg {
-        core.sandbox_told(*state);
+        core.sandbox_told(link, *state);
         return;
     }
     // Another machine's words, made safe as they come in.

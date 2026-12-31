@@ -118,7 +118,16 @@ pub(super) fn persisted_key(active: &ActiveState, paths: &SandboxPaths) -> Resul
 
 pub(super) fn check_existing_disk_identity(active: &ActiveState, paths: &SandboxPaths) -> Result<()> {
     let Some(dir) = active.active_dir(paths) else { return Ok(()) };
-    if matches!(active.intent, Some(LifecycleIntent::Starting { .. })) || !SandboxPaths::disk_image_in(&dir).is_file() {
+    if !SandboxPaths::disk_image_in(&dir).is_file() {
+        return Ok(());
+    }
+    let fresh_first_boot = active.enrolled_public_key.is_none()
+        && matches!(
+            active.intent,
+            Some(LifecycleIntent::Starting { generation, fresh_generation: true })
+            if active.active_generation == Some(generation)
+        );
+    if fresh_first_boot {
         return Ok(());
     }
     match active.load_identity(paths) {

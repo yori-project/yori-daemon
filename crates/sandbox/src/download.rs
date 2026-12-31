@@ -14,6 +14,7 @@ use crate::provider::{SandboxError, SandboxProgress};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
@@ -31,6 +32,7 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 struct DownloadCtx<'a> {
     agent: &'a ureq::Agent,
     base: &'a str,
+    cancelled: &'a AtomicBool,
     on_progress: &'a mut dyn FnMut(SandboxProgress),
 }
 
@@ -55,6 +57,18 @@ pub fn download_signed_image_with_progress(
     image_dir: &Path,
     on_progress: &mut dyn FnMut(SandboxProgress),
 ) -> Result<BaseImageLayout, SandboxError> {
+    let never = AtomicBool::new(false);
+    download_signed_image_cancellable(image_dir, &never, on_progress)
+}
+
+/// Cancellable variant used by the daemon so shutdown or handover immediately
+/// aborts in-flight image downloads before publishing.
+pub(crate) fn download_signed_image_cancellable(
+    image_dir: &Path,
+    cancelled: &AtomicBool,
+    on_progress: &mut dyn FnMut(SandboxProgress),
+) -> Result<BaseImageLayout, SandboxError> {
+    check_cancelled(cancelled)?;
     let base = std::env::var(IMAGE_BASE_URL_ENV)
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -64,6 +78,7 @@ pub fn download_signed_image_with_progress(
     let agent = build_https_agent();
     on_progress(SandboxProgress::indeterminate("Checking signed sandbox image manifest…"));
     let verified = fetch_verified_manifest(&agent, base)?;
+    check_cancelled(cancelled)?;
 
     let parent = image_dir.parent().unwrap_or(image_dir);
     fs::create_dir_all(parent).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", parent.display())))?;
@@ -71,12 +86,19 @@ pub fn download_signed_image_with_progress(
     let _ = fs::remove_dir_all(&staging);
     create_private_dir(&staging)?;
 
-    let mut ctx = DownloadCtx { agent: &agent, base, on_progress };
+    let mut ctx = DownloadCtx { agent: &agent, base, cancelled, on_progress };
     let res = stage_and_publish(&mut ctx, &verified, &staging, image_dir);
     if res.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
     res
+}
+
+fn check_cancelled(cancelled: &AtomicBool) -> Result<(), SandboxError> {
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()));
+    }
+    Ok(())
 }
 
 fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
@@ -160,6 +182,7 @@ fn stage_and_publish(
         .map_err(|e| SandboxError::Io(format!("write manifest: {e}")))?;
     fs::write(staging.join(IMAGE_MANIFEST_SIG_FILE), &verified.raw_sig)
         .map_err(|e| SandboxError::Io(format!("write manifest signature: {e}")))?;
+    check_cancelled(ctx.cancelled)?;
     publish_staging_dir(staging, image_dir)
 }
 
@@ -191,7 +214,7 @@ pub(crate) fn recover_interrupted_image_publish(image_dir: &Path) {
     if !image_dir.exists() && backup.is_dir() && ensure_safe_image_target(&backup).is_ok() {
         let _ = fs::rename(&backup, image_dir);
         if let Some(parent) = image_dir.parent() {
-            crate::config::sync_dir(parent);
+            let _ = crate::config::sync_dir(parent);
         }
     }
 }
@@ -211,7 +234,7 @@ fn publish_staging_dir(staging: &Path, image_dir: &Path) -> Result<BaseImageLayo
         }
         return Err(SandboxError::Io(format!("publish sandbox image: {e}")));
     }
-    sync_parent_dir(image_dir);
+    sync_parent_dir(image_dir)?;
     if had_existing && ensure_safe_image_target(&backup).is_ok() {
         let _ = fs::remove_dir_all(&backup);
     }
@@ -232,14 +255,15 @@ fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool
     }
     ensure_safe_image_target(image_dir)?;
     fs::rename(image_dir, backup).map_err(|e| SandboxError::Io(format!("backup existing image dir: {e}")))?;
-    sync_parent_dir(image_dir);
+    sync_parent_dir(image_dir)?;
     Ok(true)
 }
 
-fn sync_parent_dir(path: &Path) {
+fn sync_parent_dir(path: &Path) -> Result<(), SandboxError> {
     if let Some(parent) = path.parent() {
-        crate::config::sync_dir(parent);
+        crate::config::sync_dir(parent)?;
     }
+    Ok(())
 }
 
 fn build_https_agent() -> ureq::Agent {
@@ -286,6 +310,7 @@ fn fetch_to_file(ctx: &mut DownloadCtx<'_>, url: &str, dest: &Path, label: &str)
     let mut buf = [0u8; 64 * 1024];
     let (mut total, mut last_bytes, mut last_emit) = (0u64, 0u64, Instant::now());
     loop {
+        check_cancelled(ctx.cancelled)?;
         let n = reader.read(&mut buf).map_err(|e| SandboxError::ImageMissing(format!("read {url}: {e}")))?;
         if n == 0 {
             break;

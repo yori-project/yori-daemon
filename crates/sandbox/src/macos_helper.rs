@@ -171,22 +171,87 @@ pub(crate) fn spawn_detached_helper(helper: &Path, launch_path: &Path) -> Result
     Ok(())
 }
 
-/// Package a host project directory into either a `git bundle` (preserving full
-/// git history cleanly) or a `.tar.gz` archive (for plain folders), enforcing
-/// [`MAX_CLONE_ARCHIVE_BYTES`] incrementally while streaming child stdout so
-/// oversized repos/worktrees never fill host disk.
+/// Open a canonicalized, validated project source directory with `O_NOFOLLOW`
+/// and `O_DIRECTORY` on Unix, verifying that the opened file descriptor still
+/// resolves to `canonical` (preventing TOCTOU symlink swaps before export).
+pub(crate) fn open_verified_source_dir(canonical: &Path) -> Result<fs::File, SandboxError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(canonical)
+            .map_err(|e| SandboxError::Config(format!("open source folder {}: {e}", canonical.display())))?;
+        let actual = fd_real_path(&file)?;
+        if actual != canonical {
+            return Err(SandboxError::Config(format!(
+                "source folder {} changed during validation; refusing to clone",
+                canonical.display()
+            )));
+        }
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::File::open(canonical)
+            .map_err(|e| SandboxError::Config(format!("open source folder {}: {e}", canonical.display())))
+    }
+}
+
+#[cfg(unix)]
+fn fd_real_path(file: &fs::File) -> Result<PathBuf, SandboxError> {
+    use std::os::unix::io::AsRawFd;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut buf = [0u8; libc::PATH_MAX as usize];
+        // SAFETY: `F_GETPATH` writes a NUL-terminated path into `buf` of size `PATH_MAX`.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == -1 {
+            return Err(SandboxError::Io(format!("resolve source fd path: {}", std::io::Error::last_os_error())));
+        }
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let path = std::ffi::OsStr::from_bytes(&buf[..len]);
+        return fs::canonicalize(Path::new(path))
+            .map_err(|e| SandboxError::Io(format!("canonicalize source fd path: {e}")));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+        fs::canonicalize(&link).map_err(|e| SandboxError::Io(format!("resolve source fd path: {e}")))
+    }
+}
+
+#[cfg(unix)]
+fn dir_has_git(dir: &fs::File) -> bool {
+    use std::os::unix::io::AsRawFd;
+    let name = c".git";
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `dir` is a valid directory fd and `name` is a static NUL-terminated C string.
+    unsafe { libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) == 0 }
+}
+
+/// Package a verified host project directory handle into either a `git bundle`
+/// (preserving full git history cleanly) or a `.tar.gz` archive (for plain
+/// folders), enforcing [`MAX_CLONE_ARCHIVE_BYTES`] incrementally while
+/// streaming child stdout so oversized repos/worktrees never fill host disk.
 pub(crate) fn package_host_project(
+    source_dir: &fs::File,
     host_folder: &Path,
     staging_dir: &Path,
     project_name: &str,
 ) -> Result<(PathBuf, bool), SandboxError> {
     let seq = CLONE_SEQ.fetch_add(1, Ordering::Relaxed);
     let stamp = format!("{}-{seq}", std::process::id());
-    if host_folder.join(".git").exists() {
+    #[cfg(unix)]
+    let is_git = dir_has_git(source_dir);
+    #[cfg(not(unix))]
+    let is_git = host_folder.join(".git").exists();
+    if is_git {
         let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
         let mut cmd = Command::new("git");
-        cmd.arg("-C").arg(host_folder).args(["bundle", "create", "-", "--all"]);
-        stream_command_bounded(&mut cmd, &bundle, MAX_CLONE_ARCHIVE_BYTES).map_err(|e| match e {
+        cmd.args(["bundle", "create", "-", "--all"]);
+        stream_command_bounded(&mut cmd, Some(source_dir), &bundle, MAX_CLONE_ARCHIVE_BYTES).map_err(|e| match e {
             SandboxError::Config(_) => e,
             other => SandboxError::Io(format!(
                 "git bundle failed for '{}' (make at least one commit before cloning into sandbox): {other}",
@@ -198,19 +263,40 @@ pub(crate) fn package_host_project(
 
     let archive = staging_dir.join(format!("{project_name}-{stamp}.tar.gz"));
     let mut cmd = Command::new("tar");
-    cmd.args(["-czf", "-", "-C"]).arg(host_folder).arg(".");
-    stream_command_bounded(&mut cmd, &archive, MAX_CLONE_ARCHIVE_BYTES)?;
+    cmd.args(["-czf", "-", "."]);
+    stream_command_bounded(&mut cmd, Some(source_dir), &archive, MAX_CLONE_ARCHIVE_BYTES)?;
     Ok((archive, false))
 }
 
-fn stream_command_bounded(cmd: &mut Command, dst: &Path, limit: u64) -> Result<(), SandboxError> {
+fn stream_command_bounded(
+    cmd: &mut Command,
+    work_dir: Option<&fs::File>,
+    dst: &Path,
+    limit: u64,
+) -> Result<(), SandboxError> {
     #[cfg(unix)]
     {
+        use std::os::unix::io::AsRawFd;
         use std::os::unix::process::CommandExt;
         // Isolate archive helper and child processes (e.g. `git-pack-objects`)
         // into their own process group so aborting terminates the entire tree.
         cmd.process_group(0);
+        if let Some(dir) = work_dir {
+            let dir_fd = dir.as_raw_fd();
+            // SAFETY: `fchdir` is async-signal-safe and binds the child to the
+            // already-opened verified source directory fd without re-resolving paths.
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::fchdir(dir_fd) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
     }
+    #[cfg(not(unix))]
+    let _ = work_dir;
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -296,7 +382,7 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "(sleep 30) & yes 0123456789abcdef"]);
         let start = std::time::Instant::now();
-        let err = stream_command_bounded(&mut cmd, &dst, 1024).expect_err("must reject oversized stream");
+        let err = stream_command_bounded(&mut cmd, None, &dst, 1024).expect_err("must reject oversized stream");
         assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
         assert!(start.elapsed() < Duration::from_secs(5), "hung waiting for child stderr");
         assert!(!dst.exists(), "partial output must be removed");

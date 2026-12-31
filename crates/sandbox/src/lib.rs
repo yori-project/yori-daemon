@@ -66,28 +66,37 @@ pub fn host_recipe() -> RecipeKind {
 
 /// Construct the platform-appropriate [`SandboxProvider`] for the current host.
 pub fn host_provider(paths: SandboxPaths) -> Box<dyn SandboxProvider> {
+    host_provider_with_cancel(paths, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)))
+}
+
+fn host_provider_with_cancel(
+    paths: SandboxPaths,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Box<dyn SandboxProvider> {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        Box::new(macos::MacOsVirtualizationProvider::new(paths))
+        Box::new(macos::MacOsVirtualizationProvider::with_cancelled(paths, cancelled))
     }
     #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
     {
-        let _ = paths;
+        let _ = (paths, cancelled);
         Box::new(linux::UnsupportedProvider::new(RecipeKind::Unsupported(
             "Apple Silicon (arm64) is required for Mac Sandbox",
         )))
     }
     #[cfg(target_os = "linux")]
     {
+        let _ = cancelled;
         Box::new(linux::LinuxSandboxProvider::new(paths))
     }
     #[cfg(target_os = "windows")]
     {
+        let _ = cancelled;
         Box::new(windows::WindowsSandboxProvider::new(paths))
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        let _ = paths;
+        let _ = (paths, cancelled);
         Box::new(linux::UnsupportedProvider::new(host_recipe()))
     }
 }
@@ -97,18 +106,45 @@ pub fn host_provider(paths: SandboxPaths) -> Box<dyn SandboxProvider> {
 pub struct SandboxManager {
     paths: SandboxPaths,
     provider: Box<dyn SandboxProvider>,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl SandboxManager {
     /// Build a manager backed by the current host's recipe.
     pub fn for_host(paths: SandboxPaths) -> Self {
-        let provider = host_provider(paths.clone());
-        Self { paths, provider }
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let provider = host_provider_with_cancel(paths.clone(), cancelled.clone());
+        Self { paths, provider, cancelled }
     }
 
     /// Build a manager backed by a custom [`SandboxProvider`] (for tests).
     pub fn with_provider(paths: SandboxPaths, provider: Box<dyn SandboxProvider>) -> Self {
-        Self { paths, provider }
+        Self { paths, provider, cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)) }
+    }
+
+    /// Signal any in-flight blocking download or launch to abort promptly.
+    pub fn cancel_in_flight(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Clear cancellation if a handover was refused and the daemon continues.
+    pub fn reset_cancellation(&self) {
+        self.cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Collect any persisted public keys found inside orphaned `gen-*`
+    /// directories so recovery reset can retire their `trust.json` entries.
+    pub fn orphaned_generation_keys(&self) -> Vec<String> {
+        instance::find_existing_generations(&self.paths.instance_root())
+            .into_iter()
+            .filter_map(|gen_id| {
+                let id_path = self.paths.generation_dir(gen_id).join("identity.json");
+                match load_persisted_identity_at(&id_path) {
+                    IdentityLoad::Valid(id) => Some(id.public_key),
+                    IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
+                }
+            })
+            .collect()
     }
 
     /// The recipe backing this manager.

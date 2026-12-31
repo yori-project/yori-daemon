@@ -211,7 +211,6 @@ def _dir_size_bytes(root: str, limit: int) -> int | None:
                 return None
     return total
 
-
 def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int) -> int | None:
     res = run_as_yori(["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], capture=True)
     if res.returncode != 0:
@@ -235,10 +234,13 @@ def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expande
         return res.stderr.strip() or "git checkout failed"
     return "expanded git checkout exceeds 2 GiB limit" if _dir_size_bytes(staging, max_expanded) is None else None
 
-
-def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, max_expanded: int = MAX_CLONE_BYTES) -> dict:
-    staging = f"{dest}.yori-clone-{os.getpid()}"
-    shutil.rmtree(staging, ignore_errors=True)
+def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.struct_passwd | None = None, max_expanded: int = MAX_CLONE_BYTES) -> dict:
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, exist_ok=True)
+    staging_root = tempfile.mkdtemp(prefix=".yori-clone-", dir=parent)
+    if pw is not None:
+        os.chown(staging_root, pw.pw_uid, pw.pw_gid)
+    staging = os.path.join(staging_root, "repo")
     try:
         res = run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], capture=True)
         if res.returncode != 0:
@@ -251,7 +253,7 @@ def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, max_expan
     except OSError as exc:
         return {"ok": False, "error": f"git clone failed: {exc}"}
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(staging_root, ignore_errors=True)
 
 
 def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:
@@ -265,7 +267,7 @@ def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -
     os.chmod(tmp_path, 0o644)
     if not is_git:
         return _unpack_project_archive(tmp_path, dest, pw, runtime.run_as_yori)
-    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori)
+    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori, pw=pw)
 
 
 def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -> tuple[str, bytes]:

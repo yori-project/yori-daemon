@@ -170,6 +170,9 @@ jobs:
           mkdir -p out
           arch="$YORI_SERVER_ARCHES"
           cp "target/$arch-unknown-linux-musl/release/yori" "out/yori-linux-$arch"
+          if [ "$arch" = aarch64 ]; then
+            tar -czf out/yori-sandbox-guest.tar.gz -C crates/sandbox/guest build-image.sh yori-sandbox-init yori_sandbox_vsock.py
+          fi
           if [ "$arch" != x86_64 ]; then exit 0; fi
           # The x86_64 build runs here: a tag's must say the tagged
           # version and this commit.
@@ -456,6 +459,7 @@ jobs:
             dist/yori-linux-aarch64
             dist/yori-macos-aarch64
             dist/yori-vm-macos-aarch64
+            dist/yori-sandbox-guest.tar.gz
             dist/yori-browser-tools-linux-x86_64.tar.zst
             dist/yori-browser-tools-linux-aarch64.tar.zst
             dist/yori-browser-tools-macos-aarch64.tar.zst

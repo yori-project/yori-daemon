@@ -98,6 +98,7 @@ pub(super) async fn serve(
             _ = daemon.handed_over() => Ok(()),
             // Stopped, even if a restart in place was asked for meanwhile.
             () = stopping.stopped() => {
+                daemon.shutdown_sandbox().await;
                 daemon.shutdown_mic().await;
                 return Ok(());
             }

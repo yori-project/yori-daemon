@@ -161,11 +161,28 @@ Capability: `sandbox` (registered in `yori-schema`, generated into
   - `SandboxAction = 712` (`Start | Stop | Restart | ResetDisk | RepairImage`, answers `SandboxAccepted { operation_id }`)
   - `SandboxAddMount = 713` / `SandboxRemoveMount = 714` (answers `SandboxState`)
   - `SandboxCloneProject = 715` (answers `SandboxCloned { guest_path, method }`)
+  - `SandboxPatchConfig = 716` (atomically applies partial updates under the daemon's config lock; answers `SandboxState`)
 - `FromDaemon` (`710..719`):
   - `SandboxState = 710` (structured `recipe`, `supported`, `missing_prerequisites`,
     `phase`, `format`, `generation`, `config`, `effective_network`,
     `restart_needed`, `verified_key`, `fingerprint`, `udp_addr`, `busy`,
     `active_operation`, `progress` with enum `stage` + `done_bytes`/`total_bytes`,
-    `last_operation`, `problems[]` with structured error codes + details)
+    `last_operation`, `problems[]`, `effective_cpus`, `effective_memory_mib`,
+    `target_memory_mib`, `state_rev`)
   - `SandboxAccepted = 711`
   - `SandboxCloned = 712`
+
+## Compatibility and Lockstep Release Contract
+
+- **Wire compatibility (major 1):** Every protocol addition (`MachineInfo.is_sandbox = 12`,
+  `m1/sandbox.proto` messages `710..716`, and capability `sandbox`) is strictly
+  additive within major 1 (`yori-schema check` against `v0.2.6`). Older clients
+  ignoring unknown protobuf fields continue to speak major 1 with a `0.2.7+`
+  daemon; a `0.2.7+` client talking to an older daemon sees capability `sandbox`
+  absent, receives `Error::Unsupported`, and retries automatically on reconnect
+  after daemon upgrade.
+- **Rust crate evolution (`0.2.7`):** Following prior `0.2.x` joint releases
+  (`0.2.2`–`0.2.6`), adding `is_sandbox` to `MachineInfo` / `Machine` and the
+  `Sandbox` message variants ships in lockstep across `yori-proto`, `yori-net`,
+  `yori-client`, `yori-daemon`, and `yori` at `0.2.7`. `yori` pins the `0.2.7`
+  crates in `Cargo.toml` / `Cargo.lock` once `yori-daemon` `0.2.7` publishes.

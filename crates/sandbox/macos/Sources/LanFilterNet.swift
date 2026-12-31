@@ -238,11 +238,13 @@ final class LanFilterNet: @unchecked Sendable {
                 addr.sin_family = sa_family_t(AF_INET)
                 addr.sin_port = UInt16(53).bigEndian
                 addr.sin_addr = in_addr(s_addr: inet_addr(server))
-                let sent = withUnsafePointer(to: &addr) {
+                let connected = withUnsafePointer(to: &addr) {
                     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                        Darwin.sendto(fd, query, query.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
                     }
                 }
+                if connected != 0 { continue }
+                let sent = Darwin.send(fd, query, query.count, 0)
                 if sent <= 0 { continue }
                 var resp = [UInt8](repeating: 0, count: 4096)
                 let n = Darwin.recv(fd, &resp, resp.count, 0)
@@ -277,6 +279,22 @@ final class LanFilterNet: @unchecked Sendable {
             guard fd >= 0 else { return }
             let flags = fcntl(fd, F_GETFL, 0)
             _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+            var peerAddr = sockaddr_in()
+            peerAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            peerAddr.sin_family = sa_family_t(AF_INET)
+            peerAddr.sin_port = dstPort.bigEndian
+            peerAddr.sin_addr = in_addr(s_addr: dstIp.bigEndian)
+            // Connect the UDP socket to the validated destination so the kernel
+            // drops any datagrams from unrelated or blocked peers.
+            let connected = withUnsafePointer(to: &peerAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard connected == 0 else {
+                Darwin.close(fd)
+                return
+            }
             let created = UdpFlow(fd: fd)
             let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             created.source = src
@@ -293,16 +311,7 @@ final class LanFilterNet: @unchecked Sendable {
             udpFlows[key] = created
             flow = created
         }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = dstPort.bigEndian
-        addr.sin_addr = in_addr(s_addr: dstIp.bigEndian)
-        _ = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.sendto(flow.fd, body, body.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
+        _ = Darwin.send(flow.fd, body, body.count, 0)
     }
 
     private func pruneStaleUdp() {

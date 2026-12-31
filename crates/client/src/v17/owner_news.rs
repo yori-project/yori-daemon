@@ -34,7 +34,7 @@ impl Default for OwnerNews {
             home_relay: watch::channel(None).0,
             direct_paths: watch::channel(crate::DirectPaths::On).0,
             setup: watch::channel(None).0,
-            sandbox: watch::channel(None).0,
+            sandbox: super::sandbox::Told::default(),
         }
     }
 }

@@ -3,14 +3,35 @@
 
 use super::{Core, Link, speech::Speech};
 use crate::{Client, Error, Runtime, peer_text};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::watch;
 use yori_net::name::shown_lines;
 use yori_proto::sandbox::{Ask, Config, ConfigPatch, Mount, OperationKind, OperationOutcome, Progress, Reply, State};
 use yori_proto::{ClientMsg, Refusal, ServerMsg, capability};
 
-/// The latest sandbox snapshot; none before the first.
-pub(super) type Told = watch::Sender<Option<Arc<State>>>;
+/// Live sandbox state stream plus per-link revision tracking so daemon
+/// reconnects reset daemon-side revision tracking, reject stale messages from
+/// superseded links, and expose strictly monotonic client-side `state_rev`.
+pub(super) struct Told {
+    tx: watch::Sender<Option<Arc<State>>>,
+    rev: Mutex<(Weak<Link>, u64, u64)>,
+}
+
+impl Default for Told {
+    fn default() -> Self {
+        Self { tx: watch::channel(None).0, rev: Mutex::new((Weak::new(), 0, 0)) }
+    }
+}
+
+impl Told {
+    pub(super) fn subscribe(&self) -> watch::Receiver<Option<Arc<State>>> {
+        self.tx.subscribe()
+    }
+
+    pub(super) fn receiver_count(&self) -> usize {
+        self.tx.receiver_count()
+    }
+}
 
 /// Outcome of cloning a host project folder into the running sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +53,7 @@ impl Client {
     pub async fn watch_sandbox(&self) -> Result<SandboxNews, Error> {
         let core = self.core.clone();
         let told = core.news.sandbox.subscribe();
-        self.runtime.run(async move { core.watch_sandbox(&*core.current()?).await }).await??;
+        self.runtime.run(async move { core.watch_sandbox(&core.current()?).await }).await??;
         Ok(SandboxNews { told, read_one: false, _runtime: self.runtime.clone() })
     }
 
@@ -77,11 +98,11 @@ impl Client {
         let core = self.core.clone();
         self.runtime
             .run(async move {
-                match core.ask_sandbox(&*core.current()?, ask).await? {
+                let link = core.current()?;
+                match core.ask_sandbox(&link, ask).await? {
                     ServerMsg::Sandbox { reply: Reply::State(state), .. } => {
                         let safe = state_safe_to_show(*state);
-                        core.sandbox_told_safe(safe.clone());
-                        Ok(safe)
+                        Ok(core.sandbox_told_safe(&link, safe))
                     }
                     other => Err(unexpected(other)),
                 }
@@ -150,31 +171,38 @@ impl Core {
         link.ask(id, ClientMsg::Sandbox { id, ask }).await
     }
 
-    async fn watch_sandbox(&self, link: &Link) -> Result<(), Error> {
+    async fn watch_sandbox(&self, link: &Arc<Link>) -> Result<(), Error> {
         match self.ask_sandbox(link, Ask::Watch).await? {
             ServerMsg::Sandbox { reply: Reply::State(state), .. } => {
-                self.sandbox_told(*state);
+                self.sandbox_told(link, *state);
                 Ok(())
             }
             other => Err(unexpected(other)),
         }
     }
 
-    pub(super) fn sandbox_told(&self, state: State) {
-        self.sandbox_told_safe(state_safe_to_show(state));
+    pub(super) fn sandbox_told(&self, link: &Arc<Link>, state: State) {
+        let _ = self.sandbox_told_safe(link, state_safe_to_show(state));
     }
 
-    fn sandbox_told_safe(&self, safe: State) {
-        self.news.sandbox.send_if_modified(|slot| {
-            if let Some(prev) = slot
-                && safe.state_rev > 0
-                && prev.state_rev > safe.state_rev
-            {
-                return false;
-            }
-            *slot = Some(Arc::new(safe));
-            true
-        });
+    fn sandbox_told_safe(&self, link: &Arc<Link>, mut safe: State) -> State {
+        // Drop late messages from superseded connections.
+        if self.current().is_ok_and(|cur| !Arc::ptr_eq(&cur, link)) {
+            return self.news.sandbox.tx.borrow().as_deref().cloned().unwrap_or(safe);
+        }
+        let mut guard = self.news.sandbox.rev.lock().unwrap();
+        let same_link = guard.0.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, link));
+        if !same_link {
+            guard.0 = Arc::downgrade(link);
+            guard.1 = 0;
+        } else if safe.state_rev > 0 && safe.state_rev < guard.1 {
+            return self.news.sandbox.tx.borrow().as_deref().cloned().unwrap_or(safe);
+        }
+        guard.1 = guard.1.max(safe.state_rev);
+        guard.2 = guard.2.saturating_add(1).max(1);
+        safe.state_rev = guard.2;
+        self.news.sandbox.tx.send_replace(Some(Arc::new(safe.clone())));
+        safe
     }
 
     pub(super) fn resume_sandbox(self: &Arc<Self>, link: &Arc<Link>) {

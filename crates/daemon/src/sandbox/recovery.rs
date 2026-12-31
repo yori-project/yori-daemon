@@ -9,6 +9,17 @@ use std::sync::Arc;
 use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxEndpoint, SandboxManager, SandboxPhase};
 
 impl Daemon {
+    /// Seal sandbox workers, cancel in-flight downloads/launches, and wait
+    /// briefly for any active blocking worker to unwind before normal daemon exit.
+    pub async fn shutdown_sandbox(&self) {
+        self.sandbox.seal();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let _cfg = self.sandbox.config_lock.lock().await;
+            let _work = self.sandbox.worker_lock.lock().await;
+        })
+        .await;
+    }
+
     /// Non-mutating preflight check for `yori restart --check` / `yori update`.
     pub(crate) fn check_sandbox_idle_for_handover(&self) -> Result<()> {
         let Ok(_cfg) = self.sandbox.config_lock.try_lock() else {
@@ -73,8 +84,8 @@ impl Daemon {
                 }
                 self.finish_reset_intent(mgr, active, generation, public_key).await;
             }
-            LifecycleIntent::Starting { generation } => {
-                self.finish_start_intent(mgr, active, generation).await;
+            LifecycleIntent::Starting { generation, fresh_generation } => {
+                self.finish_start_intent(mgr, active, generation, fresh_generation).await;
             }
         }
     }
@@ -137,14 +148,28 @@ impl Daemon {
         }
     }
 
-    /// Never commit `trust.json` without live QUIC proof-of-possession: simply
-    /// clear the interrupted `Starting` intent and let adopted live-VM
-    /// authentication verify any running supervisor.
-    async fn finish_start_intent(&self, mgr: &Arc<SandboxManager>, mut active: ActiveState, generation: u64) {
-        if active.active_generation == Some(generation) {
-            active.intent = None;
-            let _ = mgr.save_active_state(&active);
+    /// Never commit `trust.json` without live QUIC proof-of-possession.
+    /// Preserve `fresh_generation: true` while first-boot identity has not been
+    /// written yet so adopted live-VM authentication or a subsequent Start can
+    /// finish first enrollment without weakening checks on existing disks.
+    async fn finish_start_intent(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        mut active: ActiveState,
+        generation: u64,
+        fresh_generation: bool,
+    ) {
+        if active.active_generation != Some(generation) {
+            return;
         }
+        if fresh_generation
+            && active.enrolled_public_key.is_none()
+            && matches!(active.load_identity(mgr.paths()), yori_sandbox::IdentityLoad::Missing)
+        {
+            return;
+        }
+        active.intent = None;
+        let _ = mgr.save_active_state(&active);
     }
 
     /// Authenticate a running supervisor adopted on daemon startup/refresh
@@ -158,15 +183,18 @@ impl Daemon {
     ) {
         let _in_flight = AuthInFlightGuard { daemon: self.clone(), ep_key: ep_key.clone() };
         let _guard = self.sandbox.worker_lock.lock().await;
-        if self.ensure_sandbox_unsealed().is_err() || !self.still_needs_adopted_auth(&ep_key) {
+        if self.ensure_sandbox_unsealed().is_err() || !self.still_needs_adopted_auth(generation, &ep_key) {
             return;
         }
         self.run_adopted_auth_locked(generation, endpoint, ep_key).await;
     }
 
-    fn still_needs_adopted_auth(&self, ep_key: &str) -> bool {
+    fn still_needs_adopted_auth(&self, generation: u64, ep_key: &str) -> bool {
         let s = self.sandbox.state.lock().unwrap();
-        s.live.phase == SandboxPhase::Authenticating
+        let current_ep =
+            s.live.endpoint.as_ref().is_some_and(|ep| super::observer::endpoint_auth_key(generation, ep) == ep_key);
+        current_ep
+            && s.live.phase == SandboxPhase::Authenticating
             && s.authenticated.is_none()
             && s.auth_failed_endpoint.as_deref() != Some(ep_key)
     }
@@ -226,4 +254,31 @@ impl Drop for AuthInFlightGuard {
             s.auth_in_flight = None;
         }
     }
+}
+
+pub(super) fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, bool, Vec<yori_net::PublicKey>)> {
+    let mut active = match mgr.active_state() {
+        Ok(a) => a,
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) => {
+            let keys = mgr
+                .orphaned_generation_keys()
+                .into_iter()
+                .filter_map(|k| yori_sandbox::parse_public_key(&k).ok())
+                .collect();
+            return Ok((None, false, keys));
+        }
+        Err(err) => return Err(anyhow::Error::from(err)),
+    };
+    let generation = active.active_generation;
+    let is_legacy = active.legacy_dir.is_some();
+    let old_key = persisted_key(&active, mgr.paths())
+        .ok()
+        .flatten()
+        .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
+    if let Some(gen_id) = generation {
+        active.intent =
+            Some(LifecycleIntent::Resetting { generation: gen_id, public_key: old_key.map(|k| k.to_string()) });
+        mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
+    }
+    Ok((generation, is_legacy, old_key.into_iter().collect()))
 }

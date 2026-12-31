@@ -1,8 +1,8 @@
 //! Runtime validation, base-image resolution, and live identity verification
 //! helpers shared by the macOS virtualization provider.
 
-use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths};
-use crate::download::{download_signed_image_with_progress, recover_interrupted_image_publish};
+use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
+use crate::download::{download_signed_image_cancellable, recover_interrupted_image_publish};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
 use crate::image::{
     BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, boot_config_hash,
@@ -54,6 +54,43 @@ pub(crate) fn status_from_reply(paths: &SandboxPaths, reply: &ControlResponse) -
     }
 }
 
+pub(crate) struct LaunchSpecInput<'a> {
+    pub paths: &'a SandboxPaths,
+    pub dir: &'a Path,
+    pub generation: u64,
+    pub config: &'a SandboxConfig,
+    pub image: &'a BaseImageLayout,
+    pub control_socket: PathBuf,
+}
+
+/// Write `launch.json` atomically for `yori-vm run --launch`.
+pub(crate) fn write_launch_spec(input: LaunchSpecInput<'_>) -> Result<PathBuf, SandboxError> {
+    let canonical_mounts = canonicalize_and_validate_mounts(&input.config.mounts, input.paths)?;
+    let eff = crate::resources::resolve_resources(input.config, crate::resources::detect_host_resources());
+    let spec = LaunchSpec {
+        state_dir: input.dir.to_path_buf(),
+        control_socket: input.control_socket,
+        console_log: SandboxPaths::console_log_in(input.dir),
+        kernel: input.image.kernel.clone(),
+        initrd: input.image.initrd.clone(),
+        disk: SandboxPaths::disk_image_in(input.dir),
+        seed_dir: SandboxPaths::seed_dir_in(input.dir),
+        cpus: eff.cpus,
+        memory_mib: eff.memory_mib,
+        min_memory_mib: Some(eff.min_memory_mib),
+        dynamic_memory: eff.dynamic_memory,
+        network: input.config.network,
+        rosetta: input.config.rosetta,
+        config_hash: boot_config_hash(input.config),
+        mounts: canonical_mounts,
+        generation: Some(input.generation),
+    };
+    let launch_path = input.dir.join("launch.json");
+    let encoded = serde_json::to_vec_pretty(&spec).map_err(|e| SandboxError::Io(format!("encode launch.json: {e}")))?;
+    atomic_write_private(&launch_path, &encoded)?;
+    Ok(launch_path)
+}
+
 /// JSON payload passed to `yori-vm run --launch <path>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LaunchSpec {
@@ -91,6 +128,7 @@ pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageS
 
 pub(crate) fn resolve_base_image(
     paths: &SandboxPaths,
+    cancelled: &std::sync::atomic::AtomicBool,
     on_progress: &mut dyn FnMut(SandboxProgress),
 ) -> Result<BaseImageLayout, SandboxError> {
     let image_dir = paths.image_dir();
@@ -108,7 +146,7 @@ pub(crate) fn resolve_base_image(
     {
         return Ok(layout);
     }
-    download_signed_image_with_progress(&image_dir, on_progress)
+    download_signed_image_cancellable(&image_dir, cancelled, on_progress)
 }
 
 pub(crate) fn canonicalize_and_validate_mounts(

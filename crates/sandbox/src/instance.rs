@@ -35,8 +35,18 @@ pub enum OperationKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LifecycleIntent {
-    Starting { generation: u64 },
-    Resetting { generation: u64, public_key: Option<String> },
+    Starting {
+        generation: u64,
+        /// True only when this start is creating a brand-new disk with no
+        /// prior identity; allows first-boot recovery without weakening
+        /// identity enforcement on existing disks.
+        #[serde(default)]
+        fresh_generation: bool,
+    },
+    Resetting {
+        generation: u64,
+        public_key: Option<String>,
+    },
 }
 
 /// Last completed durable operation outcome, recovered by reconnecting clients.
@@ -138,16 +148,33 @@ impl ActiveState {
     }
 
     /// Load the active generation's identity file (`identity.json`, falling back
-    /// to legacy `state.json` inside an adopted legacy directory).
+    /// to legacy `state.json` inside an adopted legacy directory), validating
+    /// owning generation and enrolled key consistency.
     pub fn load_identity(&self, paths: &SandboxPaths) -> IdentityLoad {
         let Some(dir) = self.active_dir(paths) else {
             return IdentityLoad::Missing;
         };
         let primary = dir.join("identity.json");
-        match load_persisted_identity_at(&primary) {
+        let loaded = match load_persisted_identity_at(&primary) {
             IdentityLoad::Missing if self.legacy_dir.is_some() => load_persisted_identity_at(&dir.join("state.json")),
             other => other,
+        };
+        let IdentityLoad::Valid(id) = loaded else { return loaded };
+        if self.legacy_dir.is_none()
+            && let Some(expected_gen) = self.active_generation
+            && id.generation != expected_gen
+        {
+            return IdentityLoad::Corrupt(format!(
+                "sandbox identity generation {} does not match active generation {expected_gen}",
+                id.generation
+            ));
         }
+        if let Some(enrolled) = &self.enrolled_public_key
+            && enrolled != &id.public_key
+        {
+            return IdentityLoad::Corrupt("sandbox identity key disagrees with enrolled active state".into());
+        }
+        IdentityLoad::Valid(id)
     }
 
     /// Save the verified identity for the active generation.
@@ -339,6 +366,34 @@ mod tests {
         let err = ensure_migrated_state(&paths, |_| false).expect_err("must not silently reuse gen-1");
         assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
         assert_eq!(find_existing_generations(&paths.instance_root()), vec![1]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_identity_rejects_mismatched_generation_and_enrolled_key() {
+        let root = std::env::temp_dir().join(format!("yori-sb-gen-id-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let paths = SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+        let key = yori_net::DeviceKey::generate().unwrap().public();
+        let other = yori_net::DeviceKey::generate().unwrap().public();
+        let mut state = ActiveState::default();
+        let g = state.allocate_generation();
+        assert_eq!(g, 1);
+        let id = PersistedSandboxIdentity {
+            generation: 2,
+            public_key: key.to_string(),
+            fingerprint: key.fingerprint().hex(),
+        };
+        state.save_identity(&paths, &id).unwrap();
+        assert!(matches!(state.load_identity(&paths), IdentityLoad::Corrupt(_)));
+
+        let matching = PersistedSandboxIdentity { generation: 1, ..id };
+        state.save_identity(&paths, &matching).unwrap();
+        state.enrolled_public_key = Some(other.to_string());
+        assert!(matches!(state.load_identity(&paths), IdentityLoad::Corrupt(_)));
+
+        state.enrolled_public_key = Some(key.to_string());
+        assert!(matches!(state.load_identity(&paths), IdentityLoad::Valid(_)));
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -195,6 +195,9 @@ fn reconcile_live_phase(
     if is_authed {
         return None;
     }
+    // Clear any stale authentication from a previously replaced supervisor so
+    // the newly scheduled verification for this endpoint can run.
+    s.authenticated = None;
     if s.auth_failed_endpoint.as_deref() == Some(ep_key.as_str())
         && let Some((fail_phase, why)) = &s.auth_failure
     {
