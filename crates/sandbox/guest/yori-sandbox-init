@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimal PID-1 init for Yori's Linux ARM64 sandbox VM."""
 
-import ctypes, json, os, pwd, shutil, signal, subprocess, sys, threading
+import ctypes, json, os, pwd, selectors, shutil, signal, subprocess, sys, threading, time
 import yori_sandbox_vsock as vsock
 
 SEED_DIR, YORI_USER, YORI_HOME = "/mnt/yori-seed", "yori", "/home/yori/.yori"
@@ -137,7 +137,52 @@ def setup_mounts_and_seed() -> tuple[dict, str, str]:
     return cfg, host_pub, yori_bin
 
 
-def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
+def _kill_process_group(proc: subprocess.Popen) -> None:
+    try: os.killpg(proc.pid, signal.SIGKILL)
+    except OSError: proc.kill()
+
+
+def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: float | None, on_line) -> subprocess.CompletedProcess:
+    deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+    sel = selectors.DefaultSelector()
+    for fd, tag in ((proc.stdout.fileno(), "out"), (proc.stderr.fileno(), "err")):
+        os.set_blocking(fd, False)
+        sel.register(fd, selectors.EVENT_READ, tag)
+    out_buf, err_buf, abort_err, timed_out = bytearray(), bytearray(), None, False
+    try:
+        while sel.get_map():
+            rem = None if deadline is None else max(0.0, deadline - time.monotonic())
+            if rem is not None and rem <= 0: timed_out = True; break
+            events = sel.select(timeout=rem)
+            if not events and deadline is not None and time.monotonic() >= deadline: timed_out = True; break
+            for key, _ in events:
+                try: chunk = os.read(key.fd, 8192)
+                except BlockingIOError: continue
+                if not chunk: sel.unregister(key.fd); continue
+                if key.data == "err":
+                    if len(err_buf) < 8192: err_buf.extend(chunk[: 8192 - len(err_buf)])
+                    continue
+                out_buf.extend(chunk)
+                while (nl := out_buf.find(b"\n")) != -1:
+                    line = bytes(out_buf[:nl]); del out_buf[: nl + 1]
+                    abort_err = on_line(line)
+                    if abort_err is not None: break
+                if abort_err is None and len(out_buf) > 65536: abort_err = "git tree entry line exceeds 64 KiB limit"
+                if abort_err is not None: break
+            if abort_err is not None: break
+        if abort_err is None and not timed_out and out_buf: abort_err = on_line(bytes(out_buf))
+    finally:
+        sel.close()
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None: pipe.close()
+    if timed_out or abort_err is not None:
+        _kill_process_group(proc); proc.wait()
+        return subprocess.CompletedProcess(args, 124 if timed_out else 1, "", "guest command timed out" if timed_out else abort_err)
+    proc.wait()
+    return subprocess.CompletedProcess(args, proc.returncode, "", err_buf.decode("utf-8", errors="replace"))
+
+
+def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = None, on_line=None) -> subprocess.CompletedProcess:
     global _active_children
     pw = pwd.getpwnam(YORI_USER)
     env = {
@@ -153,17 +198,16 @@ def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = 
     with _child_lock:
         _active_children += 1
     try:
-        stdout = subprocess.PIPE if capture else None
-        stderr = subprocess.PIPE if capture else None
-        proc = subprocess.Popen(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, stdout=stdout, stderr=stderr, text=True)
+        stdout = subprocess.PIPE if (capture or on_line is not None) else None
+        stderr = subprocess.PIPE if (capture or on_line is not None) else None
+        proc = subprocess.Popen(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, stdout=stdout, stderr=stderr, text=(on_line is None))
+        if on_line is not None:
+            return _communicate_streamed(proc, args, timeout, on_line)
         try:
             out, err = proc.communicate(timeout=timeout)
             return subprocess.CompletedProcess(args, proc.returncode, out or "", err or "")
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                proc.kill()
+            _kill_process_group(proc)
             out, err = proc.communicate()
             return subprocess.CompletedProcess(args, 124, out or "", "guest command timed out")
     finally:

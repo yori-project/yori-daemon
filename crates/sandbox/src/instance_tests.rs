@@ -155,3 +155,21 @@ fn load_identity_rejects_mismatched_generation_and_enrolled_key() {
     assert!(matches!(state.load_identity(&paths), IdentityLoad::Valid(_)));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn load_config_for_mutation_fails_closed_to_offline_when_active_state_is_corrupt() {
+    let root = std::env::temp_dir().join(format!("yori-sb-corrupt-meta-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+    fs::create_dir_all(paths.active_state_file().parent().unwrap()).unwrap();
+    fs::write(paths.active_state_file(), b"{not valid json").unwrap();
+    fs::write(paths.config_file(), "enabled = true\n").unwrap();
+
+    let mgr = crate::SandboxManager::for_host(paths);
+    let cfg = mgr.load_config_for_mutation().expect("valid config with corrupt metadata");
+    assert_eq!(cfg.network, crate::NetworkMode::Offline);
+    let (fast_cfg, problems) = mgr.load_config_fast();
+    assert_eq!(fast_cfg.network, crate::NetworkMode::Offline);
+    assert!(!problems.is_empty());
+    let _ = fs::remove_dir_all(&root);
+}

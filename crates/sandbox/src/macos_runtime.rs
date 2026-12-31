@@ -265,7 +265,17 @@ pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), Sa
             Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
         }
     }
-    Ok(())
+    remove_path_if_present(&dir.join("staging"))
+}
+
+fn remove_path_if_present(path: &Path) -> Result<(), SandboxError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(SandboxError::Io(format!("inspect legacy sandbox path {}: {e}", path.display()))),
+    };
+    let res = if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    res.map_err(|e| SandboxError::Io(format!("remove legacy sandbox path {}: {e}", path.display())))
 }
 
 pub(crate) fn parse_clone_reply(reply: ControlResponse) -> Result<CloneOutcome, SandboxError> {
@@ -374,7 +384,7 @@ pub(crate) fn reset_state_in(
     }
     if let Some(dir) = state.active_dir(paths) {
         stop_supervisor_in(&dir, control_timeout)?;
-        clear_generation_dir(&dir, state.legacy_dir.is_some())?;
+        remove_generation_files(&dir, state.legacy_dir.is_some())?;
     }
     clear_reset_state(&mut state);
     state.save(&paths.active_state_file())
@@ -385,15 +395,6 @@ pub(crate) fn clear_reset_state(state: &mut ActiveState) {
 }
 
 pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
-    use crate::macos_helper::{VmLockState, vm_lock_state_in};
-    match vm_lock_state_in(dir) {
-        VmLockState::Unlocked => {}
-        VmLockState::Held => {
-            return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
-        }
-        VmLockState::Unknown(why) => {
-            return Err(SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {why}")));
-        }
-    }
+    let _vm_lock = crate::macos_helper::acquire_vm_lock_nonblocking_in(dir)?;
     clear_generation_dir(dir, is_legacy)
 }

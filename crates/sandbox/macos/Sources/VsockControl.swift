@@ -41,10 +41,10 @@ final class VsockControlChannel: @unchecked Sendable {
         pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control shutting down")
         let sem = pendingCloneSem
         pendingCloneSem = nil
+        state.markNotReady()
         lock.unlock()
         oldConn?.shutdownAndClose(writeLock: writeLock)
         sem?.signal()
-        state.markNotReady()
     }
 
     func acceptConnection(_ connection: VZVirtioSocketConnection) {
@@ -58,10 +58,10 @@ final class VsockControlChannel: @unchecked Sendable {
             pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control channel replaced")
             pendingCloneSem = nil
         }
+        state.markNotReady()
         lock.unlock()
         oldConn?.shutdownAndClose(writeLock: writeLock)
         replacedSem?.signal()
-        state.markNotReady()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.pumpReads(managed: managed)
@@ -221,24 +221,20 @@ final class VsockControlChannel: @unchecked Sendable {
 
     private func invalidateConnection(_ target: VsockManagedConn, error: String) {
         var semToSignal: DispatchSemaphore?
-        var closedActive = false
         lock.lock()
         if conn === target {
             conn = nil
             readyPubkey = nil
-            closedActive = true
             if let sem = pendingCloneSem {
                 pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: error)
                 pendingCloneSem = nil
                 semToSignal = sem
             }
+            state.markNotReady()
         }
         lock.unlock()
         target.shutdownAndClose(writeLock: writeLock)
         semToSignal?.signal()
-        if closedActive {
-            state.markNotReady()
-        }
     }
 
     private func startClockSyncTimer() {
@@ -309,13 +305,13 @@ final class VsockControlChannel: @unchecked Sendable {
                let key = evt.pubkey, !key.isEmpty,
                let fp = evt.fingerprint, !fp.isEmpty {
                 lock.lock()
-                let isCurrent = (conn === activeConn)
+                let isCurrent = running && (conn === activeConn)
                 if isCurrent {
                     readyPubkey = key
+                    state.markReady(pubkey: key, fingerprint: fp)
                 }
                 lock.unlock()
                 if isCurrent {
-                    state.markReady(pubkey: key, fingerprint: fp)
                     DispatchQueue.global(qos: .utility).async { [weak self] in
                         self?.sendClockSync()
                     }
@@ -323,13 +319,19 @@ final class VsockControlChannel: @unchecked Sendable {
                 return
             }
             if evt.event == "error" {
-                state.markError(evt.error ?? "guest bootstrap failed")
+                lock.lock()
+                if running && (conn === activeConn) {
+                    state.markError(evt.error ?? "guest bootstrap failed")
+                }
+                lock.unlock()
                 return
             }
             if evt.event == "mem_stats",
                let total = evt.total_kib, total > 0,
                let avail = evt.available_kib {
-                onMemStats?(GuestMemoryStats(totalKiB: total, availableKiB: avail))
+                if isConnectionActive(activeConn) {
+                    onMemStats?(GuestMemoryStats(totalKiB: total, availableKiB: avail))
+                }
                 return
             }
         }

@@ -113,6 +113,10 @@ impl Trust {
     /// its join recorded it ([`Trust::add_machine_at_relay`]).
     pub fn machine_relay_is(&mut self, key: &PublicKey, at: Result<RelayAddress, Option<NoRelay>>) -> Result<bool> {
         let machine = self.dialed_machine(key)?;
+        if machine.is_sandbox {
+            let changed = machine.relay.take().is_some() | machine.no_relay.take().is_some();
+            return Ok(changed);
+        }
         if !machine.gives_owner() {
             bail!("only a home that is an owner of {} keeps the relay it tells", machine.name);
         }
@@ -140,6 +144,12 @@ impl Trust {
     /// Whether that changed what is kept.
     pub fn dial_through_relay(&mut self, key: &PublicKey, on: bool) -> Result<bool> {
         let machine = self.dialed_machine(key)?;
+        if machine.is_sandbox {
+            if on {
+                bail!("{} is a local sandbox and can't be dialed through a relay", machine.name);
+            }
+            return Ok(false);
+        }
         let name = machine.name.clone();
         if !on && machine.reached_only_through_relay() {
             bail!("{name} has no address to be dialed at: only its relay reaches it, so it stays on");
@@ -172,6 +182,11 @@ impl Trust {
         now: u64,
     ) -> Result<&Machine> {
         let NewMachine { key, name, addresses, gives } = machine;
+        if let Some(existing) = self.machine(&key)
+            && existing.is_sandbox
+        {
+            bail!("{} is a local sandbox and can't be dialed through a relay", existing.name);
+        }
         if joined_at == JoinedAt::Addresses && addresses.is_empty() {
             bail!("a machine joined at an address needs that address");
         }

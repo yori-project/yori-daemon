@@ -176,14 +176,17 @@ impl SandboxManager {
         state.save(&self.paths.active_state_file())
     }
 
+    fn has_existing_disk_or_unknown(&self) -> bool {
+        self.active_state().map_or(true, |active| has_existing_disk(&self.paths, Some(&active)))
+    }
+
     /// Read `config.toml` and fail-closed network policy without canonicalizing
     /// configured mounts (never stalls startup or recovery on disconnected NFS).
     pub fn load_config_fast(&self) -> (SandboxConfig, Vec<String>) {
-        let active = self.active_state().ok();
         let cfg_file = self.paths.config_file();
         let loaded = SandboxConfig::load_detailed(&cfg_file);
         let (mut cfg, mut problems) = (loaded.config, loaded.problems);
-        if !loaded.has_network && has_existing_disk(&self.paths, active.as_ref()) {
+        if !loaded.has_network && self.has_existing_disk_or_unknown() {
             cfg.network = NetworkMode::Offline;
             let state = if cfg_file.is_file() { "omits network policy" } else { "is missing" };
             problems.push(format!("sandbox config.toml {state} for an existing disk; failing closed to offline"));
@@ -208,15 +211,12 @@ impl SandboxManager {
         (cfg, problems)
     }
 
-    /// Reload the latest saved `config.toml` before applying a partial patch,
-    /// refusing unreadable/malformed settings and failing closed to `Offline`
-    /// if an existing disk lacks an explicit network policy.
+    /// Reload `config.toml` before a partial patch, failing closed to `Offline`
+    /// if an existing disk (or unreadable metadata) omits an explicit network policy.
     pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
-        let active = self.active_state().ok();
-        let disk_exists = has_existing_disk(&self.paths, active.as_ref());
         let (mut cfg, has_network) = SandboxConfig::load_strict_detailed(&self.paths.config_file())?
             .unwrap_or((SandboxConfig::default(), false));
-        if !has_network && disk_exists {
+        if !has_network && self.has_existing_disk_or_unknown() {
             cfg.network = NetworkMode::Offline;
         }
         Ok(cfg)

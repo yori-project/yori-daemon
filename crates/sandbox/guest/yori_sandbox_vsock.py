@@ -6,7 +6,7 @@ import ctypes, errno, json, math, os, pwd, selectors, shutil, socket, struct, ta
 from collections.abc import Callable
 
 HOST_CID, VSOCK_QUIC_PORT, VSOCK_CTRL_PORT, MAX_DGRAM = 2, 4710, 4711, 65507
-MAX_UDP_SOCKETS, UDP_IDLE_SECS, MAX_CLONE_BYTES = 256, 120.0, 2 * 1024 * 1024 * 1024
+MAX_UDP_SOCKETS, UDP_IDLE_SECS, MAX_CLONE_BYTES, MAX_ARCHIVE_MEMBERS = 256, 120.0, 2 * 1024 * 1024 * 1024, 200_000
 CLONE_DEADLINE_SECS, CLONE_STREAM_TIMEOUT_SECS = 75.0, 30.0
 MIN_VALID_EPOCH = 1_577_836_800.0  # 2020-01-01T00:00:00Z
 CLOCK_SYNC_THRESHOLD_SECS = 2.0
@@ -163,7 +163,7 @@ def _validate_tar_member(member: tarfile.TarInfo) -> str | None:
         return f"unsupported special file in archive: {member.name}"
     return None
 
-def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES, max_members: int = 200_000) -> str | None:
+def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES, max_members: int = MAX_ARCHIVE_MEMBERS) -> str | None:
     total, count = 0, 0
     try:
         with tarfile.open(tmp_path, "r|gz") as tf:
@@ -208,12 +208,12 @@ def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, pop
     except OSError as exc: return {"ok": False, "error": f"clone publish failed: {exc}"}
     finally: shutil.rmtree(staging_root, ignore_errors=True)
 
-def _run_bounded(run_as_yori: Callable, cmd: list[str], deadline: float):
+def _run_bounded(run_as_yori: Callable, cmd: list[str], deadline: float, on_line: Callable | None = None):
     rem = deadline - time.monotonic()
     if rem <= 0:
         return type("Res", (), {"returncode": 124, "stdout": "", "stderr": "guest clone timed out"})()
     try:
-        return run_as_yori(cmd, capture=True, timeout=rem)
+        return run_as_yori(cmd, capture=True, timeout=rem, on_line=on_line) if on_line is not None else run_as_yori(cmd, capture=True, timeout=rem)
     except TypeError:
         return run_as_yori(cmd, capture=True)
 
@@ -240,17 +240,24 @@ def _dir_size_bytes(root: str, limit: int) -> int | None:
                 return None
     return total
 
-def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int, deadline: float) -> tuple[int | None, str | None]:
-    res = _run_bounded(run_as_yori, ["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], deadline)
-    if res.returncode != 0:
-        return None, res.stderr.strip() or "failed to measure git checkout size"
-    total = 0
-    for line in res.stdout.splitlines():
+def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int, deadline: float, max_members: int = MAX_ARCHIVE_MEMBERS) -> tuple[int | None, str | None]:
+    total, members = 0, 0
+    def check_line(raw: bytes | str) -> str | None:
+        nonlocal total, members
+        line = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+        if not line: return None
+        members += 1
+        if members > max_members: return "git checkout exceeds file count limit"
         meta = line.split("\t", 1)[0].split()
         if len(meta) >= 4 and meta[3].isdigit():
             total += int(meta[3])
-            if total > limit:
-                return None, "expanded git checkout exceeds 2 GiB limit"
+            if total > limit: return "expanded git checkout exceeds 2 GiB limit"
+        return None
+    res = _run_bounded(run_as_yori, ["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], deadline, on_line=check_line)
+    if res.returncode != 0: return None, res.stderr.strip() or "failed to measure git checkout size"
+    if members == 0 and res.stdout:
+        for line in res.stdout.splitlines():
+            if err := check_line(line): return None, err
     return total, None
 
 def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expanded: int, deadline: float) -> str | None:
@@ -330,27 +337,18 @@ def _send_mem_stats_loop(vs: socket.socket, write_lock: threading.Lock, stop_con
 
 def _dispatch_control_header(vs: socket.socket, header: dict, buf: bytes, runtime: ControlRuntime, write_lock: threading.Lock) -> tuple[bool, bytes]:
     cmd = header.get("cmd")
-    if cmd == "shutdown":
-        runtime.shutdown_event.set()
-        return False, buf
-    if cmd == "sync_clock":
-        handle_sync_clock(header.get("epoch_sec"), runtime.log)
-        return True, buf
-    if cmd != "clone_project":
-        return True, buf
+    if cmd == "shutdown": runtime.shutdown_event.set(); return False, buf
+    if cmd == "sync_clock": handle_sync_clock(header.get("epoch_sec"), runtime.log); return True, buf
+    if cmd != "clone_project": return True, buf
     size = int(header.get("size", 0))
     if size < 0 or size > MAX_CLONE_BYTES:
-        with write_lock:
-            vs.sendall((json.dumps({"ok": False, "error": "archive exceeds 2 GiB limit"}) + "\n").encode())
+        with write_lock: vs.sendall((json.dumps({"ok": False, "error": "archive exceeds 2 GiB limit"}) + "\n").encode())
         return False, buf
     tmp_path, buf = stream_to_disk(vs, buf, size, bool(header.get("is_git", True)))
-    try:
-        reply = handle_clone_project(header, tmp_path, runtime)
+    try: reply = handle_clone_project(header, tmp_path, runtime)
     finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-    with write_lock:
-        vs.sendall((json.dumps(reply) + "\n").encode())
+        if os.path.exists(tmp_path): os.unlink(tmp_path)
+    with write_lock: vs.sendall((json.dumps(reply) + "\n").encode())
     return True, buf
 
 
@@ -358,15 +356,12 @@ def serve_control_stream(vs: socket.socket, runtime: ControlRuntime, write_lock:
     buf = b""
     while not runtime.shutdown_event.is_set():
         chunk = vs.recv(4096)
-        if not chunk:
-            return
+        if not chunk: return
         buf += chunk
         while b"\n" in buf:
             raw_line, buf = buf.split(b"\n", 1)
-            header = json.loads(raw_line.decode("utf-8"))
-            keep_going, buf = _dispatch_control_header(vs, header, buf, runtime, write_lock)
-            if not keep_going:
-                return
+            keep_going, buf = _dispatch_control_header(vs, json.loads(raw_line.decode("utf-8")), buf, runtime, write_lock)
+            if not keep_going: return
 
 
 def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) -> None:

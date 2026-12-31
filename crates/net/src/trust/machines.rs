@@ -166,12 +166,17 @@ impl Trust {
             bail!("this home doesn't dial {}", key.fingerprint().short())
         };
         m.is_sandbox = is_sandbox;
+        if is_sandbox {
+            m.told.clear();
+            m.relay = None;
+            m.no_relay = None;
+        }
         Ok(())
     }
 
     /// Add or update a daemon-hosted sandbox machine at a single current
-    /// loopback `address`, replacing stale ephemeral ports instead of
-    /// accumulating them.
+    /// loopback `address`, replacing stale ephemeral ports and clearing any
+    /// previously learned non-loopback `told` or relay routes.
     pub fn set_sandbox_machine(&mut self, key: PublicKey, name: &str, address: &str, now: u64) -> Result<&Machine> {
         let address = address.trim().to_string();
         crate::address::parse(&address, crate::quic::PORT).with_context(|| format!("{address:?}"))?;
@@ -180,6 +185,9 @@ impl Trust {
             m.addresses = vec![address];
             m.gives = OrUnknown::Known(Gives::Owner);
             m.refused = None;
+            m.told.clear();
+            m.relay = None;
+            m.no_relay = None;
             m.is_sandbox = true;
             return Ok(&self.machines[i]);
         }

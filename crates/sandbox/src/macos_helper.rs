@@ -20,6 +20,20 @@ pub(crate) struct InstanceLock {
     _file: fs::File,
 }
 
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // Unlock explicitly before close so a concurrent sibling-thread fork()
+            // between acquire and execve cannot briefly keep the flock alive.
+            unsafe {
+                libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
+
 pub(crate) fn acquire_instance_lock_in(dir: &Path) -> Result<InstanceLock, SandboxError> {
     create_private_dir(dir)?;
     let lock_path = dir.join("sandbox.lock");
@@ -78,6 +92,63 @@ pub(crate) fn vm_lock_state_in(dir: &Path) -> VmLockState {
     {
         let _ = lock_path;
         VmLockState::Unlocked
+    }
+}
+
+/// Exclusive `flock` guard held across destructive generation cleanup so no
+/// supervisor (including an adopted legacy `yori-vm`) can acquire `vm.lock`
+/// while disk or staging files are being removed.
+pub(crate) struct VmLockGuard {
+    _file: fs::File,
+}
+
+impl Drop for VmLockGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // Unlock explicitly before close so a concurrent sibling-thread fork()
+            // between acquire and execve cannot briefly keep the flock alive.
+            unsafe {
+                libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
+
+pub(crate) fn acquire_vm_lock_nonblocking_in(dir: &Path) -> Result<Option<VmLockGuard>, SandboxError> {
+    if !dir.exists() {
+        return Ok(None);
+    }
+    let lock_path = dir.join("vm.lock");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&lock_path)
+            .map_err(|e| {
+                SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {e}"))
+            })?;
+        // SAFETY: `file` is a valid descriptor; non-blocking exclusive flock fails with EWOULDBLOCK if held.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(VmLockGuard { _file: file }));
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::WouldBlock {
+            return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
+        }
+        Err(SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {err}")))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = lock_path;
+        Ok(None)
     }
 }
 

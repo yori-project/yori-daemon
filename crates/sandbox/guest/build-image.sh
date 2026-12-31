@@ -31,6 +31,32 @@ cp "$yori_linux_bin" "$work/ctx/yori-linux-aarch64"
 chmod 0755 "$work/ctx/yori-sandbox-init" "$work/ctx/yori-linux-aarch64"
 chmod 0644 "$work/ctx/yori_sandbox_vsock.py"
 
+cat > "$work/ctx/init-bottom-yori-dev" <<'HOOK'
+#!/bin/sh
+[ "${1:-}" = prereqs ] && exit 0
+. /scripts/functions
+[ -e "${rootmnt}/dev/console" ] || mount -t devtmpfs devtmpfs "${rootmnt}/dev"
+fail_upgrade() {
+  echo "yori-sandbox: FATAL: $1" >&2
+  rm -f "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp"
+  umount "${rootmnt}/dev" 2>/dev/null || true
+  umount "${rootmnt}" 2>/dev/null || true
+  poweroff -f 2>/dev/null || true
+  panic "yori-sandbox: $1"
+}
+install_boot_file() {
+  src="$1"; dst="$2"; mode="$3"
+  [ -f "$src" ] || fail_upgrade "missing initramfs bootstrap file $src"
+  cp -p "$src" "${dst}.tmp" || fail_upgrade "failed to copy $src to $dst"
+  chmod "$mode" "${dst}.tmp" || fail_upgrade "failed to chmod $dst"
+  mv -f "${dst}.tmp" "$dst" || fail_upgrade "failed to install $dst"
+}
+mkdir -p "${rootmnt}/usr/local/sbin" || fail_upgrade "cannot create ${rootmnt}/usr/local/sbin"
+install_boot_file /usr/local/sbin/yori-sandbox-init "${rootmnt}/usr/local/sbin/yori-sandbox-init" 0755
+install_boot_file /usr/local/sbin/yori_sandbox_vsock.py "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py" 0644
+HOOK
+chmod 0755 "$work/ctx/init-bottom-yori-dev"
+
 cat > "$work/ctx/Dockerfile" <<'EOF'
 FROM --platform=linux/arm64 debian:bookworm-slim AS rootfs
 
@@ -62,9 +88,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY yori-sandbox-init /usr/local/sbin/yori-sandbox-init
 COPY yori_sandbox_vsock.py /usr/local/sbin/yori_sandbox_vsock.py
+COPY init-bottom-yori-dev /etc/initramfs-tools/scripts/init-bottom/yori-dev
 RUN install -d -o yori -g yori -m 0755 /home/yori/.local /home/yori/.local/bin
 COPY --chown=yori:yori yori-linux-aarch64 /home/yori/.local/bin/yori
-RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori \
+RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori /etc/initramfs-tools/scripts/init-bottom/yori-dev \
   && chmod 0644 /usr/local/sbin/yori_sandbox_vsock.py \
   && ln -sf /home/yori/.local/bin/yori /usr/local/bin/yori \
   && printf 'export PATH="$HOME/.local/bin:$HOME/.yori/bin:$PATH"\n' > /etc/profile.d/yori-path.sh \
@@ -72,8 +99,6 @@ RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori \
   && chown yori:yori /home/yori/.bashrc \
   && printf '#!/bin/sh\n[ "${1:-}" = prereqs ] && exit 0\nmkdir -p "${DESTDIR}/usr/local/sbin"\ncp -p /usr/local/sbin/yori-sandbox-init "${DESTDIR}/usr/local/sbin/yori-sandbox-init"\ncp -p /usr/local/sbin/yori_sandbox_vsock.py "${DESTDIR}/usr/local/sbin/yori_sandbox_vsock.py"\n' > /etc/initramfs-tools/hooks/yori-init \
   && chmod 0755 /etc/initramfs-tools/hooks/yori-init \
-  && printf '#!/bin/sh\n[ "$1" = prereqs ] && exit 0\n[ -e "${rootmnt}/dev/console" ] || mount -t devtmpfs devtmpfs "${rootmnt}/dev"\nif [ -d "${rootmnt}/usr/local/sbin" ] && [ -f /usr/local/sbin/yori-sandbox-init ]; then\n  cp -p /usr/local/sbin/yori-sandbox-init "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" && mv -f "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" "${rootmnt}/usr/local/sbin/yori-sandbox-init" || true\n  if [ -f /usr/local/sbin/yori_sandbox_vsock.py ]; then\n    cp -p /usr/local/sbin/yori_sandbox_vsock.py "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp" && mv -f "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp" "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py" || true\n  fi\nfi\n' > /etc/initramfs-tools/scripts/init-bottom/yori-dev \
-  && chmod 0755 /etc/initramfs-tools/scripts/init-bottom/yori-dev \
   && update-initramfs -u -k all
 
 FROM --platform=linux/arm64 debian:bookworm-slim AS pack

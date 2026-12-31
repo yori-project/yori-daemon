@@ -42,11 +42,18 @@ impl Machine {
 
     /// Its home relay, where this release can read it.
     pub fn known_relay(&self) -> Option<&super::relay::MachineRelay> {
+        if self.is_sandbox {
+            return None;
+        }
         self.relay.as_ref().and_then(OrUnknown::known)
     }
 
-    /// Where it is dialed: its addresses, and those it told last.
+    /// Where it is dialed: its addresses, and those it told last (managed
+    /// sandboxes stay restricted to their local loopback bridge addresses).
     pub fn dialed_at(&self) -> Vec<String> {
+        if self.is_sandbox {
+            return self.addresses.clone();
+        }
         let told = self.told.iter().filter(|address| !self.addresses.contains(address));
         self.addresses.iter().chain(told).cloned().collect()
     }
@@ -59,6 +66,11 @@ impl Trust {
     /// changed what is kept.
     pub fn machine_told(&mut self, key: &PublicKey, addresses: &[String]) -> Result<bool> {
         let machine = self.dialed_machine(key)?;
+        if machine.is_sandbox {
+            let had_told = !machine.told.is_empty();
+            machine.told.clear();
+            return Ok(had_told);
+        }
         if !machine.gives_owner() {
             bail!("only a home that is an owner of {} keeps the addresses it tells", machine.name);
         }
@@ -133,5 +145,35 @@ mod tests {
         let kept = reread(&trust);
         assert_eq!(kept.machine(&studio).unwrap().told, good[..MOST_TOLD]);
         assert_eq!(kept.notes, ["the machine studio had addresses it told that can't be kept: dropped"]);
+    }
+
+    #[test]
+    fn sandbox_enrollment_clears_and_blocks_remote_told_and_relay_routes() {
+        let mut trust = Trust::default();
+        let sb = key();
+        let new = NewMachine { key: sb, name: "sandbox", addresses: &["192.0.2.5:4710".into()], gives: Gives::Owner };
+        trust.add_machine_at_relay(new, relay("relay.example.org"), yori_proto::relay::JoinedAt::Addresses, 1).unwrap();
+        assert!(trust.machine_told(&sb, &["198.51.100.9:4710".into()]).unwrap());
+        trust.set_sandbox_machine(sb, "Mac Sandbox", "127.0.0.1:41234", 2).unwrap();
+
+        let m = trust.machine(&sb).unwrap();
+        assert!(m.is_sandbox);
+        assert_eq!(m.dialed_at(), ["127.0.0.1:41234"]);
+        assert!(m.told.is_empty());
+        assert!(m.known_relay().is_none());
+        assert!(m.told_relay().is_none());
+
+        // Subsequent remote route updates cannot reintroduce told or relay routes.
+        assert!(!trust.machine_told(&sb, &["198.51.100.10:4710".into()]).unwrap());
+        assert!(!trust.machine_relay_is(&sb, Ok(relay("relay.example.org"))).unwrap());
+        assert!(trust.dial_through_relay(&sb, true).is_err());
+        assert!(!trust.dial_through_relay(&sb, false).unwrap());
+        let again = NewMachine { key: sb, name: "sandbox", addresses: &[], gives: Gives::Owner };
+        assert!(
+            trust
+                .add_machine_at_relay(again, relay("relay.example.org"), yori_proto::relay::JoinedAt::Relay, 3)
+                .is_err()
+        );
+        assert_eq!(trust.machine(&sb).unwrap().dialed_at(), ["127.0.0.1:41234"]);
     }
 }

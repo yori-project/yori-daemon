@@ -375,6 +375,18 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertEqual((pub, fp), ("yori-guest-pub", "aabbccdd11223344"))
             self.assertEqual([d["key"] for d in devices], ["yori-key-new"])
 
+    def test_streamed_git_tree_bytes_aborts_on_member_limit(self):
+        import subprocess, sys, time
+
+        def run_streamed(cmd, capture=True, timeout=None, on_line=None):
+            script = "for i in range(10000): print(f'100644 blob 0000000 1\\tf{i}')"
+            proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            return init_mod._communicate_streamed(proc, cmd, timeout, on_line)
+
+        total, err = vsock._git_tree_bytes("/tmp", run_streamed, limit=1_000_000, deadline=time.monotonic() + 5.0, max_members=10)
+        self.assertIsNone(total)
+        self.assertIn("file count limit", err)
+
 
 if __name__ == "__main__":
     unittest.main()

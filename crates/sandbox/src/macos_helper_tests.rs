@@ -196,3 +196,25 @@ fn linked_git_worktree_file_is_rejected_instead_of_tarring_untracked_files() {
     assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn remove_generation_files_holds_vm_lock_and_cleans_legacy_staging() {
+    let root = std::env::temp_dir().join(format!("yori-vm-lock-wipe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let staging = root.join("staging");
+    fs::create_dir_all(&staging).unwrap();
+    fs::write(root.join("disk.img"), b"disk").unwrap();
+    fs::write(staging.join("abandoned.tar.gz"), b"archive").unwrap();
+
+    let guard = crate::macos_helper::acquire_vm_lock_nonblocking_in(&root).unwrap().expect("lock acquired");
+    let err = crate::macos_runtime::remove_generation_files(&root, true).expect_err("must reject while locked");
+    assert!(err.to_string().contains("still running"), "unexpected error: {err}");
+    assert!(root.join("disk.img").exists());
+    assert!(staging.exists());
+
+    drop(guard);
+    crate::macos_runtime::remove_generation_files(&root, true).expect("wipe after unlock");
+    assert!(!root.join("disk.img").exists());
+    assert!(!staging.exists(), "legacy staging archives must be removed on reset");
+    let _ = fs::remove_dir_all(&root);
+}

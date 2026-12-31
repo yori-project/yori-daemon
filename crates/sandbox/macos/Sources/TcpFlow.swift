@@ -31,6 +31,7 @@ final class TcpNatFlow {
     var guestNextSeq: UInt32
     var guestWindow: UInt32 = 65535
     var connected = false
+    var handshakeComplete = false
     var guestFin = false
     var hostWriteShutdown = false
     var hostFin = false
@@ -71,5 +72,29 @@ final class TcpNatFlow {
         self.hostWindowScale = opts.windowScale != nil ? Self.hostWindowScale : 0
         self.unackedSeq = UInt32.random(in: 1000...UInt32.max - 100_000)
         self.guestNextSeq = guestSynSeq &+ 1
+    }
+
+    static func openNonBlockingSocket(dstIp: UInt32, dstPort: UInt16) -> Int32 {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return -1 }
+        let flags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        var one: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = dstPort.bigEndian
+        addr.sin_addr = in_addr(s_addr: dstIp.bigEndian)
+        let rc = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if rc != 0 && errno != EINPROGRESS {
+            Darwin.close(fd)
+            return -1
+        }
+        return fd
     }
 }

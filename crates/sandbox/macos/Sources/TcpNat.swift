@@ -56,13 +56,7 @@ final class TcpNat: @unchecked Sendable {
         if (flags & TcpWire.flagSyn) != 0 && (flags & TcpWire.flagAck) == 0 {
             if let existing = flows[key], existing.guestNextSeq == seq &+ 1 {
                 existing.lastActivity = Date()
-                if existing.connected && existing.sendOffset == 0 && existing.unacked.isEmpty {
-                    let scaleOpt: UInt8? = existing.hostWindowScale > 0 ? existing.hostWindowScale : nil
-                    _ = sendIpPacket(existing.key.dstIp, existing.guestIp, 6, TcpWire.buildSynAckSegment(
-                        endpoints: existing.endpoints, seq: existing.unackedSeq &- 1, ack: existing.guestNextSeq,
-                        mss: UInt16(existing.mss), windowScale: scaleOpt
-                    ))
-                }
+                if existing.connected && !existing.handshakeComplete { sendSynAck(flow: existing) }
                 return
             }
             openFlow(key: key, guestIp: guestIp, guestSynSeq: seq, rawWindow: rawWindow, opts: TcpWire.parseSynOptions(tcp, dataOffset: dataOffset))
@@ -85,6 +79,7 @@ final class TcpNat: @unchecked Sendable {
         if (flags & TcpWire.flagAck) != 0 {
             processAck(flow: flow, ack: ack, hasPayload: !payload.isEmpty, windowOpened: windowOpened)
         }
+        guard flow.handshakeComplete else { return }
         if !payload.isEmpty {
             if seq == flow.guestNextSeq && flow.pendingHostWrite.count + payload.count <= Flow.maxHostSendQueue {
                 flow.guestNextSeq &+= UInt32(payload.count)
@@ -130,9 +125,14 @@ final class TcpNat: @unchecked Sendable {
     private func tickRetransmits() {
         let now = Date()
         for (key, flow) in flows {
-            if now.timeIntervalSince(flow.lastActivity) > 300 {
+            let idleLimit: TimeInterval = flow.handshakeComplete ? 300 : 30
+            if now.timeIntervalSince(flow.lastActivity) > idleLimit {
                 sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
                 closeFlow(key)
+                continue
+            }
+            if !flow.handshakeComplete {
+                if flow.connected && now.timeIntervalSince(flow.lastSendAt) >= Self.rtoSeconds { sendSynAck(flow: flow) }
                 continue
             }
             if flow.sendBlocked || flow.sendOffset < flow.sendWindowLimit {
@@ -162,6 +162,12 @@ final class TcpNat: @unchecked Sendable {
     }
 
     private func processAck(flow: Flow, ack: UInt32, hasPayload: Bool, windowOpened: Bool) {
+        if !flow.handshakeComplete {
+            if flow.connected && ack == flow.unackedSeq {
+                flow.handshakeComplete = true; flow.lastSendAt = Date(); startHostReader(flow: flow)
+            }
+            return
+        }
         let delta = ack &- flow.unackedSeq
         if delta > 0 && Int(delta) <= flow.sendOffset {
             let acked = Int(delta)
@@ -241,33 +247,11 @@ final class TcpNat: @unchecked Sendable {
             sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1)
             return
         }
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        let fd = Flow.openNonBlockingSocket(dstIp: key.dstIp, dstPort: key.dstPort)
         guard fd >= 0 else {
             sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1)
             return
         }
-        let flags = fcntl(fd, F_GETFL, 0)
-        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
-        var one: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = key.dstPort.bigEndian
-        addr.sin_addr = in_addr(s_addr: key.dstIp.bigEndian)
-
-        let rc = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        if rc != 0 && errno != EINPROGRESS {
-            Darwin.close(fd)
-            sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1)
-            return
-        }
-
         let flow = Flow(key: key, guestIp: guestIp, fd: fd, guestSynSeq: guestSynSeq, opts: opts)
         flow.guestWindow = max(UInt32(rawWindow), UInt32(opts.mss))
         flows[key] = flow
@@ -294,16 +278,20 @@ final class TcpNat: @unchecked Sendable {
                 return
             }
             flow.connected = true
-            let scaleOpt: UInt8? = flow.hostWindowScale > 0 ? flow.hostWindowScale : nil
-            let seg = TcpWire.buildSynAckSegment(
-                endpoints: flow.endpoints, seq: flow.unackedSeq, ack: flow.guestNextSeq,
-                mss: UInt16(flow.mss), windowScale: scaleOpt
-            )
-            _ = sendIpPacket(flow.key.dstIp, flow.guestIp, 6, seg)
             flow.unackedSeq &+= 1
-            startHostReader(flow: flow)
+            sendSynAck(flow: flow)
         }
         flushHostWrite(flow: flow)
+    }
+
+    private func sendSynAck(flow: Flow) {
+        let scaleOpt: UInt8? = flow.hostWindowScale > 0 ? flow.hostWindowScale : nil
+        let seg = TcpWire.buildSynAckSegment(
+            endpoints: flow.endpoints, seq: flow.unackedSeq &- 1, ack: flow.guestNextSeq,
+            mss: UInt16(flow.mss), windowScale: scaleOpt
+        )
+        _ = sendIpPacket(flow.key.dstIp, flow.guestIp, 6, seg)
+        flow.lastSendAt = Date()
     }
 
     private func enqueueHostWrite(flow: Flow, bytes: [UInt8]) {
