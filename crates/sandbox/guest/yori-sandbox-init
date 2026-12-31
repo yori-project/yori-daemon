@@ -130,7 +130,8 @@ def setup_mounts_and_seed() -> tuple[dict, str, str]:
     yori_bin = install_yori_binary(SEED_DIR, pw.pw_dir, LEGACY_YORI_BIN, (pw.pw_uid, pw.pw_gid))
     if cfg.get("mounts"):
         os.makedirs("/workspace", exist_ok=True)
-        mount_fs("yori-mounts", "/workspace", "virtiofs", "rw")
+        if not mount_fs("yori-mounts", "/workspace", "virtiofs", "rw"):
+            raise RuntimeError("failed to mount configured host project folders at /workspace")
     hostname = "".join(c if (c.isalnum() or c == "-") else "-" for c in cfg["name"].lower()).strip("-") or "yori-sandbox"
     subprocess.run(["hostname", hostname[:63]])
     return cfg, host_pub, yori_bin

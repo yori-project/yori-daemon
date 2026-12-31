@@ -168,10 +168,26 @@ impl Daemon {
         })
         .await;
         let Ok(loaded) = loaded else { return None };
-        self.apply_refreshed_state(loaded)
+        let auth_check = {
+            let s = self.sandbox.state.lock().unwrap();
+            s.authenticated.clone()
+        };
+        let current_host_key = self.identity.device_key().ok().map(|k| k.public());
+        let trust_matches_key = auth_check
+            .filter(|a| {
+                current_host_key == Some(a.host_key)
+                    && self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
+            })
+            .map(|a| a.public_key);
+        self.apply_refreshed_state(loaded, current_host_key, trust_matches_key)
     }
 
-    fn apply_refreshed_state(&self, loaded: LoadedSandboxState) -> Option<(u64, SandboxEndpoint)> {
+    fn apply_refreshed_state(
+        &self,
+        loaded: LoadedSandboxState,
+        current_host_key: Option<yori_net::PublicKey>,
+        trust_matches_key: Option<yori_net::PublicKey>,
+    ) -> Option<(u64, SandboxEndpoint)> {
         let LoadedSandboxState { config_rev, lifecycle_rev, active, config, problems, mut live, identity } = loaded;
         let mut s = self.sandbox.state.lock().unwrap();
         if s.config_rev == config_rev {
@@ -190,11 +206,10 @@ impl Daemon {
         let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
         s.next_op_id = s.next_op_id.max(op_floor);
 
-        let current_host_key = self.identity.device_key().ok().map(|k| k.public());
-        let trust_matches = s.authenticated.as_ref().is_some_and(|a| {
-            current_host_key == Some(a.host_key)
-                && self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
-        });
+        let trust_matches = s
+            .authenticated
+            .as_ref()
+            .is_some_and(|a| current_host_key == Some(a.host_key) && trust_matches_key == Some(a.public_key));
         if !trust_matches {
             s.authenticated = None;
         }
@@ -363,7 +378,10 @@ pub(super) fn needs_background_adoption_state(s: &SandboxRuntime) -> bool {
         && !s.busy
         && s.authenticated.is_none()
         && s.auth_failed_endpoint.is_none()
-        && matches!(s.live.phase, SandboxPhase::Starting | SandboxPhase::Authenticating)
+        && matches!(
+            s.live.phase,
+            SandboxPhase::Starting | SandboxPhase::Authenticating | SandboxPhase::SupervisorUnreachable
+        )
 }
 
 pub(super) fn endpoint_auth_key(generation: u64, ep: &SandboxEndpoint) -> String {

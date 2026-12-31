@@ -2,7 +2,7 @@
 //! verification, collision-checked `trust.json` enrollment, and startup intent
 //! recovery.
 
-use super::recovery::{ProgressRelay, persist_operation_outcome, synthetic_recovery_reset_state};
+use super::recovery::{ProgressRelay, load_active_for_operation, persist_operation_outcome};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use anyhow::{Context as _, Result, bail};
@@ -20,33 +20,25 @@ impl Daemon {
         kind: OperationKind,
         expected_generation: Option<u64>,
     ) -> Result<u64> {
-        let op_id = self.claim_operation_slot()?;
-        let res = persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await;
-        if let Err(err) = res {
-            let mut s = self.sandbox.state.lock().unwrap();
-            s.busy = false;
-            s.active.active_operation = None;
-            s.lifecycle_rev += 1;
-            return Err(err);
-        }
+        let op_id = self.next_operation_id_unchecked()?;
+        persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await?;
         let mut s = self.sandbox.state.lock().unwrap();
-        s.active.active_operation = Some((op_id, kind));
-        s.active.next_operation_id = s.active.next_operation_id.max(op_id + 1);
-        Ok(op_id)
-    }
-
-    fn claim_operation_slot(&self) -> Result<u64> {
-        let mut s = self.sandbox.state.lock().unwrap();
-        if s.busy {
-            bail!("a sandbox operation is already in progress");
-        }
-        let op_id = s.next_op_id.max(s.active.next_operation_id).max(1);
         s.next_op_id = op_id + 1;
         s.busy = true;
         s.auth_failure = None;
         s.auth_failed_endpoint = None;
+        s.active.active_operation = Some((op_id, kind));
+        s.active.next_operation_id = s.active.next_operation_id.max(op_id + 1);
         s.lifecycle_rev += 1;
         Ok(op_id)
+    }
+
+    fn next_operation_id_unchecked(&self) -> Result<u64> {
+        let s = self.sandbox.state.lock().unwrap();
+        if s.busy {
+            bail!("a sandbox operation is already in progress");
+        }
+        Ok(s.next_op_id.max(s.active.next_operation_id).max(1))
     }
 
     /// Execute a queued sandbox lifecycle operation while holding the
@@ -121,7 +113,13 @@ impl Daemon {
             generation,
             allow_legacy_adoption: latest.legacy_dir.is_some(),
         };
-        self.authenticate_and_enroll(mgr, enroll).await
+        if let Err(err) = self.authenticate_and_enroll(mgr, enroll).await {
+            if err.to_string().contains("guest key changed from persisted identity") {
+                self.record_auth_failure(SandboxPhase::IdentityMismatch, format!("{err:#}"));
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 
     async fn stop_newly_spawned_on_error(
@@ -223,6 +221,9 @@ impl Daemon {
     async fn do_sandbox_stop(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox is not supported on this host");
+        }
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Stopping, "Stopping sandbox…"));
         let stop_mgr = mgr.clone();
@@ -240,6 +241,11 @@ impl Daemon {
     }
 
     async fn do_sandbox_restart(&self) -> Result<()> {
+        self.ensure_sandbox_unsealed()?;
+        let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox is not supported on this host");
+        }
         self.do_sandbox_stop().await?;
         self.do_sandbox_start().await
     }
@@ -379,19 +385,4 @@ async fn persist_operation_reservation(
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r)
-}
-
-fn load_active_for_operation(mgr: &SandboxManager, kind: OperationKind) -> Result<yori_sandbox::ActiveState> {
-    match mgr.active_state() {
-        Ok(a) => Ok(a),
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-            if kind == OperationKind::ResetDisk && !mgr.paths().active_state_file().exists() =>
-        {
-            if !mgr.is_supported() {
-                bail!("sandbox reset is not supported on this host");
-            }
-            Ok(synthetic_recovery_reset_state(mgr))
-        }
-        Err(err) => Err(anyhow::Error::from(err)),
-    }
 }

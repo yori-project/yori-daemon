@@ -248,6 +248,24 @@ impl ProgressRelay {
     }
 }
 
+pub(super) fn load_active_for_operation(
+    mgr: &SandboxManager,
+    kind: yori_sandbox::OperationKind,
+) -> Result<ActiveState> {
+    match mgr.active_state() {
+        Ok(a) => Ok(a),
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_))
+            if kind == yori_sandbox::OperationKind::ResetDisk && !mgr.paths().active_state_file().exists() =>
+        {
+            if !mgr.is_supported() {
+                bail!("sandbox reset is not supported on this host");
+            }
+            Ok(synthetic_recovery_reset_state(mgr))
+        }
+        Err(err) => Err(anyhow::Error::from(err)),
+    }
+}
+
 pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> ActiveState {
     let gens = yori_sandbox::instance::find_existing_generations(&mgr.paths().instance_root());
     let max_gen = gens.last().copied().unwrap_or(0);

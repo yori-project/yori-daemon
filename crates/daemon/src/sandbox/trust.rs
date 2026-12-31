@@ -201,10 +201,6 @@ impl Daemon {
         let candidate = yori_sandbox::parse_public_key(&req.endpoint.public_key)
             .map_err(|e| anyhow::anyhow!("guest reported an invalid Ed25519 key: {e}"))?;
         if req.expected_existing.is_some_and(|expected| candidate != expected) {
-            self.record_auth_failure(
-                SandboxPhase::IdentityMismatch,
-                "sandbox guest key changed from persisted identity; use Reset disk".into(),
-            );
             bail!("sandbox guest key changed from persisted identity; use Reset disk");
         }
         if candidate == req.host_key.public() {
