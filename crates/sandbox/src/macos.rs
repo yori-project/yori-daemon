@@ -381,16 +381,13 @@ impl MacOsVirtualizationProvider {
         on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
         let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"))?;
         on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
-        match self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT) {
-            Ok(status) => {
-                spawned.detach();
-                Ok(status)
-            }
-            Err(err) => {
-                spawned.terminate_if_running();
-                Err(err)
-            }
+        let res = self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT);
+        if res.is_ok() {
+            spawned.detach()
+        } else {
+            spawned.terminate_if_running()
         }
+        res
     }
 
     fn require_running_control_socket(&self) -> Result<(ActiveState, PathBuf, PathBuf), SandboxError> {
