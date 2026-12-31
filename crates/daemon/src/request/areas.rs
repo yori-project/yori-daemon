@@ -46,7 +46,9 @@ impl Daemon {
             ClientMsg::OpenInApp { id, ask } => return answer(self.open_in_app(conn, id, ask).await),
             ClientMsg::WatchAppActions { id } => return answer(Ok(self.watch_app_actions(conn, id))),
             ClientMsg::Setup { id, ask } => return answer(self.setup_request(conn, id, ask).await),
-            ClientMsg::Sandbox { id, ask } => return answer(self.sandbox_request(conn, id, ask).await),
+            ClientMsg::Sandbox { id, ask } => {
+                return self.sandbox_request(conn, id, ask).await.map(|r| Routed::Answered(r.map(Box::new)));
+            }
             _ => {}
         }
         if let ClientMsg::AgentHandover { id, ask } = msg {

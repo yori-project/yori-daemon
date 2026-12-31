@@ -2,7 +2,10 @@
 //! verification, collision-checked `trust.json` enrollment, and startup intent
 //! recovery.
 
-use super::recovery::{ProgressRelay, load_active_for_operation, persist_operation_outcome};
+use super::recovery::ProgressRelay;
+use super::reset_state::{
+    load_active_for_operation, persist_operation_outcome, record_reset_intent, reset_generation_matches,
+};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use anyhow::{Context as _, Result, bail};
@@ -259,7 +262,7 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let (generation, is_legacy, old_keys) = super::recovery::record_reset_intent(&mgr, expected_generation)?;
+        let (generation, is_legacy, old_keys) = record_reset_intent(&mgr, expected_generation)?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Resetting, "Resetting sandbox disk…"));
         let stop_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
@@ -374,11 +377,16 @@ async fn persist_operation_reservation(
         if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
             return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
         }
-        let mut active = load_active_for_operation(&m, kind)?;
-        if kind == OperationKind::ResetDisk
-            && let Some(want) = expected_generation
-            && active.active_generation != Some(want)
+        // Allow non-destructive Stop during missing-active.json orphan recovery
+        // without creating active.json or a Resetting intent.
+        if kind == OperationKind::Stop
+            && !m.paths().active_state_file().exists()
+            && matches!(m.active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)))
         {
+            return Ok(());
+        }
+        let mut active = load_active_for_operation(&m, kind, expected_generation)?;
+        if kind == OperationKind::ResetDisk && !reset_generation_matches(&active, expected_generation) {
             bail!("sandbox generation changed; refresh and retry Reset disk");
         }
         active.next_operation_id = active.next_operation_id.max(op_id + 1);

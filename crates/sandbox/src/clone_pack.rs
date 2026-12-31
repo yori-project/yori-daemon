@@ -89,19 +89,23 @@ enum GitLayout {
 }
 
 #[cfg(unix)]
-fn detect_git_layout(dir: &fs::File) -> GitLayout {
+fn detect_git_layout(dir: &fs::File) -> Result<GitLayout, SandboxError> {
     use std::os::unix::io::AsRawFd;
     let name = c".git";
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `dir` is a valid directory fd and `name` is a static NUL-terminated C string.
     if unsafe { libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
-        return GitLayout::None;
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ENOENT) {
+            return Ok(GitLayout::None);
+        }
+        return Err(SandboxError::Io(format!("inspect .git in clone source: {err}")));
     }
     // SAFETY: `fstatat` succeeded and initialized `stat`.
     if (unsafe { stat.assume_init() }.st_mode & libc::S_IFMT) == libc::S_IFDIR {
-        GitLayout::Directory
+        Ok(GitLayout::Directory)
     } else {
-        GitLayout::UnsupportedFileOrLink
+        Ok(GitLayout::UnsupportedFileOrLink)
     }
 }
 
@@ -119,12 +123,13 @@ pub(crate) fn package_host_project(
     let seq = CLONE_SEQ.fetch_add(1, Ordering::Relaxed);
     let stamp = format!("{}-{seq}", std::process::id());
     #[cfg(unix)]
-    let git_layout = detect_git_layout(source_dir);
+    let git_layout = detect_git_layout(source_dir)?;
     #[cfg(not(unix))]
     let git_layout = match fs::symlink_metadata(host_folder.join(".git")) {
         Ok(m) if m.is_dir() => GitLayout::Directory,
         Ok(_) => GitLayout::UnsupportedFileOrLink,
-        Err(_) => GitLayout::None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => GitLayout::None,
+        Err(e) => return Err(SandboxError::Io(format!("inspect .git in clone source: {e}"))),
     };
     if git_layout == GitLayout::UnsupportedFileOrLink {
         return Err(SandboxError::Config(

@@ -29,7 +29,8 @@ final class DnsProxy: @unchecked Sendable {
         var hostSeq: UInt32
         var guestNextSeq: UInt32
         var incoming = Data()
-        var queryDispatched = false
+        var queryInFlight = false
+        var guestFin = false
         var lastActivity = Date()
 
         init(guestPort: UInt16, mss: Int, hostSeq: UInt32, guestNextSeq: UInt32) {
@@ -121,7 +122,7 @@ final class DnsProxy: @unchecked Sendable {
         session.lastActivity = Date()
         let payload = dataOffset < tcp.count ? Array(tcp[dataOffset...]) : []
         if !payload.isEmpty && seq == session.guestNextSeq {
-            if session.incoming.count + payload.count > Self.maxTcpQueryBytes + 2 {
+            if session.incoming.count + payload.count > Self.maxTcpQueryBytes * 4 {
                 resetTcpSession(guestPort: guestPort, session: session, ep: ep)
                 return
             }
@@ -130,10 +131,13 @@ final class DnsProxy: @unchecked Sendable {
             sendTcpData(ep: ep, session: session, flags: TcpWire.flagAck, payload: [])
             maybeDispatchTcpQuery(session: session, ep: ep)
         }
-        if (flags & TcpWire.flagFin) != 0 {
+        if (flags & TcpWire.flagFin) != 0 && !session.guestFin {
+            session.guestFin = true
             session.guestNextSeq &+= 1
             sendTcpData(ep: ep, session: session, flags: TcpWire.flagAck, payload: [])
-            if !session.queryDispatched { tcpSessions.removeValue(forKey: guestPort) }
+            if !session.queryInFlight && session.incoming.isEmpty {
+                closeTcpSessionGracefully(guestPort: guestPort, session: session, ep: ep)
+            }
         }
     }
 
@@ -152,7 +156,7 @@ final class DnsProxy: @unchecked Sendable {
     }
 
     private func maybeDispatchTcpQuery(session: TcpDnsSession, ep: TcpSegmentEndpoints) {
-        guard !session.queryDispatched, session.incoming.count >= 2 else { return }
+        guard !session.queryInFlight, session.incoming.count >= 2 else { return }
         let header = TcpWire.sliceData(session.incoming, offset: 0, length: 2)
         let qlen = Int(readU16(header, 0))
         guard qlen >= 12, qlen <= Self.maxTcpQueryBytes else {
@@ -161,7 +165,8 @@ final class DnsProxy: @unchecked Sendable {
         }
         guard session.incoming.count >= 2 + qlen else { return }
         let query = TcpWire.sliceData(session.incoming, offset: 2, length: qlen)
-        session.queryDispatched = true
+        session.incoming.removeFirst(2 + qlen)
+        session.queryInFlight = true
         let guestPort = session.guestPort
         guard inFlightDns < Self.maxInFlightDns else {
             finishTcpQuery(guestPort: guestPort, session: session, reply: IpFilter.dnsServfailReply(forQuery: query), ep: ep)
@@ -202,6 +207,16 @@ final class DnsProxy: @unchecked Sendable {
                 offset = end
             }
         }
+        session.queryInFlight = false
+        session.lastActivity = Date()
+        if session.incoming.count >= 2 {
+            maybeDispatchTcpQuery(session: session, ep: ep)
+        } else if session.guestFin {
+            closeTcpSessionGracefully(guestPort: guestPort, session: session, ep: ep)
+        }
+    }
+
+    private func closeTcpSessionGracefully(guestPort: UInt16, session: TcpDnsSession, ep: TcpSegmentEndpoints) {
         sendTcpData(ep: ep, session: session, flags: TcpWire.flagFin | TcpWire.flagAck, payload: [])
         session.hostSeq &+= 1
         tcpSessions.removeValue(forKey: guestPort)

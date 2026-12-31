@@ -59,13 +59,17 @@ async fn run_status(client: &Client, json: bool) -> Result<()> {
 
 async fn run_action(client: &Client, op: OperationKind) -> Result<()> {
     let mut news = client.watch_sandbox().await?;
+    let session = news.session();
     let mut conn = client.connection();
-    let initial = news.next().await;
+    let initial = news.next_or_err().await?.context("daemon closed before sending sandbox state")?;
     let op_id = if op == OperationKind::ResetDisk {
-        let expected_gen = initial.as_ref().and_then(|s| s.generation);
-        client.sandbox_action_for_generation(op, expected_gen).await?
+        // Bind reset strictly to the observed generation; `0` means "expect no
+        // active generation (empty or missing-metadata recovery)" so a new disk
+        // created concurrently is never wiped unconditionally.
+        let expected_gen = Some(initial.generation.unwrap_or(0));
+        session.action_for_generation(op, expected_gen).await?
     } else {
-        client.sandbox_action(op).await?
+        session.action(op).await?
     };
     wait_for_operation(&mut news, &mut conn, op_id).await
 }
@@ -87,7 +91,9 @@ async fn wait_for_operation(news: &mut SandboxNews, conn: &mut ConnectionTold, o
                 let Some(state) = state? else {
                     bail!("connection closed while waiting for sandbox operation {op_id}");
                 };
-                lost_deadline = None;
+                if matches!(conn.now(), Connection::Serving { .. }) {
+                    lost_deadline = None;
+                }
                 if let Some(done) = process_operation_state(&state, op_id, &mut saw_busy, &mut last_label) {
                     return done;
                 }

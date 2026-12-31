@@ -19,6 +19,7 @@ pub(super) enum WatchItem {
     State(Arc<State>),
     Unsupported(String),
     Failed(String),
+    Closed,
 }
 
 /// Live sandbox state stream plus per-link revision tracking so daemon
@@ -42,6 +43,10 @@ impl Told {
 
     pub(super) fn receiver_count(&self) -> usize {
         self.tx.receiver_count()
+    }
+
+    pub(super) fn close(&self) {
+        self.tx.send_replace(Some(WatchItem::Closed));
     }
 
     fn current_state(&self) -> Option<State> {
@@ -207,6 +212,7 @@ impl SandboxNews {
                 Some(WatchItem::State(state)) => return Ok(Some(state)),
                 Some(WatchItem::Unsupported(why)) => return Err(Error::Unsupported(why)),
                 Some(WatchItem::Failed(why)) => return Err(Error::Refused(why)),
+                Some(WatchItem::Closed) => return Ok(None),
                 None => {}
             }
         }

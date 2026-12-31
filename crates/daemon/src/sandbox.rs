@@ -10,6 +10,7 @@ mod config_rpc;
 mod convert;
 mod observer;
 mod recovery;
+mod reset_state;
 #[cfg(test)]
 mod tests;
 mod trust;
@@ -174,10 +175,18 @@ impl Daemon {
     pub(crate) async fn start_sandbox(&self, home: &Path) -> Result<()> {
         let paths = self.sandbox_paths(home);
         let mgr = Arc::new(SandboxManager::for_host(paths));
+        let initial_active =
+            yori_sandbox::ActiveState::load(&mgr.paths().active_state_file()).ok().flatten().unwrap_or_default();
+        let initial_verified = match initial_active.load_identity(mgr.paths()) {
+            yori_sandbox::IdentityLoad::Valid(id) => Some((id.public_key, id.fingerprint)),
+            _ => None,
+        };
         {
             let mut s = self.sandbox.state.lock().unwrap();
             s.recipe = mgr.recipe();
             s.supported = mgr.is_supported();
+            s.active = initial_active;
+            s.verified = initial_verified;
             s.manager = Some(mgr.clone());
         }
         self.reconcile_legacy_sandbox_classification(&mgr).await;
@@ -200,22 +209,27 @@ impl Daemon {
         Ok(())
     }
 
-    pub(crate) async fn sandbox_request(&self, conn: &Conn, id: u64, ask: Ask) -> Result<ServerMsg> {
+    pub(crate) async fn sandbox_request(&self, conn: &Conn, id: u64, ask: Ask) -> Result<Option<ServerMsg>> {
         if !conn.grant.owns_machine() || !conn.listed(capability::SANDBOX) || conn.peer.is_network() {
-            return Ok(ServerMsg::Refused { id, refusal: Refusal::NotAllowed });
+            return Ok(Some(ServerMsg::Refused { id, refusal: Refusal::NotAllowed }));
         }
         self.sandbox.wait_initialized().await;
+        self.dispatch_sandbox_ask(conn, id, ask).await
+    }
+
+    async fn dispatch_sandbox_ask(&self, conn: &Conn, id: u64, ask: Ask) -> Result<Option<ServerMsg>> {
         match ask {
-            Ask::Watch => self.handle_watch_sandbox(conn, id).await,
-            Ask::SaveConfig(cfg) => self.handle_save_config(id, cfg).await,
-            Ask::PatchConfig(patch) => self.handle_patch_config(id, patch).await,
-            Ask::AddMount { host_path } => self.handle_add_mount(id, host_path).await,
-            Ask::RemoveMount { guest_name } => self.handle_remove_mount(id, guest_name).await,
+            Ask::Watch => self.handle_watch_sandbox(conn, id).await.map(Some),
+            Ask::SaveConfig(cfg) => self.handle_save_config(id, cfg).await.map(Some),
+            Ask::PatchConfig(patch) => self.handle_patch_config(id, patch).await.map(Some),
+            Ask::AddMount { host_path } => self.handle_add_mount(id, host_path).await.map(Some),
+            Ask::RemoveMount { guest_name } => self.handle_remove_mount(id, guest_name).await.map(Some),
             Ask::Action { kind, expected_generation } => {
-                self.handle_sandbox_action(id, kind, expected_generation).await
+                self.handle_sandbox_action(id, kind, expected_generation).await.map(Some)
             }
             Ask::CloneProject { host_path, project_name } => {
-                self.handle_clone_project(id, host_path, project_name).await
+                self.handle_clone_project(conn, id, host_path, project_name)?;
+                Ok(None)
             }
         }
     }
@@ -265,9 +279,7 @@ impl Daemon {
         if let Some((active_id, active_kind)) = s.active.active_operation
             && active_kind == kind
         {
-            if let Some(want) = expected_generation
-                && s.active.active_generation != Some(want)
-            {
+            if !reset_state::reset_generation_matches(&s.active, expected_generation) {
                 bail!("sandbox generation changed; refresh and retry Reset disk");
             }
             return Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: active_id } });
@@ -299,28 +311,32 @@ impl Daemon {
         rx.await.map_err(|_| anyhow::anyhow!("sandbox operation worker exited unexpectedly"))?
     }
 
-    async fn handle_clone_project(
+    fn handle_clone_project(
         &self,
+        conn: &Conn,
         id: u64,
         host_path: String,
         project_name: Option<String>,
-    ) -> Result<ServerMsg> {
-        // Bind to the live authenticated endpoint BEFORE waiting on `worker_lock`
-        // so a clone issued before or during a VM replacement never lands on the
-        // replacement VM.
+    ) -> Result<()> {
+        // Bind to the live authenticated endpoint synchronously, then run
+        // packaging and transfer off the serial `request_worker` so unrelated
+        // RPCs on this connection never stall behind a long clone.
         let initial = self.authenticated_clone_target()?;
-        let _guard = self.sandbox.worker_lock.lock().await;
-        let (auth_expected, target) = self.revalidate_clone_target(&initial).await?;
         let mgr = self.sandbox_manager()?;
-        let me = self.me.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
-            let verify_host = move || adopt::verify_clone_host_auth(&me, &auth_expected);
-            verify_host().map_err(anyhow::Error::from)?;
-            mgr.clone_project_checked(Path::new(&host_path), project_name.as_deref(), &target, &verify_host)
-                .map_err(anyhow::Error::from)
-        })
-        .await??;
-        Ok(ServerMsg::Sandbox { id, reply: Reply::Cloned { guest_path: outcome.guest_path, method: outcome.method } })
+        let daemon = self.me.upgrade().ok_or_else(|| anyhow::anyhow!("daemon stopped"))?;
+        let conn = conn.clone();
+        let job = adopt::DetachedCloneJob { mgr, initial, host_path, project_name };
+        tokio::spawn(async move {
+            let reply = daemon.run_detached_clone(job).await;
+            let msg = match reply {
+                Ok(out) => {
+                    ServerMsg::Sandbox { id, reply: Reply::Cloned { guest_path: out.guest_path, method: out.method } }
+                }
+                Err(err) => conn.refused(Some(id), &err),
+            };
+            let _ = conn.out.send((0, msg)).await;
+        });
+        Ok(())
     }
 
     pub(super) fn sandbox_snapshot(&self) -> ProtoState {

@@ -79,6 +79,7 @@ impl Core {
         // said goes here.
         self.link.send_replace(None);
         let _ = self.actions.send(None);
+        self.news.sandbox.close();
         self.forget_what_it_said();
         self.connection_lost();
         closer

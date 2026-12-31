@@ -247,76 +247,12 @@ impl ProgressRelay {
     }
 }
 
-pub(super) fn load_active_for_operation(
-    mgr: &SandboxManager,
-    kind: yori_sandbox::OperationKind,
-) -> Result<ActiveState> {
-    match mgr.active_state() {
-        Ok(a) => Ok(a),
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-            if kind == yori_sandbox::OperationKind::ResetDisk && !mgr.paths().active_state_file().exists() =>
-        {
-            if !mgr.is_supported() {
-                bail!("sandbox reset is not supported on this host");
-            }
-            Ok(synthetic_recovery_reset_state(mgr))
-        }
-        Err(err) => Err(anyhow::Error::from(err)),
-    }
-}
-
-pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> ActiveState {
-    let gens = yori_sandbox::instance::find_existing_generations(&mgr.paths().instance_root());
-    let max_gen = gens.last().copied().unwrap_or(0);
-    let primary_key = gens.last().copied().and_then(|g| mgr.generation_public_key(g));
-    let extra_public_keys: Vec<String> =
-        mgr.orphaned_generation_keys().into_iter().filter(|k| primary_key.as_deref() != Some(k.as_str())).collect();
-    ActiveState {
-        next_generation: max_gen.saturating_add(1).max(1),
-        active_generation: gens.last().copied(),
-        intent: gens.last().copied().map(|g| LifecycleIntent::Resetting {
-            generation: g,
-            public_key: primary_key.clone(),
-            extra_public_keys,
-            sweep_generations: gens,
-        }),
-        enrolled_public_key: primary_key,
-        ..ActiveState::default()
-    }
-}
-
-pub(super) async fn persist_operation_outcome(
-    mgr: &Arc<SandboxManager>,
-    me: std::sync::Weak<Daemon>,
-    outcome: OperationOutcome,
-) -> Result<()> {
-    let m = mgr.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-            return Ok(());
-        }
-        let mut active = m.active_state().map_err(anyhow::Error::from)?;
-        active.active_operation = None;
-        active.last_operation = Some(outcome);
-        m.save_active_state(&active).map_err(anyhow::Error::from)
-    })
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|r| r)
-}
-
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
 }
 
 struct ResetRecovery {
@@ -324,73 +260,4 @@ struct ResetRecovery {
     generation: u64,
     public_key: Option<String>,
     extra_keys: Vec<String>,
-}
-
-pub(super) fn record_reset_intent(
-    mgr: &SandboxManager,
-    expected_generation: Option<u64>,
-) -> Result<(Option<u64>, bool, Vec<yori_net::PublicKey>)> {
-    let mut active = match mgr.active_state() {
-        Ok(a) => a,
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if !mgr.paths().active_state_file().exists() => {
-            if expected_generation.is_some() {
-                bail!("sandbox generation changed; refresh and retry Reset disk");
-            }
-            let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
-            return Ok((None, false, keys));
-        }
-        Err(err) => return Err(anyhow::Error::from(err)),
-    };
-    let generation = active.active_generation;
-    if let Some(want) = expected_generation
-        && generation != Some(want)
-    {
-        bail!("sandbox generation changed; refresh and retry Reset disk");
-    }
-    let is_legacy = active.legacy_dir.is_some();
-    let old_key = persisted_key(&active, mgr.paths())
-        .ok()
-        .flatten()
-        .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
-    let primary_str = old_key.map(|k| k.to_string());
-    let extra_public_keys = collect_extra_reset_keys(&active, primary_str.as_deref());
-    let sweep_generations = match &active.intent {
-        Some(LifecycleIntent::Resetting { sweep_generations, .. }) => sweep_generations.clone(),
-        _ => Vec::new(),
-    };
-    if let Some(gen_id) = generation {
-        active.intent = Some(LifecycleIntent::Resetting {
-            generation: gen_id,
-            public_key: primary_str.clone(),
-            extra_public_keys: extra_public_keys.clone(),
-            sweep_generations,
-        });
-        mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
-    }
-    let all = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
-    Ok((generation, is_legacy, all))
-}
-
-fn collect_extra_reset_keys(active: &ActiveState, primary: Option<&str>) -> Vec<String> {
-    let mut extra_set = std::collections::BTreeSet::new();
-    if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
-        extra_set.extend(public_key.iter().chain(extra_public_keys.iter()).cloned());
-    }
-    if let Some(p) = primary {
-        extra_set.remove(p);
-    }
-    extra_set.into_iter().collect()
-}
-
-fn dedup_parsed_keys(keys: impl IntoIterator<Item = String>) -> Vec<yori_net::PublicKey> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut out = Vec::new();
-    for k in keys {
-        if seen.insert(k.clone())
-            && let Ok(parsed) = yori_sandbox::parse_public_key(&k)
-        {
-            out.push(parsed);
-        }
-    }
-    out
 }

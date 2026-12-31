@@ -229,7 +229,7 @@ class ManagedHostKeyRotationTests(unittest.TestCase):
             if cmd[1:3] == ["trust", "add"]:
                 key = cmd[cmd.index("--device") + 1]
                 if not any(d["key"] == key for d in devices):
-                    devices.append({"name": "mac", "fingerprint": "5555666677778888", "key": key})
+                    devices.append({"name": "mac", "fingerprint": f"{len(devices):016x}", "key": key})
                 return subprocess.CompletedProcess(cmd, 0, "", "")
             if cmd[1:3] == ["trust", "ls"]:
                 return subprocess.CompletedProcess(cmd, 0, json.dumps({"devices": devices}), "")
@@ -261,7 +261,21 @@ class ManagedHostKeyRotationTests(unittest.TestCase):
                 init_mod.reconcile_managed_host_key(tmp, "yori-key-third", "mac", "yori", full_store_run)
             self.assertEqual([d["key"] for d in devices], ["yori-key-other", "yori-key-new"])
             with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
-                self.assertEqual(f.read().strip(), "yori-key-new")
+                self.assertEqual(f.read().strip().splitlines(), ["yori-key-new", "yori-key-third"])
+
+            # Interrupted double rotation: crash after trust add of key-interm, then rotate to key-final.
+            def crash_before_rm(cmd, capture=True):
+                if cmd[1:3] == ["trust", "rm"]:
+                    raise RuntimeError("simulated power loss")
+                return fake_run(cmd, capture=capture)
+
+            with self.assertRaises(RuntimeError):
+                init_mod.reconcile_managed_host_key(tmp, "yori-key-interm", "mac", "yori", crash_before_rm)
+            # Both yori-key-new and yori-key-interm are now in devices; rotating to yori-key-final revokes both.
+            init_mod.reconcile_managed_host_key(tmp, "yori-key-final", "mac", "yori", fake_run)
+            self.assertEqual([d["key"] for d in devices], ["yori-key-other", "yori-key-final"])
+            with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
+                self.assertEqual(f.read().strip().splitlines(), ["yori-key-final"])
 
 
 class StagedArchiveCloneTests(unittest.TestCase):

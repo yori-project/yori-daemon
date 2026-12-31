@@ -162,18 +162,30 @@ def reap_orphans_if_idle() -> None:
     with _child_lock:
         if _active_children > 0:
             return
-    try:
-        while True:
-            pid, _ = os.waitpid(-1, os.WNOHANG)
-            if pid <= 0:
-                break
-    except ChildProcessError:
-        pass
+        try:
+            while True:
+                pid, _ = os.waitpid(-1, os.WNOHANG)
+                if pid <= 0:
+                    break
+        except ChildProcessError:
+            pass
 
 
 def render_guest_config(name: str) -> str:
     encoded_name = json.dumps(str(name), ensure_ascii=False)
     return f'name = {encoded_name}\n\n[network]\nlisten = ["127.0.0.1"]\nannounce = false\nrelay = "off"\n'
+
+
+def _write_managed_host_keys(marker: str, keys: list[str], owner: tuple[int, int] | None) -> None:
+    tmp = marker + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(keys) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    if owner is not None:
+        os.chown(tmp, owner[0], owner[1])
+    os.replace(tmp, marker)
 
 
 def reconcile_managed_host_key(
@@ -184,8 +196,20 @@ def reconcile_managed_host_key(
     run_fn,
     owner: tuple[int, int] | None = None,
 ) -> None:
-    """Trust `host_pub` and revoke any previously seeded managed host key so
-    rotating the host key (`yori key --new`) retires the old device entry."""
+    """Trust `host_pub` and revoke any previously seeded managed host keys so
+    rotating the host key (`yori key --new`) retires old device entries even
+    across an interrupted rotation."""
+    marker = os.path.join(yori_home, "sandbox-managed-host.pub")
+    managed_keys: list[str] = []
+    if os.path.isfile(marker):
+        with open(marker, "r", encoding="utf-8") as f:
+            managed_keys = [line.strip() for line in f if line.strip()]
+    if host_pub not in managed_keys:
+        managed_keys.append(host_pub)
+        # Persist rotation intent BEFORE granting access so a crash after
+        # `trust add` cannot strand an intermediate key on a subsequent rotation.
+        _write_managed_host_keys(marker, managed_keys, owner)
+
     trust_res = run_fn([yori_bin, "trust", "add", "--device", host_pub, "--name", host_label[:48]], capture=True)
     ls_res = run_fn([yori_bin, "trust", "ls", "--json"], capture=True)
     if ls_res.returncode != 0:
@@ -195,29 +219,17 @@ def reconcile_managed_host_key(
         detail = (trust_res.stderr or trust_res.stdout).strip() or "key not present after trust add"
         raise RuntimeError(f"yori trust add failed: {detail}")
 
-    marker = os.path.join(yori_home, "sandbox-managed-host.pub")
-    prev_pub = ""
-    if os.path.isfile(marker):
-        with open(marker, "r", encoding="utf-8") as f:
-            prev_pub = f.read().strip()
+    obsolete = {k for k in managed_keys if k != host_pub}
+    for dev in devices:
+        if str(dev.get("key", "")).strip() in obsolete:
+            fp = str(dev.get("fingerprint", "")).strip()
+            if not fp:
+                raise RuntimeError("trusted device entry missing fingerprint during host key rotation")
+            rm_res = run_fn([yori_bin, "trust", "rm", "--yes", fp], capture=True)
+            if rm_res.returncode != 0:
+                raise RuntimeError(f"yori trust rm failed: {(rm_res.stderr or rm_res.stdout).strip()}")
 
-    if prev_pub and prev_pub != host_pub:
-        for dev in devices:
-            if str(dev.get("key", "")).strip() == prev_pub:
-                fp = str(dev.get("fingerprint", "")).strip()
-                if not fp:
-                    raise RuntimeError("trusted device entry missing fingerprint during host key rotation")
-                rm_res = run_fn([yori_bin, "trust", "rm", "--yes", fp], capture=True)
-                if rm_res.returncode != 0:
-                    raise RuntimeError(f"yori trust rm failed: {(rm_res.stderr or rm_res.stdout).strip()}")
-
-    tmp = marker + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(host_pub + "\n")
-    os.chmod(tmp, 0o600)
-    if owner is not None:
-        os.chown(tmp, owner[0], owner[1])
-    os.replace(tmp, marker)
+    _write_managed_host_keys(marker, [host_pub], owner)
 
 
 def normalize_host_label(raw: object) -> str:

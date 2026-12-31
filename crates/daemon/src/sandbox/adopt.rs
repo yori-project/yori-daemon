@@ -207,6 +207,32 @@ impl Daemon {
         };
         Ok((auth.clone(), target))
     }
+
+    pub(super) async fn run_detached_clone(&self, job: DetachedCloneJob) -> anyhow::Result<yori_sandbox::CloneOutcome> {
+        let _guard = self.sandbox.worker_lock.lock().await;
+        let (auth_expected, target) = self.revalidate_clone_target(&job.initial).await?;
+        let me = self.me.clone();
+        tokio::task::spawn_blocking(move || {
+            let verify_host = move || verify_clone_host_auth(&me, &auth_expected);
+            verify_host().map_err(anyhow::Error::from)?;
+            job.mgr
+                .clone_project_checked(
+                    std::path::Path::new(&job.host_path),
+                    job.project_name.as_deref(),
+                    &target,
+                    &verify_host,
+                )
+                .map_err(anyhow::Error::from)
+        })
+        .await?
+    }
+}
+
+pub(super) struct DetachedCloneJob {
+    pub mgr: Arc<yori_sandbox::SandboxManager>,
+    pub initial: (super::AuthenticatedEndpoint, yori_sandbox::CloneTarget),
+    pub host_path: String,
+    pub project_name: Option<String>,
 }
 
 pub(super) fn verify_clone_host_auth(

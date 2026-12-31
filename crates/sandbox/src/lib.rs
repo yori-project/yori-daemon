@@ -249,8 +249,7 @@ impl SandboxManager {
         self.provider.has_live_supervisor()
     }
 
-    /// Ensure the signed base image is present and verified locally without
-    /// holding config locks during potentially slow network downloads.
+    /// Ensure the signed base image is present and verified locally.
     pub fn ensure_base_image_with_progress(
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
@@ -258,8 +257,7 @@ impl SandboxManager {
         self.provider.ensure_base_image_with_progress(on_progress)
     }
 
-    /// Start (or reconnect to an already-running) sandbox VM while streaming
-    /// live progress updates.
+    /// Start (or reconnect to) the sandbox VM while streaming live progress.
     pub fn start_with_progress(
         &self,
         config: &SandboxConfig,
@@ -270,7 +268,7 @@ impl SandboxManager {
         self.provider.start_with_progress(config, host, on_progress)
     }
 
-    /// Start (or reconnect to) the sandbox VM reusing an optional pre-verified base image.
+    /// Start (or reconnect to) the sandbox VM reusing a pre-verified base image.
     pub fn start_prepared_with_progress(
         &self,
         req: StartRequest<'_>,
@@ -290,10 +288,8 @@ impl SandboxManager {
         self.provider.reset()
     }
 
-    /// Remove the active generation directory (if `expected_generation` matches)
-    /// and clear `active_generation` + `intent` after the VM is stopped and its
-    /// trust entry has already been forgotten. Also recovers orphaned `gen-*`
-    /// directories when `active.json` was lost.
+    /// Remove the confirmed stopped generation directory (or recover orphaned
+    /// `gen-*` directories when `active.json` was lost) and clear reset state.
     pub fn wipe_stopped_generation(&self, expected_generation: Option<u64>) -> Result<SandboxStatus, SandboxError> {
         let _lock = macos_helper::acquire_instance_lock_in(&self.paths.instance_root())?;
         let mut state = match self.active_state() {
@@ -303,9 +299,12 @@ impl SandboxManager {
             }
             Err(err) => return Err(err),
         };
-        if let Some(want) = expected_generation
-            && state.active_generation != Some(want)
-        {
+        let mismatch = match expected_generation {
+            None => false,
+            Some(0) => state.active_generation.is_some(),
+            Some(want) => state.active_generation != Some(want),
+        };
+        if mismatch {
             state.intent = None;
             state.save(&self.paths.active_state_file())?;
             return Ok(self.status());
@@ -356,8 +355,7 @@ impl SandboxManager {
         for gen_id in &gens {
             macos_runtime::remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
         }
-        recovery.active_generation = None;
-        recovery.intent = None;
+        macos_runtime::clear_reset_state(&mut recovery);
         recovery.save(&self.paths.active_state_file())?;
         Ok(self.status())
     }
@@ -370,8 +368,7 @@ impl SandboxManager {
         self.provider.repair_base_image_with_progress(on_progress)
     }
 
-    /// Clone a host project folder into the running sandbox's isolated disk,
-    /// bound to the daemon-authenticated `target` endpoint.
+    /// Clone a host project folder into the running sandbox's isolated disk.
     pub fn clone_project(
         &self,
         host_folder: &std::path::Path,
@@ -382,8 +379,7 @@ impl SandboxManager {
         self.provider.clone_project(&canonical, &name, target)
     }
 
-    /// Clone a host project folder, running `before_transfer` right before the
-    /// staged archive is handed to the running guest.
+    /// Clone a host project folder, running `before_transfer` before transfer.
     pub fn clone_project_checked(
         &self,
         host_folder: &std::path::Path,
@@ -392,8 +388,10 @@ impl SandboxManager {
         before_transfer: &CloneTransferCheck,
     ) -> Result<CloneOutcome, SandboxError> {
         let (canonical, name) = config::validate_clone_source(host_folder, &self.paths, project_name)?;
-        let req = CloneRequest { host_folder: &canonical, project_name: &name, target };
-        self.provider.clone_project_checked(req, before_transfer)
+        self.provider.clone_project_checked(
+            CloneRequest { host_folder: &canonical, project_name: &name, target },
+            before_transfer,
+        )
     }
 }
 

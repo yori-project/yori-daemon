@@ -21,6 +21,9 @@ final class LanFilterNet: @unchecked Sendable {
     private var guestMac: [UInt8] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
     private var ipId: UInt16 = 1
     private var readSource: DispatchSourceRead?
+    private var routeFd: Int32 = -1
+    private var routeSource: DispatchSourceRead?
+    private var routeTimer: DispatchSourceTimer?
     private var tcpNat: TcpNat!
     private var dnsProxy: DnsProxy!
     private var udpFlows: [UdpKey: UdpFlow] = [:]
@@ -70,23 +73,24 @@ final class LanFilterNet: @unchecked Sendable {
             }
         )
         pathMonitor.pathUpdateHandler = { [weak self] _ in
-            guard let self else { return }
-            let next = IpFilter()
-            self.filterLock.lock()
-            self.filter = next
-            self.filterRevision &+= 1
-            self.filterLock.unlock()
-            self.tcpNat.revokeBlockedFlows(using: next)
-            self.revokeBlockedUdpFlows(using: next)
-            self.dnsProxy.revokeAllTcpSessions()
+            self?.refreshFilter()
         }
         pathMonitor.start(queue: queue)
+        startRouteMonitor()
         startReading()
     }
 
     func shutdown() {
         pathMonitor.cancel()
         queue.sync {
+            routeSource?.cancel()
+            routeSource = nil
+            routeTimer?.cancel()
+            routeTimer = nil
+            if routeFd >= 0 {
+                Darwin.close(routeFd)
+                routeFd = -1
+            }
             readSource?.cancel()
             readSource = nil
             tcpNat.shutdownAll()
@@ -97,6 +101,44 @@ final class LanFilterNet: @unchecked Sendable {
             }
             udpFlows.removeAll()
             Darwin.close(hostFd)
+        }
+    }
+
+    private func refreshFilter() {
+        let next = IpFilter()
+        filterLock.lock()
+        filter = next
+        filterRevision &+= 1
+        filterLock.unlock()
+        tcpNat.revokeBlockedFlows(using: next)
+        revokeBlockedUdpFlows(using: next)
+        dnsProxy.revokeAllTcpSessions()
+    }
+
+    private func startRouteMonitor() {
+        let fd = Darwin.socket(PF_ROUTE, SOCK_RAW, 0)
+        if fd >= 0 {
+            let flags = fcntl(fd, F_GETFL, 0)
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+            routeFd = fd
+            let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            routeSource = src
+            src.setEventHandler { [weak self] in
+                guard let self else { return }
+                var buf = [UInt8](repeating: 0, count: 4096)
+                var sawEvent = false
+                while Darwin.recv(fd, &buf, buf.count, 0) > 0 { sawEvent = true }
+                if sawEvent { self.refreshFilter() }
+            }
+            src.resume()
+        } else {
+            // Fallback polling if PF_ROUTE is restricted so specific route
+            // additions still refresh the filter even without a default-path change.
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 5, repeating: 5)
+            timer.setEventHandler { [weak self] in self?.refreshFilter() }
+            routeTimer = timer
+            timer.resume()
         }
     }
 
