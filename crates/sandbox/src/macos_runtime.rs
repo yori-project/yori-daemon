@@ -27,12 +27,7 @@ pub(crate) fn status_for_lock_state(lock: crate::macos_helper::VmLockState) -> O
         crate::macos_helper::VmLockState::Unknown(why) => format!("cannot inspect sandbox supervisor lock: {why}"),
         crate::macos_helper::VmLockState::Unlocked => return None,
     };
-    Some(SandboxStatus {
-        phase: SandboxPhase::SupervisorUnreachable,
-        endpoint: None,
-        detail: Some(detail),
-        restart_needed: false,
-    })
+    Some(SandboxStatus::with_phase(SandboxPhase::SupervisorUnreachable, detail))
 }
 
 /// Convert a `yori-vm` control `Status` reply into a structured [`SandboxStatus`],
@@ -51,12 +46,7 @@ pub(crate) fn status_from_reply(paths: &SandboxPaths, state: &ActiveState, reply
             None => SandboxStatus::starting("waiting for sandbox daemon key"),
         },
         "starting" => SandboxStatus::starting("booting Linux sandbox VM"),
-        "stopping" => SandboxStatus {
-            phase: SandboxPhase::Stopping,
-            endpoint: None,
-            detail: Some("stopping sandbox VM".into()),
-            restart_needed: false,
-        },
+        "stopping" => SandboxStatus::with_phase(SandboxPhase::Stopping, "stopping sandbox VM"),
         _ => SandboxStatus::error(reply.error.clone().unwrap_or_else(|| "sandbox helper reported an error".into())),
     }
 }
@@ -68,6 +58,22 @@ pub(crate) struct LaunchSpecInput<'a> {
     pub config: &'a SandboxConfig,
     pub image: &'a BaseImageLayout,
     pub control_socket: PathBuf,
+}
+
+/// Stage disk, seed directory, and `launch.json` for a new `yori-vm` spawn.
+pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdentity) -> Result<PathBuf, SandboxError> {
+    crate::image::create_private_dir(input.dir)?;
+    create_config_if_absent(&input.paths.config_file(), input.config)?;
+    crate::image::ensure_instance_disk(
+        &input.image.rootfs,
+        &SandboxPaths::disk_image_in(input.dir),
+        input.config.disk_gib,
+    )?;
+    crate::image::stage_seed_dir_in(&SandboxPaths::seed_dir_in(input.dir), input.config, host)?;
+    if input.control_socket.exists() {
+        let _ = fs::remove_file(&input.control_socket);
+    }
+    write_launch_spec(input)
 }
 
 /// Write `launch.json` atomically for `yori-vm run --launch`.
@@ -339,4 +345,52 @@ pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Resul
         std::thread::sleep(Duration::from_millis(150));
     }
     Err(SandboxError::HelperFailed("sandbox VM did not terminate within 15 s; keeping control socket intact".into()))
+}
+
+pub(crate) fn stop_all_generations_in(paths: &SandboxPaths, control_timeout: Duration) -> Result<(), SandboxError> {
+    for gen_id in crate::instance::find_existing_generations(&paths.instance_root()) {
+        stop_supervisor_in(&paths.generation_dir(gen_id), control_timeout)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn reset_state_in(
+    paths: &SandboxPaths,
+    mut state: ActiveState,
+    control_timeout: Duration,
+) -> Result<(), SandboxError> {
+    let old_key = match state.load_identity(paths) {
+        IdentityLoad::Valid(id) => Some(id.public_key),
+        IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
+    };
+    if let Some(generation) = state.active_generation {
+        state.intent = Some(crate::instance::LifecycleIntent::Resetting {
+            generation,
+            public_key: old_key,
+            extra_public_keys: Vec::new(),
+        });
+        state.save(&paths.active_state_file())?;
+    }
+    if let Some(dir) = state.active_dir(paths) {
+        stop_supervisor_in(&dir, control_timeout)?;
+        clear_generation_dir(&dir, state.legacy_dir.is_some())?;
+    }
+    state.active_generation = None;
+    state.legacy_dir = None;
+    state.intent = None;
+    state.save(&paths.active_state_file())
+}
+
+pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
+    use crate::macos_helper::{VmLockState, vm_lock_state_in};
+    match vm_lock_state_in(dir) {
+        VmLockState::Unlocked => {}
+        VmLockState::Held => {
+            return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
+        }
+        VmLockState::Unknown(why) => {
+            return Err(SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {why}")));
+        }
+    }
+    clear_generation_dir(dir, is_legacy)
 }

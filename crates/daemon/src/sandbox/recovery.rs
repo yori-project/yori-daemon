@@ -1,6 +1,6 @@
-//! Startup sandbox intent recovery and adopted live-supervisor authentication.
+//! Startup sandbox intent recovery, handover fencing, and operation state helpers.
 
-use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
+use super::trust::persisted_key;
 use crate::Daemon;
 use crate::config::Launch;
 use crate::log::log;
@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use yori_sandbox::{
-    ActiveState, LifecycleIntent, OperationOutcome, SandboxEndpoint, SandboxManager, SandboxPaths, SandboxPhase,
+    ActiveState, LifecycleIntent, OperationOutcome, ProgressStage, SandboxManager, SandboxPaths, SandboxPhase,
+    SandboxProgress,
 };
 
-const ADOPTED_AUTH_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 
 impl Daemon {
     /// Resolve daemon sandbox paths, ensuring scratch `YORI_HOME` daemons
@@ -210,95 +211,68 @@ impl Daemon {
         active.intent = None;
         let _ = mgr.save_active_state(&active);
     }
+}
 
-    /// Authenticate a running supervisor adopted on daemon startup/refresh
-    /// before ever publishing `Phase::Running`. Coalesced per endpoint so
-    /// periodic observer ticks never pile up duplicate verification attempts.
-    pub(super) async fn authenticate_adopted_running(
-        self: Arc<Self>,
-        generation: u64,
-        endpoint: SandboxEndpoint,
-        ep_key: String,
-    ) {
-        let _in_flight = AuthInFlightGuard { daemon: self.clone(), ep_key: ep_key.clone() };
-        let _guard = self.sandbox.worker_lock.lock().await;
-        if self.ensure_sandbox_unsealed().is_err() || !self.still_needs_adopted_auth(generation, &ep_key) {
-            return;
-        }
-        self.run_adopted_auth_locked(generation, endpoint, ep_key).await;
+pub(super) struct ProgressRelay {
+    me: std::sync::Weak<Daemon>,
+    last_push: Instant,
+    last_stage: Option<ProgressStage>,
+}
+
+impl ProgressRelay {
+    pub(super) fn new(me: std::sync::Weak<Daemon>) -> Self {
+        Self { me, last_push: Instant::now() - PROGRESS_THROTTLE, last_stage: None }
     }
 
-    fn still_needs_adopted_auth(&self, generation: u64, ep_key: &str) -> bool {
-        let s = self.sandbox.state.lock().unwrap();
-        let current_ep =
-            s.live.endpoint.as_ref().is_some_and(|ep| super::observer::endpoint_auth_key(generation, ep) == ep_key);
-        current_ep
-            && s.live.phase == SandboxPhase::Authenticating
-            && s.authenticated.is_none()
-            && s.auth_failed_endpoint.as_deref() != Some(ep_key)
-    }
-
-    async fn run_adopted_auth_locked(&self, generation: u64, endpoint: SandboxEndpoint, ep_key: String) {
-        let Ok(mgr) = self.sandbox_manager() else { return };
-        let cfg = self.sandbox.state.lock().unwrap().config.clone();
-        let Ok(active) = mgr.active_state() else { return };
-        if active.active_generation.unwrap_or(1) != generation
-            || matches!(active.intent, Some(LifecycleIntent::Resetting { .. }))
-        {
-            return;
-        }
-        if let Err(why) = check_existing_disk_identity(&active, mgr.paths()) {
-            self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, why.to_string());
-            return;
-        }
-        let Ok(host_key) = self.identity.device_key() else { return };
-        let expected_existing = match persisted_key(&active, mgr.paths()) {
-            Ok(k) => k,
-            Err(why) => {
-                self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, why.to_string());
-                return;
+    pub(super) fn push(&mut self, progress: SandboxProgress) {
+        let now = Instant::now();
+        if self.last_stage != Some(progress.stage) || now.duration_since(self.last_push) >= PROGRESS_THROTTLE {
+            self.last_stage = Some(progress.stage);
+            self.last_push = now;
+            if let Some(d) = self.me.upgrade() {
+                d.set_sandbox_progress(progress);
             }
-        };
-        let req = EnrollRequest {
-            cfg: &cfg,
-            host_key: &host_key,
-            endpoint: &endpoint,
-            expected_existing,
-            generation,
-            allow_legacy_adoption: active.legacy_dir.is_some(),
-        };
-        if let Err(err) = self.authenticate_and_enroll(&mgr, req).await {
-            let msg = format!("{err:#}");
-            if is_permanent_identity_conflict(&msg) {
-                self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, msg);
-            } else {
-                let mut s = self.sandbox.state.lock().unwrap();
-                s.auth_retry_after = Some(Instant::now() + ADOPTED_AUTH_RETRY_BACKOFF);
-                s.live.detail = Some(format!("retrying sandbox verification: {msg}"));
-                drop(s);
-                self.sandbox.tell();
-            }
-        } else {
-            self.sandbox.state.lock().unwrap().auth_retry_after = None;
-            let _ = self.refresh_sandbox_snapshot(&mgr).await;
-            self.sandbox.tell();
         }
-    }
-
-    fn record_adopted_auth_failure(&self, ep_key: String, phase: SandboxPhase, detail: String) {
-        self.sandbox.state.lock().unwrap().auth_failed_endpoint = Some(ep_key);
-        self.record_auth_failure(phase, detail);
     }
 }
 
-fn is_permanent_identity_conflict(msg: &str) -> bool {
-    msg.contains("guest key changed")
-        || msg.contains("failed key proof-of-possession")
-        || msg.contains("collides with")
-        || msg.contains("host's own device key")
-        || msg.contains("corrupt sandbox identity")
-        || msg.contains("without a verified identity.json")
-        || msg.contains("reset is pending")
+pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> ActiveState {
+    let gens = yori_sandbox::instance::find_existing_generations(&mgr.paths().instance_root());
+    let max_gen = gens.last().copied().unwrap_or(0);
+    let primary_key = gens.last().copied().and_then(|g| mgr.generation_public_key(g));
+    let extra_public_keys: Vec<String> =
+        mgr.orphaned_generation_keys().into_iter().filter(|k| primary_key.as_deref() != Some(k.as_str())).collect();
+    ActiveState {
+        next_generation: max_gen.saturating_add(1).max(1),
+        active_generation: gens.last().copied(),
+        intent: gens.last().copied().map(|g| LifecycleIntent::Resetting {
+            generation: g,
+            public_key: primary_key.clone(),
+            extra_public_keys,
+        }),
+        enrolled_public_key: primary_key,
+        ..ActiveState::default()
+    }
+}
+
+pub(super) async fn persist_operation_outcome(
+    mgr: &Arc<SandboxManager>,
+    me: std::sync::Weak<Daemon>,
+    outcome: OperationOutcome,
+) -> Result<()> {
+    let m = mgr.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+            return Ok(());
+        }
+        let mut active = m.active_state().map_err(anyhow::Error::from)?;
+        active.active_operation = None;
+        active.last_operation = Some(outcome);
+        m.save_active_state(&active).map_err(anyhow::Error::from)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r)
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -322,49 +296,34 @@ struct ResetRecovery {
     extra_keys: Vec<String>,
 }
 
-struct AuthInFlightGuard {
-    daemon: Arc<Daemon>,
-    ep_key: String,
-}
-
-impl Drop for AuthInFlightGuard {
-    fn drop(&mut self) {
-        let mut s = self.daemon.sandbox.state.lock().unwrap();
-        if s.auth_in_flight.as_deref() == Some(self.ep_key.as_str()) {
-            s.auth_in_flight = None;
-        }
-    }
-}
-
-pub(super) fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, bool, Vec<yori_net::PublicKey>)> {
+pub(super) fn record_reset_intent(
+    mgr: &SandboxManager,
+    expected_generation: Option<u64>,
+) -> Result<(Option<u64>, bool, Vec<yori_net::PublicKey>)> {
     let mut active = match mgr.active_state() {
         Ok(a) => a,
         Err(yori_sandbox::SandboxError::RecoveryRequired(_)) => {
+            if expected_generation.is_some() {
+                bail!("sandbox generation changed; refresh and retry Reset disk");
+            }
             let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
             return Ok((None, false, keys));
         }
         Err(err) => return Err(anyhow::Error::from(err)),
     };
     let generation = active.active_generation;
+    if let Some(want) = expected_generation
+        && generation != Some(want)
+    {
+        bail!("sandbox generation changed; refresh and retry Reset disk");
+    }
     let is_legacy = active.legacy_dir.is_some();
     let old_key = persisted_key(&active, mgr.paths())
         .ok()
         .flatten()
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
     let primary_str = old_key.map(|k| k.to_string());
-    let mut extra_set = std::collections::BTreeSet::new();
-    if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
-        for k in public_key.iter().chain(extra_public_keys.iter()) {
-            extra_set.insert(k.clone());
-        }
-    }
-    for k in mgr.orphaned_generation_keys() {
-        extra_set.insert(k);
-    }
-    if let Some(ref p) = primary_str {
-        extra_set.remove(p);
-    }
-    let extra_public_keys: Vec<String> = extra_set.into_iter().collect();
+    let extra_public_keys = collect_extra_reset_keys(mgr, &active, primary_str.as_deref());
     if let Some(gen_id) = generation {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
@@ -375,6 +334,18 @@ pub(super) fn record_reset_intent(mgr: &SandboxManager) -> Result<(Option<u64>, 
     }
     let all = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
     Ok((generation, is_legacy, all))
+}
+
+fn collect_extra_reset_keys(mgr: &SandboxManager, active: &ActiveState, primary: Option<&str>) -> Vec<String> {
+    let mut extra_set = std::collections::BTreeSet::new();
+    if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
+        extra_set.extend(public_key.iter().chain(extra_public_keys.iter()).cloned());
+    }
+    extra_set.extend(mgr.orphaned_generation_keys());
+    if let Some(p) = primary {
+        extra_set.remove(p);
+    }
+    extra_set.into_iter().collect()
 }
 
 fn dedup_parsed_keys(keys: impl IntoIterator<Item = String>) -> Vec<yori_net::PublicKey> {

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/build-id", "crates/version", "crates/proto", "crates/vt", "crates/net", "crates/chat", "crates/relay-client", "crates/test-relay", "crates/release", "crates/install-folders", "crates/setup", "crates/sandbox", "crates/browser-tools", "crates/browser-tools-pack", "crates/zig", "crates/pins", "crates/daemon", "crates/yori", "crates/scenario", "crates/scenario-macros", "crates/daemon-scenarios", "crates/client", "crates/schema", "crates/golden"]
 
 [workspace.package]
-version = "0.2.6"
+version = "0.3.0"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
@@ -11,24 +11,24 @@ repository = "https://github.com/yori-project/yori-daemon"
 
 [workspace.dependencies]
 yori-build-id = { path = "crates/build-id" }
-yori-version = { path = "crates/version", version = "0.2" }
-yori-proto = { path = "crates/proto", version = "0.2" }
-yori-net = { path = "crates/net", version = "0.2" }
-yori-chat = { path = "crates/chat", version = "0.2" }
+yori-version = { path = "crates/version", version = "0.3" }
+yori-proto = { path = "crates/proto", version = "0.3" }
+yori-net = { path = "crates/net", version = "0.3" }
+yori-chat = { path = "crates/chat", version = "0.3" }
 yori-relay-protocol = { version = "0.2.1" }
-yori-relay-client = { path = "crates/relay-client", version = "0.2" }
+yori-relay-client = { path = "crates/relay-client", version = "0.3" }
 yori-test-relay = { path = "crates/test-relay" }
-yori-release = { path = "crates/release", version = "0.2" }
+yori-release = { path = "crates/release", version = "0.3" }
 yori-setup = { path = "crates/setup" }
 yori-sandbox = { path = "crates/sandbox" }
 yori-browser-tools = { path = "crates/browser-tools" }
-yori-install-folders = { path = "crates/install-folders", version = "0.2" }
+yori-install-folders = { path = "crates/install-folders", version = "0.3" }
 yori-daemon = { path = "crates/daemon" }
-yori-vt = { path = "crates/vt", version = "0.2" }
+yori-vt = { path = "crates/vt", version = "0.3" }
 yori-client = { path = "crates/client" }
 yori-golden = { path = "crates/golden" }
 yori-scenario = { path = "crates/scenario" }
-yori-scenario-macros = { path = "crates/scenario-macros", version = "0.2" }
+yori-scenario-macros = { path = "crates/scenario-macros", version = "0.3" }
 anyhow = "1"
 bytes = { version = "1", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }

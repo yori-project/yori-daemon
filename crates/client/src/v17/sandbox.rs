@@ -72,10 +72,21 @@ impl Client {
     /// Start a long-running sandbox lifecycle operation (`Start`, `Stop`,
     /// `Restart`, `ResetDisk`, `RepairImage`), returning its operation ID.
     pub async fn sandbox_action(&self, op: OperationKind) -> Result<u64, Error> {
+        self.sandbox_action_for_generation(op, None).await
+    }
+
+    /// Start a long-running sandbox lifecycle operation bound to an
+    /// `expected_generation` confirmed by the user.
+    pub async fn sandbox_action_for_generation(
+        &self,
+        op: OperationKind,
+        expected_generation: Option<u64>,
+    ) -> Result<u64, Error> {
         let core = self.core.clone();
         self.runtime
             .run(async move {
-                match core.ask_sandbox(&*core.current()?, Ask::Action(op)).await? {
+                let ask = Ask::Action { kind: op, expected_generation };
+                match core.ask_sandbox(&*core.current()?, ask).await? {
                     ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } => Ok(operation_id),
                     other => Err(unexpected(other)),
                 }

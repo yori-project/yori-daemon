@@ -81,17 +81,27 @@ fn fd_real_path(file: &fs::File) -> Result<PathBuf, SandboxError> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GitLayout {
+    None,
+    Directory,
+    UnsupportedFileOrLink,
+}
+
 #[cfg(unix)]
-fn dir_has_git(dir: &fs::File) -> bool {
+fn detect_git_layout(dir: &fs::File) -> GitLayout {
     use std::os::unix::io::AsRawFd;
     let name = c".git";
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `dir` is a valid directory fd and `name` is a static NUL-terminated C string.
-    // Only treat a real `.git` directory inside the selected folder as a repo
-    // (never follow symlinks or external `.git` gitdir pointers).
-    unsafe {
-        libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) == 0
-            && (stat.assume_init().st_mode & libc::S_IFMT) == libc::S_IFDIR
+    if unsafe { libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        return GitLayout::None;
+    }
+    // SAFETY: `fstatat` succeeded and initialized `stat`.
+    if (unsafe { stat.assume_init() }.st_mode & libc::S_IFMT) == libc::S_IFDIR {
+        GitLayout::Directory
+    } else {
+        GitLayout::UnsupportedFileOrLink
     }
 }
 
@@ -109,11 +119,20 @@ pub(crate) fn package_host_project(
     let seq = CLONE_SEQ.fetch_add(1, Ordering::Relaxed);
     let stamp = format!("{}-{seq}", std::process::id());
     #[cfg(unix)]
-    let is_git = dir_has_git(source_dir);
+    let git_layout = detect_git_layout(source_dir);
     #[cfg(not(unix))]
-    let is_git = host_folder.join(".git").exists();
+    let git_layout = match fs::symlink_metadata(host_folder.join(".git")) {
+        Ok(m) if m.is_dir() => GitLayout::Directory,
+        Ok(_) => GitLayout::UnsupportedFileOrLink,
+        Err(_) => GitLayout::None,
+    };
+    if git_layout == GitLayout::UnsupportedFileOrLink {
+        return Err(SandboxError::Config(
+            "cloning a linked Git worktree, submodule, or symlinked .git into sandbox is not supported; clone the main repository or mount the folder instead".into(),
+        ));
+    }
     let opts = StreamBounds { limit: MAX_CLONE_ARCHIVE_BYTES, timeout, cancelled: cancelled.clone() };
-    if is_git {
+    if git_layout == GitLayout::Directory {
         let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
         let mut cmd = Command::new("git");
         // Explicitly bind `--git-dir=.git` inside the pinned directory so Git

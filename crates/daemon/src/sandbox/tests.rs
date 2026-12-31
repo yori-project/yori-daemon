@@ -32,7 +32,7 @@ async fn quic_proof_of_possession_accepts_owner_welcome_and_rejects_refusal_or_w
                 client_id: 1,
                 role: Role::Owner,
                 capabilities: Vec::new(),
-                build: proto::Build { release: "0.2.7".into(), build: "test".into(), made: proto::Made::Unsaid },
+                build: proto::Build { release: "0.3.0".into(), build: "test".into(), made: proto::Made::Unsaid },
             });
             let _ = proto::send_frame(&mut wr, Bytes::from(m1::encode_greeting(&welcome))).await;
             let _ = conn.closed().await;
@@ -100,6 +100,37 @@ async fn collision_check_and_reset_never_touch_ordinary_remote_machines() {
     assert!(daemon.check_key_collision(&remote_key, Some(remote_key), true).is_err());
     daemon.forget_sandbox_machine(remote_key, true).await.unwrap();
     assert!(daemon.store(|t| t.machine(&remote_key).is_some()).unwrap(), "ordinary machine must remain intact");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn host_key_rotation_invalidates_cached_sandbox_auth() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-rot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    let host_key = daemon.identity.device_key().unwrap().public();
+    let guest_key = DeviceKey::generate().unwrap().public();
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.authenticated = Some(super::AuthenticatedEndpoint {
+            generation: 1,
+            host_key,
+            public_key: guest_key,
+            udp_addr: "127.0.0.1:41234".into(),
+        });
+        s.live.phase = yori_sandbox::SandboxPhase::Running;
+    }
+    daemon.invalidate_all_sandbox_auth();
+    {
+        let s = daemon.sandbox.state.lock().unwrap();
+        assert!(s.authenticated.is_none(), "cached auth must clear immediately on host key rotation");
+        assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
+    }
 
     let _ = std::fs::remove_dir_all(&root);
 }

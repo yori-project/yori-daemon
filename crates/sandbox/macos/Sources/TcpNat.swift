@@ -60,7 +60,11 @@ final class TcpNat: @unchecked Sendable {
         }
         guard let flow = flows[key] else {
             if (flags & TcpWire.flagFin) == 0 {
-                sendRst(endpoints: endpoints, ack: seq &+ 1)
+                if (flags & TcpWire.flagAck) != 0 {
+                    _ = sendIpPacket(endpoints.srcIp, endpoints.dstIp, 6, TcpWire.buildRstOnlySegment(endpoints: endpoints, seq: ack))
+                } else {
+                    sendRst(endpoints: endpoints, ack: seq &+ 1)
+                }
             }
             return
         }
@@ -110,9 +114,7 @@ final class TcpNat: @unchecked Sendable {
     private func startRetransmitTimer() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .milliseconds(Self.timerIntervalMs), repeating: .milliseconds(Self.timerIntervalMs))
-        timer.setEventHandler { [weak self] in
-            self?.tickRetransmits()
-        }
+        timer.setEventHandler { [weak self] in self?.tickRetransmits() }
         timer.resume()
         self.retransmitTimer = timer
     }
@@ -121,6 +123,7 @@ final class TcpNat: @unchecked Sendable {
         let now = Date()
         for (key, flow) in flows {
             if now.timeIntervalSince(flow.lastActivity) > 300 {
+                sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
                 closeFlow(key)
                 continue
             }
@@ -267,9 +270,7 @@ final class TcpNat: @unchecked Sendable {
         guard flow.writeSource == nil else { return }
         let ws = DispatchSource.makeWriteSource(fileDescriptor: flow.fd, queue: queue)
         flow.writeSource = ws
-        ws.setEventHandler { [weak self] in
-            self?.handleHostWritable(flow: flow)
-        }
+        ws.setEventHandler { [weak self] in self?.handleHostWritable(flow: flow) }
         ws.resume()
     }
 
@@ -339,9 +340,7 @@ final class TcpNat: @unchecked Sendable {
     private func startHostReader(flow: Flow) {
         let rs = DispatchSource.makeReadSource(fileDescriptor: flow.fd, queue: queue)
         flow.readSource = rs
-        rs.setEventHandler { [weak self] in
-            self?.handleHostReadable(flow: flow)
-        }
+        rs.setEventHandler { [weak self] in self?.handleHostReadable(flow: flow) }
         rs.resume()
     }
 

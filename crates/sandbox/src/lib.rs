@@ -36,8 +36,8 @@ pub use instance::{
     ensure_migrated_state,
 };
 pub use provider::{
-    CloneOutcome, CloneTarget, HostIdentity, ProgressStage, RecipeKind, SandboxEndpoint, SandboxError, SandboxPhase,
-    SandboxProgress, SandboxProvider, SandboxStatus,
+    CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
+    SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus,
 };
 pub use resources::{EffectiveResources, HostResources, ResourceMode, detect_host_resources, resolve_resources};
 
@@ -244,6 +244,15 @@ impl SandboxManager {
         self.provider.status()
     }
 
+    /// Ensure the signed base image is present and verified locally without
+    /// holding config locks during potentially slow network downloads.
+    pub fn ensure_base_image_with_progress(
+        &self,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<(), SandboxError> {
+        self.provider.ensure_base_image_with_progress(on_progress)
+    }
+
     /// Start (or reconnect to an already-running) sandbox VM while streaming
     /// live progress updates.
     pub fn start_with_progress(
@@ -294,10 +303,10 @@ impl SandboxManager {
             state.save(&self.paths.active_state_file())?;
         }
         if let Some(dir) = state.active_dir(&self.paths) {
-            remove_generation_files(&dir, state.legacy_dir.is_some())?;
+            macos_runtime::remove_generation_files(&dir, state.legacy_dir.is_some())?;
         }
         for gen_id in gens {
-            remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
+            macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
         }
         state.active_generation = None;
         state.legacy_dir = None;
@@ -329,7 +338,7 @@ impl SandboxManager {
         };
         recovery.save(&self.paths.active_state_file())?;
         for gen_id in &gens {
-            remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
+            macos_runtime::remove_generation_files(&self.paths.generation_dir(*gen_id), false)?;
         }
         recovery.active_generation = None;
         recovery.intent = None;
@@ -356,6 +365,20 @@ impl SandboxManager {
         let (canonical, name) = config::validate_clone_source(host_folder, &self.paths, project_name)?;
         self.provider.clone_project(&canonical, &name, target)
     }
+
+    /// Clone a host project folder, running `before_transfer` right before the
+    /// staged archive is handed to the running guest.
+    pub fn clone_project_checked(
+        &self,
+        host_folder: &std::path::Path,
+        project_name: Option<&str>,
+        target: &CloneTarget,
+        before_transfer: &CloneTransferCheck,
+    ) -> Result<CloneOutcome, SandboxError> {
+        let (canonical, name) = config::validate_clone_source(host_folder, &self.paths, project_name)?;
+        let req = CloneRequest { host_folder: &canonical, project_name: &name, target };
+        self.provider.clone_project_checked(req, before_transfer)
+    }
 }
 
 pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
@@ -365,32 +388,4 @@ pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveStat
     instance::find_existing_generations(&paths.instance_root())
         .into_iter()
         .any(|g| SandboxPaths::disk_image_in(&paths.generation_dir(g)).is_file())
-}
-
-fn remove_generation_files(dir: &std::path::Path, is_legacy: bool) -> Result<(), SandboxError> {
-    match macos_helper::vm_lock_state_in(dir) {
-        macos_helper::VmLockState::Unlocked => {}
-        macos_helper::VmLockState::Held => {
-            return Err(SandboxError::HelperFailed("sandbox VM is still running; stop before wiping disk".into()));
-        }
-        macos_helper::VmLockState::Unknown(why) => {
-            return Err(SandboxError::HelperFailed(format!("cannot verify sandbox VM lock before wiping disk: {why}")));
-        }
-    }
-    if is_legacy {
-        for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
-            let p = dir.join(rel);
-            match std::fs::remove_file(&p) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
-            }
-        }
-        return Ok(());
-    }
-    if dir.exists() {
-        std::fs::remove_dir_all(dir)
-            .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))?;
-    }
-    Ok(())
 }

@@ -127,6 +127,21 @@ enum TcpWire {
         return seg
     }
 
+    /// Build an RFC 793 RST-only segment (no ACK flag, `seq = incoming.ack`)
+    /// for unknown flows whose incoming segment carried ACK, so established
+    /// Linux guest sockets accept the reset immediately.
+    static func buildRstOnlySegment(endpoints: TcpSegmentEndpoints, seq: UInt32) -> [UInt8] {
+        var seg = [UInt8](repeating: 0, count: 20)
+        writeU16(&seg, 0, endpoints.srcPort)
+        writeU16(&seg, 2, endpoints.dstPort)
+        writeU32(&seg, 4, seq)
+        seg[12] = 0x50
+        seg[13] = flagRst
+        let csum = transportChecksum(srcIp: endpoints.srcIp, dstIp: endpoints.dstIp, proto: 6, segment: seg)
+        writeU16(&seg, 16, csum)
+        return seg
+    }
+
     /// Copy `length` bytes from `data` starting at relative `offset`, safe even
     /// when `data.startIndex != 0` after `Data.removeFirst`.
     static func sliceData(_ data: Data, offset: Int, length: Int) -> [UInt8] {

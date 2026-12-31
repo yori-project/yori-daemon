@@ -160,6 +160,8 @@ struct YoriVmMain {
         check(synAck.count == 28 && synAck[12] == 0x70 && synAck[25] == 3 && synAck[27] == 2, "SYN-ACK must encode WScale")
         let estRst = TcpWire.buildRstSegment(endpoints: endpoints, ack: 500, seq: 12345)
         check(readU32(estRst, 4) == 12345 && readU32(estRst, 8) == 500, "established RST must carry in-window sequence number")
+        let ackRst = TcpWire.buildRstOnlySegment(endpoints: endpoints, seq: 67890)
+        check(ackRst[13] == TcpWire.flagRst && readU32(ackRst, 4) == 67890 && readU32(ackRst, 8) == 0, "unknown-flow ACK RST must follow RFC 793")
 
         // Verify Data slicing stays safe after removeFirst shifts startIndex.
         var buf = Data([10, 20, 30, 40, 50, 60])

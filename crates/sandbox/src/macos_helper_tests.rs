@@ -170,3 +170,29 @@ fn empty_dot_git_inside_parent_repo_never_bundles_parent_history() {
     assert!(res.is_err(), "empty .git directory must fail instead of exporting parent repository");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn linked_git_worktree_file_is_rejected_instead_of_tarring_untracked_files() {
+    let root = std::env::temp_dir().join(format!("yori-wt-git-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let wt = root.join("worktree");
+    let staging = root.join("staging");
+    fs::create_dir_all(&wt).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    fs::write(wt.join(".git"), "gitdir: /tmp/some-main/.git/worktrees/wt\n").unwrap();
+    fs::write(wt.join(".env"), "SECRET=123").unwrap();
+
+    let canon_wt = fs::canonicalize(&wt).unwrap();
+    let dir_fd = open_verified_source_dir(&canon_wt).unwrap();
+    let err = package_host_project(
+        &dir_fd,
+        &canon_wt,
+        &staging,
+        "wt",
+        Duration::from_secs(10),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect_err("linked worktree .git file must not fall back to tar");
+    assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
+    let _ = fs::remove_dir_all(&root);
+}

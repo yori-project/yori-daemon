@@ -6,22 +6,22 @@ use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
-use crate::image::{ImageStatus, create_private_dir, ensure_instance_disk, stage_seed_dir_in};
-use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state, find_existing_generations};
+use crate::image::{ImageStatus, create_private_dir};
+use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state};
 use crate::macos_helper::{
     SpawnedHelper, VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
     vm_lock_state_in,
 };
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
-    LaunchSpecInput, LaunchTarget, clear_generation_dir, create_config_if_absent, inspect_effective_base_image_quick,
-    parse_clone_reply, resolve_base_image, status_for_lock_state, status_from_reply, stop_supervisor_in,
-    supervisor_matches_state, verify_running_identity, write_launch_spec,
+    LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, prepare_launch_files,
+    reset_state_in, resolve_base_image, status_for_lock_state, status_from_reply, stop_all_generations_in,
+    stop_supervisor_in, supervisor_matches_state, verify_running_identity,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
-    CloneOutcome, CloneTarget, HostIdentity, ProgressStage, RecipeKind, SandboxError, SandboxPhase, SandboxProgress,
-    SandboxProvider, SandboxStatus,
+    CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind, SandboxError,
+    SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,23 +87,17 @@ impl MacOsVirtualizationProvider {
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
-        create_private_dir(target.dir)?;
-        create_config_if_absent(&self.paths.config_file(), target.config)?;
-        ensure_instance_disk(&image.rootfs, &SandboxPaths::disk_image_in(target.dir), target.config.disk_gib)?;
-        stage_seed_dir_in(&SandboxPaths::seed_dir_in(target.dir), target.config, target.host)?;
-
-        let sock = SandboxPaths::control_socket_in(target.dir);
-        if sock.exists() {
-            let _ = fs::remove_file(&sock);
-        }
-        let launch_path = write_launch_spec(LaunchSpecInput {
-            paths: &self.paths,
-            dir: target.dir,
-            generation: target.generation,
-            config: target.config,
-            image: &image,
-            control_socket: sock,
-        })?;
+        let launch_path = prepare_launch_files(
+            LaunchSpecInput {
+                paths: &self.paths,
+                dir: target.dir,
+                generation: target.generation,
+                config: target.config,
+                image: &image,
+                control_socket: SandboxPaths::control_socket_in(target.dir),
+            },
+            target.host,
+        )?;
         Ok((helper, launch_path))
     }
 
@@ -174,14 +168,10 @@ impl MacOsVirtualizationProvider {
                 if state.active_generation == Some(generation)
             );
         if disk_exists && !fresh_boot && matches!(state.load_identity(&self.paths), IdentityLoad::Missing) {
-            return Some(SandboxStatus {
-                phase: SandboxPhase::IdentityMismatch,
-                endpoint: None,
-                detail: Some(
-                    "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely".into(),
-                ),
-                restart_needed: false,
-            });
+            return Some(SandboxStatus::with_phase(
+                SandboxPhase::IdentityMismatch,
+                "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely",
+            ));
         }
         if let Some(reply) = self.query_live_in(dir, state) {
             return Some(self.status_from_reply(state, &reply));
@@ -189,11 +179,11 @@ impl MacOsVirtualizationProvider {
         if let Some(unreachable) = status_for_lock_state(vm_lock_state_in(dir)) {
             return Some(unreachable);
         }
-        (state.enrolled_public_key.is_some() && !disk_exists).then(|| SandboxStatus {
-            phase: SandboxPhase::RecoveryRequired,
-            endpoint: None,
-            detail: Some("sandbox disk for enrolled generation is missing; run Reset disk to recreate safely".into()),
-            restart_needed: false,
+        (state.enrolled_public_key.is_some() && !disk_exists).then(|| {
+            SandboxStatus::with_phase(
+                SandboxPhase::RecoveryRequired,
+                "sandbox disk for enrolled generation is missing; run Reset disk to recreate safely",
+            )
         })
     }
 }
@@ -211,22 +201,12 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         let state = match self.load_state() {
             Ok(s) => s,
             Err(SandboxError::RecoveryRequired(why)) => {
-                return SandboxStatus {
-                    phase: SandboxPhase::RecoveryRequired,
-                    endpoint: None,
-                    detail: Some(why),
-                    restart_needed: false,
-                };
+                return SandboxStatus::with_phase(SandboxPhase::RecoveryRequired, why);
             }
             Err(e) => return SandboxStatus::error(e.to_string()),
         };
         if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
-            return SandboxStatus {
-                phase: SandboxPhase::IdentityMismatch,
-                endpoint: None,
-                detail: Some(why),
-                restart_needed: false,
-            };
+            return SandboxStatus::with_phase(SandboxPhase::IdentityMismatch, why);
         }
         if let Some(dir) = state.active_dir(&self.paths)
             && let Some(status) = self.active_dir_status(&dir, &state)
@@ -238,6 +218,20 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
             ImageStatus::Corrupt(why) => SandboxStatus::error(why),
         }
+    }
+
+    fn ensure_base_image_with_progress(
+        &self,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<(), SandboxError> {
+        if !self.is_supported() {
+            return Err(SandboxError::UnsupportedPlatform(
+                "Apple Virtualization.framework requires macOS on Apple Silicon".into(),
+            ));
+        }
+        let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
+        resolve_base_image(&self.paths, &self.cancelled, on_progress)?;
+        Ok(())
     }
 
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
@@ -294,20 +288,25 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
         let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"))?;
         on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
-        self.wait_for_ready(&dir, &state, Some(&spawned), Instant::now() + BOOT_TIMEOUT)
+        let mut status = self.wait_for_ready(&dir, &state, Some(&spawned), Instant::now() + BOOT_TIMEOUT)?;
+        status.spawned_new = true;
+        Ok(status)
     }
 
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         match self.load_state() {
-            Ok(state) => match state.active_dir(&self.paths) {
-                Some(dir) => self.stop_in(&dir),
-                None => Ok(SandboxStatus::off()),
-            },
-            Err(SandboxError::RecoveryRequired(_)) => {
-                for gen_id in find_existing_generations(&self.paths.instance_root()) {
-                    self.stop_in(&self.paths.generation_dir(gen_id))?;
+            Ok(state) => {
+                if let Some(dir) = state.active_dir(&self.paths) {
+                    self.stop_in(&dir)?;
                 }
+                if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
+                    stop_all_generations_in(&self.paths, CONTROL_TIMEOUT)?;
+                }
+                Ok(SandboxStatus::off())
+            }
+            Err(SandboxError::RecoveryRequired(_)) => {
+                stop_all_generations_in(&self.paths, CONTROL_TIMEOUT)?;
                 Ok(SandboxStatus::off())
             }
             Err(err) => Err(err),
@@ -316,24 +315,8 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
     fn reset(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        let mut state = self.load_state()?;
-        let old_key = match state.load_identity(&self.paths) {
-            IdentityLoad::Valid(id) => Some(id.public_key),
-            IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
-        };
-        if let Some(generation) = state.active_generation {
-            state.intent =
-                Some(LifecycleIntent::Resetting { generation, public_key: old_key, extra_public_keys: Vec::new() });
-            state.save(&self.paths.active_state_file())?;
-        }
-        if let Some(dir) = state.active_dir(&self.paths) {
-            self.stop_in(&dir)?;
-            clear_generation_dir(&dir, state.legacy_dir.is_some())?;
-        }
-        state.active_generation = None;
-        state.legacy_dir = None;
-        state.intent = None;
-        state.save(&self.paths.active_state_file())?;
+        let state = self.load_state()?;
+        reset_state_in(&self.paths, state, CONTROL_TIMEOUT)?;
         Ok(self.status())
     }
 
@@ -356,27 +339,45 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         project_name: &str,
         target: &CloneTarget,
     ) -> Result<CloneOutcome, SandboxError> {
-        let source_dir = open_verified_source_dir(host_folder)?;
+        let req = CloneRequest { host_folder, project_name, target };
+        self.clone_project_checked(req, &|| Ok(()))
+    }
+
+    fn clone_project_checked(
+        &self,
+        req: CloneRequest<'_>,
+        before_transfer: &CloneTransferCheck,
+    ) -> Result<CloneOutcome, SandboxError> {
+        let source_dir = open_verified_source_dir(req.host_folder)?;
         let (state, dir, sock) = self.require_running_control_socket()?;
-        let persisted = verify_running_identity(&self.paths, &state, &dir, target, CONTROL_TIMEOUT)?;
+        let persisted = verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT)?;
         let staging = dir.join("staging");
         create_private_dir(&staging)?;
 
-        let (bundle_path, is_git) =
-            package_host_project(&source_dir, host_folder, &staging, project_name, CLONE_TIMEOUT, &self.cancelled)?;
-        // Re-verify right before transfer so a supervisor swap during packaging cannot receive the archive.
-        if let Err(err) = verify_running_identity(&self.paths, &state, &dir, target, CONTROL_TIMEOUT) {
+        let (bundle_path, is_git) = package_host_project(
+            &source_dir,
+            req.host_folder,
+            &staging,
+            req.project_name,
+            CLONE_TIMEOUT,
+            &self.cancelled,
+        )?;
+        // Re-verify live supervisor identity and host authorization right before
+        // transfer so a swap or host key rotation during packaging aborts cleanly.
+        if let Err(err) = before_transfer()
+            .and_then(|()| verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT).map(|_| ()))
+        {
             let _ = fs::remove_file(&bundle_path);
             return Err(err);
         }
-        let req = ControlRequest::CloneProject {
-            project_name: project_name.to_string(),
+        let wire_req = ControlRequest::CloneProject {
+            project_name: req.project_name.to_string(),
             bundle_path: bundle_path.to_string_lossy().into_owned(),
             is_git,
-            expected_generation: Some(target.generation),
+            expected_generation: Some(req.target.generation),
             expected_pubkey: Some(persisted.public_key),
         };
-        let reply = send_request(&sock, &req, CLONE_TIMEOUT);
+        let reply = send_request(&sock, &wire_req, CLONE_TIMEOUT);
         let _ = fs::remove_file(&bundle_path);
         parse_clone_reply(reply?)
     }

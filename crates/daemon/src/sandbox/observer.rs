@@ -186,6 +186,35 @@ impl Daemon {
             s.lifecycle_rev += 1;
         }
     }
+
+    /// Clear cached sandbox authentication immediately when this host rotates
+    /// its own device key (`yori key --new`) so watchers and clone requests do
+    /// not rely on a pairing created under the retired host key.
+    pub(crate) fn invalidate_all_sandbox_auth(&self) {
+        let changed = {
+            let mut s = self.sandbox.state.lock().unwrap();
+            let had_state = s.authenticated.is_some()
+                || s.auth_failed_endpoint.is_some()
+                || s.auth_retry_after.is_some()
+                || s.live.phase == SandboxPhase::Running;
+            s.authenticated = None;
+            s.auth_failure = None;
+            s.auth_failed_endpoint = None;
+            s.auth_retry_after = None;
+            if s.live.phase == SandboxPhase::Running {
+                s.live.phase = SandboxPhase::Authenticating;
+                s.live.detail = Some("host device key changed; restart sandbox to reseed".into());
+                s.verified = None;
+            }
+            if had_state {
+                s.lifecycle_rev += 1;
+            }
+            had_state
+        };
+        if changed {
+            self.sandbox.tell();
+        }
+    }
 }
 
 struct LoadedSandboxState {

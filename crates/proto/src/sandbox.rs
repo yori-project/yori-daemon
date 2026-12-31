@@ -15,8 +15,9 @@ pub enum Ask {
     SaveConfig(Config),
     /// Atomically apply a partial configuration patch under the daemon's lock.
     PatchConfig(ConfigPatch),
-    /// Start a long-running lifecycle operation.
-    Action(OperationKind),
+    /// Start a long-running lifecycle operation, optionally bound to an
+    /// `expected_generation` confirmed by the user.
+    Action { kind: OperationKind, expected_generation: Option<u64> },
     /// Validate and add a host project folder mount.
     AddMount { host_path: String },
     /// Remove a mounted host folder by guest name.

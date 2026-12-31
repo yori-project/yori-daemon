@@ -214,5 +214,41 @@ class GuestConfigRenderTests(unittest.TestCase):
             self.assertEqual(parsed["network"]["relay"], "off")
 
 
+class ManagedHostKeyRotationTests(unittest.TestCase):
+    def test_rotation_revokes_previous_managed_host_key_and_keeps_unrelated_devices(self):
+        import json, subprocess
+
+        devices = [
+            {"name": "mac", "fingerprint": "1111222233334444", "key": "yori-key-old"},
+            {"name": "laptop", "fingerprint": "aaaabbbbccccdddd", "key": "yori-key-other"},
+        ]
+        calls = []
+
+        def fake_run(cmd, capture=True):
+            calls.append(cmd)
+            if cmd[1:3] == ["trust", "add"]:
+                key = cmd[cmd.index("--device") + 1]
+                if not any(d["key"] == key for d in devices):
+                    devices.append({"name": "mac", "fingerprint": "5555666677778888", "key": key})
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[1:3] == ["trust", "ls"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"devices": devices}), "")
+            if cmd[1:3] == ["trust", "rm"]:
+                fp = cmd[-1]
+                devices[:] = [d for d in devices if d["fingerprint"] != fp]
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            init_mod.reconcile_managed_host_key(tmp, "yori-key-old", "mac", "yori", fake_run)
+            self.assertEqual([d["key"] for d in devices], ["yori-key-old", "yori-key-other"])
+
+            init_mod.reconcile_managed_host_key(tmp, "yori-key-new", "mac", "yori", fake_run)
+            self.assertEqual([d["key"] for d in devices], ["yori-key-other", "yori-key-new"])
+            self.assertTrue(any(c == ["yori", "trust", "rm", "--yes", "1111222233334444"] for c in calls))
+            with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), "yori-key-new")
+
+
 if __name__ == "__main__":
     unittest.main()

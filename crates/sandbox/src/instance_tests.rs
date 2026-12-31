@@ -95,6 +95,28 @@ fn legacy_disk_with_config_omitting_network_migrates_fail_closed_to_offline() {
 }
 
 #[test]
+fn rejects_copied_active_json_pointing_at_foreign_legacy_dir() {
+    let root = std::env::temp_dir().join(format!("yori-sb-foreign-leg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let foreign = root.join("real-app/sandbox/default");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("disk.img"), b"real-disk").unwrap();
+
+    let scratch_paths = SandboxPaths::for_daemon(root.join("scratch-home"), None, None, Some(root.clone()), None);
+    let state = ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        legacy_dir: Some(foreign),
+        ..ActiveState::default()
+    };
+    state.save(&scratch_paths.active_state_file()).unwrap();
+
+    let err = ensure_migrated_state(&scratch_paths, |_| false).expect_err("foreign legacy_dir must be rejected");
+    assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn missing_active_json_with_orphaned_generation_requires_recovery() {
     let root = std::env::temp_dir().join(format!("yori-sb-orphan-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

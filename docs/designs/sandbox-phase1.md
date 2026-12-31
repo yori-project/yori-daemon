@@ -177,12 +177,11 @@ Capability: `sandbox` (registered in `yori-schema`, generated into
 - **Wire compatibility (major 1):** Every protocol addition (`MachineInfo.is_sandbox = 12`,
   `m1/sandbox.proto` messages `710..716`, and capability `sandbox`) is strictly
   additive within major 1 (`yori-schema check` against `v0.2.6`). Older clients
-  ignoring unknown protobuf fields continue to speak major 1 with a `0.2.7+`
-  daemon; a `0.2.7+` client talking to an older daemon sees capability `sandbox`
+  ignoring unknown protobuf fields continue to speak major 1 with a `0.3.0+`
+  daemon; a `0.3.0+` client talking to an older daemon sees capability `sandbox`
   absent, receives `Error::Unsupported`, and retries automatically on reconnect
   after daemon upgrade.
-- **Rust crate evolution (`0.2.7`):** Following prior `0.2.x` joint releases
-  (`0.2.2`–`0.2.6`), adding `is_sandbox` to `MachineInfo` / `Machine` and the
-  `Sandbox` message variants ships in lockstep across `yori-proto`, `yori-net`,
-  `yori-client`, `yori-daemon`, and `yori` at `0.2.7`. `yori` pins the `0.2.7`
-  crates in `Cargo.toml` / `Cargo.lock` once `yori-daemon` `0.2.7` publishes.
+- **Rust crate evolution (`0.3.0`):** Because `MachineInfo` and `Machine` add a
+  public `is_sandbox` field (which breaks `0.2.x` struct-literal consumers),
+  `yori-proto`, `yori-net`, `yori-client`, `yori-daemon`, and `yori` bump to
+  `0.3.0` in lockstep. `yori` pins `"0.3"` once `yori-daemon` `0.3.0` publishes.

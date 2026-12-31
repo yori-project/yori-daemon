@@ -262,10 +262,10 @@ pub const SETUP: &str = "setup";
 /// The release [`SETUP`] came in.
 pub const SETUP_SINCE: &str = "0.2.2";
 
-/// `sandbox`: the client protocol's, since 0.2.7.
+/// `sandbox`: the client protocol's, since 0.3.0.
 pub const SANDBOX: &str = "sandbox";
 /// The release [`SANDBOX`] came in.
-pub const SANDBOX_SINCE: &str = "0.2.7";
+pub const SANDBOX_SINCE: &str = "0.3.0";
 
 /// `checked-spawn`: the holder protocol's, since 0.1.34.
 pub const CHECKED_SPAWN: &str = "checked-spawn";

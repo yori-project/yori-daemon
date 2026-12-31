@@ -61,6 +61,7 @@ impl Daemon {
         self.chat_rebound(&key).await;
         // Listened on again, proving the new key.
         self.trust_changed().await;
+        self.invalidate_all_sandbox_auth();
         log!(
             self.config.log,
             "yori: this machine has a new key ({}): every machine that trusted the old one must pair again",

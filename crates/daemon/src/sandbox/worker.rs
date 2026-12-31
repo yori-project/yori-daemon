@@ -2,73 +2,50 @@
 //! verification, collision-checked `trust.json` enrollment, and startup intent
 //! recovery.
 
+use super::recovery::{ProgressRelay, persist_operation_outcome, synthetic_recovery_reset_state};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
 use anyhow::{Context as _, Result, bail};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 use yori_net::{DeviceKey, PublicKey};
 use yori_sandbox::{
     HostIdentity, LifecycleIntent, OperationKind, OperationOutcome, ProgressStage, SandboxConfig, SandboxManager,
     SandboxPhase, SandboxProgress, SandboxStatus,
 };
 
-const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
-
 impl Daemon {
     pub(super) async fn reserve_and_persist_operation(
         &self,
         mgr: &Arc<SandboxManager>,
         kind: OperationKind,
+        expected_generation: Option<u64>,
     ) -> Result<u64> {
-        let op_id = {
-            let mut s = self.sandbox.state.lock().unwrap();
-            if s.busy {
-                bail!("a sandbox operation is already in progress");
-            }
-            let op_id = s.next_op_id.max(s.active.next_operation_id).max(1);
-            s.next_op_id = op_id + 1;
-            s.busy = true;
-            s.auth_failure = None;
-            s.auth_failed_endpoint = None;
-            s.lifecycle_rev += 1;
-            op_id
-        };
-        let m = mgr.clone();
-        let me = self.me.clone();
-        let persisted = tokio::task::spawn_blocking(move || -> Result<()> {
-            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-            }
-            let mut active = match m.active_state() {
-                Ok(a) => a,
-                Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::ResetDisk => {
-                    if !m.is_supported() {
-                        return Err(anyhow::anyhow!("sandbox reset is not supported on this host"));
-                    }
-                    synthetic_recovery_reset_state(&m)
-                }
-                Err(err) => return Err(anyhow::Error::from(err)),
-            };
-            active.next_operation_id = active.next_operation_id.max(op_id + 1);
-            active.active_operation = Some((op_id, kind));
-            m.save_active_state(&active).map_err(anyhow::Error::from)
-        })
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|r| r);
-        if let Err(err) = persisted {
+        let op_id = self.claim_operation_slot()?;
+        let res = persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await;
+        if let Err(err) = res {
             let mut s = self.sandbox.state.lock().unwrap();
             s.busy = false;
             s.active.active_operation = None;
             s.lifecycle_rev += 1;
             return Err(err);
         }
-        {
-            let mut s = self.sandbox.state.lock().unwrap();
-            s.active.active_operation = Some((op_id, kind));
-            s.active.next_operation_id = s.active.next_operation_id.max(op_id + 1);
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.active.active_operation = Some((op_id, kind));
+        s.active.next_operation_id = s.active.next_operation_id.max(op_id + 1);
+        Ok(op_id)
+    }
+
+    fn claim_operation_slot(&self) -> Result<u64> {
+        let mut s = self.sandbox.state.lock().unwrap();
+        if s.busy {
+            bail!("a sandbox operation is already in progress");
         }
+        let op_id = s.next_op_id.max(s.active.next_operation_id).max(1);
+        s.next_op_id = op_id + 1;
+        s.busy = true;
+        s.auth_failure = None;
+        s.auth_failed_endpoint = None;
+        s.lifecycle_rev += 1;
         Ok(op_id)
     }
 
@@ -79,12 +56,13 @@ impl Daemon {
         _guard: tokio::sync::OwnedMutexGuard<()>,
         op_id: u64,
         kind: OperationKind,
+        expected_generation: Option<u64>,
     ) {
         let result = match kind {
             OperationKind::Start => self.do_sandbox_start().await,
             OperationKind::Stop => self.do_sandbox_stop().await,
             OperationKind::Restart => self.do_sandbox_restart().await,
-            OperationKind::ResetDisk => self.do_sandbox_reset().await,
+            OperationKind::ResetDisk => self.do_sandbox_reset(expected_generation).await,
             OperationKind::RepairImage => self.do_sandbox_repair().await,
         };
         let (ok, error) = match result {
@@ -97,44 +75,77 @@ impl Daemon {
     async fn do_sandbox_start(&self) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let cfg = {
-            let _cfg_guard = self.sandbox.config_lock.lock().await;
-            let latest = self.load_latest_config_for_mutation(&mgr).await?;
-            if !mgr.paths().config_file().is_file() {
-                self.save_config_checked(&mgr, latest.clone()).await?;
-            } else {
-                self.sandbox.state.lock().unwrap().config = latest.clone();
-            }
-            latest
-        };
-        let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr)?;
+        self.ensure_base_image_blocking(mgr.clone()).await?;
+        let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
+        let cfg = self.load_latest_config_for_mutation(&mgr).await?;
+        if !mgr.paths().config_file().is_file() {
+            self.save_config_checked(&mgr, cfg.clone()).await?;
+        } else {
+            self.sandbox.state.lock().unwrap().config = cfg.clone();
+        }
+        let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr).await?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Starting sandbox…"));
-        let status = self.run_start_blocking(mgr.clone(), cfg.clone(), host).await?;
-        let endpoint = status.endpoint.clone().context("sandbox booted without reporting an endpoint")?;
+        let status = self.run_start_blocking(mgr.clone(), cfg.clone(), host, cfg_guard).await?;
+        let spawned_new = status.spawned_new;
+        let ctx = StartEnrollContext { cfg: &cfg, host_key: &host_key, expected_existing };
+        if let Err(err) = self.verify_and_enroll_started(&mgr, ctx, status).await {
+            return Err(self.stop_newly_spawned_on_error(&mgr, spawned_new, err).await);
+        }
+        self.patch_sandbox_enabled(&mgr, true).await
+    }
 
-        let latest = mgr.active_state().map_err(anyhow::Error::from)?;
+    async fn verify_and_enroll_started(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        ctx: StartEnrollContext<'_>,
+        status: SandboxStatus,
+    ) -> Result<()> {
+        let endpoint = status.endpoint.context("sandbox booted without reporting an endpoint")?;
+        let m = mgr.clone();
+        let latest = tokio::task::spawn_blocking(move || m.active_state().map_err(anyhow::Error::from)).await??;
         let generation = latest.active_generation.unwrap_or(1);
         self.set_sandbox_progress(SandboxProgress::with_stage(
             ProgressStage::Authenticating,
             "Verifying sandbox identity over QUIC…",
         ));
         let enroll = EnrollRequest {
-            cfg: &cfg,
-            host_key: &host_key,
+            cfg: ctx.cfg,
+            host_key: ctx.host_key,
             endpoint: &endpoint,
-            expected_existing,
+            expected_existing: ctx.expected_existing,
             generation,
             allow_legacy_adoption: latest.legacy_dir.is_some(),
         };
-        self.authenticate_and_enroll(&mgr, enroll).await?;
-        self.patch_sandbox_enabled(&mgr, true).await
+        self.authenticate_and_enroll(mgr, enroll).await
     }
 
-    fn prepare_start_inputs(&self, mgr: &SandboxManager) -> Result<(Option<PublicKey>, DeviceKey, HostIdentity)> {
+    async fn stop_newly_spawned_on_error(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        spawned_new: bool,
+        err: anyhow::Error,
+    ) -> anyhow::Error {
+        if !spawned_new {
+            return err;
+        }
+        let stop_mgr = mgr.clone();
+        match tokio::task::spawn_blocking(move || stop_mgr.stop()).await {
+            Ok(Ok(_)) => err,
+            Ok(Err(stop_err)) => anyhow::anyhow!("{err:#}; additionally failed to stop unverified VM: {stop_err}"),
+            Err(join_err) => anyhow::anyhow!("{err:#}; additionally stop task failed: {join_err}"),
+        }
+    }
+
+    async fn prepare_start_inputs(
+        &self,
+        mgr: &Arc<SandboxManager>,
+    ) -> Result<(Option<PublicKey>, DeviceKey, HostIdentity)> {
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        let active = self.sandbox.state.lock().unwrap().active.clone();
+        let m = mgr.clone();
+        let active = tokio::task::spawn_blocking(move || m.active_state().map_err(anyhow::Error::from)).await??;
+        self.sandbox.state.lock().unwrap().active = active.clone();
         if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
             bail!("previous sandbox disk reset did not finish; run Reset disk to complete recovery");
         }
@@ -147,6 +158,18 @@ impl Daemon {
             linux_daemon_bin: None,
         };
         Ok((expected_existing, host_key, host))
+    }
+
+    async fn ensure_base_image_blocking(&self, mgr: Arc<SandboxManager>) -> Result<()> {
+        let me = self.me.clone();
+        tokio::task::spawn_blocking(move || {
+            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+            }
+            let mut relay = ProgressRelay::new(me);
+            mgr.ensure_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
+        })
+        .await?
     }
 
     pub(super) async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
@@ -168,23 +191,23 @@ impl Daemon {
         mgr: Arc<SandboxManager>,
         cfg: SandboxConfig,
         host: HostIdentity,
+        cfg_guard: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<SandboxStatus> {
         let me = self.me.clone();
         tokio::task::spawn_blocking(move || {
+            let mut cfg_guard = Some(cfg_guard);
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
-            let mut last_push = Instant::now() - PROGRESS_THROTTLE;
-            let mut last_stage = None;
+            let mut relay = ProgressRelay::new(me);
             mgr.start_with_progress(&cfg, &host, &mut |progress| {
-                let now = Instant::now();
-                if last_stage != Some(progress.stage) || now.duration_since(last_push) >= PROGRESS_THROTTLE {
-                    last_stage = Some(progress.stage);
-                    last_push = now;
-                    if let Some(d) = me.upgrade() {
-                        d.set_sandbox_progress(progress);
-                    }
+                // Release `config_lock` as soon as `launch.json` has been written
+                // and `yori-vm` spawned so concurrent config edits aren't blocked
+                // across the 60s boot wait.
+                if progress.stage == ProgressStage::Authenticating {
+                    cfg_guard.take();
                 }
+                relay.push(progress);
             })
             .map_err(anyhow::Error::from)
         })
@@ -215,13 +238,13 @@ impl Daemon {
         self.do_sandbox_start().await
     }
 
-    async fn do_sandbox_reset(&self) -> Result<()> {
+    async fn do_sandbox_reset(&self, expected_generation: Option<u64>) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let (generation, is_legacy, old_keys) = super::recovery::record_reset_intent(&mgr)?;
+        let (generation, is_legacy, old_keys) = super::recovery::record_reset_intent(&mgr, expected_generation)?;
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Resetting, "Resetting sandbox disk…"));
         let stop_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
@@ -259,17 +282,8 @@ impl Daemon {
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
-            let mut last_push = Instant::now() - PROGRESS_THROTTLE;
-            mgr.repair_base_image_with_progress(&mut |progress| {
-                let now = Instant::now();
-                if now.duration_since(last_push) >= PROGRESS_THROTTLE {
-                    last_push = now;
-                    if let Some(d) = me.upgrade() {
-                        d.set_sandbox_progress(progress);
-                    }
-                }
-            })
-            .map_err(anyhow::Error::from)
+            let mut relay = ProgressRelay::new(me);
+            mgr.repair_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
         })
         .await??;
         Ok(())
@@ -303,7 +317,7 @@ impl Daemon {
         self.sandbox.tell();
     }
 
-    fn set_sandbox_progress(&self, progress: SandboxProgress) {
+    pub(super) fn set_sandbox_progress(&self, progress: SandboxProgress) {
         self.sandbox.state.lock().unwrap().progress = Some(progress);
         self.sandbox.tell();
     }
@@ -321,41 +335,49 @@ impl Daemon {
     }
 }
 
-fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> yori_sandbox::ActiveState {
-    let gens = yori_sandbox::instance::find_existing_generations(&mgr.paths().instance_root());
-    let max_gen = gens.last().copied().unwrap_or(0);
-    let primary_key = gens.last().copied().and_then(|g| mgr.generation_public_key(g));
-    let extra_public_keys: Vec<String> =
-        mgr.orphaned_generation_keys().into_iter().filter(|k| primary_key.as_deref() != Some(k.as_str())).collect();
-    yori_sandbox::ActiveState {
-        next_generation: max_gen.saturating_add(1).max(1),
-        active_generation: gens.last().copied(),
-        intent: gens.last().copied().map(|g| LifecycleIntent::Resetting {
-            generation: g,
-            public_key: primary_key.clone(),
-            extra_public_keys,
-        }),
-        enrolled_public_key: primary_key,
-        ..yori_sandbox::ActiveState::default()
-    }
+struct StartEnrollContext<'a> {
+    cfg: &'a SandboxConfig,
+    host_key: &'a DeviceKey,
+    expected_existing: Option<PublicKey>,
 }
 
-async fn persist_operation_outcome(
+async fn persist_operation_reservation(
     mgr: &Arc<SandboxManager>,
     me: std::sync::Weak<Daemon>,
-    outcome: OperationOutcome,
+    op_id: u64,
+    kind: OperationKind,
+    expected_generation: Option<u64>,
 ) -> Result<()> {
     let m = mgr.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
         if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-            return Ok(());
+            return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
         }
-        let mut active = m.active_state().map_err(anyhow::Error::from)?;
-        active.active_operation = None;
-        active.last_operation = Some(outcome);
+        let mut active = load_active_for_operation(&m, kind)?;
+        if kind == OperationKind::ResetDisk
+            && let Some(want) = expected_generation
+            && active.active_generation != Some(want)
+        {
+            bail!("sandbox generation changed; refresh and retry Reset disk");
+        }
+        active.next_operation_id = active.next_operation_id.max(op_id + 1);
+        active.active_operation = Some((op_id, kind));
         m.save_active_state(&active).map_err(anyhow::Error::from)
     })
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r)
+}
+
+fn load_active_for_operation(mgr: &SandboxManager, kind: OperationKind) -> Result<yori_sandbox::ActiveState> {
+    match mgr.active_state() {
+        Ok(a) => Ok(a),
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::ResetDisk => {
+            if !mgr.is_supported() {
+                bail!("sandbox reset is not supported on this host");
+            }
+            Ok(synthetic_recovery_reset_state(mgr))
+        }
+        Err(err) => Err(anyhow::Error::from(err)),
+    }
 }

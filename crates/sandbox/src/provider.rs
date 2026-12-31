@@ -170,31 +170,63 @@ pub struct SandboxStatus {
     /// True when `sandbox.toml` changed a boot-time option (mounts, network,
     /// CPU/RAM) that will apply on next restart.
     pub restart_needed: bool,
+    /// True only when `start_with_progress` spawned a fresh supervisor process
+    /// rather than reconnecting to an already-running one.
+    #[serde(default, skip_serializing)]
+    pub spawned_new: bool,
 }
 
 impl SandboxStatus {
     pub fn off() -> Self {
-        Self { phase: SandboxPhase::Off, endpoint: None, detail: None, restart_needed: false }
+        Self { phase: SandboxPhase::Off, endpoint: None, detail: None, restart_needed: false, spawned_new: false }
     }
 
     pub fn starting(detail: impl Into<String>) -> Self {
-        Self { phase: SandboxPhase::Starting, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+        Self {
+            phase: SandboxPhase::Starting,
+            endpoint: None,
+            detail: Some(detail.into()),
+            restart_needed: false,
+            spawned_new: false,
+        }
     }
 
     pub fn running(endpoint: SandboxEndpoint, restart_needed: bool) -> Self {
-        Self { phase: SandboxPhase::Running, endpoint: Some(endpoint), detail: None, restart_needed }
+        Self {
+            phase: SandboxPhase::Running,
+            endpoint: Some(endpoint),
+            detail: None,
+            restart_needed,
+            spawned_new: false,
+        }
     }
 
     pub fn image_missing(detail: impl Into<String>) -> Self {
-        Self { phase: SandboxPhase::ImageMissing, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+        Self {
+            phase: SandboxPhase::ImageMissing,
+            endpoint: None,
+            detail: Some(detail.into()),
+            restart_needed: false,
+            spawned_new: false,
+        }
     }
 
     pub fn unsupported(detail: impl Into<String>) -> Self {
-        Self { phase: SandboxPhase::Unsupported, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+        Self {
+            phase: SandboxPhase::Unsupported,
+            endpoint: None,
+            detail: Some(detail.into()),
+            restart_needed: false,
+            spawned_new: false,
+        }
     }
 
     pub fn error(detail: impl Into<String>) -> Self {
-        Self { phase: SandboxPhase::Error, endpoint: None, detail: Some(detail.into()), restart_needed: false }
+        Self::with_phase(SandboxPhase::Error, detail)
+    }
+
+    pub fn with_phase(phase: SandboxPhase, detail: impl Into<String>) -> Self {
+        Self { phase, endpoint: None, detail: Some(detail.into()), restart_needed: false, spawned_new: false }
     }
 }
 
@@ -211,6 +243,17 @@ pub struct CloneTarget {
     pub generation: u64,
     pub public_key: String,
     pub udp_addr: String,
+}
+
+/// Callback invoked right before transferring a packaged clone bundle to the guest.
+pub type CloneTransferCheck = dyn Fn() -> Result<(), SandboxError> + Sync;
+
+/// Validated clone request passed to [`SandboxProvider::clone_project_checked`].
+#[derive(Debug, Clone, Copy)]
+pub struct CloneRequest<'a> {
+    pub host_folder: &'a Path,
+    pub project_name: &'a str,
+    pub target: &'a CloneTarget,
 }
 
 /// Typed sandbox failures surfaced to callers and UI.
@@ -256,6 +299,16 @@ pub trait SandboxProvider: Send + Sync {
     /// Inspect live VM status without launching anything.
     fn status(&self) -> SandboxStatus;
 
+    /// Ensure the signed base image is present and verified locally (downloading
+    /// if missing) before taking config locks to launch a VM.
+    fn ensure_base_image_with_progress(
+        &self,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<(), SandboxError> {
+        let _ = on_progress;
+        Ok(())
+    }
+
     /// Boot the sandbox (or reconnect to an already-running supervisor).
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError>;
 
@@ -300,4 +353,16 @@ pub trait SandboxProvider: Send + Sync {
         project_name: &str,
         target: &CloneTarget,
     ) -> Result<CloneOutcome, SandboxError>;
+
+    /// Clone a host project folder, running `before_transfer` right before
+    /// handing the staged archive to the guest (after packaging finishes) so
+    /// host key rotation or daemon sealing aborts before transfer.
+    fn clone_project_checked(
+        &self,
+        req: CloneRequest<'_>,
+        before_transfer: &CloneTransferCheck,
+    ) -> Result<CloneOutcome, SandboxError> {
+        before_transfer()?;
+        self.clone_project(req.host_folder, req.project_name, req.target)
+    }
 }

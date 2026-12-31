@@ -215,6 +215,7 @@ pub fn ensure_migrated_state(
 ) -> Result<ActiveState, SandboxError> {
     let active_path = paths.active_state_file();
     if let Some(existing) = ActiveState::load(&active_path)? {
+        validate_persisted_legacy_dir(&existing, paths)?;
         return Ok(existing);
     }
     check_no_orphaned_generations(paths)?;
@@ -227,6 +228,29 @@ pub fn ensure_migrated_state(
         return Ok(ActiveState::default());
     }
     adopt_legacy_instance(paths, legacy_dir, &active_path)
+}
+
+fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
+    let Some(legacy) = state.legacy_dir.as_deref() else {
+        return Ok(());
+    };
+    let permitted = paths.legacy_instance_dir();
+    if permitted.as_deref().is_some_and(|allowed| same_or_canonical(legacy, allowed)) {
+        return Ok(());
+    }
+    Err(SandboxError::RecoveryRequired(
+        "persisted legacy sandbox path does not belong to this home; refusing to touch external installation".into(),
+    ))
+}
+
+fn same_or_canonical(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
 }
 
 fn check_no_orphaned_generations(paths: &SandboxPaths) -> Result<(), SandboxError> {
