@@ -1,5 +1,4 @@
-//! Base Linux ARM64 image verification (minisign + SHA-256), APFS CoW disk
-//! cloning, and VirtioFS bootstrap seed staging.
+//! Base Linux ARM64 image verification, APFS CoW disk cloning, and seed staging.
 
 use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
 use crate::mounts::is_safe_guest_name;
@@ -18,10 +17,8 @@ pub const IMAGE_MANIFEST_SIG_FILE: &str = "manifest.json.minisig";
 pub const MANIFEST_COMMENT_PREFIX: &str = "yori-sandbox-manifest:";
 /// Explicit dev opt-in to accept unsigned locally built base images.
 pub const ALLOW_UNSIGNED_ENV: &str = "YORI_SANDBOX_ALLOW_UNSIGNED";
-/// Minimum base image version carrying user-local `yori` migration and vsock clock sync.
-/// Newer `0.3.0-debian12` images built from `v0.3.0` also emit `/proc/meminfo`
-/// stats and reconcile rotated host keys; `0.2.0-debian12` remains accepted
-/// while `sandbox-image-v2` is the default download and degrades gracefully.
+/// Minimum base image version carrying user-local `yori` and vsock clock sync
+/// (`0.3.0-debian12` adds `/proc/meminfo` balloon stats and host-key retirement).
 pub const MIN_BASE_IMAGE_VERSION: &str = "0.2.0-debian12";
 
 /// Digests and filenames of a verified Linux ARM64 base image.
