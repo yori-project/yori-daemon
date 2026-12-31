@@ -187,9 +187,7 @@ impl Trust {
     /// previously learned non-loopback `told` or relay routes.
     pub fn set_sandbox_machine(&mut self, key: PublicKey, name: &str, address: &str, now: u64) -> Result<&Machine> {
         let address = address.trim().to_string();
-        let (host, port) =
-            crate::address::parse(&address, crate::quic::PORT).with_context(|| format!("{address:?}"))?;
-        if !host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) || port == 0 {
+        if !is_loopback_address(&address) {
             bail!("sandbox machine address must be a loopback IP and port: {address:?}");
         }
         if let Some(i) = self.machines.iter().position(|m| m.key == key) {
@@ -287,6 +285,12 @@ impl Trust {
         }
         Ok(())
     }
+}
+
+/// Whether `address` parses to a literal loopback IP and non-zero port.
+pub(super) fn is_loopback_address(address: &str) -> bool {
+    crate::address::parse(address, crate::quic::PORT)
+        .is_ok_and(|(host, port)| port > 0 && host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()))
 }
 
 /// What a machine gives once it gave `old` and now gives `new` too: Owner

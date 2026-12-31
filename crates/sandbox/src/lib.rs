@@ -228,8 +228,7 @@ impl SandboxManager {
         config.save(&self.paths.config_file())
     }
 
-    /// Persist `config.toml` after validating scalar fields only (used when
-    /// removing stale/inaccessible mounts so unrelated offline paths don't block cleanup).
+    /// Persist `config.toml` after validating scalar fields only (for mount cleanup).
     pub fn save_config_scalars_only(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
         config.validate_scalars()?;
         config.save(&self.paths.config_file())
@@ -297,16 +296,18 @@ impl SandboxManager {
         let mut state = match self.active_state() {
             Ok(s) => s,
             Err(SandboxError::RecoveryRequired(_)) if !self.paths.active_state_file().exists() => {
+                if matches!(expected_generation, Some(g) if g > 0) {
+                    return Err(SandboxError::Config(
+                        "sandbox metadata disappeared before disk wipe; refresh and retry Reset disk".into(),
+                    ));
+                }
                 return self.wipe_orphaned_generations();
             }
             Err(err) => return Err(err),
         };
-        let mismatch = match expected_generation {
-            None => false,
-            Some(0) => state.active_generation.is_some(),
-            Some(want) => state.active_generation != Some(want),
-        };
-        if mismatch {
+        if matches!(expected_generation, Some(0) if state.active_generation.is_some())
+            || matches!(expected_generation, Some(want) if want > 0 && state.active_generation != Some(want))
+        {
             state.intent = None;
             state.save(&self.paths.active_state_file())?;
             return Err(SandboxError::Config(

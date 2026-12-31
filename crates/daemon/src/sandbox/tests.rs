@@ -134,3 +134,35 @@ async fn host_key_rotation_invalidates_cached_sandbox_auth() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn migrated_sandbox_key_is_never_admitted_even_with_existing_host_grant() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-admit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+
+    let sb_key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(sb_key, "Mac Sandbox", &["127.0.0.1:41234".into()], Gives::Owner, 1)?;
+            t.add_device(sb_key, "legacy-sb-device", yori_net::trust::Added::Pair, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(daemon.identity.trusted(&sb_key).is_some(), "unclassified legacy grant starts admitted");
+
+    daemon.identity.block_sandbox_key(Some(sb_key));
+    assert!(daemon.identity.trusted(&sb_key).is_none());
+    assert!(daemon.identity.admit(&sb_key).is_err());
+
+    daemon.identity.block_sandbox_key(None);
+    daemon.write_trust(move |t| t.set_machine_sandbox(&sb_key, true)).await.unwrap();
+    assert!(daemon.identity.trusted(&sb_key).is_none());
+    assert!(daemon.identity.admit(&sb_key).is_err());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -49,10 +49,10 @@ impl Machine {
     }
 
     /// Where it is dialed: its addresses, and those it told last (managed
-    /// sandboxes stay restricted to their local loopback bridge addresses).
+    /// sandboxes stay restricted to literal loopback bridge addresses).
     pub fn dialed_at(&self) -> Vec<String> {
         if self.is_sandbox {
-            return self.addresses.clone();
+            return self.addresses.iter().filter(|a| super::machines::is_loopback_address(a)).cloned().collect();
         }
         let told = self.told.iter().filter(|address| !self.addresses.contains(address));
         self.addresses.iter().chain(told).cloned().collect()
@@ -86,6 +86,22 @@ impl Trust {
     /// ([`Trust::machine_told`]), the rest dropped with a note.
     pub(super) fn drop_bad_told(&mut self) {
         for m in &mut self.machines {
+            if m.is_sandbox {
+                let kept_addrs: Vec<String> =
+                    m.addresses.iter().filter(|a| super::machines::is_loopback_address(a)).cloned().collect();
+                let had_remote = kept_addrs.len() != m.addresses.len()
+                    || !m.told.is_empty()
+                    || m.relay.is_some()
+                    || m.no_relay.is_some();
+                if had_remote {
+                    self.notes.push(format!("the sandbox {} had non-local routes that can't be kept: dropped", m.name));
+                    m.addresses = kept_addrs;
+                    m.told.clear();
+                    m.relay = None;
+                    m.no_relay = None;
+                }
+                continue;
+            }
             let kept: Vec<String> = m.told.iter().filter(|a| may_be_told(a)).take(MOST_TOLD).cloned().collect();
             if kept.len() != m.told.len() {
                 self.notes.push(format!("the machine {} had addresses it told that can't be kept: dropped", m.name));
@@ -180,5 +196,13 @@ mod tests {
         assert!(trust.give(sb, "sandbox", 1, TrustRole::Viewer, None, 7).is_err());
         assert!(trust.has_room_for(&sb, true).is_err());
         assert_eq!(trust.machine(&sb).unwrap().dialed_at(), ["127.0.0.1:41234"]);
+
+        // Persisted non-loopback addresses on a sandbox entry (e.g. written by an older daemon)
+        // are never exposed by `dialed_at` and are stripped on trust decode.
+        trust.machines[0].addresses.insert(0, "192.0.2.88:4710".into());
+        assert_eq!(trust.machine(&sb).unwrap().dialed_at(), ["127.0.0.1:41234"]);
+        let reloaded = reread(&trust);
+        assert_eq!(reloaded.machine(&sb).unwrap().addresses, ["127.0.0.1:41234"]);
+        assert_eq!(reloaded.machine(&sb).unwrap().dialed_at(), ["127.0.0.1:41234"]);
     }
 }

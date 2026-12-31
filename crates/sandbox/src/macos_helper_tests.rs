@@ -254,4 +254,9 @@ fn fresh_launch_rejects_outdated_generationless_helper_while_legacy_adoption_all
         ..crate::ActiveState::default()
     };
     assert!(crate::macos_runtime::supervisor_matches_state(&v1_reply, &adopted));
+    let err = crate::macos_helper::evaluate_ready_reply(&paths, &adopted, &v1_reply, (Some(4242), false))
+        .expect("must reject newly spawned outdated helper even for legacy_dir")
+        .expect_err("must reject generation-less newly spawned helper");
+    assert!(err.to_string().contains("outdated"), "unexpected error: {err}");
+    assert!(crate::macos_helper::evaluate_ready_reply(&paths, &adopted, &v1_reply, (None, false)).is_some());
 }

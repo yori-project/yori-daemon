@@ -39,19 +39,18 @@ pub struct Identity {
     on_disk: Mutex<Option<Vec<u8>>>,
     /// What to log about the trust store since last asked ([`Identity::notes`]).
     notes: Mutex<Vec<String>>,
-    /// What it couldn't use when it started, each saying what it did
-    /// instead: settings ignored, a key made anew, a trust store moved aside.
+    /// Problems hit at startup (ignored settings, regenerated key, set-aside trust).
     problems: Mutex<Vec<String>>,
     /// The trust store, when it was found damaged and set aside.
     set_aside: Option<FileSetAside>,
+    /// Migrated legacy sandbox key blocked from inbound host admission in memory.
+    blocked_sandbox_key: Mutex<Option<PublicKey>>,
 }
 
 /// The trust store, as the daemon holds it.
 enum Store {
     Read(Trust),
-    /// A `trust.json` this release can't read (a newer format, or one
-    /// requiring a feature it lacks), and why: left alone, and no trust
-    /// change is made.
+    /// A `trust.json` this release can't read (left alone; no trust change is made).
     LeftAlone(LeftAlone),
 }
 
@@ -75,9 +74,7 @@ impl Identity {
             None => (Settings::default(), Vec::new()),
         };
         let name = settings.name.clone().unwrap_or_else(|| yori_net::name::machine_name(&host_name()));
-        let (mut on_disk, mut set_aside) = (None, None);
-        // Said in the log when the daemon starts, but no problem.
-        let mut said_early: Vec<String> = Vec::new();
+        let (mut on_disk, mut set_aside, mut said_early) = (None, None, Vec::new());
         let (key, trust) = match home {
             None => (DeviceKey::generate().map_err(|e| format!("{e:#}")), Store::Read(reserving(Trust::default()))),
             Some(h) => {
@@ -150,6 +147,7 @@ impl Identity {
             notes: Mutex::new(Vec::new()),
             problems: Mutex::new(problems),
             set_aside,
+            blocked_sandbox_key: Mutex::new(None),
         };
         (identity, said)
     }
@@ -230,22 +228,25 @@ impl Identity {
         all
     }
 
-    /// What `key` is let in as, by the trust store; refused, saying why,
-    /// if it is in neither list or networking is off. What
-    /// it says goes to the peer, so never why networking is off (paths,
-    /// what is wrong with the key): `yori net` tells the owner that.
+    /// What `key` is let in as, by the trust store; refused if unlisted or networking is off.
     pub fn admit(&self, key: &PublicKey) -> Result<Trusted> {
         if self.networking_off().is_some() {
             bail!("this machine lets nobody in over the network now");
         }
-        match self.trusted(key) {
-            Some(t) => Ok(t),
-            None => bail!("this machine doesn't trust your key {}", key.fingerprint().short()),
-        }
+        self.trusted(key)
+            .ok_or_else(|| anyhow::anyhow!("this machine doesn't trust your key {}", key.fingerprint().short()))
+    }
+
+    /// Block a classified sandbox key from inbound host admission in memory.
+    pub(crate) fn block_sandbox_key(&self, key: Option<PublicKey>) {
+        *self.blocked_sandbox_key.lock().unwrap() = key;
     }
 
     /// What the trust store gives `key` now, if anything.
     pub fn trusted(&self, key: &PublicKey) -> Option<Trusted> {
+        if self.blocked_sandbox_key.lock().unwrap().as_ref() == Some(key) {
+            return None;
+        }
         self.read(|t| trusted_in(t, key)).flatten()
     }
 
@@ -295,10 +296,7 @@ impl Identity {
         std::mem::take(&mut *self.notes.lock().unwrap())
     }
 
-    /// Someone may be let in over the network: a device or a member the
-    /// store lets in, or an invite that does (an open pairing window is
-    /// counted by the pairing itself). An entry that lets nobody in counts
-    /// for nothing.
+    /// Someone may be let in over the network (a letting-in device, member, or invite).
     pub fn has_someone_to_let_in(&self) -> bool {
         self.read(|t| {
             t.devices.iter().any(|device| device.lets_in())
@@ -308,8 +306,7 @@ impl Identity {
         .unwrap_or(false)
     }
 
-    /// Whether any non-owner member currently holds an Editor (or higher) role
-    /// in any session on this machine (M10i Q3 shared-machine awareness).
+    /// Whether any non-owner member currently holds an Editor (or higher) role.
     pub fn has_shared_editors(&self) -> bool {
         self.read(|t| t.members.iter().any(|member| member.roles().any(|(_, r)| Role::from(r).can_drive())))
             .unwrap_or(false)
@@ -331,9 +328,12 @@ fn read_trust_file(home: &Path) -> Option<Vec<u8>> {
     }
 }
 
-/// What the trust store `t` gives `key`, if anything: nothing from an
-/// entry holding what a later release wrote that this one can't read.
+/// What the trust store `t` gives `key`, if anything (never admits a managed
+/// sandbox machine or an unreadable future entry).
 pub fn trusted_in(t: &Trust, key: &PublicKey) -> Option<Trusted> {
+    if t.machine(key).is_some_and(|m| m.is_sandbox) {
+        return None;
+    }
     let owner = t.device(key).is_some_and(|device| device.lets_in());
     let sessions: BTreeMap<u64, Role> = t
         .member(key)

@@ -321,10 +321,11 @@ final class DnsProxy: @unchecked Sendable {
             guard filterForRevision(rev) != nil, let fd = connectResolverSocket(server: server, sockType: SOCK_DGRAM) else { continue }
             defer { Darwin.close(fd) }
             if Darwin.send(fd, query, query.count, 0) <= 0 { continue }
-            var resp = [UInt8](repeating: 0, count: 4096)
+            var resp = [UInt8](repeating: 0, count: 4097)
             let n = Darwin.recv(fd, &resp, resp.count, 0)
             if n > 0 {
                 guard let active = filterForRevision(rev) else { return nil }
+                if n > 4096 { return IpFilter.dnsTruncatedReply(forQuery: query) }
                 let pkt = Array(resp[0..<n])
                 return active.dnsResponseContainsBlockedAddress(pkt) ? IpFilter.dnsRefusedReply(forQuery: query) : pkt
             }

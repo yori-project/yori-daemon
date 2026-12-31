@@ -95,15 +95,18 @@ impl Installed {
         std::fs::rename(new, exe).with_context(|| format!("putting the new build in place of {}", exe.display()))
     }
 
-    /// On standalone macOS Apple Silicon installs upgraded from a pre-0.3.0
-    /// updater, fetch and install the verified `yori-vm` helper if missing.
+    /// On standalone macOS Apple Silicon installs, fetch and install the
+    /// signed `yori-vm` helper when missing, non-executable, or outdated.
     pub async fn ensure_missing_vm_helper(&self, sums: &Sums, scratch: &Path) -> Result<bool> {
+        const VM_ASSET: &str = "yori-vm-macos-aarch64";
         let Installed::Binary(_) = self else { return Ok(false) };
         if std::env::consts::OS != "macos" || std::env::consts::ARCH != "aarch64" {
             return Ok(false);
         }
+        let Some(want_sha) = sums.sha(VM_ASSET) else { return Ok(false) };
         let bin_dir = self.folder()?;
-        if bin_dir.join("yori-vm").is_file() {
+        let vm_dst = bin_dir.join("yori-vm");
+        if vm_helper_matches(&vm_dst, want_sha).await {
             return Ok(false);
         }
         let Some(vm_src) = fetch_macos_vm_helper(sums, scratch).await? else {
@@ -112,6 +115,15 @@ impl Installed {
         install_vm_helper(&vm_src, bin_dir)?;
         Ok(true)
     }
+}
+
+async fn vm_helper_matches(path: &Path, want_sha: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return false;
+    }
+    yori_release::sha256_of(path).await.is_ok_and(|got| got == want_sha)
 }
 
 fn install_vm_helper(vm_src: &Path, bin_dir: &Path) -> Result<()> {

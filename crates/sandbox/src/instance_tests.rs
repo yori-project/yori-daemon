@@ -173,3 +173,19 @@ fn load_config_for_mutation_fails_closed_to_offline_when_active_state_is_corrupt
     assert!(!problems.is_empty());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn wipe_stopped_generation_refuses_missing_metadata_when_specific_generation_expected() {
+    let root = std::env::temp_dir().join(format!("yori-sb-wipe-fence-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+    let gen2 = paths.generation_dir(2);
+    fs::create_dir_all(&gen2).unwrap();
+    fs::write(gen2.join("disk.img"), b"keep-me").unwrap();
+
+    let mgr = crate::SandboxManager::for_host(paths);
+    let err = mgr.wipe_stopped_generation(Some(1)).expect_err("must not sweep gen-2 when gen-1 was confirmed");
+    assert!(err.to_string().contains("disappeared"), "unexpected error: {err}");
+    assert!(gen2.join("disk.img").exists());
+    let _ = fs::remove_dir_all(&root);
+}

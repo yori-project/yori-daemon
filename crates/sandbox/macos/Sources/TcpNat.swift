@@ -71,6 +71,12 @@ final class TcpNat: @unchecked Sendable {
             return
         }
         flow.lastActivity = Date()
+        if flow.closingDeadline != nil {
+            if (flags & TcpWire.flagFin) != 0 && seq &+ UInt32(max(0, tcp.count - dataOffset)) &+ 1 == flow.guestNextSeq {
+                flow.guestFinAckSent = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
+            }
+            return
+        }
         let prevWindow = flow.guestWindow
         flow.guestWindow = UInt32(rawWindow) << UInt32(flow.guestWindowScale)
         let windowOpened = flow.guestWindow > prevWindow
@@ -88,15 +94,17 @@ final class TcpNat: @unchecked Sendable {
             _ = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
         }
         let finSeq = seq &+ UInt32(payload.count)
-        if (flags & TcpWire.flagFin) != 0 && !flow.guestFin && finSeq == flow.guestNextSeq {
-            flow.guestFin = true
-            flow.guestNextSeq &+= 1
-            _ = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
-            maybeShutdownHostWrite(flow: flow)
+        if (flags & TcpWire.flagFin) != 0 {
+            if !flow.guestFin && finSeq == flow.guestNextSeq {
+                flow.guestFin = true
+                flow.guestNextSeq &+= 1
+                flow.guestFinAckSent = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
+                maybeShutdownHostWrite(flow: flow)
+            } else if flow.guestFin && finSeq &+ 1 == flow.guestNextSeq {
+                flow.guestFinAckSent = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
+            }
         }
-        if flow.hostFin && flow.hostFinAcked && flow.guestFin && flow.unacked.isEmpty && flow.pendingHostWrite.isEmpty {
-            closeFlow(key)
-        }
+        maybeEnterClosingGrace(flow: flow)
     }
 
     func shutdownAll() {
@@ -125,35 +133,36 @@ final class TcpNat: @unchecked Sendable {
     private func tickRetransmits() {
         let now = Date()
         for (key, flow) in flows {
-            let idleLimit: TimeInterval = flow.handshakeComplete ? 300 : 30
-            if now.timeIntervalSince(flow.lastActivity) > idleLimit {
-                sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
-                closeFlow(key)
+            if let deadline = flow.closingDeadline {
+                if flow.guestFin && !flow.guestFinAckSent { flow.guestFinAckSent = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: []) }
+                if now >= deadline { closeFlow(key) }
                 continue
+            }
+            if now.timeIntervalSince(flow.lastActivity) > (flow.handshakeComplete ? 300 : 30) {
+                sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
+                closeFlow(key); continue
             }
             if !flow.handshakeComplete {
                 if flow.connected && now.timeIntervalSince(flow.lastSendAt) >= Self.rtoSeconds { sendSynAck(flow: flow) }
                 continue
             }
+            if flow.guestFin && !flow.guestFinAckSent {
+                flow.guestFinAckSent = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: [])
+                maybeEnterClosingGrace(flow: flow)
+                if flow.closingDeadline != nil { continue }
+            }
             if flow.sendBlocked || flow.sendOffset < flow.sendWindowLimit {
-                flow.sendBlocked = false
-                pumpGuestSend(flow: flow)
-                maybeResumeHostReader(flow: flow)
+                flow.sendBlocked = false; pumpGuestSend(flow: flow); maybeResumeHostReader(flow: flow)
             }
             if flow.sendOffset > 0 && now.timeIntervalSince(flow.lastSendAt) >= Self.rtoSeconds {
                 retransmitHead(flow: flow, now: now)
             } else if flow.guestWindow == 0 && (!flow.unacked.isEmpty || flow.readPaused) && flow.sendOffset == 0
                 && now.timeIntervalSince(flow.lastSendAt) >= Self.persistProbeSeconds
             {
-                // Zero-window persist probe: elicits a fresh window-update ACK
-                // from the guest without advancing `sendOffset` or `rcv_nxt`.
-                if sendTcp(flow: flow, seq: flow.unackedSeq &- 1, flags: TcpWire.flagAck, payload: []) {
-                    flow.lastSendAt = now
-                }
+                if sendTcp(flow: flow, seq: flow.unackedSeq &- 1, flags: TcpWire.flagAck, payload: []) { flow.lastSendAt = now }
             } else if flow.hostEof && flow.unacked.isEmpty {
-                if !flow.hostFin {
-                    maybeSendHostFin(flow: flow)
-                } else if !flow.hostFinAcked && now.timeIntervalSince(flow.lastSendAt) >= Self.rtoSeconds {
+                if !flow.hostFin { maybeSendHostFin(flow: flow) }
+                else if !flow.hostFinAcked && now.timeIntervalSince(flow.lastSendAt) >= Self.rtoSeconds {
                     _ = sendTcp(flow: flow, seq: flow.unackedSeq &- 1, flags: TcpWire.flagFin | TcpWire.flagAck, payload: [])
                     flow.lastSendAt = now
                 }
@@ -324,13 +333,17 @@ final class TcpNat: @unchecked Sendable {
     }
 
     private func maybeShutdownHostWrite(flow: Flow) {
-        if flow.guestFin && flow.connected && flow.pendingHostWrite.isEmpty && !flow.hostWriteShutdown {
+        if flow.guestFin && flow.connected && flow.pendingHostWrite.isEmpty && !flow.hostWriteShutdown && !flow.fdClosed {
             flow.hostWriteShutdown = true
             Darwin.shutdown(flow.fd, SHUT_WR)
         }
-        if flow.hostFin && flow.hostFinAcked && flow.guestFin && flow.unacked.isEmpty && flow.pendingHostWrite.isEmpty {
-            closeFlow(flow.key)
-        }
+        maybeEnterClosingGrace(flow: flow)
+    }
+
+    private func maybeEnterClosingGrace(flow: Flow) {
+        guard flow.readyForClosingGrace else { return }
+        flow.releaseSocket()
+        flow.closingDeadline = Date().addingTimeInterval(2.0)
     }
 
     private func startHostReader(flow: Flow) {
@@ -380,7 +393,6 @@ final class TcpNat: @unchecked Sendable {
 
     private func closeFlow(_ key: Key) {
         guard let flow = flows.removeValue(forKey: key) else { return }
-        if flow.readPaused { flow.readSource?.resume() }
-        flow.readSource?.cancel(); flow.writeSource?.cancel(); Darwin.close(flow.fd)
+        flow.releaseSocket()
     }
 }

@@ -297,8 +297,7 @@ pub(crate) fn evaluate_ready_reply(
     (spawned_pid, child_exited): (Option<u32>, bool),
 ) -> Option<Result<crate::provider::SandboxStatus, SandboxError>> {
     let is_ours = spawned_pid.is_some_and(|pid| reply.pid == Some(pid));
-    if is_ours && state.legacy_dir.is_none() && (reply.generation.is_none() || reply.protocol_version.unwrap_or(1) < 2)
-    {
+    if is_ours && (reply.generation.is_none() || reply.protocol_version.unwrap_or(1) < 2) {
         return Some(Err(SandboxError::HelperFailed(
             "installed yori-vm helper is outdated (missing generation support); run 'yori update' to upgrade yori-vm"
                 .into(),

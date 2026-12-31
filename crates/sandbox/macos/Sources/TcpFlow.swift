@@ -33,10 +33,13 @@ final class TcpNatFlow {
     var connected = false
     var handshakeComplete = false
     var guestFin = false
+    var guestFinAckSent = false
     var hostWriteShutdown = false
     var hostFin = false
     var hostFinAcked = false
     var hostEof = false
+    var fdClosed = false
+    var closingDeadline: Date?
     var readSource: DispatchSourceRead?
     var readPaused = false
     var writeSource: DispatchSourceWrite?
@@ -72,6 +75,20 @@ final class TcpNatFlow {
         self.hostWindowScale = opts.windowScale != nil ? Self.hostWindowScale : 0
         self.unackedSeq = UInt32.random(in: 1000...UInt32.max - 100_000)
         self.guestNextSeq = guestSynSeq &+ 1
+    }
+
+    func releaseSocket() {
+        guard !fdClosed else { return }
+        fdClosed = true
+        if readPaused { readSource?.resume(); readPaused = false }
+        readSource?.cancel(); readSource = nil
+        writeSource?.cancel(); writeSource = nil
+        Darwin.close(fd)
+    }
+
+    var readyForClosingGrace: Bool {
+        closingDeadline == nil && hostFin && hostFinAcked && guestFin && guestFinAckSent
+            && unacked.isEmpty && pendingHostWrite.isEmpty
     }
 
     static func openNonBlockingSocket(dstIp: UInt32, dstPort: UInt16) -> Int32 {

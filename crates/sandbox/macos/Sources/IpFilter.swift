@@ -88,6 +88,23 @@ struct IpFilter: Equatable {
         dnsErrorReply(forQuery: query, rcode: 2)
     }
 
+    /// Build a DNS response with TC=1 (truncated) and RCODE=0 so the guest
+    /// stub resolver retries over the TCP DNS proxy.
+    static func dnsTruncatedReply(forQuery query: [UInt8]) -> [UInt8] {
+        guard query.count >= 12 else { return [] }
+        let qdCount = Int(readU16(query, 4))
+        var offset = 12
+        for _ in 0..<qdCount {
+            guard let next = skipDnsName(query, offset), next + 4 <= query.count else { break }
+            offset = next + 4
+        }
+        var reply = Array(query[0..<offset])
+        reply[2] = 0x82 | (query[2] & 0x01) // QR=1, TC=1, preserve RD
+        reply[3] = 0x80 // RA=1, RCODE=0
+        reply[6] = 0; reply[7] = 0; reply[8] = 0; reply[9] = 0; reply[10] = 0; reply[11] = 0
+        return reply
+    }
+
     private static func dnsErrorReply(forQuery query: [UInt8], rcode: UInt8) -> [UInt8] {
         guard query.count >= 12 else { return [] }
         var reply = query

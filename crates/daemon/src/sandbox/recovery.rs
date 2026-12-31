@@ -158,7 +158,9 @@ impl Daemon {
         if !matches_legacy_loopback {
             return;
         }
+        self.identity.block_sandbox_key(Some(key));
         self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
+        self.warn_if_legacy_sandbox_has_host_grant(&key);
         let needs_flag = self
             .store(|t| t.machine(&key).is_some_and(|m| !m.is_sandbox && super::trust::is_loopback_only(&m.addresses)))
             .unwrap_or(false);
@@ -168,6 +170,17 @@ impl Daemon {
                 "could not persist legacy sandbox classification in trust.json ({err:#}); keeping sandbox guardrails active in memory"
             ));
         }
+    }
+
+    fn warn_if_legacy_sandbox_has_host_grant(&self, key: &yori_net::PublicKey) {
+        if !self.store(|t| t.device(key).is_some() || t.member(key).is_some()).unwrap_or(false) {
+            return;
+        }
+        let short = key.fingerprint().short();
+        log!(self.config.log, "yori: migrated sandbox key {short} also has host trust; blocking inbound admission");
+        self.sandbox.state.lock().unwrap().problems.push(format!(
+            "sandbox key {short} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {short}`"
+        ));
     }
 
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {

@@ -127,6 +127,8 @@ struct YoriVmMain {
         }
         let sampleQuery = [UInt8](repeating: 0, count: 12)
         check(IpFilter.dnsServfailReply(forQuery: sampleQuery)[3] & 0x0F == 2, "SERVFAIL rcode must be 2")
+        let truncReply = IpFilter.dnsTruncatedReply(forQuery: sampleQuery)
+        check(truncReply.count == 12 && (truncReply[2] & 0x82) == 0x82 && (truncReply[3] & 0x0F) == 0, "truncated DNS reply must set QR=1, TC=1, RCODE=0")
         let failedFilter = IpFilter(hostSubnets: nil)
         check(failedFilter.isBlocked(0x0101_0101), "failed host subnet discovery must fail closed")
 
