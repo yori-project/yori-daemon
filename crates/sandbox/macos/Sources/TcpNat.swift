@@ -134,7 +134,7 @@ final class TcpNat: @unchecked Sendable {
             }
             if flow.sendOffset > 0 && now.timeIntervalSince(flow.lastSendAt) >= Self.rtoSeconds {
                 retransmitHead(flow: flow, now: now)
-            } else if flow.guestWindow == 0 && !flow.unacked.isEmpty && flow.sendOffset == 0
+            } else if flow.guestWindow == 0 && (!flow.unacked.isEmpty || flow.readPaused) && flow.sendOffset == 0
                 && now.timeIntervalSince(flow.lastSendAt) >= Self.persistProbeSeconds
             {
                 // Zero-window persist probe: elicits a fresh window-update ACK

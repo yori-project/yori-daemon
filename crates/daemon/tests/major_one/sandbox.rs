@@ -146,7 +146,8 @@ async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
 
     let daemon = daemon_in(&home).await;
     let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-    let ServerMsg::Sandbox { reply: Reply::State(_), .. } = ask(&mut owner, Ask::Watch).await else {
+    let mut watcher = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
+    let ServerMsg::Sandbox { reply: Reply::State(_), .. } = ask(&mut watcher, Ask::Watch).await else {
         panic!("expected initial watch state");
     };
     let ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } =
@@ -154,7 +155,7 @@ async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
     else {
         panic!("expected accepted operation");
     };
-    owner
+    watcher
         .until_on(0, |msg| {
             matches!(
                 msg,

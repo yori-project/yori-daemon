@@ -139,7 +139,7 @@ async fn installed(version: Option<&str>, force: bool, asked: Asked) -> Result<S
     let sums = release::fetch_sums(&which, &scratch.0, Purpose::Install).await?;
     let ours = Version::parse(yori_version::stamped!());
     if release::ours().as_deref() == Some(&*sums.version) && !force {
-        return already(&this, &ours).await;
+        return already(&this, &ours, &sums, &scratch.0).await;
     }
     let new = this.fetch(&sums, &scratch.0).await?;
     let new_yori = this.yori_of(&new);
@@ -162,12 +162,18 @@ async fn installed(version: Option<&str>, force: bool, asked: Asked) -> Result<S
 }
 
 /// This `yori` is the release asked for. The daemon may still run the one
-/// before: an app replaced by hand is new while its daemon isn't.
-async fn already(this: &Installed, ours: &Version<'_>) -> Result<String> {
+/// before: an app replaced by hand is new while its daemon isn't. Also
+/// provisions the verified `yori-vm` helper on standalone macOS installs
+/// upgraded by an older updater.
+async fn already(this: &Installed, ours: &Version<'_>, sums: &yori_release::Sums, scratch: &Path) -> Result<String> {
+    let installed_vm = this.ensure_missing_vm_helper(sums, scratch).await?;
+    if installed_vm {
+        println!("installed verified yori-vm helper beside {}", this.path().display());
+    }
     if crate::restart::daemon_runs_another_build().await? {
         println!("yori is {} already: the daemon still runs another build", ours.shown());
         restart_onto(&this.yori_of(this.path()), false).await?;
-    } else {
+    } else if !installed_vm {
         println!("yori is {} already: nothing to do", ours.shown());
     }
     Ok(yori_version::stamped!().to_string())

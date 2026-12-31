@@ -186,8 +186,13 @@ def reconcile_managed_host_key(
     """Trust `host_pub` and revoke any previously seeded managed host key so
     rotating the host key (`yori key --new`) retires the old device entry."""
     trust_res = run_fn([yori_bin, "trust", "add", "--device", host_pub, "--name", host_label[:48]], capture=True)
-    if trust_res.returncode != 0 and "already" not in (trust_res.stderr or trust_res.stdout).lower():
-        raise RuntimeError(f"yori trust add failed: {(trust_res.stderr or trust_res.stdout).strip()}")
+    ls_res = run_fn([yori_bin, "trust", "ls", "--json"], capture=True)
+    if ls_res.returncode != 0:
+        raise RuntimeError(f"yori trust ls failed: {(ls_res.stderr or ls_res.stdout).strip()}")
+    devices = json.loads(ls_res.stdout).get("devices", [])
+    if not any(str(d.get("key", "")).strip() == host_pub for d in devices):
+        detail = (trust_res.stderr or trust_res.stdout).strip() or "key not present after trust add"
+        raise RuntimeError(f"yori trust add failed: {detail}")
 
     marker = os.path.join(yori_home, "sandbox-managed-host.pub")
     prev_pub = ""
@@ -196,10 +201,6 @@ def reconcile_managed_host_key(
             prev_pub = f.read().strip()
 
     if prev_pub and prev_pub != host_pub:
-        ls_res = run_fn([yori_bin, "trust", "ls", "--json"], capture=True)
-        if ls_res.returncode != 0:
-            raise RuntimeError(f"yori trust ls failed: {(ls_res.stderr or ls_res.stdout).strip()}")
-        devices = json.loads(ls_res.stdout).get("devices", [])
         for dev in devices:
             if str(dev.get("key", "")).strip() == prev_pub:
                 fp = str(dev.get("fingerprint", "")).strip()

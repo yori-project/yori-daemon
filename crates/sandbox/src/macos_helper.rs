@@ -129,18 +129,25 @@ pub fn locate_helper_for(updater_dir: Option<&Path>, yori_home: &Path) -> Result
     if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
         return Ok(found);
     }
-    Err(SandboxError::HelperMissing("yori-vm helper binary not found next to yori or in ~/.yori/bin/yori-vm".into()))
+    Err(SandboxError::HelperMissing(
+        "yori-vm helper binary not found next to yori or in ~/.yori/bin/yori-vm; run 'yori update' to install the verified helper"
+            .into(),
+    ))
+}
+
+enum ChildState {
+    Running(std::process::Child),
+    Exited(i32),
 }
 
 pub(crate) struct SpawnedHelper {
-    pid: u32,
-    exit_code: std::sync::Arc<std::sync::Mutex<Option<i32>>>,
+    child: std::sync::Mutex<ChildState>,
     stderr_log: PathBuf,
 }
 
 impl SpawnedHelper {
     pub(crate) fn early_exit_error(&self) -> Option<String> {
-        let code = (*self.exit_code.lock().unwrap())?;
+        let code = self.poll_exit_code()?;
         let diag = fs::read(&self.stderr_log)
             .ok()
             .map(|b| String::from_utf8_lossy(&b[..b.len().min(1024)]).trim().to_string())
@@ -152,29 +159,58 @@ impl SpawnedHelper {
         }
     }
 
-    /// Terminate this newly spawned supervisor if it has not already exited,
-    /// using the reaper-guarded PID so a failed fresh boot never leaves an
-    /// orphan VM running.
+    fn poll_exit_code(&self) -> Option<i32> {
+        let mut guard = self.child.lock().unwrap();
+        match &mut *guard {
+            ChildState::Exited(code) => Some(*code),
+            ChildState::Running(child) => match child.try_wait() {
+                Ok(Some(status)) => {
+                    let code = status.code().unwrap_or(-1);
+                    *guard = ChildState::Exited(code);
+                    Some(code)
+                }
+                Ok(None) | Err(_) => None,
+            },
+        }
+    }
+
+    /// Hand a ready, detached supervisor `Child` to a background reaper thread
+    /// so it never becomes a zombie if it stops later while the daemon runs.
+    pub(crate) fn detach(self) {
+        if let Ok(ChildState::Running(mut child)) = self.child.into_inner() {
+            let _ = thread::Builder::new().name("yori-vm-reaper".into()).spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    }
+
+    /// Terminate and reap this newly spawned supervisor under the single
+    /// `child` mutex so reaping can never race with `SIGTERM`/`SIGKILL` or
+    /// allow PID reuse.
     pub(crate) fn terminate_if_running(&self) {
-        if self.exit_code.lock().unwrap().is_some() {
+        let mut guard = self.child.lock().unwrap();
+        let ChildState::Running(child) = &mut *guard else { return };
+        if let Ok(Some(status)) = child.try_wait() {
+            *guard = ChildState::Exited(status.code().unwrap_or(-1));
             return;
         }
         #[cfg(unix)]
         {
-            // SAFETY: `self.pid` has not been reaped yet (`exit_code` is `None`
-            // while the reaper thread holds `Child`), so the PID cannot be reused.
-            let _ = unsafe { libc::kill(self.pid as libc::pid_t, libc::SIGTERM) };
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while std::time::Instant::now() < deadline {
-                if self.exit_code.lock().unwrap().is_some() {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(100));
-            }
-            if self.exit_code.lock().unwrap().is_none() {
-                let _ = unsafe { libc::kill(self.pid as libc::pid_t, libc::SIGKILL) };
-            }
+            // SAFETY: We exclusively own `Child` and have not reaped it yet, so
+            // `child.id()` is guaranteed to refer to this process (no PID reuse).
+            let _ = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
         }
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if let Ok(Some(status)) = child.try_wait() {
+                *guard = ChildState::Exited(status.code().unwrap_or(-1));
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        *guard = ChildState::Exited(code);
     }
 }
 
@@ -213,13 +249,6 @@ pub(crate) fn spawn_detached_helper(
         }
     }
 
-    let mut child = cmd.spawn().map_err(|e| SandboxError::HelperFailed(format!("launch {}: {e}", helper.display())))?;
-    let pid = child.id();
-    let exit_code = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let slot = exit_code.clone();
-    let _ = thread::Builder::new().name("yori-vm-reaper".into()).spawn(move || {
-        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-        *slot.lock().unwrap() = Some(code);
-    });
-    Ok(SpawnedHelper { pid, exit_code, stderr_log: stderr_log.to_path_buf() })
+    let child = cmd.spawn().map_err(|e| SandboxError::HelperFailed(format!("launch {}: {e}", helper.display())))?;
+    Ok(SpawnedHelper { child: std::sync::Mutex::new(ChildState::Running(child)), stderr_log: stderr_log.to_path_buf() })
 }

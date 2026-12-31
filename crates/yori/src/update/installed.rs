@@ -94,6 +94,24 @@ impl Installed {
         }
         std::fs::rename(new, exe).with_context(|| format!("putting the new build in place of {}", exe.display()))
     }
+
+    /// On standalone macOS Apple Silicon installs upgraded from a pre-0.3.0
+    /// updater, fetch and install the verified `yori-vm` helper if missing.
+    pub async fn ensure_missing_vm_helper(&self, sums: &Sums, scratch: &Path) -> Result<bool> {
+        let Installed::Binary(_) = self else { return Ok(false) };
+        if std::env::consts::OS != "macos" || std::env::consts::ARCH != "aarch64" {
+            return Ok(false);
+        }
+        let bin_dir = self.folder()?;
+        if bin_dir.join("yori-vm").is_file() {
+            return Ok(false);
+        }
+        let Some(vm_src) = fetch_macos_vm_helper(sums, scratch).await? else {
+            return Ok(false);
+        };
+        install_vm_helper(&vm_src, bin_dir)?;
+        Ok(true)
+    }
 }
 
 fn install_vm_helper(vm_src: &Path, bin_dir: &Path) -> Result<()> {

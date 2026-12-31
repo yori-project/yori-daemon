@@ -249,6 +249,20 @@ class ManagedHostKeyRotationTests(unittest.TestCase):
             with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read().strip(), "yori-key-new")
 
+            # Unrelated failure containing "already" (e.g. full trust store) must abort before revoking previous key.
+            def full_store_run(cmd, capture=True):
+                if cmd[1:3] == ["trust", "add"]:
+                    return subprocess.CompletedProcess(
+                        cmd, 1, "", "this machine already trusts 1024 devices and members: remove one first"
+                    )
+                return fake_run(cmd, capture=capture)
+
+            with self.assertRaises(RuntimeError):
+                init_mod.reconcile_managed_host_key(tmp, "yori-key-third", "mac", "yori", full_store_run)
+            self.assertEqual([d["key"] for d in devices], ["yori-key-other", "yori-key-new"])
+            with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), "yori-key-new")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,7 +80,9 @@ impl Daemon {
         let preverified_image = if has_live { None } else { self.ensure_base_image_blocking(mgr.clone()).await? };
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
         let cfg = self.load_latest_config_for_mutation(&mgr).await?;
-        if !mgr.paths().config_file().is_file() {
+        let needs_persist = !mgr.paths().config_file().is_file()
+            || matches!(SandboxConfig::load_strict_detailed(&mgr.paths().config_file()), Ok(Some((_, false))));
+        if needs_persist {
             self.save_config_checked(&mgr, cfg.clone()).await?;
         } else {
             self.sandbox.state.lock().unwrap().config = cfg.clone();

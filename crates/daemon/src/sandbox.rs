@@ -5,6 +5,7 @@
 //! intents, handover fencing, and verified `trust.json` enrollment. In Phase 1
 //! all sandbox RPCs are local-owner-only (`!conn.peer.is_network()`).
 
+mod adopt;
 mod config_rpc;
 mod convert;
 mod observer;
@@ -57,6 +58,7 @@ pub(super) struct SandboxRuntime {
     active: ActiveState,
     live: SandboxStatus,
     verified: Option<(String, String)>,
+    legacy_sandbox_key: Option<PublicKey>,
     authenticated: Option<AuthenticatedEndpoint>,
     last_live_verified: Option<std::time::Instant>,
     auth_failure: Option<(SandboxPhase, String)>,
@@ -85,6 +87,7 @@ impl Default for Sandbox {
                 active: ActiveState::default(),
                 live: SandboxStatus::off(),
                 verified: None,
+                legacy_sandbox_key: None,
                 authenticated: None,
                 last_live_verified: None,
                 auth_failure: None,
@@ -113,7 +116,7 @@ impl Sandbox {
             w.remove(&conn);
             w.is_empty()
         };
-        if empty {
+        if empty && !observer::needs_background_adoption_state(&self.state.lock().unwrap()) {
             *obs = None;
         }
     }
@@ -284,7 +287,7 @@ impl Daemon {
         let mgr = self.sandbox_manager()?;
         let me = self.me.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            let verify_host = move || observer::verify_clone_host_auth(&me, &auth_expected);
+            let verify_host = move || adopt::verify_clone_host_auth(&me, &auth_expected);
             verify_host().map_err(anyhow::Error::from)?;
             mgr.clone_project_checked(Path::new(&host_path), project_name.as_deref(), &target, &verify_host)
                 .map_err(anyhow::Error::from)

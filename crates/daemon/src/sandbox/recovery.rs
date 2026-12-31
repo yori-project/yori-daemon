@@ -125,6 +125,8 @@ impl Daemon {
 
     /// Reconcile `trust.json`'s `is_sandbox` flag on startup for an already-paired
     /// legacy v0.2.x loopback sandbox machine without granting any new pairing.
+    /// Keeps the classification authoritative in memory even if `trust.json`
+    /// cannot be persisted so clients never omit sandbox guardrails.
     pub(super) async fn reconcile_legacy_sandbox_classification(&self, mgr: &Arc<SandboxManager>) {
         let Ok(active) = mgr.active_state() else { return };
         if active.legacy_dir.is_none() {
@@ -132,11 +134,21 @@ impl Daemon {
         }
         let Ok(Some(key)) = persisted_key(&active, mgr.paths()) else { return };
         let _one = self.trust.changing.lock().await;
+        let matches_legacy_loopback = self
+            .store(|t| t.machine(&key).is_some_and(|m| m.is_sandbox || super::trust::is_loopback_only(&m.addresses)))
+            .unwrap_or(false);
+        if !matches_legacy_loopback {
+            return;
+        }
+        self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
         let needs_flag = self
             .store(|t| t.machine(&key).is_some_and(|m| !m.is_sandbox && super::trust::is_loopback_only(&m.addresses)))
             .unwrap_or(false);
-        if needs_flag {
-            let _ = self.write_trust(move |t| t.set_machine_sandbox(&key, true)).await;
+        if needs_flag && let Err(err) = self.write_trust(move |t| t.set_machine_sandbox(&key, true)).await {
+            log!(self.config.log, "yori: failed to persist legacy sandbox classification in trust.json: {err:#}");
+            self.sandbox.state.lock().unwrap().problems.push(format!(
+                "could not persist legacy sandbox classification in trust.json ({err:#}); keeping sandbox guardrails active in memory"
+            ));
         }
     }
 

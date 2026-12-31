@@ -371,6 +371,7 @@ impl MacOsVirtualizationProvider {
         on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
         match self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT) {
             Ok(mut status) => {
+                spawned.detach();
                 status.spawned_new = true;
                 Ok(status)
             }

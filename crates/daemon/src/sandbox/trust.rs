@@ -30,7 +30,6 @@ pub(super) struct EnrollRequest<'a> {
 const QUIC_VERIFY_PATIENCE: Duration = Duration::from_secs(4);
 const QUIC_VERIFY_ATTEMPTS: usize = 4;
 const QUIC_VERIFY_BACKOFF: Duration = Duration::from_millis(400);
-const ADOPTED_AUTH_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 
 /// Single-attempt QUIC proof-of-possession + major-1 `Hello`/`Welcome(Owner)`
 /// check used for live guest revalidation before cloning or on periodic health checks.
@@ -117,6 +116,15 @@ impl Daemon {
         req: EnrollRequest<'_>,
     ) -> Result<()> {
         let candidate = self.verify_candidate_key(req).await?;
+        self.enroll_verified_candidate(mgr, req, candidate).await
+    }
+
+    pub(super) async fn enroll_verified_candidate(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        req: EnrollRequest<'_>,
+        candidate: PublicKey,
+    ) -> Result<()> {
         let persisted = PersistedSandboxIdentity {
             generation: req.generation,
             public_key: candidate.to_string(),
@@ -124,8 +132,28 @@ impl Daemon {
         };
         let _one = self.trust.changing.lock().await;
         self.ensure_sandbox_unsealed()?;
+        let active = self.validate_active_for_enroll(mgr, req.generation, candidate)?;
+        let live_host_key = self.verify_unchanged_host_key(req.host_key)?;
+        self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
+        active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from)?;
+        self.commit_sandbox_trust_locked(candidate, &req.cfg.name, &req.endpoint.udp_addr).await?;
+        let auth = AuthenticatedEndpoint {
+            generation: req.generation,
+            host_key: live_host_key,
+            public_key: candidate,
+            udp_addr: req.endpoint.udp_addr.clone(),
+        };
+        self.record_enrolled_sandbox(mgr, active, auth)
+    }
+
+    fn validate_active_for_enroll(
+        &self,
+        mgr: &SandboxManager,
+        generation: u64,
+        candidate: PublicKey,
+    ) -> Result<ActiveState> {
         let active = mgr.active_state().map_err(anyhow::Error::from)?;
-        if active.active_generation.unwrap_or(1) != req.generation {
+        if active.active_generation.unwrap_or(1) != generation {
             bail!("sandbox generation changed during authentication");
         }
         if matches!(active.intent, Some(LifecycleIntent::Resetting { .. })) {
@@ -141,17 +169,7 @@ impl Daemon {
             );
             bail!("sandbox guest key changed from persisted identity; use Reset disk");
         }
-        let live_host_key = self.verify_unchanged_host_key(req.host_key)?;
-        self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
-        active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from)?;
-        self.commit_sandbox_trust_locked(candidate, &req.cfg.name, &req.endpoint.udp_addr).await?;
-        let auth = AuthenticatedEndpoint {
-            generation: req.generation,
-            host_key: live_host_key,
-            public_key: candidate,
-            udp_addr: req.endpoint.udp_addr.clone(),
-        };
-        self.record_enrolled_sandbox(mgr, active, auth)
+        Ok(active)
     }
 
     fn verify_unchanged_host_key(&self, expected: &DeviceKey) -> Result<PublicKey> {
@@ -179,7 +197,7 @@ impl Daemon {
         Ok(())
     }
 
-    async fn verify_candidate_key(&self, req: EnrollRequest<'_>) -> Result<PublicKey> {
+    pub(super) async fn verify_candidate_key(&self, req: EnrollRequest<'_>) -> Result<PublicKey> {
         let candidate = yori_sandbox::parse_public_key(&req.endpoint.public_key)
             .map_err(|e| anyhow::anyhow!("guest reported an invalid Ed25519 key: {e}"))?;
         if req.expected_existing.is_some_and(|expected| candidate != expected) {
@@ -247,109 +265,6 @@ impl Daemon {
             Ok(())
         })
         .await
-    }
-
-    /// Authenticate a running supervisor adopted on daemon startup/refresh
-    /// before ever publishing `Phase::Running`. Coalesced per endpoint so
-    /// periodic observer ticks never pile up duplicate verification attempts.
-    pub(super) async fn authenticate_adopted_running(
-        self: Arc<Self>,
-        generation: u64,
-        endpoint: SandboxEndpoint,
-        ep_key: String,
-    ) {
-        let _in_flight = AuthInFlightGuard { daemon: self.clone(), ep_key: ep_key.clone() };
-        let _guard = self.sandbox.worker_lock.lock().await;
-        if self.ensure_sandbox_unsealed().is_err() || !self.still_needs_adopted_auth(generation, &ep_key) {
-            return;
-        }
-        self.run_adopted_auth_locked(generation, endpoint, ep_key).await;
-    }
-
-    fn still_needs_adopted_auth(&self, generation: u64, ep_key: &str) -> bool {
-        let s = self.sandbox.state.lock().unwrap();
-        let current_ep =
-            s.live.endpoint.as_ref().is_some_and(|ep| super::observer::endpoint_auth_key(generation, ep) == ep_key);
-        current_ep
-            && s.live.phase == SandboxPhase::Authenticating
-            && s.authenticated.is_none()
-            && s.auth_failed_endpoint.as_deref() != Some(ep_key)
-    }
-
-    async fn run_adopted_auth_locked(&self, generation: u64, endpoint: SandboxEndpoint, ep_key: String) {
-        let Ok(mgr) = self.sandbox_manager() else { return };
-        let cfg = self.sandbox.state.lock().unwrap().config.clone();
-        let Ok(active) = mgr.active_state() else { return };
-        if active.active_generation.unwrap_or(1) != generation
-            || matches!(active.intent, Some(LifecycleIntent::Resetting { .. }))
-        {
-            return;
-        }
-        if let Err(why) = check_existing_disk_identity(&active, mgr.paths()) {
-            self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, why.to_string());
-            return;
-        }
-        let Ok(host_key) = self.identity.device_key() else { return };
-        let expected_existing = match persisted_key(&active, mgr.paths()) {
-            Ok(k) => k,
-            Err(why) => {
-                self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, why.to_string());
-                return;
-            }
-        };
-        let req = EnrollRequest {
-            cfg: &cfg,
-            host_key: &host_key,
-            endpoint: &endpoint,
-            expected_existing,
-            generation,
-            allow_legacy_adoption: active.legacy_dir.is_some(),
-        };
-        if let Err(err) = self.authenticate_and_enroll(&mgr, req).await {
-            let msg = format!("{err:#}");
-            if is_permanent_identity_conflict(&msg) {
-                self.record_adopted_auth_failure(ep_key, SandboxPhase::IdentityMismatch, msg);
-            } else {
-                let mut s = self.sandbox.state.lock().unwrap();
-                s.auth_retry_after = Some(Instant::now() + ADOPTED_AUTH_RETRY_BACKOFF);
-                s.live.detail = Some(format!("retrying sandbox verification: {msg}"));
-                drop(s);
-                self.sandbox.tell();
-            }
-        } else {
-            self.sandbox.state.lock().unwrap().auth_retry_after = None;
-            let _ = self.refresh_sandbox_snapshot(&mgr).await;
-            self.sandbox.tell();
-        }
-    }
-
-    fn record_adopted_auth_failure(&self, ep_key: String, phase: SandboxPhase, detail: String) {
-        self.sandbox.state.lock().unwrap().auth_failed_endpoint = Some(ep_key);
-        self.record_auth_failure(phase, detail);
-    }
-}
-
-fn is_permanent_identity_conflict(msg: &str) -> bool {
-    msg.contains("guest key changed")
-        || msg.contains("failed key proof-of-possession")
-        || msg.contains("collides with")
-        || msg.contains("host's own device key")
-        || msg.contains("corrupt sandbox identity")
-        || msg.contains("without a verified identity.json")
-        || msg.contains("reset is pending")
-}
-
-struct AuthInFlightGuard {
-    daemon: Arc<Daemon>,
-    ep_key: String,
-}
-
-impl Drop for AuthInFlightGuard {
-    fn drop(&mut self) {
-        let mut s = self.daemon.sandbox.state.lock().unwrap();
-        if s.auth_in_flight.as_deref() == Some(self.ep_key.as_str()) {
-            s.auth_in_flight = None;
-        }
     }
 }
 

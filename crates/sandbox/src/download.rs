@@ -184,12 +184,17 @@ fn stage_and_publish(
         download_verified_file(ctx, &url, &staging.join(name), expected_sha, label)?;
     }
     (ctx.on_progress)(SandboxProgress::indeterminate("Installing verified sandbox image…"));
-    fs::write(staging.join(IMAGE_MANIFEST_FILE), &verified.raw_manifest)
-        .map_err(|e| SandboxError::Io(format!("write manifest: {e}")))?;
-    fs::write(staging.join(IMAGE_MANIFEST_SIG_FILE), &verified.raw_sig)
-        .map_err(|e| SandboxError::Io(format!("write manifest signature: {e}")))?;
+    write_synced_file(&staging.join(IMAGE_MANIFEST_FILE), &verified.raw_manifest, "manifest")?;
+    write_synced_file(&staging.join(IMAGE_MANIFEST_SIG_FILE), &verified.raw_sig, "manifest signature")?;
+    crate::config::sync_dir(staging)?;
     check_cancelled(ctx.cancelled)?;
     publish_staging_dir(staging, image_dir)
+}
+
+fn write_synced_file(path: &Path, bytes: &[u8], label: &str) -> Result<(), SandboxError> {
+    let mut file = File::create(path).map_err(|e| SandboxError::Io(format!("create {label}: {e}")))?;
+    file.write_all(bytes).map_err(|e| SandboxError::Io(format!("write {label}: {e}")))?;
+    file.sync_all().map_err(|e| SandboxError::Io(format!("sync {label}: {e}")))
 }
 
 fn download_verified_file(
@@ -235,19 +240,30 @@ fn publish_staging_dir(staging: &Path, image_dir: &Path) -> Result<BaseImageLayo
     let backup = image_backup_path(image_dir);
     let had_existing = move_existing_image_to_backup(image_dir, &backup)?;
     if let Err(e) = fs::rename(staging, image_dir) {
-        if had_existing {
-            let _ = fs::rename(&backup, image_dir);
-        }
+        rollback_image_publish(had_existing, &backup, image_dir);
         return Err(SandboxError::Io(format!("publish sandbox image: {e}")));
     }
     sync_parent_dir(image_dir)?;
-    if had_existing && ensure_safe_image_target(&backup).is_ok() {
-        let _ = fs::remove_dir_all(&backup);
-    }
     match inspect_base_image(image_dir) {
-        ImageStatus::Ready(layout) => Ok(layout),
-        ImageStatus::Missing(msg) => Err(SandboxError::ImageMissing(msg)),
-        ImageStatus::Corrupt(msg) => Err(SandboxError::ImageCorrupt(msg)),
+        ImageStatus::Ready(layout) => {
+            if had_existing && ensure_safe_image_target(&backup).is_ok() {
+                let _ = fs::remove_dir_all(&backup);
+                let _ = sync_parent_dir(image_dir);
+            }
+            Ok(layout)
+        }
+        ImageStatus::Missing(msg) | ImageStatus::Corrupt(msg) => {
+            rollback_image_publish(had_existing, &backup, image_dir);
+            Err(SandboxError::ImageCorrupt(msg))
+        }
+    }
+}
+
+fn rollback_image_publish(had_existing: bool, backup: &Path, image_dir: &Path) {
+    if had_existing && backup.is_dir() && ensure_safe_image_target(backup).is_ok() {
+        let _ = fs::remove_dir_all(image_dir);
+        let _ = fs::rename(backup, image_dir);
+        let _ = sync_parent_dir(image_dir);
     }
 }
 

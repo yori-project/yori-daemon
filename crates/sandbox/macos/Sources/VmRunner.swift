@@ -155,7 +155,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         seedDev.share = seedShare
         devices.append(seedDev)
 
-        if !spec.mounts.isEmpty() {
+        if !spec.mounts.isEmpty {
             var map: [String: VZSharedDirectory] = [:]
             for m in spec.mounts {
                 guard let cResolved = Darwin.realpath(m.host_path, nil) else {

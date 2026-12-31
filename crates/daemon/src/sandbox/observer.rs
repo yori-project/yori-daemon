@@ -52,12 +52,7 @@ impl Daemon {
     }
 
     fn needs_background_adoption(&self) -> bool {
-        let s = self.sandbox.state.lock().unwrap();
-        s.supported
-            && !s.busy
-            && s.authenticated.is_none()
-            && s.auth_failed_endpoint.is_none()
-            && matches!(s.live.phase, SandboxPhase::Starting | SandboxPhase::Authenticating)
+        needs_background_adoption_state(&self.sandbox.state.lock().unwrap())
     }
 
     async fn poll_supervisor_once(&self) {
@@ -210,11 +205,17 @@ impl Daemon {
         };
         s.verified = if live.phase == SandboxPhase::Running {
             s.authenticated.as_ref().map(|a| (a.public_key.to_string(), a.public_key.fingerprint().hex()))
+        } else if live.phase == SandboxPhase::IdentityMismatch {
+            None
         } else {
             persisted.map(|id| (id.public_key, id.fingerprint))
         };
         s.live = live;
         adopt
+    }
+
+    pub(crate) fn sandbox_tracks_legacy_key(&self, key: &yori_net::PublicKey) -> bool {
+        self.sandbox.state.lock().unwrap().legacy_sandbox_key.as_ref() == Some(key)
     }
 
     pub(crate) fn sandbox_tracks_key(&self, key: &yori_net::PublicKey) -> bool {
@@ -308,8 +309,7 @@ fn reconcile_live_phase(
         return None;
     }
     if live.phase != SandboxPhase::Running {
-        s.authenticated = None;
-        s.auth_failed_endpoint = None;
+        reconcile_non_running_phase(s, live);
         return None;
     }
     let ep = live.endpoint.clone()?;
@@ -323,54 +323,47 @@ fn reconcile_live_phase(
     // Clear any stale authentication from a previously replaced supervisor so
     // the newly scheduled verification for this endpoint can run.
     s.authenticated = None;
-    if s.auth_failed_endpoint.as_deref() == Some(ep_key.as_str())
-        && let Some((fail_phase, why)) = &s.auth_failure
-    {
-        live.phase = fail_phase.clone();
-        live.detail = Some(why.clone());
-        live.endpoint = None;
+    if apply_failed_endpoint_status(s, live, &ep_key) {
         return None;
-    }
-    if s.auth_failed_endpoint.as_deref() != Some(ep_key.as_str()) {
-        s.auth_failure = None;
-        s.auth_failed_endpoint = None;
     }
     live.phase = SandboxPhase::Authenticating;
     live.detail = Some("verifying sandbox identity over QUIC".into());
     Some((active_gen, ep))
 }
 
-pub(super) fn verify_clone_host_auth(
-    me: &std::sync::Weak<Daemon>,
-    expected: &super::AuthenticatedEndpoint,
-) -> std::result::Result<(), yori_sandbox::SandboxError> {
-    let Some(d) = me.upgrade() else {
-        return Err(yori_sandbox::SandboxError::HelperFailed("daemon stopped".into()));
-    };
-    if d.sandbox.is_sealed() {
-        return Err(yori_sandbox::SandboxError::HelperFailed("the daemon is restarting; try again in a moment".into()));
+fn reconcile_non_running_phase(s: &mut SandboxRuntime, live: &mut SandboxStatus) {
+    s.authenticated = None;
+    s.auth_failed_endpoint = None;
+    if live.phase == SandboxPhase::Off
+        && let Some((SandboxPhase::IdentityMismatch, why)) = &s.auth_failure
+    {
+        live.phase = SandboxPhase::IdentityMismatch;
+        live.detail = Some(why.clone());
     }
-    let live_key = d
-        .identity
-        .device_key()
-        .map_err(|e| yori_sandbox::SandboxError::Config(format!("host key unavailable: {e}")))?;
-    let still_authed = d.sandbox.state.lock().unwrap().authenticated.as_ref() == Some(expected);
-    if live_key.public() != expected.host_key || !still_authed {
-        return Err(yori_sandbox::SandboxError::Config(
-            "host device key or sandbox authentication changed during packaging; aborting clone".into(),
-        ));
+}
+
+fn apply_failed_endpoint_status(s: &mut SandboxRuntime, live: &mut SandboxStatus, ep_key: &str) -> bool {
+    if s.auth_failed_endpoint.as_deref() == Some(ep_key)
+        && let Some((fail_phase, why)) = &s.auth_failure
+    {
+        live.phase = fail_phase.clone();
+        live.detail = Some(why.clone());
+        live.endpoint = None;
+        return true;
     }
-    // Re-prove live guest key possession and Owner admission right before
-    // handing the packaged archive over to the guest.
-    if let Err(err) = tokio::runtime::Handle::current().block_on(super::trust::verify_guest_quic_once(
-        live_key,
-        &expected.udp_addr,
-        expected.public_key,
-    )) {
-        d.invalidate_stale_guest_auth(expected, &err);
-        return Err(yori_sandbox::SandboxError::Config(format!("sandbox guest failed live re-verification: {err:#}")));
+    if s.auth_failed_endpoint.as_deref() != Some(ep_key) {
+        s.auth_failure = None;
+        s.auth_failed_endpoint = None;
     }
-    Ok(())
+    false
+}
+
+pub(super) fn needs_background_adoption_state(s: &SandboxRuntime) -> bool {
+    s.supported
+        && !s.busy
+        && s.authenticated.is_none()
+        && s.auth_failed_endpoint.is_none()
+        && matches!(s.live.phase, SandboxPhase::Starting | SandboxPhase::Authenticating)
 }
 
 pub(super) fn endpoint_auth_key(generation: u64, ep: &SandboxEndpoint) -> String {
