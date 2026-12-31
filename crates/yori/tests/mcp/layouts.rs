@@ -30,6 +30,10 @@ fn all_four_tools_use_the_live_app_and_preserve_refusals() {
     assert_eq!(ask("check_layout", args.clone(), request.clone(), diagnostic.clone()), diagnostic);
     let valid = json!({"ok":true,"notices":["adjusted"]});
     assert_eq!(ask("check_layout", args, request, valid.clone()), valid);
+    let named = json!({"cmd":"check-layout","name":"Work"});
+    fs::create_dir_all(m.home.join("config/layouts/Work")).unwrap();
+    fs::write(m.home.join("config/layouts/Work/layout.json"), "{}").unwrap();
+    assert_eq!(ask("check_layout", json!({"name":"Work"}), named, valid.clone()), valid);
     let switch = json!({"cmd":"do","command":"layout.switch","args":["focus"]});
     assert_eq!(ask("switch_layout", json!({"name":"focus"}), switch, json!({"ok":true})), json!({"ok":true}));
 }

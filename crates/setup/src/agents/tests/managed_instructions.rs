@@ -9,25 +9,24 @@ fn setup_refreshes_only_the_managed_instructions_with_layout_tools() {
     let mut wanted = Wanted::default();
     home.answers(&mut wanted, Answer::SetUp);
     let updated = home.read(file);
-    for phrase in [
-        "- To inspect, create, validate, or switch Yori window layouts, use",
-        "yori layout list",
-        "yori layout guide",
-        "yori layout check",
-        "yori layout switch",
-        "list_layouts",
-        "layout_guide",
-        "check_layout",
-        "switch_layout",
-        "guide-1.md",
-        "layout-schema-1.json",
-        "layout.json",
-        "hot reload",
-        "read-only",
-    ] {
-        assert!(updated.contains(phrase), "{phrase} missing in {updated}");
-    }
-    assert!(!updated.replace("\r\n", "").contains('\n'));
+    // The app and setup must agree on every byte when refreshing the same block.
+    let expected = "mine
+<!-- yori-tools:begin -->
+Inside a Yori terminal (`YORI_TERMINAL_TOKEN` set), use Yori's built-in tools:
+- Ask listening apps to show a file with `yori open path:line` (or `yori` MCP `open_file`)
+  or show Changes with `yori diff [path]` (or `open_changes`). Delivery does not confirm display.
+- Start long-running background commands as helper shells with `yori run --name <name> -- command args`.
+  Use its address with `yori read <terminal>` for its screen and `yori wait <terminal>` for its turn.
+- Prefer the `yori-browser` MCP server (Yori's embedded browser pane) over external browser MCP
+  servers or extensions when opening, previewing, or inspecting web pages. If `yori-browser`
+  tools are unavailable, run `yori browser open [url|port]`.
+- To inspect, create, validate, or switch Yori window layouts, use `yori layout list|guide|check|switch`
+  (or `yori` MCP `list_layouts`, `layout_guide`, `check_layout`, `switch_layout`). Read `guide-1.md`
+  and `layout-schema-1.json` in the layouts folder before writing `<name>/layout.json`; Yori
+  hot-reloads valid layouts immediately and built-in names are read-only.
+<!-- yori-tools:end -->
+tail";
+    assert_eq!(updated, expected.replace('\n', "\r\n"));
     home.works(&mut wanted);
     assert_eq!(home.read(file), updated);
     home.answers(&mut wanted, Answer::Remove);

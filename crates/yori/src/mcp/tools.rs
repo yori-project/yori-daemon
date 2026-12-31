@@ -32,7 +32,7 @@ pub(super) fn list(orchestrate: bool) -> Vec<Value> {
             "Ask the local Yori app to switch window layouts.",
             json!({"name":text}),
             &["name"],
-            Effect::Display,
+            Effect::SwitchLayout,
         ),
     ];
     if orchestrate {
@@ -99,12 +99,14 @@ fn orchestration(text: Value, flag: Value) -> [Value; 5] {
 enum Effect {
     Display,
     Read,
+    SwitchLayout,
     Execute,
 }
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str], effect: Effect) -> Value {
     let execute = effect == Effect::Execute;
+    let read_only = matches!(effect, Effect::Read | Effect::Display);
     json!({"name":name,"description":description,
         "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-        "annotations":{"readOnlyHint":!execute,"destructiveHint":execute,"idempotentHint":effect==Effect::Read,"openWorldHint":execute}})
+        "annotations":{"readOnlyHint":read_only,"destructiveHint":execute,"idempotentHint":effect==Effect::Read,"openWorldHint":execute}})
 }

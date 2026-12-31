@@ -4,12 +4,15 @@ use super::paths;
 use anyhow::{Context as _, Result, ensure};
 use std::fs::{self, File};
 use std::io::{self, Read as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 const MAX_FILE: u64 = 4 << 20;
+const MAX_CUSTOM: usize = 256;
+const MAX_ENTRIES: usize = 4 * MAX_CUSTOM;
 
 pub(super) fn valid_name(name: &str) -> bool {
     !name.trim().is_empty()
+        && !name.starts_with('.')
         && !name.contains(['/', '\\', '\0'])
         && matches!(Path::new(name).components().next(), Some(Component::Normal(_)))
 }
@@ -20,39 +23,35 @@ pub(super) fn custom(dir: &Path) -> Result<Vec<String>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e).with_context(|| format!("listing {}", dir.display())),
     };
-    let root = dir.canonicalize()?;
-    let mut names = Vec::new();
-    for entry in entries {
-        let Ok(name) = entry?.file_name().into_string() else { continue };
-        if is_listed_layout(&root, &name)? {
-            names.push(name);
-        }
-    }
+    Ok(listed_names(&dir.canonicalize()?, entries))
+}
+
+fn listed_names(root: &Path, entries: impl Iterator<Item = io::Result<fs::DirEntry>>) -> Vec<String> {
+    let mut names: Vec<_> = entries
+        .take(MAX_ENTRIES)
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| is_listed_layout(root, name))
+        .take(MAX_CUSTOM)
+        .collect();
     names.sort();
-    Ok(names)
+    names
 }
 
-fn is_listed_layout(root: &Path, name: &str) -> io::Result<bool> {
-    if name.starts_with('.') || !valid_name(name) {
-        return Ok(false);
-    }
-    match resolve(root, name) {
-        Ok(path) => Ok(path.starts_with(root) && path.metadata()?.is_file()),
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-fn resolve(root: &Path, name: &str) -> io::Result<PathBuf> {
-    root.join(name).join("layout.json").canonicalize()
+fn is_listed_layout(root: &Path, name: &str) -> bool {
+    valid_name(name)
+        && !super::BUILT_INS.iter().any(|built_in| name.eq_ignore_ascii_case(built_in))
+        && open_named(root, name).is_ok_and(|file| file.metadata().is_ok_and(|meta| meta.is_file()))
 }
 
 pub(super) fn named(name: &str) -> Result<String> {
-    ensure!(valid_name(name), "expected a single layout name");
     let root = paths::layouts()?.canonicalize()?;
-    let path = resolve(&root, name)?;
-    let relative = path.strip_prefix(&root).context("layout points outside the layouts folder")?;
-    read(open_inside(&root, relative)?)
+    read(open_named(&root, name)?)
+}
+
+fn open_named(root: &Path, name: &str) -> Result<File> {
+    let path = root.join(name).join("layout.json").canonicalize()?;
+    let relative = path.strip_prefix(root).context("layout points outside the layouts folder")?;
+    Ok(open_inside(root, relative)?)
 }
 
 // Resolve allowed links first, then prevent any component from becoming
@@ -89,10 +88,38 @@ pub(super) fn read_path(path: &Path) -> Result<String> {
 fn read(file: File) -> Result<String> {
     let meta = file.metadata()?;
     ensure!(meta.is_file(), "expected a regular file");
-    ensure!(meta.len() <= MAX_FILE, "file exceeds 4 MiB");
-    let mut text = String::new();
-    let mut bounded = file.take(MAX_FILE);
-    bounded.read_to_string(&mut text).context("reading UTF-8 text")?;
-    ensure!(bounded.limit() > 0 || bounded.get_ref().metadata()?.len() <= MAX_FILE, "file exceeds 4 MiB");
-    Ok(text)
+    read_text(file)
+}
+
+fn read_text(file: impl io::Read) -> Result<String> {
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= MAX_FILE, "file exceeds 4 MiB");
+    String::from_utf8(bytes).context("reading UTF-8 text")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_entries_count_towards_the_scan_limit() {
+        let mut entries = std::iter::repeat_with(|| Err(io::ErrorKind::PermissionDenied.into())).take(1025);
+        assert!(listed_names(Path::new("."), &mut entries).is_empty());
+        assert_eq!(entries.count(), 1);
+    }
+
+    #[test]
+    fn a_stream_without_a_known_length_cannot_be_silently_truncated() {
+        let mut stream = io::repeat(b'x').take(MAX_FILE + 2);
+        let result = read_text(&mut stream);
+        assert_eq!(result.err().unwrap().to_string(), "file exceeds 4 MiB");
+        assert_eq!(stream.limit(), 1);
+    }
+
+    #[test]
+    fn the_size_limit_takes_precedence_over_a_split_utf8_character() {
+        let stream = io::repeat(b'x').take(MAX_FILE - 1).chain("界".as_bytes());
+        assert_eq!(read_text(stream).unwrap_err().to_string(), "file exceeds 4 MiB");
+    }
 }

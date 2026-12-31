@@ -101,21 +101,39 @@ pub(crate) async fn guide() -> Result<Value> {
     .await?
 }
 
-/// The app receives the original text, even if it isn't well-formed JSON.
+/// Let the app resolve names in its own configuration. Drafts keep their original text.
 pub(crate) async fn check(source: Source) -> Result<Value> {
-    let text = spawn_blocking(move || match source {
-        Source::Name(name) => files::named(&name).with_context(|| format!("reading layout {name:?}")),
-        Source::Path(path) => files::read_path(Path::new(&path)).with_context(|| format!("reading {path}")),
-        Source::Text(text) => Ok(text),
-    })
-    .await??;
-    if let Some(reply) = app::ask(json!({"cmd":"check-layout","text":text})).await? {
-        if reply["ok"] == true {
-            ensure!(reply["notices"].is_array(), "missing validation notices in Yori app reply");
+    let text = match source {
+        Source::Name(name) => return check_named(name).await,
+        Source::Path(path) => {
+            spawn_blocking(move || files::read_path(Path::new(&path)).with_context(|| format!("reading {path}")))
+                .await??
         }
-        return Ok(reply);
+        Source::Text(text) => text,
+    };
+    match app::ask(json!({"cmd":"check-layout","text":text})).await? {
+        Some(reply) => check_reply(reply),
+        None => Ok(spawn_blocking(move || partial_check(&text)).await?),
     }
-    Ok(spawn_blocking(move || partial_check(&text)).await?)
+}
+
+async fn check_named(name: String) -> Result<Value> {
+    ensure!(files::valid_name(&name), "expected a single layout name");
+    if let Some(reply) = app::ask(json!({"cmd":"check-layout","name":name})).await? {
+        return check_reply(reply);
+    }
+    spawn_blocking(move || {
+        let text = files::named(&name).with_context(|| format!("reading layout {name:?}"))?;
+        Ok(partial_check(&text))
+    })
+    .await?
+}
+
+fn check_reply(reply: Value) -> Result<Value> {
+    if reply["ok"] == true {
+        ensure!(reply["notices"].is_array(), "missing validation notices in Yori app reply");
+    }
+    Ok(reply)
 }
 
 fn partial_check(text: &str) -> Value {

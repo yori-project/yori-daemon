@@ -39,7 +39,7 @@ fn offline_list_and_guide_use_the_configured_folder() {
     assert!(!missing.status.success());
     assert!(text(&missing.stderr).contains("launch Yori"));
     assert!(!folder.exists());
-    for name in ["z", ".dot", "a", "absent"] {
+    for name in ["z", ".dot", "a", "absent", "FoCuS", "yori"] {
         let path = folder.join(name);
         fs::create_dir_all(&path).unwrap();
         if name != "absent" {
@@ -60,6 +60,31 @@ fn offline_list_and_guide_use_the_configured_folder() {
 const DRAFT: &str = "{\n  \"format\":1, \"root\":{\"type\":\"example\"}\n}\n";
 
 #[test]
+fn offline_list_skips_broken_entries() {
+    use std::os::unix::fs::symlink;
+    let m = Machine::start();
+    let dir = m.home.join("config/layouts");
+    fs::create_dir_all(dir.join("work")).unwrap();
+    fs::write(dir.join("work/layout.json"), DRAFT).unwrap();
+    symlink("loop", dir.join("loop")).unwrap();
+    symlink("missing", dir.join("gone")).unwrap();
+    assert_eq!(success(layout(&m, &["list", "--json"]))["custom"], json!(["work"]));
+}
+
+#[test]
+fn offline_list_limits_custom_results() {
+    let m = Machine::start();
+    let dir = m.home.join("config/layouts");
+    for i in 0..257 {
+        let folder = dir.join(format!("work-{i}"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("layout.json"), DRAFT).unwrap();
+    }
+    let listed = success(layout(&m, &["list", "--json"]));
+    assert_eq!(listed["custom"].as_array().unwrap().len(), 256);
+}
+
+#[test]
 fn offline_check_is_partial_and_invalid_layouts_fail() {
     let m = Machine::start();
     let folder = m.home.join("config/layouts/work");
@@ -72,6 +97,8 @@ fn offline_check_is_partial_and_invalid_layouts_fail() {
     fs::write(&file, DRAFT).unwrap();
     assert_eq!(success(layout(&m, &["check", "draft.json", "--json"])), answer);
     assert!(text(&layout(&m, &["check", "work"]).stdout).contains("partial"));
+    drop(std::os::unix::net::UnixListener::bind(m.home.join("app.sock")).unwrap());
+    assert_eq!(success(layout(&m, &["check", "work", "--json"])), answer);
     for draft in ["{", "[]", r#"{"format":2,"root":{"type":"pane"}}"#, r#"{"format":1,"root":{}}"#] {
         fs::write(&file, draft).unwrap();
         let failed = layout(&m, &["check", "draft.json", "--json"]);
@@ -155,6 +182,50 @@ pub(crate) fn app_reply(m: &Machine, expected: Value, reply: String) -> std::thr
 pub(crate) fn live_list(m: &Machine) -> Value {
     json!({"ok":true,"dir":m.home,"guide":m.home.join("live.md"),"schema":m.home.join("live.json"),
         "showing":"custom","built_in":["focus"],"custom":["custom"],"extra":17})
+}
+
+#[test]
+fn live_named_checks_use_the_apps_folder_and_never_retry_a_refusal_offline() {
+    let m = Machine::start();
+    let request = json!({"cmd":"check-layout","name":"Work"});
+    let valid = json!({"ok":true,"notices":["adjusted"]});
+    let app = app_reply(&m, request.clone(), format!("{valid}\n"));
+    assert_eq!(success(layout(&m, &["check", "Work", "--json"])), valid);
+    app.join().unwrap();
+
+    let folder = m.home.join("config/layouts/Work");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("layout.json"), DRAFT).unwrap();
+    let refused = json!({"ok":false,"error":"unknown layout"});
+    let app = app_reply(&m, request, format!("{refused}\n"));
+    let out = layout(&m, &["check", "Work", "--json"]);
+    app.join().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), refused);
+}
+
+#[test]
+fn human_checks_report_extra_notices() {
+    let m = Machine::start();
+    fs::write(m.home.join("draft.json"), DRAFT).unwrap();
+    let reply = json!({"ok":true,"notices":["changed type"],"more_notices":3});
+    let app = app_reply(&m, json!({"cmd":"check-layout","text":DRAFT}), format!("{reply}\n"));
+    let out = layout(&m, &["check", "draft.json"]);
+    app.join().unwrap();
+    assert!(out.status.success());
+    assert_eq!(text(&out.stdout), "layout check passed\nchanged type\n3 more notices\n");
+}
+
+#[test]
+fn syntax_errors_omit_an_empty_path() {
+    let m = Machine::start();
+    fs::write(m.home.join("draft.json"), "{").unwrap();
+    let reply = json!({"ok":false,"error":"syntax error","path":"","line":1,"column":2,"more_notices":0});
+    let app = app_reply(&m, json!({"cmd":"check-layout","text":"{"}), format!("{reply}\n"));
+    let out = layout(&m, &["check", "draft.json"]);
+    app.join().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stderr).trim(), "yori: syntax error (line 1) (column 2)");
 }
 
 #[test]
@@ -256,7 +327,7 @@ fn switch_rejects_paths_before_contacting_the_app() {
     let m = Machine::start();
     let listener = std::os::unix::net::UnixListener::bind(m.home.join("app.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
-    for name in ["..", "../work", "a/b", "a\\b", "/tmp/work"] {
+    for name in [".draft", "..", "../work", "a/b", "a\\b", "/tmp/work"] {
         let out = layout(&m, &["switch", name]);
         assert!(!out.status.success());
         assert!(text(&out.stderr).contains("single layout name"));

@@ -29,6 +29,9 @@ async fn offline_commands(studio: &Machine) -> Result<()> {
     layouts.exited(0)?;
     let listing: serde_json::Value = serde_json::from_str(&layouts.stdout)?;
     anyhow::ensure!(listing["app_running"] == false && listing["built_in"][0] == "yori", "{listing}");
+    let hidden = studio.yori(&["layout", "check", ".draft"], PROCESS_TIMEOUT).await?;
+    hidden.exited(1)?;
+    anyhow::ensure!(hidden.stderr.contains("single layout name"), "{}", hidden.stderr);
     Ok(())
 }
 

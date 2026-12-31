@@ -115,9 +115,10 @@ fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
     for tool in &tools[4..] {
         assert_eq!(tool["annotations"]["idempotentHint"], tool["name"] != "switch_layout");
     }
-    assert!(
-        tools.iter().all(|t| t["annotations"]["readOnlyHint"] == true && t["annotations"]["destructiveHint"] == false)
-    );
+    for tool in tools {
+        assert_eq!(tool["annotations"]["readOnlyHint"], tool["name"] != "switch_layout", "{tool}");
+        assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
+    }
     assert_eq!(replies[&2]["result"]["isError"], true);
     assert!(replies[&3].to_string().contains("absolute"));
     assert_eq!(replies[&4]["result"]["structuredContent"]["delivered_to"], 0);

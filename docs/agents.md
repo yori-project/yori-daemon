@@ -212,12 +212,16 @@ Each command accepts `--json`.
 To create a layout, read `guide-1.md` and `layout-schema-1.json` in the
 configuration folder's `layouts` directory (`YORI_CONFIG_HOME/layouts`).
 Write your own `<name>/layout.json` there and check it. Use a single folder
-name. Custom layouts reload on edit. Built-ins are read-only. The commands
-and tools never write layout files.
+name with no leading dot. The running app looks up names in its own
+configuration folder. To check a draft elsewhere, give its path. Custom
+layouts reload on edit. Built-ins are read-only. The commands and tools
+never write layout files.
 
 Without the app, listing shows the built-ins and custom layouts on disk
-with the current layout unknown. Launch Yori once to create the guide and
-schema. An offline check is partial. It checks UTF-8 JSON, format 1 and a
+with the current layout unknown. It scans up to 1,024 entries and lists
+up to 256 custom layouts, skipping unreadable entries and names reserved
+for built-ins. Launch Yori once to create the guide and schema.
+An offline check is partial. It checks UTF-8 JSON, format 1 and a
 root object with a string `type`. Run it again with the app open for full
 validation. An invalid layout gives a nonzero exit status and keeps the
 app's diagnostic in JSON and MCP. A refusal or broken reply never turns

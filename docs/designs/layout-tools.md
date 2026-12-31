@@ -39,32 +39,41 @@ of MCP and conveys no Owner grant to the app.
 |---|---|---|
 | list | list_layouts | `{"cmd":"layouts"}` gives ok, dir, guide, schema, showing, built_in and custom. MCP also reports app_running. |
 | guide | layout_guide | Use the same paths. Return path, schema_path and the entire guide text. CLI --path needs no read. |
-| check | check_layout | `{"cmd":"check-layout","text":"…"}` gives ok and notices or error, path, line and column. |
+| check | check_layout | `{"cmd":"check-layout","name":"…"}` for a name or `{"cmd":"check-layout","text":"…"}` for a file or inline text. The reply gives ok, notices and any more_notices count, or error, path, line and column. |
 | switch | switch_layout | `{"cmd":"do","command":"layout.switch","args":["name"]}` gives ok or error. |
 
 ## Transitions
 
 1. List from the app when available. Otherwise report app_running false,
    showing unknown, the built-ins yori, focus, agents, scene, zen-cockpit,
-   command-deck and glass, then sorted non-dot folders with layout.json.
+   command-deck and glass, then sorted custom names. Scan at most 1,024
+   entries for up to 256 readable layouts. Skip hidden folders, built-in
+   names in any ASCII case and entries that disappear or cannot be opened.
    CLI JSON preserves the live reply exactly. MCP adds app_running true.
    Guide uses the live paths when available and the versioned paths otherwise.
 2. Check exactly one MCP argument (name, absolute path or text). CLI paths
-   ending in .json may be relative. Resolve names as single folder names
-   under the configured layouts folder. Reject traversal, separators and
-   links escaping that folder. Open without blocking on a pipe and check
-   the opened file is regular. Read at most 4 MiB of UTF-8 from a layout
-   or guide, off the async runtime.
-   Send the original text. Invalid layouts keep their structured diagnostic
-   and fail the CLI. When offline, parse JSON, require an object with
-   format 1 and a root object with string type, and warn about full validation.
-3. Send a switch once. Only an affirmative reply means success.
+   ending in .json may be relative. Check and switch accept single folder
+   names without a leading dot or separators. Send a name unchanged so
+   the app can match folders case-insensitively in its own configuration
+   folder and open files with `O_NOFOLLOW`. Offline checks resolve names
+   locally and reject links escaping the layouts folder. For paths and
+   inline text send the original text. Open local files without blocking
+   on a pipe and require a regular file. Read up to 4 MiB plus one byte
+   off the async runtime and reject oversized files before decoding UTF-8.
+   Invalid layouts keep their structured diagnostic and fail the CLI.
+   Human output skips empty locations and reports any extra notices.
+   When offline, parse JSON, require an object with format 1 and a root
+   object with string type, and warn about full validation.
+3. Send a switch once. Only an affirmative reply means success. MCP marks
+   switching as a non-destructive change to the window's active layout.
 
 ## How it fails
 
-- No socket or no Unix support means offline reads and a clear switch
-  error. A refusal from a running validator is final. Malformed, truncated
-  or oversized replies cannot confirm a switch or a successful check.
+- Fall back to offline reads only when connecting returns `NotFound` or
+  `ConnectionRefused`, or on platforms without Unix sockets. Switching
+  then fails. A refusal from a running validator is final, including an
+  older app rejecting a named check. Malformed, truncated or oversized
+  replies cannot confirm a switch or a successful check.
   A lost reply or cancellation may follow an applied switch. Never replay.
 - Missing folders give an empty custom list. An absent guide directs the
   caller to launch Yori. Report other read errors. Bound reads even if

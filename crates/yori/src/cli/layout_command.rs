@@ -85,14 +85,7 @@ impl Action {
             }
             Self::Guide { path: true } => println!("{}", display(&reply["path"])),
             Self::Guide { path: false } => print!("{}", display(&reply["text"])),
-            Self::Check { .. } => {
-                println!("layout check passed");
-                if let Some(notices) = reply["notices"].as_array() {
-                    for notice in notices {
-                        println!("{}", display(notice));
-                    }
-                }
-            }
+            Self::Check { .. } => println!("layout check passed{}", notices(reply)),
             Self::Switch { name } => println!("switched to {name}"),
         }
     }
@@ -109,14 +102,22 @@ fn display(value: &Value) -> String {
 fn diagnostic(reply: &Value) -> String {
     let mut message = reply["error"].as_str().unwrap_or("Yori app refused the request").to_owned();
     for key in ["path", "line", "column"] {
-        if !reply[key].is_null() {
+        if !reply[key].is_null() && reply[key] != "" {
             message.push_str(&format!(" ({key} {})", display(&reply[key])));
         }
     }
-    if let Some(notices) = reply["notices"].as_array() {
-        for notice in notices {
-            message.push_str(&format!("\n{}", display(notice)));
-        }
+    message.push_str(&notices(reply));
+    message
+}
+
+fn notices(reply: &Value) -> String {
+    let mut message = String::new();
+    for notice in reply["notices"].as_array().into_iter().flatten() {
+        message.push_str(&format!("\n{}", display(notice)));
+    }
+    if let Some(count) = reply["more_notices"].as_u64().filter(|&n| n > 0) {
+        let noun = if count == 1 { "notice" } else { "notices" };
+        message.push_str(&format!("\n{count} more {noun}"));
     }
     message
 }
