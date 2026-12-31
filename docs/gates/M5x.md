@@ -1,6 +1,6 @@
 # Gate M5x: Window layout tools
 
-Status: **Preparing**
+Status: **Locked** (2026-12-31)
 
 ## Goal
 
@@ -28,7 +28,7 @@ check a draft and ask the local Yori app to switch layouts.
   opt-in for orchestration. Teach the commands, tool names, versioned guide
   and schema, hot reload and read-only built-ins in the managed block.
 - **Alternative:** CLI alone requires shell access for each request.
-- **Owner's answer:** Pending.
+- **Owner's answer:** As proposed (2026-12-31).
 - **Proven by:** S-183, MCP allowlist and setup round-trip tests.
 
 ### Q2. Which answers need the app?
@@ -40,7 +40,7 @@ check a draft and ask the local Yori app to switch layouts.
   format 1 and a root object with a string type. Say that the check is
   partial. Switching requires the app.
 - **Alternative:** Requiring the app for all reads prevents headless use.
-- **Owner's answer:** Pending.
+- **Owner's answer:** As proposed (2026-12-31).
 - **Proven by:** CLI and MCP tests with and without a stand-in app.
 
 ### Q3. What bounds apply?
@@ -50,7 +50,7 @@ check a draft and ask the local Yori app to switch layouts.
   file up to 4 MiB, or inline MCP text. Keep the MCP line limit.
   Reject traversal in names. Return a failing CLI status for invalid input.
 - **Alternative:** Unbounded reads can tie up the server.
-- **Owner's answer:** Pending.
+- **Owner's answer:** As proposed (2026-12-31).
 - **Proven by:** Boundary tests for names, files, arguments and replies.
 
 ## Acceptance
@@ -63,7 +63,7 @@ check a draft and ask the local Yori app to switch layouts.
 
 | # | Question | Options and recommendation | Built meanwhile | Raised by / date | Owner's answer |
 |---|---|---|---|---|---|
-| 1 | Lock Q1–Q3 for T5x.1? | Recommend the supplied local app contract. A daemon-mediated request would require a new protocol and different authority checks. | Design review only | Design review, 2026-12-31 | Pending |
+| 1 | Lock Q1–Q3 for T5x.1? | Recommend the supplied local app contract. A daemon-mediated request would require a new protocol and different authority checks. | Design review only | Design review, 2026-12-31 | As proposed (2026-12-31). |
 
 ## Changes to locked answers
 
