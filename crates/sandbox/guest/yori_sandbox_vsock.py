@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 HOST_CID, VSOCK_QUIC_PORT, VSOCK_CTRL_PORT, MAX_DGRAM = 2, 4710, 4711, 65507
 MAX_UDP_SOCKETS, UDP_IDLE_SECS, MAX_CLONE_BYTES = 256, 120.0, 2 * 1024 * 1024 * 1024
+CLONE_DEADLINE_SECS, CLONE_STREAM_TIMEOUT_SECS = 75.0, 30.0
 MIN_VALID_EPOCH = 1_577_836_800.0  # 2020-01-01T00:00:00Z
 CLOCK_SYNC_THRESHOLD_SECS = 2.0
 
@@ -207,13 +208,23 @@ def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, pop
     except OSError as exc: return {"ok": False, "error": f"clone publish failed: {exc}"}
     finally: shutil.rmtree(staging_root, ignore_errors=True)
 
-def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd | None, run_as_yori: Callable) -> dict:
+def _run_bounded(run_as_yori: Callable, cmd: list[str], deadline: float):
+    rem = deadline - time.monotonic()
+    if rem <= 0:
+        return type("Res", (), {"returncode": 124, "stdout": "", "stderr": "guest clone timed out"})()
+    try:
+        return run_as_yori(cmd, capture=True, timeout=rem)
+    except TypeError:
+        return run_as_yori(cmd, capture=True)
+
+def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd | None, run_as_yori: Callable, deadline: float | None = None) -> dict:
     err = _validate_tar_archive(tmp_path)
     if err: return {"ok": False, "error": err}
+    dl = deadline if deadline is not None else time.monotonic() + CLONE_DEADLINE_SECS
     def populate(staging: str) -> str | None:
         os.mkdir(staging, 0o755)
         if pw is not None: os.chown(staging, pw.pw_uid, pw.pw_gid)
-        res = run_as_yori(["tar", "-xzf", tmp_path, "-C", staging], capture=True)
+        res = _run_bounded(run_as_yori, ["tar", "-xzf", tmp_path, "-C", staging], dl)
         return None if res.returncode == 0 else (res.stderr.strip() or "tar extract failed")
     return _stage_and_publish(dest, pw, "copy", populate)
 
@@ -229,8 +240,8 @@ def _dir_size_bytes(root: str, limit: int) -> int | None:
                 return None
     return total
 
-def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int) -> tuple[int | None, str | None]:
-    res = run_as_yori(["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], capture=True)
+def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int, deadline: float) -> tuple[int | None, str | None]:
+    res = _run_bounded(run_as_yori, ["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], deadline)
     if res.returncode != 0:
         return None, res.stderr.strip() or "failed to measure git checkout size"
     total = 0
@@ -242,63 +253,54 @@ def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int) -> tuple[i
                 return None, "expanded git checkout exceeds 2 GiB limit"
     return total, None
 
-def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expanded: int) -> str | None:
+def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expanded: int, deadline: float) -> str | None:
     git_bytes = _dir_size_bytes(staging, max_expanded)
-    if git_bytes is None:
-        return "expanded git checkout exceeds 2 GiB limit"
-    _, tree_err = _git_tree_bytes(staging, run_as_yori, max_expanded - git_bytes)
-    if tree_err:
-        return tree_err
-    res = run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "-C", staging, "checkout"], capture=True)
-    if res.returncode != 0:
-        return res.stderr.strip() or "git checkout failed"
+    if git_bytes is None: return "expanded git checkout exceeds 2 GiB limit"
+    _, tree_err = _git_tree_bytes(staging, run_as_yori, max_expanded - git_bytes, deadline)
+    if tree_err: return tree_err
+    res = _run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "-C", staging, "checkout"], deadline)
+    if res.returncode != 0: return res.stderr.strip() or "git checkout failed"
     return "expanded git checkout exceeds 2 GiB limit" if _dir_size_bytes(staging, max_expanded) is None else None
 
-def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.struct_passwd | None = None, max_expanded: int = MAX_CLONE_BYTES) -> dict:
+def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.struct_passwd | None = None, max_expanded: int = MAX_CLONE_BYTES, deadline: float | None = None) -> dict:
+    dl = deadline if deadline is not None else time.monotonic() + CLONE_DEADLINE_SECS
     def populate(staging: str) -> str | None:
-        res = run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], capture=True)
-        if res.returncode != 0:
-            return res.stderr.strip() or "git clone failed"
-        return _checkout_git_within_budget(staging, run_as_yori, max_expanded)
+        res = _run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], dl)
+        if res.returncode != 0: return res.stderr.strip() or "git clone failed"
+        return _checkout_git_within_budget(staging, run_as_yori, max_expanded, dl)
     return _stage_and_publish(dest, pw, "git", populate)
-
 
 def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:
     name, is_git = header.get("project_name", ""), bool(header.get("is_git", True))
-    if not _is_valid_project_name(name):
-        return {"ok": False, "error": "invalid project name"}
+    if not _is_valid_project_name(name): return {"ok": False, "error": "invalid project name"}
     pw = pwd.getpwnam(runtime.yori_user)
     dest = os.path.join(pw.pw_dir, "projects", name)
-    if os.path.exists(dest):
-        return {"ok": False, "error": f"project folder already exists at {dest}"}
+    if os.path.exists(dest): return {"ok": False, "error": f"project folder already exists at {dest}"}
     os.chmod(tmp_path, 0o644)
-    if not is_git:
-        return _unpack_project_archive(tmp_path, dest, pw, runtime.run_as_yori)
-    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori, pw=pw)
-
+    dl = time.monotonic() + CLONE_DEADLINE_SECS
+    if not is_git: return _unpack_project_archive(tmp_path, dest, pw, runtime.run_as_yori, deadline=dl)
+    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori, pw=pw, deadline=dl)
 
 def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -> tuple[str, bytes]:
     cache_dir = "/var/tmp/yori-clone"
     os.makedirs(cache_dir, mode=0o755, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix="clone-", suffix=".bundle" if is_git else ".tar.gz", dir=cache_dir)
     written = 0
+    vs.settimeout(CLONE_STREAM_TIMEOUT_SECS)
     try:
         with os.fdopen(fd, "wb") as f:
             take = min(len(initial), size)
-            if take:
-                f.write(initial[:take])
-                written += take
+            if take: f.write(initial[:take]); written += take
             leftover = initial[take:]
             while written < size:
                 chunk = vs.recv(min(65536, size - written))
-                if not chunk:
-                    raise OSError("unexpected EOF while streaming clone archive")
-                f.write(chunk)
-                written += len(chunk)
+                if not chunk: raise OSError("unexpected EOF while streaming clone archive")
+                f.write(chunk); written += len(chunk)
     except Exception:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+        if os.path.exists(tmp_path): os.unlink(tmp_path)
         raise
+    finally:
+        vs.settimeout(None)
     return tmp_path, leftover
 
 

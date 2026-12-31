@@ -152,10 +152,16 @@ final class LanFilterNet: @unchecked Sendable {
 
     private func drainFrames() {
         var buf = [UInt8](repeating: 0, count: 65_536)
-        while true {
+        var processed = 0
+        while processed < 64 {
             let n = Darwin.recv(hostFd, &buf, buf.count, 0)
-            if n <= 0 { break }
+            if n <= 0 { return }
             handleEthernetFrame(Array(buf[0..<n]))
+            processed += 1
+        }
+        queue.async { [weak self] in
+            guard let self, self.readSource != nil else { return }
+            self.drainFrames()
         }
     }
 
@@ -355,9 +361,7 @@ final class LanFilterNet: @unchecked Sendable {
 
     private func sendUdp(srcIp: UInt32, dstIp: UInt32, srcPort: UInt16, dstPort: UInt16, body: [UInt8]) {
         var seg = [UInt8](repeating: 0, count: 8 + body.count)
-        writeU16(&seg, 0, srcPort)
-        writeU16(&seg, 2, dstPort)
-        writeU16(&seg, 4, UInt16(seg.count))
+        writeU16(&seg, 0, srcPort); writeU16(&seg, 2, dstPort); writeU16(&seg, 4, UInt16(seg.count))
         if !body.isEmpty { seg.replaceSubrange(8..<(8 + body.count), with: body) }
         let csum = transportChecksum(srcIp: srcIp, dstIp: dstIp, proto: 17, segment: seg)
         writeU16(&seg, 6, csum == 0 ? 0xFFFF : csum)
@@ -369,30 +373,19 @@ final class LanFilterNet: @unchecked Sendable {
         let total = 20 + payload.count
         var frame = [UInt8](repeating: 0, count: 14 + total)
         let dstMac = (dstIp == 0xFFFF_FFFF) ? [UInt8](repeating: 0xFF, count: 6) : guestMac
-        frame.replaceSubrange(0..<6, with: dstMac)
-        frame.replaceSubrange(6..<12, with: Self.gatewayMac)
+        frame.replaceSubrange(0..<6, with: dstMac); frame.replaceSubrange(6..<12, with: Self.gatewayMac)
         writeU16(&frame, 12, 0x0800)
-
-        frame[14] = 0x45
-        writeU16(&frame, 16, UInt16(total))
-        ipId &+= 1
-        writeU16(&frame, 18, ipId)
-        writeU16(&frame, 20, 0x4000) // DF
-        frame[22] = 64
-        frame[23] = proto
-        writeU32(&frame, 26, srcIp)
-        writeU32(&frame, 30, dstIp)
-        let csum = ipChecksum(frame[14..<34])
-        writeU16(&frame, 24, csum)
+        frame[14] = 0x45; writeU16(&frame, 16, UInt16(total))
+        ipId &+= 1; writeU16(&frame, 18, ipId); writeU16(&frame, 20, 0x4000) // DF
+        frame[22] = 64; frame[23] = proto
+        writeU32(&frame, 26, srcIp); writeU32(&frame, 30, dstIp)
+        writeU16(&frame, 24, ipChecksum(frame[14..<34]))
         if !payload.isEmpty { frame.replaceSubrange(34..<(34 + payload.count), with: payload) }
         return sendFrame(frame)
     }
 
     @discardableResult
     private func sendFrame(_ frame: [UInt8]) -> Bool {
-        let sent = frame.withUnsafeBytes { raw in
-            Darwin.send(hostFd, raw.baseAddress!, frame.count, 0)
-        }
-        return sent == frame.count
+        frame.withUnsafeBytes { Darwin.send(hostFd, $0.baseAddress!, frame.count, 0) } == frame.count
     }
 }

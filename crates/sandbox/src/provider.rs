@@ -254,8 +254,8 @@ pub struct StartRequest<'a> {
     pub base_image: Option<&'a crate::image::BaseImageLayout>,
 }
 
-/// Callback invoked right before transferring a packaged clone bundle to the guest.
-pub type CloneTransferCheck = dyn Fn() -> Result<(), SandboxError> + Sync;
+/// Callback serializing host authorization and clone transfer handoff.
+pub type CloneTransferCheck = dyn Fn(&mut dyn FnMut() -> Result<(), SandboxError>) -> Result<(), SandboxError> + Sync;
 
 /// Validated clone request passed to [`SandboxProvider::clone_project_checked`].
 #[derive(Debug, Clone, Copy)]
@@ -382,13 +382,17 @@ pub trait SandboxProvider: Send + Sync {
         target: &CloneTarget,
     ) -> Result<CloneOutcome, SandboxError>;
 
-    /// Clone a host project folder, running `before_transfer` before transfer.
+    /// Clone a host project folder, serializing `before_transfer` with transfer.
     fn clone_project_checked(
         &self,
         req: CloneRequest<'_>,
         before_transfer: &CloneTransferCheck,
     ) -> Result<CloneOutcome, SandboxError> {
-        before_transfer()?;
-        self.clone_project(req.host_folder, req.project_name, req.target)
+        let mut out = None;
+        before_transfer(&mut || {
+            out = Some(self.clone_project(req.host_folder, req.project_name, req.target));
+            Ok(())
+        })?;
+        out.expect("handoff executed")
     }
 }

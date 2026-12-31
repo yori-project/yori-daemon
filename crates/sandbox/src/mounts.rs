@@ -30,23 +30,56 @@ pub fn validate_mount(mount: &MountSpec, paths: &SandboxPaths) -> Result<(), San
 }
 
 fn reject_sensitive_paths(canonical: &Path, paths: &SandboxPaths) -> Result<(), SandboxError> {
-    if let Some(home) = &paths.user_home
-        && let Ok(canon_home) = fs::canonicalize(home)
-        && canonical == canon_home
-    {
-        return Err(SandboxError::Config(
-            "refusing to mount entire home directory; select a specific project folder".into(),
-        ));
+    if let Some(home) = &paths.user_home {
+        let resolved_home = resolve_path_preserving_missing(home)?;
+        if canonical == resolved_home {
+            return Err(SandboxError::Config(
+                "refusing to mount entire home directory; select a specific project folder".into(),
+            ));
+        }
     }
     for sensitive in collect_sensitive_dirs(paths) {
-        let Ok(canon_sensitive) = fs::canonicalize(&sensitive) else { continue };
-        if canonical.starts_with(&canon_sensitive) || canon_sensitive.starts_with(canonical) {
+        let resolved = resolve_path_preserving_missing(&sensitive)?;
+        if canonical.starts_with(&resolved) || resolved.starts_with(canonical) {
             return Err(SandboxError::Config(
                 "refusing to mount a folder overlapping Yori's private keys or state".into(),
             ));
         }
     }
     Ok(())
+}
+
+/// Canonicalize `path`, or its nearest existing ancestor plus any not-yet-created
+/// trailing components, failing closed on any error other than `NotFound`.
+fn resolve_path_preserving_missing(path: &Path) -> Result<std::path::PathBuf, SandboxError> {
+    let mut missing_tail = Vec::new();
+    let mut cur = path;
+    loop {
+        match fs::canonicalize(cur) {
+            Ok(mut base) => {
+                for comp in missing_tail.into_iter().rev() {
+                    base.push(comp);
+                }
+                return Ok(base);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let Some(name) = cur.file_name() else {
+                    return Ok(path.to_path_buf());
+                };
+                missing_tail.push(name.to_os_string());
+                let Some(parent) = cur.parent() else {
+                    return Ok(path.to_path_buf());
+                };
+                cur = parent;
+            }
+            Err(e) => {
+                return Err(SandboxError::Config(format!(
+                    "cannot inspect protected Yori path '{}': {e}",
+                    path.display()
+                )));
+            }
+        }
+    }
 }
 
 fn collect_sensitive_dirs(paths: &SandboxPaths) -> Vec<std::path::PathBuf> {
@@ -149,17 +182,19 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let sim_home = root.join("home");
         let real_yori = sim_home.join(".yori");
-        let real_cfg = sim_home.join(".config/yori");
+        let cfg_parent = sim_home.join(".config");
         let scratch_yori = root.join("scratch-yori");
         let ok_proj = sim_home.join("work/project");
-        for d in [&real_yori, &real_cfg, &scratch_yori, &ok_proj] {
+        // Deliberately leave `~/.config/yori` uncreated to verify mounting `~/.config`
+        // is still refused before `~/.config/yori` exists.
+        for d in [&real_yori, &cfg_parent, &scratch_yori, &ok_proj] {
             fs::create_dir_all(d).unwrap();
         }
         // Scratch daemon with legacy dirs cleared (like a dev/test YORI_HOME).
         let paths = SandboxPaths::for_daemon(scratch_yori, None, None, Some(sim_home), None);
         assert!(validate_mount(&MountSpec { host_path: real_yori.clone(), guest_name: "dot".into() }, &paths).is_err());
         assert!(validate_clone_source(&real_yori, &paths, None).is_err());
-        assert!(validate_mount(&MountSpec { host_path: real_cfg, guest_name: "cfg".into() }, &paths).is_err());
+        assert!(validate_mount(&MountSpec { host_path: cfg_parent, guest_name: "cfg".into() }, &paths).is_err());
         assert!(validate_mount(&MountSpec { host_path: ok_proj, guest_name: "project".into() }, &paths).is_ok());
         let _ = fs::remove_dir_all(&root);
     }

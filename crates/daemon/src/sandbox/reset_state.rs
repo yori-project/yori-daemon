@@ -31,15 +31,22 @@ pub(super) fn load_active_for_operation(
     match mgr.active_state() {
         Ok(a) => Ok(a),
         Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-            if kind == yori_sandbox::OperationKind::ResetDisk && !mgr.paths().active_state_file().exists() =>
+            if matches!(kind, yori_sandbox::OperationKind::ResetDisk | yori_sandbox::OperationKind::Stop)
+                && !mgr.paths().active_state_file().exists() =>
         {
             if !mgr.is_supported() {
-                bail!("sandbox reset is not supported on this host");
+                bail!("sandbox operation is not supported on this host");
             }
             if expected_generation.is_some_and(|want| want != 0) {
-                bail!("sandbox generation changed; refresh and retry Reset disk");
+                bail!("sandbox generation changed; refresh and retry");
             }
-            Ok(synthetic_recovery_reset_state(mgr))
+            if kind == yori_sandbox::OperationKind::Stop {
+                // Keep active_generation = None, next_generation = 1 so orphan
+                // RecoveryRequired stays enforced while durably recording Stop.
+                Ok(ActiveState::default())
+            } else {
+                Ok(synthetic_recovery_reset_state(mgr))
+            }
         }
         Err(err) => Err(anyhow::Error::from(err)),
     }
@@ -110,15 +117,6 @@ pub(super) async fn persist_operation_reservation(
         };
         if d.sandbox.is_sealed() {
             return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-        }
-        if kind == yori_sandbox::OperationKind::Stop
-            && !m.paths().active_state_file().exists()
-            && matches!(m.active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)))
-        {
-            if expected_generation.is_some_and(|want| want != 0) {
-                bail!("sandbox generation changed; refresh and retry");
-            }
-            return Ok(());
         }
         let mut active = load_active_for_operation(&m, kind, expected_generation)?;
         if !reset_generation_matches(&active, expected_generation) {

@@ -137,7 +137,7 @@ def setup_mounts_and_seed() -> tuple[dict, str, str]:
     return cfg, host_pub, yori_bin
 
 
-def run_as_yori(args: list[str], capture: bool = False) -> subprocess.CompletedProcess:
+def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
     global _active_children
     pw = pwd.getpwnam(YORI_USER)
     env = {
@@ -147,12 +147,25 @@ def run_as_yori(args: list[str], capture: bool = False) -> subprocess.CompletedP
         "TERM": "xterm-256color",
     }
     def demote() -> None:
+        os.setsid()
         os.setgid(pw.pw_gid)
         os.setuid(pw.pw_uid)
     with _child_lock:
         _active_children += 1
     try:
-        return subprocess.run(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, capture_output=capture, text=True)
+        stdout = subprocess.PIPE if capture else None
+        stderr = subprocess.PIPE if capture else None
+        proc = subprocess.Popen(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, stdout=stdout, stderr=stderr, text=True)
+        try:
+            out, err = proc.communicate(timeout=timeout)
+            return subprocess.CompletedProcess(args, proc.returncode, out or "", err or "")
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            out, err = proc.communicate()
+            return subprocess.CompletedProcess(args, 124, out or "", "guest command timed out")
     finally:
         with _child_lock:
             _active_children -= 1

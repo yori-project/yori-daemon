@@ -174,20 +174,28 @@ impl Daemon {
         let ResetRecovery { active, generation, public_key: key, extra_keys, has_sweep } = reset;
         let is_legacy = active.legacy_dir.is_some();
         let active_matches = active.active_generation == Some(generation);
-        if active_matches || has_sweep {
-            let m = mgr.clone();
-            let stopped = tokio::task::spawn_blocking(move || m.stop())
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|r| r.map_err(anyhow::Error::from));
-            if let Err(e) = stopped {
-                log!(self.config.log, "yori: sandbox reset recovery could not stop supervisor: {e:#}");
-                self.record_auth_failure(
-                    SandboxPhase::RecoveryRequired,
-                    format!("previous sandbox reset could not stop VM ({e:#}); run Reset disk again"),
-                );
-                return Err(e);
-            }
+        let orphan_only_sweep = active.active_generation.is_none() && has_sweep;
+        if !active_matches && !orphan_only_sweep {
+            let why = format!(
+                "stale sandbox reset intent for generation {generation} does not match active generation {:?}; inspect active.json before resetting",
+                active.active_generation
+            );
+            log!(self.config.log, "yori: {why}");
+            self.record_auth_failure(SandboxPhase::RecoveryRequired, why.clone());
+            bail!(why);
+        }
+        let m = mgr.clone();
+        let stopped = tokio::task::spawn_blocking(move || m.stop())
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|r| r.map_err(anyhow::Error::from));
+        if let Err(e) = stopped {
+            log!(self.config.log, "yori: sandbox reset recovery could not stop supervisor: {e:#}");
+            self.record_auth_failure(
+                SandboxPhase::RecoveryRequired,
+                format!("previous sandbox reset could not stop VM ({e:#}); run Reset disk again"),
+            );
+            return Err(e);
         }
         let mut all_keys = std::collections::BTreeSet::new();
         for k in key.into_iter().chain(extra_keys).chain(active.enrolled_public_key.clone()) {
@@ -201,10 +209,10 @@ impl Daemon {
                 return Err(e);
             }
         }
-        if let Err(e) = self.patch_sandbox_enabled(mgr, false).await {
-            log!(self.config.log, "yori: sandbox reset recovery could not save enabled=false: {e:#}");
-        }
-        let expected = active_matches.then_some(generation);
+        let save_err = self.patch_sandbox_enabled(mgr, false).await.err();
+        // `Some(0)` requires `active_generation == None` under `instance_lock`,
+        // preventing an orphan-only sweep from deleting a newer active disk.
+        let expected = Some(if active_matches { generation } else { 0 });
         let m = mgr.clone();
         if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation(expected))
             .await
@@ -213,6 +221,10 @@ impl Daemon {
         {
             log!(self.config.log, "yori: sandbox reset recovery failed: {e:#}");
             return Err(e);
+        }
+        if let Some(err) = save_err {
+            log!(self.config.log, "yori: sandbox reset recovery could not save enabled=false: {err:#}");
+            bail!("sandbox disk reset completed, but saving enabled=false failed: {err:#}");
         }
         Ok(())
     }

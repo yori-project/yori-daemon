@@ -1,6 +1,4 @@
-//! macOS sandbox recipe powered by Apple `Virtualization.framework` via the
-//! detached `yori-vm` Swift helper binary. Supports monotonic instance
-//! generations, durable intents, and backward-compatible v0.2.x adoption.
+//! macOS `Virtualization.framework` sandbox provider via `yori-vm`.
 
 use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
@@ -120,10 +118,6 @@ impl MacOsVirtualizationProvider {
         }
     }
 
-    fn stop_in(&self, dir: &Path) -> Result<SandboxStatus, SandboxError> {
-        stop_supervisor_in(dir, CONTROL_TIMEOUT)
-    }
-
     fn wait_for_ready(
         &self,
         dir: &Path,
@@ -160,14 +154,14 @@ impl MacOsVirtualizationProvider {
 
     fn active_dir_status(&self, dir: &Path, state: &ActiveState) -> Option<SandboxStatus> {
         let disk_exists = SandboxPaths::disk_image_in(dir).is_file();
-        if let Some(mismatch) = crate::instance::check_disk_identity_status(state, &self.paths, disk_exists) {
-            return Some(mismatch);
+        if let Some(m) = crate::instance::check_disk_identity_status(state, &self.paths, disk_exists) {
+            return Some(m);
         }
-        if let Some(reply) = self.query_live_in(dir, state) {
-            return Some(status_from_reply(&self.paths, state, &reply));
+        if let Some(r) = self.query_live_in(dir, state) {
+            return Some(status_from_reply(&self.paths, state, &r));
         }
-        if let Some(unreachable) = status_for_lock_state(vm_lock_state_in(dir)) {
-            return Some(unreachable);
+        if let Some(u) = status_for_lock_state(vm_lock_state_in(dir)) {
+            return Some(u);
         }
         (state.enrolled_public_key.is_some() && !disk_exists).then(|| {
             SandboxStatus::with_phase(
@@ -198,9 +192,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
             return SandboxStatus::with_phase(SandboxPhase::IdentityMismatch, why);
         }
-        if let Some(dir) = state.active_dir(&self.paths)
-            && let Some(status) = self.active_dir_status(&dir, &state)
-        {
+        if let Some(status) = state.active_dir(&self.paths).and_then(|d| self.active_dir_status(&d, &state)) {
             return status;
         }
         if !crate::instance::stale_orphan_generations(&state, &self.paths).is_empty() {
@@ -271,12 +263,17 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         match self.load_state() {
             Ok(state) => {
                 if let Some(dir) = state.active_dir(&self.paths) {
-                    self.stop_in(&dir)?;
+                    stop_supervisor_in(&dir, CONTROL_TIMEOUT)?;
                 }
-                if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &state.intent {
-                    for &gen_id in sweep_generations {
-                        self.stop_in(&self.paths.generation_dir(gen_id))?;
-                    }
+                let sweep = match &state.intent {
+                    Some(LifecycleIntent::Resetting { sweep_generations, .. }) => sweep_generations.as_slice(),
+                    _ => &[],
+                };
+                for gen_id in crate::instance::stale_orphan_generations(&state, &self.paths)
+                    .into_iter()
+                    .chain(sweep.iter().copied())
+                {
+                    stop_supervisor_in(&self.paths.generation_dir(gen_id), CONTROL_TIMEOUT)?;
                 }
                 Ok(SandboxStatus::off())
             }
@@ -313,8 +310,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         project_name: &str,
         target: &CloneTarget,
     ) -> Result<CloneOutcome, SandboxError> {
-        let req = CloneRequest { host_folder, project_name, target };
-        self.clone_project_checked(req, &|| Ok(()))
+        self.clone_project_checked(CloneRequest { host_folder, project_name, target }, &|handoff| handoff())
     }
 
     fn clone_project_checked(
@@ -336,11 +332,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             CLONE_TIMEOUT,
             &self.cancelled,
         )?;
-        // Re-verify live supervisor identity and host authorization right before
-        // transfer so a swap or host key rotation during packaging aborts cleanly.
-        let recheck = before_transfer()
-            .and_then(|()| verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT).map(|_| ()));
-        if let Err(err) = recheck {
+        // Re-verify live supervisor identity, then serialize final host-key check
+        // with the control-socket handoff so `yori key --new` cannot race in between.
+        if let Err(err) = verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT) {
             let _ = fs::remove_file(&bundle_path);
             return Err(err);
         }
@@ -351,9 +345,14 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             expected_generation: Some(req.target.generation),
             expected_pubkey: Some(persisted.public_key),
         };
-        let reply = send_request(&sock, &wire_req, CLONE_TIMEOUT);
+        let mut reply = None;
+        let handoff_res = before_transfer(&mut || {
+            reply = Some(send_request(&sock, &wire_req, CLONE_TIMEOUT));
+            Ok(())
+        });
         let _ = fs::remove_file(&bundle_path);
-        parse_clone_reply(reply?)
+        handoff_res?;
+        parse_clone_reply(reply.expect("handoff executed")?)
     }
 }
 

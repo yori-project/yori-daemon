@@ -233,14 +233,16 @@ impl Daemon {
         let (auth_expected, target) = self.revalidate_clone_target_while_busy(&job.initial).await?;
         let me = self.me.clone();
         tokio::task::spawn_blocking(move || {
-            let verify_host = move || verify_clone_host_auth(&me, &auth_expected);
-            verify_host().map_err(anyhow::Error::from)?;
+            let verify_and_handoff = move |handoff: &mut dyn FnMut() -> Result<(), yori_sandbox::SandboxError>| {
+                verify_clone_host_auth(&me, &auth_expected, handoff)
+            };
+            verify_and_handoff(&mut || Ok(())).map_err(anyhow::Error::from)?;
             job.mgr
                 .clone_project_checked(
                     std::path::Path::new(&job.host_path),
                     job.project_name.as_deref(),
                     &target,
-                    &verify_host,
+                    &verify_and_handoff,
                 )
                 .map_err(anyhow::Error::from)
         })
@@ -310,15 +312,15 @@ pub(super) struct DetachedCloneJob {
 pub(super) fn verify_clone_host_auth(
     me: &std::sync::Weak<Daemon>,
     expected: &super::AuthenticatedEndpoint,
+    handoff: &mut dyn FnMut() -> std::result::Result<(), yori_sandbox::SandboxError>,
 ) -> std::result::Result<(), yori_sandbox::SandboxError> {
     let Some(d) = me.upgrade() else {
         return Err(yori_sandbox::SandboxError::HelperFailed("daemon stopped".into()));
     };
     let live_key = check_host_key_and_auth(&d, expected)?;
-    // Re-prove live guest key possession and Owner admission right before
-    // handing the packaged archive over to the guest, then serialize final
-    // authorization re-check with `trust.changing` so concurrent `yori key --new`
-    // cannot rotate the host key while the proof was in flight.
+    // Re-prove live guest key possession and Owner admission, then hold
+    // `trust.changing` across the final authorization check AND transfer handoff
+    // so concurrent `yori key --new` cannot race in between.
     let rt = tokio::runtime::Handle::current();
     if let Err(err) =
         rt.block_on(super::trust::verify_guest_quic_once(live_key, &expected.udp_addr, expected.public_key))
@@ -327,7 +329,8 @@ pub(super) fn verify_clone_host_auth(
         return Err(yori_sandbox::SandboxError::Config(format!("sandbox guest failed live re-verification: {err:#}")));
     }
     let _trust_guard = rt.block_on(d.trust.changing.lock());
-    check_host_key_and_auth(&d, expected).map(|_| ())
+    check_host_key_and_auth(&d, expected)?;
+    handoff()
 }
 
 fn check_host_key_and_auth(

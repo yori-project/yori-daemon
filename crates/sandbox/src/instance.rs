@@ -216,11 +216,17 @@ impl ActiveState {
     }
 }
 
-/// Verify `state` has no unfinished reset intent or corrupt persisted identity before starting.
+/// Verify `state` has no unfinished reset intent, stale orphan dirs, or corrupt identity.
 pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
     if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
         return Err(SandboxError::RecoveryRequired(
             "previous sandbox disk reset did not finish; run Reset disk to complete recovery".into(),
+        ));
+    }
+    if !stale_orphan_generations(state, paths).is_empty() {
+        return Err(SandboxError::RecoveryRequired(
+            "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely"
+                .into(),
         ));
     }
     if let IdentityLoad::Corrupt(why) = state.load_identity(paths) {
@@ -270,12 +276,7 @@ pub fn find_existing_generations(instance_root: &Path) -> Vec<u64> {
     let Ok(entries) = fs::read_dir(instance_root) else { return Vec::new() };
     let mut gens: Vec<u64> = entries
         .flatten()
-        .filter_map(|e| {
-            let name = e.file_name();
-            let s = name.to_str()?;
-            let num = s.strip_prefix("gen-")?.parse::<u64>().ok()?;
-            e.path().is_dir().then_some(num)
-        })
+        .filter_map(|e| e.file_name().to_str()?.strip_prefix("gen-")?.parse::<u64>().ok().filter(|_| e.path().is_dir()))
         .collect();
     gens.sort_unstable();
     gens
