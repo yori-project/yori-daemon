@@ -163,7 +163,7 @@ mod tests {
         assert!(m.known_relay().is_none());
         assert!(m.told_relay().is_none());
 
-        // Subsequent remote route updates cannot reintroduce told or relay routes.
+        // Subsequent remote route updates, manual address changes, and reverse host trust are rejected.
         assert!(!trust.machine_told(&sb, &["198.51.100.10:4710".into()]).unwrap());
         assert!(!trust.machine_relay_is(&sb, Ok(relay("relay.example.org"))).unwrap());
         assert!(trust.dial_through_relay(&sb, true).is_err());
@@ -174,6 +174,11 @@ mod tests {
                 .add_machine_at_relay(again, relay("relay.example.org"), yori_proto::relay::JoinedAt::Relay, 3)
                 .is_err()
         );
+        assert!(trust.add_machine(sb, "sandbox", &["192.0.2.99:4710".into()], Gives::Owner, 4).is_err());
+        assert!(trust.set_sandbox_machine(sb, "Mac Sandbox", "192.0.2.99:4710", 5).is_err());
+        assert!(trust.add_device(sb, "sandbox", super::super::Added::Pair, 6).is_err());
+        assert!(trust.give(sb, "sandbox", 1, TrustRole::Viewer, None, 7).is_err());
+        assert!(trust.has_room_for(&sb, true).is_err());
         assert_eq!(trust.machine(&sb).unwrap().dialed_at(), ["127.0.0.1:41234"]);
     }
 }

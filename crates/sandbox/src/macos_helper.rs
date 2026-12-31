@@ -297,6 +297,16 @@ pub(crate) fn evaluate_ready_reply(
     (spawned_pid, child_exited): (Option<u32>, bool),
 ) -> Option<Result<crate::provider::SandboxStatus, SandboxError>> {
     let is_ours = spawned_pid.is_some_and(|pid| reply.pid == Some(pid));
+    if is_ours && state.legacy_dir.is_none() && (reply.generation.is_none() || reply.protocol_version.unwrap_or(1) < 2)
+    {
+        return Some(Err(SandboxError::HelperFailed(
+            "installed yori-vm helper is outdated (missing generation support); run 'yori update' to upgrade yori-vm"
+                .into(),
+        )));
+    }
+    if !crate::macos_runtime::supervisor_matches_state(reply, state) {
+        return None;
+    }
     if reply.phase == "running" && reply.endpoint().is_some() && (spawned_pid.is_none() || is_ours || child_exited) {
         let mut status = crate::macos_runtime::status_from_reply(paths, state, reply);
         status.spawned_new = is_ours;

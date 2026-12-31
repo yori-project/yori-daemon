@@ -34,6 +34,7 @@ chmod 0644 "$work/ctx/yori_sandbox_vsock.py"
 cat > "$work/ctx/init-bottom-yori-dev" <<'HOOK'
 #!/bin/sh
 [ "${1:-}" = prereqs ] && exit 0
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
 . /scripts/functions
 [ -e "${rootmnt}/dev/console" ] || mount -t devtmpfs devtmpfs "${rootmnt}/dev"
 fail_upgrade() {
@@ -64,6 +65,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     linux-image-arm64 \
     initramfs-tools \
+    busybox-static \
     e2fsprogs \
     file \
     iproute2 \
@@ -99,7 +101,12 @@ RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori /etc
   && chown yori:yori /home/yori/.bashrc \
   && printf '#!/bin/sh\n[ "${1:-}" = prereqs ] && exit 0\nmkdir -p "${DESTDIR}/usr/local/sbin"\ncp -p /usr/local/sbin/yori-sandbox-init "${DESTDIR}/usr/local/sbin/yori-sandbox-init"\ncp -p /usr/local/sbin/yori_sandbox_vsock.py "${DESTDIR}/usr/local/sbin/yori_sandbox_vsock.py"\n' > /etc/initramfs-tools/hooks/yori-init \
   && chmod 0755 /etc/initramfs-tools/hooks/yori-init \
-  && update-initramfs -u -k all
+  && printf 'BUSYBOX=y\n' > /etc/initramfs-tools/conf.d/yori-busybox \
+  && update-initramfs -u -k all \
+  && initrd_check="$(ls /boot/initrd.img-* | sort -V | tail -n 1)" \
+  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)busybox$' \
+  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori-sandbox-init$' \
+  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori_sandbox_vsock\.py$'
 
 FROM --platform=linux/arm64 debian:bookworm-slim AS pack
 RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs file gzip && rm -rf /var/lib/apt/lists/*

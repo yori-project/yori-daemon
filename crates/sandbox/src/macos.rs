@@ -59,13 +59,15 @@ impl MacOsVirtualizationProvider {
         ensure_migrated_state(&self.paths, is_vm_lock_held_in)
     }
 
-    fn query_live_in(&self, dir: &Path, state: &ActiveState) -> Option<ControlResponse> {
+    fn query_raw_live_in(&self, dir: &Path) -> Option<ControlResponse> {
         let sock = SandboxPaths::control_socket_in(dir);
-        if !sock.exists() || !is_vm_lock_held_in(dir) {
-            return None;
-        }
-        let reply = send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok()?;
-        supervisor_matches_state(&reply, state).then_some(reply)
+        (sock.exists() && is_vm_lock_held_in(dir))
+            .then(|| send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok())
+            .flatten()
+    }
+
+    fn query_live_in(&self, dir: &Path, state: &ActiveState) -> Option<ControlResponse> {
+        self.query_raw_live_in(dir).filter(|reply| supervisor_matches_state(reply, state))
     }
 
     fn prepare_launch(
@@ -129,7 +131,7 @@ impl MacOsVirtualizationProvider {
         while Instant::now() < deadline {
             self.check_cancelled()?;
             let early_exit = spawned.and_then(SpawnedHelper::early_exit_error);
-            if let Some(reply) = self.query_live_in(dir, state)
+            if let Some(reply) = self.query_raw_live_in(dir)
                 && let Some(res) = crate::macos_helper::evaluate_ready_reply(
                     &self.paths,
                     state,

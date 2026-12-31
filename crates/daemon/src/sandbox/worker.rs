@@ -240,7 +240,6 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.set_sandbox_progress(SandboxProgress::with_stage(ProgressStage::Stopping, "Stopping sandbox…"));
         let stop_mgr = mgr.clone();
         let stopped = tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
@@ -254,7 +253,7 @@ impl Daemon {
             s.lifecycle_rev += 1;
         }
         self.sandbox.tell();
-        if let Some(err) = save_err {
+        if let Err(err) = self.patch_sandbox_enabled(&mgr, false).await {
             bail!("sandbox stopped, but saving enabled=false failed: {err:#}");
         }
         Ok(())

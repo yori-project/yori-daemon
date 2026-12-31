@@ -34,9 +34,12 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
         ToDaemon::SandboxRemoveMount(m) => {
             Ok(Ask::RemoveMount { guest_name: m.guest_name, expected_host_path: m.expected_host_path })
         }
-        ToDaemon::SandboxCloneProject(c) => {
-            Ok(Ask::CloneProject { host_path: c.host_path, project_name: c.project_name })
-        }
+        ToDaemon::SandboxCloneProject(c) => Ok(Ask::CloneProject {
+            host_path: c.host_path,
+            project_name: c.project_name,
+            expected_generation: c.expected_generation,
+            expected_verified_key: c.expected_verified_key,
+        }),
         other => return Taken::Not(other),
     };
     Taken::Mine(ask.map(|ask| ClientMsg::Sandbox { id, ask }))
@@ -59,10 +62,14 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
             guest_name: guest_name.clone(),
             expected_host_path: expected_host_path.clone(),
         }),
-        Ask::CloneProject { host_path, project_name } => ToDaemon::SandboxCloneProject(wire::SandboxCloneProject {
-            host_path: host_path.clone(),
-            project_name: project_name.clone(),
-        }),
+        Ask::CloneProject { host_path, project_name, expected_generation, expected_verified_key } => {
+            ToDaemon::SandboxCloneProject(wire::SandboxCloneProject {
+                host_path: host_path.clone(),
+                project_name: project_name.clone(),
+                expected_generation: *expected_generation,
+                expected_verified_key: expected_verified_key.clone(),
+            })
+        }
     })
 }
 

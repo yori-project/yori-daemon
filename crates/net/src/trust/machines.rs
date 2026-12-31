@@ -36,25 +36,7 @@ impl Trust {
             }
         }
         if let Some(i) = self.machines.iter().position(|m| m.key == key) {
-            let m = &mut self.machines[i];
-            let old = std::mem::take(&mut m.addresses);
-            m.addresses = fresh.into_iter().chain(old).collect();
-            m.addresses.dedup();
-            let mut seen = std::collections::BTreeSet::new();
-            m.addresses.retain(|a| seen.insert(a.clone()));
-            m.addresses.truncate(crate::address::MAX_ADDRESSES);
-            if replaces_unread(&m.gives, &gives) {
-                let note = format!(
-                    "{} had given this home access this release can't read: replaced by what it gives now",
-                    m.name
-                );
-                self.notes.push(note);
-            }
-            m.gives = OrUnknown::Known(merged(&m.gives, gives));
-            // Recorded again (paired, joined or added again): it may trust
-            // this home now, so it is dialed again.
-            m.refused = None;
-            return Ok(&self.machines[i]);
+            return self.update_existing_machine(i, fresh, gives);
         }
         if self.machines.len() >= MAX_MACHINES {
             bail!("this home already dials {MAX_MACHINES} machines: remove one first");
@@ -81,11 +63,37 @@ impl Trust {
         Ok(self.machines.last().expect("just pushed"))
     }
 
+    fn update_existing_machine(&mut self, i: usize, fresh: Vec<String>, gives: Gives) -> Result<&Machine> {
+        let m = &mut self.machines[i];
+        if m.is_sandbox {
+            bail!("{} is a local sandbox managed by this daemon; its addresses cannot be changed manually", m.name);
+        }
+        let old = std::mem::take(&mut m.addresses);
+        m.addresses = fresh.into_iter().chain(old).collect();
+        m.addresses.dedup();
+        let mut seen = std::collections::BTreeSet::new();
+        m.addresses.retain(|a| seen.insert(a.clone()));
+        m.addresses.truncate(crate::address::MAX_ADDRESSES);
+        if replaces_unread(&m.gives, &gives) {
+            let note =
+                format!("{} had given this home access this release can't read: replaced by what it gives now", m.name);
+            self.notes.push(note);
+        }
+        m.gives = OrUnknown::Known(merged(&m.gives, gives));
+        // Recorded again (paired, joined or added again): it may trust
+        // this home now, so it is dialed again.
+        m.refused = None;
+        Ok(&self.machines[i])
+    }
+
     /// Whether `key` could be recorded as a machine this home dials (and,
     /// with `device`, as a device too): known already, or room left. A
     /// pairing asks before its exchange, so a full store refuses up front,
     /// never after the other side has recorded it.
     pub fn has_room_for(&self, key: &PublicKey, device: bool) -> Result<()> {
+        if let Some(sb) = self.machine(key).filter(|m| m.is_sandbox) {
+            bail!("{} is a local sandbox managed by this daemon and cannot be paired manually", sb.name);
+        }
         if self.machine(key).is_none() && self.machines.len() >= MAX_MACHINES {
             bail!("this home already dials {MAX_MACHINES} machines: remove one first");
         }
@@ -179,7 +187,11 @@ impl Trust {
     /// previously learned non-loopback `told` or relay routes.
     pub fn set_sandbox_machine(&mut self, key: PublicKey, name: &str, address: &str, now: u64) -> Result<&Machine> {
         let address = address.trim().to_string();
-        crate::address::parse(&address, crate::quic::PORT).with_context(|| format!("{address:?}"))?;
+        let (host, port) =
+            crate::address::parse(&address, crate::quic::PORT).with_context(|| format!("{address:?}"))?;
+        if !host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) || port == 0 {
+            bail!("sandbox machine address must be a loopback IP and port: {address:?}");
+        }
         if let Some(i) = self.machines.iter().position(|m| m.key == key) {
             let m = &mut self.machines[i];
             m.addresses = vec![address];

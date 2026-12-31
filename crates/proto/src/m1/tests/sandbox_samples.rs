@@ -33,8 +33,18 @@ pub(super) fn requests() -> Vec<ClientMsg> {
         }),
         Ask::AddMount { host_path: "/Users/kai/work".into() },
         Ask::RemoveMount { guest_name: "work".into(), expected_host_path: Some("/Users/kai/work".into()) },
-        Ask::CloneProject { host_path: "/Users/kai/work".into(), project_name: Some("work".into()) },
-        Ask::CloneProject { host_path: "/Users/kai/work".into(), project_name: None },
+        Ask::CloneProject {
+            host_path: "/Users/kai/work".into(),
+            project_name: Some("work".into()),
+            expected_generation: Some(2),
+            expected_verified_key: Some("ed25519:sandbox-pub".into()),
+        },
+        Ask::CloneProject {
+            host_path: "/Users/kai/work".into(),
+            project_name: None,
+            expected_generation: None,
+            expected_verified_key: None,
+        },
     ];
     for op in [
         OperationKind::Start,

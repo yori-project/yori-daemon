@@ -187,13 +187,7 @@ impl Daemon {
         Ok((auth.clone(), target))
     }
 
-    pub(super) fn start_detached_clone(
-        &self,
-        conn: &crate::conn::Conn,
-        id: u64,
-        host_path: String,
-        project_name: Option<String>,
-    ) -> anyhow::Result<()> {
+    pub(super) fn start_detached_clone(&self, conn: &crate::conn::Conn, id: u64, ask: CloneAsk) -> anyhow::Result<()> {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let guard = self
@@ -203,6 +197,11 @@ impl Daemon {
             .try_lock_owned()
             .map_err(|_| anyhow::anyhow!("a sandbox operation is already in progress"))?;
         let initial = self.authenticated_clone_target()?;
+        if ask.expected_generation.is_some_and(|g| g != initial.1.generation)
+            || ask.expected_verified_key.as_deref().filter(|k| !k.is_empty()).is_some_and(|k| k != initial.1.public_key)
+        {
+            anyhow::bail!("sandbox instance changed since clone was requested; refresh and retry");
+        }
         let mgr = self.sandbox_manager()?;
         let daemon = self.me.upgrade().ok_or_else(|| anyhow::anyhow!("daemon stopped"))?;
         {
@@ -212,7 +211,7 @@ impl Daemon {
         }
         self.sandbox.tell();
         let conn = conn.clone();
-        let job = DetachedCloneJob { guard, mgr, initial, host_path, project_name };
+        let job = DetachedCloneJob { guard, mgr, initial, host_path: ask.host_path, project_name: ask.project_name };
         tokio::spawn(async move {
             let reply = daemon.run_detached_clone(job).await;
             let msg = match reply {
@@ -299,6 +298,13 @@ impl Drop for CloneBusyGuard<'_> {
         drop(s);
         self.daemon.sandbox.tell();
     }
+}
+
+pub(super) struct CloneAsk {
+    pub host_path: String,
+    pub project_name: Option<String>,
+    pub expected_generation: Option<u64>,
+    pub expected_verified_key: Option<String>,
 }
 
 pub(super) struct DetachedCloneJob {

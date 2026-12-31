@@ -159,10 +159,22 @@ impl Client {
         host_path: String,
         project_name: Option<String>,
     ) -> Result<SandboxCloned, Error> {
+        self.sandbox_clone_project_for_target(host_path, project_name, None, None).await
+    }
+
+    /// Clone a host project folder into a confirmed sandbox generation and key.
+    pub async fn sandbox_clone_project_for_target(
+        &self,
+        host_path: String,
+        project_name: Option<String>,
+        expected_generation: Option<u64>,
+        expected_verified_key: Option<String>,
+    ) -> Result<SandboxCloned, Error> {
         let core = self.core.clone();
         self.runtime
             .run(async move {
-                let res = core.ask_sandbox(&*core.current()?, Ask::CloneProject { host_path, project_name }).await;
+                let ask = Ask::CloneProject { host_path, project_name, expected_generation, expected_verified_key };
+                let res = core.ask_sandbox(&*core.current()?, ask).await;
                 match res.map_err(|e| match e {
                     Error::Refused(why) => Error::Refused(peer_text(&why)),
                     other => other,

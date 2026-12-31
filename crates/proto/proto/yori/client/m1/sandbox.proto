@@ -47,10 +47,13 @@ message SandboxRemoveMount {
 }
 
 // Clone a host project folder into the running sandbox's isolated disk;
-// answered `SandboxCloned`.
+// answered `SandboxCloned`. `expected_generation` and `expected_verified_key`,
+// when set, bind cloning to the confirmed sandbox instance.
 message SandboxCloneProject {
   string host_path = 1;
   optional string project_name = 2;
+  optional uint64 expected_generation = 3;
+  optional string expected_verified_key = 4;
 }
 
 message SandboxAccepted {

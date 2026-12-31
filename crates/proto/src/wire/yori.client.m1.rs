@@ -6856,13 +6856,18 @@ impl ::prost::Name for SandboxRemoveMount {
     }
 }
 /// Clone a host project folder into the running sandbox's isolated disk;
-/// answered `SandboxCloned`.
+/// answered `SandboxCloned`. `expected_generation` and `expected_verified_key`,
+/// when set, bind cloning to the confirmed sandbox instance.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SandboxCloneProject {
     #[prost(string, tag = "1")]
     pub host_path: ::prost::alloc::string::String,
     #[prost(string, optional, tag = "2")]
     pub project_name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(uint64, optional, tag = "3")]
+    pub expected_generation: ::core::option::Option<u64>,
+    #[prost(string, optional, tag = "4")]
+    pub expected_verified_key: ::core::option::Option<::prost::alloc::string::String>,
 }
 impl ::prost::Name for SandboxCloneProject {
     const NAME: &'static str = "SandboxCloneProject";

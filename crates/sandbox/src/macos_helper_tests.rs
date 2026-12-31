@@ -218,3 +218,40 @@ fn remove_generation_files_holds_vm_lock_and_cleans_legacy_staging() {
     assert!(!staging.exists(), "legacy staging archives must be removed on reset");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn fresh_launch_rejects_outdated_generationless_helper_while_legacy_adoption_allows_it() {
+    let root = std::env::temp_dir().join(format!("yori-vm-gen-check-{}", std::process::id()));
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+    let v1_reply = crate::protocol::ControlResponse {
+        ok: true,
+        protocol_version: None,
+        generation: None,
+        phase: "running".into(),
+        error: None,
+        pubkey: Some("ed25519:test".into()),
+        fingerprint: Some("1122334455667788".into()),
+        udp_port: Some(41234),
+        network: Some(crate::NetworkMode::Internet),
+        pid: Some(4242),
+        config_hash: None,
+        guest_path: None,
+        method: None,
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(4096),
+    };
+    let fresh = crate::ActiveState { active_generation: Some(2), ..crate::ActiveState::default() };
+    assert!(!crate::macos_runtime::supervisor_matches_state(&v1_reply, &fresh));
+    let err = crate::macos_helper::evaluate_ready_reply(&paths, &fresh, &v1_reply, (Some(4242), false))
+        .expect("must fail fast for outdated fresh helper")
+        .expect_err("must reject generation-less fresh helper");
+    assert!(err.to_string().contains("outdated"), "unexpected error: {err}");
+
+    let adopted = crate::ActiveState {
+        active_generation: Some(1),
+        legacy_dir: Some(root.join("legacy")),
+        ..crate::ActiveState::default()
+    };
+    assert!(crate::macos_runtime::supervisor_matches_state(&v1_reply, &adopted));
+}

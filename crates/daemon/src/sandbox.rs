@@ -255,8 +255,9 @@ impl Daemon {
             Ask::Action { kind, expected_generation } => {
                 self.handle_sandbox_action(id, kind, expected_generation).await.map(Some)
             }
-            Ask::CloneProject { host_path, project_name } => {
-                self.handle_clone_project(conn, id, host_path, project_name)?;
+            Ask::CloneProject { host_path, project_name, expected_generation, expected_verified_key } => {
+                let ask = adopt::CloneAsk { host_path, project_name, expected_generation, expected_verified_key };
+                self.start_detached_clone(conn, id, ask)?;
                 Ok(None)
             }
         }
@@ -337,16 +338,6 @@ impl Daemon {
             }
         });
         rx.await.map_err(|_| anyhow::anyhow!("sandbox operation worker exited unexpectedly"))?
-    }
-
-    fn handle_clone_project(
-        &self,
-        conn: &Conn,
-        id: u64,
-        host_path: String,
-        project_name: Option<String>,
-    ) -> Result<()> {
-        self.start_detached_clone(conn, id, host_path, project_name)
     }
 
     pub(super) fn sandbox_snapshot(&self) -> ProtoState {

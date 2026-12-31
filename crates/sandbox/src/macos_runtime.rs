@@ -245,7 +245,7 @@ pub(crate) fn supervisor_matches_state(reply: &ControlResponse, state: &ActiveSt
     if let Some(live_gen) = reply.generation {
         return state.active_generation == Some(live_gen);
     }
-    reply.protocol_version.unwrap_or(1) < 2 || state.legacy_dir.is_some()
+    state.legacy_dir.is_some() && reply.protocol_version.unwrap_or(1) < 2
 }
 
 pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {

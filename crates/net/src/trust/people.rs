@@ -108,6 +108,9 @@ impl Trust {
     /// can't read: added now, it lets its key in from now on, keeping its
     /// name, said in the notes. Refused past [`MAX_TRUSTED`].
     pub fn add_device(&mut self, key: PublicKey, name: &str, added: Added, now: u64) -> Result<&Device> {
+        if let Some(sb) = self.machine(&key).filter(|m| m.is_sandbox) {
+            bail!("{} is a local sandbox and cannot be trusted as a device on this host", sb.name);
+        }
         if let Some(i) = self.devices.iter().position(|d| d.key == key) {
             let device = &mut self.devices[i];
             if !device.lets_in() {
@@ -143,6 +146,9 @@ impl Trust {
         invite: Option<u64>,
         now: u64,
     ) -> Result<()> {
+        if let Some(sb) = self.machine(&key).filter(|m| m.is_sandbox) {
+            bail!("{} is a local sandbox and cannot be given session access on this host", sb.name);
+        }
         let given =
             SessionRole { session, role: OrUnknown::Known(role), invite, since: now, other: OtherKeys::default() };
         if let Some(m) = self.members.iter_mut().find(|m| m.key == key) {
