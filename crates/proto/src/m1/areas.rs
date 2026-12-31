@@ -43,6 +43,7 @@ const AREAS: &[Area] = &[
     super::forwards::AREA,
     super::ports::AREA,
     super::agent_tools::AREA,
+    super::app_bridge::AREA,
     super::browser::AREA,
     super::mic::AREA,
     super::setup::AREA,

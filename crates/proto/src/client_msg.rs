@@ -977,7 +977,7 @@ pub enum ClientMsg {
         id: u64,
         ask: crate::agent_tools::OpenInApp,
     },
-    /// Setting up this machine. Its owners only, and major 1 only.
+    /// Setting up this machine (owners only, major 1 only).
     #[serde(skip)]
     Setup {
         id: u64,
@@ -991,13 +991,16 @@ pub enum ClientMsg {
     /// Browser agent control (major 1 only).
     #[serde(skip)]
     Browser(crate::browser::BrowserClientMsg),
-    /// Start passing microphone audio into this channel's terminal. Major 1 only.
+    /// Generic request-response App Bridge (major 1 only).
+    #[serde(skip)]
+    AppBridge(crate::app_bridge::AppBridgeClientMsg),
+    /// Start passing microphone audio into this channel's terminal (major 1 only).
     #[serde(skip)]
     MicStart {
         id: u64,
         start: crate::mic::MicStart,
     },
-    /// Stop passing microphone audio on this channel. Major 1 only.
+    /// Stop passing microphone audio on this channel (major 1 only).
     #[serde(skip)]
     MicStop {
         id: u64,

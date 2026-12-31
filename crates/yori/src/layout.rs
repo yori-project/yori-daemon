@@ -1,10 +1,12 @@
 //! Window layout operations shared by the command line and MCP.
-//! The local app owns full validation and switching.
+//! Routes through the generic daemon App Bridge (reaching local or remote
+//! attached Yori apps) with clean fallback to the local `app.sock` and files.
 
 mod app;
-mod files;
+pub(crate) mod files;
 mod paths;
 
+use crate::app_bridge::{self, BridgeOutcome, Via};
 use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,8 +31,8 @@ pub(crate) struct Listing {
     pub(crate) app_running: bool,
 }
 
-pub(crate) async fn list() -> Result<Listing> {
-    if let Some(reply) = app_listing().await? {
+pub(crate) async fn list(via: Via<'_>) -> Result<Listing> {
+    if let Some(reply) = app_listing(via).await? {
         return Ok(Listing { reply, app_running: true });
     }
     spawn_blocking(|| {
@@ -44,10 +46,15 @@ pub(crate) async fn list() -> Result<Listing> {
     .await?
 }
 
-async fn app_listing() -> Result<Option<Value>> {
-    let Some(reply) = app::ask(json!({"cmd":"layouts"})).await? else {
-        return Ok(None);
+async fn app_listing(via: Via<'_>) -> Result<Option<Value>> {
+    let reply = match app_bridge::try_call(via, "layout.list", &json!({})).await? {
+        BridgeOutcome::Answered(reply) => Some(reply),
+        BridgeOutcome::Fallback(legacy_err) => match app::ask(json!({"cmd":"layouts"})).await? {
+            Some(reply) => Some(reply),
+            None => legacy_err.map(|e| json!({"ok": false, "error": e})),
+        },
     };
+    let Some(reply) = reply else { return Ok(None) };
     if reply["ok"] == true {
         ensure!(reply["guide"].is_string() && reply["schema"].is_string(), "missing layout paths in Yori app reply");
     }
@@ -69,58 +76,127 @@ impl LocalPaths {
 }
 
 /// Finding the guide must work before it has been written.
-pub(crate) async fn guide_paths() -> Result<Value> {
-    match app_listing().await? {
+pub(crate) async fn guide_paths(via: Via<'_>) -> Result<Value> {
+    match app_listing(via).await? {
         Some(reply) if reply["ok"] == false => Ok(reply),
-        Some(reply) => Ok(json!({"path":reply["guide"],"schema_path":reply["schema"]})),
-        None => {
-            let local = LocalPaths::find()?;
-            Ok(json!({"path":local.guide,"schema_path":local.schema}))
-        }
+        Some(reply) => Ok(json!({"ok":true,"path":reply["guide"],"schema_path":reply["schema"]})),
+        None => local_guide_paths(),
     }
 }
 
-/// Return the entire guide, preserving its line endings.
-pub(crate) async fn guide() -> Result<Value> {
-    let mut reply = guide_paths().await?;
-    if reply["ok"] == false {
-        return Ok(reply);
-    }
-    spawn_blocking(move || {
-        let path = Path::new(reply["path"].as_str().context("missing guide path")?);
-        let text = files::read_path(path).map_err(|e| {
-            if e.downcast_ref::<std::io::Error>().is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) {
-                e.context("launch Yori to create the layout guide")
-            } else {
-                e.context(format!("reading {}", path.display()))
+fn local_guide_paths() -> Result<Value> {
+    let local = LocalPaths::find()?;
+    Ok(json!({"ok":true,"path":local.guide,"schema_path":local.schema}))
+}
+
+/// Return the layout guide (and optionally schema JSON), preferring the live
+/// app bridge so remote agents receive the connected desktop app's guide.
+pub(crate) async fn guide(via: Via<'_>, include_schema: bool) -> Result<Value> {
+    let legacy_err = match app_bridge::try_call(via, "layout.guide", &json!({"schema": include_schema})).await? {
+        BridgeOutcome::Answered(reply) => return Ok(reply),
+        BridgeOutcome::Fallback(err) => err,
+    };
+    let reply = match app::ask(json!({"cmd":"layouts"})).await? {
+        Some(reply) if reply["ok"] == false => return Ok(reply),
+        Some(reply) => json!({"ok":true,"path":reply["guide"],"schema_path":reply["schema"]}),
+        None => {
+            if let Some(err) = legacy_err {
+                return Ok(json!({"ok": false, "error": err}));
             }
-        })?;
-        reply["text"] = Value::String(text);
-        Ok(reply)
-    })
-    .await?
+            local_guide_paths()?
+        }
+    };
+    spawn_blocking(move || read_local_guide(reply, include_schema)).await?
+}
+
+fn read_local_guide(mut reply: Value, include_schema: bool) -> Result<Value> {
+    let path = Path::new(reply["path"].as_str().context("missing guide path")?);
+    let text = files::read_path(path).map_err(|e| guide_read_err(e, path))?;
+    reply["text"] = Value::String(text);
+    if include_schema {
+        let schema_path = Path::new(reply["schema_path"].as_str().context("missing schema path")?);
+        let schema = files::read_path(schema_path).with_context(|| format!("reading {}", schema_path.display()))?;
+        reply["schema"] = Value::String(schema);
+    }
+    Ok(reply)
+}
+
+fn guide_read_err(error: anyhow::Error, path: &Path) -> anyhow::Error {
+    if error.downcast_ref::<std::io::Error>().is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) {
+        error.context("launch Yori to create the layout guide")
+    } else {
+        error.context(format!("reading {}", path.display()))
+    }
+}
+
+/// Read a custom or built-in layout's JSON text by name.
+pub(crate) async fn read(via: Via<'_>, name: &str) -> Result<Value> {
+    ensure!(files::valid_name(name), "expected a single layout name");
+    let legacy_err = match app_bridge::try_call(via, "layout.read", &json!({"name": name})).await? {
+        BridgeOutcome::Answered(reply) => return Ok(reply),
+        BridgeOutcome::Fallback(err) => err,
+    };
+    let owned = name.to_owned();
+    let local = spawn_blocking(move || files::named(&owned)).await?;
+    match local {
+        Ok(text) => Ok(json!({"ok":true,"name":name,"built_in":false,"text":text})),
+        Err(_) if legacy_err.is_some() => Ok(json!({"ok":false,"error":legacy_err.unwrap()})),
+        Err(e) => Err(e.context(format!("reading layout {name:?}"))),
+    }
+}
+
+/// Validate and atomically write a custom layout JSON file on the connected app
+/// through the single generic App Bridge.
+pub(crate) async fn write(via: Via<'_>, name: &str, text: String) -> Result<Value> {
+    ensure!(files::valid_name(name), "expected a single layout name");
+    let legacy_err = match app_bridge::try_call(via, "layout.write", &json!({"name": name, "text": text})).await? {
+        BridgeOutcome::Answered(reply) => return Ok(reply),
+        BridgeOutcome::Fallback(err) => err,
+    };
+    match legacy_err {
+        Some(err) => Ok(json!({"ok": false, "error": err})),
+        None => anyhow::bail!("launch or connect Yori to write window layouts"),
+    }
 }
 
 /// Let the app resolve names in its own configuration. Drafts keep their original text.
-pub(crate) async fn check(source: Source) -> Result<Value> {
+pub(crate) async fn check(via: Via<'_>, source: Source) -> Result<Value> {
     let text = match source {
-        Source::Name(name) => return check_named(name).await,
+        Source::Name(name) => return check_named(via, name).await,
         Source::Path(path) => {
             spawn_blocking(move || files::read_path(Path::new(&path)).with_context(|| format!("reading {path}")))
                 .await??
         }
         Source::Text(text) => text,
     };
-    match app::ask(json!({"cmd":"check-layout","text":text})).await? {
-        Some(reply) => check_reply(reply),
-        None => Ok(spawn_blocking(move || partial_check(&text)).await?),
-    }
+    check_text(via, text).await
 }
 
-async fn check_named(name: String) -> Result<Value> {
+async fn check_text(via: Via<'_>, text: String) -> Result<Value> {
+    let legacy_err = match app_bridge::try_call(via, "layout.check", &json!({"text": text})).await? {
+        BridgeOutcome::Answered(reply) => return check_reply(reply),
+        BridgeOutcome::Fallback(err) => err,
+    };
+    if let Some(reply) = app::ask(json!({"cmd":"check-layout","text":text})).await? {
+        return check_reply(reply);
+    }
+    if let Some(err) = legacy_err {
+        return Ok(json!({"ok": false, "error": err}));
+    }
+    Ok(spawn_blocking(move || partial_check(&text)).await?)
+}
+
+async fn check_named(via: Via<'_>, name: String) -> Result<Value> {
     ensure!(files::valid_name(&name), "expected a single layout name");
+    let legacy_err = match app_bridge::try_call(via, "layout.check", &json!({"name": name})).await? {
+        BridgeOutcome::Answered(reply) => return check_reply(reply),
+        BridgeOutcome::Fallback(err) => err,
+    };
     if let Some(reply) = app::ask(json!({"cmd":"check-layout","name":name})).await? {
         return check_reply(reply);
+    }
+    if let Some(err) = legacy_err {
+        return Ok(json!({"ok": false, "error": err}));
     }
     spawn_blocking(move || {
         let text = files::named(&name).with_context(|| format!("reading layout {name:?}"))?;
@@ -150,11 +226,19 @@ fn partial_check(text: &str) -> Value {
 }
 
 /// Ask once. A lost reply may follow an applied switch.
-pub(crate) async fn switch(name: &str) -> Result<Value> {
+pub(crate) async fn switch(via: Via<'_>, name: &str) -> Result<Value> {
     ensure!(files::valid_name(name), "expected a single layout name");
-    app::ask(json!({"cmd":"do","command":"layout.switch","args":[name]}))
-        .await?
-        .context("launch Yori to switch window layouts")
+    let legacy_err = match app_bridge::try_call(via, "layout.switch", &json!({"name": name})).await? {
+        BridgeOutcome::Answered(reply) => return Ok(reply),
+        BridgeOutcome::Fallback(err) => err,
+    };
+    if let Some(reply) = app::ask(json!({"cmd":"do","command":"layout.switch","args":[name]})).await? {
+        return Ok(reply);
+    }
+    match legacy_err {
+        Some(err) => Ok(json!({"ok": false, "error": err})),
+        None => anyhow::bail!("launch Yori to switch window layouts"),
+    }
 }
 
 #[cfg(test)]

@@ -12,7 +12,8 @@
 // history 260 to 309, orchestration, worktrees, files, updates and
 // leaving a session for good 310 to 359, forwards 360 to 409, ports and handovers
 // 410 to 459, agent tools 460 to 509, browser control 510 to 559,
-// microphone 560 to 609, file operations 610 to 659, and setup 660 to 709.
+// microphone 560 to 609, file operations 610 to 659, setup 660 to 709,
+// and app bridge 710 to 759.
 // An area's messages are in its own files.
 syntax = "proto3";
 
@@ -21,6 +22,7 @@ package yori.client.m1;
 import "yori/client/m1/answers.proto";
 import "yori/client/m1/agent_handover.proto";
 import "yori/client/m1/agent_tools.proto";
+import "yori/client/m1/app_bridge.proto";
 import "yori/client/m1/browser.proto";
 import "yori/client/m1/channel.proto";
 import "yori/client/m1/chat.proto";
@@ -198,6 +200,10 @@ message ToDaemon {
     WatchSetup watch_setup = 660;
     PlanSetup plan_setup = 661;
     AnswerSetup answer_setup = 662;
+    // Generic request-response App Bridge (block 710..759): channel 0.
+    AppBridgeRegister app_bridge_register = 710;
+    AppCall app_call = 711;
+    AppRespond app_respond = 712;
   }
 }
 
@@ -370,5 +376,8 @@ message FromDaemon {
     SetupSteps setup_steps = 660;
     SetupPlan setup_plan = 661;
     SetupStepChanged setup_step_changed = 662;
+    // Generic request-response App Bridge (block 710..759): channel 0.
+    AppReply app_reply = 710;
+    AppAsk app_ask = 711;
   }
 }

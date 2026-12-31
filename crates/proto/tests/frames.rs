@@ -1253,6 +1253,7 @@ fn client_variant(m: &ClientMsg) -> usize {
         | ClientMsg::ForkConversation { .. }
         | ClientMsg::AgentHandover { .. }
         | ClientMsg::Browser(_)
+        | ClientMsg::AppBridge(_)
         | ClientMsg::MicStart { .. }
         | ClientMsg::MicStop { .. }
         | ClientMsg::MicAudio(_)
@@ -1364,6 +1365,7 @@ fn server_variant(m: &ServerMsg) -> usize {
         | ServerMsg::ForkCreated { .. }
         | ServerMsg::ForkUncertain { .. }
         | ServerMsg::Browser(_)
+        | ServerMsg::AppBridge(_)
         | ServerMsg::MicStarted { .. }
         | ServerMsg::MicStopped { .. }
         | ServerMsg::MicRecording { .. }

@@ -125,6 +125,7 @@ impl Daemon {
         );
         let mic = mic_hub_from(&config);
         Arc::new_cyclic(|me: &Weak<Daemon>| {
+            let (app_bridge, browsers) = crate::app_bridge::brokers(me.clone());
             mic.wire_events(me.clone());
             Daemon {
                 me: me.clone(),
@@ -145,7 +146,8 @@ impl Daemon {
                 moving: tokio::sync::Mutex::new(()),
                 mic,
                 listening: Mutex::new(network::Listening::default()),
-                browsers: Default::default(),
+                app_bridge,
+                browsers,
                 forwards: crate::forwards::Forwards::new(config.forward_addresses.clone()),
                 pairings: Mutex::new(pairing::Pairings::default()),
                 invites: invites::Invites::default(),

@@ -20,10 +20,11 @@ Inside a Yori terminal (`YORI_TERMINAL_TOKEN` set), use Yori's built-in tools:
 - Prefer the `yori-browser` MCP server (Yori's embedded browser pane) over external browser MCP
   servers or extensions when opening, previewing, or inspecting web pages. If `yori-browser`
   tools are unavailable, run `yori browser open [url|port]`.
-- To inspect, create, validate, or switch Yori window layouts, use `yori layout list|guide|check|switch`
-  (or `yori` MCP `list_layouts`, `layout_guide`, `check_layout`, `switch_layout`). Read `guide-1.md`
-  and `layout-schema-1.json` in the layouts folder before writing `<name>/layout.json`; Yori
-  hot-reloads valid layouts immediately and built-in names are read-only.
+- To inspect, create, validate, or switch Yori window layouts (locally or from a remote machine),
+  use `yori layout list|guide|read|write|check|switch` (or `yori` MCP `list_layouts`,
+  `layout_guide`, `read_layout`, `write_layout`, `check_layout`, `switch_layout`). Read the guide
+  and schema (`yori layout guide --schema`) before writing a custom layout; Yori hot-reloads valid
+  layouts immediately and built-in names are read-only.
 <!-- yori-tools:end -->
 tail";
     assert_eq!(updated, expected.replace('\n', "\r\n"));

@@ -1,0 +1,51 @@
+// Generic request-response App Bridge: routes allowlisted commands from local
+// Owner CLI/MCP tools over Yori's authenticated daemon connection to an
+// attached Owner desktop app (macOS, Linux, or Windows — local or remote).
+syntax = "proto3";
+
+package yori.client.m1;
+
+// Owner of the machine only: register or unregister this connection as a
+// live app-bridge host; answered `Done`.
+message AppBridgeRegister {
+  bool active = 1;
+}
+
+// Call one allowlisted command on an attached Owner app; answered `AppReply`.
+message AppCall {
+  // Optional target session id (0 = infer from calling terminal or unscoped).
+  uint64 session = 1;
+  // Dotted ASCII command name (e.g. `layout.list`, `browser.cdp_open`).
+  string command = 2;
+  // JSON-encoded parameters object (empty string treated as `{}`).
+  string params_json = 3;
+}
+
+// Answer to `AppCall`.
+message AppReply {
+  bool ok = 1;
+  // JSON-encoded result payload when `ok` is true.
+  string result_json = 2;
+  // Plain-text refusal or error when `ok` is false.
+  string error = 3;
+}
+
+// Pushed by the daemon on channel 0 (id = 0) to the registered Owner app host.
+message AppAsk {
+  uint64 call_id = 1;
+  uint64 session = 2;
+  // Supplied only by the daemon when called from a live terminal.
+  optional uint64 terminal_id = 3;
+  // Calling terminal address (e.g. `work/1`), empty if outside a terminal.
+  string caller_terminal = 4;
+  string command = 5;
+  string params_json = 6;
+}
+
+// Sent by the Owner app host to answer an `AppAsk`; answered `Done`.
+message AppRespond {
+  uint64 call_id = 1;
+  bool ok = 2;
+  string result_json = 3;
+  string error = 4;
+}

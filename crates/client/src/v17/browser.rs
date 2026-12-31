@@ -1,10 +1,10 @@
 //! Cross-machine Browser Agent & CDP tunnel client methods (Gate M8g, T8g.3).
 
-use super::Core;
+use super::{Core, Link};
 use crate::{Client, Error};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::mpsc;
 use yori_proto::browser::{BrowserAsk, BrowserCall, BrowserCdpOpen, BrowserClientMsg, BrowserReply, BrowserServerMsg};
 use yori_proto::{ClientMsg, ServerMsg};
@@ -44,9 +44,10 @@ pub enum BrowserCdpEvent {
 /// Per-client state for hosting browser panes and active agent-side CDP tunnels.
 #[derive(Default)]
 pub(super) struct BrowserHostState {
-    active: AtomicBool,
-    host_tx: Mutex<Option<mpsc::UnboundedSender<BrowserHostEvent>>>,
-    cdp_rx: Mutex<BTreeMap<u64, mpsc::UnboundedSender<BrowserCdpEvent>>>,
+    pub(super) active: AtomicBool,
+    pub(super) host_tx: Mutex<Option<mpsc::UnboundedSender<BrowserHostEvent>>>,
+    pub(super) ask_links: Mutex<BTreeMap<u64, Weak<Link>>>,
+    pub(super) cdp_rx: Mutex<BTreeMap<u64, mpsc::UnboundedSender<BrowserCdpEvent>>>,
 }
 
 impl Client {
@@ -93,58 +94,101 @@ impl Client {
 }
 
 impl Core {
+    fn should_register_legacy_browser(&self) -> bool {
+        let app_bridge_hosting = self.hosts.app_bridge.active.load(Ordering::Acquire);
+        self.current().is_ok_and(|link| !(app_bridge_hosting && link.supports_app_bridge()))
+    }
+
     async fn register_browser_host(&self) -> Result<mpsc::UnboundedReceiver<BrowserHostEvent>, Error> {
         let (tx, rx) = mpsc::unbounded_channel();
-        *self.browser_host.host_tx.lock().unwrap() = Some(tx);
-        self.browser_host.active.store(true, Ordering::Release);
-        let _ = self.ask(|id| ClientMsg::Browser(BrowserClientMsg::HostRegister { id, active: true })).await;
+        *self.hosts.browser.host_tx.lock().unwrap() = Some(tx);
+        self.hosts.browser.active.store(true, Ordering::Release);
+        if self.should_register_legacy_browser()
+            && let Ok(ServerMsg::Error { .. } | ServerMsg::Refused { .. }) =
+                self.ask(|id| ClientMsg::Browser(BrowserClientMsg::HostRegister { id, active: true })).await
+        {
+            self.hosts.browser.active.store(false, Ordering::Release);
+            *self.hosts.browser.host_tx.lock().unwrap() = None;
+            return Err(Error::Refused("only an owner of this machine can host browser panes".into()));
+        }
         Ok(rx)
     }
 
-    /// Re-register as a browser host whenever a new daemon connection comes up.
-    pub(super) fn reregister_browser_host(self: &std::sync::Arc<Self>) {
-        if !self.browser_host.active.load(Ordering::Acquire) {
+    /// Re-register as a legacy browser host when this client is not already hosting `app-bridge`.
+    pub(super) fn reregister_browser_host(self: &Arc<Self>) {
+        if !self.hosts.browser.active.load(Ordering::Acquire) {
             return;
         }
         let core = self.clone();
         tokio::spawn(async move {
-            let _ = core.ask(|id| ClientMsg::Browser(BrowserClientMsg::HostRegister { id, active: true })).await;
+            if core.should_register_legacy_browser() {
+                let _ = core.ask(|id| ClientMsg::Browser(BrowserClientMsg::HostRegister { id, active: true })).await;
+            }
         });
     }
 
     /// Deliver any server-pushed [`BrowserServerMsg`] (`id() == None`) to the
     /// registered browser host or matching agent CDP tunnel.
-    pub(super) fn deliver_browser_push(&self, msg: BrowserServerMsg) {
+    pub(super) fn deliver_browser_push(&self, link: &Arc<Link>, msg: BrowserServerMsg) {
         match msg {
-            BrowserServerMsg::Ask(ask) => self.push_host(BrowserHostEvent::Ask(ask)),
-            BrowserServerMsg::CdpOpen(open) => self.push_host(BrowserHostEvent::CdpOpen(open)),
+            BrowserServerMsg::Ask(ask) => {
+                let call_id = ask.call_id;
+                self.hosts.browser.ask_links.lock().unwrap().insert(call_id, Arc::downgrade(link));
+                if !self.push_host(link, BrowserHostEvent::Ask(ask)) {
+                    self.hosts.browser.ask_links.lock().unwrap().remove(&call_id);
+                }
+            }
+            BrowserServerMsg::CdpOpen(open) => {
+                let _ = self.push_host(link, BrowserHostEvent::CdpOpen(open));
+            }
             BrowserServerMsg::CdpFrame { cdp_id, payload } => {
-                if let Some(tx) = self.browser_host.cdp_rx.lock().unwrap().get(&cdp_id) {
+                if let Some(tx) = self.hosts.browser.cdp_rx.lock().unwrap().get(&cdp_id) {
                     let _ = tx.send(BrowserCdpEvent::Frame(payload));
                 } else {
-                    self.push_host(BrowserHostEvent::CdpFrame { cdp_id, payload });
+                    let _ = self.push_host(link, BrowserHostEvent::CdpFrame { cdp_id, payload });
                 }
             }
             BrowserServerMsg::CdpClose { cdp_id, reason } => {
-                if let Some(tx) = self.browser_host.cdp_rx.lock().unwrap().remove(&cdp_id) {
+                if let Some(tx) = self.hosts.browser.cdp_rx.lock().unwrap().remove(&cdp_id) {
                     let _ = tx.send(BrowserCdpEvent::Close(reason));
                 } else {
-                    self.push_host(BrowserHostEvent::CdpClose { cdp_id, reason });
+                    let _ = self.push_host(link, BrowserHostEvent::CdpClose { cdp_id, reason });
                 }
             }
             BrowserServerMsg::Reply { .. } | BrowserServerMsg::CdpConnected { .. } => {}
         }
     }
 
-    fn push_host(&self, ev: BrowserHostEvent) {
-        if let Some(tx) = self.browser_host.host_tx.lock().unwrap().as_ref() {
-            let _ = tx.send(ev);
+    fn push_host(&self, link: &Arc<Link>, ev: BrowserHostEvent) -> bool {
+        let mut slot = self.hosts.browser.host_tx.lock().unwrap();
+        let Some(tx) = slot.as_ref() else { return false };
+        if tx.send(ev).is_ok() {
+            return true;
         }
+        *slot = None;
+        self.hosts.browser.active.store(false, Ordering::Release);
+        let link = link.clone();
+        let reg_id = self.id();
+        tokio::spawn(async move {
+            let _ = link
+                .ask(reg_id, ClientMsg::Browser(BrowserClientMsg::HostRegister { id: reg_id, active: false }))
+                .await;
+        });
+        false
     }
 
     async fn respond_browser_ask(&self, call_id: u64, reply: BrowserReply) -> Result<(), Error> {
-        let msg = |id| ClientMsg::Browser(BrowserClientMsg::Respond { id, call_id, reply });
-        match self.ask(msg).await? {
+        let origin = self
+            .hosts
+            .browser
+            .ask_links
+            .lock()
+            .unwrap()
+            .remove(&call_id)
+            .and_then(|weak| weak.upgrade())
+            .ok_or(Error::Disconnected)?;
+        let id = self.id();
+        match origin.ask(id, ClientMsg::Browser(BrowserClientMsg::Respond { id, call_id, reply })).await? {
             ServerMsg::Done { .. } => Ok(()),
             other => Err(Error::NotAnswered(format!("unexpected answer {other:?}"))),
         }
@@ -167,7 +211,7 @@ impl Core {
             return Err(Error::NotAnswered(format!("unexpected answer {reply:?}")));
         };
         let (tx, rx) = mpsc::unbounded_channel();
-        self.browser_host.cdp_rx.lock().unwrap().insert(cdp_id, tx);
+        self.hosts.browser.cdp_rx.lock().unwrap().insert(cdp_id, tx);
         Ok((cdp_id, rx))
     }
 
@@ -178,7 +222,7 @@ impl Core {
     }
 
     async fn close_browser_cdp(&self, cdp_id: u64, reason: String) -> Result<(), Error> {
-        self.browser_host.cdp_rx.lock().unwrap().remove(&cdp_id);
+        self.hosts.browser.cdp_rx.lock().unwrap().remove(&cdp_id);
         let link = self.current()?;
         let msg = ClientMsg::Browser(BrowserClientMsg::CdpClose { id: 0, cdp_id, reason });
         link.send(0, &msg).await.map_err(|e| self.after_close(e))

@@ -9,13 +9,14 @@ mod cdp_server;
 mod tool_server;
 mod tools;
 
+use crate::app_bridge;
 use crate::attach;
 use crate::cli::{BrowserArgs, BrowserSubcommand};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::process::Command;
-use yori_client::{BrowserCall, Client, Dials};
+use yori_client::{Client, Dials};
 
 const NEED_TERMINAL: &str = "yori browser mcp requires a live Yori terminal (YORI_TERMINAL_TOKEN missing or invalid)";
 
@@ -65,9 +66,7 @@ async fn run_open(client: &Client, session: u64, target: Option<&str>, as_json: 
         eprintln!("Waiting for approval in the Yori browser pane (click Allow to grant agent CDP access)...");
     }
     let params = open_params(target);
-    let call =
-        BrowserCall { session, action: "cdp_open".into(), target: String::new(), params_json: params.to_string() };
-    let reply = client.browser_call(call).await?;
+    let reply = app_bridge::browser_call(client, session, "cdp_open", &params).await?;
     if !reply.ok {
         bail!("{}", reply.error);
     }
@@ -80,8 +79,7 @@ async fn run_open(client: &Client, session: u64, target: Option<&str>, as_json: 
 }
 
 async fn run_status(client: &Client, session: u64, as_json: bool) -> Result<()> {
-    let call = BrowserCall { session, action: "cdp_status".into(), target: String::new(), params_json: "{}".into() };
-    let reply = client.browser_call(call).await?;
+    let reply = app_bridge::browser_call(client, session, "cdp_status", &json!({})).await?;
     if !reply.ok {
         bail!("{}", reply.error);
     }
@@ -146,8 +144,7 @@ async fn run_custom_mcp(prog: &str, mut args: Vec<String>, browser_url: String) 
 }
 
 async fn existing_browser_url(client: &Client, session: u64) -> Option<String> {
-    let call = BrowserCall { session, action: "cdp_status".into(), target: String::new(), params_json: "{}".into() };
-    let reply = client.browser_call(call).await.ok()?;
+    let reply = app_bridge::browser_call(client, session, "cdp_status", &json!({})).await.ok()?;
     if !reply.ok {
         return None;
     }

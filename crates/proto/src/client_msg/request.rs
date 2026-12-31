@@ -9,6 +9,7 @@ impl ClientMsg {
             ClientMsg::Relay(ask) => Some(ask.id()),
             ClientMsg::Forwarding(ask) => Some(ask.id()),
             ClientMsg::Browser(b) => Some(b.id()),
+            ClientMsg::AppBridge(b) => Some(b.id()),
             ClientMsg::FileOp(op) => Some(op.id()),
             _ => self.session_id().or_else(|| self.machine_id()),
         }

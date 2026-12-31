@@ -7,6 +7,7 @@
 
 #![allow(clippy::disallowed_methods, reason = "tests start their programs as they like")]
 
+mod app_bridge;
 mod connect;
 mod daemon;
 mod layout;

@@ -108,16 +108,20 @@ fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
             "list_ports",
             "list_layouts",
             "layout_guide",
+            "read_layout",
+            "write_layout",
             "check_layout",
             "switch_layout"
         ]
     );
     for tool in &tools[4..] {
-        assert_eq!(tool["annotations"]["idempotentHint"], tool["name"] != "switch_layout");
+        let mutates = matches!(tool["name"].as_str(), Some("switch_layout" | "write_layout"));
+        assert_eq!(tool["annotations"]["idempotentHint"], !mutates);
     }
     for tool in tools {
-        assert_eq!(tool["annotations"]["readOnlyHint"], tool["name"] != "switch_layout", "{tool}");
-        assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
+        let mutates = matches!(tool["name"].as_str(), Some("switch_layout" | "write_layout"));
+        assert_eq!(tool["annotations"]["readOnlyHint"], !mutates, "{tool}");
+        assert_eq!(tool["annotations"]["destructiveHint"], tool["name"] == "write_layout", "{tool}");
     }
     assert_eq!(replies[&2]["result"]["isError"], true);
     assert!(replies[&3].to_string().contains("absolute"));
@@ -138,7 +142,7 @@ fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
             call(7, "run_helper", json!({"command":["/bin/echo","one argument"]})),
         ],
     );
-    assert_eq!(replies[&1]["result"]["tools"].as_array().unwrap().len(), 13);
+    assert_eq!(replies[&1]["result"]["tools"].as_array().unwrap().len(), 15);
     assert_eq!(replies[&2]["result"]["isError"], false);
     assert_eq!(replies[&3]["result"]["isError"], true);
     assert_eq!(replies[&4]["result"]["structuredContent"]["still_running"], true);

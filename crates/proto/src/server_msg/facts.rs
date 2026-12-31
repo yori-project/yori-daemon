@@ -12,6 +12,7 @@ impl ServerMsg {
             ServerMsg::Error { id, .. } | ServerMsg::Snapshot { id, .. } => *id,
             ServerMsg::Forwarding(told) => told.id(),
             ServerMsg::Browser(b) => b.id(),
+            ServerMsg::AppBridge(b) => b.id(),
             ServerMsg::FileOp(op) => Some(op.id()),
             other => other.reply_id(),
         }

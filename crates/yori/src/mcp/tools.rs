@@ -24,12 +24,32 @@ pub(super) fn list(orchestrate: bool) -> Vec<Value> {
         ),
         tool("list_agents", "List agents on this machine.", json!({}), &[], Effect::Read),
         tool("list_ports", "List listening TCP ports on this machine.", json!({}), &[], Effect::Read),
-        tool("list_layouts", "List local window layouts and the layout showing in Yori.", json!({}), &[], Effect::Read),
-        tool("layout_guide", "Read the window layout guide and locate its schema.", json!({}), &[], Effect::Read),
+        tool("list_layouts", "List window layouts and the layout showing in Yori.", json!({}), &[], Effect::Read),
+        tool(
+            "layout_guide",
+            "Read the window layout guide and optionally the layout JSON schema.",
+            json!({"schema":flag}),
+            &[],
+            Effect::Read,
+        ),
+        tool(
+            "read_layout",
+            "Read a custom or built-in layout's JSON text by name.",
+            json!({"name":text}),
+            &["name"],
+            Effect::Read,
+        ),
+        tool(
+            "write_layout",
+            "Validate and write a custom layout JSON file on the connected Yori app. Built-in names are read-only.",
+            json!({"name":text,"text":text}),
+            &["name", "text"],
+            Effect::Write,
+        ),
         check_layout(&text),
         tool(
             "switch_layout",
-            "Ask the local Yori app to switch window layouts.",
+            "Ask the connected Yori app to switch window layouts.",
             json!({"name":text}),
             &["name"],
             Effect::SwitchLayout,
@@ -100,13 +120,15 @@ enum Effect {
     Display,
     Read,
     SwitchLayout,
+    Write,
     Execute,
 }
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str], effect: Effect) -> Value {
     let execute = effect == Effect::Execute;
+    let destructive = matches!(effect, Effect::Execute | Effect::Write);
     let read_only = matches!(effect, Effect::Read | Effect::Display);
     json!({"name":name,"description":description,
         "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-        "annotations":{"readOnlyHint":read_only,"destructiveHint":execute,"idempotentHint":effect==Effect::Read,"openWorldHint":execute}})
+        "annotations":{"readOnlyHint":read_only,"destructiveHint":destructive,"idempotentHint":effect==Effect::Read,"openWorldHint":execute}})
 }

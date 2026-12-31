@@ -363,6 +363,118 @@ impl ::prost::Name for Nothing {
     }
 }
 /// Owner of the machine only: register or unregister this connection as a
+/// live app-bridge host; answered `Done`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppBridgeRegister {
+    #[prost(bool, tag = "1")]
+    pub active: bool,
+}
+impl ::prost::Name for AppBridgeRegister {
+    const NAME: &'static str = "AppBridgeRegister";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AppBridgeRegister".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AppBridgeRegister".into()
+    }
+}
+/// Call one allowlisted command on an attached Owner app; answered `AppReply`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppCall {
+    /// Optional target session id (0 = infer from calling terminal or unscoped).
+    #[prost(uint64, tag = "1")]
+    pub session: u64,
+    /// Dotted ASCII command name (e.g. `layout.list`, `browser.cdp_open`).
+    #[prost(string, tag = "2")]
+    pub command: ::prost::alloc::string::String,
+    /// JSON-encoded parameters object (empty string treated as `{}`).
+    #[prost(string, tag = "3")]
+    pub params_json: ::prost::alloc::string::String,
+}
+impl ::prost::Name for AppCall {
+    const NAME: &'static str = "AppCall";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AppCall".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AppCall".into()
+    }
+}
+/// Answer to `AppCall`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppReply {
+    #[prost(bool, tag = "1")]
+    pub ok: bool,
+    /// JSON-encoded result payload when `ok` is true.
+    #[prost(string, tag = "2")]
+    pub result_json: ::prost::alloc::string::String,
+    /// Plain-text refusal or error when `ok` is false.
+    #[prost(string, tag = "3")]
+    pub error: ::prost::alloc::string::String,
+}
+impl ::prost::Name for AppReply {
+    const NAME: &'static str = "AppReply";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AppReply".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AppReply".into()
+    }
+}
+/// Pushed by the daemon on channel 0 (id = 0) to the registered Owner app host.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppAsk {
+    #[prost(uint64, tag = "1")]
+    pub call_id: u64,
+    #[prost(uint64, tag = "2")]
+    pub session: u64,
+    /// Supplied only by the daemon when called from a live terminal.
+    #[prost(uint64, optional, tag = "3")]
+    pub terminal_id: ::core::option::Option<u64>,
+    /// Calling terminal address (e.g. `work/1`), empty if outside a terminal.
+    #[prost(string, tag = "4")]
+    pub caller_terminal: ::prost::alloc::string::String,
+    #[prost(string, tag = "5")]
+    pub command: ::prost::alloc::string::String,
+    #[prost(string, tag = "6")]
+    pub params_json: ::prost::alloc::string::String,
+}
+impl ::prost::Name for AppAsk {
+    const NAME: &'static str = "AppAsk";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AppAsk".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AppAsk".into()
+    }
+}
+/// Sent by the Owner app host to answer an `AppAsk`; answered `Done`.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AppRespond {
+    #[prost(uint64, tag = "1")]
+    pub call_id: u64,
+    #[prost(bool, tag = "2")]
+    pub ok: bool,
+    #[prost(string, tag = "3")]
+    pub result_json: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub error: ::prost::alloc::string::String,
+}
+impl ::prost::Name for AppRespond {
+    const NAME: &'static str = "AppRespond";
+    const PACKAGE: &'static str = "yori.client.m1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "yori.client.m1.AppRespond".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/yori.client.m1.AppRespond".into()
+    }
+}
+/// Owner of the machine only: register or unregister this connection as a
 /// live embedded browser host; answered `Done`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct BrowserHostRegister {
@@ -9173,7 +9285,7 @@ pub struct ToDaemon {
     pub id: u64,
     #[prost(
         oneof = "to_daemon::Message",
-        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662"
+        tags = "3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 118, 160, 161, 162, 210, 211, 260, 261, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 327, 326, 360, 361, 362, 410, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 613, 660, 661, 662, 710, 711, 712"
     )]
     pub message: ::core::option::Option<to_daemon::Message>,
 }
@@ -9428,6 +9540,13 @@ pub mod to_daemon {
         PlanSetup(super::PlanSetup),
         #[prost(message, tag = "662")]
         AnswerSetup(super::AnswerSetup),
+        /// Generic request-response App Bridge (block 710..759): channel 0.
+        #[prost(message, tag = "710")]
+        AppBridgeRegister(super::AppBridgeRegister),
+        #[prost(message, tag = "711")]
+        AppCall(super::AppCall),
+        #[prost(message, tag = "712")]
+        AppRespond(super::AppRespond),
     }
 }
 impl ::prost::Name for ToDaemon {
@@ -9450,7 +9569,7 @@ pub struct FromDaemon {
     pub id: u64,
     #[prost(
         oneof = "from_daemon::Message",
-        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 660, 661, 662"
+        tags = "3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 110, 111, 112, 113, 114, 115, 116, 117, 160, 210, 211, 260, 261, 262, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 360, 361, 362, 410, 420, 421, 422, 423, 424, 425, 426, 427, 460, 461, 510, 511, 512, 513, 514, 515, 560, 561, 562, 610, 611, 612, 660, 661, 662, 710, 711"
     )]
     pub message: ::core::option::Option<from_daemon::Message>,
 }
@@ -9736,6 +9855,11 @@ pub mod from_daemon {
         SetupPlan(super::SetupPlan),
         #[prost(message, tag = "662")]
         SetupStepChanged(super::SetupStepChanged),
+        /// Generic request-response App Bridge (block 710..759): channel 0.
+        #[prost(message, tag = "710")]
+        AppReply(super::AppReply),
+        #[prost(message, tag = "711")]
+        AppAsk(super::AppAsk),
     }
 }
 impl ::prost::Name for FromDaemon {

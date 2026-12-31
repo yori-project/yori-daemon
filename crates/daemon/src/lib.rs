@@ -50,6 +50,8 @@ mod adopted_record;
 pub mod agent;
 mod agent_seen;
 mod agent_tools;
+mod app_bridge;
+mod app_bridge_daemon;
 mod attach;
 mod bring_back;
 mod browser;
@@ -211,7 +213,9 @@ pub struct Daemon {
     listening: Mutex<network::Listening>,
     /// The forwards it holds, each listening here for a machine's port.
     forwards: forwards::Forwards,
-    /// Cross-machine browser agent broker (Gate M8g, T8g.3).
+    /// Generic request-response App Bridge broker shared with browser CDP.
+    app_bridge: Arc<app_bridge::AppBridgeBroker>,
+    /// Cross-machine browser CDP stream and loopback listener broker (Gate M8g, T8g.3).
     browsers: Arc<browser::BrowserBroker>,
     /// The pairing window, if one is open, and the pairing limits' counts.
     /// Never held across an `.await`.

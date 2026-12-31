@@ -74,7 +74,7 @@ fn open_inside(root: &Path, relative: &Path) -> io::Result<File> {
     File::open(root.join(relative))
 }
 
-pub(super) fn read_path(path: &Path) -> Result<String> {
+pub(crate) fn read_path(path: &Path) -> Result<String> {
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)]
@@ -91,7 +91,7 @@ fn read(file: File) -> Result<String> {
     read_text(file)
 }
 
-fn read_text(file: impl io::Read) -> Result<String> {
+pub(crate) fn read_text(file: impl io::Read) -> Result<String> {
     let mut bytes = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_FILE, "file exceeds 4 MiB");

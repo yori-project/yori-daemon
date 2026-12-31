@@ -431,19 +431,18 @@ pub enum ServerMsg {
     ForkCreated { id: u64, session: u64, terminal: u64 },
     #[serde(skip)]
     ForkUncertain { id: u64 },
-    /// Number of listening connections that accepted the request.
     #[serde(skip)]
     OpenedInApp { id: u64, delivered_to: u32 },
-    /// How setting up this machine stands (`setup`, major 1 only): told with
-    /// id 0 at each change.
+    /// Machine setup status (`setup`, major 1 only; id 0 at each change).
     #[serde(skip)]
     Setup { id: u64, reply: crate::setup::Reply },
-    /// Live only, without a request id.
     #[serde(skip)]
     OpenAsked(crate::agent_tools::OpenAsked),
-    /// Browser agent control (major 1 only).
     #[serde(skip)]
     Browser(crate::browser::BrowserServerMsg),
+    /// Generic request-response App Bridge (major 1 only).
+    #[serde(skip)]
+    AppBridge(crate::app_bridge::AppBridgeServerMsg),
     /// Daemon authorized microphone pass-through on this channel. Major 1 only.
     #[serde(skip)]
     MicStarted { id: u64, started: crate::mic::MicStarted },
