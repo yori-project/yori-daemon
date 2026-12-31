@@ -293,3 +293,29 @@ fn stale_wipe_mismatch_preserves_newer_generation_state_and_intent() {
     assert!(gen2.join("disk.img").is_file());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn unreadable_instance_root_propagates_error_instead_of_assuming_no_disks() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("yori-sb-unreadable-inst-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori-home"), None, None, Some(root.clone()), None);
+    let gen4 = paths.generation_dir(4);
+    fs::create_dir_all(&gen4).unwrap();
+    fs::write(gen4.join("disk.img"), b"disk-4").unwrap();
+    fs::set_permissions(paths.instance_root(), fs::Permissions::from_mode(0o111)).unwrap();
+
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+    assert!(matches!(mgr.inspect_active_state(), Err(SandboxError::Io(_))));
+    assert!(matches!(mgr.active_state(), Err(SandboxError::Io(_))));
+    assert!(matches!(mgr.load_config_for_mutation(), Err(SandboxError::Io(_))));
+    assert_eq!(mgr.load_config_fast().0.network, crate::config::NetworkMode::Offline);
+
+    fs::set_permissions(paths.instance_root(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(mgr.inspect_active_state(), Err(SandboxError::RecoveryRequired(_))));
+    let _ = fs::remove_dir_all(&root);
+}

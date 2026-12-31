@@ -71,6 +71,12 @@ pub struct ActiveState {
     /// Set when adopting a live v0.2.x legacy supervisor in place.
     #[serde(default)]
     pub legacy_dir: Option<PathBuf>,
+    /// True only when `active.json` was written before legacy `sandbox.toml`
+    /// finished importing (e.g. `Stop` while legacy config was malformed).
+    /// Once `false`, missing `config.toml` fails closed without re-importing
+    /// obsolete legacy permissions.
+    #[serde(default)]
+    pub legacy_config_pending: bool,
     #[serde(default)]
     pub intent: Option<LifecycleIntent>,
     /// Next operation ID to allocate (persisted before `Accepted`).
@@ -94,6 +100,7 @@ impl Default for ActiveState {
             next_generation: 1,
             active_generation: None,
             legacy_dir: None,
+            legacy_config_pending: false,
             intent: None,
             next_operation_id: 1,
             active_operation: None,
@@ -187,9 +194,8 @@ impl ActiveState {
     }
 
     fn ensure_next_generation_free(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
-        if find_existing_generations(&paths.instance_root()).iter().any(|&g| g >= self.next_generation)
-            || paths.generation_dir(self.next_generation).exists()
-        {
+        let existing = try_find_existing_generations(&paths.instance_root())?;
+        if existing.iter().any(|&g| g >= self.next_generation) || paths.generation_dir(self.next_generation).exists() {
             return Err(SandboxError::RecoveryRequired(
                 "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely"
                     .into(),
@@ -215,7 +221,7 @@ pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths
             "previous sandbox disk reset did not finish; run Reset disk to complete recovery".into(),
         ));
     }
-    if !stale_orphan_generations(state, paths).is_empty() {
+    if !try_stale_orphan_generations(state, paths)?.is_empty() {
         return Err(SandboxError::RecoveryRequired(
             "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely"
                 .into(),
@@ -227,14 +233,16 @@ pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths
     Ok(())
 }
 
-/// True when any active or orphaned generation directory currently holds `disk.img`.
+/// True when any active or orphaned generation directory currently holds `disk.img`
+/// (or when generation discovery cannot read the instance root, failing closed).
 pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
     if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| SandboxPaths::disk_image_in(&d).is_file()) {
         return true;
     }
-    find_existing_generations(&paths.instance_root())
-        .into_iter()
-        .any(|g| SandboxPaths::disk_image_in(&paths.generation_dir(g)).is_file())
+    match try_find_existing_generations(&paths.instance_root()) {
+        Ok(gens) => gens.into_iter().any(|g| SandboxPaths::disk_image_in(&paths.generation_dir(g)).is_file()),
+        Err(_) => true,
+    }
 }
 
 /// Surface `IdentityMismatch` when a disk exists outside first-boot without `identity.json`.
@@ -263,23 +271,56 @@ pub(crate) fn is_fresh_first_boot(state: &ActiveState) -> bool {
         )
 }
 
-/// Scan `instance_root` for any existing `gen-<N>` directories (sorted).
-pub fn find_existing_generations(instance_root: &Path) -> Vec<u64> {
-    let Ok(entries) = fs::read_dir(instance_root) else { return Vec::new() };
-    let mut gens: Vec<u64> = entries
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_prefix("gen-")?.parse::<u64>().ok().filter(|_| e.path().is_dir()))
-        .collect();
+/// Scan `instance_root` for any existing `gen-<N>` directories (sorted),
+/// returning `Ok(vec![])` only when `instance_root` does not exist and
+/// propagating permission/I/O errors instead of assuming no disks exist.
+pub fn try_find_existing_generations(instance_root: &Path) -> Result<Vec<u64>, SandboxError> {
+    let entries = match fs::read_dir(instance_root) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(SandboxError::Io(format!("read sandbox instance dir {}: {e}", instance_root.display()))),
+    };
+    let mut gens = Vec::new();
+    for entry in entries {
+        if let Some(gen_id) = parse_generation_dir_entry(entry, instance_root)? {
+            gens.push(gen_id);
+        }
+    }
     gens.sort_unstable();
-    gens
+    Ok(gens)
+}
+
+fn parse_generation_dir_entry(
+    entry: std::io::Result<fs::DirEntry>,
+    instance_root: &Path,
+) -> Result<Option<u64>, SandboxError> {
+    let entry = entry.map_err(|e| SandboxError::Io(format!("read entry in {}: {e}", instance_root.display())))?;
+    let Some(gen_id) = entry.file_name().to_str().and_then(|n| n.strip_prefix("gen-")?.parse::<u64>().ok()) else {
+        return Ok(None);
+    };
+    match entry.metadata() {
+        Ok(m) => Ok(m.is_dir().then_some(gen_id)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SandboxError::Io(format!("stat {}: {e}", entry.path().display()))),
+    }
+}
+
+/// Best-effort wrapper around [`try_find_existing_generations`] for non-security callers.
+pub fn find_existing_generations(instance_root: &Path) -> Vec<u64> {
+    try_find_existing_generations(instance_root).unwrap_or_default()
+}
+
+/// Generations on disk that are orphaned relative to `state`, propagating I/O errors.
+pub fn try_stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Result<Vec<u64>, SandboxError> {
+    Ok(try_find_existing_generations(&paths.instance_root())?
+        .into_iter()
+        .filter(|&g| state.active_generation.is_none() || g >= state.next_generation)
+        .collect())
 }
 
 /// Generations on disk that are orphaned relative to `state` (stale metadata).
 pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Vec<u64> {
-    find_existing_generations(&paths.instance_root())
-        .into_iter()
-        .filter(|&g| state.active_generation.is_none() || g >= state.next_generation)
-        .collect()
+    try_stale_orphan_generations(state, paths).unwrap_or_default()
 }
 
 pub use crate::migration::{

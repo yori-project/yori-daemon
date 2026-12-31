@@ -54,7 +54,8 @@ impl SandboxManager {
     }
 
     fn advance_generation_floor(&self, state: &mut ActiveState) -> Result<(), SandboxError> {
-        let max_gen = instance::find_existing_generations(&self.paths.instance_root()).last().copied().unwrap_or(0);
+        let gens = instance::try_find_existing_generations(&self.paths.instance_root())?;
+        let max_gen = gens.last().copied().unwrap_or(0);
         let floor = max_gen.saturating_add(1).max(1);
         if state.next_generation < floor {
             state.next_generation = floor;
@@ -76,7 +77,7 @@ impl SandboxManager {
     }
 
     fn wipe_orphaned_generations(&self, completed: Option<OperationOutcome>) -> Result<SandboxStatus, SandboxError> {
-        let gens = instance::find_existing_generations(&self.paths.instance_root());
+        let gens = instance::try_find_existing_generations(&self.paths.instance_root())?;
         let max_gen = gens.last().copied();
         let primary_key = max_gen.and_then(|g| self.generation_public_key(g));
         let extra_public_keys = self

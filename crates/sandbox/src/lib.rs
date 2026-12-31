@@ -230,6 +230,7 @@ impl SandboxManager {
     pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
         let state = match self.active_state() {
             Ok(s) => Some(s),
+            Err(err @ SandboxError::Io(_)) => return Err(err),
             Err(err) if !self.paths.config_file().is_file() && !matches!(err, SandboxError::RecoveryRequired(_)) => {
                 return Err(err);
             }
@@ -243,11 +244,10 @@ impl SandboxManager {
         Ok(cfg)
     }
 
-    /// Validate, canonicalize mounts, and persist `config.toml` atomically.
+    /// Validate scalars and pinned mounts, then persist `config.toml` atomically.
     pub fn save_config(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
-        let mut pinned = config.clone();
-        pinned.canonicalize_mounts(&self.paths)?;
-        pinned.save(&self.paths.config_file())
+        config.validate_pinned_mounts(&self.paths)?;
+        config.save(&self.paths.config_file())
     }
 
     /// Persist `config.toml` after validating scalar fields only (for mount cleanup).

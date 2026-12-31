@@ -153,20 +153,8 @@ pub(crate) fn canonicalize_and_validate_mounts(
     mounts: &[MountSpec],
     paths: &SandboxPaths,
 ) -> Result<Vec<MountSpec>, SandboxError> {
-    mounts
-        .iter()
-        .map(|m| {
-            let canon = crate::mounts::validate_mount(m, paths)?;
-            if canon != m.host_path {
-                return Err(SandboxError::Config(format!(
-                    "mount '{}' now resolves to '{}'; remove and re-add the mount to confirm",
-                    m.host_path.display(),
-                    canon.display()
-                )));
-            }
-            Ok(MountSpec { host_path: canon, guest_name: m.guest_name.clone() })
-        })
-        .collect()
+    crate::mounts::validate_pinned_mounts(mounts, paths)?;
+    Ok(mounts.to_vec())
 }
 
 pub(crate) fn verify_running_identity(
@@ -331,7 +319,7 @@ pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Resul
 }
 
 pub(crate) fn stop_all_generations_in(paths: &SandboxPaths, control_timeout: Duration) -> Result<(), SandboxError> {
-    for gen_id in crate::instance::find_existing_generations(&paths.instance_root()) {
+    for gen_id in crate::instance::try_find_existing_generations(&paths.instance_root())? {
         stop_supervisor_in(&paths.generation_dir(gen_id), control_timeout)?;
     }
     Ok(())

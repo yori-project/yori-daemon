@@ -17,7 +17,16 @@ impl Daemon {
         let mgr = self.sandbox_manager()?;
         let existing = self.sandbox.state.lock().unwrap().config.clone();
         let next = convert::sandbox_config(incoming, &existing)?;
-        self.save_config_checked(&mgr, next).await?;
+        let (m, me, prev_mounts) = (mgr.clone(), self.me.clone(), existing.mounts);
+        let saved = tokio::task::spawn_blocking(move || -> Result<SandboxConfig> {
+            let mut next = next;
+            let d = ensure_unsealed_daemon(&me)?;
+            next.pin_mounts_against(&prev_mounts, m.paths())?;
+            d.sandbox.commit_disk_if_unsealed(|| m.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
+            Ok(next)
+        })
+        .await??;
+        self.finish_saved_config(&mgr, saved).await;
         Ok(ServerMsg::Sandbox { id, reply: Reply::State(Box::new(self.sandbox_snapshot())) })
     }
 
@@ -54,7 +63,7 @@ impl Daemon {
             let d = ensure_unsealed_daemon(&me)?;
             ensure_generation_for_mount(&m, expected_generation)?;
             next.add_mount(PathBuf::from(host_path), m.paths())?;
-            next.canonicalize_mounts(m.paths())?;
+            next.validate_pinned_mounts(m.paths())?;
             d.sandbox.commit_disk_if_unsealed(|| {
                 ensure_generation_for_mount(&m, expected_generation)?;
                 m.save_config_scalars_only(&next).map_err(anyhow::Error::from)
@@ -231,10 +240,10 @@ fn ensure_generation_for_mount(mgr: &SandboxManager, expected: Option<u64>) -> R
 fn validate_and_commit_config(
     me: &Weak<Daemon>,
     mgr: &Arc<SandboxManager>,
-    mut next: SandboxConfig,
+    next: SandboxConfig,
 ) -> Result<SandboxConfig> {
     let d = ensure_unsealed_daemon(me)?;
-    next.canonicalize_mounts(mgr.paths())?;
+    next.validate_pinned_mounts(mgr.paths())?;
     d.sandbox.commit_disk_if_unsealed(|| mgr.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
     Ok(next)
 }

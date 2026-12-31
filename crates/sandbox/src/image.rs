@@ -317,17 +317,32 @@ pub fn base_image_supports_key_retirement(version: &str) -> bool {
     parse_semver_prefix(version).is_some_and(|v| v >= (0, 3, 0))
 }
 
-/// True when `seed/retired-hosts.pub` records rotated host keys and `version`
-/// predates v0.3.0 guest host-key retirement.
+/// Check whether launching with `host_pubkey` against `version` would require
+/// v0.3.0+ guest host-key retirement without mutating `seed/`.
+pub fn check_image_supports_host_key(seed: &Path, host_pubkey: &str, version: &str) -> Result<(), SandboxError> {
+    if base_image_supports_key_retirement(version) {
+        return Ok(());
+    }
+    verify_image_supports_seed_keys(seed, version)?;
+    let rotated = read_optional_seed_file(&seed.join("host.pub"))?
+        .is_some_and(|s| !s.trim().is_empty() && s.trim() != host_pubkey.trim());
+    if rotated { Err(rotated_key_image_error(version)) } else { Ok(()) }
+}
+
 pub(crate) fn verify_image_supports_seed_keys(seed: &Path, version: &str) -> Result<(), SandboxError> {
     let has_retired = read_optional_seed_file(&seed.join("retired-hosts.pub"))?
         .is_some_and(|s| s.lines().any(|l| !l.trim().is_empty()));
     if has_retired && !base_image_supports_key_retirement(version) {
-        return Err(SandboxError::Config(format!(
-            "host device key was rotated, which requires sandbox base image 0.3.0+ to retire the old key (installed: {version}); run Repair image or Reset disk"
-        )));
+        Err(rotated_key_image_error(version))
+    } else {
+        Ok(())
     }
-    Ok(())
+}
+
+fn rotated_key_image_error(version: &str) -> SandboxError {
+    SandboxError::Config(format!(
+        "host device key was rotated, which requires sandbox base image 0.3.0+ to retire the old key (installed: {version}); run Repair image or Reset disk"
+    ))
 }
 
 /// Stage `seed/` at the default instance path.
@@ -341,10 +356,7 @@ fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Result<(), Sand
         let tmp = seed.join("yori-linux-aarch64.tmp");
         fs::copy(src, &tmp).map_err(|e| SandboxError::Io(format!("stage linux daemon binary: {e}")))?;
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
-        }
+        let _ = fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755));
         fs::rename(&tmp, &staged_daemon).map_err(|e| SandboxError::Io(format!("publish linux daemon binary: {e}")))?;
     } else if staged_daemon.exists() {
         let _ = fs::remove_file(&staged_daemon);
@@ -356,11 +368,8 @@ fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Result<(), Sand
 pub fn create_private_dir(path: &Path) -> Result<(), SandboxError> {
     fs::create_dir_all(path).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", path.display())))?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|e| SandboxError::Io(format!("chmod {}: {e}", path.display())))?;
-    }
+    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .map_err(|e| SandboxError::Io(format!("chmod {}: {e}", path.display())))?;
     Ok(())
 }
 
@@ -374,11 +383,9 @@ fn cow_clone_file(src: &Path, dst: &Path) -> Result<(), SandboxError> {
         }
         if let (Ok(c_src), Ok(c_dst)) =
             (CString::new(src.as_os_str().as_bytes()), CString::new(dst.as_os_str().as_bytes()))
+            && unsafe { clonefile(c_src.as_ptr(), c_dst.as_ptr(), 0) } == 0
         {
-            // SAFETY: both pointers are NUL-terminated C strings valid for the call.
-            if unsafe { clonefile(c_src.as_ptr(), c_dst.as_ptr(), 0) } == 0 {
-                return Ok(());
-            }
+            return Ok(());
         }
     }
     fs::copy(src, dst)
@@ -387,12 +394,7 @@ fn cow_clone_file(src: &Path, dst: &Path) -> Result<(), SandboxError> {
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]

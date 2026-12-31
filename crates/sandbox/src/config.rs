@@ -321,19 +321,21 @@ impl SandboxConfig {
         }
         Ok(())
     }
-
     /// Validate mounts and resource limits against host paths.
     pub fn validate(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
         self.validate_scalars()?;
         self.mounts.iter().try_for_each(|m| validate_mount(m, paths).map(|_| ()))
     }
-
-    /// Validate and pin every mount's `host_path` to its canonical directory.
-    pub fn canonicalize_mounts(&mut self, paths: &SandboxPaths) -> Result<(), SandboxError> {
+    /// Validate scalars and verify every persisted mount remains pinned.
+    pub fn validate_pinned_mounts(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
         self.validate_scalars()?;
-        crate::mounts::canonicalize_mounts(&mut self.mounts, paths)
+        crate::mounts::validate_pinned_mounts(&self.mounts, paths)
     }
-
+    /// Pin newly added mounts while rejecting redirection of any mount in `existing`.
+    pub fn pin_mounts_against(&mut self, existing: &[MountSpec], paths: &SandboxPaths) -> Result<(), SandboxError> {
+        self.validate_scalars()?;
+        crate::mounts::pin_mounts_against(&mut self.mounts, existing, paths)
+    }
     /// Build a validated [`MountSpec`] pinned to the canonical host directory.
     pub fn add_mount(&mut self, host_path: PathBuf, paths: &SandboxPaths) -> Result<MountSpec, SandboxError> {
         let guest_name = unique_guest_name(&derive_safe_name(&host_path)?, &self.mounts);

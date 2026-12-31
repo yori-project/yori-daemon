@@ -238,73 +238,39 @@ async fn resolved_host_grant_collision_clears_latched_failure_while_key_mismatch
     let _ = std::fs::remove_dir_all(&root);
 }
 
-#[tokio::test]
-async fn restart_fails_before_stopping_vm_when_base_image_verification_fails() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use yori_sandbox::{
-        BaseImageLayout, CloneOutcome, CloneTarget, HostIdentity, RecipeKind, SandboxConfig, SandboxError,
-        SandboxProvider, SandboxStatus,
-    };
-
-    struct FailingImageProvider {
-        stop_called: Arc<AtomicBool>,
-    }
-    impl SandboxProvider for FailingImageProvider {
-        fn recipe(&self) -> RecipeKind {
-            RecipeKind::MacOsVirtualization
-        }
-        fn is_supported(&self) -> bool {
-            true
-        }
-        fn status(&self) -> SandboxStatus {
-            SandboxStatus::off()
-        }
-        fn preflight_start(&self, _config: &SandboxConfig) -> Result<(), SandboxError> {
-            Ok(())
-        }
-        fn ensure_base_image_with_progress(
-            &self,
-            _on_progress: &mut dyn FnMut(yori_sandbox::SandboxProgress),
-        ) -> Result<Option<BaseImageLayout>, SandboxError> {
-            Err(SandboxError::ImageCorrupt("digest mismatch".into()))
-        }
-        fn start(&self, _config: &SandboxConfig, _host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
-            unreachable!()
-        }
-        fn stop(&self) -> Result<SandboxStatus, SandboxError> {
-            self.stop_called.store(true, Ordering::SeqCst);
-            Ok(SandboxStatus::off())
-        }
-        fn reset(&self) -> Result<SandboxStatus, SandboxError> {
-            unreachable!()
-        }
-        fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
-            unreachable!()
-        }
-        fn clone_project(&self, _: &std::path::Path, _: &str, _: &CloneTarget) -> Result<CloneOutcome, SandboxError> {
-            unreachable!()
-        }
-    }
-
-    let root = std::env::temp_dir().join(format!("yori-daemon-sb-restart-img-{}", std::process::id()));
+#[test]
+fn fenced_reset_retry_does_not_inherit_prior_unconditional_orphan_sweep() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-fenced-retry-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("sandbox")).unwrap();
-    let cfg_path = root.join("sandbox/config.toml");
-    std::fs::write(&cfg_path, "enabled = true\nnetwork = \"offline\"\n").unwrap();
-    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
-    cfg.places.home = root.clone();
-    let daemon = Daemon::start(cfg).await.unwrap();
-    let stop_called = Arc::new(AtomicBool::new(false));
     let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
-    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
-        paths,
-        Box::new(FailingImageProvider { stop_called: stop_called.clone() }),
-    ));
-    daemon.sandbox.state.lock().unwrap().manager = Some(mgr);
+    for g in [1, 2] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
+    }
+    let key1 = DeviceKey::generate().unwrap().public();
+    let key2 = DeviceKey::generate().unwrap().public();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(key1.to_string()),
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: Some(key1.to_string()),
+            extra_public_keys: vec![key2.to_string()],
+            sweep_generations: vec![2],
+            orphan_only: false,
+        }),
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
 
-    let err = daemon.do_sandbox_restart().await.expect_err("corrupt image must abort restart before stop");
-    assert!(err.to_string().contains("digest mismatch"), "unexpected error: {err:#}");
-    assert!(!stop_called.load(Ordering::SeqCst), "restart must not stop working VM when base image fails");
-    assert!(std::fs::read_to_string(&cfg_path).unwrap().contains("enabled = true"));
+    let mgr = yori_sandbox::SandboxManager::for_host(paths.clone());
+    let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
+    assert_eq!(plan.keys, vec![key1], "fenced retry for gen 1 must not inherit gen 2's key");
+    super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
+    mgr.wipe_stopped_generation(Some(1)).unwrap();
+    assert!(!paths.generation_dir(1).exists());
+    assert!(paths.generation_dir(2).join("disk.img").is_file(), "gen 2 must survive fenced gen-1 retry");
     let _ = std::fs::remove_dir_all(&root);
 }

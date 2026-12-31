@@ -169,19 +169,33 @@ fn symlink_mounts_pin_canonical_target_and_reject_later_redirection() {
     assert_eq!(added.host_path, canon_a);
     assert_eq!(cfg.mounts[0].host_path, canon_a);
 
-    // `canonicalize_mounts` (used by SaveConfig) also pins symlinks to their canonical target.
+    // `pin_mounts_against` pins newly added symlinks, while rejecting redirection of persisted mounts.
     let mut cfg_save = SandboxConfig {
         mounts: vec![MountSpec { host_path: link.clone(), guest_name: "link".into() }],
         ..Default::default()
     };
-    cfg_save.canonicalize_mounts(&paths).unwrap();
+    cfg_save.pin_mounts_against(&[], &paths).unwrap();
     assert_eq!(cfg_save.mounts[0].host_path, canon_a);
 
-    // If a persisted mount path later resolves to a different directory (symlink swap), boot rejects it.
+    // If a persisted mount path later resolves to a different directory (symlink swap),
+    // BOTH unrelated config edits (`validate_pinned_mounts`) and full saves (`pin_mounts_against`)
+    // and launch checks MUST reject it instead of silently rewriting to `dir_b`.
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(&dir_b, &link).unwrap();
-    let swapped = vec![MountSpec { host_path: link, guest_name: "link".into() }];
-    let err = crate::macos_runtime::canonicalize_and_validate_mounts(&swapped, &paths)
+    let swapped = SandboxConfig {
+        mounts: vec![MountSpec { host_path: link.clone(), guest_name: "link".into() }],
+        ..Default::default()
+    };
+    assert!(
+        swapped.validate_pinned_mounts(&paths).unwrap_err().to_string().contains("now resolves to"),
+        "unrelated config edit must never rewrite redirected mount"
+    );
+    let mut swapped_save = swapped.clone();
+    assert!(
+        swapped_save.pin_mounts_against(&swapped.mounts, &paths).unwrap_err().to_string().contains("now resolves to"),
+        "SaveConfig must reject redirection of an already-persisted mount"
+    );
+    let err = crate::macos_runtime::canonicalize_and_validate_mounts(&swapped.mounts, &paths)
         .expect_err("redirected mount target must be rejected at launch");
     assert!(err.to_string().contains("now resolves to"), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);

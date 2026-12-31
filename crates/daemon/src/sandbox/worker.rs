@@ -289,30 +289,36 @@ impl Daemon {
         }
         self.preflight_before_image_download(&mgr).await?;
         let preverified = self.ensure_base_image_blocking(mgr.clone()).await?;
+        self.check_restart_host_key_compat(&mgr, preverified.as_ref()).await?;
         self.do_sandbox_stop().await?;
         self.do_sandbox_start_with_image(preverified).await
     }
 
-    async fn do_sandbox_repair(&self) -> Result<()> {
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        if !mgr.is_supported() {
-            bail!("sandbox image repair is not supported on this host");
-        }
-        self.set_sandbox_progress(SandboxProgress::with_stage(
-            ProgressStage::DownloadingImage,
-            "Repairing sandbox base image…",
-        ));
-        let me = self.me.clone();
-        tokio::task::spawn_blocking(move || {
-            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+    async fn check_restart_host_key_compat(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        image: Option<&BaseImageLayout>,
+    ) -> Result<()> {
+        let Some(image) = image else { return Ok(()) };
+        let host_pub = self
+            .identity
+            .device_key()
+            .map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?
+            .public()
+            .to_string();
+        let (m, version) = (mgr.clone(), image.version.clone());
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let active = m.inspect_active_state()?;
+            if let Some(dir) = active.active_dir(m.paths()) {
+                yori_sandbox::image::check_image_supports_host_key(
+                    &yori_sandbox::SandboxPaths::seed_dir_in(&dir),
+                    &host_pub,
+                    &version,
+                )?;
             }
-            let mut relay = ProgressRelay::new(me);
-            mgr.repair_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
+            Ok(())
         })
-        .await??;
-        Ok(())
+        .await?
     }
 
     async fn finish_sandbox_operation(&self, mut outcome: OperationOutcome) {

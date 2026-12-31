@@ -3,7 +3,7 @@
 
 use crate::config::{SandboxConfig, SandboxPaths};
 use crate::identity::{IdentityLoad, load_persisted_identity_at, parse_public_key};
-use crate::instance::{ActiveState, InstanceFormat, find_existing_generations};
+use crate::instance::{ActiveState, InstanceFormat, try_find_existing_generations};
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,15 +22,21 @@ pub fn inspect_active_state(
         return Ok(existing);
     }
     check_no_orphaned_generations(paths)?;
+    let pending = has_pending_legacy_config(paths)?;
     Ok(match detect_legacy_instance(paths, is_legacy_live)? {
-        Some(dir) => legacy_active_state(dir),
-        None => ActiveState::default(),
+        Some(dir) => legacy_active_state(dir, pending),
+        None => ActiveState { legacy_config_pending: pending, ..ActiveState::default() },
     })
 }
 
-/// Read-only diagnostic when a legacy `sandbox.toml` exists without an imported
-/// `config.toml` yet and fails validation/parsing.
+/// Read-only diagnostic when a legacy `sandbox.toml` is still pending import
+/// and fails validation/parsing. Never triggers after migration completes.
 pub fn pending_legacy_config_problem(paths: &SandboxPaths) -> Option<String> {
+    if let Ok(Some(existing)) = ActiveState::load(&paths.active_state_file())
+        && !existing.legacy_config_pending
+    {
+        return None;
+    }
     if inspect_path_kind(&paths.config_file(), false).ok().unwrap_or(true) {
         return None;
     }
@@ -50,26 +56,45 @@ pub fn ensure_migrated_state(
     is_legacy_live: impl Fn(&Path) -> bool,
 ) -> Result<ActiveState, SandboxError> {
     let active_path = paths.active_state_file();
-    if let Some(existing) = ActiveState::load(&active_path)? {
+    if let Some(mut existing) = ActiveState::load(&active_path)? {
         validate_persisted_legacy_dir(&existing, paths)?;
-        import_legacy_config_if_needed(paths, existing.legacy_dir.is_some())?;
+        if existing.legacy_config_pending {
+            let _ = import_legacy_config_if_needed(paths, existing.legacy_dir.is_some())?;
+            existing.legacy_config_pending = false;
+            existing.save(&active_path)?;
+        }
         return Ok(existing);
     }
     check_no_orphaned_generations(paths)?;
     let legacy_dir = detect_legacy_instance(paths, is_legacy_live)?;
-    import_legacy_config_if_needed(paths, legacy_dir.is_some())?;
+    let imported_cfg = import_legacy_config_if_needed(paths, legacy_dir.is_some())?;
     match legacy_dir {
         Some(dir) => adopt_legacy_instance(paths, dir, &active_path),
-        None => Ok(ActiveState::default()),
+        None => {
+            let state = ActiveState::default();
+            if imported_cfg {
+                state.save(&active_path)?;
+            }
+            Ok(state)
+        }
     }
 }
 
-fn legacy_active_state(legacy_dir: PathBuf) -> ActiveState {
+fn has_pending_legacy_config(paths: &SandboxPaths) -> Result<bool, SandboxError> {
+    if inspect_path_kind(&paths.config_file(), false)? {
+        return Ok(false);
+    }
+    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
+    inspect_path_kind(&legacy_cfg, false)
+}
+
+fn legacy_active_state(legacy_dir: PathBuf, legacy_config_pending: bool) -> ActiveState {
     ActiveState {
         format: InstanceFormat::LegacyDirectBoot,
         active_generation: Some(1),
         next_generation: 2,
         legacy_dir: Some(legacy_dir),
+        legacy_config_pending,
         ..ActiveState::default()
     }
 }
@@ -190,7 +215,8 @@ fn same_or_canonical(a: &Path, b: &Path) -> bool {
 }
 
 fn check_no_orphaned_generations(paths: &SandboxPaths) -> Result<(), SandboxError> {
-    let Some(&max_gen) = find_existing_generations(&paths.instance_root()).last() else { return Ok(()) };
+    let gens = try_find_existing_generations(&paths.instance_root())?;
+    let Some(&max_gen) = gens.last() else { return Ok(()) };
     Err(SandboxError::RecoveryRequired(format!(
         "sandbox metadata (active.json) is missing while generation gen-{max_gen} exists on disk; run Reset disk to recover"
     )))
@@ -206,21 +232,27 @@ fn adopt_legacy_instance(
         SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() }
             .save(&paths.config_file())?;
     }
-    let state = legacy_active_state(legacy_dir);
+    let state = legacy_active_state(legacy_dir, false);
     state.save(active_path)?;
     Ok(state)
 }
 
-fn import_legacy_config_if_needed(paths: &SandboxPaths, has_legacy_instance: bool) -> Result<(), SandboxError> {
+fn import_legacy_config_if_needed(paths: &SandboxPaths, has_legacy_instance: bool) -> Result<bool, SandboxError> {
     let dst = paths.config_file();
     if inspect_path_kind(&dst, false)? {
-        return Ok(());
+        return Ok(false);
     }
-    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(()) };
+    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
     if !inspect_path_kind(&legacy_cfg, false)? {
-        return Ok(());
+        return Ok(false);
     }
-    let loaded = SandboxConfig::load_detailed(&legacy_cfg);
+    let cfg = load_legacy_config_strict(&legacy_cfg, has_legacy_instance)?;
+    cfg.save(&dst)?;
+    Ok(true)
+}
+
+fn load_legacy_config_strict(legacy_cfg: &Path, has_legacy_instance: bool) -> Result<SandboxConfig, SandboxError> {
+    let loaded = SandboxConfig::load_detailed(legacy_cfg);
     if !loaded.problems.is_empty() {
         return Err(SandboxError::Config(format!(
             "legacy sandbox config {} could not be imported: {}",
@@ -232,10 +264,10 @@ fn import_legacy_config_if_needed(paths: &SandboxPaths, has_legacy_instance: boo
     if !loaded.has_network && has_legacy_instance {
         cfg.network = crate::config::NetworkMode::Offline;
     }
-    if legacy_uses_manual_resources(&legacy_cfg, &cfg) {
+    if legacy_uses_manual_resources(legacy_cfg, &cfg) {
         cfg.resource_mode = crate::resources::ResourceMode::Manual;
     }
-    cfg.save(&dst)
+    Ok(cfg)
 }
 
 fn legacy_uses_manual_resources(legacy_cfg: &Path, cfg: &SandboxConfig) -> bool {

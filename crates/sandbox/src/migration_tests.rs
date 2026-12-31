@@ -106,3 +106,37 @@ fn rejects_copied_active_json_pointing_at_foreign_legacy_dir() {
     assert!(matches!(err, SandboxError::Config(_)), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn completed_migration_never_reimports_obsolete_legacy_config_when_config_deleted() {
+    let root = std::env::temp_dir().join(format!("yori-sb-no-reimport-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (yori_home, app_home, cfg_home, proj) =
+        (root.join("yori-home"), root.join("app-home"), root.join("cfg-home"), root.join("proj"));
+    let legacy_inst = app_home.join("sandbox/default");
+    for d in [&legacy_inst, &cfg_home, &proj] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(legacy_inst.join("disk.img"), b"legacy-disk").unwrap();
+    fs::write(
+        cfg_home.join("sandbox.toml"),
+        format!("network = \"full\"\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"proj\"\n", proj.display()),
+    )
+    .unwrap();
+
+    let paths = SandboxPaths::for_daemon(yori_home, Some(app_home), Some(cfg_home), Some(root.clone()), None);
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+    let state = mgr.active_state().unwrap();
+    assert!(!state.legacy_config_pending);
+    assert_eq!(mgr.load_config_fast().0.network, crate::config::NetworkMode::Full);
+
+    // Owner later hardens to offline, removes mounts, and config.toml is deleted.
+    fs::remove_file(paths.config_file()).unwrap();
+    let after = mgr.active_state().unwrap();
+    assert!(!after.legacy_config_pending);
+    assert!(!paths.config_file().exists(), "obsolete legacy sandbox.toml must NOT be re-imported");
+    let cfg = mgr.load_config_for_mutation().unwrap();
+    assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
+    assert!(cfg.mounts.is_empty());
+    let _ = fs::remove_dir_all(&root);
+}

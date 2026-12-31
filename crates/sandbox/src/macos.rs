@@ -183,11 +183,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     fn recipe(&self) -> RecipeKind {
         RecipeKind::MacOsVirtualization
     }
-
     fn is_supported(&self) -> bool {
         cfg!(all(target_os = "macos", target_arch = "aarch64"))
     }
-
     fn status(&self) -> SandboxStatus {
         let state = match self.inspect_state() {
             Ok(s) => s,
@@ -202,16 +200,17 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         if let Some(status) = state.active_dir(&self.paths).and_then(|d| self.active_dir_status(&d, &state)) {
             return status;
         }
-        if !crate::instance::stale_orphan_generations(&state, &self.paths).is_empty() {
-            return SandboxStatus::with_phase(
+        match crate::instance::try_stale_orphan_generations(&state, &self.paths) {
+            Ok(orphans) if !orphans.is_empty() => SandboxStatus::with_phase(
                 SandboxPhase::RecoveryRequired,
                 "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely",
-            );
-        }
-        match inspect_effective_base_image_quick(&self.paths) {
-            ImageStatus::Ready(_) => SandboxStatus::off(),
-            ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
-            ImageStatus::Corrupt(why) => SandboxStatus::error(why),
+            ),
+            Err(e) => SandboxStatus::error(e.to_string()),
+            Ok(_) => match inspect_effective_base_image_quick(&self.paths) {
+                ImageStatus::Ready(_) => SandboxStatus::off(),
+                ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
+                ImageStatus::Corrupt(why) => SandboxStatus::error(why),
+            },
         }
     }
 

@@ -1,9 +1,7 @@
 //! Daemon-owned sandbox VM supervision (`m1/sandbox.proto`, capability
-//! `sandbox`).
-//!
-//! Owns `YORI_HOME/sandbox/` config, monotonic instance generations, durable
-//! intents, handover fencing, and verified `trust.json` enrollment. In Phase 1
-//! all sandbox RPCs are local-owner-only (`!conn.peer.is_network()`).
+//! `sandbox`). Owns `YORI_HOME/sandbox/` config, monotonic instance
+//! generations, durable intents, handover fencing, and verified `trust.json`
+//! enrollment (local-owner-only in Phase 1).
 
 mod adopt;
 mod config_rpc;
@@ -14,6 +12,8 @@ mod recovery;
 #[cfg(test)]
 mod recovery_tests;
 mod reset_state;
+#[cfg(test)]
+mod restart_tests;
 #[cfg(test)]
 mod tests;
 mod trust;

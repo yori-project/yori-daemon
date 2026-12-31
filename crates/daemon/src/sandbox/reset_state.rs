@@ -161,17 +161,20 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
         .flatten()
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()));
     let primary_str = old_key.map(|k| k.to_string());
-    // Only sweep newly discovered orphan generations when no specific active
-    // generation was fenced (`expected_generation.is_none()` or `generation.is_none()`),
-    // so confirming `expected_generation = Some(1)` never silently deletes `gen-2`.
-    let sweep_new_orphans = generation.is_none() || expected_generation.is_none();
-    let orphans = if sweep_new_orphans {
-        yori_sandbox::instance::stale_orphan_generations(&active, mgr.paths())
+    // Only sweep orphan generations (or inherit a prior unconditional sweep)
+    // when no specific active generation was fenced (`expected_generation.is_none()`
+    // or `generation.is_none()`), so confirming `expected_generation = Some(1)`
+    // after a failed unconditional reset never deletes `gen-2` or its trust entry.
+    let sweep_unscoped = generation.is_none() || expected_generation.is_none();
+    let (extra_public_keys, sweep_generations) = if sweep_unscoped {
+        let orphans = yori_sandbox::instance::try_stale_orphan_generations(&active, mgr.paths())?;
+        (
+            collect_extra_reset_keys(mgr, &active, &orphans, primary_str.as_deref()),
+            merge_sweep_generations(&active, &orphans),
+        )
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
-    let extra_public_keys = collect_extra_reset_keys(mgr, &active, &orphans, primary_str.as_deref());
-    let sweep_generations = merge_sweep_generations(&active, &orphans);
     let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
@@ -245,6 +248,28 @@ impl Daemon {
             d.sandbox.commit_disk_if_unsealed(|| {
                 wipe_mgr.wipe_stopped_generation_with_outcome(expected, outcome).map_err(anyhow::Error::from)
             })
+        })
+        .await??;
+        Ok(())
+    }
+
+    pub(super) async fn do_sandbox_repair(&self) -> Result<()> {
+        self.ensure_sandbox_unsealed()?;
+        let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox image repair is not supported on this host");
+        }
+        self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
+            yori_sandbox::ProgressStage::DownloadingImage,
+            "Repairing sandbox base image…",
+        ));
+        let me = self.me.clone();
+        tokio::task::spawn_blocking(move || {
+            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+            }
+            let mut relay = super::recovery::ProgressRelay::new(me);
+            mgr.repair_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
         })
         .await??;
         Ok(())

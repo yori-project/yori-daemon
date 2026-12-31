@@ -8,18 +8,47 @@ use crate::provider::SandboxError;
 use std::fs;
 use std::path::Path;
 
-/// Validate and pin every mount's `host_path` to its approved canonical
-/// directory, rejecting duplicate canonical targets.
-pub(crate) fn canonicalize_mounts(mounts: &mut [MountSpec], paths: &SandboxPaths) -> Result<(), SandboxError> {
+/// Validate every mount in `mounts`, requiring each persisted `host_path` to
+/// still resolve to the exact canonical directory originally approved (rejecting
+/// symlink redirections and duplicate targets).
+pub fn validate_pinned_mounts(mounts: &[MountSpec], paths: &SandboxPaths) -> Result<(), SandboxError> {
     let mut seen_paths = std::collections::BTreeSet::new();
     for mount in mounts {
         let canonical = validate_mount(mount, paths)?;
-        if !seen_paths.insert(canonical.clone()) {
-            return Err(SandboxError::Config(format!("duplicate mount folder '{}'", canonical.display())));
+        if canonical != mount.host_path {
+            return Err(SandboxError::Config(format!(
+                "mount '{}' now resolves to '{}'; remove and re-add the mount to confirm",
+                mount.host_path.display(),
+                canonical.display()
+            )));
+        }
+        if !seen_paths.insert(canonical) {
+            return Err(SandboxError::Config(format!("duplicate mount folder '{}'", mount.host_path.display())));
+        }
+    }
+    Ok(())
+}
+
+/// Validate and pin newly supplied mounts against `existing`, refusing to
+/// silently re-canonicalize any previously persisted mount whose target changed.
+pub fn pin_mounts_against(
+    mounts: &mut [MountSpec],
+    existing: &[MountSpec],
+    paths: &SandboxPaths,
+) -> Result<(), SandboxError> {
+    for mount in mounts.iter_mut() {
+        let canonical = validate_mount(mount, paths)?;
+        let already_persisted = existing.iter().any(|e| e.host_path == mount.host_path);
+        if already_persisted && canonical != mount.host_path {
+            return Err(SandboxError::Config(format!(
+                "mount '{}' now resolves to '{}'; remove and re-add the mount to confirm",
+                mount.host_path.display(),
+                canonical.display()
+            )));
         }
         mount.host_path = canonical;
     }
-    Ok(())
+    validate_pinned_mounts(mounts, paths)
 }
 
 /// Validate one mount against host security boundaries (never `/`, `$HOME`, or
