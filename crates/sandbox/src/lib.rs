@@ -238,12 +238,10 @@ impl SandboxManager {
     pub fn status(&self) -> SandboxStatus {
         self.provider.status()
     }
-
     /// True when an active supervisor is already running or holding `vm.lock`.
     pub fn has_live_supervisor(&self) -> bool {
         self.provider.has_live_supervisor()
     }
-
     /// Check local startup prerequisites before downloading a base image.
     pub fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
         config.validate(&self.paths)?;
@@ -350,6 +348,7 @@ impl SandboxManager {
                 public_key: primary_key,
                 extra_public_keys,
                 sweep_generations: gens.clone(),
+                orphan_only: true,
             }),
             ..ActiveState::default()
         };

@@ -58,6 +58,7 @@ pub(super) struct SandboxRuntime {
     config_rev: u64,
     lifecycle_rev: u64,
     problems: Vec<String>,
+    migration_problems: Vec<String>,
     mount_problems: Vec<String>,
     mount_problems_mounts: Vec<yori_sandbox::MountSpec>,
     mount_probe_in_flight: bool,
@@ -91,6 +92,7 @@ impl Default for Sandbox {
                 config_rev: 0,
                 lifecycle_rev: 0,
                 problems: Vec::new(),
+                migration_problems: Vec::new(),
                 mount_problems: Vec::new(),
                 mount_problems_mounts: Vec::new(),
                 mount_probe_in_flight: false,
@@ -344,7 +346,7 @@ impl Daemon {
         let state_rev = *self.sandbox.changed.borrow();
         let s = self.sandbox.state.lock().unwrap();
         let mut all_problems = s.problems.clone();
-        for p in &s.mount_problems {
+        for p in s.migration_problems.iter().chain(s.mount_problems.iter()) {
             if !all_problems.contains(p) {
                 all_problems.push(p.clone());
             }

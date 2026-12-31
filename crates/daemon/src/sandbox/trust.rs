@@ -250,11 +250,21 @@ impl Daemon {
     pub(super) async fn forget_sandbox_machine(&self, key: PublicKey, allow_legacy_loopback: bool) -> Result<()> {
         let _one = self.trust.changing.lock().await;
         self.ensure_sandbox_unsealed()?;
-        let removable = self.store(|t| {
-            t.machine(&key).is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses)))
+        let (removable, has_host_grant) = self.store(|t| {
+            let removable = t
+                .machine(&key)
+                .is_some_and(|m| m.is_sandbox || (allow_legacy_loopback && is_loopback_only(&m.addresses)));
+            let grant = t.device(&key).is_some() || t.member(&key).is_some();
+            (removable, grant)
         })?;
         if !removable {
             return Ok(());
+        }
+        if has_host_grant {
+            let short = key.fingerprint().short();
+            bail!(
+                "sandbox key {short} still has a host device or session-member grant; remove it first with `yori trust rm {short}` before resetting"
+            );
         }
         self.write_trust(move |t| {
             let _ = t.remove_machine(&key);
@@ -283,8 +293,8 @@ pub(super) fn persisted_key(active: &ActiveState, paths: &SandboxPaths) -> Resul
 pub(super) fn check_existing_disk_identity(active: &ActiveState, paths: &SandboxPaths) -> Result<()> {
     let Some(dir) = active.active_dir(paths) else { return Ok(()) };
     if !SandboxPaths::disk_image_in(&dir).is_file() {
-        if active.enrolled_public_key.is_some() {
-            bail!("sandbox disk for enrolled generation is missing; run Reset disk to recreate safely");
+        if active.enrolled_public_key.is_some() || active.legacy_dir.is_some() {
+            bail!("sandbox disk for existing generation is missing; run Reset disk to recreate safely");
         }
         return Ok(());
     }

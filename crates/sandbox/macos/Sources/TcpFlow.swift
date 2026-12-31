@@ -81,9 +81,21 @@ final class TcpNatFlow {
         guard !fdClosed else { return }
         fdClosed = true
         if readPaused { readSource?.resume(); readPaused = false }
-        readSource?.cancel(); readSource = nil
-        writeSource?.cancel(); writeSource = nil
-        Darwin.close(fd)
+        let rs = readSource; readSource = nil
+        let ws = writeSource; writeSource = nil
+        let rawFd = fd
+        var pending = (rs != nil ? 1 : 0) + (ws != nil ? 1 : 0)
+        guard pending > 0 else { Darwin.close(rawFd); return }
+        // Both sources run on TcpNat's serial queue, so `pending` decrements
+        // serially and closes `rawFd` only after libdispatch releases both.
+        let onCancel: () -> Void = {
+            pending -= 1
+            if pending == 0 { Darwin.close(rawFd) }
+        }
+        rs?.setCancelHandler(handler: onCancel)
+        ws?.setCancelHandler(handler: onCancel)
+        rs?.cancel()
+        ws?.cancel()
     }
 
     var readyForClosingGrace: Bool {

@@ -114,7 +114,13 @@ impl Daemon {
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
-            LifecycleIntent::Resetting { generation, public_key, extra_public_keys, sweep_generations } => {
+            LifecycleIntent::Resetting {
+                generation,
+                public_key,
+                extra_public_keys,
+                sweep_generations: _,
+                orphan_only,
+            } => {
                 if !mgr.is_supported() {
                     log!(self.config.log, "yori: deferring pending sandbox reset recovery on unsupported host");
                     return;
@@ -122,13 +128,7 @@ impl Daemon {
                 let res = self
                     .finish_reset_intent(
                         mgr,
-                        ResetRecovery {
-                            active,
-                            generation,
-                            public_key,
-                            extra_keys: extra_public_keys,
-                            has_sweep: !sweep_generations.is_empty(),
-                        },
+                        ResetRecovery { active, generation, public_key, extra_keys: extra_public_keys, orphan_only },
                     )
                     .await;
                 if let Some((op_id, action)) = reset_op {
@@ -166,7 +166,7 @@ impl Daemon {
             .unwrap_or(false);
         if needs_flag && let Err(err) = self.write_trust(move |t| t.set_machine_sandbox(&key, true)).await {
             log!(self.config.log, "yori: failed to persist legacy sandbox classification in trust.json: {err:#}");
-            self.sandbox.state.lock().unwrap().problems.push(format!(
+            self.sandbox.state.lock().unwrap().migration_problems.push(format!(
                 "could not persist legacy sandbox classification in trust.json ({err:#}); keeping sandbox guardrails active in memory"
             ));
         }
@@ -178,16 +178,16 @@ impl Daemon {
         }
         let short = key.fingerprint().short();
         log!(self.config.log, "yori: migrated sandbox key {short} also has host trust; blocking inbound admission");
-        self.sandbox.state.lock().unwrap().problems.push(format!(
+        self.sandbox.state.lock().unwrap().migration_problems.push(format!(
             "sandbox key {short} also has a host device or session-member grant; inbound host access is blocked — remove that grant with `yori trust rm {short}`"
         ));
     }
 
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
-        let ResetRecovery { active, generation, public_key: key, extra_keys, has_sweep } = reset;
+        let ResetRecovery { active, generation, public_key: key, extra_keys, orphan_only } = reset;
         let is_legacy = active.legacy_dir.is_some();
         let active_matches = active.active_generation == Some(generation);
-        let orphan_only_sweep = active.active_generation.is_none() && has_sweep;
+        let orphan_only_sweep = active.active_generation.is_none() && orphan_only;
         if !active_matches && !orphan_only_sweep {
             let why = format!(
                 "stale sandbox reset intent for generation {generation} does not match active generation {:?}; inspect active.json before resetting",
@@ -320,7 +320,7 @@ struct ResetRecovery {
     generation: u64,
     public_key: Option<String>,
     extra_keys: Vec<String>,
-    has_sweep: bool,
+    orphan_only: bool,
 }
 
 fn peek_recoverable_reset_op(active: &ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {

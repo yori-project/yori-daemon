@@ -189,3 +189,23 @@ fn wipe_stopped_generation_refuses_missing_metadata_when_specific_generation_exp
     assert!(gen2.join("disk.img").exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn adopted_legacy_generation_with_missing_disk_requires_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-sb-legacy-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let legacy = root.join("legacy/sandbox/default");
+    fs::create_dir_all(&legacy).unwrap();
+    let paths =
+        SandboxPaths::for_daemon(root.join("yori-home"), Some(root.join("legacy")), None, Some(root.clone()), None);
+    let mut state = ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        legacy_dir: Some(legacy),
+        enrolled_public_key: None,
+        ..ActiveState::default()
+    };
+    let err = state.prepare_starting_generation(&paths).expect_err("missing legacy disk must require recovery");
+    assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err}");
+    let _ = fs::remove_dir_all(&root);
+}

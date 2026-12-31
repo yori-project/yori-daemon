@@ -164,5 +164,18 @@ async fn migrated_sandbox_key_is_never_admitted_even_with_existing_host_grant() 
     assert!(daemon.identity.trusted(&sb_key).is_none());
     assert!(daemon.identity.admit(&sb_key).is_err());
 
+    // Reset must refuse to remove the sandbox entry while a conflicting host grant remains.
+    assert!(daemon.forget_sandbox_machine(sb_key, true).await.is_err());
+    assert!(daemon.store(|t| t.machine(&sb_key).is_some_and(|m| m.is_sandbox)).unwrap());
+    daemon
+        .write_trust(move |t| {
+            t.devices.retain(|d| d.key != sb_key);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    daemon.forget_sandbox_machine(sb_key, true).await.unwrap();
+    assert!(daemon.store(|t| t.machine(&sb_key).is_none()).unwrap());
+
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -379,6 +379,7 @@ pub(crate) fn reset_state_in(
             public_key: old_key,
             extra_public_keys: Vec::new(),
             sweep_generations: Vec::new(),
+            orphan_only: false,
         });
         state.save(&paths.active_state_file())?;
     }
@@ -393,7 +394,6 @@ pub(crate) fn reset_state_in(
 pub(crate) fn clear_reset_state(state: &mut ActiveState) {
     (state.active_generation, state.legacy_dir, state.intent, state.enrolled_public_key) = (None, None, None, None);
 }
-
 pub(crate) fn remove_generation_files(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
     let _vm_lock = crate::macos_helper::acquire_vm_lock_nonblocking_in(dir)?;
     clear_generation_dir(dir, is_legacy)

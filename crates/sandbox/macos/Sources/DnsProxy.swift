@@ -127,21 +127,27 @@ final class DnsProxy: @unchecked Sendable {
             guard tcpSessions[guestPort] === session else { return }
         }
         let payload = dataOffset < tcp.count ? Array(tcp[dataOffset...]) : []
-        if !payload.isEmpty && seq == session.guestNextSeq {
-            if session.incoming.count + payload.count > Self.maxTcpQueryBytes * 4 {
-                resetTcpSession(guestPort: guestPort, session: session, ep: ep)
-                return
+        if !payload.isEmpty {
+            if seq == session.guestNextSeq {
+                if session.incoming.count + payload.count > Self.maxTcpQueryBytes * 4 {
+                    resetTcpSession(guestPort: guestPort, session: session, ep: ep)
+                    return
+                }
+                session.incoming.append(contentsOf: payload)
+                session.guestNextSeq &+= UInt32(payload.count)
+                maybeDispatchTcpQuery(session: session, ep: ep)
             }
-            session.incoming.append(contentsOf: payload)
-            session.guestNextSeq &+= UInt32(payload.count)
             _ = sendTcpSegment(ep: ep, session: session, seq: session.hostNextSeq, flags: TcpWire.flagAck, payload: [])
-            maybeDispatchTcpQuery(session: session, ep: ep)
         }
-        if (flags & TcpWire.flagFin) != 0 && !session.guestFin {
-            session.guestFin = true
-            session.guestNextSeq &+= 1
-            _ = sendTcpSegment(ep: ep, session: session, seq: session.hostNextSeq, flags: TcpWire.flagAck, payload: [])
-            maybeFinishGracefully(session: session, ep: ep)
+        let finSeq = seq &+ UInt32(payload.count)
+        if (flags & TcpWire.flagFin) != 0 {
+            if !session.guestFin && finSeq == session.guestNextSeq {
+                session.guestFin = true; session.guestNextSeq &+= 1
+                _ = sendTcpSegment(ep: ep, session: session, seq: session.hostNextSeq, flags: TcpWire.flagAck, payload: [])
+                maybeFinishGracefully(session: session, ep: ep)
+            } else {
+                _ = sendTcpSegment(ep: ep, session: session, seq: session.hostNextSeq, flags: TcpWire.flagAck, payload: [])
+            }
         }
     }
 

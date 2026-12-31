@@ -12,10 +12,7 @@ use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxManage
 /// generation (or an active missing-metadata orphan sweep); `Some(n)` (`n >= 1`)
 /// requires `active.active_generation == Some(n)`.
 pub(super) fn reset_generation_matches(active: &ActiveState, expected: Option<u64>) -> bool {
-    let is_orphan_sweep = matches!(
-        &active.intent,
-        Some(LifecycleIntent::Resetting { sweep_generations, .. }) if !sweep_generations.is_empty()
-    );
+    let is_orphan_sweep = matches!(&active.intent, Some(LifecycleIntent::Resetting { orphan_only: true, .. }));
     match expected {
         None => true,
         Some(0) => is_orphan_sweep || active.active_generation.is_none(),
@@ -66,6 +63,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> ActiveStat
             public_key: primary_key.clone(),
             extra_public_keys,
             sweep_generations: gens,
+            orphan_only: true,
         }),
         enrolled_public_key: primary_key,
         ..ActiveState::default()
@@ -166,6 +164,7 @@ pub(super) fn record_reset_intent(
             public_key: primary_str.clone(),
             extra_public_keys: extra_public_keys.clone(),
             sweep_generations,
+            orphan_only: generation.is_none(),
         });
         mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
     }

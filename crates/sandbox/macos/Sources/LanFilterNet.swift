@@ -327,6 +327,8 @@ final class LanFilterNet: @unchecked Sendable {
             }
             let created = UdpFlow(fd: fd)
             let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            let closeFd = fd
+            src.setCancelHandler { Darwin.close(closeFd) }
             created.source = src
             src.setEventHandler { [weak self] in
                 guard let self else { return }
@@ -355,7 +357,8 @@ final class LanFilterNet: @unchecked Sendable {
 
     private func closeUdpFlows(where predicate: (UdpKey, UdpFlow) -> Bool) {
         for (k, v) in udpFlows where predicate(k, v) {
-            v.source?.cancel(); Darwin.close(v.fd); udpFlows.removeValue(forKey: k)
+            udpFlows.removeValue(forKey: k)
+            if let src = v.source { src.cancel() } else { Darwin.close(v.fd) }
         }
     }
 

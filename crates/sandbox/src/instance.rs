@@ -46,9 +46,10 @@ pub enum LifecycleIntent {
         public_key: Option<String>,
         #[serde(default)]
         extra_public_keys: Vec<String>,
-        /// Generations to stop and wipe during missing-`active.json` recovery.
         #[serde(default)]
         sweep_generations: Vec<u64>,
+        #[serde(default)]
+        orphan_only: bool,
     },
 }
 
@@ -177,33 +178,41 @@ impl ActiveState {
         let generation = match self.active_generation {
             Some(g) => g,
             None => {
-                if find_existing_generations(&paths.instance_root()).iter().any(|&g| g >= self.next_generation)
-                    || paths.generation_dir(self.next_generation).exists()
-                {
-                    return Err(SandboxError::RecoveryRequired(
-                        "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely"
-                            .into(),
-                    ));
-                }
+                self.ensure_next_generation_free(paths)?;
                 self.allocate_generation()
             }
         };
         let dir = self.active_dir(paths).unwrap_or_else(|| paths.generation_dir(generation));
         let disk_exists = SandboxPaths::disk_image_in(&dir).is_file();
-        if self.enrolled_public_key.is_some() && !disk_exists {
+        if (self.enrolled_public_key.is_some() || self.legacy_dir.is_some()) && !disk_exists {
             return Err(SandboxError::RecoveryRequired(
-                "sandbox disk for enrolled generation is missing; run Reset disk to recreate safely".into(),
+                "sandbox disk for existing generation is missing; run Reset disk to recreate safely".into(),
             ));
         }
-        let already_fresh = self.enrolled_public_key.is_none()
+        let already_fresh = self.is_fresh_starting(generation);
+        self.intent = Some(LifecycleIntent::Starting { generation, fresh_generation: already_fresh || !disk_exists });
+        self.save(&paths.active_state_file())?;
+        Ok((generation, dir))
+    }
+
+    fn ensure_next_generation_free(&self, paths: &SandboxPaths) -> Result<(), SandboxError> {
+        if find_existing_generations(&paths.instance_root()).iter().any(|&g| g >= self.next_generation)
+            || paths.generation_dir(self.next_generation).exists()
+        {
+            return Err(SandboxError::RecoveryRequired(
+                "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn is_fresh_starting(&self, generation: u64) -> bool {
+        self.enrolled_public_key.is_none()
             && matches!(
                 self.intent,
                 Some(LifecycleIntent::Starting { generation: g, fresh_generation: true }) if g == generation
-            );
-        let fresh_generation = already_fresh || !disk_exists;
-        self.intent = Some(LifecycleIntent::Starting { generation, fresh_generation });
-        self.save(&paths.active_state_file())?;
-        Ok((generation, dir))
+            )
     }
 
     /// Save the verified identity for the active generation.
@@ -347,14 +356,10 @@ fn adopt_legacy_instance(
     legacy_dir: PathBuf,
     active_path: &Path,
 ) -> Result<ActiveState, SandboxError> {
-    // Adopt in place for both live and stopped legacy instances so large APFS
-    // CoW disks and open sockets are never copied unnecessarily; ResetDisk
-    // cleanly transitions subsequent instances into `instances/default/gen-N`.
+    // Adopt in place so APFS CoW disks and live sockets aren't moved; fail closed to offline if config is missing.
     if !paths.config_file().is_file() {
-        // Legacy disk exists without a readable config: fail closed to offline
-        // so a previously offline VM never silently reconnects with internet.
-        let safe = SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() };
-        safe.save(&paths.config_file())?;
+        SandboxConfig { network: crate::config::NetworkMode::Offline, ..SandboxConfig::default() }
+            .save(&paths.config_file())?;
     }
     let state = ActiveState {
         format: InstanceFormat::LegacyDirectBoot,
@@ -369,22 +374,15 @@ fn adopt_legacy_instance(
 
 fn import_legacy_config_if_needed(paths: &SandboxPaths) -> Result<(), SandboxError> {
     let dst = paths.config_file();
-    if dst.is_file() {
-        return Ok(());
-    }
-    let Some(legacy_cfg) = paths.legacy_config_file().filter(|p| p.is_file()) else {
+    let Some(legacy_cfg) = (!dst.is_file()).then(|| paths.legacy_config_file().filter(|p| p.is_file())).flatten()
+    else {
         return Ok(());
     };
-    // Fail closed to offline if the legacy config cannot be read, cannot be
-    // parsed, or omits `network` while a legacy disk already exists.
     let loaded = SandboxConfig::load_detailed(&legacy_cfg);
     let mut cfg = loaded.config;
-    let legacy_disk_exists = paths.legacy_instance_dir().is_some_and(|d| d.join("disk.img").is_file());
-    if !loaded.has_network && legacy_disk_exists {
+    if !loaded.has_network && paths.legacy_instance_dir().is_some_and(|d| d.join("disk.img").is_file()) {
         cfg.network = crate::config::NetworkMode::Offline;
     }
-    // Preserve explicit non-default CPU/RAM limits from pre-auto legacy configs
-    // as Manual, while upgrading default-sized configs seamlessly to Auto.
     let has_mode = fs::read_to_string(&legacy_cfg)
         .ok()
         .and_then(|t| t.parse::<toml::Table>().ok())

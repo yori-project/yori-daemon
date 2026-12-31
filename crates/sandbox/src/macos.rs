@@ -167,10 +167,10 @@ impl MacOsVirtualizationProvider {
         if let Some(u) = status_for_lock_state(vm_lock_state_in(dir)) {
             return Some(u);
         }
-        (state.enrolled_public_key.is_some() && !disk_exists).then(|| {
+        ((state.enrolled_public_key.is_some() || state.legacy_dir.is_some()) && !disk_exists).then(|| {
             SandboxStatus::with_phase(
                 SandboxPhase::RecoveryRequired,
-                "sandbox disk for enrolled generation is missing; run Reset disk to recreate safely",
+                "sandbox disk for existing generation is missing; run Reset disk to recreate safely",
             )
         })
     }

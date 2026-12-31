@@ -180,6 +180,16 @@ impl Daemon {
             .map(|a| a.public_key);
         let has_mounts = !loaded.config.mounts.is_empty();
         let adopt = self.apply_refreshed_state(loaded, current_host_key, trust_matches_key);
+        let legacy_key = self.sandbox.state.lock().unwrap().legacy_sandbox_key;
+        if legacy_key.is_some_and(|k| self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false))
+        {
+            self.sandbox
+                .state
+                .lock()
+                .unwrap()
+                .migration_problems
+                .retain(|p| !p.contains("host device or session-member"));
+        }
         if has_mounts {
             self.spawn_mount_diagnostics_probe(mgr.clone());
         }
@@ -261,9 +271,7 @@ impl Daemon {
         }
     }
 
-    /// Clear cached sandbox authentication immediately when this host rotates
-    /// its own device key (`yori key --new`) so watchers and clone requests do
-    /// not rely on a pairing created under the retired host key.
+    /// Clear cached sandbox authentication immediately on host key rotation (`yori key --new`).
     pub(crate) fn invalidate_all_sandbox_auth(&self) {
         let changed = {
             let mut s = self.sandbox.state.lock().unwrap();
@@ -271,10 +279,7 @@ impl Daemon {
                 || s.auth_failed_endpoint.is_some()
                 || s.auth_retry_after.is_some()
                 || s.live.phase == SandboxPhase::Running;
-            s.authenticated = None;
-            s.auth_failure = None;
-            s.auth_failed_endpoint = None;
-            s.auth_retry_after = None;
+            (s.authenticated, s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None, None);
             if s.live.phase == SandboxPhase::Running {
                 s.live.phase = SandboxPhase::Authenticating;
                 s.live.detail = Some("host device key changed; restart sandbox to reseed".into());
@@ -370,14 +375,11 @@ fn apply_failed_endpoint_status(s: &mut SandboxRuntime, live: &mut SandboxStatus
     if s.auth_failed_endpoint.as_deref() == Some(ep_key)
         && let Some((fail_phase, why)) = &s.auth_failure
     {
-        live.phase = fail_phase.clone();
-        live.detail = Some(why.clone());
-        live.endpoint = None;
+        (live.phase, live.detail, live.endpoint) = (fail_phase.clone(), Some(why.clone()), None);
         return true;
     }
     if s.auth_failed_endpoint.as_deref() != Some(ep_key) {
-        s.auth_failure = None;
-        s.auth_failed_endpoint = None;
+        (s.auth_failure, s.auth_failed_endpoint) = (None, None);
     }
     false
 }
