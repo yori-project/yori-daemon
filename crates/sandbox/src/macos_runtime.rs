@@ -35,9 +35,14 @@ pub(crate) fn status_for_lock_state(lock: crate::macos_helper::VmLockState) -> O
     })
 }
 
-/// Convert a `yori-vm` control `Status` reply into a structured [`SandboxStatus`].
-pub(crate) fn status_from_reply(paths: &SandboxPaths, reply: &ControlResponse) -> SandboxStatus {
-    let (cfg, _) = SandboxConfig::load(&paths.config_file());
+/// Convert a `yori-vm` control `Status` reply into a structured [`SandboxStatus`],
+/// using the exact same fail-closed effective policy as `SandboxManager::load_config`.
+pub(crate) fn status_from_reply(paths: &SandboxPaths, state: &ActiveState, reply: &ControlResponse) -> SandboxStatus {
+    let loaded = SandboxConfig::load_detailed(&paths.config_file());
+    let mut cfg = loaded.config;
+    if !loaded.has_network && crate::has_existing_disk(paths, Some(state)) {
+        cfg.network = NetworkMode::Offline;
+    }
     let wanted_hash = boot_config_hash(&cfg);
     let restart_needed = reply.config_hash.as_deref().is_some_and(|running| running != wanted_hash);
     match reply.phase.as_str() {
@@ -266,6 +271,40 @@ pub(crate) struct LaunchTarget<'a> {
     pub generation: u64,
     pub config: &'a SandboxConfig,
     pub host: &'a HostIdentity,
+}
+
+pub(crate) fn create_config_if_absent(path: &Path, config: &SandboxConfig) -> Result<(), SandboxError> {
+    if let Some(parent) = path.parent() {
+        crate::image::create_private_dir(parent)?;
+    }
+    let encoded = toml::to_string_pretty(config)
+        .map_err(|e| SandboxError::Config(format!("failed to encode sandbox.toml: {e}")))?;
+    match open_new_private_file(path) {
+        Ok(file) => write_and_sync_file(file, path, encoded.as_bytes()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(SandboxError::Io(format!("create {}: {e}", path.display()))),
+    }
+}
+
+fn open_new_private_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn write_and_sync_file(mut file: fs::File, path: &Path, bytes: &[u8]) -> Result<(), SandboxError> {
+    use std::io::Write;
+    file.write_all(bytes).map_err(|e| SandboxError::Io(format!("write {}: {e}", path.display())))?;
+    file.sync_all().map_err(|e| SandboxError::Io(format!("sync {}: {e}", path.display())))?;
+    if let Some(parent) = path.parent() {
+        crate::config::sync_dir(parent)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Result<SandboxStatus, SandboxError> {

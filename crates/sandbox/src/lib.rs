@@ -358,7 +358,7 @@ impl SandboxManager {
     }
 }
 
-fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
+pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
     if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| SandboxPaths::disk_image_in(&d).is_file()) {
         return true;
     }

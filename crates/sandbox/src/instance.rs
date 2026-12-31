@@ -271,8 +271,14 @@ fn import_legacy_config_if_needed(paths: &SandboxPaths) -> Result<(), SandboxErr
     let Some(legacy_cfg) = paths.legacy_config_file().filter(|p| p.is_file()) else {
         return Ok(());
     };
-    // Fail closed to offline if the legacy config cannot be read or parsed.
-    let (mut cfg, _) = SandboxConfig::load(&legacy_cfg);
+    // Fail closed to offline if the legacy config cannot be read, cannot be
+    // parsed, or omits `network` while a legacy disk already exists.
+    let loaded = SandboxConfig::load_detailed(&legacy_cfg);
+    let mut cfg = loaded.config;
+    let legacy_disk_exists = paths.legacy_instance_dir().is_some_and(|d| d.join("disk.img").is_file());
+    if !loaded.has_network && legacy_disk_exists {
+        cfg.network = crate::config::NetworkMode::Offline;
+    }
     // Preserve explicit non-default CPU/RAM limits from pre-auto legacy configs
     // as Manual, while upgrading default-sized configs seamlessly to Auto.
     let has_mode = fs::read_to_string(&legacy_cfg)

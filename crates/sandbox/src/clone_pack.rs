@@ -87,7 +87,12 @@ fn dir_has_git(dir: &fs::File) -> bool {
     let name = c".git";
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `dir` is a valid directory fd and `name` is a static NUL-terminated C string.
-    unsafe { libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) == 0 }
+    // Only treat a real `.git` directory inside the selected folder as a repo
+    // (never follow symlinks or external `.git` gitdir pointers).
+    unsafe {
+        libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) == 0
+            && (stat.assume_init().st_mode & libc::S_IFMT) == libc::S_IFDIR
+    }
 }
 
 /// Package a verified host project directory handle into either a `git bundle`
@@ -111,7 +116,19 @@ pub(crate) fn package_host_project(
     if is_git {
         let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
         let mut cmd = Command::new("git");
-        cmd.args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "bundle", "create", "-", "--all"]);
+        // Explicitly bind `--git-dir=.git` inside the pinned directory so Git
+        // never walks upward into a parent repository when `.git` is empty/invalid.
+        cmd.args([
+            "--git-dir=.git",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "bundle",
+            "create",
+            "-",
+            "--all",
+        ]);
         cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0");
         for var in INHERITED_GIT_ENV {
             cmd.env_remove(var);

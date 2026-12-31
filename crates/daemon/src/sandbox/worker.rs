@@ -100,7 +100,11 @@ impl Daemon {
         let cfg = {
             let _cfg_guard = self.sandbox.config_lock.lock().await;
             let latest = self.load_latest_config_for_mutation(&mgr).await?;
-            self.sandbox.state.lock().unwrap().config = latest.clone();
+            if !mgr.paths().config_file().is_file() {
+                self.save_config_checked(&mgr, latest.clone()).await?;
+            } else {
+                self.sandbox.state.lock().unwrap().config = latest.clone();
+            }
             latest
         };
         let (expected_existing, host_key, host) = self.prepare_start_inputs(&mgr)?;
@@ -145,7 +149,7 @@ impl Daemon {
         Ok((expected_existing, host_key, host))
     }
 
-    async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
+    pub(super) async fn patch_sandbox_enabled(&self, mgr: &Arc<SandboxManager>, enabled: bool) -> Result<()> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         let mut next = self.load_latest_config_for_mutation(mgr).await?;
         if next.enabled == enabled {
@@ -224,10 +228,10 @@ impl Daemon {
         for key in old_keys {
             self.forget_sandbox_machine(key, is_legacy).await?;
         }
+        let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         self.ensure_sandbox_unsealed()?;
         let wipe_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(generation)).await??;
-        let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = None;
         s.auth_failure = None;

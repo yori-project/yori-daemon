@@ -68,6 +68,33 @@ fn legacy_disk_without_config_fails_closed_to_offline() {
 }
 
 #[test]
+fn legacy_disk_with_config_omitting_network_migrates_fail_closed_to_offline() {
+    let root = std::env::temp_dir().join(format!("yori-sb-mig-omit-net-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let yori_home = root.join("yori-home");
+    let app_home = root.join("app-home");
+    let cfg_home = root.join("cfg-home");
+    let legacy_inst = app_home.join("sandbox").join("default");
+    fs::create_dir_all(&legacy_inst).unwrap();
+    fs::create_dir_all(&cfg_home).unwrap();
+    fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
+    fs::write(cfg_home.join("sandbox.toml"), "cpus = 2\n").unwrap();
+
+    let paths = SandboxPaths {
+        yori_home,
+        legacy_app_home: Some(app_home),
+        legacy_config_home: Some(cfg_home),
+        user_home: Some(root.clone()),
+        updater_dir: None,
+    };
+    let _ = ensure_migrated_state(&paths, |_| false).unwrap();
+    let (cfg, _) = SandboxConfig::load(&paths.config_file());
+    assert_eq!(cfg.network, crate::config::NetworkMode::Offline);
+    assert_eq!(cfg.cpus, 2);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn missing_active_json_with_orphaned_generation_requires_recovery() {
     let root = std::env::temp_dir().join(format!("yori-sb-orphan-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

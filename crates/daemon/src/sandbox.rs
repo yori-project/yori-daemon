@@ -41,6 +41,7 @@ pub(crate) struct Sandbox {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct AuthenticatedEndpoint {
     pub generation: u64,
+    pub host_key: PublicKey,
     pub public_key: PublicKey,
     pub udp_addr: String,
 }

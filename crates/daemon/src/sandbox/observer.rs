@@ -150,10 +150,11 @@ impl Daemon {
         let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
         s.next_op_id = s.next_op_id.max(op_floor);
 
-        let trust_matches = s
-            .authenticated
-            .as_ref()
-            .is_some_and(|a| self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false));
+        let current_host_key = self.identity.device_key().ok().map(|k| k.public());
+        let trust_matches = s.authenticated.as_ref().is_some_and(|a| {
+            current_host_key == Some(a.host_key)
+                && self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)
+        });
         if !trust_matches {
             s.authenticated = None;
         }

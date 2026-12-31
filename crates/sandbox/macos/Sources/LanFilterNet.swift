@@ -133,6 +133,10 @@ final class LanFilterNet: @unchecked Sendable {
         let ihl = Int(pkt[0] & 0x0F) * 4
         let totalLen = min(Int(readU16(pkt, 2)), pkt.count)
         guard ihl >= 20, totalLen >= ihl else { return }
+        // Drop fragmented IPv4 packets before transport parsing so fragment
+        // payloads are never misinterpreted as independent L4 headers.
+        let fragField = readU16(pkt, 6)
+        guard (fragField & 0x3FFF) == 0 else { return }
         let proto = pkt[9]
         let srcIp = readU32(pkt, 12)
         let dstIp = readU32(pkt, 16)

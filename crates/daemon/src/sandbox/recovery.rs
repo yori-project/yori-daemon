@@ -174,6 +174,9 @@ impl Daemon {
                 return;
             }
         }
+        if let Err(e) = self.patch_sandbox_enabled(mgr, false).await {
+            log!(self.config.log, "yori: sandbox reset recovery could not save enabled=false: {e:#}");
+        }
         let m = mgr.clone();
         if let Err(e) = tokio::task::spawn_blocking(move || m.wipe_stopped_generation(Some(generation)))
             .await

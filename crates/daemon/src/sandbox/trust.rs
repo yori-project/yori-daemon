@@ -115,20 +115,38 @@ impl Daemon {
         };
         let _one = self.trust.changing.lock().await;
         self.ensure_sandbox_unsealed()?;
+        let live_host_key = self.verify_unchanged_host_key(req.host_key)?;
         self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
         active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from)?;
         self.commit_sandbox_trust_locked(candidate, &req.cfg.name, &req.endpoint.udp_addr).await?;
-
-        let mut cleared = active;
-        cleared.intent = None;
-        cleared.enrolled_public_key = Some(candidate.to_string());
-        mgr.save_active_state(&cleared).map_err(anyhow::Error::from)?;
-        let mut s = self.sandbox.state.lock().unwrap();
-        s.authenticated = Some(AuthenticatedEndpoint {
+        let auth = AuthenticatedEndpoint {
             generation: req.generation,
+            host_key: live_host_key,
             public_key: candidate,
             udp_addr: req.endpoint.udp_addr.clone(),
-        });
+        };
+        self.record_enrolled_sandbox(mgr, active, auth)
+    }
+
+    fn verify_unchanged_host_key(&self, expected: &DeviceKey) -> Result<PublicKey> {
+        let live = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?.public();
+        if live != expected.public() {
+            bail!("host device key rotated during sandbox verification; retry start");
+        }
+        Ok(live)
+    }
+
+    fn record_enrolled_sandbox(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        mut active: ActiveState,
+        auth: AuthenticatedEndpoint,
+    ) -> Result<()> {
+        active.intent = None;
+        active.enrolled_public_key = Some(auth.public_key.to_string());
+        mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.authenticated = Some(auth);
         s.auth_failure = None;
         s.lifecycle_rev += 1;
         Ok(())

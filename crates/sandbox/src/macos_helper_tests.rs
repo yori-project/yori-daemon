@@ -116,3 +116,57 @@ fn git_bundle_clears_inherited_git_dir_pointing_at_another_repo() {
     assert!(!verify_dir.join("secret.txt").exists(), "must never leak repo-a via inherited GIT_DIR");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn empty_dot_git_inside_parent_repo_never_bundles_parent_history() {
+    let root = std::env::temp_dir().join(format!("yori-parent-git-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let parent = root.join("parent");
+    let child = parent.join("subproject");
+    let staging = root.join("staging");
+    fs::create_dir_all(child.join(".git")).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    assert!(Command::new("git").args(["-C", &parent.to_string_lossy(), "init", "-q"]).status().unwrap().success());
+    assert!(
+        Command::new("git")
+            .args(["-C", &parent.to_string_lossy(), "config", "user.email", "t@example.com"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .args(["-C", &parent.to_string_lossy(), "config", "user.name", "T"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(parent.join("parent-secret.txt"), "top-secret").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["-C", &parent.to_string_lossy(), "add", "parent-secret.txt"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .args(["-C", &parent.to_string_lossy(), "commit", "-q", "-m", "parent"])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let canon_child = fs::canonicalize(&child).unwrap();
+    let dir_fd = open_verified_source_dir(&canon_child).unwrap();
+    let res = package_host_project(
+        &dir_fd,
+        &canon_child,
+        &staging,
+        "subproject",
+        Duration::from_secs(10),
+        &Arc::new(AtomicBool::new(false)),
+    );
+    assert!(res.is_err(), "empty .git directory must fail instead of exporting parent repository");
+    let _ = fs::remove_dir_all(&root);
+}

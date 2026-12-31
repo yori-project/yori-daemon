@@ -132,9 +132,46 @@ pub fn locate_helper_for(updater_dir: Option<&Path>, yori_home: &Path) -> Result
     Err(SandboxError::HelperMissing("yori-vm helper binary not found next to yori or in ~/.yori/bin/yori-vm".into()))
 }
 
-pub(crate) fn spawn_detached_helper(helper: &Path, launch_path: &Path) -> Result<(), SandboxError> {
+pub(crate) struct SpawnedHelper {
+    exit_code: std::sync::Arc<std::sync::Mutex<Option<i32>>>,
+    stderr_log: PathBuf,
+}
+
+impl SpawnedHelper {
+    pub(crate) fn early_exit_error(&self) -> Option<String> {
+        let code = (*self.exit_code.lock().unwrap())?;
+        let diag = fs::read(&self.stderr_log)
+            .ok()
+            .map(|b| String::from_utf8_lossy(&b[..b.len().min(1024)]).trim().to_string())
+            .unwrap_or_default();
+        if diag.is_empty() {
+            Some(format!("sandbox supervisor exited early (code {code})"))
+        } else {
+            Some(format!("sandbox supervisor exited early (code {code}): {diag}"))
+        }
+    }
+}
+
+pub(crate) fn spawn_detached_helper(
+    helper: &Path,
+    launch_path: &Path,
+    stderr_log: &Path,
+) -> Result<SpawnedHelper, SandboxError> {
+    let mut err_opts = fs::OpenOptions::new();
+    err_opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        err_opts.mode(0o600);
+    }
+    let stderr_file =
+        err_opts.open(stderr_log).map_err(|e| SandboxError::Io(format!("open {}: {e}", stderr_log.display())))?;
     let mut cmd = Command::new(helper);
-    cmd.args(["run", "--launch"]).arg(launch_path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.args(["run", "--launch"])
+        .arg(launch_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr_file));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -151,8 +188,11 @@ pub(crate) fn spawn_detached_helper(helper: &Path, launch_path: &Path) -> Result
     }
 
     let mut child = cmd.spawn().map_err(|e| SandboxError::HelperFailed(format!("launch {}: {e}", helper.display())))?;
+    let exit_code = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = exit_code.clone();
     let _ = thread::Builder::new().name("yori-vm-reaper".into()).spawn(move || {
-        let _ = child.wait();
+        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        *slot.lock().unwrap() = Some(code);
     });
-    Ok(())
+    Ok(SpawnedHelper { exit_code, stderr_log: stderr_log.to_path_buf() })
 }
