@@ -12,10 +12,16 @@ async fn agent_tools_in_a_scratch_home(w: &mut World) -> Result<()> {
         said.exited(0)?;
         anyhow::ensure!(said.stdout.contains("no Yori app is currently listening"), "{}", said.stdout);
     }
+    let layouts = studio.yori(&["layout", "list", "--json"], PROCESS_TIMEOUT).await?;
+    layouts.exited(0)?;
+    let listing: serde_json::Value = serde_json::from_str(&layouts.stdout)?;
+    anyhow::ensure!(listing["app_running"] == false && listing["built_in"][0] == "yori", "{listing}");
     let alice = w.person("alice").owner_on(&studio).await?;
     let shell = alice.start(&studio, "dev", Program::Shell).await?;
     alice.attach(&shell).await?;
-    let serve = "yori mcp | while read -r reply; do case $reply in *open_file*) echo listed=$((n+=1));; *) echo tools-missing;; esac; done";
+    let serve = "yori mcp | while read -r reply; do case $reply in \
+        *open_file*list_layouts*layout_guide*check_layout*switch_layout*) echo listed=$((n+=1));; \
+        *app_running*false*built_in*) echo layouts-'offline';; *) echo tools-missing;; esac; done";
     let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
     alice.types(&shell, &format!("{serve}\r{list}\r")).await?;
     alice.sees(&shell, "listed=1").await?;
@@ -24,6 +30,9 @@ async fn agent_tools_in_a_scratch_home(w: &mut World) -> Result<()> {
     bob.attach(&shell).await?;
     bob.types(&shell, &format!("{list}\r")).await?;
     bob.sees(&shell, "listed=2").await?;
+    let layouts = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_layouts"}}"#;
+    bob.types(&shell, &format!("{layouts}\r")).await?;
+    bob.sees(&shell, "layouts-offline").await?;
     let other = w.machine("other").await?;
     let invite = bob.invites(&shell, Role::Editor).await?;
     let kai = w.person("kai").on(&other).joins_with(&invite, &shell).await?;

@@ -188,12 +188,41 @@ invites (sessions.md, The session history).
 
 ## Agent tools
 
-Run the commands on the machine holding the files. For a paired server
+Run `yori open` and `yori diff` on the machine holding the files. For a paired server
 this means inside a terminal on that server. Each listening Owner app
 receives the request over its own connection and decides where to display
 it. The optional terminal id lets the app place a split beside the agent.
 A reported delivery counts an app connection that accepted the request
 into its queue. Nothing confirms that a viewer appeared.
+
+### Window layouts
+
+Run `yori layout` on the machine whose window you want to change. The
+commands talk directly to the local app over `app.sock` in the app's state
+folder (`YORI_APP_HOME`). They never forward a request to a paired machine.
+Each command accepts `--json`.
+
+| Command | Default MCP tool | Result |
+|---|---|---|
+| `yori layout list` | `list_layouts` | Built-in and custom names, the layout showing, and the layouts folder, guide and schema paths. MCP also reports `app_running`. |
+| `yori layout guide` | `layout_guide` | The full guide. JSON and MCP give `text`, `path` and `schema_path`. Use `--path` on the command line to locate the guide without reading it. |
+| `yori layout check <name-or-path>` | `check_layout` | Validation notices or a diagnostic. Give MCP exactly one of `name`, absolute `path` or inline JSON `text`. The CLI also accepts relative paths ending in `.json`. |
+| `yori layout switch <name>` | `switch_layout` | Ask the running app to switch by `name`. A lost reply can follow a successful switch. Check what is showing before asking again. |
+
+To create a layout, read `guide-1.md` and `layout-schema-1.json` in the
+configuration folder's `layouts` directory (`YORI_CONFIG_HOME/layouts`).
+Write your own `<name>/layout.json` there and check it. Use a single folder
+name. Custom layouts reload on edit. Built-ins are read-only. The commands
+and tools never write layout files.
+
+Without the app, listing shows the built-ins and custom layouts on disk
+with the current layout unknown. Launch Yori once to create the guide and
+schema. An offline check is partial. It checks UTF-8 JSON, format 1 and a
+root object with a string `type`. Run it again with the app open for full
+validation. An invalid layout gives a nonzero exit status and keeps the
+app's diagnostic in JSON and MCP. A refusal or broken reply never turns
+into an offline success. Layout and guide files must be regular files up
+to 4 MiB. An app exchange has three seconds and a 1 MiB reply limit.
 
 ### MCP
 
@@ -214,7 +243,8 @@ paths. Without a terminal token it makes no connection. After a disconnect,
 the next list or call can reconnect only to a running daemon that identifies
 the same live terminal. Calls already sent are never replayed.
 
-The default tools are `open_file` (absolute path, optional line, end_line
+Alongside the four [window layout tools](#window-layouts), the default
+tools are `open_file` (absolute path, optional line, end_line
 and column), `open_changes` (absolute folder, optional absolute file),
 `list_agents` and `list_ports`. Both opens accept placement (`split` or
 `tab`) and focus (true or false). A successful call returns structured

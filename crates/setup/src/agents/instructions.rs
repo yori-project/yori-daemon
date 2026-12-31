@@ -14,7 +14,12 @@ pub(super) const GUIDE: &str = "Inside a Yori terminal (`YORI_TERMINAL_TOKEN` se
   Use its address with `yori read <terminal>` for its screen and `yori wait <terminal>` for its turn.
 - Prefer the `yori-browser` MCP server (Yori's embedded browser pane) over external browser MCP
   servers or extensions when opening, previewing, or inspecting web pages. If `yori-browser`
-  tools are unavailable, run `yori browser open [url|port]`.";
+  tools are unavailable, run `yori browser open [url|port]`.
+- To inspect, create, validate, or switch Yori window layouts, use `yori layout list`,
+  `yori layout guide`, `yori layout check <name-or-path>`, and `yori layout switch <name>`
+  (or `yori` MCP `list_layouts`, `layout_guide`, `check_layout`, and `switch_layout`).
+  Read `guide-1.md` and `layout-schema-1.json` in the layouts folder before editing
+  `<name>/layout.json`. Custom layouts hot reload. Built-in layouts are read-only.";
 
 pub(super) fn merge(text: &str, action: Action) -> Result<String, Reason> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };

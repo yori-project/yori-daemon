@@ -1,3 +1,5 @@
+mod managed_instructions;
+
 use super::*;
 use crate::{Answer, Pending, Standing, Wanted, reconcile};
 use serde_json::{Value, json};
@@ -386,20 +388,6 @@ fn links_modes_and_order_survive_and_an_unchanged_file_isnt_written() {
     symlink(&theirs, &key.file).unwrap();
     assert_eq!(agents.write(&key, 1), Err(Reason::NotWritable), "a test never leaves its home");
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "{}");
-}
-
-#[test]
-fn instruction_blocks_round_trip_and_broken_markers_are_left() {
-    for original in ["", "mine", "mine\n", "mine\r\nmore\r\n"] {
-        let updated = instructions::merge(original, Action::Install).unwrap();
-        assert_eq!(instructions::merge(&updated, Action::Install).unwrap(), updated);
-        assert_eq!(instructions::merge(&updated, Action::Remove).unwrap(), original);
-    }
-    for damaged in ["<!-- yori-tools:begin -->\nmine", "mine\n<!-- yori-helpers:end -->"] {
-        for action in [Action::Install, Action::Remove] {
-            assert_eq!(instructions::merge(damaged, action), Err(Reason::Unreadable));
-        }
-    }
 }
 
 #[test]

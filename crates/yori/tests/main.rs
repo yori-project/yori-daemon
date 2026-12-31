@@ -9,6 +9,7 @@
 
 mod connect;
 mod daemon;
+mod layout;
 mod limits;
 mod mcp;
 mod orchestrate;

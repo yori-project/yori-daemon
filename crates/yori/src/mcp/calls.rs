@@ -1,5 +1,6 @@
 //! Tool arguments are decoded before any operation. No shell or stdin expansion.
 
+use crate::layout::{self, Source};
 use crate::orchestrate::operations::{self, Failure, Outcome};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use serde::Deserialize;
@@ -31,6 +32,12 @@ enum Call {
     },
     ListAgents {},
     ListPorts {},
+    ListLayouts {},
+    LayoutGuide {},
+    CheckLayout(Source),
+    SwitchLayout {
+        name: String,
+    },
     RunHelper {
         command: Vec<String>,
         name: Option<String>,
@@ -86,8 +93,23 @@ pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
             Ok(json!({"agents":rows.iter().map(crate::orchestrate::agents::row_json).collect::<Vec<_>>()}))
         }
         Call::ListPorts {} => Ok(json!({"ports":c.ports().await?})),
+        Call::ListLayouts {} => {
+            let mut listing = layout::list().await?;
+            listing.reply["app_running"] = json!(listing.app_running);
+            Ok(listing.reply)
+        }
+        Call::LayoutGuide {} => layout::guide().await,
+        Call::CheckLayout(source) => check_layout(source).await,
+        Call::SwitchLayout { name } => layout::switch(&name).await,
         other => orchestrate(c, other).await,
     }
+}
+
+async fn check_layout(source: Source) -> Result<Value> {
+    if let Source::Path(path) = &source {
+        absolute(path)?;
+    }
+    layout::check(source).await
 }
 
 fn decode(params: &Value) -> Result<Call> {

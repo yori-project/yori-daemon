@@ -1,4 +1,5 @@
 //! Stdio MCP and CLI tools against a real scratch daemon.
+mod layouts;
 
 use crate::support::{
     eventually_blocking,
@@ -11,6 +12,7 @@ use std::process::Stdio;
 
 fn exchange(m: &Machine, token: Option<&str>, args: &[&str], requests: Vec<Value>) -> BTreeMap<u64, Value> {
     let mut cmd = m.cmd();
+    cmd.env("YORI_APP_HOME", &m.home).env("YORI_CONFIG_HOME", m.home.join("config"));
     if let Some(t) = token {
         cmd.env("YORI_TERMINAL_TOKEN", t);
     }
@@ -48,10 +50,15 @@ fn stripped_and_invalid_tokens_cannot_use_even_explicitly_enabled_tools() {
             &m,
             token,
             &["--orchestrate"],
-            vec![list(), call(2, "list_agents", json!({})), call(3, "run_helper", json!({"command":["true"]}))],
+            vec![
+                list(),
+                call(2, "list_layouts", json!({})),
+                call(3, "run_helper", json!({"command":["true"]})),
+                call(4, "switch_layout", json!({"name":"focus"})),
+            ],
         );
         assert_eq!(replies[&1]["result"]["tools"], json!([]));
-        for id in [2, 3] {
+        for id in [2, 3, 4] {
             assert_eq!(replies[&id]["result"]["isError"], true);
             assert!(replies[&id].to_string().contains("YORI_TERMINAL_TOKEN"));
         }
@@ -61,8 +68,7 @@ fn stripped_and_invalid_tokens_cannot_use_even_explicitly_enabled_tools() {
     assert!(text(&output.stderr).contains("unknown or has ended"));
 }
 
-#[test]
-fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
+fn live_caller() -> (Machine, String, String) {
     let m = Machine::start();
     let address = start(&m, "echo token=$YORI_TERMINAL_TOKEN.; while read -r x; do echo received:$x; done");
     let token = eventually_blocking(WAIT, || {
@@ -70,6 +76,12 @@ fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
         screen.split_once("token=").and_then(|(_, s)| s.split_once('.')).map(|(s, _)| s.to_owned()).ok_or(screen)
     })
     .unwrap();
+    (m, address, token)
+}
+
+#[test]
+fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
+    let (m, address, token) = live_caller();
     let send = call(2, "send_text", json!({"terminal":address,"text":"-"}));
     let replies = exchange(
         &m,
@@ -89,8 +101,20 @@ fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
     let tools = replies[&1]["result"]["tools"].as_array().unwrap();
     assert_eq!(
         tools.iter().map(|v| v["name"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["open_file", "open_changes", "list_agents", "list_ports"]
+        [
+            "open_file",
+            "open_changes",
+            "list_agents",
+            "list_ports",
+            "list_layouts",
+            "layout_guide",
+            "check_layout",
+            "switch_layout"
+        ]
     );
+    for tool in &tools[4..] {
+        assert_eq!(tool["annotations"]["idempotentHint"], tool["name"] != "switch_layout");
+    }
     assert!(
         tools.iter().all(|t| t["annotations"]["readOnlyHint"] == true && t["annotations"]["destructiveHint"] == false)
     );
@@ -113,7 +137,7 @@ fn a_live_caller_gets_only_advertised_tools_and_dash_is_literal() {
             call(7, "run_helper", json!({"command":["/bin/echo","one argument"]})),
         ],
     );
-    assert_eq!(replies[&1]["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(replies[&1]["result"]["tools"].as_array().unwrap().len(), 13);
     assert_eq!(replies[&2]["result"]["isError"], false);
     assert_eq!(replies[&3]["result"]["isError"], true);
     assert_eq!(replies[&4]["result"]["structuredContent"]["still_running"], true);

@@ -24,11 +24,34 @@ pub(super) fn list(orchestrate: bool) -> Vec<Value> {
         ),
         tool("list_agents", "List agents on this machine.", json!({}), &[], Effect::Read),
         tool("list_ports", "List listening TCP ports on this machine.", json!({}), &[], Effect::Read),
+        tool("list_layouts", "List local window layouts and the layout showing in Yori.", json!({}), &[], Effect::Read),
+        tool("layout_guide", "Read the window layout guide and locate its schema.", json!({}), &[], Effect::Read),
+        check_layout(&text),
+        tool(
+            "switch_layout",
+            "Ask the local Yori app to switch window layouts.",
+            json!({"name":text}),
+            &["name"],
+            Effect::Display,
+        ),
     ];
     if orchestrate {
         tools.extend(orchestration(text, flag));
     }
     tools
+}
+
+fn check_layout(text: &Value) -> Value {
+    let mut check = tool(
+        "check_layout",
+        "Check one custom layout by name, absolute path or JSON text. Only a partial check is possible offline.",
+        json!({"name":text,"path":text,"text":text}),
+        &[],
+        Effect::Read,
+    );
+    check["inputSchema"]["minProperties"] = json!(1);
+    check["inputSchema"]["maxProperties"] = json!(1);
+    check
 }
 
 fn orchestration(text: Value, flag: Value) -> [Value; 5] {
