@@ -37,19 +37,22 @@ final class VsockControlChannel: @unchecked Sendable {
         clockTimer?.cancel()
         clockTimer = nil
         readyPubkey = nil
-        conn?.close()
+        let oldConn = conn
         conn = nil
         pendingCloneReply = GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "guest control shutting down")
         let sem = pendingCloneSem
         pendingCloneSem = nil
         lock.unlock()
+        if let oldConn {
+            closeAfterWriter(oldConn)
+        }
         sem?.signal()
         state.markNotReady()
     }
 
     func acceptConnection(_ connection: VZVirtioSocketConnection) {
         lock.lock()
-        conn?.close()
+        let oldConn = conn
         conn = connection
         readyPubkey = nil
         let replacedSem = pendingCloneSem
@@ -58,6 +61,9 @@ final class VsockControlChannel: @unchecked Sendable {
             pendingCloneSem = nil
         }
         lock.unlock()
+        if let oldConn {
+            closeAfterWriter(oldConn)
+        }
         replacedSem?.signal()
         state.markNotReady()
 
@@ -121,13 +127,12 @@ final class VsockControlChannel: @unchecked Sendable {
             lock.unlock()
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "sandbox public key mismatch; refusing clone")
         }
-        let fd = activeConn.fileDescriptor
         pendingCloneReply = nil
         pendingCloneSem = sem
         lock.unlock()
 
         let streamed = streamCloneArchive(
-            fd: fd,
+            target: activeConn,
             file: file,
             projectName: projectName,
             isGit: isGit,
@@ -147,7 +152,7 @@ final class VsockControlChannel: @unchecked Sendable {
     }
 
     private func streamCloneArchive(
-        fd: Int32,
+        target: VZVirtioSocketConnection,
         file: FileHandle,
         projectName: String,
         isGit: Bool,
@@ -166,6 +171,15 @@ final class VsockControlChannel: @unchecked Sendable {
 
         writeLock.lock()
         defer { writeLock.unlock() }
+        // Re-verify `target` is still the active connection while holding
+        // `writeLock`; `closeAfterWriter` never closes `target` until
+        // `writeLock` is released, eliminating fd-reuse races across writes.
+        lock.lock()
+        let stillActive = running && (conn === target)
+        let fd = stillActive ? target.fileDescriptor : -1
+        lock.unlock()
+        guard stillActive, fd >= 0 else { return false }
+
         setSendTimeout(fd: fd, seconds: 15)
         var ok = headerData.withUnsafeBytes { raw in
             writeAllPtr(fd: fd, base: raw.baseAddress!, count: headerData.count)
@@ -194,7 +208,6 @@ final class VsockControlChannel: @unchecked Sendable {
     }
 
     private func invalidateConnection(_ target: VZVirtioSocketConnection, error: String) {
-        target.close()
         var semToSignal: DispatchSemaphore?
         var closedActive = false
         lock.lock()
@@ -209,9 +222,23 @@ final class VsockControlChannel: @unchecked Sendable {
             }
         }
         lock.unlock()
+        closeAfterWriter(target)
         semToSignal?.signal()
         if closedActive {
             state.markNotReady()
+        }
+    }
+
+    private func closeAfterWriter(_ target: VZVirtioSocketConnection) {
+        let fd = target.fileDescriptor
+        if fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { target.close(); return }
+            self.writeLock.lock()
+            target.close()
+            self.writeLock.unlock()
         }
     }
 

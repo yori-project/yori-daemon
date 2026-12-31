@@ -150,6 +150,13 @@ impl Daemon {
         let op_floor = s.active.last_operation.as_ref().map_or(1, |o| o.id + 1).max(s.active.next_operation_id);
         s.next_op_id = s.next_op_id.max(op_floor);
 
+        let trust_matches = s
+            .authenticated
+            .as_ref()
+            .is_some_and(|a| self.store(|t| t.machine(&a.public_key).is_some_and(|m| m.is_sandbox)).unwrap_or(false));
+        if !trust_matches {
+            s.authenticated = None;
+        }
         let adopt = reconcile_live_phase(&mut s, &mut live, active_gen);
         let persisted = match identity {
             IdentityLoad::Valid(id) => Some(id),
@@ -162,6 +169,21 @@ impl Daemon {
         };
         s.live = live;
         adopt
+    }
+
+    pub(crate) fn sandbox_tracks_key(&self, key: &yori_net::PublicKey) -> bool {
+        let s = self.sandbox.state.lock().unwrap();
+        let key_str = key.to_string();
+        s.authenticated.as_ref().is_some_and(|a| &a.public_key == key)
+            || s.active.enrolled_public_key.as_deref() == Some(key_str.as_str())
+    }
+
+    pub(crate) fn invalidate_sandbox_auth_for_key(&self, key: &yori_net::PublicKey) {
+        let mut s = self.sandbox.state.lock().unwrap();
+        if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key) {
+            s.authenticated = None;
+            s.lifecycle_rev += 1;
+        }
     }
 }
 

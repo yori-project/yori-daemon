@@ -48,7 +48,6 @@ final class TcpNat: @unchecked Sendable {
             sendRst(endpoints: endpoints, ack: seq &+ 1)
             return
         }
-
         let key = Key(guestPort: guestPort, dstIp: dstIp, dstPort: dstPort)
         if (flags & TcpWire.flagRst) != 0 {
             closeFlow(key)
@@ -103,7 +102,7 @@ final class TcpNat: @unchecked Sendable {
     /// host interface or VPN policy update.
     func revokeBlockedFlows(using filter: IpFilter) {
         for (key, flow) in flows where filter.isBlocked(key.dstIp) {
-            sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq)
+            sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
             closeFlow(key)
         }
     }
@@ -316,7 +315,7 @@ final class TcpNat: @unchecked Sendable {
                 if hadZeroWindow && drained { _ = sendTcp(flow: flow, seq: flow.nextHostSeq, flags: TcpWire.flagAck, payload: []) }
                 return
             } else {
-                sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq)
+                sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
                 closeFlow(flow.key)
                 return
             }
@@ -372,7 +371,7 @@ final class TcpNat: @unchecked Sendable {
             flow.hostEof = true
             maybeSendHostFin(flow: flow)
         } else if errno != EAGAIN && errno != EWOULDBLOCK {
-            sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq)
+            sendRst(endpoints: flow.endpoints, ack: flow.guestNextSeq, seq: flow.connected ? flow.nextHostSeq : nil)
             closeFlow(flow.key)
         }
     }
@@ -386,8 +385,8 @@ final class TcpNat: @unchecked Sendable {
         return sendIpPacket(flow.key.dstIp, flow.guestIp, 6, seg)
     }
 
-    private func sendRst(endpoints: TcpSegmentEndpoints, ack: UInt32) {
-        let seg = TcpWire.buildRstSegment(endpoints: endpoints, ack: ack)
+    private func sendRst(endpoints: TcpSegmentEndpoints, ack: UInt32, seq: UInt32? = nil) {
+        let seg = TcpWire.buildRstSegment(endpoints: endpoints, ack: ack, seq: seq)
         _ = sendIpPacket(endpoints.srcIp, endpoints.dstIp, 6, seg)
     }
 

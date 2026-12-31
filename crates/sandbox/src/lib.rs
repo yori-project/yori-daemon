@@ -5,6 +5,7 @@
 //! follow behind the same interface). `yori-daemon` owns [`SandboxManager`]
 //! and exposes sandbox lifecycle over `m1/sandbox.proto`.
 
+mod clone_pack;
 pub mod config;
 pub mod download;
 pub mod identity;
@@ -183,10 +184,16 @@ impl SandboxManager {
     pub fn load_config(&self) -> (SandboxConfig, Vec<String>) {
         let active = self.active_state().ok();
         let cfg_file = self.paths.config_file();
-        let (mut cfg, mut problems) = SandboxConfig::load(&cfg_file);
-        if !cfg_file.is_file() && has_existing_disk(&self.paths, active.as_ref()) {
+        let loaded = SandboxConfig::load_detailed(&cfg_file);
+        let (mut cfg, mut problems) = (loaded.config, loaded.problems);
+        if !loaded.has_network && has_existing_disk(&self.paths, active.as_ref()) {
             cfg.network = NetworkMode::Offline;
-            problems.push("sandbox config.toml is missing for an existing disk; failing closed to offline".into());
+            let msg = if cfg_file.is_file() {
+                "sandbox config.toml omits network policy for an existing disk; failing closed to offline"
+            } else {
+                "sandbox config.toml is missing for an existing disk; failing closed to offline"
+            };
+            problems.push(msg.into());
         }
         for mount in &cfg.mounts {
             if let Err(err) = mounts::validate_mount(mount, &self.paths) {
@@ -197,14 +204,21 @@ impl SandboxManager {
     }
 
     /// Reload the latest saved `config.toml` before applying a partial patch,
-    /// refusing to overwrite unreadable or malformed settings.
+    /// refusing to overwrite unreadable or malformed settings, and failing
+    /// closed to `Offline` if an existing disk lacks an explicit network policy.
     pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
         let active = self.active_state().ok();
-        match SandboxConfig::load_strict(&self.paths.config_file())? {
-            Some(cfg) => Ok(cfg),
+        let disk_exists = has_existing_disk(&self.paths, active.as_ref());
+        match SandboxConfig::load_strict_detailed(&self.paths.config_file())? {
+            Some((mut cfg, has_network)) => {
+                if !has_network && disk_exists {
+                    cfg.network = NetworkMode::Offline;
+                }
+                Ok(cfg)
+            }
             None => {
                 let mut cfg = SandboxConfig::default();
-                if has_existing_disk(&self.paths, active.as_ref()) {
+                if disk_exists {
                     cfg.network = NetworkMode::Offline;
                 }
                 Ok(cfg)

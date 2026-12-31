@@ -152,7 +152,11 @@ impl Daemon {
             return Ok(());
         }
         next.enabled = enabled;
-        self.save_config_checked(mgr, next).await
+        if enabled {
+            self.save_config_checked(mgr, next).await
+        } else {
+            self.save_config_scalars_checked(mgr, next).await
+        }
     }
 
     async fn run_start_blocking(
@@ -223,12 +227,16 @@ impl Daemon {
         self.ensure_sandbox_unsealed()?;
         let wipe_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || wipe_mgr.wipe_stopped_generation(generation)).await??;
-        let _ = self.patch_sandbox_enabled(&mgr, false).await;
+        let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         let mut s = self.sandbox.state.lock().unwrap();
         s.authenticated = None;
         s.auth_failure = None;
         s.auth_failed_endpoint = None;
         s.lifecycle_rev += 1;
+        drop(s);
+        if let Some(err) = save_err {
+            bail!("sandbox disk reset, but saving enabled=false failed: {err:#}");
+        }
         Ok(())
     }
 
@@ -267,11 +275,14 @@ impl Daemon {
         let mut persist_err = None;
         if let Ok(mgr) = self.sandbox_manager() {
             // `worker_lock` is held across this call, so handover cannot seal
-            // until after durable completion is persisted here.
-            if let Err(e) = persist_operation_outcome(&mgr, outcome.clone()).await {
+            // until after durable completion is persisted here. If shutdown
+            // sealed and timed out waiting for us, refuse late disk writes.
+            if let Err(e) = persist_operation_outcome(&mgr, self.me.clone(), outcome.clone()).await {
                 persist_err = Some(format!("could not persist sandbox operation outcome: {e:#}"));
             }
-            self.refresh_sandbox_from(&mgr).await;
+            if !self.sandbox.is_sealed() {
+                self.refresh_sandbox_from(&mgr).await;
+            }
         }
         if let Some(err) = persist_err {
             outcome.ok = false;
@@ -325,9 +336,16 @@ fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> yori_sandbox::ActiveS
     }
 }
 
-async fn persist_operation_outcome(mgr: &Arc<SandboxManager>, outcome: OperationOutcome) -> Result<()> {
+async fn persist_operation_outcome(
+    mgr: &Arc<SandboxManager>,
+    me: std::sync::Weak<Daemon>,
+    outcome: OperationOutcome,
+) -> Result<()> {
     let m = mgr.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
+        if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+            return Ok(());
+        }
         let mut active = m.active_state().map_err(anyhow::Error::from)?;
         active.active_operation = None;
         active.last_operation = Some(outcome);

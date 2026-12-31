@@ -267,3 +267,37 @@ pub(crate) struct LaunchTarget<'a> {
     pub config: &'a SandboxConfig,
     pub host: &'a HostIdentity,
 }
+
+pub(crate) fn stop_supervisor_in(dir: &Path, control_timeout: Duration) -> Result<SandboxStatus, SandboxError> {
+    use crate::macos_helper::{VmLockState, is_terminated, vm_lock_state_in};
+    let sock = SandboxPaths::control_socket_in(dir);
+    if !sock.exists() {
+        return match vm_lock_state_in(dir) {
+            VmLockState::Unlocked => Ok(SandboxStatus::off()),
+            VmLockState::Held => {
+                Err(SandboxError::HelperFailed("sandbox supervisor holds vm.lock without a control socket".into()))
+            }
+            VmLockState::Unknown(why) => {
+                Err(SandboxError::HelperFailed(format!("cannot verify sandbox supervisor lock: {why}")))
+            }
+        };
+    }
+    let reply = match send_request(&sock, &ControlRequest::Stop, control_timeout) {
+        Ok(r) => r,
+        Err(SandboxError::NotRunning(_)) if vm_lock_state_in(dir) == VmLockState::Unlocked => {
+            let _ = fs::remove_file(&sock);
+            return Ok(SandboxStatus::off());
+        }
+        Err(err) => return Err(err),
+    };
+    let pid = reply.pid.filter(|&p| p > 0);
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        if is_terminated(pid, &sock, dir) {
+            let _ = fs::remove_file(&sock);
+            return Ok(SandboxStatus::off());
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Err(SandboxError::HelperFailed("sandbox VM did not terminate within 15 s; keeping control socket intact".into()))
+}

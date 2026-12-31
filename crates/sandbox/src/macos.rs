@@ -2,20 +2,21 @@
 //! detached `yori-vm` Swift helper binary. Supports monotonic instance
 //! generations, durable intents, and backward-compatible v0.2.x adoption.
 
+use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
 use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{ImageStatus, create_private_dir, ensure_instance_disk, stage_seed_dir_in};
 use crate::instance::{ActiveState, LifecycleIntent, ensure_migrated_state, find_existing_generations};
 use crate::macos_helper::{
-    VmLockState, acquire_instance_lock_in, is_terminated, is_vm_lock_held_in, locate_helper_for,
-    open_verified_source_dir, package_host_project, spawn_detached_helper, vm_lock_state_in,
+    VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, locate_helper_for, spawn_detached_helper,
+    vm_lock_state_in,
 };
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
     LaunchSpecInput, LaunchTarget, clear_generation_dir, inspect_effective_base_image_quick, parse_clone_reply,
-    resolve_base_image, status_for_lock_state, status_from_reply, supervisor_matches_state, verify_running_identity,
-    write_launch_spec,
+    resolve_base_image, status_for_lock_state, status_from_reply, stop_supervisor_in, supervisor_matches_state,
+    verify_running_identity, write_launch_spec,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
@@ -133,38 +134,7 @@ impl MacOsVirtualizationProvider {
     }
 
     fn stop_in(&self, dir: &Path) -> Result<SandboxStatus, SandboxError> {
-        let sock = SandboxPaths::control_socket_in(dir);
-        if !sock.exists() {
-            return match vm_lock_state_in(dir) {
-                VmLockState::Unlocked => Ok(SandboxStatus::off()),
-                VmLockState::Held => {
-                    Err(SandboxError::HelperFailed("sandbox supervisor holds vm.lock without a control socket".into()))
-                }
-                VmLockState::Unknown(why) => {
-                    Err(SandboxError::HelperFailed(format!("cannot verify sandbox supervisor lock: {why}")))
-                }
-            };
-        }
-        let reply = match send_request(&sock, &ControlRequest::Stop, CONTROL_TIMEOUT) {
-            Ok(r) => r,
-            Err(SandboxError::NotRunning(_)) if vm_lock_state_in(dir) == VmLockState::Unlocked => {
-                let _ = fs::remove_file(&sock);
-                return Ok(SandboxStatus::off());
-            }
-            Err(err) => return Err(err),
-        };
-        let pid = reply.pid.filter(|&p| p > 0);
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while Instant::now() < deadline {
-            if is_terminated(pid, &sock, dir) {
-                let _ = fs::remove_file(&sock);
-                return Ok(SandboxStatus::off());
-            }
-            thread::sleep(Duration::from_millis(150));
-        }
-        Err(SandboxError::HelperFailed(
-            "sandbox VM did not terminate within 15 s; keeping control socket intact".into(),
-        ))
+        stop_supervisor_in(dir, CONTROL_TIMEOUT)
     }
 
     fn wait_for_ready(
@@ -231,6 +201,16 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             if let Some(unreachable) = status_for_lock_state(vm_lock_state_in(&dir)) {
                 return unreachable;
             }
+            if state.enrolled_public_key.is_some() && !SandboxPaths::disk_image_in(&dir).is_file() {
+                return SandboxStatus {
+                    phase: SandboxPhase::RecoveryRequired,
+                    endpoint: None,
+                    detail: Some(
+                        "sandbox disk for enrolled generation is missing; run Reset disk to recreate safely".into(),
+                    ),
+                    restart_needed: false,
+                };
+            }
         }
         match inspect_effective_base_image_quick(&self.paths) {
             ImageStatus::Ready(_) => SandboxStatus::off(),
@@ -271,12 +251,18 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
         let generation = state.active_generation.unwrap_or_else(|| state.allocate_generation());
         let dir = state.active_dir(&self.paths).unwrap_or_else(|| self.paths.generation_dir(generation));
+        let disk_exists = SandboxPaths::disk_image_in(&dir).is_file();
+        if state.enrolled_public_key.is_some() && !disk_exists {
+            return Err(SandboxError::RecoveryRequired(
+                "sandbox disk for enrolled generation is missing; run Reset disk to recreate safely".into(),
+            ));
+        }
         let already_fresh = state.enrolled_public_key.is_none()
             && matches!(
                 state.intent,
                 Some(LifecycleIntent::Starting { generation: g, fresh_generation: true }) if g == generation
             );
-        let fresh_generation = already_fresh || !SandboxPaths::disk_image_in(&dir).is_file();
+        let fresh_generation = already_fresh || !disk_exists;
         self.check_cancelled()?;
         state.intent = Some(LifecycleIntent::Starting { generation, fresh_generation });
         state.save(&self.paths.active_state_file())?;
@@ -355,7 +341,8 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         let staging = dir.join("staging");
         create_private_dir(&staging)?;
 
-        let (bundle_path, is_git) = package_host_project(&source_dir, host_folder, &staging, project_name)?;
+        let (bundle_path, is_git) =
+            package_host_project(&source_dir, host_folder, &staging, project_name, CLONE_TIMEOUT, &self.cancelled)?;
         // Re-verify right before transfer so a supervisor swap during packaging cannot receive the archive.
         if let Err(err) = verify_running_identity(&self.paths, &state, &dir, target, CONTROL_TIMEOUT) {
             let _ = fs::remove_file(&bundle_path);

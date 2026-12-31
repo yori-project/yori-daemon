@@ -18,7 +18,6 @@ class ControlRuntime:
     run_as_yori: Callable
     log: Callable[[str], None]
 
-
 def read_exact(sock: socket.socket, n: int) -> bytes | None:
     chunks, remaining = [], n
     while remaining > 0:
@@ -36,7 +35,6 @@ def close_udp_entry(sel: selectors.BaseSelector, sock: socket.socket) -> None:
     except (KeyError, ValueError):
         pass
     sock.close()
-
 
 def prune_idle_udp(sel: selectors.BaseSelector, table: dict[int, tuple[socket.socket, float]], now: float) -> None:
     for port in [p for p, (_, ts) in table.items() if now - ts > UDP_IDLE_SECS]:
@@ -211,24 +209,26 @@ def _dir_size_bytes(root: str, limit: int) -> int | None:
                 return None
     return total
 
-def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int) -> int | None:
+def _git_tree_bytes(repo_dir: str, run_as_yori: Callable, limit: int) -> tuple[int | None, str | None]:
     res = run_as_yori(["git", "-C", repo_dir, "ls-tree", "-r", "-l", "HEAD"], capture=True)
     if res.returncode != 0:
-        return 0
+        return None, res.stderr.strip() or "failed to measure git checkout size"
     total = 0
     for line in res.stdout.splitlines():
         meta = line.split("\t", 1)[0].split()
         if len(meta) >= 4 and meta[3].isdigit():
             total += int(meta[3])
             if total > limit:
-                return None
-    return total
+                return None, "expanded git checkout exceeds 2 GiB limit"
+    return total, None
 
 def _checkout_git_within_budget(staging: str, run_as_yori: Callable, max_expanded: int) -> str | None:
     git_bytes = _dir_size_bytes(staging, max_expanded)
-    tree_bytes = None if git_bytes is None else _git_tree_bytes(staging, run_as_yori, max_expanded - git_bytes)
-    if git_bytes is None or tree_bytes is None:
+    if git_bytes is None:
         return "expanded git checkout exceeds 2 GiB limit"
+    _, tree_err = _git_tree_bytes(staging, run_as_yori, max_expanded - git_bytes)
+    if tree_err:
+        return tree_err
     res = run_as_yori(["git", "-c", "core.hooksPath=/dev/null", "-C", staging, "checkout"], capture=True)
     if res.returncode != 0:
         return res.stderr.strip() or "git checkout failed"

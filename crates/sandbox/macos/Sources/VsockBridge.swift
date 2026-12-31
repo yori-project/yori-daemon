@@ -216,8 +216,19 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
         let activeConn = quicConn
         let fd = quicWriteFd
         quicLock.unlock()
-        guard activeConn != nil, fd >= 0 else { return }
-        _ = writeAll(fd: fd, bytes: frame)
+        guard let activeConn, fd >= 0 else { return }
+        if !writeAll(fd: fd, bytes: frame) {
+            // Partial frame write desynchronizes stream framing; detach and
+            // tear down the vsock stream so the guest reconnects cleanly.
+            quicLock.lock()
+            if quicConn === activeConn {
+                quicConn = nil
+                quicWriteFd = -1
+            }
+            quicLock.unlock()
+            Darwin.shutdown(fd, SHUT_RDWR)
+            activeConn.close()
+        }
     }
 
     private func pumpVsockToUdp(fd: Int32, conn: VZVirtioSocketConnection) {

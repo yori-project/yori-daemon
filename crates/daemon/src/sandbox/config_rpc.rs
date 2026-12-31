@@ -94,7 +94,11 @@ impl Daemon {
         Ok(())
     }
 
-    async fn save_config_scalars_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
+    pub(super) async fn save_config_scalars_checked(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        next: SandboxConfig,
+    ) -> Result<()> {
         let m = mgr.clone();
         let me = self.me.clone();
         let saved = tokio::task::spawn_blocking(move || {

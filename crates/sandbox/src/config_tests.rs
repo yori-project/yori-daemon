@@ -128,3 +128,25 @@ fn load_strict_rejects_wrong_scalar_types_and_invalid_mounts() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn omitted_network_on_existing_disk_fails_closed_to_offline() {
+    let root = std::env::temp_dir().join(format!("yori-sb-omit-net-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = scratch_paths(&root);
+    let gen1 = paths.generation_dir(1);
+    fs::create_dir_all(&gen1).unwrap();
+    fs::write(gen1.join("disk.img"), b"existing-disk").unwrap();
+    let mut active = crate::ActiveState::default();
+    let _ = active.allocate_generation();
+    active.save(&paths.active_state_file()).unwrap();
+    fs::write(paths.config_file(), "enabled = true\n").unwrap();
+
+    let mgr = crate::SandboxManager::for_host(paths);
+    let (loaded, problems) = mgr.load_config();
+    assert_eq!(loaded.network, NetworkMode::Offline);
+    assert!(problems.iter().any(|p| p.contains("omits network")));
+    let for_mut = mgr.load_config_for_mutation().unwrap();
+    assert_eq!(for_mut.network, NetworkMode::Offline);
+    let _ = fs::remove_dir_all(&root);
+}

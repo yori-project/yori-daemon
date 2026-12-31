@@ -125,17 +125,33 @@ impl Default for SandboxConfig {
     }
 }
 
+/// Parsed `sandbox.toml` along with whether `network` was explicitly present.
+#[derive(Debug, Clone)]
+pub struct ParsedSandboxConfig {
+    pub config: SandboxConfig,
+    pub has_network: bool,
+    pub problems: Vec<String>,
+}
+
 impl SandboxConfig {
     /// Parse `sandbox.toml` text, returning clamped/validated config plus any
     /// non-fatal parse diagnostics. Unknown/invalid network values fail closed
     /// to [`NetworkMode::Offline`].
     pub fn parse(text: &str) -> (Self, Vec<String>) {
+        let parsed = Self::parse_detailed(text);
+        (parsed.config, parsed.problems)
+    }
+
+    /// Like [`Self::parse`], also reporting whether `network` was explicitly set
+    /// so callers can fail closed on an existing disk whose config lost `network`.
+    pub fn parse_detailed(text: &str) -> ParsedSandboxConfig {
         let mut problems = Vec::new();
         let Ok(value) = text.parse::<toml::Table>() else {
             problems.push("sandbox.toml could not be parsed; failing closed to offline defaults".into());
             let safe = Self { network: NetworkMode::Offline, ..Self::default() };
-            return (safe, problems);
+            return ParsedSandboxConfig { config: safe, has_network: false, problems };
         };
+        let has_network = value.contains_key("network");
         let mut cfg = Self::default();
         cfg.apply_identity(&value, &mut problems);
         cfg.apply_policies(&value, &mut problems);
@@ -152,7 +168,7 @@ impl SandboxConfig {
                 problems.push("sandbox.toml: mounts must be an array".into());
             }
         }
-        (cfg, problems)
+        ParsedSandboxConfig { config: cfg, has_network, problems }
     }
 
     fn apply_identity(&mut self, value: &toml::Table, problems: &mut Vec<String>) {
@@ -230,13 +246,22 @@ impl SandboxConfig {
     /// Load `sandbox.toml` from disk; returns defaults when genuinely absent,
     /// and fails closed (`NetworkMode::Offline`) on unreadable or invalid UTF-8 files.
     pub fn load(path: &Path) -> (Self, Vec<String>) {
+        let loaded = Self::load_detailed(path);
+        (loaded.config, loaded.problems)
+    }
+
+    /// Like [`Self::load`], also reporting whether `network` was explicitly present.
+    pub fn load_detailed(path: &Path) -> ParsedSandboxConfig {
         match fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (Self::default(), Vec::new()),
-            Err(err) => (
-                Self { network: NetworkMode::Offline, ..Self::default() },
-                vec![format!("could not read sandbox.toml (failing closed to offline): {err}")],
-            ),
+            Ok(text) => Self::parse_detailed(&text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                ParsedSandboxConfig { config: Self::default(), has_network: false, problems: Vec::new() }
+            }
+            Err(err) => ParsedSandboxConfig {
+                config: Self { network: NetworkMode::Offline, ..Self::default() },
+                has_network: false,
+                problems: vec![format!("could not read sandbox.toml (failing closed to offline): {err}")],
+            },
         }
     }
 
@@ -244,16 +269,21 @@ impl SandboxConfig {
     /// when the file does not exist, and refuses unreadable or malformed files
     /// so partial updates never overwrite user edits with fallback defaults.
     pub fn load_strict(path: &Path) -> Result<Option<Self>, SandboxError> {
+        Ok(Self::load_strict_detailed(path)?.map(|(cfg, _)| cfg))
+    }
+
+    /// Like [`Self::load_strict`], also returning whether `network` was present.
+    pub fn load_strict_detailed(path: &Path) -> Result<Option<(Self, bool)>, SandboxError> {
         let text = match fs::read_to_string(path) {
             Ok(t) => t,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(SandboxError::Config(format!("could not read {}: {err}", path.display()))),
         };
-        let (cfg, problems) = Self::parse(&text);
-        if let Some(first) = problems.into_iter().next() {
+        let parsed = Self::parse_detailed(&text);
+        if let Some(first) = parsed.problems.into_iter().next() {
             return Err(SandboxError::Config(format!("refusing to overwrite invalid config.toml ({first})")));
         }
-        Ok(Some(cfg))
+        Ok(Some((parsed.config, parsed.has_network)))
     }
 
     /// Serialize and atomically persist `sandbox.toml` with private permissions.

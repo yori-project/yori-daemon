@@ -173,7 +173,11 @@ impl Daemon {
         may_change_machines(conn)?;
         let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
+        if self.store(|t| t.machine(&key).is_some_and(|m| m.is_sandbox))? && self.sandbox_tracks_key(&key) {
+            bail!("use `yori sandbox reset` to remove the managed sandbox machine");
+        }
         let gone = self.write_trust(move |t| t.remove_machine(&key)).await?;
+        self.invalidate_sandbox_auth_for_key(&key);
         log!(self.config.log, "yori: this home no longer dials {} ({})", gone.name, key.fingerprint().short());
         Ok(())
     }

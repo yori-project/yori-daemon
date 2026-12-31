@@ -99,15 +99,23 @@ struct IpFilter {
         return reply
     }
 
-    /// Discover active IPv4 interface subnets on the macOS host via `getifaddrs`.
-    /// Returns `nil` on failure so callers fail closed instead of allowing host/LAN egress.
+    /// Discover active IPv4 interface subnets and routed VPN/static prefixes on
+    /// the macOS host via `getifaddrs` plus `/usr/sbin/netstat -rn -f inet`.
+    /// Returns `nil` on failure so callers fail closed instead of allowing
+    /// host/LAN/VPN egress.
     static func discoverHostSubnets() -> [Subnet]? {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else { return nil }
         defer { freeifaddrs(first) }
         var result: [Subnet] = []
+        var vpnInterfaces: Set<String> = []
         var cur: UnsafeMutablePointer<ifaddrs>? = first
         while let node = cur {
+            let ifName = String(cString: node.pointee.ifa_name)
+            let flags = Int32(node.pointee.ifa_flags)
+            if (flags & IFF_POINTOPOINT) != 0 || isVpnInterfaceName(ifName) {
+                vpnInterfaces.insert(ifName)
+            }
             if let addr = node.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
                let mask = node.pointee.ifa_netmask {
                 let ip = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
@@ -123,7 +131,88 @@ struct IpFilter {
             }
             cur = node.pointee.ifa_next
         }
+        guard let routed = discoverRoutedSubnets(vpnInterfaces: vpnInterfaces) else {
+            return nil
+        }
+        result.append(contentsOf: routed)
         return result
+    }
+
+    private static func isVpnInterfaceName(_ name: String) -> Bool {
+        name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp")
+            || name.hasPrefix("tun") || name.hasPrefix("tap") || name.hasPrefix("wg")
+    }
+
+    private static func discoverRoutedSubnets(vpnInterfaces: Set<String>) -> [Subnet]? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/netstat")
+        proc.arguments = ["-rn", "-f", "inet"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+        } catch {
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return parseRoutedSubnets(netstatOutput: text, vpnInterfaces: vpnInterfaces)
+    }
+
+    /// Parse macOS `netstat -rn -f inet` output for active VPN-routed and
+    /// non-default static IPv4 destinations (skipping the `default` route and
+    /// full-tunnel `0/1` + `128.0/1` split-default pairs).
+    static func parseRoutedSubnets(netstatOutput: String, vpnInterfaces: Set<String>) -> [Subnet] {
+        var subnets: [Subnet] = []
+        var inTable = false
+        for rawLine in netstatOutput.split(separator: "\n") {
+            let parts = rawLine.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard !parts.isEmpty else { continue }
+            if parts[0] == "Destination" {
+                inTable = true
+                continue
+            }
+            guard inTable, parts.count >= 4 else { continue }
+            let dst = String(parts[0])
+            let flags = String(parts[2])
+            let iface = String(parts[3])
+            if dst == "default" || !flags.contains("U") || flags.contains("R") || flags.contains("B") {
+                continue
+            }
+            guard let (network, mask, prefix) = parseNetstatDestination(dst) else { continue }
+            // Skip full-tunnel split-default halves (0/1 and 128.0/1); block
+            // all specific VPN prefixes (/2../32) and non-default static routes (/8../32).
+            let isVpn = vpnInterfaces.contains(iface) || isVpnInterfaceName(iface)
+            if (isVpn && prefix >= 2) || (!isVpn && prefix >= 8) {
+                subnets.append(Subnet(network: network & mask, mask: mask))
+            }
+        }
+        return subnets
+    }
+
+    private static func parseNetstatDestination(_ dst: String) -> (UInt32, UInt32, Int)? {
+        let split = dst.split(separator: "/", maxSplits: 1)
+        let octets = split[0].split(separator: ".")
+        guard (1...4).contains(octets.count) else { return nil }
+        var bytes: [UInt32] = [0, 0, 0, 0]
+        for (idx, part) in octets.enumerated() {
+            guard let val = UInt32(part), val <= 255 else { return nil }
+            bytes[idx] = val
+        }
+        let prefix: Int
+        if split.count == 2 {
+            guard let parsed = Int(split[1]), (1...32).contains(parsed) else { return nil }
+            prefix = parsed
+        } else {
+            prefix = octets.count == 4 ? 32 : octets.count * 8
+        }
+        let ip = (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]
+        let mask: UInt32 = prefix == 32 ? 0xFFFF_FFFF : (~UInt32(0) << UInt32(32 - prefix))
+        return (ip, mask, prefix)
     }
 
     /// Parse upstream public internet nameservers from `/etc/resolv.conf`,

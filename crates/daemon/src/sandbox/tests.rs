@@ -10,7 +10,10 @@ use yori_net::quic::{Listener, Timers};
 use yori_net::trust::Gives;
 
 #[tokio::test]
-async fn quic_proof_of_possession_accepts_matching_key_and_rejects_wrong_key() {
+async fn quic_proof_of_possession_accepts_owner_welcome_and_rejects_refusal_or_wrong_key() {
+    use bytes::Bytes;
+    use yori_proto::{self as proto, Role, m1};
+
     let host_key = DeviceKey::generate().unwrap();
     let guest_key = DeviceKey::generate().unwrap();
     let decoy_key = DeviceKey::generate().unwrap();
@@ -19,13 +22,37 @@ async fn quic_proof_of_possession_accepts_matching_key_and_rejects_wrong_key() {
     let listen_addr = listener.local_addr().to_string();
 
     let server = tokio::spawn(async move {
-        let _ = listener.accept().await;
+        // 1st connection: admit as Owner.
+        if let Some(conn) = listener.accept().await
+            && let Ok((send, recv)) = conn.accept_stream(std::time::Duration::from_secs(2)).await
+        {
+            let (mut wr, mut rd) = (proto::writer(send), proto::reader(recv));
+            let _ = proto::recv_frame(&mut rd).await;
+            let welcome = m1::Greeting::Welcome(m1::Welcome {
+                client_id: 1,
+                role: Role::Owner,
+                capabilities: Vec::new(),
+                build: proto::Build { release: "0.2.7".into(), build: "test".into(), made: proto::Made::Unsaid },
+            });
+            let _ = proto::send_frame(&mut wr, Bytes::from(m1::encode_greeting(&welcome))).await;
+            let _ = conn.closed().await;
+        }
+        // 2nd connection: refuse host key after QUIC handshake.
+        if let Some(conn) = listener.accept().await {
+            conn.refuse("host key not trusted");
+        }
+        // 3rd connection: wrong expected key (aborted during TLS handshake).
         let _ = listener.accept().await;
     });
 
     verify_guest_quic_possession(host_key.clone(), &listen_addr, guest_key.public())
         .await
-        .expect("matching guest key should pass QUIC proof of possession");
+        .expect("matching guest key admitting Owner should pass verification");
+
+    let refused = verify_guest_quic_possession(host_key.clone(), &listen_addr, guest_key.public())
+        .await
+        .expect_err("guest refusal after QUIC handshake must fail enrollment");
+    assert!(refused.to_string().contains("refused"), "unexpected error: {refused:#}");
 
     let err = verify_guest_quic_possession(host_key, &listen_addr, decoy_key.public())
         .await

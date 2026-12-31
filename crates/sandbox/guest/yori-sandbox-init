@@ -7,6 +7,8 @@ import yori_sandbox_vsock as vsock
 SEED_DIR, YORI_USER, YORI_HOME = "/mnt/yori-seed", "yori", "/home/yori/.yori"
 LEGACY_YORI_BIN = "/usr/local/bin/yori"
 shutdown_event = threading.Event()
+_child_lock = threading.Lock()
+_active_children = 0
 
 
 def log(msg: str) -> None:
@@ -135,6 +137,7 @@ def setup_mounts_and_seed() -> tuple[dict, str, str]:
 
 
 def run_as_yori(args: list[str], capture: bool = False) -> subprocess.CompletedProcess:
+    global _active_children
     pw = pwd.getpwnam(YORI_USER)
     env = {
         "HOME": pw.pw_dir, "USER": YORI_USER, "LOGNAME": YORI_USER,
@@ -145,7 +148,26 @@ def run_as_yori(args: list[str], capture: bool = False) -> subprocess.CompletedP
     def demote() -> None:
         os.setgid(pw.pw_gid)
         os.setuid(pw.pw_uid)
-    return subprocess.run(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, capture_output=capture, text=True)
+    with _child_lock:
+        _active_children += 1
+    try:
+        return subprocess.run(args, cwd=pw.pw_dir, env=env, preexec_fn=demote, capture_output=capture, text=True)
+    finally:
+        with _child_lock:
+            _active_children -= 1
+
+
+def reap_orphans_if_idle() -> None:
+    with _child_lock:
+        if _active_children > 0:
+            return
+    try:
+        while True:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+            if pid <= 0:
+                break
+    except ChildProcessError:
+        pass
 
 
 def render_guest_config(name: str) -> str:
@@ -223,10 +245,7 @@ def main() -> None:
     threading.Thread(target=vsock.run_vsock_quic_bridge, args=(shutdown_event, log), daemon=True).start()
     threading.Thread(target=vsock.run_vsock_control, args=(pubkey, fingerprint, runtime), daemon=True).start()
     while not shutdown_event.is_set():
-        try:
-            os.waitpid(-1, os.WNOHANG)
-        except ChildProcessError:
-            pass
+        reap_orphans_if_idle()
         shutdown_event.wait(0.5)
     poweroff_vm(yori_bin)
 

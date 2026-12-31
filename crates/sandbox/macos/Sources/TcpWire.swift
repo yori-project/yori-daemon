@@ -111,12 +111,14 @@ enum TcpWire {
         return seg
     }
 
-    /// Build a TCP RST+ACK segment.
-    static func buildRstSegment(endpoints: TcpSegmentEndpoints, ack: UInt32) -> [UInt8] {
+    /// Build a TCP RST+ACK segment. Pass `seq` (the host's `nextHostSeq`) for
+    /// established flows so Linux accepts the in-window reset immediately; leave
+    /// `seq` nil when rejecting an initial SYN or unknown flow.
+    static func buildRstSegment(endpoints: TcpSegmentEndpoints, ack: UInt32, seq: UInt32? = nil) -> [UInt8] {
         var seg = [UInt8](repeating: 0, count: 20)
         writeU16(&seg, 0, endpoints.srcPort)
         writeU16(&seg, 2, endpoints.dstPort)
-        writeU32(&seg, 4, 0)
+        writeU32(&seg, 4, seq ?? 0)
         writeU32(&seg, 8, ack)
         seg[12] = 0x50
         seg[13] = flagRst | flagAck

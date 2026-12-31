@@ -189,6 +189,18 @@ class GitBundleCloneLimitTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(dest_ok, "big.bin")))
             self.assertTrue(os.path.isfile(os.path.join(untouched, "keep.txt")))
 
+            # Failing `git ls-tree` must abort before checkout instead of treating size as 0.
+            def failing_ls_tree(cmd, capture=True):
+                if "ls-tree" in cmd:
+                    return subprocess.CompletedProcess(cmd, 128, "", "fatal: corrupt object")
+                return run_local(cmd, capture=capture)
+
+            dest_err = os.path.join(tmp, "dest-err")
+            res_err = vsock._clone_git_bundle(bundle, dest_err, failing_ls_tree, max_expanded=1_000_000)
+            self.assertFalse(res_err["ok"])
+            self.assertIn("corrupt object", res_err["error"])
+            self.assertFalse(os.path.exists(dest_err))
+
 
 class GuestConfigRenderTests(unittest.TestCase):
     def test_non_bmp_emoji_name_renders_valid_toml(self):

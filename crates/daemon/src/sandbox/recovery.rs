@@ -39,11 +39,12 @@ impl Daemon {
 
     /// Seal sandbox workers, cancel in-flight downloads/launches, and wait
     /// briefly for any active blocking worker to unwind before normal daemon exit.
+    /// Acquires `worker_lock` before `config_lock` to match `worker.rs`.
     pub async fn shutdown_sandbox(&self) {
         self.sandbox.seal();
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            let _cfg = self.sandbox.config_lock.lock().await;
             let _work = self.sandbox.worker_lock.lock().await;
+            let _cfg = self.sandbox.config_lock.lock().await;
         })
         .await;
     }
@@ -63,13 +64,14 @@ impl Daemon {
     }
 
     /// Atomically confirm no sandbox config update or worker is active, then
-    /// seal while holding both locks so a refused handover can never suppress
-    /// an active worker's durable outcome persistence.
+    /// seal while holding both locks in `worker_lock` -> `config_lock` order so
+    /// a refused handover can never deadlock or suppress an active worker's
+    /// durable outcome persistence.
     pub(crate) async fn drain_sandbox_for_handover(&self) -> Result<()> {
-        let _cfg = self.sandbox.config_lock.lock().await;
         let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
             bail!("a sandbox operation is in progress; retry handover once it finishes");
         };
+        let _cfg = self.sandbox.config_lock.lock().await;
         if self.sandbox.state.lock().unwrap().busy {
             bail!("a sandbox operation is in progress; retry handover once it finishes");
         }

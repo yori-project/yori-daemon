@@ -130,7 +130,22 @@ struct YoriVmMain {
         let failedFilter = IpFilter(hostSubnets: nil)
         check(failedFilter.isBlocked(0x0101_0101), "failed host subnet discovery must fail closed")
 
-        // Verify TCP SYN option parsing (MSS + Window Scale) and SYN-ACK encoding.
+        // Verify VPN split-tunnel route parsing blocks routed public prefixes while preserving default internet.
+        let sampleRoutes = """
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            192.168.1.1        UGScg                 en0
+        0/1                100.64.0.1         UGSc                utun4
+        128.0/1            100.64.0.1         UGSc                utun4
+        198.51.100/24      link#18            UCS                 utun4
+        203.0.113.42       100.64.0.1         UGHS                utun4
+        """
+        let vpnFilter = IpFilter(hostSubnets: IpFilter.parseRoutedSubnets(netstatOutput: sampleRoutes, vpnInterfaces: ["utun4"]))
+        check(vpnFilter.isBlocked(0xC633_6409), "split-tunnel VPN /24 route must be blocked")
+        check(vpnFilter.isBlocked(0xCB00_712A), "split-tunnel VPN /32 host route must be blocked")
+        check(!vpnFilter.isBlocked(0x0101_0101), "public internet must remain reachable under split-default routes")
+
+        // Verify TCP SYN option parsing (MSS + Window Scale), SYN-ACK, and in-window RST encoding.
         var syn = [UInt8](repeating: 0, count: 28)
         syn[12] = 0x70
         syn[20] = 2; syn[21] = 4; writeU16(&syn, 22, 1460)
@@ -138,11 +153,13 @@ struct YoriVmMain {
         let parsedOpts = TcpWire.parseSynOptions(syn, dataOffset: 28)
         check(parsedOpts.mss == 1440, "MSS must clamp to 1440")
         check(parsedOpts.windowScale == 7, "window scale option must parse")
+        let endpoints = TcpSegmentEndpoints(srcIp: 0x0101_0101, dstIp: 0x0ACC_0002, srcPort: 443, dstPort: 50000)
         let synAck = TcpWire.buildSynAckSegment(
-            endpoints: TcpSegmentEndpoints(srcIp: 0x0101_0101, dstIp: 0x0ACC_0002, srcPort: 443, dstPort: 50000),
-            seq: 100, ack: 200, mss: 1440, windowScale: 2
+            endpoints: endpoints, seq: 100, ack: 200, mss: 1440, windowScale: 2
         )
         check(synAck.count == 28 && synAck[12] == 0x70 && synAck[25] == 3 && synAck[27] == 2, "SYN-ACK must encode WScale")
+        let estRst = TcpWire.buildRstSegment(endpoints: endpoints, ack: 500, seq: 12345)
+        check(readU32(estRst, 4) == 12345 && readU32(estRst, 8) == 500, "established RST must carry in-window sequence number")
 
         // Verify Data slicing stays safe after removeFirst shifts startIndex.
         var buf = Data([10, 20, 30, 40, 50, 60])

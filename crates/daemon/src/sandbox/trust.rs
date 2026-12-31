@@ -5,11 +5,13 @@ use super::AuthenticatedEndpoint;
 use crate::Daemon;
 use crate::identity;
 use anyhow::{Result, bail};
+use bytes::Bytes;
 use std::sync::Arc;
 use std::time::Duration;
-use yori_net::quic::{ALPN, DialError, Dialer, Timers};
+use yori_net::quic::{ALPN_1, DialError, Dialer, Ended, Timers};
 use yori_net::tls::Expect;
 use yori_net::{DeviceKey, PublicKey};
+use yori_proto::{self as proto, m1};
 use yori_sandbox::{
     ActiveState, IdentityLoad, LifecycleIntent, PersistedSandboxIdentity, SandboxConfig, SandboxEndpoint,
     SandboxManager, SandboxPaths, SandboxPhase,
@@ -30,8 +32,9 @@ const QUIC_VERIFY_ATTEMPTS: usize = 4;
 const QUIC_VERIFY_BACKOFF: Duration = Duration::from_millis(400);
 
 /// Prove that the running guest daemon listening at `udp_addr` possesses the
-/// private key corresponding to `expected` by completing a raw-public-key QUIC
-/// handshake pinning `expected`.
+/// private key corresponding to `expected` AND admits this host as an Owner
+/// by completing a raw-public-key QUIC handshake pinned to `expected` followed
+/// by a major-1 `Hello` / `Welcome` exchange.
 pub(super) async fn verify_guest_quic_possession(
     host_key: DeviceKey,
     udp_addr: &str,
@@ -41,11 +44,8 @@ pub(super) async fn verify_guest_quic_possession(
     let addr = udp_addr.to_string();
     let mut last_err = String::new();
     for attempt in 0..QUIC_VERIFY_ATTEMPTS {
-        match dialer.dial("sandbox", std::slice::from_ref(&addr), Expect::Key(expected), ALPN).await {
-            Ok(conn) => {
-                drop(conn);
-                return Ok(());
-            }
+        match dialer.dial("sandbox", std::slice::from_ref(&addr), Expect::Key(expected), ALPN_1).await {
+            Ok(conn) => return verify_guest_admission(conn).await,
             Err(DialError::WrongKey(why)) => {
                 bail!("sandbox guest failed key proof-of-possession ({why}); refusing to enroll");
             }
@@ -58,6 +58,40 @@ pub(super) async fn verify_guest_quic_possession(
         }
     }
     bail!("sandbox guest at {udp_addr} did not complete QUIC key verification: {last_err}")
+}
+
+async fn verify_guest_admission(conn: yori_net::quic::Connection) -> Result<()> {
+    let res = tokio::time::timeout(QUIC_VERIFY_PATIENCE, async {
+        let (send, recv) = conn.open_stream().await?;
+        let mut wr = proto::writer(send);
+        let mut rd = proto::reader(recv);
+        let hello = m1::Hello { name: "sandbox-verify".into(), capabilities: Vec::new() };
+        proto::send_frame(&mut wr, Bytes::from(m1::encode_hello(&hello))).await?;
+        let frame =
+            proto::recv_frame(&mut rd).await?.ok_or_else(|| anyhow::anyhow!("sandbox guest closed before greeting"))?;
+        match m1::decode_greeting(&frame)? {
+            m1::Greeting::Welcome(w) if w.role == proto::Role::Owner => Ok(()),
+            m1::Greeting::Welcome(w) => {
+                bail!("sandbox guest granted {:?} instead of Owner; restart sandbox to reseed host key", w.role)
+            }
+            m1::Greeting::Refused(why) => {
+                bail!("sandbox guest refused this host key ({why}); restart sandbox to reseed host key")
+            }
+        }
+    })
+    .await;
+    let ended = conn.ended();
+    conn.close();
+    match res {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => match ended {
+            Some(Ended::Refused(why)) => {
+                bail!("sandbox guest refused this host key ({why}); restart sandbox to reseed host key")
+            }
+            _ => Err(err),
+        },
+        Err(_) => bail!("sandbox guest timed out waiting for admission greeting"),
+    }
 }
 
 impl Daemon {
@@ -190,6 +224,9 @@ pub(super) fn persisted_key(active: &ActiveState, paths: &SandboxPaths) -> Resul
 pub(super) fn check_existing_disk_identity(active: &ActiveState, paths: &SandboxPaths) -> Result<()> {
     let Some(dir) = active.active_dir(paths) else { return Ok(()) };
     if !SandboxPaths::disk_image_in(&dir).is_file() {
+        if active.enrolled_public_key.is_some() {
+            bail!("sandbox disk for enrolled generation is missing; run Reset disk to recreate safely");
+        }
         return Ok(());
     }
     let fresh_first_boot = active.enrolled_public_key.is_none()
