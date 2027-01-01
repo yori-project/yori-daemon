@@ -286,8 +286,8 @@ fn sha256_open_file(file: &mut File) -> std::io::Result<String> {
 /// Compute a stable SHA-256 fingerprint of boot-time config fields.
 pub fn boot_config_hash(config: &SandboxConfig) -> String {
     let mut hasher = Sha256::new();
-    let mounts: Vec<(&Path, &str)> =
-        config.mounts.iter().map(|m| (m.host_path.as_path(), m.guest_name.as_str())).collect();
+    let mounts: Vec<(&Path, &str, Option<u64>, Option<u64>)> =
+        config.mounts.iter().map(|m| (m.host_path.as_path(), m.guest_name.as_str(), m.host_dev, m.host_ino)).collect();
     let eff = crate::resources::resolve_resources(config, crate::resources::detect_host_resources());
     let payload = serde_json::json!({
         "name": config.name,

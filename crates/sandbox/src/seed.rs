@@ -172,10 +172,10 @@ pub fn check_image_supports_host_key(
             "existing paired sandbox disk is missing seed/host.pub; cannot verify whether the host device key rotated — run Reset disk to recreate safely".into(),
         ));
     }
+    verify_image_supports_seed_keys(&seed, version)?;
     if base_image_supports_key_retirement(version) {
         return Ok(());
     }
-    verify_image_supports_seed_keys(&seed, version)?;
     let want = crate::identity::parse_public_key(host_pubkey.trim())
         .map(|pk| pk.to_string())
         .unwrap_or_else(|_| host_pubkey.trim().to_string());
@@ -296,12 +296,16 @@ mod tests {
     fn oversized_seed_key_metadata_fails_closed_as_recovery_required() {
         let root = std::env::temp_dir().join(format!("yori-sb-seed-limit-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let big = root.join("retired-hosts.pub");
+        let seed_dir = root.join("seed");
+        fs::create_dir_all(&seed_dir).unwrap();
+        let big = seed_dir.join("retired-hosts.pub");
         fs::write(&big, vec![b'a'; (MAX_SEED_KEY_FILE_BYTES as usize) + 64]).unwrap();
-        let err = verify_image_supports_seed_keys(&root, "0.2.6").unwrap_err();
+        let err = verify_image_supports_seed_keys(&seed_dir, "0.2.6").unwrap_err();
         assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err:?}");
-        let host_pub = root.join("host.pub");
+        // Preflight must also validate retired-hosts.pub on v0.3.0+ images before stopping a running VM.
+        let err_v3 = check_image_supports_host_key(&root, "some-key", "0.3.0").unwrap_err();
+        assert!(matches!(err_v3, SandboxError::RecoveryRequired(_)), "unexpected v0.3.0 error: {err_v3:?}");
+        let host_pub = seed_dir.join("host.pub");
         fs::write(&host_pub, vec![b'b'; (MAX_SEED_KEY_FILE_BYTES as usize) + 64]).unwrap();
         let err2 = read_optional_seed_file(&host_pub).unwrap_err();
         assert!(matches!(err2, SandboxError::RecoveryRequired(_)), "unexpected error: {err2:?}");

@@ -33,7 +33,7 @@ def _read_existing_toml(path: str) -> dict:
 
 
 def _format_key(key: str) -> str:
-    if key and all(c.isalnum() or c in "-_" for c in key):
+    if key and all((c.isascii() and c.isalnum()) or c in "-_" for c in key):
         return key
     return json.dumps(key, ensure_ascii=False)
 
@@ -52,48 +52,57 @@ def _format_scalar(val: object) -> str | None:
     return None
 
 
-def _format_value(val: object) -> str:
+def _format_value(val: object, compact: bool = False) -> str:
     scalar = _format_scalar(val)
     if scalar is not None:
         return scalar
+    sep = "," if compact else ", "
+    eq = "=" if compact else " = "
     if isinstance(val, list):
-        return "[" + ", ".join(_format_value(item) for item in val) + "]"
+        return "[" + sep.join(_format_value(item, compact) for item in val) + "]"
     if isinstance(val, dict):
-        inner = ", ".join(f"{_format_key(k)} = {_format_value(v)}" for k, v in val.items())
-        return "{ " + inner + " }"
+        inner = sep.join(f"{_format_key(k)}{eq}{_format_value(v, compact)}" for k, v in val.items())
+        return ("{" + inner + "}") if compact else ("{ " + inner + " }")
     raise TypeError(f"unsupported TOML value type: {type(val).__name__}")
 
 
-def _append_header(lines: list[str], header: str) -> None:
-    if lines and lines[-1] != "":
+def _append_header(lines: list[str], header: str, compact: bool = False) -> None:
+    if not compact and lines and lines[-1] != "":
         lines.append("")
     lines.append(header)
 
 
-def _emit_table_arrays(lines: list[str], prefix: list[str], arrays: list[tuple[str, list]]) -> None:
+def _emit_table_arrays(lines: list[str], prefix: list[str], arrays: list[tuple[str, list]], compact: bool = False) -> None:
     for k, items in arrays:
         child_prefix = [*prefix, k]
         header = ".".join(_format_key(p) for p in child_prefix)
         for item in items:
-            _append_header(lines, f"[[{header}]]")
-            _emit_table(lines, child_prefix, item, emit_header=False)
+            _append_header(lines, f"[[{header}]]", compact)
+            _emit_table(lines, child_prefix, item, emit_header=False, compact=compact)
 
 
-def _emit_table(lines: list[str], prefix: list[str], table: dict, emit_header: bool = True) -> None:
+def _emit_table(lines: list[str], prefix: list[str], table: dict, emit_header: bool = True, compact: bool = False) -> None:
     scalars = [(k, v) for k, v in table.items() if not isinstance(v, dict) and not _is_table_array(v)]
     subtables = [(k, v) for k, v in table.items() if isinstance(v, dict)]
     arrays = [(k, v) for k, v in table.items() if _is_table_array(v)]
     if prefix and emit_header:
-        _append_header(lines, "[" + ".".join(_format_key(p) for p in prefix) + "]")
+        _append_header(lines, "[" + ".".join(_format_key(p) for p in prefix) + "]", compact)
+    eq = "=" if compact else " = "
     for k, v in scalars:
-        lines.append(f"{_format_key(k)} = {_format_value(v)}")
+        lines.append(f"{_format_key(k)}{eq}{_format_value(v, compact)}")
     for k, v in subtables:
-        _emit_table(lines, [*prefix, k], v)
-    _emit_table_arrays(lines, prefix, arrays)
+        _emit_table(lines, [*prefix, k], v, compact=compact)
+    _emit_table_arrays(lines, prefix, arrays, compact)
 
 
 def _is_table_array(val: object) -> bool:
     return isinstance(val, list) and len(val) > 0 and all(isinstance(item, dict) for item in val)
+
+
+def _render_table(merged: dict, compact: bool) -> str:
+    lines: list[str] = []
+    _emit_table(lines, [], merged, compact=compact)
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _merge_dict(name: str, data: dict) -> str:
@@ -101,12 +110,18 @@ def _merge_dict(name: str, data: dict) -> str:
     merged["name"] = str(name)
     net = dict(merged["network"]) if isinstance(merged.get("network"), dict) else {}
     net["listen"] = ["127.0.0.1"]
+    net["port"] = 4710
     net["announce"] = False
+    net["lan"] = False
     net["relay"] = "off"
     merged["network"] = net
-    lines: list[str] = []
-    _emit_table(lines, [], merged)
-    rendered = "\n".join(lines).rstrip() + "\n"
+    rendered = _render_table(merged, compact=False)
+    if len(rendered.encode("utf-8")) > MAX_GUEST_CONFIG_BYTES:
+        rendered = _render_table(merged, compact=True)
+    if len(rendered.encode("utf-8")) > MAX_GUEST_CONFIG_BYTES:
+        raise RuntimeError(
+            f"merged guest config.toml exceeds {MAX_GUEST_CONFIG_BYTES} bytes; preserving existing config"
+        )
     tomllib.loads(rendered)
     return rendered
 

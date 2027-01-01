@@ -56,6 +56,9 @@ install_boot_file() {
   chmod "$mode" "${dst}.tmp" || fail_upgrade "failed to chmod $dst"
   mv -f "${dst}.tmp" "$dst" || fail_upgrade "failed to install $dst"
 }
+if command -v resize2fs >/dev/null 2>&1; then
+  resize2fs /dev/vda 2>/dev/null || true
+fi
 mkdir -p "${rootmnt}/usr/local/sbin" || fail_upgrade "cannot create ${rootmnt}/usr/local/sbin"
 install_boot_file /usr/local/sbin/yori-sandbox-init "${rootmnt}/usr/local/sbin/yori-sandbox-init" 0755
 install_boot_file /usr/local/sbin/yori_sandbox_config.py "${rootmnt}/usr/local/sbin/yori_sandbox_config.py" 0644
@@ -109,12 +112,13 @@ RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori /etc
   && printf 'export PATH="$HOME/.local/bin:$HOME/.yori/bin:$PATH"\n' > /etc/profile.d/yori-path.sh \
   && printf '\nexport PATH="$HOME/.local/bin:$HOME/.yori/bin:$PATH"\n' >> /home/yori/.bashrc \
   && chown yori:yori /home/yori/.bashrc \
-  && printf '#!/bin/sh\n[ "${1:-}" = prereqs ] && exit 0\nmkdir -p "${DESTDIR}/usr/local/sbin"\ncp -p /usr/local/sbin/yori-sandbox-init "${DESTDIR}/usr/local/sbin/yori-sandbox-init"\ncp -p /usr/local/sbin/yori_sandbox_config.py "${DESTDIR}/usr/local/sbin/yori_sandbox_config.py"\ncp -p /usr/local/sbin/yori_sandbox_vsock.py "${DESTDIR}/usr/local/sbin/yori_sandbox_vsock.py"\ncp -p /usr/local/sbin/yori_sandbox_clone.py "${DESTDIR}/usr/local/sbin/yori_sandbox_clone.py"\ncp -p /usr/local/sbin/yori_sandbox_git.py "${DESTDIR}/usr/local/sbin/yori_sandbox_git.py"\n' > /etc/initramfs-tools/hooks/yori-init \
+  && printf '#!/bin/sh\n[ "${1:-}" = prereqs ] && exit 0\n. /usr/share/initramfs-tools/hook-functions\nmkdir -p "${DESTDIR}/usr/local/sbin"\ncp -p /usr/local/sbin/yori-sandbox-init "${DESTDIR}/usr/local/sbin/yori-sandbox-init"\ncp -p /usr/local/sbin/yori_sandbox_config.py "${DESTDIR}/usr/local/sbin/yori_sandbox_config.py"\ncp -p /usr/local/sbin/yori_sandbox_vsock.py "${DESTDIR}/usr/local/sbin/yori_sandbox_vsock.py"\ncp -p /usr/local/sbin/yori_sandbox_clone.py "${DESTDIR}/usr/local/sbin/yori_sandbox_clone.py"\ncp -p /usr/local/sbin/yori_sandbox_git.py "${DESTDIR}/usr/local/sbin/yori_sandbox_git.py"\nresize2fs_bin="$(command -v resize2fs)"\ncopy_exec "$resize2fs_bin" /sbin\n' > /etc/initramfs-tools/hooks/yori-init \
   && chmod 0755 /etc/initramfs-tools/hooks/yori-init \
   && printf 'BUSYBOX=y\n' > /etc/initramfs-tools/conf.d/yori-busybox \
   && update-initramfs -u -k all \
   && initrd_check="$(ls /boot/initrd.img-* | sort -V | tail -n 1)" \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)busybox$' \
+  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)resize2fs$' \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)virtio_balloon\.ko(\.[^/]+)?$' \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori-sandbox-init$' \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori_sandbox_config\.py$' \

@@ -344,6 +344,15 @@ mod tests {
         };
         assert!(resave.pin_mounts_against(&reloaded.mounts, &paths).is_err());
 
+        // Re-approving the replaced directory at the same path changes boot_config_hash so restart_needed triggers.
+        let mut reapproved = crate::config::SandboxConfig::default();
+        reapproved.add_mount(proj.clone(), &paths).unwrap();
+        assert_ne!(
+            crate::image::boot_config_hash(&reloaded),
+            crate::image::boot_config_hash(&reapproved),
+            "re-approving a replaced directory inode must change boot_config_hash"
+        );
+
         // Missing identity pin on a persisted mount must fail closed.
         let unpinned = crate::config::SandboxConfig {
             mounts: vec![MountSpec::new(reloaded.mounts[0].host_path.clone(), "proj".into())],

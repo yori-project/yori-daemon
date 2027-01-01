@@ -925,10 +925,13 @@ class StagedArchiveCloneTests(unittest.TestCase):
         existing = (
             'name = "Old Name"\n'
             "keep_by_default = true\n"
-            "check_for_updates = false\n\n"
+            "check_for_updates = false\n"
+            '"café" = 123\n\n'
             "[network]\n"
             'listen = ["0.0.0.0"]\n'
+            "port = 5000\n"
             "announce = true\n"
+            "lan = true\n"
             'relay = "auto"\n'
             "idle_timeout = 60\n\n"
             "[worktrees]\n"
@@ -939,23 +942,39 @@ class StagedArchiveCloneTests(unittest.TestCase):
         self.assertEqual(parsed["name"], "Mac Sandbox")
         self.assertTrue(parsed["keep_by_default"])
         self.assertFalse(parsed["check_for_updates"])
+        self.assertEqual(parsed["café"], 123)
         self.assertEqual(parsed["worktrees"]["roots"], ["/workspace/demo"])
         self.assertEqual(parsed["network"]["listen"], ["127.0.0.1"])
+        self.assertEqual(parsed["network"]["port"], 4710)
         self.assertFalse(parsed["network"]["announce"])
+        self.assertFalse(parsed["network"]["lan"])
         self.assertEqual(parsed["network"]["relay"], "off")
         self.assertEqual(parsed["network"]["idle_timeout"], 60)
 
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = os.path.join(tmp, "config.toml")
+            # Near-64KiB compact config must stay within 64 KiB via compact rendering and preserve entries.
+            compact_roots = ",".join(f'"/w/{i:04d}"' for i in range(6000))
+            near_limit = f'keep_by_default=true\n[worktrees]\nroots=[{compact_roots}]\n'
+            self.assertLess(len(near_limit.encode("utf-8")), guest_cfg.MAX_GUEST_CONFIG_BYTES)
             with open(cfg_path, "w", encoding="utf-8") as f:
-                f.write(existing)
-            guest_cfg.write_guest_config(cfg_path, "New Sandbox", os.getuid(), os.getgid())
+                f.write(near_limit)
+            guest_cfg.write_guest_config(cfg_path, "Mac Sandbox", os.getuid(), os.getgid())
             with open(cfg_path, "rb") as f:
-                disk = tomllib.load(f)
-            self.assertEqual(disk["name"], "New Sandbox")
-            self.assertTrue(disk["keep_by_default"])
-            self.assertEqual(disk["network"]["idle_timeout"], 60)
-            self.assertEqual(disk["network"]["listen"], ["127.0.0.1"])
+                raw_out = f.read()
+            self.assertLessEqual(len(raw_out), guest_cfg.MAX_GUEST_CONFIG_BYTES)
+            disk = tomllib.loads(raw_out.decode("utf-8"))
+            self.assertEqual(len(disk["worktrees"]["roots"]), 6000)
+            self.assertEqual(disk["network"]["port"], 4710)
+            # If a valid file still overflows 64 KiB after adding managed keys, preserve the original untouched.
+            pad = "x" * (guest_cfg.MAX_GUEST_CONFIG_BYTES - 20)
+            huge_valid = f'a="{pad}"\n'
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write(huge_valid)
+            with self.assertRaises(RuntimeError):
+                guest_cfg.write_guest_config(cfg_path, "Mac Sandbox", os.getuid(), os.getgid())
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), huge_valid)
             # Corrupt existing file safely falls back to clean managed config.
             with open(cfg_path, "w", encoding="utf-8") as f:
                 f.write("not = [valid toml")
@@ -963,7 +982,7 @@ class StagedArchiveCloneTests(unittest.TestCase):
             with open(cfg_path, "rb") as f:
                 clean = tomllib.load(f)
             self.assertEqual(clean["name"], "Clean Sandbox")
-            self.assertEqual(clean["network"]["listen"], ["127.0.0.1"])
+            self.assertEqual(clean["network"]["port"], 4710)
 
 
 if __name__ == "__main__":
