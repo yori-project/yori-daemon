@@ -203,10 +203,6 @@ def run_as_yori(
         "PATH": f"{pw.pw_dir}/.local/bin:{YORI_HOME}/bin:/usr/local/bin:/usr/bin:/bin",
         "TERM": "xterm-256color",
     }
-    def demote() -> None:
-        os.setsid()
-        os.setgid(pw.pw_gid)
-        os.setuid(pw.pw_uid)
     with _child_lock:
         _active_children += 1
     try:
@@ -214,7 +210,8 @@ def run_as_yori(
         stdout = subprocess.PIPE if (capture or on_line is not None) else None
         stderr = subprocess.PIPE if (capture or on_line is not None) else None
         proc = subprocess.Popen(
-            args, cwd=pw.pw_dir, env=env, preexec_fn=demote, stdin=stdin, stdout=stdout, stderr=stderr, text=False
+            args, cwd=pw.pw_dir, env=env, user=pw.pw_uid, group=pw.pw_gid,
+            extra_groups=[], start_new_session=True, stdin=stdin, stdout=stdout, stderr=stderr, text=False,
         )
         if on_line is not None:
             return _communicate_streamed(proc, args, timeout, on_line)

@@ -36,8 +36,8 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
     let root = std::env::temp_dir().join(format!("yori-sb-dl-reclaim-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let image_dir = root.join("image");
-    let abandoned = root.join(".staging-image-99999");
-    let custom = root.join(".staging-image-88888");
+    let abandoned = root.join(".staging-image-99999-12345-0");
+    let custom = root.join(format!(".staging-image-{}", std::process::id()));
     let outside = root.join("outside");
     fs::create_dir_all(&abandoned).unwrap();
     fs::create_dir_all(&custom).unwrap();
@@ -48,9 +48,14 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, root.join(".staging-image-77777")).unwrap();
 
-    recover_interrupted_image_publish(&image_dir);
+    let lock = acquire_image_cache_lock(&image_dir).unwrap();
+    recover_interrupted_image_publish(&image_dir, &lock);
     assert!(!abandoned.exists(), "abandoned verified staging dir must be reclaimed");
     assert!(custom.join("keep.txt").is_file(), "staging dir with unrelated file must be preserved");
     assert!(outside.join("rootfs.img").is_file(), "symlink target must not be deleted");
+
+    let unique = create_unique_staging_dir(&root, &lock).unwrap();
+    assert_ne!(unique, custom, "unique staging dir must never collide with or delete pre-existing custom dir");
+    assert!(custom.join("keep.txt").is_file());
     let _ = fs::remove_dir_all(&root);
 }

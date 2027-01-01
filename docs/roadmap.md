@@ -196,3 +196,20 @@ local Windows daemon.
   control-generation cutoff with immediate buffer flush, live-mic presence,
   coalesced capability-gated session history, and read-only CLI status.
   Scenarios S-222 through S-225 cover the daemon, helper, and protocol.
+
+## M10j — Local sandbox VM ([gate](gates/M10j.md), locked 2026-12-31)
+
+[Reviewed design](designs/sandbox-phase1.md)
+
+- **T10j.1 Daemon-owned `crates/sandbox` and macOS `yori-vm` supervisor**
+  (built): cross-platform `SandboxProvider`, Apple `Virtualization.framework`
+  Swift helper with `VZVirtioTraditionalMemoryBalloonDevice` auto-sizing,
+  guest `/proc/meminfo` + `fstrim`, fail-closed LAN/VPN egress filter,
+  VirtioFS pinned mounts, local repo clone-in, and signed base-image download.
+- **T10j.2 Additive `sandbox` protocol, daemon actor and trust guardrails**
+  (built): `m1/sandbox.proto` (envelope block 710–759), `sandbox` capability,
+  `MachineInfo.is_sandbox`, local-owner-only mutations, monotonic generations
+  with durable intents, handover fencing, QUIC proof-of-possession enrollment,
+  sandbox-key trust isolation, and legacy v0.2.x adoption.
+- **T10j.3 `yori-client` SDK and `yori sandbox` CLI** (built): typed
+  `yori-client::sandbox` client API and `yori sandbox` management subcommands.

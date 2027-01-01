@@ -1,0 +1,140 @@
+//! Read-only VirtioFS `seed/` staging and host-key retirement compatibility checks.
+
+use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
+use crate::image::{base_image_supports_key_retirement, create_private_dir};
+use crate::provider::{HostIdentity, SandboxError};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+/// Guest bootstrap metadata written to `seed/sandbox-config.json` (read-only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuestSeedConfig {
+    pub name: String,
+    pub host_name: String,
+    pub network: NetworkMode,
+    pub rosetta: bool,
+    pub mounts: Vec<String>,
+}
+
+/// Stage the read-only VirtioFS `seed/` folder inside `seed_dir` containing
+/// ONLY the host's public key (never `device.key`), guest bootstrap config,
+/// and optional `yori-linux-aarch64` binary.
+pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentity) -> Result<(), SandboxError> {
+    create_private_dir(seed)?;
+    let key_trimmed = host.public_key.trim();
+    if key_trimmed.is_empty() {
+        return Err(SandboxError::Config("host public key is required to pair sandbox".into()));
+    }
+    record_retired_seed_host_key(seed, key_trimmed)?;
+    atomic_write_private(&seed.join("host.pub"), format!("{key_trimmed}\n").as_bytes())?;
+
+    let guest_cfg = GuestSeedConfig {
+        name: config.name.clone(),
+        host_name: host.host_name.clone(),
+        network: config.network,
+        rosetta: config.rosetta,
+        mounts: config.mounts.iter().map(|m: &MountSpec| m.guest_name.clone()).collect(),
+    };
+    let encoded = serde_json::to_vec_pretty(&guest_cfg)
+        .map_err(|e| SandboxError::Io(format!("encode guest seed config: {e}")))?;
+    atomic_write_private(&seed.join("sandbox-config.json"), &encoded)?;
+
+    sync_staged_daemon(seed, host.linux_daemon_bin.as_deref())
+}
+
+/// Stage `seed/` at the default instance path.
+pub fn stage_seed_dir(paths: &SandboxPaths, config: &SandboxConfig, host: &HostIdentity) -> Result<(), SandboxError> {
+    stage_seed_dir_in(&paths.seed_dir(), config, host)
+}
+
+/// Check whether launching with `host_pubkey` against `version` would require
+/// v0.3.0+ guest host-key retirement without mutating `seed/`, and require a
+/// known previous `seed/host.pub` on any already-paired disk so host-key
+/// rotation cannot silently skip retiring the old key.
+pub fn check_image_supports_host_key(
+    instance_dir: &Path,
+    host_pubkey: &str,
+    version: &str,
+) -> Result<(), SandboxError> {
+    let seed = SandboxPaths::seed_dir_in(instance_dir);
+    let prev_host =
+        read_optional_seed_file(&seed.join("host.pub"))?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let paired = path_exists_or_inaccessible(&instance_dir.join("identity.json"))
+        || path_exists_or_inaccessible(&instance_dir.join("state.json"));
+    if paired && prev_host.is_none() {
+        return Err(SandboxError::RecoveryRequired(
+            "existing paired sandbox disk is missing seed/host.pub; cannot verify whether the host device key rotated — run Reset disk to recreate safely".into(),
+        ));
+    }
+    if base_image_supports_key_retirement(version) {
+        return Ok(());
+    }
+    verify_image_supports_seed_keys(&seed, version)?;
+    if prev_host.as_deref().is_some_and(|p| p != host_pubkey.trim()) {
+        Err(rotated_key_image_error(version))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn verify_image_supports_seed_keys(seed: &Path, version: &str) -> Result<(), SandboxError> {
+    let has_retired = read_optional_seed_file(&seed.join("retired-hosts.pub"))?
+        .is_some_and(|s| s.lines().any(|l| !l.trim().is_empty()));
+    if has_retired && !base_image_supports_key_retirement(version) {
+        Err(rotated_key_image_error(version))
+    } else {
+        Ok(())
+    }
+}
+
+fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), SandboxError> {
+    let prev = read_optional_seed_file(&seed.join("host.pub"))?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let retired_path = seed.join("retired-hosts.pub");
+    let mut retired: Vec<String> = read_optional_seed_file(&retired_path)?
+        .map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    if let Some(old) = prev
+        && old != new_key
+        && !retired.iter().any(|k| k == &old)
+    {
+        retired.push(old);
+    }
+    retired.retain(|k| k != new_key);
+    if !retired.is_empty() {
+        atomic_write_private(&retired_path, format!("{}\n", retired.join("\n")).as_bytes())?;
+    }
+    Ok(())
+}
+
+fn read_optional_seed_file(path: &Path) -> Result<Option<String>, SandboxError> {
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SandboxError::Io(format!("read {}: {e}", path.display()))),
+    }
+}
+
+fn path_exists_or_inaccessible(path: &Path) -> bool {
+    !matches!(fs::metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn rotated_key_image_error(version: &str) -> SandboxError {
+    SandboxError::Config(format!(
+        "host device key was rotated, which requires sandbox base image 0.3.0+ to retire the old key (installed: {version}); run Repair image or Reset disk"
+    ))
+}
+
+fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Result<(), SandboxError> {
+    let staged_daemon = seed.join("yori-linux-aarch64");
+    if let Some(src) = daemon_bin.filter(|p| p.is_file()) {
+        let tmp = seed.join("yori-linux-aarch64.tmp");
+        fs::copy(src, &tmp).map_err(|e| SandboxError::Io(format!("stage linux daemon binary: {e}")))?;
+        #[cfg(unix)]
+        let _ = fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755));
+        fs::rename(&tmp, &staged_daemon).map_err(|e| SandboxError::Io(format!("publish linux daemon binary: {e}")))?;
+    } else if staged_daemon.exists() {
+        let _ = fs::remove_file(&staged_daemon);
+    }
+    Ok(())
+}

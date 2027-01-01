@@ -234,13 +234,21 @@ pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths
 }
 
 /// True when any active or orphaned generation directory currently holds `disk.img`
-/// (or when generation discovery cannot read the instance root, failing closed).
+/// (or when metadata inspection fails with a non-NotFound error, failing closed).
 pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
-    if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| SandboxPaths::disk_image_in(&d).is_file()) {
+    if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| disk_exists_or_inaccessible(&d)) {
         return true;
     }
     match try_find_existing_generations(&paths.instance_root()) {
-        Ok(gens) => gens.into_iter().any(|g| SandboxPaths::disk_image_in(&paths.generation_dir(g)).is_file()),
+        Ok(gens) => gens.into_iter().any(|g| disk_exists_or_inaccessible(&paths.generation_dir(g))),
+        Err(_) => true,
+    }
+}
+
+fn disk_exists_or_inaccessible(dir: &Path) -> bool {
+    match fs::metadata(SandboxPaths::disk_image_in(dir)) {
+        Ok(m) => m.is_file(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(_) => true,
     }
 }

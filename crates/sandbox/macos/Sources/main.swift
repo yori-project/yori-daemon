@@ -158,7 +158,9 @@ struct YoriVmMain {
         198.51.100/24      link#18            UCS                 utun4
         203.0.113.42       100.64.0.1         UGHS                utun4
         """
-        let vpnFilter = IpFilter(hostSubnets: IpFilter.parseRoutedSubnets(netstatOutput: sampleRoutes, vpnInterfaces: ["utun4"]))
+        let parsedVpn = IpFilter.parseRoutedSubnets(netstatOutput: sampleRoutes, vpnInterfaces: ["utun4"])
+        check(parsedVpn != nil, "valid netstat table must parse")
+        let vpnFilter = IpFilter(hostSubnets: parsedVpn)
         check(vpnFilter.isBlocked(0xC633_6409), "split-tunnel VPN /24 route must be blocked")
         check(vpnFilter.isBlocked(0xCB00_712A), "split-tunnel VPN /32 host route must be blocked")
         check(!vpnFilter.isBlocked(0x0101_0101), "public internet must remain reachable under split-default routes")
@@ -171,10 +173,15 @@ struct YoriVmMain {
         128.0/1            100.64.0.1         UGSc                utun5
         44.0/6             192.168.1.2        UGSc                  en0
         """
-        let strictFilter = IpFilter(hostSubnets: IpFilter.parseRoutedSubnets(netstatOutput: singleHalfRoutes, vpnInterfaces: ["utun5"]))
+        let parsedStrict = IpFilter.parseRoutedSubnets(netstatOutput: singleHalfRoutes, vpnInterfaces: ["utun5"])
+        check(parsedStrict != nil, "valid strict netstat table must parse")
+        let strictFilter = IpFilter(hostSubnets: parsedStrict)
         check(strictFilter.isBlocked(0x8001_0203), "unpaired VPN /1 route must be blocked")
         check(strictFilter.isBlocked(0x2C01_0203), "non-VPN static /6 route must be blocked")
         check(!strictFilter.isBlocked(0x0101_0101), "unrelated public internet must remain reachable")
+        check(IpFilter.parseRoutedSubnets(netstatOutput: "no header here\n", vpnInterfaces: []) == nil, "missing netstat header must fail closed")
+        let badRow = "Destination Gateway Flags Netif\n192.168.1&0xff00ff00 10.0.0.1 UGS utun4\n"
+        check(IpFilter.parseRoutedSubnets(netstatOutput: badRow, vpnInterfaces: []) == nil, "unparseable active route must fail closed")
 
         check(DnsProxy.maxUdpReplyBytes == 1472, "UDP DNS truncation threshold must fit 1500-byte NIC MTU")
         let dnsSynAck = TcpWire.buildSynAckSegment(

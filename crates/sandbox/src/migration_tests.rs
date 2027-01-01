@@ -313,3 +313,35 @@ fn unreadable_legacy_config_dir_still_allows_readonly_inspect_and_surfaces_probl
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn paired_legacy_disk_without_seed_host_pub_requires_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-sb-missing-host-pub-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let inst = root.join("gen-1");
+    fs::create_dir_all(&inst).unwrap();
+    fs::write(inst.join("disk.img"), b"paired").unwrap();
+    fs::write(inst.join("state.json"), b"{\"public_key\":\"k\",\"fingerprint\":\"f\"}").unwrap();
+    let err = crate::image::check_image_supports_host_key(&inst, "new-host-key", "0.2.6")
+        .expect_err("paired disk without seed/host.pub must require recovery");
+    assert!(matches!(err, SandboxError::RecoveryRequired(_)));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_generation_dir_fails_closed_as_existing_disk() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-unreadable-disk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    let gen1 = yori_home.join("sandbox/instances/default/gen-1");
+    fs::create_dir_all(&gen1).unwrap();
+    fs::write(gen1.join("disk.img"), b"existing").unwrap();
+    fs::set_permissions(&gen1, fs::Permissions::from_mode(0o000)).unwrap();
+    let paths = SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
+    let has_disk = crate::instance::has_existing_disk(&paths, None);
+    let _ = fs::set_permissions(&gen1, fs::Permissions::from_mode(0o755));
+    assert!(has_disk, "unreadable generation dir must fail closed as existing disk");
+    let _ = fs::remove_dir_all(&root);
+}

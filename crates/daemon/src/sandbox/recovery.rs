@@ -137,6 +137,7 @@ impl Daemon {
         let Some(key) = key else { return };
         let _one = self.trust.changing.lock().await;
         self.identity.block_sandbox_key(Some(key));
+        self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
         self.warn_if_legacy_sandbox_has_host_grant(&key);
         if !is_legacy {
             return;
@@ -151,7 +152,6 @@ impl Daemon {
         if !has_entry {
             return;
         }
-        self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
         if !already_sandbox && !loopback_only {
             let hex = key.fingerprint().hex();
             let mut s = self.sandbox.state.lock().unwrap();

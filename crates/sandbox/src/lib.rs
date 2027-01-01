@@ -24,6 +24,7 @@ pub mod protocol;
 pub mod provider;
 mod reset;
 pub mod resources;
+mod seed;
 pub mod windows;
 
 pub use config::{

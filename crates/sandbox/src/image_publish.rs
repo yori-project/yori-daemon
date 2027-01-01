@@ -1,11 +1,64 @@
-//! Safe atomic publication and crash recovery for signed sandbox base images.
+//! Safe atomic publication, cache locking, and crash recovery for signed sandbox base images.
 
 use crate::image::{BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageStatus, inspect_base_image};
 use crate::provider::SandboxError;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const STAGING_PREFIX: &str = ".staging-image-";
+
+/// Exclusive advisory lock scoped to an image cache directory (`<parent>/.yori-image.lock`)
+/// so separate daemons sharing `YORI_SANDBOX_IMAGE_DIR` serialize downloads and recovery.
+pub(crate) struct ImageCacheLock {
+    _file: File,
+}
+
+pub(crate) fn acquire_image_cache_lock(image_dir: &Path) -> Result<ImageCacheLock, SandboxError> {
+    let parent = image_dir.parent().unwrap_or(image_dir);
+    fs::create_dir_all(parent).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", parent.display())))?;
+    let lock_path = parent.join(".yori-image.lock");
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&lock_path).map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(SandboxError::Io(format!("lock {}: {err}", lock_path.display())));
+        }
+    }
+    Ok(ImageCacheLock { _file: file })
+}
+
+/// Create a new exclusive staging directory under `parent` without ever
+/// deleting or reusing an existing directory owned by something else.
+pub(crate) fn create_unique_staging_dir(parent: &Path, _lock: &ImageCacheLock) -> Result<PathBuf, SandboxError> {
+    let pid = std::process::id();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    for attempt in 0u32..1024 {
+        let candidate = parent.join(format!("{STAGING_PREFIX}{pid}-{nanos}-{attempt}"));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(SandboxError::Io(format!("create staging dir {}: {e}", candidate.display()))),
+        }
+    }
+    Err(SandboxError::Io("exhausted unique staging directory names".into()))
+}
 
 /// Verify `dir` (if present) is a regular directory containing only known Yori
 /// base-image regular files so we never overwrite or delete custom user data.
@@ -34,10 +87,9 @@ pub(crate) fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxEr
 
 /// Restore a verified base image directory if a previous repair crashed between
 /// moving the old image to `<name>.yori-prev` and renaming staging into place,
-/// and reclaim any verified abandoned `.staging-image-<pid>` directories left
-/// behind by earlier crashed downloads. Must be called under `instance_lock`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn recover_interrupted_image_publish(image_dir: &Path) {
+/// and reclaim verified abandoned `.staging-image-*` directories while holding
+/// the image-cache lock.
+pub(crate) fn recover_interrupted_image_publish(image_dir: &Path, _lock: &ImageCacheLock) {
     restore_interrupted_backup(image_dir);
     cleanup_abandoned_staging_dirs(image_dir, None);
 }
@@ -67,9 +119,9 @@ fn cleanup_abandoned_staging_dirs(image_dir: &Path, keep: Option<&Path>) {
 }
 
 fn is_staging_dir_name(name: &std::ffi::OsStr) -> bool {
-    name.to_str()
-        .and_then(|s| s.strip_prefix(STAGING_PREFIX))
-        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+    name.to_str().and_then(|s| s.strip_prefix(STAGING_PREFIX)).is_some_and(|rest| {
+        !rest.is_empty() && rest.split('-').all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 fn image_backup_path(image_dir: &Path) -> PathBuf {
@@ -77,7 +129,11 @@ fn image_backup_path(image_dir: &Path) -> PathBuf {
     image_dir.with_file_name(format!("{name}.yori-prev"))
 }
 
-pub(crate) fn publish_staging_dir(staging: &Path, image_dir: &Path) -> Result<BaseImageLayout, SandboxError> {
+pub(crate) fn publish_staging_dir(
+    staging: &Path,
+    image_dir: &Path,
+    _lock: &ImageCacheLock,
+) -> Result<BaseImageLayout, SandboxError> {
     restore_interrupted_backup(image_dir);
     let backup = image_backup_path(image_dir);
     let had_existing = move_existing_image_to_backup(image_dir, &backup)?;

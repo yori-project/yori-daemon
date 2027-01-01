@@ -2,7 +2,7 @@
 
 use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
-use crate::download::{download_signed_image_cancellable, recover_interrupted_image_publish};
+use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
@@ -276,7 +276,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
                 if let Some(dir) = state.active_dir(&self.paths) {
                     stop_supervisor_in(&dir, CONTROL_TIMEOUT)?;
                 }
-                for gen_id in crate::reset::stop_extra_generations(&state, &self.paths) {
+                for gen_id in crate::reset::stop_extra_generations(&state, &self.paths)? {
                     stop_supervisor_in(&self.paths.generation_dir(gen_id), CONTROL_TIMEOUT)?;
                 }
                 Ok(SandboxStatus::off())
@@ -302,9 +302,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        let image_dir = self.paths.image_dir();
-        recover_interrupted_image_publish(&image_dir);
-        download_signed_image_cancellable(&image_dir, &self.cancelled, on_progress)?;
+        download_signed_image_cancellable(&self.paths.image_dir(), &self.cancelled, on_progress)?;
         Ok(self.status())
     }
     fn clone_project(

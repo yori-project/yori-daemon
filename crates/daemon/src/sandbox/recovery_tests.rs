@@ -53,14 +53,14 @@ fn fenced_reset_for_gen1_never_sweeps_unconfirmed_gen2_orphan() {
     super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
     let committed = mgr.active_state().unwrap();
     assert!(
-        yori_sandbox::stop_extra_generations(&committed, &paths).is_empty(),
+        yori_sandbox::stop_extra_generations(&committed, &paths).unwrap().is_empty(),
         "fenced Resetting intent must not stop unconfirmed gen-2"
     );
     mgr.wipe_stopped_generation(Some(1)).unwrap();
     assert!(!paths.generation_dir(1).exists(), "confirmed gen-1 must be wiped");
     assert!(paths.generation_dir(2).join("disk.img").is_file(), "unconfirmed gen-2 must survive");
     let after = mgr.active_state().unwrap();
-    assert_eq!(yori_sandbox::stop_extra_generations(&after, &paths), vec![2]);
+    assert_eq!(yori_sandbox::stop_extra_generations(&after, &paths).unwrap(), vec![2]);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -99,6 +99,15 @@ async fn legacy_sandbox_key_is_blocked_even_when_legacy_config_is_malformed() {
     assert!(mgr.active_state().is_err(), "malformed legacy config fails active_state");
     daemon.reconcile_legacy_sandbox_classification(&mgr).await;
     assert!(daemon.identity.trusted(&sb_key).is_none(), "legacy key must still be blocked despite malformed config");
+    assert!(
+        daemon.sandbox_tracks_legacy_key(&sb_key),
+        "persisted legacy sandbox key must stay classified in memory even without an outbound machine entry"
+    );
+    let err = daemon
+        .write_trust(move |t| t.add_machine(sb_key, "sneaky", &["10.0.0.5:4710".into()], Gives::Owner, 1).map(|_| ()))
+        .await
+        .expect_err("persisted sandbox key must not be added as an ordinary non-loopback machine");
+    assert!(err.to_string().contains("ordinary machines"));
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -183,8 +183,9 @@ struct IpFilter: Equatable {
     /// Parse macOS `netstat -rn -f inet` output for active VPN-routed and
     /// non-default static IPv4 destinations, exempting only complementary
     /// full-tunnel split-default pairs (`0.0.0.0/1` + `128.0.0.0/1` on the same
-    /// interface).
-    static func parseRoutedSubnets(netstatOutput: String, vpnInterfaces _: Set<String>) -> [Subnet] {
+    /// interface). Returns `nil` when the routing table cannot be parsed so
+    /// callers fail closed.
+    static func parseRoutedSubnets(netstatOutput: String, vpnInterfaces _: Set<String>) -> [Subnet]? {
         var routes: [(network: UInt32, mask: UInt32, prefix: Int, iface: String)] = []
         var halfMaskByIface: [String: UInt8] = [:]
         var inTable = false
@@ -195,14 +196,22 @@ struct IpFilter: Equatable {
                 inTable = true
                 continue
             }
-            guard inTable, let route = parseRouteRow(parts) else { continue }
-            if route.prefix == 1 {
-                let net = route.network & route.mask
-                if net == 0x0000_0000 { halfMaskByIface[route.iface, default: 0] |= 1 }
-                if net == 0x8000_0000 { halfMaskByIface[route.iface, default: 0] |= 2 }
+            guard inTable else { continue }
+            switch parseRouteRow(parts) {
+            case .skip:
+                continue
+            case .invalid:
+                return nil
+            case .route(let network, let mask, let prefix, let iface):
+                if prefix == 1 {
+                    let net = network & mask
+                    if net == 0x0000_0000 { halfMaskByIface[iface, default: 0] |= 1 }
+                    if net == 0x8000_0000 { halfMaskByIface[iface, default: 0] |= 2 }
+                }
+                routes.append((network, mask, prefix, iface))
             }
-            routes.append(route)
         }
+        guard inTable else { return nil }
         return routes.compactMap { route in
             if route.prefix == 1 && halfMaskByIface[route.iface] == 3 {
                 return nil
@@ -211,16 +220,22 @@ struct IpFilter: Equatable {
         }
     }
 
-    private static func parseRouteRow(_ parts: [Substring]) -> (network: UInt32, mask: UInt32, prefix: Int, iface: String)? {
-        guard parts.count >= 4 else { return nil }
+    private enum RouteRowResult {
+        case skip
+        case route(network: UInt32, mask: UInt32, prefix: Int, iface: String)
+        case invalid
+    }
+
+    private static func parseRouteRow(_ parts: [Substring]) -> RouteRowResult {
+        guard parts.count >= 4 else { return .invalid }
         let dst = String(parts[0])
         let flags = String(parts[2])
         let iface = String(parts[3])
         if dst == "default" || !flags.contains("U") || flags.contains("R") || flags.contains("B") {
-            return nil
+            return .skip
         }
-        guard let (network, mask, prefix) = parseNetstatDestination(dst) else { return nil }
-        return (network, mask, prefix, iface)
+        guard let (network, mask, prefix) = parseNetstatDestination(dst) else { return .invalid }
+        return .route(network: network, mask: mask, prefix: prefix, iface: iface)
     }
 
     private static func parseNetstatDestination(_ dst: String) -> (UInt32, UInt32, Int)? {

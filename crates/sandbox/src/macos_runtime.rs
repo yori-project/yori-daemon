@@ -2,7 +2,7 @@
 //! helpers shared by the macOS virtualization provider.
 
 use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
-use crate::download::{download_signed_image_cancellable, recover_interrupted_image_publish};
+use crate::download::{acquire_image_cache_lock, download_signed_image_locked, recover_interrupted_image_publish};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
 use crate::image::{
     BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, boot_config_hash,
@@ -59,7 +59,7 @@ pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdenti
     crate::image::create_private_dir(input.dir)?;
     create_config_if_absent(&input.paths.config_file(), input.config)?;
     let seed_dir = SandboxPaths::seed_dir_in(input.dir);
-    crate::image::check_image_supports_host_key(&seed_dir, &host.public_key, &input.image.version)?;
+    crate::image::check_image_supports_host_key(input.dir, &host.public_key, &input.image.version)?;
     let disk = SandboxPaths::disk_image_in(input.dir);
     crate::image::ensure_instance_disk(&input.image.rootfs, &disk, input.config.disk_gib)?;
     crate::image::stage_seed_dir_in(&seed_dir, input.config, host)?;
@@ -133,7 +133,8 @@ pub(crate) fn resolve_base_image(
     on_progress: &mut dyn FnMut(SandboxProgress),
 ) -> Result<BaseImageLayout, SandboxError> {
     let image_dir = paths.image_dir();
-    recover_interrupted_image_publish(&image_dir);
+    let img_lock = acquire_image_cache_lock(&image_dir)?;
+    recover_interrupted_image_publish(&image_dir, &img_lock);
     match inspect_base_image(&image_dir) {
         ImageStatus::Ready(layout) if base_image_is_current(&layout.version) || allow_unsigned_dev_images() => {
             return Ok(layout);
@@ -147,7 +148,7 @@ pub(crate) fn resolve_base_image(
     {
         return Ok(layout);
     }
-    download_signed_image_cancellable(&image_dir, cancelled, on_progress)
+    download_signed_image_locked(&image_dir, cancelled, on_progress, &img_lock)
 }
 
 pub(crate) fn canonicalize_and_validate_mounts(

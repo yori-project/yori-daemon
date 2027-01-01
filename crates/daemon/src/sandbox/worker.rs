@@ -302,11 +302,7 @@ impl Daemon {
         tokio::task::spawn_blocking(move || -> Result<()> {
             let active = m.inspect_active_state()?;
             if let Some(dir) = active.active_dir(m.paths()) {
-                yori_sandbox::image::check_image_supports_host_key(
-                    &yori_sandbox::SandboxPaths::seed_dir_in(&dir),
-                    &host_pub,
-                    &version,
-                )?;
+                yori_sandbox::image::check_image_supports_host_key(&dir, &host_pub, &version)?;
             }
             Ok(())
         })
