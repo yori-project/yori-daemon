@@ -41,8 +41,9 @@ impl Daemon {
             ),
             None => proto::Gives::Sessions(Vec::new()),
         };
-        let is_sandbox =
-            m.is_sandbox || self.sandbox_tracks_legacy_key(&m.key) || self.identity.is_blocked_sandbox_key(&m.key);
+        let is_sandbox = m.is_sandbox
+            || self.sandbox_tracks_legacy_key(&m.key)
+            || self.identity.is_in_memory_blocked_sandbox_key(&m.key);
         let mut effective;
         let m = if is_sandbox && !m.is_sandbox {
             effective = m.clone();

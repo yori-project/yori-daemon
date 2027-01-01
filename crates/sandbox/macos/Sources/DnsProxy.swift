@@ -11,7 +11,8 @@ final class DnsProxy: @unchecked Sendable {
     private static let maxTcpQueryBytes = 4096
     static let maxTcpIncomingBytes = maxTcpQueryBytes * 4
     static let maxUdpReplyBytes = LanFilterNet.virtualNicMtu - 28 // 1500 MTU - 20 IPv4 - 8 UDP
-    private static let maxTcpReplyBytes = 65_535; private static let maxTcpSendBufBytes = 128 * 1024
+    private static let maxTcpReplyBytes = 65_535; private static let maxFramedTcpReplyBytes = maxTcpReplyBytes + 2
+    private static let maxTcpSendBufBytes = 128 * 1024
     private static let tcpSessionTimeout: TimeInterval = 5.0; private static let tcpRtoSeconds: TimeInterval = 0.25
 
     private let queue: DispatchQueue
@@ -180,12 +181,16 @@ final class DnsProxy: @unchecked Sendable {
         if Int(Int32(bitPattern: session.hostNextSeq &- session.hostUnackedSeq)) < 0 { session.hostNextSeq = session.hostUnackedSeq }
         if session.finSent && session.sendBuf.isEmpty && ack == session.hostNextSeq { removeSession(guestPort); return }
         flushTcpSend(session: session, ep: ep)
-        if session.sendBuf.count < Self.maxTcpSendBufBytes { maybeDispatchTcpQuery(session: session, ep: ep) }
+        if canDispatchTcpQuery(session) { maybeDispatchTcpQuery(session: session, ep: ep) }
         maybeFinishGracefully(session: session, ep: ep)
     }
 
+    private func canDispatchTcpQuery(_ session: TcpDnsSession) -> Bool {
+        session.sendBuf.count + Self.maxFramedTcpReplyBytes <= Self.maxTcpSendBufBytes
+    }
+
     private func maybeDispatchTcpQuery(session: TcpDnsSession, ep: TcpSegmentEndpoints) {
-        guard !session.queryInFlight, session.sendBuf.count < Self.maxTcpSendBufBytes, session.incoming.count >= 2 else {
+        guard !session.queryInFlight, canDispatchTcpQuery(session), session.incoming.count >= 2 else {
             return
         }
         let header = TcpWire.sliceData(session.incoming, offset: 0, length: 2)
@@ -237,7 +242,7 @@ final class DnsProxy: @unchecked Sendable {
             flushTcpSend(session: session, ep: ep)
         }
         session.queryInFlight = false
-        if session.incoming.count >= 2 && session.sendBuf.count < Self.maxTcpSendBufBytes {
+        if session.incoming.count >= 2 && canDispatchTcpQuery(session) {
             maybeDispatchTcpQuery(session: session, ep: ep)
         } else {
             maybeFinishGracefully(session: session, ep: ep)

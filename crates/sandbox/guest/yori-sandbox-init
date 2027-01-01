@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimal PID-1 init for Yori's Linux ARM64 sandbox VM."""
 
-import ctypes, json, os, pwd, resource, selectors, shutil, signal, subprocess, sys, threading, time
+import ctypes, json, os, pwd, selectors, shutil, signal, subprocess, sys, threading, time
 import yori_sandbox_vsock as vsock
 
 SEED_DIR, YORI_USER, YORI_HOME = "/mnt/yori-seed", "yori", "/home/yori/.yori"
@@ -78,12 +78,7 @@ def setup_rosetta(enabled: bool) -> None:
             log(f"rosetta binfmt skipped: {exc}")
 
 
-def install_yori_binary(
-    seed_dir: str,
-    user_home: str,
-    legacy_bin: str,
-    owner: tuple[int, int] | None = None,
-) -> str:
+def install_yori_binary(seed_dir: str, user_home: str, legacy_bin: str, owner: tuple[int, int] | None = None) -> str:
     """Install or migrate the guest `yori` binary into `<user_home>/.local/bin/yori`
     owned by the `yori` user so in-guest `yori update` passes install-folder checks
     and has write permission to replace itself. Keeps `legacy_bin` as a symlink."""
@@ -180,7 +175,12 @@ def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: floa
     if timed_out or abort_err is not None:
         _kill_process_group(proc); proc.wait()
         return subprocess.CompletedProcess(args, 124 if timed_out else 1, "", "guest command timed out" if timed_out else abort_err)
-    proc.wait()
+    rem = None if deadline is None else max(0.0, deadline - time.monotonic())
+    try:
+        proc.wait(timeout=rem)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc); proc.wait()
+        return subprocess.CompletedProcess(args, 124, "", "guest command timed out")
     return subprocess.CompletedProcess(args, proc.returncode, "", err_buf.decode("utf-8", errors="replace"))
 
 
@@ -188,15 +188,15 @@ def _decode_os_output(data: bytes | str | None) -> str:
     return "" if not data else (data.decode("utf-8", errors="surrogateescape") if isinstance(data, bytes) else data)
 
 
-def _child_setup(cwd_fd: int | None, fsize_limit: int | None):
-    if cwd_fd is None and fsize_limit is None: return None
-    def setup() -> None:
-        if cwd_fd is not None: os.fchdir(cwd_fd); os.close(cwd_fd)
-        if fsize_limit is not None:
-            limit = max(0, int(fsize_limit))
-            signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
-            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-    return setup
+_EXEC_WRAPPER = "import os,resource,signal,sys;fd,lim=int(sys.argv[1]),int(sys.argv[2]);fd>=0 and (os.fchdir(fd),os.close(fd));lim>=0 and (signal.signal(signal.SIGXFSZ,signal.SIG_DFL),resource.setrlimit(resource.RLIMIT_FSIZE,(lim,lim)));os.execvp(sys.argv[3],sys.argv[3:])"
+
+
+def _wrap_child_exec(args: list[str], cwd_fd: int | None, fsize_limit: int | None) -> list[str]:
+    if cwd_fd is None and fsize_limit is None:
+        return args
+    fd_arg = str(cwd_fd) if cwd_fd is not None else "-1"
+    lim_arg = str(max(0, int(fsize_limit))) if fsize_limit is not None else "-1"
+    return [sys.executable, "-B", "-S", "-c", _EXEC_WRAPPER, fd_arg, lim_arg, *args]
 
 
 def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = None, opts: dict | None = None) -> subprocess.CompletedProcess:
@@ -209,10 +209,10 @@ def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = 
     try:
         stdin = subprocess.PIPE if input_bytes is not None else None
         pipe = subprocess.PIPE if (capture or on_line is not None) else None
+        spawn_args = _wrap_child_exec(args, cwd_fd, fsize_limit)
         proc = subprocess.Popen(
-            args, cwd=pw.pw_dir, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], start_new_session=True,
-            stdin=stdin, stdout=pipe, stderr=pipe, text=False, preexec_fn=_child_setup(cwd_fd, fsize_limit),
-            pass_fds=(cwd_fd,) if cwd_fd is not None else (),
+            spawn_args, cwd=pw.pw_dir, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], start_new_session=True,
+            stdin=stdin, stdout=pipe, stderr=pipe, text=False, pass_fds=(cwd_fd,) if cwd_fd is not None else (),
         )
         if on_line is not None: return _communicate_streamed(proc, args, timeout, on_line, sep=o.get("sep", b"\n"))
         try:

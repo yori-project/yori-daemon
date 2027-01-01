@@ -72,10 +72,16 @@ impl super::Identity {
         }
     }
 
+    /// Whether `key` is in the in-memory blocked sandbox set (lock-free with
+    /// respect to the trust store, safe to call while holding `self.store`).
+    pub(crate) fn is_in_memory_blocked_sandbox_key(&self, key: &PublicKey) -> bool {
+        self.blocked_sandbox_keys.lock().unwrap().contains(key)
+    }
+
     /// Whether `key` is blocked from host authorization as a managed sandbox
     /// key (either persisted as `is_sandbox` in `trust.json` or blocked in memory).
     pub fn is_blocked_sandbox_key(&self, key: &PublicKey) -> bool {
-        if self.blocked_sandbox_keys.lock().unwrap().contains(key) {
+        if self.is_in_memory_blocked_sandbox_key(key) {
             return true;
         }
         self.read(|t| t.machine(key).is_some_and(|m| m.is_sandbox)).unwrap_or(false)

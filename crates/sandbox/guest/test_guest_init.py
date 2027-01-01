@@ -154,17 +154,15 @@ def _run_local_cmd(cmd, capture=True, timeout=None, opts=None):
     import subprocess
     o = opts or {}
     cwd_fd, fsize_limit, on_line, input_bytes = o.get("cwd_fd"), o.get("fsize_limit"), o.get("on_line"), o.get("input_bytes")
-    setup = init_mod._child_setup(cwd_fd, fsize_limit)
+    spawn_args = init_mod._wrap_child_exec(cmd, cwd_fd, fsize_limit)
     pass_fds = (cwd_fd,) if cwd_fd is not None else ()
     if on_line is not None:
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-            preexec_fn=setup, pass_fds=pass_fds,
+            spawn_args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, pass_fds=pass_fds,
         )
         return init_mod._communicate_streamed(proc, cmd, timeout, on_line, sep=o.get("sep", b"\n"))
     res = subprocess.run(
-        cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout,
-        preexec_fn=setup, pass_fds=pass_fds,
+        spawn_args, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout, pass_fds=pass_fds,
     )
     return subprocess.CompletedProcess(
         cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
@@ -821,6 +819,18 @@ class StagedArchiveCloneTests(unittest.TestCase):
             ok_res = vsock._clone_git_bundle(asym_bundle, ok_dest, _run_local_cmd, opts=vsock.CloneOptions(max_expanded=90_000))
             self.assertTrue(ok_res["ok"], ok_res)
             self.assertTrue(os.path.isfile(os.path.join(ok_dest, "big.txt")))
+
+    def test_communicate_streamed_enforces_deadline_after_pipes_close(self):
+        import subprocess, sys, time
+
+        script = "import os, time; os.close(1); os.close(2); time.sleep(0.8)"
+        proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        t0 = time.monotonic()
+        res = init_mod._communicate_streamed(proc, ["sleep"], 0.1, lambda _line: None)
+        elapsed = time.monotonic() - t0
+        self.assertEqual(res.returncode, 124, f"expected timeout 124, got {res}")
+        self.assertIn("timed out", res.stderr)
+        self.assertLess(elapsed, 0.5, f"deadline was not enforced after pipe EOF (took {elapsed:.2f}s)")
 
 
 if __name__ == "__main__":
