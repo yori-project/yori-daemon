@@ -181,25 +181,6 @@ impl Daemon {
         }
     }
 
-    pub(super) fn clear_resolved_host_grant_conflict(&self) {
-        let Some(k) = self.sandbox.state.lock().unwrap().host_grant_warning_key else { return };
-        if !self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false) {
-            return;
-        }
-        let mut s = self.sandbox.state.lock().unwrap();
-        s.migration_problems.retain(|p| !p.contains("host device or session-member"));
-        s.host_grant_warning_key = None;
-        if s.auth_failure
-            .as_ref()
-            .is_some_and(|(_, m)| m.contains("collides with an existing trusted device or member"))
-        {
-            (s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None);
-            if s.live.phase == SandboxPhase::IdentityMismatch {
-                s.live.phase = SandboxPhase::Authenticating;
-            }
-        }
-    }
-
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
         let active_matches = self.validate_reset_recovery(mgr, &reset)?;
         let ResetRecovery { active, generation, public_key: key, extra_keys, reset_op, .. } = reset;

@@ -308,11 +308,7 @@ impl Daemon {
     }
 
     pub(crate) fn invalidate_sandbox_auth_for_key(&self, key: &PublicKey) {
-        let mut s = self.sandbox.state.lock().unwrap();
-        if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key) {
-            s.authenticated = None;
-            s.lifecycle_rev += 1;
-        }
+        self.clear_sandbox_auth_and_machine_collision(key);
     }
 
     /// Clear cached sandbox authentication immediately on host key rotation (`yori key --new`).

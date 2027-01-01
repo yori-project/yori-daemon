@@ -1,7 +1,8 @@
 //! Durable reset-intent planning and execution for the daemon sandbox supervisor.
 
-pub(super) use super::op_state::{persist_operation_outcome, persist_operation_reservation};
-use super::trust::persisted_key;
+pub(super) use super::op_state::{
+    ActionScope, persist_operation_outcome, persist_operation_reservation, resolve_primary_reset_key,
+};
 use crate::Daemon;
 use anyhow::{Result, bail};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ pub(super) fn reset_generation_matches(active: &ActiveState, expected: Option<u6
 pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<ActiveState> {
     let gens = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
     let max_gen = gens.last().copied().unwrap_or(0);
+    let legacy_config_pending = yori_sandbox::instance::has_pending_legacy_config(mgr.paths()).unwrap_or(true);
     if let Some(legacy_dir) = yori_sandbox::instance::detect_legacy_instance_with_lock(mgr.paths())? {
         let legacy_key = yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()).map(|k| k.to_string());
         let extra_public_keys: Vec<String> =
@@ -30,6 +32,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
             next_generation: max_gen.max(1).saturating_add(1),
             active_generation: Some(1),
             legacy_dir: Some(legacy_dir),
+            legacy_config_pending,
             intent: Some(LifecycleIntent::Resetting {
                 generation: 1,
                 public_key: legacy_key,
@@ -47,6 +50,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
     Ok(ActiveState {
         next_generation: max_gen.saturating_add(1).max(1),
         active_generation: None,
+        legacy_config_pending,
         intent: gens.last().copied().map(|g| LifecycleIntent::Resetting {
             generation: g,
             public_key: primary_key,
@@ -69,15 +73,16 @@ pub(super) struct PlannedReset {
     pub preserved_has_unidentified: bool,
 }
 
-pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
+pub(super) fn plan_reset_intent(mgr: &SandboxManager, scope: ActionScope) -> Result<PlannedReset> {
+    scope.validate_for(yori_sandbox::OperationKind::ResetDisk)?;
     let mut active = match mgr.inspect_active_state() {
         Ok(a) => a,
         Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if !mgr.paths().active_state_file().exists() => {
-            return plan_missing_metadata_reset(mgr, expected_generation);
+            return plan_missing_metadata_reset(mgr, scope);
         }
         Err(err) => return Err(anyhow::Error::from(err)),
     };
-    if !reset_generation_matches(&active, expected_generation) {
+    if !reset_generation_matches(&active, scope.expected_generation) {
         bail!("sandbox generation changed; refresh and retry Reset disk");
     }
     if !mgr.is_supported() {
@@ -93,9 +98,9 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     let generation = active.active_generation;
     let is_legacy = active.legacy_dir.is_some();
     let active_native_gen = (!is_legacy).then_some(generation).flatten();
-    let primary_str = resolve_primary_reset_key(&active, mgr.paths());
+    let primary_str = resolve_primary_reset_key(&active, mgr.paths())?;
     let (extra_public_keys, sweep_generations) =
-        resolve_reset_sweep(mgr, &active, expected_generation, is_orphan_sweep, primary_str.as_deref())?;
+        resolve_reset_sweep(mgr, &active, scope.all_generations, is_orphan_sweep, primary_str.as_deref())?;
     let (preserved_keys, preserved_has_unidentified) =
         preserved_generations_scope(mgr, active_native_gen, &sweep_generations)?;
     let unidentified = (generation.is_some() && primary_str.is_none())
@@ -142,15 +147,15 @@ fn preserved_generations_scope(
     Ok((keys, has_unidentified))
 }
 
-fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
+fn plan_missing_metadata_reset(mgr: &SandboxManager, scope: ActionScope) -> Result<PlannedReset> {
     if !mgr.is_supported() {
         bail!("sandbox operation is not supported on this host");
     }
-    if expected_generation.is_some_and(|want| want != 0) {
+    if scope.expected_generation.is_some_and(|want| want != 0) {
         bail!("sandbox generation changed; refresh and retry Reset disk");
     }
     let synthetic = synthetic_recovery_reset_state(mgr)?;
-    if expected_generation.is_some() && synthetic.intent.is_some() {
+    if !scope.all_generations && synthetic.intent.is_some() {
         bail!(
             "sandbox metadata (active.json) is missing while orphaned sandbox data exists on disk; pass --all-generations to wipe every generation"
         );
@@ -181,22 +186,14 @@ fn missing_metadata_reset_keys(mgr: &SandboxManager, synthetic: &ActiveState) ->
     (keys, unidentified)
 }
 
-fn resolve_primary_reset_key(active: &ActiveState, paths: &yori_sandbox::SandboxPaths) -> Option<String> {
-    persisted_key(active, paths)
-        .ok()
-        .flatten()
-        .or_else(|| active.enrolled_public_key.as_deref().and_then(|k| yori_sandbox::parse_public_key(k).ok()))
-        .map(|k| k.to_string())
-}
-
 fn resolve_reset_sweep(
     mgr: &SandboxManager,
     active: &ActiveState,
-    expected_generation: Option<u64>,
+    all_generations: bool,
     is_orphan_sweep: bool,
     primary: Option<&str>,
 ) -> Result<(Vec<String>, Vec<u64>)> {
-    if expected_generation.is_none() {
+    if all_generations {
         let all = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
         let active_native = active.legacy_dir.is_none().then_some(active.active_generation).flatten();
         let orphans: Vec<u64> = all.into_iter().filter(|&g| active_native != Some(g)).collect();
@@ -236,21 +233,21 @@ impl Daemon {
     pub(super) async fn preflight_reset_for_reservation(
         &self,
         mgr: &Arc<SandboxManager>,
-        expected_generation: Option<u64>,
+        scope: ActionScope,
     ) -> Result<()> {
         let m = mgr.clone();
-        let mut plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
+        let mut plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, scope)).await??;
         self.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
         self.ensure_no_host_grants_for_reset(&plan.keys).await
     }
 
-    pub(super) async fn do_sandbox_reset(&self, op_id: u64, expected_generation: Option<u64>) -> Result<()> {
+    pub(super) async fn do_sandbox_reset(&self, op_id: u64, scope: ActionScope) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let mut plan = plan_reset_intent(&mgr, expected_generation)?;
+        let mut plan = plan_reset_intent(&mgr, scope)?;
         self.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
         self.ensure_no_host_grants_for_reset(&plan.keys).await?;
         let cfg_guard = self.sandbox.config_lock.lock().await;

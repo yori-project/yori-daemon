@@ -365,7 +365,7 @@ pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Ve
 
 pub use crate::migration::{
     detect_legacy_instance, detect_legacy_instance_with_lock, discover_legacy_identity_key, ensure_migrated_state,
-    inspect_active_state, pending_legacy_config_problem, validate_persisted_legacy_dir,
+    has_pending_legacy_config, inspect_active_state, pending_legacy_config_problem, validate_persisted_legacy_dir,
 };
 
 fn validate_active_counters(state: &ActiveState) -> Result<(), SandboxError> {

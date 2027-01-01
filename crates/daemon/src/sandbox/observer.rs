@@ -63,7 +63,7 @@ impl Daemon {
         {
             let before = self.sandbox_snapshot();
             self.refresh_sandbox_from(&mgr).await;
-            if !super::same_snapshot(&before, &self.sandbox_snapshot()) {
+            if !same_snapshot(&before, &self.sandbox_snapshot()) {
                 self.sandbox.tell();
             }
         }
@@ -361,6 +361,12 @@ pub(super) fn needs_background_adoption_state(s: &SandboxRuntime) -> bool {
                     s.live.phase,
                     SandboxPhase::Starting | SandboxPhase::Authenticating | SandboxPhase::SupervisorUnreachable
                 )))
+}
+
+pub(super) fn same_snapshot(a: &yori_proto::sandbox::State, b: &yori_proto::sandbox::State) -> bool {
+    let (mut a_cmp, mut b_cmp) = (a.clone(), b.clone());
+    (a_cmp.state_rev, b_cmp.state_rev) = (0, 0);
+    a_cmp == b_cmp
 }
 
 pub(super) fn endpoint_auth_key(generation: u64, ep: &SandboxEndpoint) -> String {

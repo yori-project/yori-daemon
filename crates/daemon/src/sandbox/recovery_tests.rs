@@ -49,7 +49,8 @@ fn fenced_reset_for_gen1_never_sweeps_unconfirmed_gen2_orphan() {
         paths.clone(),
         Box::new(super::reset_state_tests::StubSupportedProvider),
     );
-    let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
+    let plan =
+        super::reset_state::plan_reset_intent(&mgr, super::op_state::ActionScope::for_generation(Some(1))).unwrap();
     super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
     let committed = mgr.active_state().unwrap();
     assert!(
@@ -330,7 +331,8 @@ fn fenced_reset_retry_does_not_inherit_prior_unconditional_orphan_sweep() {
         paths.clone(),
         Box::new(super::reset_state_tests::StubSupportedProvider),
     );
-    let plan = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
+    let plan =
+        super::reset_state::plan_reset_intent(&mgr, super::op_state::ActionScope::for_generation(Some(1))).unwrap();
     assert_eq!(plan.keys, vec![key1], "fenced retry for gen 1 must not inherit gen 2's key");
     super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
     mgr.wipe_stopped_generation(Some(1)).unwrap();
@@ -411,9 +413,11 @@ fn legacy_all_generations_reset_includes_same_numbered_native_gen_1() {
     let mgr =
         yori_sandbox::SandboxManager::with_provider(paths, Box::new(super::reset_state_tests::StubSupportedProvider));
 
-    let scoped = super::reset_state::plan_reset_intent(&mgr, Some(1)).unwrap();
+    let scoped =
+        super::reset_state::plan_reset_intent(&mgr, super::op_state::ActionScope::for_generation(Some(1))).unwrap();
     assert_eq!(scoped.preserved_keys, vec![native_key], "scoped legacy reset preserves native gen-1 key");
-    let unscoped = super::reset_state::plan_reset_intent(&mgr, None).unwrap();
+    let unscoped =
+        super::reset_state::plan_reset_intent(&mgr, super::op_state::ActionScope::all_generations()).unwrap();
     assert!(unscoped.preserved_keys.is_empty());
     assert!(matches!(
         unscoped.state_to_commit.unwrap().intent,

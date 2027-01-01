@@ -3,6 +3,7 @@
 //! recovery.
 
 use super::config_rpc::ProgressRelay;
+use super::op_state::ActionScope;
 use super::reset_state::{persist_operation_outcome, persist_operation_reservation};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
@@ -19,20 +20,21 @@ impl Daemon {
         &self,
         mgr: &Arc<SandboxManager>,
         kind: OperationKind,
-        expected_generation: Option<u64>,
+        scope: ActionScope,
     ) -> Result<u64> {
+        scope.validate_for(kind)?;
         let op_id = self.next_operation_id_unchecked()?;
         if kind == OperationKind::ResetDisk {
-            self.preflight_reset_for_reservation(mgr, expected_generation).await?;
+            self.preflight_reset_for_reservation(mgr, scope).await?;
         }
         let committed = {
             let _cfg_guard = self.sandbox.config_lock.lock().await;
-            persist_operation_reservation(mgr, self.me.clone(), op_id, kind, expected_generation).await?
+            persist_operation_reservation(mgr, self.me.clone(), op_id, kind, scope).await?
         };
         let mut s = self.sandbox.state.lock().unwrap();
         s.next_op_id = op_id.saturating_add(1);
         s.busy = true;
-        s.active_reset_scope = (kind == OperationKind::ResetDisk).then_some(expected_generation);
+        s.active_reset_scope = (kind == OperationKind::ResetDisk).then_some(scope);
         s.auth_failure = None;
         s.auth_failed_endpoint = None;
         s.active = committed;
@@ -59,13 +61,13 @@ impl Daemon {
         _guard: tokio::sync::OwnedMutexGuard<()>,
         op_id: u64,
         kind: OperationKind,
-        expected_generation: Option<u64>,
+        scope: ActionScope,
     ) {
         let result = match kind {
             OperationKind::Start => self.do_sandbox_start().await,
             OperationKind::Stop => self.do_sandbox_stop().await,
             OperationKind::Restart => self.do_sandbox_restart().await,
-            OperationKind::ResetDisk => self.do_sandbox_reset(op_id, expected_generation).await,
+            OperationKind::ResetDisk => self.do_sandbox_reset(op_id, scope).await,
             OperationKind::RepairImage => self.do_sandbox_repair().await,
         };
         let (ok, error) = match result {

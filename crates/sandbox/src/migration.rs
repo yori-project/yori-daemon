@@ -87,7 +87,9 @@ pub fn ensure_migrated_state(
     }
 }
 
-fn has_pending_legacy_config(paths: &SandboxPaths) -> Result<bool, SandboxError> {
+/// True when `config.toml` is still absent while a legacy `sandbox.toml`
+/// exists and must be imported before using fresh defaults.
+pub fn has_pending_legacy_config(paths: &SandboxPaths) -> Result<bool, SandboxError> {
     if inspect_path_kind(&paths.config_file(), false)? {
         return Ok(false);
     }

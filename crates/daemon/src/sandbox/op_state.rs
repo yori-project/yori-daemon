@@ -4,37 +4,62 @@ use super::reset_state::{plan_reset_intent, reset_generation_matches, synthetic_
 use crate::Daemon;
 use anyhow::{Result, bail};
 use std::sync::Arc;
-use yori_sandbox::{ActiveState, OperationOutcome, SandboxManager};
+use yori_sandbox::{ActiveState, OperationKind, OperationOutcome, SandboxManager};
+
+/// Generation binding and explicit multi-generation consent for a lifecycle action.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ActionScope {
+    pub expected_generation: Option<u64>,
+    pub all_generations: bool,
+}
+
+impl ActionScope {
+    #[cfg(test)]
+    pub(super) const fn for_generation(expected_generation: Option<u64>) -> Self {
+        Self { expected_generation, all_generations: false }
+    }
+
+    #[cfg(test)]
+    pub(super) const fn all_generations() -> Self {
+        Self { expected_generation: None, all_generations: true }
+    }
+
+    pub(super) fn validate_for(self, kind: OperationKind) -> Result<()> {
+        if self.all_generations && kind != OperationKind::ResetDisk {
+            bail!("--all-generations is only valid for ResetDisk");
+        }
+        if self.all_generations && self.expected_generation.is_some() {
+            bail!("--all-generations cannot be combined with expected_generation");
+        }
+        Ok(())
+    }
+}
 
 pub(super) fn load_active_for_operation(
     mgr: &SandboxManager,
-    kind: yori_sandbox::OperationKind,
-    expected_generation: Option<u64>,
+    kind: OperationKind,
+    scope: ActionScope,
 ) -> Result<ActiveState> {
     match mgr.inspect_active_state() {
         Ok(a) => Ok(a),
         Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-            if matches!(kind, yori_sandbox::OperationKind::ResetDisk | yori_sandbox::OperationKind::Stop)
+            if matches!(kind, OperationKind::ResetDisk | OperationKind::Stop)
                 && !mgr.paths().active_state_file().exists() =>
         {
-            load_missing_metadata_active(mgr, kind, expected_generation)
+            load_missing_metadata_active(mgr, kind, scope)
         }
         Err(err) => Err(anyhow::Error::from(err)),
     }
 }
 
-fn load_missing_metadata_active(
-    mgr: &SandboxManager,
-    kind: yori_sandbox::OperationKind,
-    expected_generation: Option<u64>,
-) -> Result<ActiveState> {
+fn load_missing_metadata_active(mgr: &SandboxManager, kind: OperationKind, scope: ActionScope) -> Result<ActiveState> {
     if !mgr.is_supported() {
         bail!("sandbox operation is not supported on this host");
     }
-    if expected_generation.is_some_and(|want| want != 0) {
+    if scope.expected_generation.is_some_and(|want| want != 0) {
         bail!("sandbox generation changed; refresh and retry");
     }
-    if kind == yori_sandbox::OperationKind::Stop {
+    if kind == OperationKind::Stop {
         // Validate any coexisting legacy directory (rejecting symlinked paths)
         // while keeping active.json absent so missing-metadata and legacy
         // discovery stay intact for subsequent recovery.
@@ -42,7 +67,7 @@ fn load_missing_metadata_active(
         return Ok(ActiveState::default());
     }
     let synthetic = synthetic_recovery_reset_state(mgr)?;
-    if expected_generation.is_some() && synthetic.intent.is_some() {
+    if !scope.all_generations && synthetic.intent.is_some() {
         bail!(
             "sandbox metadata (active.json) is missing while orphaned generations exist on disk; pass --all-generations to wipe every generation"
         );
@@ -85,17 +110,17 @@ pub(super) async fn persist_operation_reservation(
     mgr: &Arc<SandboxManager>,
     me: std::sync::Weak<Daemon>,
     op_id: u64,
-    kind: yori_sandbox::OperationKind,
-    expected_generation: Option<u64>,
+    kind: OperationKind,
+    scope: ActionScope,
 ) -> Result<ActiveState> {
     let daemon = upgrade_unsealed_daemon(&me)?;
-    let planned_reset = plan_reset_state_for_reservation(&daemon, mgr, kind, expected_generation).await?;
+    let planned_reset = plan_reset_state_for_reservation(&daemon, mgr, kind, scope).await?;
     let m = mgr.clone();
     tokio::task::spawn_blocking(move || -> Result<ActiveState> {
         if daemon.sandbox.is_sealed() {
             bail!("the daemon is restarting; try again in a moment");
         }
-        let (mut active, persist_to_disk) = resolve_reservation_active(&m, planned_reset, kind, expected_generation)?;
+        let (mut active, persist_to_disk) = resolve_reservation_active(&m, planned_reset, kind, scope)?;
         active.next_operation_id = active.next_operation_id.max(op_id + 1);
         active.active_operation = Some((op_id, kind));
         if persist_to_disk {
@@ -121,14 +146,14 @@ fn upgrade_unsealed_daemon(me: &std::sync::Weak<Daemon>) -> Result<Arc<Daemon>> 
 async fn plan_reset_state_for_reservation(
     daemon: &Daemon,
     mgr: &Arc<SandboxManager>,
-    kind: yori_sandbox::OperationKind,
-    expected_generation: Option<u64>,
+    kind: OperationKind,
+    scope: ActionScope,
 ) -> Result<Option<ActiveState>> {
-    if kind != yori_sandbox::OperationKind::ResetDisk {
+    if kind != OperationKind::ResetDisk {
         return Ok(None);
     }
     let m = mgr.clone();
-    let mut plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
+    let mut plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, scope)).await??;
     daemon.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
     Ok(plan.state_to_commit)
 }
@@ -136,17 +161,17 @@ async fn plan_reset_state_for_reservation(
 fn resolve_reservation_active(
     m: &SandboxManager,
     planned_reset: Option<ActiveState>,
-    kind: yori_sandbox::OperationKind,
-    expected_generation: Option<u64>,
+    kind: OperationKind,
+    scope: ActionScope,
 ) -> Result<(ActiveState, bool)> {
     if let Some(state) = planned_reset {
         return Ok((state, true));
     }
-    let missing_meta_stop = kind == yori_sandbox::OperationKind::Stop
+    let missing_meta_stop = kind == OperationKind::Stop
         && !m.paths().active_state_file().exists()
         && matches!(m.inspect_active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)));
-    let loaded = load_active_for_operation(m, kind, expected_generation)?;
-    if !reset_generation_matches(&loaded, expected_generation) {
+    let loaded = load_active_for_operation(m, kind, scope)?;
+    if !reset_generation_matches(&loaded, scope.expected_generation) {
         bail!("sandbox generation changed; refresh and retry");
     }
     Ok((loaded, !missing_meta_stop))
@@ -263,6 +288,39 @@ fn verify_active_reset_identity(
         );
     }
     Ok(())
+}
+
+/// Resolve the primary identity key for resetting `active`, distinguishing a
+/// missing/unparseable disk identity from a valid disk identity that disagrees
+/// with `active.json` (which must fail closed before reserving a reset).
+pub(super) fn resolve_primary_reset_key(
+    active: &ActiveState,
+    paths: &yori_sandbox::SandboxPaths,
+) -> Result<Option<String>> {
+    let enrolled = active
+        .enrolled_public_key
+        .as_deref()
+        .and_then(|k| yori_sandbox::parse_public_key(k).ok())
+        .map(|k| k.to_string());
+    let Some(dir) = active.active_dir(paths) else { return Ok(enrolled) };
+    let loaded = match yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json")) {
+        yori_sandbox::IdentityLoad::Missing if active.legacy_dir.is_some() => {
+            yori_sandbox::identity::load_persisted_identity_at(&dir.join("state.json"))
+        }
+        other => other,
+    };
+    let yori_sandbox::IdentityLoad::Valid(id) = loaded else { return Ok(enrolled) };
+    if active.legacy_dir.is_none() && active.active_generation.is_some_and(|g| id.generation != g) {
+        bail!(
+            "sandbox disk identity generation {} disagrees with active generation {:?}; inspect active.json before resetting",
+            id.generation,
+            active.active_generation
+        );
+    }
+    if active.enrolled_public_key.as_deref().is_some_and(|e| e != id.public_key) {
+        bail!("sandbox disk identity key disagrees with enrolled active state; inspect active.json before resetting");
+    }
+    Ok(Some(yori_sandbox::parse_public_key(&id.public_key)?.to_string()))
 }
 
 fn verify_sweep_reset_identities(

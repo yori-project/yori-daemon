@@ -115,38 +115,20 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
 async fn missing_active_json_with_both_native_and_legacy_preserves_legacy_on_stop_and_wipes_both_on_all_gen_reset() {
     let root = std::env::temp_dir().join(format!("yori-daemon-sb-leg-native-orphan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let yori_home = root.join("yori");
-    let app_home = root.join("app");
+    let (yori_home, app_home) = (root.join("yori"), root.join("app"));
     std::fs::create_dir_all(&yori_home).unwrap();
     let legacy = app_home.join("sandbox/default");
     std::fs::create_dir_all(&legacy).unwrap();
     std::fs::write(legacy.join("disk.img"), b"legacy-disk").unwrap();
-    let legacy_key = DeviceKey::generate().unwrap().public();
-    yori_sandbox::save_persisted_identity_at(
-        &legacy.join("state.json"),
-        &yori_sandbox::PersistedSandboxIdentity {
-            generation: 1,
-            public_key: legacy_key.to_string(),
-            fingerprint: legacy_key.fingerprint().hex(),
-        },
-    )
-    .unwrap();
+    let (legacy_key, native_key) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    write_test_identity(&legacy.join("state.json"), 1, &legacy_key);
 
     let paths =
         yori_sandbox::SandboxPaths::for_daemon(yori_home.clone(), Some(app_home), None, Some(root.clone()), None);
     let gen2 = paths.generation_dir(2);
     std::fs::create_dir_all(&gen2).unwrap();
     std::fs::write(gen2.join("disk.img"), b"native-gen2").unwrap();
-    let native_key = DeviceKey::generate().unwrap().public();
-    yori_sandbox::save_persisted_identity_at(
-        &gen2.join("identity.json"),
-        &yori_sandbox::PersistedSandboxIdentity {
-            generation: 2,
-            public_key: native_key.to_string(),
-            fingerprint: native_key.fingerprint().hex(),
-        },
-    )
-    .unwrap();
+    write_test_identity(&gen2.join("identity.json"), 2, &native_key);
 
     let mut cfg =
         Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
@@ -157,24 +139,26 @@ async fn missing_active_json_with_both_native_and_legacy_preserves_legacy_on_sto
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
 
-    // Passive inspect surfaces RecoveryRequired mentioning both gen-2 and legacy.
     let err = mgr.inspect_active_state().expect_err("missing active.json with orphans must require recovery");
     assert!(err.to_string().contains("legacy"), "unexpected error: {err}");
 
-    // Stop reservation must NOT write active.json and hide legacy discovery.
-    let _ = super::persist_operation_reservation(&mgr, daemon.me.clone(), 1, yori_sandbox::OperationKind::Stop, None)
-        .await
-        .unwrap();
+    let _ = super::persist_operation_reservation(
+        &mgr,
+        daemon.me.clone(),
+        1,
+        yori_sandbox::OperationKind::Stop,
+        super::ActionScope::for_generation(None),
+    )
+    .await
+    .unwrap();
     assert!(!paths.active_state_file().exists(), "Stop under missing metadata must not hide legacy via active.json");
+    assert!(super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::for_generation(None)).is_err());
 
-    // All-generations reset plans and wipes BOTH legacy and native gen-2, including both keys.
-    let plan = super::super::reset_state::plan_reset_intent(&mgr, None).unwrap();
-    assert!(plan.is_legacy);
-    assert!(plan.keys.contains(&legacy_key) && plan.keys.contains(&native_key));
+    let plan = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).unwrap();
+    assert!(plan.is_legacy && plan.keys.contains(&legacy_key) && plan.keys.contains(&native_key));
     super::super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
     mgr.wipe_stopped_generation(plan.generation).unwrap();
-    assert!(!legacy.join("disk.img").exists(), "legacy disk must be wiped by all-generations recovery");
-    assert!(!gen2.exists(), "native orphan gen-2 must be wiped by all-generations recovery");
+    assert!(!legacy.join("disk.img").exists() && !gen2.exists());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -213,5 +197,87 @@ async fn blocked_sandbox_keys_are_excluded_from_chat_roles_for_device_and_member
         !roles.with_a_role.contains_key(mem_blocked_sb.as_bytes()),
         "in-memory blocked sandbox key must be excluded from chat roles"
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn plan_reset_refuses_conflicting_disk_identity_and_preserves_pending_legacy_config() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-id-cfg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, app_home) = (root.join("yori"), root.join("app"));
+    let legacy = app_home.join("sandbox/default");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(legacy.join("disk.img"), b"legacy-disk").unwrap();
+    std::fs::write(app_home.join("sandbox.toml"), "network = \"offline\"\n").unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(
+        yori_home,
+        Some(app_home.clone()),
+        Some(app_home),
+        Some(root.clone()),
+        None,
+    );
+    let gen2 = paths.generation_dir(2);
+    std::fs::create_dir_all(&gen2).unwrap();
+    std::fs::write(gen2.join("disk.img"), b"orphan-2").unwrap();
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    );
+    // Missing active.json recovery must keep legacy_config_pending=true so offline legacy config imports.
+    let plan = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).unwrap();
+    let committed = plan.state_to_commit.as_ref().unwrap();
+    assert!(committed.legacy_config_pending, "synthetic recovery state must preserve pending legacy sandbox.toml");
+    super::super::reset_state::commit_reset_intent(&mgr, &plan).unwrap();
+    mgr.wipe_stopped_generation(plan.generation).unwrap();
+    let migrated = mgr.active_state().unwrap();
+    assert!(!migrated.legacy_config_pending);
+    assert_eq!(mgr.load_config().0.network, yori_sandbox::NetworkMode::Offline);
+
+    // Conflicting valid disk identity vs enrolled_public_key must fail BEFORE reserving a reset.
+    let (key_a, key_b) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let gen3 = paths.generation_dir(3);
+    std::fs::create_dir_all(&gen3).unwrap();
+    write_test_identity(&gen3.join("identity.json"), 3, &key_b);
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(3),
+        next_generation: 4,
+        enrolled_public_key: Some(key_a.to_string()),
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+    let err = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::for_generation(Some(3)))
+        .err()
+        .expect("conflicting disk identity vs enrolled key must block reset reservation");
+    assert!(err.to_string().contains("disagrees"), "unexpected error: {err}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn removing_conflicting_machine_clears_cached_collision_and_retries_adoption() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-mach-rm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let hex = sb_key.fingerprint().hex();
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.legacy_sandbox_key = Some(sb_key);
+        s.auth_failed_endpoint = Some(format!("1:127.0.0.1:41234:{sb_key}"));
+        s.auth_failure = Some((
+            yori_sandbox::SandboxPhase::IdentityMismatch,
+            "sandbox key collides with an existing dialed machine".into(),
+        ));
+        s.live.phase = yori_sandbox::SandboxPhase::IdentityMismatch;
+        s.migration_problems.push(format!("legacy sandbox key {hex} has non-loopback addresses in trust.json; hiding"));
+    }
+    daemon.invalidate_sandbox_auth_for_key(&sb_key);
+    let s = daemon.sandbox.state.lock().unwrap();
+    assert!(s.auth_failure.is_none() && s.auth_failed_endpoint.is_none());
+    assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
+    assert!(s.migration_problems.is_empty());
+    drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }

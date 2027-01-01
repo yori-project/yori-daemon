@@ -29,9 +29,12 @@ message SandboxPatchConfig {
 // Start a long-running sandbox lifecycle operation; answered `SandboxAccepted`.
 // `expected_generation`, when set on destructive actions like `ResetDisk`,
 // binds the confirmation to that generation so an intervening reset cannot race.
+// `all_generations`, valid only on `ResetDisk` without `expected_generation`,
+// explicitly authorizes wiping orphaned generations alongside the active one.
 message SandboxAction {
   SandboxOperationKind kind = 1;
   optional uint64 expected_generation = 2;
+  bool all_generations = 3;
 }
 
 // Validate and add a read-write host project mount; answered `SandboxState`.

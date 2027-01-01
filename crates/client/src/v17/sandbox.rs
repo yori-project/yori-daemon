@@ -96,6 +96,8 @@ impl Client {
 
     /// Start a long-running sandbox lifecycle operation (`Start`, `Stop`,
     /// `Restart`, `ResetDisk`, `RepairImage`), returning its operation ID.
+    /// `ResetDisk` resets only the active generation and never sweeps orphaned
+    /// generations; call [`Self::sandbox_reset_all_generations`] for recovery sweeps.
     pub async fn sandbox_action(&self, op: OperationKind) -> Result<u64, Error> {
         self.sandbox_action_for_generation(op, None).await
     }
@@ -107,10 +109,25 @@ impl Client {
         op: OperationKind,
         expected_generation: Option<u64>,
     ) -> Result<u64, Error> {
+        self.send_sandbox_action(op, expected_generation, false).await
+    }
+
+    /// Explicitly wipe the active sandbox disk and every orphaned generation on
+    /// disk (the SDK equivalent of `yori sandbox reset --yes --all-generations`).
+    pub async fn sandbox_reset_all_generations(&self) -> Result<u64, Error> {
+        self.send_sandbox_action(OperationKind::ResetDisk, None, true).await
+    }
+
+    async fn send_sandbox_action(
+        &self,
+        op: OperationKind,
+        expected_generation: Option<u64>,
+        all_generations: bool,
+    ) -> Result<u64, Error> {
         let core = self.core.clone();
         self.runtime
             .run(async move {
-                let ask = Ask::Action { kind: op, expected_generation };
+                let ask = Ask::Action { kind: op, expected_generation, all_generations };
                 match core.ask_sandbox(&*core.current()?, ask).await? {
                     ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } => Ok(operation_id),
                     other => Err(unexpected(other)),

@@ -1,10 +1,13 @@
 //! Unit tests for durable reset-scope reservation, missing-metadata orphan
 //! sweeps, and preserving unpersisted operation failures across refreshes.
 
+use super::op_state::ActionScope as Scope;
+use super::reset_state::plan_reset_intent;
 use crate::{Config, Daemon, Launch};
 use std::sync::Arc;
 use yori_net::DeviceKey;
 use yori_net::trust::Gives;
+use yori_sandbox::OperationKind;
 
 pub(super) struct StubSupportedProvider;
 impl yori_sandbox::SandboxProvider for StubSupportedProvider {
@@ -43,11 +46,7 @@ impl yori_sandbox::SandboxProvider for StubSupportedProvider {
     }
 }
 
-#[tokio::test]
-async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() {
-    let root = std::env::temp_dir().join(format!("yori-daemon-sb-res-narrow-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+fn seed_two_generations(paths: &yori_sandbox::SandboxPaths) -> (yori_net::PublicKey, yori_net::PublicKey) {
     let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
     for (g, key) in [(1, key1), (2, key2)] {
         let dir = paths.generation_dir(g);
@@ -63,7 +62,15 @@ async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() 
         )
         .unwrap();
     }
-    // Prior failed unconditional reset left broad sweep_generations=[2] & extra_public_keys=[key2].
+    (key1, key2)
+}
+
+#[tokio::test]
+async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-res-narrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let (key1, key2) = seed_two_generations(&paths);
     let active = yori_sandbox::ActiveState {
         active_generation: Some(1),
         next_generation: 2,
@@ -79,7 +86,6 @@ async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() 
     };
     active.save(&paths.active_state_file()).unwrap();
     std::fs::write(paths.config_file(), "enabled = true\nnetwork = \"offline\"\n").unwrap();
-
     let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
     cfg.places.home = root.clone();
     let daemon = Daemon::start(cfg).await.unwrap();
@@ -96,15 +102,13 @@ async fn fenced_reset_reservation_persists_narrow_scope_before_crash_recovery() 
     let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(paths.clone(), Box::new(StubSupportedProvider)));
     daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
 
-    // Reserve a fenced retry for gen 1, then simulate crash BEFORE do_sandbox_reset runs!
-    let _op_id =
-        daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(1)).await.unwrap();
+    let _op_id = daemon
+        .reserve_and_persist_operation(&mgr, OperationKind::ResetDisk, Scope::for_generation(Some(1)))
+        .await
+        .unwrap();
     daemon.recover_sandbox_intent(&mgr).await;
-
-    assert!(!paths.generation_dir(1).exists(), "confirmed gen-1 must be wiped by crash recovery");
-    assert!(paths.generation_dir(2).join("disk.img").is_file(), "unconfirmed gen-2 must survive crash recovery");
-    assert!(daemon.store(|t| t.machine(&key1).is_none()).unwrap(), "gen-1 trust must be removed");
-    assert!(daemon.store(|t| t.machine(&key2).is_some()).unwrap(), "unconfirmed gen-2 trust must survive");
+    assert!(!paths.generation_dir(1).exists() && paths.generation_dir(2).join("disk.img").is_file());
+    assert!(daemon.store(|t| t.machine(&key1).is_none() && t.machine(&key2).is_some()).unwrap());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -113,24 +117,9 @@ async fn missing_metadata_orphan_reset_clears_all_generations_from_reservation_t
     let root = std::env::temp_dir().join(format!("yori-daemon-sb-orphan-full-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
-    let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
-    for (g, key) in [(1, key1), (2, key2)] {
-        let dir = paths.generation_dir(g);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
-        yori_sandbox::save_persisted_identity_at(
-            &dir.join("identity.json"),
-            &yori_sandbox::PersistedSandboxIdentity {
-                generation: g,
-                public_key: key.to_string(),
-                fingerprint: key.fingerprint().hex(),
-            },
-        )
-        .unwrap();
-    }
+    let (key1, key2) = seed_two_generations(&paths);
     std::fs::write(paths.config_file(), "enabled = true\nnetwork = \"offline\"\n").unwrap();
     assert!(!paths.active_state_file().exists());
-
     let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
     cfg.places.home = root.clone();
     let daemon = Daemon::start(cfg).await.unwrap();
@@ -148,15 +137,16 @@ async fn missing_metadata_orphan_reset_clears_all_generations_from_reservation_t
     daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
 
     assert!(
-        daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(0)).await.is_err(),
-        "scoped Some(0) reset must refuse missing-metadata multi-generation sweep without --all-generations"
+        daemon
+            .reserve_and_persist_operation(&mgr, OperationKind::ResetDisk, Scope::for_generation(Some(0)))
+            .await
+            .is_err()
     );
     assert!(paths.generation_dir(1).exists() && paths.generation_dir(2).exists());
-    let op_id = daemon.reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, None).await.unwrap();
-    daemon.do_sandbox_reset(op_id, None).await.unwrap();
-
-    assert!(!paths.generation_dir(1).exists(), "orphan gen-1 must be removed");
-    assert!(!paths.generation_dir(2).exists(), "orphan gen-2 must be removed");
+    let op_id =
+        daemon.reserve_and_persist_operation(&mgr, OperationKind::ResetDisk, Scope::all_generations()).await.unwrap();
+    daemon.do_sandbox_reset(op_id, Scope::all_generations()).await.unwrap();
+    assert!(!paths.generation_dir(1).exists() && !paths.generation_dir(2).exists());
     assert!(daemon.store(|t| t.machine(&key1).is_none() && t.machine(&key2).is_none()).unwrap());
     let after = mgr.inspect_active_state().unwrap();
     assert!(after.active_generation.is_none() && after.intent.is_none() && after.next_generation >= 3);
@@ -237,8 +227,12 @@ fn conflicting_orphan_intent_alongside_active_generation_is_rejected() {
     conflicting.save(&paths.active_state_file()).unwrap();
     let mgr = yori_sandbox::SandboxManager::with_provider(paths, Box::new(StubSupportedProvider));
     assert!(!super::reset_state::reset_generation_matches(&conflicting, Some(0)));
-    assert!(super::reset_state::plan_reset_intent(&mgr, Some(0)).is_err());
-    assert!(super::reset_state::plan_reset_intent(&mgr, Some(2)).is_err());
+    assert!(
+        super::reset_state::plan_reset_intent(&mgr, super::op_state::ActionScope::for_generation(Some(0))).is_err()
+    );
+    assert!(
+        super::reset_state::plan_reset_intent(&mgr, super::op_state::ActionScope::for_generation(Some(2))).is_err()
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -371,7 +365,7 @@ async fn all_generations_reset_sweeps_older_orphan_and_rejects_mismatched_scope_
     let active = yori_sandbox::ActiveState { active_generation: Some(2), next_generation: 3, ..Default::default() };
     active.save(&paths.active_state_file()).unwrap();
 
-    let mut plan = super::reset_state::plan_reset_intent(&mgr, None).unwrap();
+    let mut plan = plan_reset_intent(&mgr, Scope::all_generations()).unwrap();
     daemon.augment_reset_plan_with_sandbox_machines(&mut plan).await.unwrap();
     assert!(plan.preserved_keys.is_empty() && !plan.preserved_has_unidentified);
     let committed = plan.state_to_commit.unwrap();
@@ -379,22 +373,19 @@ async fn all_generations_reset_sweeps_older_orphan_and_rejects_mismatched_scope_
         committed.intent,
         Some(yori_sandbox::LifecycleIntent::Resetting { ref sweep_generations, .. }) if sweep_generations.contains(&1)
     ));
-
-    // Concurrent reset with mismatched scope (scoped Some(2) running, new request None) must return busy.
+    let s2 = Scope::for_generation(Some(2));
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
-        s.active = active;
-        s.active.active_operation = Some((42, yori_sandbox::OperationKind::ResetDisk));
-        s.active_reset_scope = Some(Some(2));
+        (s.active, s.active_reset_scope) = (active, Some(s2));
+        s.active.active_operation = Some((42, OperationKind::ResetDisk));
     }
-    assert!(daemon.duplicate_or_busy_action(1, yori_sandbox::OperationKind::ResetDisk, Some(2)).is_ok());
-    assert!(daemon.duplicate_or_busy_action(2, yori_sandbox::OperationKind::ResetDisk, None).is_err());
+    assert!(daemon.duplicate_or_busy_action(1, OperationKind::ResetDisk, s2).is_ok());
+    assert!(daemon.duplicate_or_busy_action(2, OperationKind::ResetDisk, Scope::all_generations()).is_err());
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
-        s.active.active_operation = Some((43, yori_sandbox::OperationKind::Stop));
-        s.active_reset_scope = None;
+        (s.active.active_operation, s.active_reset_scope) = (Some((43, OperationKind::Stop)), None);
     }
-    assert!(daemon.duplicate_or_busy_action(3, yori_sandbox::OperationKind::Stop, Some(2)).is_ok());
-    assert!(daemon.duplicate_or_busy_action(4, yori_sandbox::OperationKind::Stop, Some(1)).is_err());
+    assert!(daemon.duplicate_or_busy_action(3, OperationKind::Stop, s2).is_ok());
+    assert!(daemon.duplicate_or_busy_action(4, OperationKind::Stop, Scope::for_generation(Some(1))).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }

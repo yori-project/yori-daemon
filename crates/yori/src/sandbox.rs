@@ -66,11 +66,11 @@ async fn run_action(client: &Client, op: OperationKind, all_generations: bool) -
     let mut conn = client.connection();
     let initial = news.next_or_err().await?.context("daemon closed before sending sandbox state")?;
     let op_id = if op == OperationKind::ResetDisk {
-        // Bind normal resets strictly to the observed generation (`0` = expect
-        // no active generation). Only `--all-generations` requests an unscoped
-        // recovery sweep across every generation on disk.
-        let expected_gen = (!all_generations).then(|| initial.generation.unwrap_or(0));
-        session.action_for_generation(op, expected_gen).await?
+        if all_generations {
+            session.reset_all_generations().await?
+        } else {
+            session.action_for_generation(op, Some(initial.generation.unwrap_or(0))).await?
+        }
     } else {
         session.action(op).await?
     };

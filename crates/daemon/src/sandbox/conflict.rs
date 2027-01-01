@@ -1,0 +1,70 @@
+//! Resolution of sandbox trust collisions (host grants and conflicting dialed
+//! machines) once the user cleans up `trust.json`.
+
+use super::SandboxRuntime;
+use crate::Daemon;
+use yori_net::PublicKey;
+use yori_sandbox::SandboxPhase;
+
+impl Daemon {
+    /// Clear a resolved host device/member grant conflict and allow adoption to retry.
+    pub(super) fn clear_resolved_host_grant_conflict(&self) {
+        let Some(k) = self.sandbox.state.lock().unwrap().host_grant_warning_key else { return };
+        if !self.store(|t| t.device(&k).is_none() && t.member(&k).is_none()).unwrap_or(false) {
+            return;
+        }
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.migration_problems.retain(|p| !p.contains("host device or session-member"));
+        s.host_grant_warning_key = None;
+        if s.auth_failure
+            .as_ref()
+            .is_some_and(|(_, m)| m.contains("collides with an existing trusted device or member"))
+        {
+            (s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None);
+            if s.live.phase == SandboxPhase::IdentityMismatch {
+                s.live.phase = SandboxPhase::Authenticating;
+            }
+        }
+    }
+
+    /// Clear cached auth and machine-collision failures after `yori machines rm`
+    /// removes a conflicting machine entry, then wake the observer to retry adoption.
+    pub(super) fn clear_sandbox_auth_and_machine_collision(&self, key: &PublicKey) {
+        let (hex, key_str) = (key.fingerprint().hex(), key.to_string());
+        let notify = {
+            let mut s = self.sandbox.state.lock().unwrap();
+            let mut changed = false;
+            if s.authenticated.as_ref().is_some_and(|a| &a.public_key == key) {
+                (s.authenticated, changed) = (None, true);
+                s.lifecycle_rev += 1;
+            }
+            let prev_len = s.migration_problems.len();
+            s.migration_problems.retain(|p| !(p.contains(&hex) && p.contains("non-loopback addresses")));
+            changed |= s.migration_problems.len() != prev_len;
+            changed |= clear_matching_machine_collision_state(&mut s, key, &key_str);
+            changed
+        };
+        if notify {
+            self.sandbox.tell();
+            self.ensure_supervisor_observer();
+        }
+    }
+}
+
+fn clear_matching_machine_collision_state(s: &mut SandboxRuntime, key: &PublicKey, key_str: &str) -> bool {
+    let matches_collision =
+        s.auth_failure.as_ref().is_some_and(|(_, m)| m.contains("collides with an existing dialed machine"))
+            && (s.legacy_sandbox_key.as_ref() == Some(key)
+                || s.auth_failed_endpoint.as_deref().is_some_and(|ep| ep.ends_with(&format!(":{key_str}")))
+                || s.active.enrolled_public_key.as_deref() == Some(key_str));
+    if !matches_collision {
+        return false;
+    }
+    (s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None);
+    if s.live.phase == SandboxPhase::IdentityMismatch {
+        s.live.phase = SandboxPhase::Authenticating;
+        s.live.detail = Some("conflicting machine entry removed; retrying sandbox verification".into());
+    }
+    s.lifecycle_rev += 1;
+    true
+}

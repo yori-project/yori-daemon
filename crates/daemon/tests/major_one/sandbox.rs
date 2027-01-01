@@ -20,7 +20,9 @@ async fn only_a_local_owner_with_sandbox_capability_may_manage_sandbox() {
     for role in [Role::Editor, Role::Viewer] {
         let let_in = LetIn::Granted(Grant::sessions([(1, role)]));
         let mut member = One::let_in_listing(&daemon, let_in, 1 << 20, &SANDBOX).await;
-        for asked in [Ask::Watch, Ask::Action { kind: OperationKind::Start, expected_generation: None }] {
+        for asked in
+            [Ask::Watch, Ask::Action { kind: OperationKind::Start, expected_generation: None, all_generations: false }]
+        {
             let told = ask(&mut member, asked.clone()).await;
             assert!(matches!(told, ServerMsg::Refused { refusal: Refusal::NotAllowed, .. }), "{role:?}: {told:?}");
         }
@@ -39,7 +41,9 @@ async fn only_a_local_owner_with_sandbox_capability_may_manage_sandbox() {
     assert!(matches!(local.ask(add).await, ServerMsg::Trusted { .. }));
     let mut remote =
         One::let_in_listing(&daemon, LetIn::Admitted(daemon.admit(&laptop).unwrap()), 1 << 20, &SANDBOX).await;
-    for asked in [Ask::Watch, Ask::Action { kind: OperationKind::Start, expected_generation: None }] {
+    for asked in
+        [Ask::Watch, Ask::Action { kind: OperationKind::Start, expected_generation: None, all_generations: false }]
+    {
         let told = ask(&mut remote, asked.clone()).await;
         assert!(matches!(told, ServerMsg::Refused { refusal: Refusal::NotAllowed, .. }), "remote {asked:?}: {told:?}");
     }
@@ -146,7 +150,11 @@ async fn reset_is_refused_on_unsupported_host_without_deleting_disk() {
 
     let daemon = daemon_in(&home).await;
     let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-    let reply = ask(&mut owner, Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None }).await;
+    let reply = ask(
+        &mut owner,
+        Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None, all_generations: false },
+    )
+    .await;
     assert!(
         matches!(reply, ServerMsg::Error { .. }),
         "unsupported ResetDisk must be refused before reservation: {reply:?}"
@@ -179,7 +187,11 @@ async fn unsupported_recovery_reset_does_not_schedule_resetting_intent() {
 
     let daemon = daemon_in(&home).await;
     let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-    let reply = ask(&mut owner, Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None }).await;
+    let reply = ask(
+        &mut owner,
+        Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None, all_generations: false },
+    )
+    .await;
     assert!(matches!(reply, ServerMsg::Error { .. }), "expected refusal on unsupported host: {reply:?}");
     assert!(!active_json.exists(), "must not persist Resetting intent on unsupported host");
     assert!(gen1.join("disk.img").is_file());
@@ -300,7 +312,11 @@ async fn reset_disk_with_stale_expected_generation_is_rejected() {
 
     let daemon = daemon_in(&home).await;
     let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-    let reply = ask(&mut owner, Ask::Action { kind: OperationKind::ResetDisk, expected_generation: Some(1) }).await;
+    let reply = ask(
+        &mut owner,
+        Ask::Action { kind: OperationKind::ResetDisk, expected_generation: Some(1), all_generations: false },
+    )
+    .await;
     assert!(
         matches!(reply, ServerMsg::Error { ref message, .. } if message.contains("generation changed")),
         "expected stale generation refusal, got {reply:?}"
@@ -327,7 +343,11 @@ async fn reset_disk_preserves_existing_active_json_when_legacy_dir_is_foreign() 
 
     let daemon = daemon_in(&home).await;
     let mut owner = One::let_in_listing(&daemon, LetIn::Granted(Grant::Machine), 1 << 20, &SANDBOX).await;
-    let reply = ask(&mut owner, Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None }).await;
+    let reply = ask(
+        &mut owner,
+        Ask::Action { kind: OperationKind::ResetDisk, expected_generation: None, all_generations: false },
+    )
+    .await;
     assert!(matches!(reply, ServerMsg::Error { .. }), "foreign legacy_dir must refuse reset: {reply:?}");
     assert_eq!(std::fs::read_to_string(&active_json).unwrap(), raw, "active.json must not be overwritten");
 }
@@ -346,8 +366,11 @@ async fn unsupported_restart_fails_without_clearing_enabled_config() {
     let ServerMsg::Sandbox { reply: Reply::State(_), .. } = ask(&mut watcher, Ask::Watch).await else {
         panic!("expected initial watch state");
     };
-    let ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } =
-        ask(&mut owner, Ask::Action { kind: OperationKind::Restart, expected_generation: None }).await
+    let ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } = ask(
+        &mut owner,
+        Ask::Action { kind: OperationKind::Restart, expected_generation: None, all_generations: false },
+    )
+    .await
     else {
         panic!("expected accepted restart operation");
     };

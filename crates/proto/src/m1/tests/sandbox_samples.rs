@@ -53,7 +53,11 @@ pub(super) fn requests() -> Vec<ClientMsg> {
         OperationKind::ResetDisk,
         OperationKind::RepairImage,
     ] {
-        asks.push(Ask::Action { kind: op, expected_generation: (op == OperationKind::ResetDisk).then_some(3) });
+        asks.push(Ask::Action {
+            kind: op,
+            expected_generation: (op == OperationKind::ResetDisk).then_some(3),
+            all_generations: false,
+        });
     }
     asks.into_iter().map(|ask| ClientMsg::Sandbox { id: 9, ask }).collect()
 }

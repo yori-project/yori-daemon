@@ -255,7 +255,11 @@ async fn legacy_sandbox_key_is_blocked_without_machine_entry_and_refused_reset_l
 
     // Reserving ResetDisk must fail BEFORE writing LifecycleIntent::Resetting to active.json.
     let err = daemon
-        .reserve_and_persist_operation(&mgr, yori_sandbox::OperationKind::ResetDisk, Some(1))
+        .reserve_and_persist_operation(
+            &mgr,
+            yori_sandbox::OperationKind::ResetDisk,
+            super::op_state::ActionScope::for_generation(Some(1)),
+        )
         .await
         .expect_err("reset must be refused while host grant exists");
     assert!(err.to_string().contains(&hex), "unexpected error: {err:#}");
@@ -374,23 +378,23 @@ fn scoped_zero_reset_refuses_preserved_orphan_generation_without_all_generations
         Box::new(super::reset_state_tests::StubSupportedProvider),
     );
 
-    let err = super::reset_state::plan_reset_intent(&mgr, Some(0))
+    use super::op_state::ActionScope as Scope;
+    let err = super::reset_state::plan_reset_intent(&mgr, Scope::for_generation(Some(0)))
         .err()
         .expect("scoped Some(0) reset must not silently sweep preserved gen-2");
     assert!(err.to_string().contains("--all-generations"), "unexpected error: {err}");
     assert!(gen2.join("disk.img").is_file());
 
-    let unscoped = super::reset_state::plan_reset_intent(&mgr, None).unwrap();
+    let unscoped = super::reset_state::plan_reset_intent(&mgr, Scope::all_generations()).unwrap();
     let orphan_intent_state = unscoped.state_to_commit.unwrap();
     assert!(matches!(
         orphan_intent_state.intent,
         Some(yori_sandbox::LifecycleIntent::Resetting { ref sweep_generations, orphan_only: true, .. })
             if sweep_generations == &[2]
     ));
-    // Even after a failed all-generation reset persisted an orphan_only intent, a
-    // subsequent ordinary Some(0) reset must STILL require renewed --all-generations.
     orphan_intent_state.save(&paths.active_state_file()).unwrap();
-    assert!(super::reset_state::plan_reset_intent(&mgr, Some(0)).is_err());
-    assert!(super::reset_state::plan_reset_intent(&mgr, None).is_ok());
+    assert!(super::reset_state::plan_reset_intent(&mgr, Scope::for_generation(Some(0))).is_err());
+    assert!(super::reset_state::plan_reset_intent(&mgr, Scope::for_generation(None)).is_err());
+    assert!(super::reset_state::plan_reset_intent(&mgr, Scope::all_generations()).is_ok());
     let _ = std::fs::remove_dir_all(&root);
 }

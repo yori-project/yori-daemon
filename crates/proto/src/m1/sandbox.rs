@@ -27,9 +27,11 @@ fn asked(id: u64, case: ToDaemon) -> Taken<ClientMsg, ToDaemon> {
             s.config.context("missing sandbox config").and_then(config_of).map(Ask::SaveConfig)
         }
         ToDaemon::SandboxPatchConfig(p) => Ok(Ask::PatchConfig(patch_of(p))),
-        ToDaemon::SandboxAction(a) => {
-            req_op_kind(a.kind).map(|kind| Ask::Action { kind, expected_generation: a.expected_generation })
-        }
+        ToDaemon::SandboxAction(a) => req_op_kind(a.kind).map(|kind| Ask::Action {
+            kind,
+            expected_generation: a.expected_generation,
+            all_generations: a.all_generations,
+        }),
         ToDaemon::SandboxAddMount(m) => {
             Ok(Ask::AddMount { host_path: m.host_path, expected_generation: m.expected_generation })
         }
@@ -53,9 +55,10 @@ fn ask(msg: &ClientMsg) -> Option<ToDaemon> {
         Ask::Watch => ToDaemon::WatchSandbox(wire::WatchSandbox {}),
         Ask::SaveConfig(cfg) => ToDaemon::SandboxSaveConfig(wire::SandboxSaveConfig { config: Some(wire_config(cfg)) }),
         Ask::PatchConfig(patch) => ToDaemon::SandboxPatchConfig(wire_patch(patch)),
-        Ask::Action { kind, expected_generation } => ToDaemon::SandboxAction(wire::SandboxAction {
+        Ask::Action { kind, expected_generation, all_generations } => ToDaemon::SandboxAction(wire::SandboxAction {
             kind: wire_op_kind(*kind).into(),
             expected_generation: *expected_generation,
+            all_generations: *all_generations,
         }),
         Ask::AddMount { host_path, expected_generation } => ToDaemon::SandboxAddMount(wire::SandboxAddMount {
             host_path: host_path.clone(),

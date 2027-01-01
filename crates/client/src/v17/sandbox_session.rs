@@ -24,6 +24,7 @@ impl SandboxSession {
     }
 
     /// Trigger a sandbox lifecycle operation on this exact connection.
+    /// `ResetDisk` never sweeps orphaned generations; use [`Self::reset_all_generations`].
     pub async fn action(&self, op: OperationKind) -> Result<u64, Error> {
         self.action_for_generation(op, None).await
     }
@@ -34,11 +35,27 @@ impl SandboxSession {
         op: OperationKind,
         expected_generation: Option<u64>,
     ) -> Result<u64, Error> {
+        self.send_action(op, expected_generation, false).await
+    }
+
+    /// Explicitly wipe the active sandbox disk and every orphaned generation on
+    /// disk on this exact connection.
+    pub async fn reset_all_generations(&self) -> Result<u64, Error> {
+        self.send_action(OperationKind::ResetDisk, None, true).await
+    }
+
+    async fn send_action(
+        &self,
+        op: OperationKind,
+        expected_generation: Option<u64>,
+        all_generations: bool,
+    ) -> Result<u64, Error> {
         let (core, pinned) = (self.core.clone(), self.link.clone());
         self.runtime
             .run(async move {
                 let link = current_matching_link(&core, &pinned)?;
-                match core.ask_sandbox(&link, Ask::Action { kind: op, expected_generation }).await? {
+                let ask = Ask::Action { kind: op, expected_generation, all_generations };
+                match core.ask_sandbox(&link, ask).await? {
                     ServerMsg::Sandbox { reply: Reply::Accepted { operation_id }, .. } => Ok(operation_id),
                     other => Err(unexpected(other)),
                 }

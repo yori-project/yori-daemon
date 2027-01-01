@@ -6803,12 +6803,16 @@ impl ::prost::Name for SandboxPatchConfig {
 /// Start a long-running sandbox lifecycle operation; answered `SandboxAccepted`.
 /// `expected_generation`, when set on destructive actions like `ResetDisk`,
 /// binds the confirmation to that generation so an intervening reset cannot race.
+/// `all_generations`, valid only on `ResetDisk` without `expected_generation`,
+/// explicitly authorizes wiping orphaned generations alongside the active one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SandboxAction {
     #[prost(enumeration = "SandboxOperationKind", tag = "1")]
     pub kind: i32,
     #[prost(uint64, optional, tag = "2")]
     pub expected_generation: ::core::option::Option<u64>,
+    #[prost(bool, tag = "3")]
+    pub all_generations: bool,
 }
 impl ::prost::Name for SandboxAction {
     const NAME: &'static str = "SandboxAction";

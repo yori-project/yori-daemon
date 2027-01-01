@@ -16,8 +16,10 @@ pub enum Ask {
     /// Atomically apply a partial configuration patch under the daemon's lock.
     PatchConfig(ConfigPatch),
     /// Start a long-running lifecycle operation, optionally bound to an
-    /// `expected_generation` confirmed by the user.
-    Action { kind: OperationKind, expected_generation: Option<u64> },
+    /// `expected_generation` confirmed by the user. `all_generations` (valid
+    /// only on `ResetDisk` without `expected_generation`) explicitly authorizes
+    /// sweeping orphaned generations on disk.
+    Action { kind: OperationKind, expected_generation: Option<u64>, all_generations: bool },
     /// Validate and add a host project folder mount, optionally bound to an
     /// `expected_generation` (`Some(0)` expects no active generation yet).
     AddMount { host_path: String, expected_generation: Option<u64> },

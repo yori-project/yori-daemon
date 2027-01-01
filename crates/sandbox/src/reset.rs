@@ -104,6 +104,7 @@ impl SandboxManager {
 
     fn build_orphan_recovery_state(&self, gens: &[u64], legacy_dir: Option<std::path::PathBuf>) -> ActiveState {
         let max_gen = gens.last().copied();
+        let legacy_config_pending = crate::migration::has_pending_legacy_config(&self.paths).unwrap_or(true);
         if let Some(dir) = legacy_dir {
             let legacy_key = crate::migration::discover_legacy_identity_key(&self.paths).map(|k| k.to_string());
             let extra_public_keys = self
@@ -115,6 +116,7 @@ impl SandboxManager {
                 next_generation: max_gen.unwrap_or(0).max(1).saturating_add(1),
                 active_generation: Some(1),
                 legacy_dir: Some(dir),
+                legacy_config_pending,
                 intent: Some(LifecycleIntent::Resetting {
                     generation: 1,
                     public_key: legacy_key,
@@ -134,6 +136,7 @@ impl SandboxManager {
         ActiveState {
             next_generation: max_gen.unwrap_or(0).saturating_add(1).max(1),
             active_generation: None,
+            legacy_config_pending,
             intent: max_gen.map(|g| LifecycleIntent::Resetting {
                 generation: g,
                 public_key: primary_key,

@@ -5,6 +5,7 @@
 
 mod adopt;
 mod config_rpc;
+mod conflict;
 mod convert;
 mod observer;
 mod op_state;
@@ -84,7 +85,7 @@ pub(super) struct SandboxRuntime {
     auth_failed_endpoint: Option<String>,
     auth_retry_after: Option<std::time::Instant>,
     busy: bool,
-    active_reset_scope: Option<Option<u64>>,
+    active_reset_scope: Option<op_state::ActionScope>,
     progress: Option<SandboxProgress>,
     next_op_id: u64,
     sealed: bool,
@@ -269,9 +270,10 @@ impl Daemon {
             Ask::RemoveMount { guest_name, expected_host_path } => {
                 self.handle_remove_mount(id, guest_name, expected_host_path).await.map(Some)
             }
-            Ask::Action { kind, expected_generation } => {
-                self.handle_sandbox_action(id, kind, expected_generation).await.map(Some)
-            }
+            Ask::Action { kind, expected_generation, all_generations } => self
+                .handle_sandbox_action(id, kind, op_state::ActionScope { expected_generation, all_generations })
+                .await
+                .map(Some),
             Ask::CloneProject { host_path, project_name, expected_generation, expected_verified_key } => {
                 let ask = adopt::CloneAsk { host_path, project_name, expected_generation, expected_verified_key };
                 self.start_detached_clone(conn, id, ask)?;
@@ -286,7 +288,7 @@ impl Daemon {
         {
             let before = self.sandbox_snapshot();
             self.refresh_sandbox_from(&mgr).await;
-            if !same_snapshot(&before, &self.sandbox_snapshot()) {
+            if !observer::same_snapshot(&before, &self.sandbox_snapshot()) {
                 self.sandbox.tell();
             }
         }
@@ -299,19 +301,20 @@ impl Daemon {
         &self,
         id: u64,
         op: yori_proto::sandbox::OperationKind,
-        expected_generation: Option<u64>,
+        scope: op_state::ActionScope,
     ) -> Result<ServerMsg> {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         let kind = convert::sandbox_operation(op)?;
+        scope.validate_for(kind)?;
         let guard = match self.sandbox.worker_lock.clone().try_lock_owned() {
             Ok(g) => g,
-            Err(_) => return self.duplicate_or_busy_action(id, kind, expected_generation),
+            Err(_) => return self.duplicate_or_busy_action(id, kind, scope),
         };
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
-        let op_id = self.spawn_sandbox_action(mgr, guard, kind, expected_generation).await?;
+        let op_id = self.spawn_sandbox_action(mgr, guard, kind, scope).await?;
         Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: op_id } })
     }
 
@@ -319,16 +322,16 @@ impl Daemon {
         &self,
         id: u64,
         kind: yori_sandbox::OperationKind,
-        expected_generation: Option<u64>,
+        scope: op_state::ActionScope,
     ) -> Result<ServerMsg> {
         let s = self.sandbox.state.lock().unwrap();
         let Some((active_id, _)) = s.active.active_operation.filter(|(_, k)| *k == kind) else {
             bail!("a sandbox operation is already in progress");
         };
-        if !reset_state::reset_generation_matches(&s.active, expected_generation) {
+        if !reset_state::reset_generation_matches(&s.active, scope.expected_generation) {
             bail!("sandbox generation changed; refresh and retry");
         }
-        if kind == yori_sandbox::OperationKind::ResetDisk && s.active_reset_scope != Some(expected_generation) {
+        if kind == yori_sandbox::OperationKind::ResetDisk && s.active_reset_scope != Some(scope) {
             bail!("another sandbox reset with a different scope is already in progress");
         }
         Ok(ServerMsg::Sandbox { id, reply: Reply::Accepted { operation_id: active_id } })
@@ -339,16 +342,16 @@ impl Daemon {
         mgr: Arc<SandboxManager>,
         guard: tokio::sync::OwnedMutexGuard<()>,
         kind: yori_sandbox::OperationKind,
-        expected_generation: Option<u64>,
+        scope: op_state::ActionScope,
     ) -> Result<u64> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let me = self.me.upgrade().expect("a daemon answering is alive");
         tokio::spawn(async move {
-            match me.reserve_and_persist_operation(&mgr, kind, expected_generation).await {
+            match me.reserve_and_persist_operation(&mgr, kind, scope).await {
                 Ok(op_id) => {
                     me.sandbox.tell();
                     let _ = tx.send(Ok(op_id));
-                    me.run_sandbox_action(guard, op_id, kind, expected_generation).await;
+                    me.run_sandbox_action(guard, op_id, kind, scope).await;
                 }
                 Err(err) => {
                     let _ = tx.send(Err(err));
@@ -391,10 +394,4 @@ impl Daemon {
             .then_some(())
             .ok_or_else(|| anyhow::anyhow!("the daemon is restarting; try again in a moment"))
     }
-}
-
-pub(super) fn same_snapshot(a: &ProtoState, b: &ProtoState) -> bool {
-    let (mut a_cmp, mut b_cmp) = (a.clone(), b.clone());
-    (a_cmp.state_rev, b_cmp.state_rev) = (0, 0);
-    a_cmp == b_cmp
 }
