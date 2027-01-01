@@ -1,7 +1,7 @@
 //! Background sandbox lifecycle execution, QUIC proof-of-possession, and intent recovery.
 
 use super::config_rpc::ProgressRelay;
-use super::op_state::ActionScope;
+use super::op_state::{ActionScope, OutcomePersist};
 use super::reset_state::{persist_operation_outcome, persist_operation_reservation};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;
@@ -21,13 +21,13 @@ impl Daemon {
         scope: ActionScope,
     ) -> Result<u64> {
         scope.validate_for(kind)?;
-        let op_id = self.next_operation_id_unchecked()?;
+        let min_op_id = self.next_operation_id_unchecked()?;
         if kind == OperationKind::ResetDisk {
             self.preflight_reset_for_reservation(mgr, scope).await?;
         }
-        let committed = {
+        let (op_id, committed) = {
             let _cfg_guard = self.sandbox.config_lock.lock().await;
-            persist_operation_reservation(mgr, self.me.clone(), op_id, kind, scope).await?
+            persist_operation_reservation(mgr, self.me.clone(), min_op_id, kind, scope).await?
         };
         let mut s = self.sandbox.state.lock().unwrap();
         s.next_op_id = op_id.saturating_add(1);
@@ -304,33 +304,52 @@ impl Daemon {
         Ok(())
     }
 
-    async fn finish_sandbox_operation(&self, mut outcome: OperationOutcome) {
+    async fn finish_sandbox_operation(&self, outcome: OperationOutcome) {
         let mut persist_err = None;
+        let mut superseded = false;
         if let Ok(mgr) = self.sandbox_manager() {
             // `worker_lock` stays held here so handover cannot seal before durable completion.
-            if let Err(e) = persist_operation_outcome(&mgr, self.me.clone(), outcome.clone()).await {
-                persist_err = Some(format!("could not persist sandbox operation outcome: {e:#}"));
+            match persist_operation_outcome(&mgr, self.me.clone(), outcome.clone()).await {
+                Ok(OutcomePersist::Committed) => {}
+                Ok(OutcomePersist::Superseded) => superseded = true,
+                Err(e) => persist_err = Some(format!("could not persist sandbox operation outcome: {e:#}")),
             }
-            if !self.sandbox.is_sealed() {
+            if !superseded && !self.sandbox.is_sealed() {
                 self.refresh_sandbox_from(&mgr).await;
             }
         }
-        let mut s = self.sandbox.state.lock().unwrap();
-        if let Some(err) = persist_err {
-            (outcome.ok, outcome.error) = (false, Some(err.clone()));
-            s.persist_failure = Some(err.clone());
-            (s.authenticated, s.auth_failure) = (None, Some((SandboxPhase::RecoveryRequired, err.clone())));
-            (s.live.phase, s.live.detail, s.live.endpoint) = (SandboxPhase::RecoveryRequired, Some(err), None);
-        } else {
-            s.persist_failure = None;
+        self.apply_finished_operation_state(outcome, persist_err, superseded);
+        if superseded
+            && !self.sandbox.is_sealed()
+            && let Ok(mgr) = self.sandbox_manager()
+        {
+            self.refresh_sandbox_from(&mgr).await;
         }
-        (s.busy, s.active_reset_scope, s.active_reset_reservation, s.progress, s.active.active_operation) =
-            (false, None, None, None, None);
-        s.active.last_operation = Some(outcome);
-        s.lifecycle_rev += 1;
-        drop(s);
         self.sandbox.tell();
         self.ensure_supervisor_observer();
+    }
+
+    fn apply_finished_operation_state(
+        &self,
+        mut outcome: OperationOutcome,
+        persist_err: Option<String>,
+        superseded: bool,
+    ) {
+        let mut s = self.sandbox.state.lock().unwrap();
+        (s.busy, s.active_reset_scope, s.active_reset_reservation, s.progress) = (false, None, None, None);
+        if !superseded {
+            if let Some(err) = persist_err {
+                (outcome.ok, outcome.error) = (false, Some(err.clone()));
+                s.persist_failure = Some(err.clone());
+                (s.authenticated, s.auth_failure) = (None, Some((SandboxPhase::RecoveryRequired, err.clone())));
+                (s.live.phase, s.live.detail, s.live.endpoint) = (SandboxPhase::RecoveryRequired, Some(err), None);
+            } else {
+                s.persist_failure = None;
+            }
+            s.active.active_operation = None;
+            s.active.last_operation = Some(outcome);
+        }
+        s.lifecycle_rev += 1;
     }
 
     pub(super) fn set_sandbox_progress(&self, progress: SandboxProgress) {

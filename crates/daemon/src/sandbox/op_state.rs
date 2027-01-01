@@ -77,34 +77,39 @@ fn load_missing_metadata_active(mgr: &SandboxManager, kind: OperationKind, scope
     Ok(synthetic)
 }
 
+/// Outcome of attempting to durably commit a completed operation to `active.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OutcomePersist {
+    Committed,
+    Superseded,
+}
+
 pub(super) async fn persist_operation_outcome(
     mgr: &Arc<SandboxManager>,
     me: std::sync::Weak<Daemon>,
     outcome: OperationOutcome,
-) -> Result<()> {
+) -> Result<OutcomePersist> {
     let m = mgr.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let Some(d) = me.upgrade() else {
-            return Ok(());
+    tokio::task::spawn_blocking(move || -> Result<OutcomePersist> {
+        let Some(d) = me.upgrade().filter(|d| !d.sandbox.is_sealed()) else {
+            return Ok(OutcomePersist::Committed);
         };
-        if d.sandbox.is_sealed() {
-            return Ok(());
-        }
         let mut active = match m.inspect_active_state() {
             Ok(a) => a,
             Err(yori_sandbox::SandboxError::RecoveryRequired(_) | yori_sandbox::SandboxError::Config(_))
                 if outcome.action == yori_sandbox::OperationKind::Stop =>
             {
-                return Ok(());
+                return Ok(OutcomePersist::Committed);
             }
             Err(err) => return Err(anyhow::Error::from(err)),
         };
         if !super::reset_state::can_commit_operation_outcome(&active, &outcome) {
-            return Ok(());
+            return Ok(OutcomePersist::Superseded);
         }
         active.active_operation = None;
         active.last_operation = Some(outcome);
-        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))
+        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))?;
+        Ok(OutcomePersist::Committed)
     })
     .await
     .map_err(anyhow::Error::from)
@@ -114,24 +119,32 @@ pub(super) async fn persist_operation_outcome(
 pub(super) async fn persist_operation_reservation(
     mgr: &Arc<SandboxManager>,
     me: std::sync::Weak<Daemon>,
-    op_id: u64,
+    min_op_id: u64,
     kind: OperationKind,
     scope: ActionScope,
-) -> Result<ActiveState> {
+) -> Result<(u64, ActiveState)> {
     let daemon = upgrade_unsealed_daemon(&me)?;
     let planned_reset = plan_reset_state_for_reservation(&daemon, mgr, kind, scope).await?;
     let m = mgr.clone();
-    tokio::task::spawn_blocking(move || -> Result<ActiveState> {
+    tokio::task::spawn_blocking(move || -> Result<(u64, ActiveState)> {
         if daemon.sandbox.is_sealed() {
             bail!("the daemon is restarting; try again in a moment");
         }
         let (mut active, persist_to_disk) = resolve_reservation_active(&m, planned_reset, kind, scope)?;
+        let durable_floor = active
+            .next_operation_id
+            .max(active.last_operation.as_ref().map_or(0, |o| o.id.saturating_add(1)))
+            .max(active.active_operation.map_or(0, |(id, _)| id.saturating_add(1)));
+        let op_id = min_op_id.max(durable_floor).max(1);
+        if op_id == u64::MAX {
+            bail!("sandbox operation counter is exhausted; run Reset disk to recover");
+        }
         active.next_operation_id = active.next_operation_id.max(op_id + 1);
         active.active_operation = Some((op_id, kind));
         if persist_to_disk {
             save_reservation_checked(&daemon, &m, &active, op_id, kind)?;
         }
-        Ok(active)
+        Ok((op_id, active))
     })
     .await
     .map_err(anyhow::Error::from)

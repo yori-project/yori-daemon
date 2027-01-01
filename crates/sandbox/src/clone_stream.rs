@@ -55,22 +55,21 @@ fn run_command_with_stdout<T>(
         .map_err(|e| SandboxError::Io(format!("spawn archive helper: {e}")))?;
     let mut stdout = child.stdout.take().ok_or_else(|| SandboxError::Io("missing archive stdout".into()))?;
     let stderr_handle = child.stderr.take().map(|err| thread::spawn(move || drain_bounded_stderr(err, 8192)));
-    let (done, aborted, watchdog) = spawn_process_watchdog(child.id(), bounds.timeout, bounds.cancelled);
+    let watchdog = spawn_process_watchdog(child.id(), bounds.timeout, bounds.cancelled);
 
     let read_res = consume(&mut stdout, bounds.limit);
     drop(stdout);
     let wait_res = if read_res.is_err() {
-        kill_process_tree(&mut child);
-        let _ = child.wait();
+        kill_if_unreaped(&mut child, &watchdog.reaped);
+        let _ = reap_child_synced(&mut child, &watchdog.reaped);
         None
     } else {
-        Some(child.wait())
+        Some(reap_child_synced(&mut child, &watchdog.reaped))
     };
+    let _ = watchdog.handle.join();
     let detail = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
-    done.store(true, Ordering::SeqCst);
-    let _ = watchdog.join();
 
-    if let Some(reason) = aborted.lock().unwrap().take() {
+    if let Some(reason) = watchdog.aborted.lock().unwrap().take() {
         return Err(SandboxError::HelperFailed(reason));
     }
     let value = read_res?;
@@ -79,6 +78,34 @@ fn run_command_with_stdout<T>(
         return Err(SandboxError::Io(if detail.is_empty() { "archive command failed".into() } else { detail }));
     }
     Ok(value)
+}
+
+fn kill_if_unreaped(child: &mut std::process::Child, reaped: &Mutex<bool>) {
+    let mut done = reaped.lock().unwrap();
+    if *done {
+        return;
+    }
+    if child.try_wait().ok().flatten().is_some() {
+        *done = true;
+        return;
+    }
+    kill_process_tree(child);
+}
+
+fn reap_child_synced(
+    child: &mut std::process::Child,
+    reaped: &Mutex<bool>,
+) -> std::io::Result<std::process::ExitStatus> {
+    loop {
+        {
+            let mut done = reaped.lock().unwrap();
+            if let Some(status) = child.try_wait()? {
+                *done = true;
+                return Ok(status);
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn configure_child_process(cmd: &mut Command, work_dir: Option<&fs::File>) {
@@ -105,31 +132,39 @@ fn configure_child_process(cmd: &mut Command, work_dir: Option<&fs::File>) {
     let _ = work_dir;
 }
 
-fn spawn_process_watchdog(
-    pid: u32,
-    timeout: Duration,
-    cancelled: Arc<AtomicBool>,
-) -> (Arc<AtomicBool>, Arc<Mutex<Option<String>>>, thread::JoinHandle<()>) {
-    let done = Arc::new(AtomicBool::new(false));
+struct ProcessWatchdog {
+    reaped: Arc<Mutex<bool>>,
+    aborted: Arc<Mutex<Option<String>>>,
+    handle: thread::JoinHandle<()>,
+}
+
+fn spawn_process_watchdog(pid: u32, timeout: Duration, cancelled: Arc<AtomicBool>) -> ProcessWatchdog {
+    let reaped = Arc::new(Mutex::new(false));
     let aborted = Arc::new(Mutex::new(None));
-    let (done_w, aborted_w) = (done.clone(), aborted.clone());
+    let (reaped_w, aborted_w) = (reaped.clone(), aborted.clone());
     let deadline = Instant::now() + timeout;
     let handle = thread::spawn(move || {
-        while !done_w.load(Ordering::SeqCst) {
-            if cancelled.load(Ordering::SeqCst) {
-                *aborted_w.lock().unwrap() = Some("sandbox clone cancelled because daemon is stopping".into());
-                kill_pid_tree(pid);
-                break;
-            }
-            if Instant::now() >= deadline {
-                *aborted_w.lock().unwrap() = Some("packaging project archive timed out".into());
-                kill_pid_tree(pid);
-                break;
+        loop {
+            {
+                let done = reaped_w.lock().unwrap();
+                if *done {
+                    break;
+                }
+                if cancelled.load(Ordering::SeqCst) {
+                    *aborted_w.lock().unwrap() = Some("sandbox clone cancelled because daemon is stopping".into());
+                    kill_pid_tree(pid);
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    *aborted_w.lock().unwrap() = Some("packaging project archive timed out".into());
+                    kill_pid_tree(pid);
+                    break;
+                }
             }
             thread::sleep(Duration::from_millis(50));
         }
     });
-    (done, aborted, handle)
+    ProcessWatchdog { reaped, aborted, handle }
 }
 
 fn kill_pid_tree(pid: u32) {

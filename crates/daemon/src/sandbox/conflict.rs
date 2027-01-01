@@ -64,6 +64,8 @@ pub(super) fn is_permanent_identity_conflict(msg: &str) -> bool {
     [
         "guest key changed",
         "failed key proof-of-possession",
+        "refused this host key",
+        "instead of Owner",
         "collides with",
         "host's own device key",
         "corrupt sandbox identity",

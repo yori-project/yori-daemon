@@ -855,7 +855,7 @@ async fn reserved_reset_executes_pinned_targets_and_refuses_post_acceptance_iden
         paths.clone(),
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
-    let committed = super::persist_operation_reservation(
+    let (_, committed) = super::persist_operation_reservation(
         &mgr,
         daemon.me.clone(),
         1,
@@ -975,7 +975,7 @@ async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
         paths.clone(),
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
-    let committed = super::persist_operation_reservation(
+    let (_, committed) = super::persist_operation_reservation(
         &mgr,
         daemon.me.clone(),
         7,
@@ -1034,7 +1034,7 @@ async fn reset_pins_active_target_against_legacy_native_swap_and_preserves_newer
         paths.clone(),
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
-    let committed = super::persist_operation_reservation(
+    let (_, committed) = super::persist_operation_reservation(
         &mgr,
         daemon.me.clone(),
         7,
@@ -1091,10 +1091,28 @@ async fn stale_operation_outcome_preserves_newer_reservation_on_disk() {
         ok: false,
         error: Some("stale reset rejected".into()),
     };
-    super::persist_operation_outcome(&mgr, daemon.me.clone(), stale_fail).await.unwrap();
+    assert_eq!(
+        super::persist_operation_outcome(&mgr, daemon.me.clone(), stale_fail).await.unwrap(),
+        super::super::op_state::OutcomePersist::Superseded
+    );
     let reloaded = mgr.inspect_active_state().unwrap();
     assert_eq!(reloaded.active_operation, Some((8, yori_sandbox::OperationKind::Start)));
     assert_eq!(reloaded.last_operation, None);
+
+    // Allocating a reservation with stale cached min_op_id=1 must jump past durable active_operation (8) -> 9.
+    let (allocated_id, reserved) = super::persist_operation_reservation(
+        &mgr,
+        daemon.me.clone(),
+        1,
+        yori_sandbox::OperationKind::Stop,
+        super::ActionScope::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(allocated_id, 9);
+    assert_eq!(reserved.active_operation, Some((9, yori_sandbox::OperationKind::Stop)));
+    assert!(super::super::conflict::is_permanent_identity_conflict("guest refused this host key; restart sandbox"));
+    assert!(super::super::conflict::is_permanent_identity_conflict("guest granted Editor instead of Owner"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
