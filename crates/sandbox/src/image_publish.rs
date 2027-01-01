@@ -188,10 +188,6 @@ pub(crate) fn create_unique_staging_dir(image_dir: &Path, _lock: &ImageCacheLock
     Err(SandboxError::Io("exhausted unique staging directory names".into()))
 }
 
-fn expected_staging_owner(image_dir: &Path) -> String {
-    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
-    format!("yori-image-target:{name}\n")
-}
 /// Verify `dir` is a regular directory containing only known Yori image files.
 pub(crate) fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
     ensure_known_image_files(image_dir, false)
@@ -233,6 +229,7 @@ fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_owner_markers: bool) -> 
 
 /// Restore an interrupted backup and reclaim abandoned owned staging dirs.
 pub(crate) fn recover_interrupted_image_publish(image_dir: &Path, _lock: &ImageCacheLock) {
+    let _ = fs::remove_file(image_marker_tmp_path(image_dir));
     restore_interrupted_backup(image_dir);
     remove_leftover_owner_markers(image_dir);
     cleanup_abandoned_staging_dirs(image_dir, None);
@@ -321,7 +318,9 @@ fn is_staging_dir_name(name: &std::ffi::OsStr) -> bool {
     })
 }
 
-use crate::image_lock::{image_backup_path, sync_parent_dir};
+use crate::image_lock::{
+    expected_staging_owner, image_backup_path, image_marker_tmp_path, install_synced_marker_atomic, sync_parent_dir,
+};
 
 pub(crate) fn publish_staging_dir(
     staging: &Path,
@@ -388,8 +387,8 @@ fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool
         Err(e) => return Err(SandboxError::Io(format!("stat {}: {e}", image_dir.display()))),
     }
     ensure_safe_image_target(image_dir)?;
-    let marker = image_dir.join(BACKUP_OWNER_MARKER);
-    crate::image_lock::write_synced_marker(&marker, expected_staging_owner(image_dir).as_bytes())?;
+    let (marker, tmp) = (image_dir.join(BACKUP_OWNER_MARKER), image_marker_tmp_path(image_dir));
+    install_synced_marker_atomic(&marker, &tmp, expected_staging_owner(image_dir).as_bytes())?;
     crate::config::sync_dir(image_dir)?;
     if let Err(e) = fs::rename(image_dir, backup) {
         let _ = fs::remove_file(&marker);

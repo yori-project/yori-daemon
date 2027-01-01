@@ -171,10 +171,7 @@ impl SpawnedHelper {
 
     pub(crate) fn early_exit_error(&self) -> Option<String> {
         let code = self.poll_exit_code()?;
-        let diag = fs::read(&self.stderr_log)
-            .ok()
-            .map(|b| String::from_utf8_lossy(&b[..b.len().min(1024)]).trim().to_string())
-            .unwrap_or_default();
+        let diag = read_bounded_startup_diag(&self.stderr_log, 1024);
         if diag.is_empty() {
             Some(format!("sandbox supervisor exited early (code {code})"))
         } else {
@@ -342,6 +339,24 @@ fn open_startup_stderr_log(stderr_log: &Path) -> Result<fs::File, SandboxError> 
         }
     }
     Ok(file)
+}
+
+pub(crate) fn read_bounded_startup_diag(path: &Path, max_bytes: u64) -> String {
+    use std::io::Read as _;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let Ok(file) = opts.open(path) else { return String::new() };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return String::new();
+    }
+    let mut buf = Vec::with_capacity(max_bytes.min(4096) as usize);
+    let _ = file.take(max_bytes).read_to_end(&mut buf);
+    String::from_utf8_lossy(&buf).trim().to_string()
 }
 
 #[cfg(all(test, unix))]

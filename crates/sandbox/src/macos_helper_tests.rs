@@ -872,3 +872,27 @@ fn status_for_state_reports_recovery_required_with_live_policy_when_stale_newer_
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn startup_diag_read_is_bounded_and_rejects_fifo_and_symlink() {
+    let root = std::env::temp_dir().join(format!("yori-sb-stderr-diag-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let big = root.join("startup.err");
+    fs::write(&big, vec![b'E'; 100 * 1024]).unwrap();
+    assert_eq!(crate::macos_helper::read_bounded_startup_diag(&big, 1024).len(), 1024);
+
+    let link = root.join("link.err");
+    std::os::unix::fs::symlink(&big, &link).unwrap();
+    assert!(crate::macos_helper::read_bounded_startup_diag(&link, 1024).is_empty(), "must refuse symlink");
+
+    let fifo = root.join("fifo.err");
+    let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    assert!(
+        crate::macos_helper::read_bounded_startup_diag(&fifo, 1024).is_empty(),
+        "must refuse FIFO without blocking"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

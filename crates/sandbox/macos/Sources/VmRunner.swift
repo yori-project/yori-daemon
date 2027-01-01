@@ -303,30 +303,19 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
 
     static func openPinnedMount(_ m: MountSpec) throws -> PinnedMount {
         guard let wantDev = m.host_dev, let wantIno = m.host_ino else {
-            throw NSError(
-                domain: "yori-vm",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' is missing approved directory identity"]
-            )
+            throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' is missing approved directory identity"])
         }
         let fd = Darwin.open(m.host_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard fd >= 0 else {
-            throw NSError(
-                domain: "yori-vm",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path is inaccessible or symlinked: \(m.host_path)"]
-            )
+            throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path is inaccessible or symlinked: \(m.host_path)"])
         }
         do {
             let resolved = try verifyOpenMountFd(fd, expectedPath: m.host_path, wantDev: wantDev, wantIno: wantIno, name: m.guest_name)
             guard let refURL = (URL(fileURLWithPath: resolved) as NSURL).fileReferenceURL() else {
-                throw NSError(
-                    domain: "yori-vm",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' cannot be bound as a file-reference URL"]
-                )
+                throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' cannot be bound as a file-reference URL"])
             }
-            // Re-check held descriptor path after creating file-reference URL.
+            // Verify the directory `refURL` actually resolves to (closing any swap-and-restore window during fileReferenceURL()).
+            try verifyFileReferenceURL(refURL, expectedPath: m.host_path, wantDev: wantDev, wantIno: wantIno, name: m.guest_name)
             _ = try verifyOpenMountFd(fd, expectedPath: m.host_path, wantDev: wantDev, wantIno: wantIno, name: m.guest_name)
             return PinnedMount(spec: m, fd: fd, shareURL: refURL)
         } catch {
@@ -339,17 +328,26 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         for p in mounts {
             guard let wantDev = p.spec.host_dev, let wantIno = p.spec.host_ino else { continue }
             _ = try verifyOpenMountFd(p.fd, expectedPath: p.spec.host_path, wantDev: wantDev, wantIno: wantIno, name: p.spec.guest_name)
+            try verifyFileReferenceURL(p.shareURL, expectedPath: p.spec.host_path, wantDev: wantDev, wantIno: wantIno, name: p.spec.guest_name)
             let fresh = Darwin.open(p.spec.host_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
             guard fresh >= 0 else {
-                throw NSError(
-                    domain: "yori-vm",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "mount '\(p.spec.guest_name)' disappeared during VM attachment"]
-                )
+                throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(p.spec.guest_name)' disappeared during VM attachment"])
             }
             defer { Darwin.close(fresh) }
             _ = try verifyOpenMountFd(fresh, expectedPath: p.spec.host_path, wantDev: wantDev, wantIno: wantIno, name: p.spec.guest_name)
         }
+    }
+
+    private static func verifyFileReferenceURL(_ refURL: URL, expectedPath: String, wantDev: UInt64, wantIno: UInt64, name: String) throws {
+        let refFd = refURL.withUnsafeFileSystemRepresentation { ptr -> Int32 in
+            guard let ptr else { return -1 }
+            return Darwin.open(ptr, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        }
+        guard refFd >= 0 else {
+            throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(name)' file-reference URL could not be opened"])
+        }
+        defer { Darwin.close(refFd) }
+        _ = try verifyOpenMountFd(refFd, expectedPath: expectedPath, wantDev: wantDev, wantIno: wantIno, name: name)
     }
 
     private static func verifyOpenMountFd(

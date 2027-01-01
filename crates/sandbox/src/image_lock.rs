@@ -66,6 +66,33 @@ pub(crate) fn write_synced_marker(path: &Path, contents: &[u8]) -> Result<(), Sa
         .map_err(|e| SandboxError::Io(format!("sync image backup marker {}: {e}", path.display())))
 }
 
+/// Stage and fsync an ownership marker outside the live image dir, then install it atomically.
+pub(crate) fn install_synced_marker_atomic(
+    dst: &Path,
+    tmp_staging: &Path,
+    contents: &[u8],
+) -> Result<(), SandboxError> {
+    if let Err(e) = write_synced_marker(tmp_staging, contents) {
+        let _ = fs::remove_file(tmp_staging);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(tmp_staging, dst) {
+        let _ = fs::remove_file(tmp_staging);
+        return Err(SandboxError::Io(format!("install image backup marker {}: {e}", dst.display())));
+    }
+    Ok(())
+}
+
+pub(crate) fn image_marker_tmp_path(image_dir: &Path) -> std::path::PathBuf {
+    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
+    image_dir.with_file_name(format!(".{name}.yori-backup-marker.tmp"))
+}
+
+pub(crate) fn expected_staging_owner(image_dir: &Path) -> String {
+    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
+    format!("yori-image-target:{name}\n")
+}
+
 pub(crate) fn sync_parent_dir(path: &Path) -> Result<(), SandboxError> {
     if let Some(parent) = path.parent() {
         crate::config::sync_dir(parent)?;
@@ -125,6 +152,28 @@ mod tests {
 
         restore_backup_if_absent(true, &backup, &image_dir);
         assert_eq!(fs::read(image_dir.join("precious.txt")).unwrap(), b"keep me");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn atomic_backup_marker_install_and_interrupted_temp_recovery() {
+        let root = std::env::temp_dir().join(format!("yori-sb-atomic-marker-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let image_dir = root.join("image");
+        fs::create_dir_all(&image_dir).unwrap();
+        let tmp_marker = image_marker_tmp_path(&image_dir);
+        // Simulate a crash mid-marker-write: partial temp file outside image_dir leaves image_dir clean.
+        fs::write(&tmp_marker, b"partial").unwrap();
+        assert!(crate::image_publish::ensure_safe_image_target(&image_dir).is_ok());
+        let lock = acquire_image_cache_lock(&image_dir, &AtomicBool::new(false)).unwrap();
+        crate::image_publish::recover_interrupted_image_publish(&image_dir, &lock);
+        assert!(!tmp_marker.exists(), "recovery must remove stale marker temp file");
+
+        // Atomic install places the full marker without leaving temp files behind.
+        let dst = image_dir.join(".yori-image-backup");
+        install_synced_marker_atomic(&dst, &tmp_marker, b"yori-image-target:image\n").unwrap();
+        assert!(!tmp_marker.exists());
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "yori-image-target:image\n");
         let _ = fs::remove_dir_all(&root);
     }
 }

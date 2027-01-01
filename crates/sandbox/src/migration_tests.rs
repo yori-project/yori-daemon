@@ -245,6 +245,34 @@ fn prepare_launch_files_checks_pinned_mounts_before_growing_disk() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn corrupt_legacy_image_falls_back_to_missing_while_corrupt_native_image_stays_corrupt() {
+    let root = std::env::temp_dir().join(format!("yori-sb-legacy-corrupt-img-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths =
+        SandboxPaths::for_daemon(root.join("yori"), Some(root.join("legacy-app")), None, Some(root.clone()), None);
+    let legacy_img = paths.legacy_image_dir().unwrap();
+    fs::create_dir_all(&legacy_img).unwrap();
+    fs::write(legacy_img.join("manifest.json"), b"{not valid json").unwrap();
+    assert!(
+        matches!(
+            crate::macos_runtime::inspect_effective_base_image_quick(&paths),
+            crate::image::ImageStatus::Missing(_)
+        ),
+        "corrupt optional legacy cache must fall back to Missing so signed download can proceed"
+    );
+    fs::create_dir_all(paths.image_dir()).unwrap();
+    fs::write(paths.image_dir().join("manifest.json"), b"{not valid json").unwrap();
+    assert!(
+        matches!(
+            crate::macos_runtime::inspect_effective_base_image_quick(&paths),
+            crate::image::ImageStatus::Corrupt(_)
+        ),
+        "corrupt native image cache must remain fatal until Repair image"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[cfg(unix)]
 #[test]
 fn validate_mounts_problems_reports_redirected_symlink_mount() {

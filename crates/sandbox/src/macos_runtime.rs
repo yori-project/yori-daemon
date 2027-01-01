@@ -207,9 +207,10 @@ pub(crate) fn preflight_active_state(
 
 pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageStatus {
     match inspect_base_image_quick(&paths.image_dir()) {
-        ImageStatus::Missing(why) => {
-            paths.legacy_image_dir().map_or(ImageStatus::Missing(why), |l| inspect_base_image_quick(&l))
-        }
+        ImageStatus::Missing(why) => match paths.legacy_image_dir().map(|l| inspect_base_image_quick(&l)) {
+            Some(ImageStatus::Ready(layout)) => ImageStatus::Ready(layout),
+            _ => ImageStatus::Missing(why),
+        },
         other => other,
     }
 }
