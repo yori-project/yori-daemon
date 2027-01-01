@@ -1,8 +1,8 @@
 //! Regression tests for reset-recovery identity validation, coexisting legacy
 //! and native orphan recovery, and blocked sandbox key chat-role exclusion.
 
-use crate::Daemon;
 use crate::config::{Config, Launch};
+use crate::Daemon;
 use std::sync::Arc;
 use yori_net::DeviceKey;
 
@@ -460,7 +460,7 @@ fn reset_recovery_fails_closed_when_recorded_identity_disappears_while_disk_stil
             sweep_identities: vec![(2, key2.to_string())],
             orphan_only: false,
             sweep_legacy: None,
-            active_disk_verified: false,
+            active_disk_verified: true,
         }),
         ..Default::default()
     };
@@ -803,5 +803,125 @@ async fn reset_recovery_forgets_unclassified_swept_legacy_machine_alongside_nati
     assert!(daemon.store(|t| t.machine(&legacy_key).is_none()).unwrap(), "swept legacy machine must be removed");
     assert!(daemon.store(|t| t.machine(&native_key).is_none()).unwrap(), "active native machine must be removed");
     assert!(!legacy_dir.join("disk.img").exists(), "pinned legacy disk must be wiped");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn reserved_reset_executes_pinned_targets_and_refuses_post_acceptance_identity_changes() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-reserved-reset-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
+    let (key1, key2, key3) = (
+        DeviceKey::generate().unwrap().public(),
+        DeviceKey::generate().unwrap().public(),
+        DeviceKey::generate().unwrap().public(),
+    );
+    let (gen1, gen2) = (paths.generation_dir(1), paths.generation_dir(2));
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&gen2).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"active-gen1").unwrap();
+    std::fs::write(gen2.join("disk.img"), b"orphan-gen2").unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &key1);
+    write_test_identity(&gen2.join("identity.json"), 2, &key2);
+    yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 3,
+        enrolled_public_key: Some(key1.to_string()),
+        ..Default::default()
+    }
+    .save(&paths.active_state_file())
+    .unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let _ = super::persist_operation_reservation(
+        &mgr,
+        daemon.me.clone(),
+        1,
+        yori_sandbox::OperationKind::ResetDisk,
+        super::ActionScope::all_generations(),
+    )
+    .await
+    .unwrap();
+
+    // Mutate orphan gen-2 identity after acceptance: execution must reuse reservation and refuse.
+    write_test_identity(&gen2.join("identity.json"), 2, &key3);
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 1).is_err());
+
+    // Restore gen-2, then remove active gen-1 identity while disk remains: active_disk_verified must refuse.
+    write_test_identity(&gen2.join("identity.json"), 2, &key2);
+    std::fs::remove_file(gen1.join("identity.json")).unwrap();
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 1).is_err());
+    assert!(gen1.join("disk.img").is_file() && gen2.join("disk.img").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn adopt_reports_error_when_host_device_key_unavailable_and_clears_when_restored() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-adopt-nokey-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    std::fs::write(yori_home.join("device.key"), b"corrupt-key-bytes").unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    assert!(daemon.identity.device_key().is_err());
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
+    let sb_key = DeviceKey::generate().unwrap().public();
+    std::fs::create_dir_all(paths.generation_dir(1)).unwrap();
+    std::fs::write(paths.generation_dir(1).join("disk.img"), b"active-disk").unwrap();
+    write_test_identity(&paths.generation_dir(1).join("identity.json"), 1, &sb_key);
+    yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(sb_key.to_string()),
+        ..Default::default()
+    }
+    .save(&paths.active_state_file())
+    .unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let ep = yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: Some(yori_sandbox::NetworkMode::Internet),
+        pid: 42,
+        effective_cpus: None,
+        effective_memory_mib: None,
+        target_memory_mib: None,
+        effective_mounts: None,
+    };
+    let ep_key = super::super::observer::endpoint_auth_key(1, &ep);
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        (s.manager, s.supported, s.live.phase, s.live.endpoint) =
+            (Some(mgr), true, yori_sandbox::SandboxPhase::Authenticating, Some(ep.clone()));
+    }
+    daemon.clone().authenticate_adopted_running(1, ep, ep_key.clone()).await;
+    {
+        let s = daemon.sandbox.state.lock().unwrap();
+        assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Error);
+        assert_eq!(s.auth_failed_endpoint.as_deref(), Some(ep_key.as_str()));
+        assert!(s.live.detail.as_deref().is_some_and(|d| d.contains("host device key unavailable")));
+        assert!(!super::super::observer::needs_background_adoption_state(&s));
+    }
+    daemon.identity.new_key().unwrap();
+    daemon.clear_resolved_host_key_error();
+    let s = daemon.sandbox.state.lock().unwrap();
+    assert!(s.auth_failure.is_none() && s.auth_failed_endpoint.is_none());
+    assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
+    drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }

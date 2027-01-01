@@ -100,7 +100,7 @@ fn build_planned_reset(
         (sweep_generations, sweep_identities),
         (legacy_sweep.sweep_legacy, active_disk_verified),
     );
-    let keys = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
+    let keys = super::reset_legacy::dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
     Ok(PlannedReset {
         generation,
         legacy_key,
@@ -217,7 +217,7 @@ fn missing_metadata_reset_keys(mgr: &SandboxManager, synthetic: &ActiveState) ->
     };
     let unidentified = (synthetic.legacy_dir.is_some() && public_key.is_none())
         || sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none());
-    let keys = dedup_parsed_keys(public_key.iter().chain(extra_public_keys.iter()).cloned());
+    let keys = super::reset_legacy::dedup_parsed_keys(public_key.iter().chain(extra_public_keys.iter()).cloned());
     (keys, unidentified)
 }
 
@@ -233,8 +233,8 @@ fn resolve_reset_sweep(
         let active_native = active.legacy_dir.is_none().then_some(active.active_generation).flatten();
         let orphans: Vec<u64> = all.into_iter().filter(|&g| active_native != Some(g)).collect();
         return Ok((
-            collect_extra_reset_keys(mgr, active, &orphans, primary),
-            merge_sweep_generations(active, &orphans),
+            super::reset_legacy::collect_extra_reset_keys(mgr, active, &orphans, primary),
+            super::reset_legacy::merge_sweep_generations(active, &orphans),
         ));
     }
     if active.active_generation.is_none() {
@@ -285,24 +285,26 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let mut plan = plan_reset_intent(&mgr, scope)?;
-        self.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
-        self.ensure_no_host_grants_for_reset(&plan.keys).await?;
-        let cfg_guard = self.sandbox.config_lock.lock().await;
-        self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;
-        drop(cfg_guard);
+        let exec = self.resolve_reset_execution(&mgr, op_id, scope).await?;
+        let keys_only: Vec<_> = exec.keys.iter().map(|(k, _)| *k).collect();
+        self.ensure_no_host_grants_for_reset(&keys_only).await?;
+        if let Some(plan) = exec.commit_plan {
+            let cfg_guard = self.sandbox.config_lock.lock().await;
+            self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;
+            drop(cfg_guard);
+        }
         self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
             yori_sandbox::ProgressStage::Resetting,
             "Resetting sandbox disk…",
         ));
         let stop_mgr = mgr.clone();
         tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
-        for key in plan.keys {
-            self.forget_sandbox_machine(key, plan.legacy_key == Some(key)).await?;
+        for (key, is_legacy_key) in exec.keys {
+            self.forget_sandbox_machine(key, is_legacy_key).await?;
         }
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         let outcome = reset_completed_outcome(op_id, save_err.as_ref());
-        self.wipe_generation_serialized(&mgr, Some(plan.generation.unwrap_or(0)), Some(outcome)).await?;
+        self.wipe_generation_serialized(&mgr, Some(exec.expected_wipe_gen), Some(outcome)).await?;
         let mut s = self.sandbox.state.lock().unwrap();
         (s.authenticated, s.auth_failure, s.auth_failed_endpoint) = (None, None, None);
         s.lifecycle_rev += 1;
@@ -311,6 +313,22 @@ impl Daemon {
             bail!("sandbox disk reset, but saving enabled=false failed: {err:#}");
         }
         Ok(())
+    }
+
+    async fn resolve_reset_execution(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        op_id: u64,
+        scope: ActionScope,
+    ) -> Result<super::reset_legacy::ResetExecution> {
+        if let Some(reserved) = super::reset_legacy::execution_from_reserved_reset(mgr, op_id)? {
+            return Ok(reserved);
+        }
+        let mut plan = plan_reset_intent(mgr, scope)?;
+        self.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
+        let keys = plan.keys.iter().map(|&k| (k, plan.legacy_key == Some(k))).collect();
+        let expected_wipe_gen = plan.generation.unwrap_or(0);
+        Ok(super::reset_legacy::ResetExecution { keys, expected_wipe_gen, commit_plan: Some(plan) })
     }
 
     pub(super) async fn wipe_generation_serialized(
@@ -350,47 +368,4 @@ pub(super) fn commit_reset_intent(mgr: &SandboxManager, plan: &PlannedReset) -> 
         mgr.save_active_state(state).map_err(anyhow::Error::from)?;
     }
     Ok(())
-}
-
-fn merge_sweep_generations(active: &ActiveState, orphans: &[u64]) -> Vec<u64> {
-    let mut set = std::collections::BTreeSet::new();
-    if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &active.intent {
-        set.extend(sweep_generations.iter().copied());
-    }
-    set.extend(orphans.iter().copied());
-    set.into_iter().collect()
-}
-
-fn collect_extra_reset_keys(
-    mgr: &SandboxManager,
-    active: &ActiveState,
-    orphans: &[u64],
-    primary: Option<&str>,
-) -> Vec<String> {
-    let mut extra_set = std::collections::BTreeSet::new();
-    if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
-        extra_set.extend(public_key.iter().chain(extra_public_keys.iter()).cloned());
-    }
-    for &gen_id in orphans {
-        if let Some(key) = mgr.generation_public_key(gen_id) {
-            extra_set.insert(key);
-        }
-    }
-    if let Some(p) = primary {
-        extra_set.remove(p);
-    }
-    extra_set.into_iter().collect()
-}
-
-fn dedup_parsed_keys(keys: impl IntoIterator<Item = String>) -> Vec<yori_net::PublicKey> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut out = Vec::new();
-    for k in keys {
-        if seen.insert(k.clone())
-            && let Ok(parsed) = yori_sandbox::parse_public_key(&k)
-        {
-            out.push(parsed);
-        }
-    }
-    out
 }

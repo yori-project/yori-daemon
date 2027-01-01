@@ -172,6 +172,39 @@ pub(super) fn collect_reset_recovery_keys(
         .collect()
 }
 
+/// Validated execution targets derived either from an already-persisted reset
+/// reservation (never replanning destructive targets from disk) or a fresh plan.
+pub(super) struct ResetExecution {
+    pub keys: Vec<(yori_net::PublicKey, bool)>,
+    pub expected_wipe_gen: u64,
+    pub commit_plan: Option<super::reset_state::PlannedReset>,
+}
+
+/// Reuse and validate the persisted `Resetting` reservation for `op_id` when present.
+pub(super) fn execution_from_reserved_reset(mgr: &SandboxManager, op_id: u64) -> Result<Option<ResetExecution>> {
+    let Ok(active) = mgr.inspect_active_state() else { return Ok(None) };
+    if active.active_operation != Some((op_id, yori_sandbox::OperationKind::ResetDisk)) {
+        return Ok(None);
+    }
+    let Some(LifecycleIntent::Resetting { generation, public_key, extra_public_keys, sweep_legacy, .. }) =
+        &active.intent
+    else {
+        return Ok(None);
+    };
+    let active_matches = super::op_state::validate_reset_recovery_target(mgr, &active)?;
+    let keys = collect_reset_recovery_keys(
+        &active,
+        public_key.as_deref(),
+        extra_public_keys,
+        sweep_legacy.as_ref().and_then(|t| t.public_key.as_deref()),
+    );
+    Ok(Some(ResetExecution {
+        keys,
+        expected_wipe_gen: if active_matches { *generation } else { 0 },
+        commit_plan: None,
+    }))
+}
+
 pub(super) fn check_reset_recovery_scope(active: &ActiveState, orphan_only: bool, generation: u64) -> Result<bool> {
     let active_matches = !orphan_only && active.active_generation == Some(generation);
     let orphan_only_sweep = orphan_only && active.active_generation.is_none();
@@ -275,4 +308,47 @@ fn synthetic_legacy_recovery_state(
 
 fn extra_sweep_keys(sweep_identities: &[(u64, String)], primary: Option<&str>) -> Vec<String> {
     sweep_identities.iter().map(|(_, k)| k).filter(|k| primary != Some(k.as_str())).cloned().collect()
+}
+
+pub(super) fn merge_sweep_generations(active: &ActiveState, orphans: &[u64]) -> Vec<u64> {
+    let mut set = std::collections::BTreeSet::new();
+    if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &active.intent {
+        set.extend(sweep_generations.iter().copied());
+    }
+    set.extend(orphans.iter().copied());
+    set.into_iter().collect()
+}
+
+pub(super) fn collect_extra_reset_keys(
+    mgr: &SandboxManager,
+    active: &ActiveState,
+    orphans: &[u64],
+    primary: Option<&str>,
+) -> Vec<String> {
+    let mut extra_set = std::collections::BTreeSet::new();
+    if let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &active.intent {
+        extra_set.extend(public_key.iter().chain(extra_public_keys.iter()).cloned());
+    }
+    for &gen_id in orphans {
+        if let Some(key) = mgr.generation_public_key(gen_id) {
+            extra_set.insert(key);
+        }
+    }
+    if let Some(p) = primary {
+        extra_set.remove(p);
+    }
+    extra_set.into_iter().collect()
+}
+
+pub(super) fn dedup_parsed_keys(keys: impl IntoIterator<Item = String>) -> Vec<yori_net::PublicKey> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for k in keys {
+        if seen.insert(k.clone())
+            && let Ok(parsed) = yori_sandbox::parse_public_key(&k)
+        {
+            out.push(parsed);
+        }
+    }
+    out
 }

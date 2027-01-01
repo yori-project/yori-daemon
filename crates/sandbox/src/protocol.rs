@@ -4,7 +4,7 @@
 use crate::config::NetworkMode;
 use crate::provider::{CloneOutcome, SandboxEndpoint, SandboxError};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -117,21 +117,107 @@ pub fn write_request(
     Ok(stream)
 }
 
-/// Read one single-line JSON response from a connected `vm.sock` stream.
+/// Maximum size of a single JSON control line accepted from `yori-vm` (64 KiB).
+pub const MAX_CONTROL_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// Read one single-line JSON response from a connected `vm.sock` stream,
+/// bounded by [`MAX_CONTROL_RESPONSE_BYTES`] and an absolute `read_timeout` deadline.
 #[cfg(unix)]
 pub fn read_response(
-    stream: std::os::unix::net::UnixStream,
+    mut stream: std::os::unix::net::UnixStream,
     read_timeout: Duration,
 ) -> Result<ControlResponse, SandboxError> {
-    let _ = stream.set_read_timeout(Some(read_timeout));
-    let mut reader = BufReader::new(stream);
-    let mut reply = String::new();
-    let n =
-        reader.read_line(&mut reply).map_err(|e| SandboxError::HelperFailed(format!("read control socket: {e}")))?;
-    if n == 0 {
+    let buf = read_bounded_control_line(&mut stream, read_timeout)?;
+    if buf.is_empty() {
         return Err(SandboxError::HelperFailed("yori-vm closed control socket without reply".into()));
     }
-    serde_json::from_str(&reply).map_err(|e| SandboxError::HelperFailed(format!("invalid yori-vm reply: {e}")))
+    let reply = std::str::from_utf8(&buf)
+        .map_err(|e| SandboxError::HelperFailed(format!("invalid UTF-8 in yori-vm reply: {e}")))?;
+    serde_json::from_str(reply).map_err(|e| SandboxError::HelperFailed(format!("invalid yori-vm reply: {e}")))
+}
+
+#[cfg(unix)]
+fn read_bounded_control_line(
+    stream: &mut std::os::unix::net::UnixStream,
+    read_timeout: Duration,
+) -> Result<Vec<u8>, SandboxError> {
+    use std::io::Read as _;
+    let deadline = std::time::Instant::now() + read_timeout;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let rem = deadline.saturating_duration_since(std::time::Instant::now());
+        if rem.is_zero() {
+            return Err(SandboxError::HelperFailed("timed out waiting for yori-vm control reply".into()));
+        }
+        let _ = stream.set_read_timeout(Some(rem));
+        let n = match stream.read(&mut chunk) {
+            Ok(0) => return Ok(buf),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(SandboxError::HelperFailed(format!("read control socket: {e}"))),
+        };
+        if append_bounded_line_chunk(&mut buf, &chunk[..n])? {
+            return Ok(buf);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn append_bounded_line_chunk(buf: &mut Vec<u8>, slice: &[u8]) -> Result<bool, SandboxError> {
+    let (take, done) = match slice.iter().position(|&b| b == b'\n') {
+        Some(nl) => (&slice[..=nl], true),
+        None => (slice, false),
+    };
+    if buf.len() + take.len() > MAX_CONTROL_RESPONSE_BYTES {
+        return Err(SandboxError::HelperFailed("yori-vm control reply exceeded 64 KiB limit".into()));
+    }
+    buf.extend_from_slice(take);
+    Ok(done)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn read_response_enforces_64kib_limit_and_absolute_deadline() {
+        // 1. Oversized unterminated response is rejected without unbounded buffering.
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let writer = std::thread::spawn(move || {
+            let chunk = vec![b'a'; 8192];
+            for _ in 0..16 {
+                if server.write_all(&chunk).is_err() {
+                    break;
+                }
+            }
+        });
+        let err = read_response(client, Duration::from_secs(2)).expect_err("oversized control reply must fail");
+        assert!(err.to_string().contains("64 KiB"), "unexpected error: {err}");
+        let _ = writer.join();
+
+        // 2. Slow trickle without newline times out at the absolute deadline rather than resetting per read.
+        let (client2, mut server2) = UnixStream::pair().unwrap();
+        let trickle = std::thread::spawn(move || {
+            for _ in 0..15 {
+                if server2.write_all(b"{").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(35));
+            }
+        });
+        let started = std::time::Instant::now();
+        let err2 = read_response(client2, Duration::from_millis(120)).expect_err("slow trickle must time out");
+        assert!(started.elapsed() < Duration::from_millis(400), "deadline not enforced: {:?}", started.elapsed());
+        assert!(
+            err2.to_string().contains("timed out")
+                || err2.to_string().contains("WouldBlock")
+                || err2.to_string().contains("Resource temporarily unavailable"),
+            "unexpected timeout error: {err2}"
+        );
+        let _ = trickle.join();
+    }
 }
 
 /// Send one request to `vm.sock`, running `before_transfer` around only the

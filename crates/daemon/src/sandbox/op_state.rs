@@ -229,14 +229,14 @@ pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &Acti
         sweep_identities,
         orphan_only,
         sweep_legacy,
-        ..
+        active_disk_verified,
     }) = &active.intent
     else {
         bail!("missing sandbox reset intent during recovery");
     };
     let active_matches = super::reset_legacy::check_reset_recovery_scope(active, *orphan_only, *generation)?;
     if active_matches {
-        verify_active_reset_identity(mgr, active, *generation, public_key.as_deref())?;
+        verify_active_reset_identity(mgr, active, *generation, public_key.as_deref(), *active_disk_verified)?;
     }
     let orphan_primary = (*orphan_only && *generation > 0).then_some((*generation, public_key.as_deref()));
     verify_sweep_reset_identities(mgr, orphan_primary, extra_public_keys, sweep_generations, sweep_identities)?;
@@ -267,6 +267,7 @@ fn verify_active_reset_identity(
     active: &ActiveState,
     generation: u64,
     intent_key: Option<&str>,
+    active_disk_verified: bool,
 ) -> Result<()> {
     if let Some(enrolled) = active.enrolled_public_key.as_deref()
         && intent_key != Some(enrolled)
@@ -277,7 +278,7 @@ fn verify_active_reset_identity(
     }
     let Some(dir) = active.active_dir(mgr.paths()) else { return Ok(()) };
     let Some(id) = load_active_disk_identity_for_reset(active, &dir)? else {
-        if intent_key.is_some() && generation_has_disk_data(&dir) {
+        if active_disk_verified && intent_key.is_some() && generation_has_disk_data(&dir) {
             bail!(
                 "sandbox disk identity for generation {generation} is missing or unreadable while disk data still exists; inspect active.json and run Reset disk again"
             );

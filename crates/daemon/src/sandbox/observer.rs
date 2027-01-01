@@ -148,6 +148,7 @@ impl Daemon {
 
     pub(super) async fn refresh_sandbox_snapshot(&self, mgr: &Arc<SandboxManager>) -> Option<(u64, SandboxEndpoint)> {
         self.clear_resolved_host_grant_conflict();
+        self.clear_resolved_host_key_error();
         let (config_rev, lifecycle_rev, refresh_seq) = {
             let mut s = self.sandbox.state.lock().unwrap();
             s.refresh_seq += 1;

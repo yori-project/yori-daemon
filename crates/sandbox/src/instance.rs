@@ -53,9 +53,13 @@ pub enum LifecycleIntent {
         orphan_only: bool,
         #[serde(default)]
         sweep_legacy: Option<crate::reset::SweptLegacyTarget>,
-        #[serde(default)]
+        #[serde(default = "default_active_disk_verified")]
         active_disk_verified: bool,
     },
+}
+
+fn default_active_disk_verified() -> bool {
+    true
 }
 
 /// Last completed durable operation outcome, recovered by reconnecting clients.

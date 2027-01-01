@@ -318,10 +318,7 @@ fn is_staging_dir_name(name: &std::ffi::OsStr) -> bool {
     })
 }
 
-fn image_backup_path(image_dir: &Path) -> PathBuf {
-    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
-    image_dir.with_file_name(format!("{name}.yori-prev"))
-}
+use crate::image_lock::{image_backup_path, sync_parent_dir};
 
 pub(crate) fn publish_staging_dir(
     staging: &Path,
@@ -332,7 +329,7 @@ pub(crate) fn publish_staging_dir(
     let backup = image_backup_path(image_dir);
     let had_existing = move_existing_image_to_backup(image_dir, &backup)?;
     if let Err(e) = fs::rename(staging, image_dir) {
-        rollback_image_publish(had_existing, &backup, image_dir);
+        restore_backup_if_absent(had_existing, &backup, image_dir);
         return Err(SandboxError::Io(format!("publish sandbox image: {e}")));
     }
     sync_parent_dir(image_dir)?;
@@ -346,18 +343,27 @@ pub(crate) fn publish_staging_dir(
             Ok(*snapshot)
         }
         VerifiedImageStatus::Missing(msg) | VerifiedImageStatus::Corrupt(msg) => {
-            rollback_image_publish(had_existing, &backup, image_dir);
+            rollback_published_image(had_existing, &backup, image_dir);
             Err(SandboxError::ImageCorrupt(msg))
         }
     }
 }
 
-fn rollback_image_publish(had_existing: bool, backup: &Path, image_dir: &Path) {
-    if had_existing && is_owned_backup_dir(backup, image_dir) {
-        let _ = fs::remove_dir_all(image_dir);
+pub(crate) fn restore_backup_if_absent(had_existing: bool, backup: &Path, image_dir: &Path) {
+    if had_existing
+        && is_owned_backup_dir(backup, image_dir)
+        && matches!(fs::symlink_metadata(image_dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
         let _ = fs::rename(backup, image_dir);
         remove_leftover_owner_markers(image_dir);
         let _ = sync_parent_dir(image_dir);
+    }
+}
+
+fn rollback_published_image(had_existing: bool, backup: &Path, image_dir: &Path) {
+    if had_existing && is_owned_backup_dir(backup, image_dir) && ensure_safe_image_target(image_dir).is_ok() {
+        let _ = fs::remove_dir_all(image_dir);
+        restore_backup_if_absent(had_existing, backup, image_dir);
     }
 }
 
@@ -380,20 +386,12 @@ fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool
     }
     ensure_safe_image_target(image_dir)?;
     let marker = image_dir.join(BACKUP_OWNER_MARKER);
-    fs::write(&marker, expected_staging_owner(image_dir).as_bytes())
-        .map_err(|e| SandboxError::Io(format!("mark image backup {}: {e}", marker.display())))?;
-    let _ = crate::config::sync_dir(image_dir);
+    crate::image_lock::write_synced_marker(&marker, expected_staging_owner(image_dir).as_bytes())?;
+    crate::config::sync_dir(image_dir)?;
     if let Err(e) = fs::rename(image_dir, backup) {
         let _ = fs::remove_file(&marker);
         return Err(SandboxError::Io(format!("backup existing image dir: {e}")));
     }
     sync_parent_dir(image_dir)?;
     Ok(true)
-}
-
-fn sync_parent_dir(path: &Path) -> Result<(), SandboxError> {
-    if let Some(parent) = path.parent() {
-        crate::config::sync_dir(parent)?;
-    }
-    Ok(())
 }

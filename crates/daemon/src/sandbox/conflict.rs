@@ -39,6 +39,42 @@ impl Daemon {
         }
     }
 
+    /// Clear a cached host-key adoption error once `device.key` becomes usable again.
+    pub(super) fn clear_resolved_host_key_error(&self) {
+        let is_key_err = self
+            .sandbox
+            .state
+            .lock()
+            .unwrap()
+            .auth_failure
+            .as_ref()
+            .is_some_and(|(p, m)| *p == SandboxPhase::Error && m.starts_with("host device key unavailable"));
+        if !is_key_err || self.identity.device_key().is_err() {
+            return;
+        }
+        let mut s = self.sandbox.state.lock().unwrap();
+        (s.auth_failure, s.auth_failed_endpoint, s.auth_retry_after) = (None, None, None);
+        if s.live.phase == SandboxPhase::Error {
+            s.live.phase = SandboxPhase::Authenticating;
+        }
+    }
+}
+
+pub(super) fn is_permanent_identity_conflict(msg: &str) -> bool {
+    [
+        "guest key changed",
+        "failed key proof-of-possession",
+        "collides with",
+        "host's own device key",
+        "corrupt sandbox identity",
+        "without a verified identity.json",
+        "reset is pending",
+    ]
+    .iter()
+    .any(|m| msg.contains(m))
+}
+
+impl Daemon {
     /// Clear cached auth and machine-collision failures after `yori machines rm`
     /// removes a conflicting machine entry, then wake the observer to retry adoption.
     pub(super) fn clear_sandbox_auth_and_machine_collision(&self, key: &PublicKey) {

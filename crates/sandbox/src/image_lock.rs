@@ -52,6 +52,32 @@ pub(crate) fn acquire_image_cache_lock_with_timeout(
     Ok(ImageCacheLock { _file: file })
 }
 
+/// Write and fsync an ownership marker file before a crash-sensitive rename.
+pub(crate) fn write_synced_marker(path: &Path, contents: &[u8]) -> Result<(), SandboxError> {
+    use std::io::Write as _;
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| SandboxError::Io(format!("create image backup marker {}: {e}", path.display())))?;
+    f.write_all(contents)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| SandboxError::Io(format!("sync image backup marker {}: {e}", path.display())))
+}
+
+pub(crate) fn sync_parent_dir(path: &Path) -> Result<(), SandboxError> {
+    if let Some(parent) = path.parent() {
+        crate::config::sync_dir(parent)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn image_backup_path(image_dir: &Path) -> std::path::PathBuf {
+    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
+    image_dir.with_file_name(format!("{name}.yori-prev"))
+}
+
 #[cfg(unix)]
 pub(crate) fn lock_file_cancellable(
     file: &File,
@@ -78,5 +104,27 @@ pub(crate) fn lock_file_cancellable(
             return Err(SandboxError::HelperFailed(timeout_msg.into()));
         }
         std::thread::sleep(IMAGE_LOCK_POLL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image_publish::restore_backup_if_absent;
+
+    #[test]
+    fn failed_publish_rollback_never_deletes_unowned_destination_dir() {
+        let root = std::env::temp_dir().join(format!("yori-sb-rollback-unowned-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let image_dir = root.join("custom-image");
+        let backup = image_backup_path(&image_dir);
+        fs::create_dir_all(&image_dir).unwrap();
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(image_dir.join("precious.txt"), b"keep me").unwrap();
+        write_synced_marker(&backup.join(".yori-image-backup"), b"test-owner").unwrap();
+
+        restore_backup_if_absent(true, &backup, &image_dir);
+        assert_eq!(fs::read(image_dir.join("precious.txt")).unwrap(), b"keep me");
+        let _ = fs::remove_dir_all(&root);
     }
 }

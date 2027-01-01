@@ -78,7 +78,14 @@ impl Daemon {
             self.record_adopted_auth_failure(target, SandboxPhase::IdentityMismatch, why.to_string());
             return None;
         }
-        let host_key = self.identity.device_key().ok()?;
+        let host_key = match self.identity.device_key() {
+            Ok(key) => key,
+            Err(why) => {
+                let detail = format!("host device key unavailable ({why}); fix device.key and retry");
+                self.record_adopted_auth_failure(target, SandboxPhase::Error, detail);
+                return None;
+            }
+        };
         let expected_existing = match persisted_key(&active, mgr.paths()) {
             Ok(k) => k,
             Err(why) => {
@@ -138,7 +145,7 @@ impl Daemon {
             return;
         }
         let msg = format!("{err:#}");
-        if is_permanent_identity_conflict(&msg) {
+        if super::conflict::is_permanent_identity_conflict(&msg) {
             self.record_adopted_auth_failure(target, SandboxPhase::IdentityMismatch, msg);
         } else {
             let mut s = self.sandbox.state.lock().unwrap();
@@ -350,20 +357,6 @@ fn check_host_key_and_auth(
         ));
     }
     Ok(live_key)
-}
-
-fn is_permanent_identity_conflict(msg: &str) -> bool {
-    [
-        "guest key changed",
-        "failed key proof-of-possession",
-        "collides with",
-        "host's own device key",
-        "corrupt sandbox identity",
-        "without a verified identity.json",
-        "reset is pending",
-    ]
-    .iter()
-    .any(|m| msg.contains(m))
 }
 
 #[derive(Clone, Copy)]
