@@ -330,9 +330,8 @@ fn state_safe_to_show(state: State) -> State {
     State {
         unsupported_reason: peer_text(&state.unsupported_reason),
         config: Config {
-            name: peer_text(&state.config.name),
-            // Keep authoritative `host_path` lossless so round-tripping `Config`
-            // back to `SaveConfig` never rewrites a real path to another folder.
+            // Keep authoritative `name` and `host_path` lossless so round-tripping
+            // `Config` back to `SaveConfig` never alters saved values.
             mounts: state
                 .config
                 .mounts

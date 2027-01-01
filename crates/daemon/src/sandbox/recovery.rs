@@ -217,6 +217,13 @@ impl Daemon {
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
         let active_matches = self.validate_reset_recovery(mgr, &reset)?;
         let ResetRecovery { active, generation, public_key: key, extra_keys, sweep_legacy_key, reset_op } = reset;
+        let to_forget = super::reset_legacy::collect_reset_recovery_keys(
+            &active,
+            key.as_deref(),
+            &extra_keys,
+            sweep_legacy_key.as_deref(),
+        );
+        self.ensure_no_host_grants_for_reset(&to_forget.iter().map(|(k, _)| *k).collect::<Vec<_>>()).await?;
         let expected = yori_sandbox::ExpectedResetWipe {
             active_generation: Some(if active_matches { generation } else { 0 }),
             active_target: Some(yori_sandbox::ResetActiveTarget::from_state(&active)),
@@ -236,17 +243,11 @@ impl Daemon {
             );
             return Err(e);
         }
-        let to_forget = super::reset_legacy::collect_reset_recovery_keys(
-            &active,
-            key.as_deref(),
-            &extra_keys,
-            sweep_legacy_key.as_deref(),
-        );
         for (parsed, is_legacy_key) in to_forget {
-            if let Err(e) = self.forget_sandbox_machine(parsed, is_legacy_key).await {
+            self.forget_sandbox_machine(parsed, is_legacy_key).await.map_err(|e| {
                 log!(self.config.log, "yori: sandbox reset trust cleanup failed: {e:#}");
-                return Err(e);
-            }
+                e
+            })?;
         }
         let save_err = self.patch_sandbox_enabled(mgr, false).await.err();
         let completed = reset_op.map(|(op_id, action)| OperationOutcome {

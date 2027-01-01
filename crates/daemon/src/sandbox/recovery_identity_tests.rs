@@ -1290,3 +1290,30 @@ async fn unwatch_sandbox_releases_watcher_and_stops_observer() {
     assert!(daemon.sandbox.observer.lock().unwrap().1.is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn scoped_reset_rejects_key_shared_with_preserved_generation() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-shared-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let shared_key = DeviceKey::generate().unwrap().public();
+    for g in [1u64, 2] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), b"disk").unwrap();
+        write_test_identity(&dir.join("identity.json"), g, &shared_key);
+    }
+    yori_sandbox::ActiveState { active_generation: Some(2), next_generation: 3, ..Default::default() }
+        .save(&paths.active_state_file())
+        .unwrap();
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    );
+    let err = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::for_generation(Some(2)))
+        .err()
+        .expect("scoped reset sharing a key with preserved gen-1 must fail");
+    assert!(err.to_string().contains("shared with a preserved generation"), "unexpected error: {err}");
+    assert!(super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).is_ok());
+    let _ = std::fs::remove_dir_all(&root);
+}

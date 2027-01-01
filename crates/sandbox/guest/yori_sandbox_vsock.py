@@ -73,7 +73,10 @@ def get_or_open_udp(
         if len(table) >= MAX_UDP_SOCKETS:
             prune_idle_udp(sel, table, now)
         if len(table) >= MAX_UDP_SOCKETS:
-            return None
+            # Evict the least-recently-active mapping under connection churn so
+            # bursts of short-lived QUIC clients cannot starve new connections.
+            oldest_port = min(table, key=lambda p: table[p][1])
+            close_udp_entry(sel, table.pop(oldest_port)[0])
         us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         us.connect(("127.0.0.1", 4710))
         table[cport] = (us, now)

@@ -1043,6 +1043,27 @@ class StagedArchiveCloneTests(unittest.TestCase):
             finally:
                 os.close(pfd)
 
+    def test_quic_bridge_udp_table_evicts_lru_under_client_churn(self):
+        import selectors
+        import threading
+
+        sel = selectors.DefaultSelector()
+        table: dict[int, tuple[object, float]] = {}
+        lock = threading.Lock()
+        try:
+            total = vsock.MAX_UDP_SOCKETS + 12
+            for port in range(10000, 10000 + total):
+                sock = vsock.get_or_open_udp(sel, table, lock, port)
+                self.assertIsNotNone(sock, f"client port {port} must not be dropped under churn")
+            self.assertEqual(len(table), vsock.MAX_UDP_SOCKETS)
+            # Oldest 12 ports were evicted; newest ports remain active.
+            self.assertNotIn(10000, table)
+            self.assertIn(10000 + total - 1, table)
+        finally:
+            for sock, _ in list(table.values()):
+                vsock.close_udp_entry(sel, sock)
+            sel.close()
+
 
 if __name__ == "__main__":
     unittest.main()

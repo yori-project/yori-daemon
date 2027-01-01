@@ -96,6 +96,12 @@ fn build_planned_reset(
         &sweep_identities,
     );
     let active_disk_verified = matches!(active.load_identity(mgr.paths()), yori_sandbox::IdentityLoad::Valid(_));
+    let keys = super::reset_legacy::dedup_parsed_keys(primary_str.iter().chain(extra_public_keys.iter()).cloned());
+    if keys.iter().any(|k| preserved_keys.contains(k)) {
+        bail!(
+            "refusing scoped sandbox reset: guest identity is shared with a preserved generation; inspect disks or pass --all-generations"
+        );
+    }
     let state_to_commit = build_reset_commit_state(
         active,
         &primary_str,
@@ -103,7 +109,6 @@ fn build_planned_reset(
         (sweep_generations, sweep_identities),
         (legacy_sweep.sweep_legacy, active_disk_verified),
     );
-    let keys = super::reset_legacy::dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
     Ok(PlannedReset {
         #[cfg(test)]
         generation,
