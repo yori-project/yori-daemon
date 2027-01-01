@@ -338,6 +338,46 @@ struct YoriVmMain {
         do { try VmRunner.reverifyPinnedMounts([pinned]) } catch { swappedFailed = true }
         check(swappedFailed, "reverifyPinnedMounts must reject a different directory created at the same path")
 
+        runIpv4FragmentSelfTests()
         print("yori-vm self-test: ok")
+    }
+
+    private static func runIpv4FragmentSelfTests() {
+        let header = LanFilterNet.Ipv4HeaderSpec(
+            srcIp: 0x0101_0101,
+            dstIp: LanFilterNet.guestIp,
+            dstMac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x02],
+            proto: 17,
+            ipId: 0x1234
+        )
+        // 0-byte UDP reply (empty datagram) fits in a single 28-byte IPv4 frame.
+        let emptySeg = LanFilterNet.buildUdpSegment(srcIp: header.srcIp, dstIp: header.dstIp, srcPort: 53, dstPort: 50000, body: [])!
+        let emptyFrames = LanFilterNet.buildIpv4Frames(header: header, payload: emptySeg)
+        check(emptyFrames.count == 1 && emptyFrames[0].count == 14 + 28 && readU16(emptyFrames[0], 20) == 0x4000, "0-byte UDP reply must produce one valid DF frame")
+
+        // 1472-byte UDP reply (exact 1500-byte MTU boundary) stays unfragmented with DF set.
+        let fitBody = (0..<1472).map { UInt8($0 & 0xFF) }
+        let fitSeg = LanFilterNet.buildUdpSegment(srcIp: header.srcIp, dstIp: header.dstIp, srcPort: 53, dstPort: 50000, body: fitBody)!
+        let fitFrames = LanFilterNet.buildIpv4Frames(header: header, payload: fitSeg)
+        check(fitFrames.count == 1 && fitFrames[0].count == 14 + 1500 && readU16(fitFrames[0], 20) == 0x4000, "1472-byte UDP reply must fit in a single 1500-byte IPv4 frame")
+
+        // 1473-byte UDP reply (just above MTU) and 4000-byte reply must fragment cleanly on 8-byte boundaries.
+        for bodyLen in [1473, 4000] {
+            let body = (0..<bodyLen).map { UInt8(($0 * 7) & 0xFF) }
+            let seg = LanFilterNet.buildUdpSegment(srcIp: header.srcIp, dstIp: header.dstIp, srcPort: 53, dstPort: 50001, body: body)!
+            let frames = LanFilterNet.buildIpv4Frames(header: header, payload: seg)
+            check(frames.count == (bodyLen == 1473 ? 2 : 3), "unexpected fragment count for \(bodyLen)-byte UDP reply")
+            var reassembled: [UInt8] = []
+            for (idx, frame) in frames.enumerated() {
+                let ipLen = Int(readU16(frame, 16))
+                check(ipLen <= LanFilterNet.virtualNicMtu && frame.count == 14 + ipLen, "fragment \(idx) must fit virtual NIC MTU")
+                check(readU16(frame, 18) == header.ipId && ipChecksum(frame[14..<34]) == 0, "fragment \(idx) must share ipId and valid checksum")
+                let flagsOff = readU16(frame, 20)
+                let expectMf: UInt16 = (idx + 1 < frames.count) ? 0x2000 : 0
+                check((flagsOff & 0xE000) == expectMf && Int(flagsOff & 0x1FFF) * 8 == reassembled.count, "fragment \(idx) MF/offset mismatch")
+                reassembled.append(contentsOf: frame[34..<frame.count])
+            }
+            check(reassembled == seg, "reassembled UDP segment must match original for \(bodyLen)-byte reply")
+        }
     }
 }

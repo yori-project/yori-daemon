@@ -1176,6 +1176,58 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertTrue(res3["ok"], f"in-tree symlink should succeed, got: {res3}")
             self.assertEqual(os.readlink(os.path.join(ok_dest, "sub", "link")), "../..local")
 
+    def test_bootstrap_ignores_user_projects_path_and_seed_config_fails_closed(self):
+        import yori_sandbox_config as guest_cfg
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. load_seed_config must fail closed when sandbox-config.json or host.pub is missing/invalid.
+            seed = os.path.join(tmp, "seed")
+            os.makedirs(seed)
+            with open(os.path.join(seed, "host.pub"), "w", encoding="utf-8") as f:
+                f.write("host-key-1\n")
+            with self.assertRaisesRegex(RuntimeError, "sandbox-config.json"):
+                guest_cfg.load_seed_config(seed)
+            with open(os.path.join(seed, "sandbox-config.json"), "w", encoding="utf-8") as f:
+                f.write("[]")
+            with self.assertRaisesRegex(RuntimeError, "expected JSON object"):
+                guest_cfg.load_seed_config(seed)
+            with open(os.path.join(seed, "sandbox-config.json"), "w", encoding="utf-8") as f:
+                f.write('{"name": "Dev Box", "mounts": ["proj"]}')
+            cfg, host_pub = guest_cfg.load_seed_config(seed)
+            self.assertEqual(cfg["name"], "Dev Box")
+            self.assertEqual(cfg["mounts"], ["proj"])
+            self.assertEqual(host_pub, "host-key-1")
+            os.unlink(os.path.join(seed, "host.pub"))
+            with self.assertRaisesRegex(RuntimeError, "host.pub"):
+                guest_cfg.load_seed_config(seed)
+
+            # 2. bootstrap_yori_daemon must succeed even if ~/projects is a regular file or dangling symlink.
+            home = os.path.join(tmp, "home")
+            os.makedirs(home)
+            yori_home = os.path.join(home, ".yori")
+            fake_bin = os.path.join(tmp, "yori")
+            with open(fake_bin, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            pw = type("Pw", (), {"pw_dir": home, "pw_uid": os.getuid(), "pw_gid": os.getgid()})()
+            orig_home, orig_seed, orig_pwd, orig_run = init_mod.YORI_HOME, init_mod.SEED_DIR, init_mod.pwd.getpwnam, init_mod.run_as_yori
+            orig_reconcile = init_mod.reconcile_managed_host_key
+            try:
+                init_mod.YORI_HOME, init_mod.SEED_DIR = yori_home, seed
+                init_mod.pwd.getpwnam = lambda _u: pw
+                init_mod.reconcile_managed_host_key = lambda *a, **kw: None
+                init_mod.run_as_yori = lambda cmd, capture=False: type(
+                    "Res", (), {"returncode": 0, "stdout": '{"key":"k1","fingerprint":"0123456789abcdef"}', "stderr": ""}
+                )()
+                with open(os.path.join(home, "projects"), "w", encoding="utf-8") as f:
+                    f.write("user-file")
+                self.assertEqual(init_mod.bootstrap_yori_daemon(cfg, "host-key-1", fake_bin), ("k1", "0123456789abcdef"))
+                os.unlink(os.path.join(home, "projects"))
+                os.symlink("/workspace/deleted-mount", os.path.join(home, "projects"))
+                self.assertEqual(init_mod.bootstrap_yori_daemon(cfg, "host-key-1", fake_bin), ("k1", "0123456789abcdef"))
+            finally:
+                init_mod.YORI_HOME, init_mod.SEED_DIR, init_mod.pwd.getpwnam, init_mod.run_as_yori = orig_home, orig_seed, orig_pwd, orig_run
+                init_mod.reconcile_managed_host_key = orig_reconcile
+
 
 if __name__ == "__main__":
     unittest.main()

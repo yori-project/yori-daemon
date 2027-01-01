@@ -117,14 +117,9 @@ def install_yori_binary(seed_dir: str, user_home: str, legacy_bin: str, owner: t
 
 
 def setup_mounts_and_seed() -> tuple[dict, str, str]:
-    mount_fs("yori-seed", SEED_DIR, "virtiofs", "ro")
-    cfg = {"name": "Mac Sandbox", "host_name": "mac", "network": "internet", "rosetta": True, "mounts": []}
-    cfg_path = os.path.join(SEED_DIR, "sandbox-config.json")
-    if os.path.isfile(cfg_path):
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            cfg.update(json.load(f))
-    host_pub_path = os.path.join(SEED_DIR, "host.pub")
-    host_pub = open(host_pub_path, "r", encoding="utf-8").read().strip() if os.path.isfile(host_pub_path) else ""
+    if not mount_fs("yori-seed", SEED_DIR, "virtiofs", "ro"):
+        raise RuntimeError("failed to mount yori-seed virtiofs share")
+    cfg, host_pub = guest_cfg.load_seed_config(SEED_DIR)
     pw = pwd.getpwnam(YORI_USER)
     yori_bin = install_yori_binary(SEED_DIR, pw.pw_dir, LEGACY_YORI_BIN, (pw.pw_uid, pw.pw_gid))
     if cfg.get("mounts"):
@@ -324,10 +319,8 @@ def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str,
     if not host_pub:
         raise RuntimeError("missing host public key in yori-seed/host.pub")
     pw = pwd.getpwnam(YORI_USER)
-    projects = os.path.join(pw.pw_dir, "projects")
-    for path, mode in ((YORI_HOME, 0o700), (projects, 0o755)):
-        os.makedirs(path, mode=mode, exist_ok=True)
-        os.chown(path, pw.pw_uid, pw.pw_gid)
+    os.makedirs(YORI_HOME, mode=0o700, exist_ok=True)
+    os.chown(YORI_HOME, pw.pw_uid, pw.pw_gid)
 
     cfg_file = os.path.join(YORI_HOME, "config.toml")
     guest_cfg.write_guest_config(cfg_file, cfg.get("name", "Mac Sandbox"), pw.pw_uid, pw.pw_gid)

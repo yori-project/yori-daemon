@@ -137,7 +137,8 @@ impl Daemon {
         self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
         self.identity.block_sandbox_key(Some(candidate));
         self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(candidate);
-        active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from)?;
+        self.sandbox
+            .commit_disk_if_unsealed(|| active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from))?;
         self.commit_sandbox_trust_locked(candidate, &req.cfg.name, &req.endpoint.udp_addr).await?;
         let auth = AuthenticatedEndpoint {
             generation: req.generation,
@@ -182,7 +183,7 @@ impl Daemon {
         Ok(live)
     }
 
-    fn record_enrolled_sandbox(
+    pub(super) fn record_enrolled_sandbox(
         &self,
         mgr: &Arc<SandboxManager>,
         mut active: ActiveState,
@@ -190,14 +191,16 @@ impl Daemon {
     ) -> Result<()> {
         active.intent = None;
         active.enrolled_public_key = Some(auth.public_key.to_string());
-        mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
-        self.identity.block_sandbox_key(Some(auth.public_key));
-        let mut s = self.sandbox.state.lock().unwrap();
-        s.authenticated = Some(auth);
-        s.last_live_verified = Some(Instant::now());
-        s.auth_failure = None;
-        s.lifecycle_rev += 1;
-        Ok(())
+        self.sandbox.commit_disk_if_unsealed(|| {
+            mgr.save_active_state(&active).map_err(anyhow::Error::from)?;
+            self.identity.block_sandbox_key(Some(auth.public_key));
+            let mut s = self.sandbox.state.lock().unwrap();
+            s.authenticated = Some(auth);
+            s.last_live_verified = Some(Instant::now());
+            s.auth_failure = None;
+            s.lifecycle_rev += 1;
+            Ok(())
+        })
     }
 
     pub(super) async fn verify_candidate_key(&self, req: EnrollRequest<'_>) -> Result<PublicKey> {

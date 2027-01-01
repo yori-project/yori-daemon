@@ -12,6 +12,29 @@ import tomllib
 MAX_GUEST_CONFIG_BYTES = 64 * 1024
 
 
+def load_seed_config(seed_dir: str) -> tuple[dict, str]:
+    """Load required `sandbox-config.json` and `host.pub` from the mounted seed share."""
+    cfg_path = os.path.join(seed_dir, "sandbox-config.json")
+    try:
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"failed to read required {cfg_path}: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise RuntimeError(f"invalid {cfg_path}: expected JSON object")
+    cfg = {"name": "Mac Sandbox", "host_name": "mac", "network": "internet", "rosetta": True, "mounts": []}
+    cfg.update(loaded)
+    host_pub_path = os.path.join(seed_dir, "host.pub")
+    try:
+        with open(host_pub_path, "r", encoding="utf-8") as f:
+            host_pub = f.read().strip()
+    except OSError as exc:
+        raise RuntimeError(f"failed to read required {host_pub_path}: {exc}") from exc
+    if not host_pub:
+        raise RuntimeError(f"missing host public key in {host_pub_path}")
+    return cfg, host_pub
+
+
 def _open_regular_config_fd(path: str, target: str) -> int:
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:

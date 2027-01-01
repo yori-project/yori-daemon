@@ -311,29 +311,66 @@ final class LanFilterNet: @unchecked Sendable {
         return (filterRevision == expected) ? filter : nil
     }
 
-    private func sendUdp(srcIp: UInt32, dstIp: UInt32, srcPort: UInt16, dstPort: UInt16, body: [UInt8]) {
+    struct Ipv4HeaderSpec {
+        let srcIp: UInt32; let dstIp: UInt32; let dstMac: [UInt8]; let proto: UInt8; let ipId: UInt16
+    }
+
+    static func buildUdpSegment(srcIp: UInt32, dstIp: UInt32, srcPort: UInt16, dstPort: UInt16, body: [UInt8]) -> [UInt8]? {
+        guard body.count <= 65_507 else { return nil }
         var seg = [UInt8](repeating: 0, count: 8 + body.count)
         writeU16(&seg, 0, srcPort); writeU16(&seg, 2, dstPort); writeU16(&seg, 4, UInt16(seg.count))
         if !body.isEmpty { seg.replaceSubrange(8..<(8 + body.count), with: body) }
         let csum = transportChecksum(srcIp: srcIp, dstIp: dstIp, proto: 17, segment: seg)
         writeU16(&seg, 6, csum == 0 ? 0xFFFF : csum)
+        return seg
+    }
+
+    static func buildIpv4Frames(header: Ipv4HeaderSpec, payload: [UInt8], mtu: Int = virtualNicMtu) -> [[UInt8]] {
+        guard payload.count <= 65_515 else { return [] }
+        let maxUnfrag = mtu - 20
+        let fragStep = maxUnfrag & ~7
+        guard fragStep >= 8 else { return [] }
+        if payload.count <= maxUnfrag {
+            return [buildIpv4Frame(header: header, flagsAndOffset: 0x4000, slice: payload[...])]
+        }
+        var frames: [[UInt8]] = []
+        var offset = 0
+        while offset < payload.count {
+            let end = min(offset + fragStep, payload.count)
+            let mf: UInt16 = (end < payload.count) ? 0x2000 : 0
+            frames.append(buildIpv4Frame(header: header, flagsAndOffset: mf | UInt16(offset / 8), slice: payload[offset..<end]))
+            offset = end
+        }
+        return frames
+    }
+
+    private static func buildIpv4Frame(header: Ipv4HeaderSpec, flagsAndOffset: UInt16, slice: ArraySlice<UInt8>) -> [UInt8] {
+        let total = 20 + slice.count
+        var frame = [UInt8](repeating: 0, count: 14 + total)
+        frame.replaceSubrange(0..<6, with: header.dstMac); frame.replaceSubrange(6..<12, with: Self.gatewayMac)
+        writeU16(&frame, 12, 0x0800)
+        frame[14] = 0x45; writeU16(&frame, 16, UInt16(total))
+        writeU16(&frame, 18, header.ipId); writeU16(&frame, 20, flagsAndOffset)
+        frame[22] = 64; frame[23] = header.proto
+        writeU32(&frame, 26, header.srcIp); writeU32(&frame, 30, header.dstIp)
+        writeU16(&frame, 24, ipChecksum(frame[14..<34]))
+        if !slice.isEmpty { frame.replaceSubrange(34..<(34 + slice.count), with: slice) }
+        return frame
+    }
+
+    private func sendUdp(srcIp: UInt32, dstIp: UInt32, srcPort: UInt16, dstPort: UInt16, body: [UInt8]) {
+        guard let seg = Self.buildUdpSegment(srcIp: srcIp, dstIp: dstIp, srcPort: srcPort, dstPort: dstPort, body: body) else { return }
         sendIpv4(srcIp: srcIp, dstIp: dstIp, proto: 17, payload: seg)
     }
 
     @discardableResult
     private func sendIpv4(srcIp: UInt32, dstIp: UInt32, proto: UInt8, payload: [UInt8]) -> Bool {
-        let total = 20 + payload.count
-        var frame = [UInt8](repeating: 0, count: 14 + total)
         let dstMac = (dstIp == 0xFFFF_FFFF) ? [UInt8](repeating: 0xFF, count: 6) : guestMac
-        frame.replaceSubrange(0..<6, with: dstMac); frame.replaceSubrange(6..<12, with: Self.gatewayMac)
-        writeU16(&frame, 12, 0x0800)
-        frame[14] = 0x45; writeU16(&frame, 16, UInt16(total))
-        ipId &+= 1; writeU16(&frame, 18, ipId); writeU16(&frame, 20, 0x4000) // DF
-        frame[22] = 64; frame[23] = proto
-        writeU32(&frame, 26, srcIp); writeU32(&frame, 30, dstIp)
-        writeU16(&frame, 24, ipChecksum(frame[14..<34]))
-        if !payload.isEmpty { frame.replaceSubrange(34..<(34 + payload.count), with: payload) }
-        return sendFrame(frame)
+        ipId &+= 1
+        let frames = Self.buildIpv4Frames(header: Ipv4HeaderSpec(srcIp: srcIp, dstIp: dstIp, dstMac: dstMac, proto: proto, ipId: ipId), payload: payload)
+        guard !frames.isEmpty else { return false }
+        for frame in frames { if !sendFrame(frame) { return false } }
+        return true
     }
 
     @discardableResult

@@ -1482,3 +1482,38 @@ async fn start_verification_failure_invalidates_prior_cached_authentication() {
     assert_eq!(daemon.sandbox_snapshot().phase, yori_proto::sandbox::Phase::Authenticating);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn record_enrolled_sandbox_fences_active_state_and_publication_after_seal() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-enroll-seal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home.clone(), None, None, Some(root.clone()), None);
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let (host_key, sb_key) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        intent: Some(yori_sandbox::LifecycleIntent::Starting { generation: 1, fresh_generation: true }),
+        ..Default::default()
+    };
+    let auth = super::super::AuthenticatedEndpoint {
+        generation: 1,
+        host_key,
+        public_key: sb_key,
+        udp_addr: "127.0.0.1:41234".into(),
+    };
+    daemon.sandbox.seal();
+    assert!(daemon.record_enrolled_sandbox(&mgr, active, auth).is_err(), "sealed sandbox must fence enrollment commit");
+    assert!(!paths.active_state_file().exists(), "sealed enrollment must not write active.json");
+    assert!(daemon.sandbox.state.lock().unwrap().authenticated.is_none(), "sealed enrollment must not publish auth");
+    let _ = std::fs::remove_dir_all(&root);
+}

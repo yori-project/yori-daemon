@@ -70,7 +70,12 @@ final class UdpNat {
             flows[key] = created
             flow = created
         }
-        _ = Darwin.send(flow.fd, body, body.count, 0)
+        if body.isEmpty {
+            var empty: UInt8 = 0
+            _ = Darwin.send(flow.fd, &empty, 0, 0)
+        } else {
+            _ = Darwin.send(flow.fd, body, body.count, 0)
+        }
     }
 
     private func createFlow(key: Key) -> Flow? {
@@ -85,9 +90,9 @@ final class UdpNat {
             guard let self else { return }
             var buf = [UInt8](repeating: 0, count: 65_507)
             let n = Darwin.recv(fd, &buf, buf.count, 0)
-            if n > 0 {
+            if n >= 0 {
                 created.lastSeen = Date()
-                self.onReply(key.dstIp, key.dstPort, key.guestPort, Array(buf[0..<n]))
+                self.onReply(key.dstIp, key.dstPort, key.guestPort, n > 0 ? Array(buf[0..<n]) : [])
             }
         }
         src.resume()
