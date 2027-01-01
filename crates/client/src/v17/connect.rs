@@ -274,7 +274,7 @@ impl Core {
         self.installed_what_it_said(&link);
         self.resume_watches(&link);
         self.now_serving();
-        self.reregister_browser_host();
+        self.reregister_hosts();
         if link.is_gone() {
             // It ended meanwhile, before it was the connection: the reader
             // found none to take down. Not serving, even if a close took it

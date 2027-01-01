@@ -1,5 +1,7 @@
 //! Tool arguments are decoded before any operation. No shell or stdin expansion.
 
+use crate::app_bridge::Via;
+use crate::layout::{self, Source};
 use crate::orchestrate::operations::{self, Failure, Outcome};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use serde::Deserialize;
@@ -31,6 +33,21 @@ enum Call {
     },
     ListAgents {},
     ListPorts {},
+    ListLayouts {},
+    LayoutGuide {
+        schema: Option<bool>,
+    },
+    ReadLayout {
+        name: String,
+    },
+    WriteLayout {
+        name: String,
+        text: String,
+    },
+    CheckLayout(Source),
+    SwitchLayout {
+        name: String,
+    },
     RunHelper {
         command: Vec<String>,
         name: Option<String>,
@@ -71,7 +88,24 @@ fn hint(value: Option<Placement>) -> OpenPlacement {
 }
 
 pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
+    let via = Via::Client(c);
     match decode(params)? {
+        Call::ListLayouts {} => {
+            let mut listing = layout::list(via).await?;
+            listing.reply["app_running"] = json!(listing.app_running);
+            Ok(listing.reply)
+        }
+        Call::LayoutGuide { schema } => layout::guide(via, schema.unwrap_or(false)).await,
+        Call::ReadLayout { name } => layout::read(via, &name).await,
+        Call::WriteLayout { name, text } => layout::write(via, &name, text).await,
+        Call::CheckLayout(source) => check_layout(via, source).await,
+        Call::SwitchLayout { name } => layout::switch(via, &name).await,
+        other => daemon_call(c, other).await,
+    }
+}
+
+async fn daemon_call(c: &Client, call: Call) -> Result<Value> {
+    match call {
         Call::OpenFile { path, line, end_line, column, placement, focus } => {
             let file = OpenFile { path, line, end_line, column, placement: hint(placement), focus };
             open(c, OpenInApp::File(file)).await
@@ -88,6 +122,13 @@ pub(super) async fn call(c: &Client, params: &Value) -> Result<Value> {
         Call::ListPorts {} => Ok(json!({"ports":c.ports().await?})),
         other => orchestrate(c, other).await,
     }
+}
+
+async fn check_layout(via: Via<'_>, source: Source) -> Result<Value> {
+    if let Source::Path(path) = &source {
+        absolute(path)?;
+    }
+    layout::check(via, source).await
 }
 
 fn decode(params: &Value) -> Result<Call> {

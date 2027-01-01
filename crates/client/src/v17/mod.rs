@@ -22,6 +22,7 @@
 
 mod agent_handover;
 pub(crate) mod agent_tools;
+pub(crate) mod app_bridge;
 pub(crate) mod attachment;
 pub(crate) mod blind;
 pub(crate) mod browser;
@@ -224,7 +225,7 @@ pub(crate) struct Core {
     history: tokio::sync::broadcast::Sender<crate::HistoryNews>,
     /// Each terminal taken off the list and browser host registration state.
     removals: removals::Removals,
-    browser_host: browser::BrowserHostState,
+    hosts: app_bridge::HostStates,
     /// [`machines::keep_machines`] has been started.
     reading: std::sync::atomic::AtomicBool,
     /// Closed for good ([`Core::close_now`]): never reached again, and
@@ -310,7 +311,7 @@ impl Core {
             actions: tokio::sync::broadcast::channel(8).0,
             history: tokio::sync::broadcast::channel(HISTORY_NEWS).0,
             removals: removals::Removals::default(),
-            browser_host: browser::BrowserHostState::default(),
+            hosts: app_bridge::HostStates::default(),
             reread: Arc::new(tokio::sync::Notify::new()),
             reading: std::sync::atomic::AtomicBool::new(false),
             closed: std::sync::atomic::AtomicBool::new(false),

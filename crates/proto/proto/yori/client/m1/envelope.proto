@@ -13,7 +13,7 @@
 // leaving a session for good 310 to 359, forwards 360 to 409, ports and handovers
 // 410 to 459, agent tools 460 to 509, browser control 510 to 559,
 // microphone 560 to 609, file operations 610 to 659, setup 660 to 709,
-// and sandbox 710 to 759.
+// app bridge 710 to 759, and sandbox 760 to 809.
 // An area's messages are in its own files.
 syntax = "proto3";
 
@@ -22,6 +22,7 @@ package yori.client.m1;
 import "yori/client/m1/answers.proto";
 import "yori/client/m1/agent_handover.proto";
 import "yori/client/m1/agent_tools.proto";
+import "yori/client/m1/app_bridge.proto";
 import "yori/client/m1/browser.proto";
 import "yori/client/m1/channel.proto";
 import "yori/client/m1/chat.proto";
@@ -200,14 +201,18 @@ message ToDaemon {
     WatchSetup watch_setup = 660;
     PlanSetup plan_setup = 661;
     AnswerSetup answer_setup = 662;
-    // Sandbox VM supervision (block 710..759): channel 0.
-    WatchSandbox watch_sandbox = 710;
-    SandboxSaveConfig sandbox_save_config = 711;
-    SandboxAction sandbox_action = 712;
-    SandboxAddMount sandbox_add_mount = 713;
-    SandboxRemoveMount sandbox_remove_mount = 714;
-    SandboxCloneProject sandbox_clone_project = 715;
-    SandboxPatchConfig sandbox_patch_config = 716;
+    // Generic request-response App Bridge (block 710..759): channel 0.
+    AppBridgeRegister app_bridge_register = 710;
+    AppCall app_call = 711;
+    AppRespond app_respond = 712;
+    // Sandbox VM supervision (block 760..809): channel 0.
+    WatchSandbox watch_sandbox = 760;
+    SandboxSaveConfig sandbox_save_config = 761;
+    SandboxAction sandbox_action = 762;
+    SandboxAddMount sandbox_add_mount = 763;
+    SandboxRemoveMount sandbox_remove_mount = 764;
+    SandboxCloneProject sandbox_clone_project = 765;
+    SandboxPatchConfig sandbox_patch_config = 766;
   }
 }
 
@@ -380,9 +385,12 @@ message FromDaemon {
     SetupSteps setup_steps = 660;
     SetupPlan setup_plan = 661;
     SetupStepChanged setup_step_changed = 662;
-    // Sandbox VM supervision (block 710..759): channel 0.
-    SandboxState sandbox_state = 710;
-    SandboxAccepted sandbox_accepted = 711;
-    SandboxCloned sandbox_cloned = 712;
+    // Generic request-response App Bridge (block 710..759): channel 0.
+    AppReply app_reply = 710;
+    AppAsk app_ask = 711;
+    // Sandbox VM supervision (block 760..809): channel 0.
+    SandboxState sandbox_state = 760;
+    SandboxAccepted sandbox_accepted = 761;
+    SandboxCloned sandbox_cloned = 762;
   }
 }

@@ -136,6 +136,7 @@ pub use v17::setup::SetupNews;
 pub use v17::usage_id::UsageFacts;
 pub use v17::worktrees::{Listed as ListedWorktrees, Measured as MeasuredWorktrees};
 pub use yori_proto::agent_tools::{OpenAsked, OpenChanges, OpenFile, OpenInApp, OpenPlacement};
+pub use yori_proto::app_bridge::{AppAsk, AppCall, AppReply};
 pub use yori_proto::browser::{BROWSER_ACTIONS, BrowserAsk, BrowserCall, BrowserCdpOpen, BrowserReply};
 pub use yori_proto::cdp_ws;
 pub use yori_proto::relay::{HomeRelay, NoRelay};

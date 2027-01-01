@@ -39,6 +39,9 @@ yori-install-folders.workspace = true
 yori-setup.workspace = true
 yori-browser-tools.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [build-dependencies]
 # The version `yori` says, stamped by its build script.
 yori-version.workspace = true

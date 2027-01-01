@@ -262,6 +262,11 @@ pub const SETUP: &str = "setup";
 /// The release [`SETUP`] came in.
 pub const SETUP_SINCE: &str = "0.2.2";
 
+/// `app-bridge`: the client protocol's, since 0.2.8.
+pub const APP_BRIDGE: &str = "app-bridge";
+/// The release [`APP_BRIDGE`] came in.
+pub const APP_BRIDGE_SINCE: &str = "0.2.8";
+
 /// `sandbox`: the client protocol's, since 0.3.0.
 pub const SANDBOX: &str = "sandbox";
 /// The release [`SANDBOX`] came in.
@@ -331,6 +336,7 @@ pub const CLIENT_PROTOCOL: &[&str] = &[
     MIC,
     FILE_OPS,
     SETUP,
+    APP_BRIDGE,
     SANDBOX,
 ];
 

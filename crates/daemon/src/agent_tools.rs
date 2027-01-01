@@ -115,7 +115,7 @@ impl Daemon {
 
     // A machine grant is immutable. Check its backing key as well, even
     // during the gap between a trust change and connection teardown.
-    fn still_owns(&self, peer: Peer) -> bool {
+    pub(crate) fn still_owns(&self, peer: Peer) -> bool {
         let Peer::Key { key, network } = peer else { return true };
         if self.trust.changing_keys.lock().unwrap().contains(key.as_bytes()) {
             return false;

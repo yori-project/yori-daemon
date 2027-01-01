@@ -2,6 +2,7 @@
 //! server that tunnels requests over Yori's authenticated daemon connection to
 //! the attached Owner `yori-app`'s process-isolated Agent browser helper.
 
+use crate::app_bridge;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use tokio::sync::Mutex;
 use yori_client::cdp_ws::{
     WsMsg, read_http_headers, read_msg, send_server_handshake, write_close, write_pong, write_text,
 };
-use yori_client::{BrowserCall, BrowserCdpEvent, Client};
+use yori_client::{BrowserCdpEvent, Client};
 
 struct BridgeState {
     client: Arc<Client>,
@@ -74,13 +75,21 @@ async fn handle_http(mut stream: TcpStream, state: Arc<BridgeState>, path: &str)
                 .await;
         }
     };
-    let call = BrowserCall {
-        session: state.session,
-        action: "cdp_http".into(),
-        target: String::new(),
-        params_json: json!({ "path": path }).to_string(),
+    let reply = match app_bridge::browser_call(&state.client, state.session, "cdp_http", &json!({ "path": path })).await
+    {
+        Ok(reply) => reply,
+        Err(why) => {
+            let status =
+                if why.downcast_ref::<yori_client::Error>() == Some(&yori_client::Error::Busy) { 429 } else { 502 };
+            return write_http(
+                &mut stream,
+                status,
+                "application/json",
+                &json!({ "error": why.to_string() }).to_string(),
+            )
+            .await;
+        }
     };
-    let reply = state.client.browser_call(call).await?;
     if !reply.ok {
         *state.remote_cdp_port.lock().await = None;
         return write_http(&mut stream, 502, "application/json", &json!({ "error": reply.error }).to_string()).await;
@@ -149,13 +158,7 @@ async fn ensure_consented(state: &BridgeState) -> Result<u16> {
     if let Some(p) = *guard {
         return Ok(p);
     }
-    let call = BrowserCall {
-        session: state.session,
-        action: "cdp_open".into(),
-        target: String::new(),
-        params_json: "{}".into(),
-    };
-    let reply = state.client.browser_call(call).await?;
+    let reply = app_bridge::browser_call(&state.client, state.session, "cdp_open", &json!({})).await?;
     if !reply.ok {
         bail!("{}", reply.error);
     }
@@ -187,6 +190,7 @@ async fn write_http(stream: &mut TcpStream, status: u16, content_type: &str, bod
         200 => "OK",
         403 => "Forbidden",
         405 => "Method Not Allowed",
+        429 => "Too Many Requests",
         502 => "Bad Gateway",
         _ => "Error",
     };

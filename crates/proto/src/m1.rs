@@ -20,6 +20,7 @@ mod access;
 mod agent_handover;
 mod agent_tools;
 mod answers;
+mod app_bridge;
 mod areas;
 mod browser;
 mod channel;

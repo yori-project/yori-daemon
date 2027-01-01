@@ -210,8 +210,10 @@ pub(super) fn told(msg: &ServerMsg) -> Told {
         closed!() => Told::Closed,
         of_an_invite!() => Told::Invite,
         of_the_machines_nearby!() => Told::Nearby,
-        ServerMsg::Browser(_) | ServerMsg::FileOp(_) | ServerMsg::Setup { .. } | ServerMsg::Sandbox { .. } => {
-            Told::Replied
-        }
+        ServerMsg::Browser(_)
+        | ServerMsg::AppBridge(_)
+        | ServerMsg::FileOp(_)
+        | ServerMsg::Setup { .. }
+        | ServerMsg::Sandbox { .. } => Told::Replied,
     }
 }

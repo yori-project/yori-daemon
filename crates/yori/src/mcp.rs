@@ -222,9 +222,10 @@ impl Server {
         }
         match calls::call(&client, params).await {
             Ok(value) => {
-                json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
+                let failed = value["ok"] == false;
+                json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
             }
-            Err(e) => tool_error(&e.to_string()),
+            Err(e) => tool_error(&format!("{e:#}")),
         }
     }
 }

@@ -19,6 +19,7 @@ impl Core {
             it
         });
         if was {
+            self.on_link_lost_hosts();
             self.forget_what_it_said();
             self.connection_lost();
         }
@@ -80,6 +81,7 @@ impl Core {
         self.link.send_replace(None);
         let _ = self.actions.send(None);
         self.news.sandbox.close();
+        self.close_hosts();
         self.forget_what_it_said();
         self.connection_lost();
         closer

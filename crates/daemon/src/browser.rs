@@ -1,25 +1,24 @@
-//! Cross-machine Browser Agent & isolated CDP tunnel broker (Gate M8g, T8g.3):
-//! tracks registered Owner browser hosts, in-flight control calls, active CDP
-//! WebSocket streams, and per-session loopback CDP listeners.
+//! Cross-machine Browser CDP tunnel & loopback listener broker (Gate M8g, T8g.3):
+//! delegates host tracking and request-response calls to [`AppBridgeBroker`]
+//! and owns only live bidirectional CDP WebSocket streams and per-session
+//! daemon loopback listeners.
 
+use crate::app_bridge::{AppBridgeBroker, CALL_TIMEOUT, DispatchCall, PeerOut};
 use crate::browser_cdp::{ListenerSpec, SessionListeners};
 use anyhow::{Result, bail};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use yori_proto::ServerMsg;
-use yori_proto::browser::{BrowserAsk, BrowserCall, BrowserCdpOpen, BrowserReply, BrowserServerMsg};
+use yori_proto::app_bridge::AppReply;
+use yori_proto::browser::{BrowserCdpOpen, BrowserServerMsg};
 
-/// Maximum time a `BrowserCall` waits for user consent + completion.
-pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(65);
 /// Synthetic internal connection id space for daemon-hosted loopback CDP listeners.
 const INTERNAL_CONN_BASE: u64 = 1u64 << 62;
-
-type PeerOut = mpsc::Sender<(u16, ServerMsg)>;
-type PendingCall = (u64, oneshot::Sender<BrowserReply>);
+/// Maximum concurrent open CDP WebSocket streams across this daemon.
+const MAX_CDP_STREAMS: usize = 64;
 
 /// Handle to one internal CDP stream opened by a daemon-hosted loopback listener.
 pub(crate) struct InternalCdp {
@@ -35,55 +34,35 @@ struct CdpStream {
     host_out: PeerOut,
 }
 
-/// Tracks Owner connections registered as browser hosts, pending calls, live
-/// CDP tunnels, and daemon-hosted loopback CDP listeners.
-#[derive(Default)]
+/// Tracks live CDP WebSocket tunnels and daemon-hosted loopback CDP listeners,
+/// backed by the daemon's single [`AppBridgeBroker`].
 pub(crate) struct BrowserBroker {
-    hosts: Mutex<Vec<(u64, PeerOut)>>,
-    pending: Mutex<BTreeMap<u64, PendingCall>>,
+    bridge: Arc<AppBridgeBroker>,
     streams: Mutex<BTreeMap<u64, CdpStream>>,
     listeners: SessionListeners,
-    next_call: AtomicU64,
     next_cdp: AtomicU64,
 }
 
 impl BrowserBroker {
-    /// Register or unregister `conn_id` as an active Owner browser host.
-    pub(crate) fn set_host(&self, conn_id: u64, out: PeerOut, active: bool) {
-        let mut hosts = self.hosts.lock().unwrap();
-        hosts.retain(|(id, _)| *id != conn_id);
-        if active {
-            hosts.push((conn_id, out));
-        } else {
-            drop(hosts);
-            self.fail_pending_for(conn_id, "browser host unregistered");
-            self.close_streams_for(conn_id, "browser host unregistered");
-            self.listeners.stop_for_host(conn_id);
+    pub(crate) fn new(bridge: Arc<AppBridgeBroker>) -> Self {
+        Self {
+            bridge,
+            streams: Mutex::new(BTreeMap::new()),
+            listeners: SessionListeners::default(),
+            next_cdp: AtomicU64::new(0),
         }
+    }
+
+    /// Stop streams and loopback listeners owned by `conn_id` when a host unregisters.
+    pub(crate) fn on_host_gone(&self, conn_id: u64, why: &str) {
+        self.close_streams_for(conn_id, why);
+        self.listeners.stop_for_host(conn_id);
     }
 
     /// Clean up when any connection (host or agent) closes.
     pub(crate) fn unregister(&self, conn_id: u64) {
-        self.hosts.lock().unwrap().retain(|(id, _)| *id != conn_id);
-        self.fail_pending_for(conn_id, "browser host disconnected");
         self.close_streams_for(conn_id, "peer disconnected");
         self.listeners.stop_for_host(conn_id);
-    }
-
-    /// Complete an in-flight call answered by `conn_id`.
-    pub(crate) fn respond(&self, conn_id: u64, call_id: u64, reply: BrowserReply) -> Result<()> {
-        let entry = {
-            let mut pending = self.pending.lock().unwrap();
-            match pending.get(&call_id) {
-                Some((owner, _)) if *owner == conn_id => pending.remove(&call_id),
-                Some(_) => bail!("browser call {call_id} belongs to another connection"),
-                None => None,
-            }
-        };
-        if let Some((_, tx)) = entry {
-            let _ = tx.send(reply);
-        }
-        Ok(())
     }
 
     /// Start or reuse the daemon-hosted loopback CDP listener for `spec.session`.
@@ -96,7 +75,7 @@ impl BrowserBroker {
         self.listeners.status(session)
     }
 
-    /// Open a streaming CDP tunnel from `agent` to the active Owner browser host.
+    /// Open a streaming CDP tunnel from `agent` to the active Owner app host.
     pub(crate) fn open_cdp(
         &self,
         agent: (u64, PeerOut),
@@ -105,35 +84,50 @@ impl BrowserBroker {
         path: String,
     ) -> Result<u64> {
         let (agent_conn, agent_out) = agent;
-        let (host_conn, host_out) = self.pick_host()?;
+        let (host_conn, host_out, _) = self.bridge.pick_host(false).map_err(|e| anyhow::anyhow!("{e}"))?;
         let cdp_id = self.next_cdp.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut streams = self.streams.lock().unwrap();
+            if streams.len() >= MAX_CDP_STREAMS {
+                bail!("too many open CDP streams, close an existing browser session first");
+            }
+            streams.insert(cdp_id, CdpStream { agent_conn, agent_out, host_conn, host_out: host_out.clone() });
+        }
         let open = BrowserCdpOpen { cdp_id, session, caller_terminal, path };
         if host_out.try_send((0, ServerMsg::Browser(BrowserServerMsg::CdpOpen(open)))).is_err() {
+            self.streams.lock().unwrap().remove(&cdp_id);
             bail!("connected Yori app browser host queue is full or closed");
         }
-        self.streams.lock().unwrap().insert(cdp_id, CdpStream { agent_conn, agent_out, host_conn, host_out });
         Ok(cdp_id)
     }
 
     /// Open a streaming CDP tunnel on behalf of a daemon-hosted loopback listener.
     pub(crate) fn open_cdp_internal(&self, session: u64, path: String) -> Result<InternalCdp> {
         let (tx, rx) = mpsc::channel(256);
-        let conn_id = INTERNAL_CONN_BASE + self.next_call.fetch_add(1, Ordering::Relaxed) + 1;
+        let conn_id = INTERNAL_CONN_BASE + self.next_cdp.fetch_add(1, Ordering::Relaxed) + 1;
         let cdp_id = self.open_cdp((conn_id, tx), session, String::new(), path)?;
         Ok(InternalCdp { cdp_id, conn_id, rx })
     }
 
-    /// Dispatch a `BrowserCall` (`cdp_http`) from a daemon-hosted loopback listener.
-    pub(crate) async fn call_internal(&self, session: u64, call: BrowserCall) -> BrowserReply {
-        let Ok((_, call_id, rx)) = self.dispatch(session, String::new(), call) else {
-            return BrowserReply { ok: false, result_json: String::new(), error: "browser host unavailable".into() };
+    /// Dispatch a `browser.cdp_http` call from a daemon-hosted loopback listener.
+    pub(crate) async fn call_cdp_http(&self, session: u64, params_json: String) -> AppReply {
+        let Ok((_, call_id, rx)) = self.bridge.dispatch(DispatchCall {
+            caller_conn: 0,
+            session,
+            terminal_id: None,
+            caller_terminal: String::new(),
+            command: "browser.cdp_http".into(),
+            target: String::new(),
+            params_json,
+        }) else {
+            return AppReply { ok: false, result_json: String::new(), error: "browser host unavailable".into() };
         };
         match tokio::time::timeout(CALL_TIMEOUT, rx).await {
             Ok(Ok(reply)) => reply,
-            Ok(Err(_)) => BrowserReply { ok: false, result_json: String::new(), error: "browser host dropped".into() },
+            Ok(Err(_)) => AppReply { ok: false, result_json: String::new(), error: "browser host dropped".into() },
             Err(_) => {
-                self.cancel(call_id);
-                BrowserReply { ok: false, result_json: String::new(), error: "CDP HTTP timed out".into() }
+                self.bridge.cancel(call_id);
+                AppReply { ok: false, result_json: String::new(), error: "CDP HTTP timed out".into() }
             }
         }
     }
@@ -183,54 +177,6 @@ impl BrowserBroker {
         }
     }
 
-    pub(crate) fn dispatch(
-        &self,
-        session: u64,
-        caller_terminal: String,
-        call: BrowserCall,
-    ) -> Result<(u64, u64, oneshot::Receiver<BrowserReply>)> {
-        let (host_id, host_out) = self.pick_host()?;
-        let call_id = self.next_call.fetch_add(1, Ordering::Relaxed) + 1;
-        let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(call_id, (host_id, tx));
-        let ask = BrowserAsk {
-            call_id,
-            session,
-            caller_terminal,
-            action: call.action,
-            target: call.target,
-            params_json: call.params_json,
-        };
-        if host_out.try_send((0, ServerMsg::Browser(BrowserServerMsg::Ask(ask)))).is_err() {
-            self.pending.lock().unwrap().remove(&call_id);
-            bail!("connected Yori app browser host queue is full or closed");
-        }
-        Ok((host_id, call_id, rx))
-    }
-
-    pub(crate) fn cancel(&self, call_id: u64) {
-        self.pending.lock().unwrap().remove(&call_id);
-    }
-
-    fn pick_host(&self) -> Result<(u64, PeerOut)> {
-        let mut hosts = self.hosts.lock().unwrap();
-        hosts.retain(|(_, out)| !out.is_closed());
-        hosts
-            .last()
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("no Yori app with browser support is connected to this machine"))
-    }
-
-    fn fail_pending_for(&self, conn_id: u64, why: &str) {
-        let mut pending = self.pending.lock().unwrap();
-        let ids: Vec<u64> = pending.iter().filter(|(_, (owner, _))| *owner == conn_id).map(|(k, _)| *k).collect();
-        for id in ids {
-            if let Some((_, tx)) = pending.remove(&id) {
-                let _ = tx.send(BrowserReply { ok: false, result_json: String::new(), error: why.into() });
-            }
-        }
-    }
-
     fn close_streams_for(&self, conn_id: u64, why: &str) {
         let dropped: Vec<(u64, CdpStream)> = {
             let mut streams = self.streams.lock().unwrap();
@@ -251,25 +197,20 @@ impl BrowserBroker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_bridge::{HostConn, HostMode};
 
     #[tokio::test]
-    async fn broker_dispatches_to_host_and_cleans_up_on_disconnect() {
-        let broker = BrowserBroker::default();
+    async fn cdp_streams_share_app_bridge_host_and_close_on_disconnect() {
+        let bridge = Arc::new(AppBridgeBroker::default());
+        let broker = BrowserBroker::new(bridge.clone());
         let (host_tx, mut host_rx) = mpsc::channel(8);
         let (agent_tx, mut agent_rx) = mpsc::channel(8);
-        broker.set_host(7, host_tx, true);
-
-        let call =
-            BrowserCall { session: 1, action: "cdp_open".into(), target: String::new(), params_json: "{}".into() };
-        let (host_id, call_id, reply_rx) = broker.dispatch(1, "work/1".into(), call).unwrap();
-        assert_eq!(host_id, 7);
-        let (_, msg) = host_rx.recv().await.unwrap();
-        let ServerMsg::Browser(BrowserServerMsg::Ask(ask)) = msg else { panic!("expected Ask") };
-        assert_eq!(ask.call_id, call_id);
-        broker
-            .respond(7, call_id, BrowserReply { ok: true, result_json: r#"{"ok":1}"#.into(), error: String::new() })
-            .unwrap();
-        assert!(reply_rx.await.unwrap().ok);
+        let (_tx, hangup) = tokio::sync::watch::channel(None);
+        bridge.set_host(
+            HostConn { conn_id: 7, out: host_tx, peer: crate::grant::Peer::ThisMachine, hangup },
+            HostMode::Bridge,
+            true,
+        );
 
         let cdp_id = broker.open_cdp((42, agent_tx), 1, "work/1".into(), "/devtools/browser/1".into()).unwrap();
         let (_, open_msg) = host_rx.recv().await.unwrap();
@@ -283,6 +224,7 @@ mod tests {
         let (_, to_agent) = agent_rx.recv().await.unwrap();
         assert!(matches!(to_agent, ServerMsg::Browser(BrowserServerMsg::CdpFrame { cdp_id: id, .. }) if id == cdp_id));
 
+        bridge.unregister(7);
         broker.unregister(7);
         let (_, closed) = agent_rx.recv().await.unwrap();
         assert!(matches!(closed, ServerMsg::Browser(BrowserServerMsg::CdpClose { cdp_id: id, .. }) if id == cdp_id));

@@ -15,7 +15,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use yori_proto::ServerMsg;
-use yori_proto::browser::{BrowserCall, BrowserServerMsg};
+use yori_proto::browser::BrowserServerMsg;
 use yori_proto::cdp_ws::{
     WsMsg, read_http_headers, read_msg, send_server_handshake, write_close, write_pong, write_text,
 };
@@ -168,13 +168,7 @@ async fn handle_conn(mut stream: TcpStream, ctx: AcceptCtx) -> Result<()> {
 }
 
 async fn handle_http(mut stream: TcpStream, ctx: AcceptCtx, path: &str) -> Result<()> {
-    let call = BrowserCall {
-        session: ctx.session,
-        action: "cdp_http".into(),
-        target: String::new(),
-        params_json: json!({ "path": path }).to_string(),
-    };
-    let reply = ctx.broker.call_internal(ctx.session, call).await;
+    let reply = ctx.broker.call_cdp_http(ctx.session, json!({ "path": path }).to_string()).await;
     if !reply.ok {
         return write_http(&mut stream, 502, "application/json", &json!({ "error": reply.error }).to_string()).await;
     }

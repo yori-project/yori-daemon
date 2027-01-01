@@ -100,6 +100,12 @@ The app's part and the relay's are in their own roadmaps.
   `Feature::FileOps` for `Client::can`, `Error::Unsupported` for an older
   daemon, and structured `Error::AlreadyExists` / `Error::NotEmpty`.
 
+## M5x: Window layout tools ([gate](gates/M5x.md), locked 2026-12-31)
+
+- **T5x.1 Layout tools** ([design](designs/layout-tools.md)) gives agents
+  the same local list, guide, check and switch operations through
+  `yori layout` and `yori mcp`. Setup includes them in the managed instructions.
+
 ## M9: Release
 
 - **Install from a release**: pulled forward as M9a, releases by version,

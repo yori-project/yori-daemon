@@ -8,6 +8,7 @@ mod browser_command;
 mod file_command;
 mod forward_command;
 mod invite_command;
+mod layout_command;
 mod new_command;
 mod orchestrate_command;
 mod process_command;
@@ -69,6 +70,8 @@ pub(super) enum Command {
     Browser(BrowserArgs),
     /// Manage this machine's daemon-hosted sandbox VM.
     Sandbox(SandboxArgs),
+    /// Inspect, check or switch window layouts on this machine.
+    Layout(layout_command::LayoutArgs),
     #[command(flatten)]
     AgentTools(agent_tools::AgentTools),
     #[command(flatten)]

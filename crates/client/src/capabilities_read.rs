@@ -61,5 +61,6 @@ pub const CAPABILITIES_READ: &[&str] = &[
     MIC,
     FILE_OPS,
     SETUP,
+    APP_BRIDGE,
     SANDBOX,
 ];
