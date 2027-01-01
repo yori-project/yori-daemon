@@ -143,6 +143,40 @@ impl Daemon {
         s.config_rev += 1;
     }
 
+    /// Probe mount diagnostics with a bounded inline wait so one-shot status
+    /// queries see current mount problems immediately, falling back to an
+    /// explicit warning + background probe if a filesystem stalls.
+    pub(super) async fn probe_mount_diagnostics_bounded(&self, mgr: Arc<SandboxManager>) {
+        let (cfg, mounts_snapshot) = {
+            let s = self.sandbox.state.lock().unwrap();
+            if s.sealed || s.config.mounts.is_empty() {
+                return;
+            }
+            (s.config.clone(), s.config.mounts.clone())
+        };
+        let m = mgr.clone();
+        let probe = tokio::task::spawn_blocking(move || m.validate_mounts_problems(&cfg));
+        match tokio::time::timeout(std::time::Duration::from_millis(500), probe).await {
+            Ok(Ok(mount_problems)) => {
+                let mut s = self.sandbox.state.lock().unwrap();
+                if s.config.mounts == mounts_snapshot {
+                    s.mount_problems = mount_problems;
+                    s.mount_problems_mounts = mounts_snapshot;
+                }
+            }
+            Ok(Err(_)) => {}
+            Err(_) => {
+                let mut s = self.sandbox.state.lock().unwrap();
+                if s.config.mounts == mounts_snapshot && s.mount_problems.is_empty() {
+                    s.mount_problems = vec!["mount check timed out; verifying mounts in background".into()];
+                    s.mount_problems_mounts = mounts_snapshot;
+                }
+                drop(s);
+                self.spawn_mount_diagnostics_probe(mgr);
+            }
+        }
+    }
+
     pub(super) fn spawn_mount_diagnostics_probe(&self, mgr: Arc<SandboxManager>) {
         let Some(me) = self.me.upgrade() else { return };
         {

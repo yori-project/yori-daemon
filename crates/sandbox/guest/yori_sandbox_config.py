@@ -11,23 +11,32 @@ import tomllib
 MAX_GUEST_CONFIG_BYTES = 64 * 1024
 
 
-def _read_existing_toml(path: str) -> dict:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+def _read_existing_config(path: str) -> tuple[dict, str]:
+    if not os.path.lexists(path):
+        return {}, path
+    target = os.path.realpath(path) if os.path.islink(path) else path
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:
-        fd = os.open(path, flags)
-    except OSError:
-        return {}
+        fd = os.open(target, flags)
+    except OSError as exc:
+        raise RuntimeError(f"cannot read existing guest config {path}: {exc}") from exc
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_GUEST_CONFIG_BYTES:
-            return {}
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError(f"existing guest config {path} is not a regular file")
+        if st.st_size > MAX_GUEST_CONFIG_BYTES:
+            raise RuntimeError(f"existing guest config {path} exceeds {MAX_GUEST_CONFIG_BYTES} bytes")
         raw = os.read(fd, MAX_GUEST_CONFIG_BYTES + 1)
         if len(raw) > MAX_GUEST_CONFIG_BYTES:
-            return {}
+            raise RuntimeError(f"existing guest config {path} exceeds {MAX_GUEST_CONFIG_BYTES} bytes")
         parsed = tomllib.loads(raw.decode("utf-8"))
-        return parsed if isinstance(parsed, dict) else {}
-    except Exception:
-        return {}
+        if not isinstance(parsed, dict):
+            raise RuntimeError(f"existing guest config {path} is not a TOML table")
+        return parsed, target
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"existing guest config {path} could not be parsed: {exc}") from exc
     finally:
         os.close(fd)
 
@@ -139,8 +148,9 @@ def render_guest_config(name: str, existing_text: str | None = None) -> str:
 
 
 def write_guest_config(cfg_file: str, name: str, uid: int, gid: int) -> None:
-    rendered = _merge_dict(name, _read_existing_toml(cfg_file))
-    tmp = cfg_file + ".tmp"
+    existing, target = _read_existing_config(cfg_file)
+    rendered = _merge_dict(name, existing)
+    tmp = target + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         os.fchmod(fd, 0o600)
@@ -153,4 +163,4 @@ def write_guest_config(cfg_file: str, name: str, uid: int, gid: int) -> None:
     finally:
         if fd >= 0:
             os.close(fd)
-    os.replace(tmp, cfg_file)
+    os.replace(tmp, target)

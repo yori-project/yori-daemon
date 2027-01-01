@@ -33,6 +33,11 @@ impl Daemon {
         s.next_op_id = op_id.saturating_add(1);
         s.busy = true;
         s.active_reset_scope = (kind == OperationKind::ResetDisk).then_some(scope);
+        s.active_reset_reservation = (kind == OperationKind::ResetDisk).then(|| yori_sandbox::ExpectedResetWipe {
+            active_generation: Some(committed.active_generation.unwrap_or(0)),
+            operation_id: Some(op_id),
+            expected_intent: Some(committed.intent.clone()),
+        });
         s.auth_failure = None;
         s.auth_failed_endpoint = None;
         s.active = committed;
@@ -318,7 +323,8 @@ impl Daemon {
         } else {
             s.persist_failure = None;
         }
-        (s.busy, s.active_reset_scope, s.progress, s.active.active_operation) = (false, None, None, None);
+        (s.busy, s.active_reset_scope, s.active_reset_reservation, s.progress, s.active.active_operation) =
+            (false, None, None, None, None);
         s.active.last_operation = Some(outcome);
         s.lifecycle_rev += 1;
         drop(s);

@@ -295,7 +295,16 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let exec = super::reset_legacy::execution_from_reserved_reset(&mgr, op_id)?;
+        let expected = self
+            .sandbox
+            .state
+            .lock()
+            .unwrap()
+            .active_reset_reservation
+            .clone()
+            .filter(|r| r.operation_id == Some(op_id))
+            .ok_or_else(|| anyhow::anyhow!("missing accepted sandbox reset reservation; retry Reset disk"))?;
+        let exec = super::reset_legacy::execution_from_reserved_reset(&mgr, op_id, &expected)?;
         let keys_only: Vec<_> = exec.keys.iter().map(|(k, _)| *k).collect();
         self.ensure_no_host_grants_for_reset(&keys_only).await?;
         self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(

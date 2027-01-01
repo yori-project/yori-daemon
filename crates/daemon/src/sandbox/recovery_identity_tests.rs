@@ -428,16 +428,15 @@ async fn all_gen_reset_restricts_legacy_loopback_cleanup_to_legacy_key() {
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
     daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
-    let _ = super::persist_operation_reservation(
-        &mgr,
-        daemon.me.clone(),
-        5,
-        yori_sandbox::OperationKind::ResetDisk,
-        super::ActionScope::all_generations(),
-    )
-    .await
-    .unwrap();
-    daemon.do_sandbox_reset(5, super::ActionScope::all_generations()).await.unwrap();
+    let op_id = daemon
+        .reserve_and_persist_operation(
+            &mgr,
+            yori_sandbox::OperationKind::ResetDisk,
+            super::ActionScope::all_generations(),
+        )
+        .await
+        .unwrap();
+    daemon.do_sandbox_reset(op_id, super::ActionScope::all_generations()).await.unwrap();
     assert!(daemon.store(|t| t.machine(&leg_key).is_none() && t.machine(&key1).is_some()).unwrap());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -850,7 +849,7 @@ async fn reserved_reset_executes_pinned_targets_and_refuses_post_acceptance_iden
         paths.clone(),
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
-    let _ = super::persist_operation_reservation(
+    let committed = super::persist_operation_reservation(
         &mgr,
         daemon.me.clone(),
         1,
@@ -859,15 +858,20 @@ async fn reserved_reset_executes_pinned_targets_and_refuses_post_acceptance_iden
     )
     .await
     .unwrap();
+    let expected = yori_sandbox::ExpectedResetWipe {
+        active_generation: Some(committed.active_generation.unwrap_or(0)),
+        operation_id: Some(1),
+        expected_intent: Some(committed.intent.clone()),
+    };
 
     // Mutate orphan gen-2 identity after acceptance: execution must reuse reservation and refuse.
     write_test_identity(&gen2.join("identity.json"), 2, &key3);
-    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 1).is_err());
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 1, &expected).is_err());
 
     // Restore gen-2, then remove active gen-1 identity while disk remains: active_disk_verified must refuse.
     write_test_identity(&gen2.join("identity.json"), 2, &key2);
     std::fs::remove_file(gen1.join("identity.json")).unwrap();
-    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 1).is_err());
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 1, &expected).is_err());
     assert!(gen1.join("disk.img").is_file() && gen2.join("disk.img").is_file());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -966,7 +970,7 @@ async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
         paths.clone(),
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
-    let _ = super::persist_operation_reservation(
+    let committed = super::persist_operation_reservation(
         &mgr,
         daemon.me.clone(),
         7,
@@ -975,14 +979,24 @@ async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
     )
     .await
     .unwrap();
-    let exec = super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7).unwrap();
+    let expected = yori_sandbox::ExpectedResetWipe {
+        active_generation: Some(committed.active_generation.unwrap_or(0)),
+        operation_id: Some(7),
+        expected_intent: Some(committed.intent.clone()),
+    };
+    let exec = super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7, &expected).unwrap();
 
-    // Mutate active.json to widen sweep_generations before wipe: wipe must refuse without deleting anything.
+    // Tamper active.json to widen sweep_generations with valid gen-2 identity while keeping op_id=7:
+    // BOTH pre-stop execution_from_reserved_reset AND wipe_stopped_generation_verified_locked must refuse!
     let mut tampered = mgr.inspect_active_state().unwrap();
-    if let Some(yori_sandbox::LifecycleIntent::Resetting { sweep_generations, .. }) = &mut tampered.intent {
+    if let Some(yori_sandbox::LifecycleIntent::Resetting { sweep_generations, sweep_identities, .. }) =
+        &mut tampered.intent
+    {
         sweep_generations.push(2);
+        sweep_identities.push((2, key2.to_string()));
     }
     tampered.save(&paths.active_state_file()).unwrap();
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7, &expected).is_err());
     let lock = mgr.acquire_instance_lock().unwrap();
     assert!(mgr.wipe_stopped_generation_verified_locked(&lock, &exec.expected_wipe, None).is_err());
     drop(lock);
@@ -990,6 +1004,39 @@ async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
 
     // Deleting active.json after acceptance must refuse instead of replanning from disk.
     std::fs::remove_file(paths.active_state_file()).unwrap();
-    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7).is_err());
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7, &expected).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn refresh_snapshot_reports_mount_problems_inline_and_inactive_watch_polls() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-mount-status-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, proj) = (root.join("yori"), root.join("proj"));
+    std::fs::create_dir_all(&yori_home).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let mut sb_cfg = yori_sandbox::SandboxConfig::default();
+    sb_cfg.add_mount(proj.clone(), mgr.paths()).unwrap();
+    mgr.save_config(&sb_cfg).unwrap();
+    daemon.sandbox.state.lock().unwrap().supported = true;
+
+    // Removing the mounted folder must surface immediately on the very first snapshot refresh.
+    std::fs::remove_dir(&proj).unwrap();
+    daemon.refresh_sandbox_snapshot(&mgr).await;
+    assert!(!daemon.sandbox_snapshot().problems.is_empty(), "one-shot status must include missing-mount diagnostic");
+
+    // Inactive watched phases (Off/Error) must still poll periodically when a watcher is attached.
+    daemon.sandbox.watchers.lock().unwrap().insert(1, crate::task_guard::TaskGuard::spawn(async {}));
+    assert!(daemon.should_poll_supervisor(3));
+    assert!(!daemon.should_poll_supervisor(1));
     let _ = std::fs::remove_dir_all(&root);
 }

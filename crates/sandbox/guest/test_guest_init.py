@@ -975,14 +975,26 @@ class StagedArchiveCloneTests(unittest.TestCase):
                 guest_cfg.write_guest_config(cfg_path, "Mac Sandbox", os.getuid(), os.getgid())
             with open(cfg_path, "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), huge_valid)
-            # Corrupt existing file safely falls back to clean managed config.
+            # Corrupt existing file must fail without overwriting saved content.
             with open(cfg_path, "w", encoding="utf-8") as f:
                 f.write("not = [valid toml")
-            guest_cfg.write_guest_config(cfg_path, "Clean Sandbox", os.getuid(), os.getgid())
-            with open(cfg_path, "rb") as f:
-                clean = tomllib.load(f)
-            self.assertEqual(clean["name"], "Clean Sandbox")
-            self.assertEqual(clean["network"]["port"], 4710)
+            with self.assertRaises(RuntimeError):
+                guest_cfg.write_guest_config(cfg_path, "Clean Sandbox", os.getuid(), os.getgid())
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "not = [valid toml")
+            # Symlinked config.toml must preserve unrelated settings and keep symlink intact.
+            real_cfg = os.path.join(tmp, "real-config.toml")
+            with open(real_cfg, "w", encoding="utf-8") as f:
+                f.write("check_for_updates = false\n[network]\nport = 5000\n")
+            os.unlink(cfg_path)
+            os.symlink(real_cfg, cfg_path)
+            guest_cfg.write_guest_config(cfg_path, "Linked Sandbox", os.getuid(), os.getgid())
+            self.assertTrue(os.path.islink(cfg_path))
+            with open(real_cfg, "rb") as f:
+                linked = tomllib.load(f)
+            self.assertEqual(linked["name"], "Linked Sandbox")
+            self.assertFalse(linked["check_for_updates"])
+            self.assertEqual(linked["network"]["port"], 4710)
 
 
 if __name__ == "__main__":

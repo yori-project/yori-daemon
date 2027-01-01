@@ -15,6 +15,7 @@ use yori_sandbox::{
 };
 
 const SUPERVISOR_WATCH_INTERVAL: Duration = Duration::from_secs(3);
+const INACTIVE_WATCH_POLL_STRIDE: u64 = 3;
 const LIVE_REVERIFY_INTERVAL: Duration = Duration::from_secs(15);
 
 impl Daemon {
@@ -57,8 +58,8 @@ impl Daemon {
         needs_background_adoption_state(&self.sandbox.state.lock().unwrap())
     }
 
-    async fn poll_supervisor_once(&self) {
-        if self.should_poll_supervisor()
+    async fn poll_supervisor_once(&self, tick_count: u64) {
+        if self.should_poll_supervisor(tick_count)
             && let Ok(mgr) = self.sandbox_manager()
         {
             let before = self.sandbox_snapshot();
@@ -69,8 +70,12 @@ impl Daemon {
         }
     }
 
-    fn should_poll_supervisor(&self) -> bool {
+    pub(super) fn should_poll_supervisor(&self, tick_count: u64) -> bool {
+        let has_watchers = !self.sandbox.watchers.lock().unwrap().is_empty();
         let s = self.sandbox.state.lock().unwrap();
+        if s.busy || !s.supported {
+            return false;
+        }
         let active_phase = matches!(
             s.live.phase,
             SandboxPhase::Running
@@ -79,9 +84,9 @@ impl Daemon {
                 | SandboxPhase::Stopping
                 | SandboxPhase::SupervisorUnreachable
         );
-        !s.busy
-            && (active_phase
-                || (s.live.phase == SandboxPhase::IdentityMismatch && !s.host_grant_warning_keys.is_empty()))
+        active_phase
+            || (s.live.phase == SandboxPhase::IdentityMismatch && !s.host_grant_warning_keys.is_empty())
+            || (has_watchers && tick_count.is_multiple_of(INACTIVE_WATCH_POLL_STRIDE))
     }
 
     pub(super) async fn refresh_sandbox_from(&self, mgr: &Arc<SandboxManager>) {
@@ -184,7 +189,7 @@ impl Daemon {
         let has_mounts = !loaded.config.mounts.is_empty();
         let adopt = self.apply_refreshed_state(loaded, current_host_key, trust_matches_key);
         if has_mounts {
-            self.spawn_mount_diagnostics_probe(mgr.clone());
+            self.probe_mount_diagnostics_bounded(mgr.clone()).await;
         }
         adopt
     }
@@ -238,8 +243,10 @@ impl Daemon {
 async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>, my_id: u64) {
     let mut tick = tokio::time::interval(SUPERVISOR_WATCH_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut tick_count: u64 = 0;
     loop {
         tick.tick().await;
+        tick_count = tick_count.wrapping_add(1);
         let Some(daemon) = me.upgrade() else { break };
         {
             let mut slot = daemon.sandbox.observer.lock().unwrap();
@@ -250,7 +257,7 @@ async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>, my_id: u64) {
                 break;
             }
         }
-        daemon.poll_supervisor_once().await;
+        daemon.poll_supervisor_once(tick_count).await;
     }
 }
 
