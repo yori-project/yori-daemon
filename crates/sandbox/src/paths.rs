@@ -234,6 +234,19 @@ pub(crate) fn read_regular_text_bounded(path: &Path, max_bytes: u64) -> Result<O
         .map_err(|e| RegularReadError::Malformed(format!("{} is not valid UTF-8: {e}", path.display())))
 }
 
+/// Truncate `text` to at most `max_bytes` on a UTF-8 boundary, appending `…`.
+pub(crate) fn truncate_utf8_with_ellipsis(text: &mut String, max_bytes: usize) {
+    if text.len() <= max_bytes {
+        return;
+    }
+    let mut cut = max_bytes.saturating_sub(3);
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    text.truncate(cut);
+    text.push('…');
+}
+
 /// Sync parent directory metadata after atomic rename so durable state reaches disk.
 pub(crate) fn sync_dir(dir: &Path) -> Result<(), SandboxError> {
     let handle = fs::File::open(dir).map_err(|e| SandboxError::Io(format!("open dir {}: {e}", dir.display())))?;

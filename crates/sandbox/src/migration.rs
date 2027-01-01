@@ -351,8 +351,9 @@ fn load_legacy_config_strict(legacy_cfg: &Path, has_legacy_instance: bool) -> Re
 }
 
 fn legacy_uses_manual_resources(legacy_cfg: &Path, cfg: &SandboxConfig) -> bool {
-    let has_mode = fs::read_to_string(legacy_cfg)
+    let has_mode = crate::paths::read_regular_text_bounded(legacy_cfg, 64 * 1024)
         .ok()
+        .flatten()
         .and_then(|t| t.parse::<toml::Table>().ok())
         .is_some_and(|tbl| tbl.contains_key("resource_mode"));
     !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB)

@@ -200,3 +200,28 @@ fn symlink_mounts_pin_canonical_target_and_reject_later_redirection() {
     assert!(err.to_string().contains("now resolves to"), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn config_loaders_reject_fifo_nonblockingly_and_oversized_files() {
+    let root = std::env::temp_dir().join(format!("yori-sb-cfg-fifo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let fifo = root.join("config.toml");
+    let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+    let (cfg, problems) = SandboxConfig::load(&fifo);
+    assert_eq!(cfg.network, NetworkMode::Offline);
+    assert!(problems.iter().any(|p| p.contains("regular file")), "unexpected problems: {problems:?}");
+    let strict_err = SandboxConfig::load_strict_detailed(&fifo).expect_err("strict load must reject FIFO");
+    assert!(strict_err.to_string().contains("regular file"), "unexpected error: {strict_err}");
+
+    let big = root.join("big.toml");
+    fs::write(&big, vec![b'#'; 70 * 1024]).unwrap();
+    let (big_cfg, big_probs) = SandboxConfig::load(&big);
+    assert_eq!(big_cfg.network, NetworkMode::Offline);
+    assert!(big_probs.iter().any(|p| p.contains("exceeds")));
+    assert!(SandboxConfig::load_strict_detailed(&big).is_err());
+    let _ = fs::remove_dir_all(&root);
+}

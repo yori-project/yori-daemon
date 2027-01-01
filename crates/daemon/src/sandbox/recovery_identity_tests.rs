@@ -556,3 +556,47 @@ fn conflicting_legacy_identity_files_block_reset_reservation_and_recovery_replay
     assert!(syn_err.to_string().contains("disagrees"), "unexpected error: {syn_err}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn stop_is_allowed_nonpersisting_when_existing_active_json_requires_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-rec-stop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let damaged = yori_sandbox::ActiveState { active_generation: Some(0), next_generation: 2, ..Default::default() };
+    damaged.save(&paths.active_state_file()).unwrap();
+    let raw_before = std::fs::read(paths.active_state_file()).unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+
+    // Stop reservation and outcome succeed without overwriting damaged active.json.
+    super::persist_operation_reservation(
+        &mgr,
+        daemon.me.clone(),
+        1,
+        yori_sandbox::OperationKind::Stop,
+        super::ActionScope::for_generation(None),
+    )
+    .await
+    .expect("Stop must succeed during RecoveryRequired even when active.json exists");
+    super::persist_operation_outcome(
+        &mgr,
+        daemon.me.clone(),
+        yori_sandbox::OperationOutcome { id: 1, action: yori_sandbox::OperationKind::Stop, ok: true, error: None },
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(paths.active_state_file()).unwrap(), raw_before);
+
+    // Destructive ResetDisk still fails closed when damaged active.json exists.
+    assert!(
+        super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).is_err(),
+        "ResetDisk must still reject damaged active.json"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

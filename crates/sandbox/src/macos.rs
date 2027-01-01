@@ -72,6 +72,9 @@ impl MacOsVirtualizationProvider {
         self.query_raw_live_in(dir).filter(|reply| supervisor_matches_state(reply, state))
     }
 
+    fn image_ctx(&self, prefer_telemetry: bool) -> ImageResolveCtx<'_> {
+        ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled, prefer_telemetry }
+    }
     fn prepare_launch(
         &self,
         target: LaunchTarget<'_>,
@@ -79,8 +82,8 @@ impl MacOsVirtualizationProvider {
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<(PathBuf, PathBuf), SandboxError> {
         let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
-        let ctx = ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled };
-        let locked_image = resolve_base_image_cached(ctx, preverified, on_progress, &img_lock)?;
+        let auto = target.config.resource_mode == crate::resources::ResourceMode::Auto;
+        let locked_image = resolve_base_image_cached(self.image_ctx(auto), preverified, on_progress, &img_lock)?;
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
@@ -93,8 +96,7 @@ impl MacOsVirtualizationProvider {
             image: &locked_image.snapshot,
             control_socket,
         };
-        let launch_path = prepare_launch_files(spec, target.host)?;
-        Ok((helper, launch_path))
+        Ok((helper, prepare_launch_files(spec, target.host)?))
     }
 
     fn try_reconnect_live(
@@ -249,8 +251,8 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         self.require_supported()?;
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
-        let ctx = ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled };
-        resolve_base_image_cached(ctx, None, on_progress, &img_lock).map(|img| Some(img.snapshot.layout))
+        resolve_base_image_cached(self.image_ctx(true), None, on_progress, &img_lock)
+            .map(|img| Some(img.snapshot.layout))
     }
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
         self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, &mut |_| {})
@@ -292,8 +294,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
 
     fn reset(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        let state = self.load_state()?;
-        reset_state_in(&self.paths, state, CONTROL_TIMEOUT)?;
+        reset_state_in(&self.paths, self.load_state()?, CONTROL_TIMEOUT)?;
         Ok(self.status())
     }
     fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {

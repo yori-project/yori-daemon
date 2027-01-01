@@ -1,5 +1,4 @@
-//! Durable sandbox instance generations, lifecycle intents, operation outcomes,
-//! and backward-compatible v0.2.x legacy migration/adoption (Phase 1).
+//! Durable instance generations, lifecycle intents, and legacy v0.2.x adoption.
 
 use crate::config::{SandboxPaths, atomic_write_private};
 use crate::identity::{IdentityLoad, PersistedSandboxIdentity, load_persisted_identity_at, save_persisted_identity_at};
@@ -11,6 +10,7 @@ use std::path::{Path, PathBuf};
 /// Current schema version of `active.json`.
 pub const ACTIVE_STATE_SCHEMA: u32 = 1;
 const MAX_ACTIVE_STATE_BYTES: u64 = 64 * 1024;
+const MAX_OPERATION_ERROR_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -47,8 +47,6 @@ pub enum LifecycleIntent {
         extra_public_keys: Vec<String>,
         #[serde(default)]
         sweep_generations: Vec<u64>,
-        /// Per-generation persisted public keys captured when the reset sweep
-        /// was confirmed, used on crash recovery to reject swapped directories.
         #[serde(default)]
         sweep_identities: Vec<(u64, String)>,
         #[serde(default)]
@@ -70,24 +68,18 @@ pub struct OperationOutcome {
 pub struct ActiveState {
     pub schema: u32,
     pub format: InstanceFormat,
-    /// Strictly monotonic counter; incremented on every new disk creation.
     pub next_generation: u64,
     pub active_generation: Option<u64>,
-    /// Set when adopting a live v0.2.x legacy supervisor in place.
     #[serde(default)]
     pub legacy_dir: Option<PathBuf>,
-    /// True only while legacy `sandbox.toml` still needs import before fresh defaults.
     #[serde(default)]
     pub legacy_config_pending: bool,
     #[serde(default)]
     pub intent: Option<LifecycleIntent>,
-    /// Next operation ID to allocate (persisted before `Accepted`).
     #[serde(default)]
     pub next_operation_id: u64,
-    /// In-flight lifecycle operation recorded before returning `Accepted`.
     #[serde(default)]
     pub active_operation: Option<(u64, OperationKind)>,
-    /// Enrolled sandbox public key persisted independently of `identity.json`.
     #[serde(default)]
     pub enrolled_public_key: Option<String>,
     #[serde(default)]
@@ -113,6 +105,7 @@ impl Default for ActiveState {
 }
 
 impl ActiveState {
+    /// Load `active.json` non-blockingly with size and counter validation.
     pub fn load(path: &Path) -> Result<Option<Self>, SandboxError> {
         let Some(text) =
             crate::paths::read_regular_text_bounded(path, MAX_ACTIVE_STATE_BYTES).map_err(|e| match e {
@@ -124,24 +117,20 @@ impl ActiveState {
         };
         let state: Self = serde_json::from_str(&text)
             .map_err(|e| SandboxError::Config(format!("invalid {}: {e}", path.display())))?;
-        if state.schema != ACTIVE_STATE_SCHEMA {
-            return Err(SandboxError::Config(format!(
-                "unsupported sandbox active.json schema {} (expected {ACTIVE_STATE_SCHEMA})",
-                state.schema
-            )));
-        }
-        if state.legacy_dir.is_some() && state.active_generation.is_none() {
-            return Err(SandboxError::RecoveryRequired(
-                "sandbox active.json references a legacy instance without an active_generation; inspect active.json before resetting".into(),
-            ));
-        }
-        validate_active_counters(&state)?;
+        validate_loaded_active(&state)?;
         Ok(Some(state))
     }
 
     pub fn save(&self, path: &Path) -> Result<(), SandboxError> {
-        let bytes =
-            serde_json::to_vec_pretty(self).map_err(|e| SandboxError::Io(format!("encode active.json: {e}")))?;
+        let bounded = bounded_state_for_save(self);
+        let bytes = serde_json::to_vec_pretty(bounded.as_ref())
+            .map_err(|e| SandboxError::Io(format!("encode active.json: {e}")))?;
+        if bytes.len() as u64 > MAX_ACTIVE_STATE_BYTES {
+            return Err(SandboxError::Config(format!(
+                "refusing to write oversized active.json ({} bytes > {MAX_ACTIVE_STATE_BYTES} limit)",
+                bytes.len()
+            )));
+        }
         atomic_write_private(path, &bytes)
     }
 
@@ -216,17 +205,18 @@ impl ActiveState {
         Ok(())
     }
 
-    /// Save the verified identity for the active generation.
     pub fn save_identity(&self, paths: &SandboxPaths, id: &PersistedSandboxIdentity) -> Result<(), SandboxError> {
         let Some(dir) = self.active_dir(paths) else {
             return Err(SandboxError::Config("cannot persist sandbox identity without an active generation".into()));
         };
-        let target = if self.legacy_dir.is_some() { dir.join("state.json") } else { dir.join("identity.json") };
-        save_persisted_identity_at(&target, id)
+        save_persisted_identity_at(
+            &dir.join(if self.legacy_dir.is_some() { "state.json" } else { "identity.json" }),
+            id,
+        )
     }
 }
 
-/// Verify `state` has no unfinished reset intent, stale orphan dirs, or corrupt identity.
+/// Verify `state` has no unfinished reset, stale orphans, or corrupt identity.
 pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
     if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
         return Err(SandboxError::RecoveryRequired(
@@ -245,8 +235,7 @@ pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths
     Ok(())
 }
 
-/// True when any active or orphaned generation directory currently holds `disk.img`
-/// (or when metadata inspection fails with a non-NotFound error, failing closed).
+/// True when any active or orphaned generation holds `disk.img` (fails closed on I/O errors).
 pub(crate) fn has_existing_disk(paths: &SandboxPaths, active: Option<&ActiveState>) -> bool {
     if active.and_then(|a| a.active_dir(paths)).is_some_and(|d| disk_exists_or_inaccessible(&d)) {
         return true;
@@ -271,29 +260,20 @@ pub(crate) fn check_disk_identity_status(
     paths: &SandboxPaths,
     disk_exists: bool,
 ) -> Option<crate::provider::SandboxStatus> {
-    (disk_exists && !is_fresh_first_boot(state) && matches!(state.load_identity(paths), IdentityLoad::Missing)).then(
-        || {
-            crate::provider::SandboxStatus::with_phase(
-                crate::provider::SandboxPhase::IdentityMismatch,
-                "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely",
-            )
-        },
-    )
+    if !(disk_exists && !is_fresh_first_boot(state) && matches!(state.load_identity(paths), IdentityLoad::Missing)) {
+        return None;
+    }
+    Some(crate::provider::SandboxStatus::with_phase(
+        crate::provider::SandboxPhase::IdentityMismatch,
+        "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely",
+    ))
 }
 
-/// True when `state` is in its first-boot window before `identity.json` exists.
 pub(crate) fn is_fresh_first_boot(state: &ActiveState) -> bool {
     state.enrolled_public_key.is_none()
-        && matches!(
-            state.intent,
-            Some(LifecycleIntent::Starting { generation, fresh_generation: true })
-            if state.active_generation == Some(generation)
-        )
+        && matches!(state.intent, Some(LifecycleIntent::Starting { generation, fresh_generation: true }) if state.active_generation == Some(generation))
 }
 
-/// Scan `instance_root` for any existing `gen-<N>` directories (sorted),
-/// returning `Ok(vec![])` only when `instance_root` does not exist and
-/// propagating permission/I/O errors instead of assuming no disks exist.
 pub fn try_find_existing_generations(instance_root: &Path) -> Result<Vec<u64>, SandboxError> {
     let entries = match fs::read_dir(instance_root) {
         Ok(e) => e,
@@ -363,31 +343,53 @@ pub fn try_stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -
         .collect())
 }
 
-/// Generations on disk that are orphaned relative to `state` (stale metadata).
+/// Generations on disk orphaned relative to `state` (stale metadata).
 pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Vec<u64> {
     try_stale_orphan_generations(state, paths).unwrap_or_default()
 }
-
 pub use crate::migration::{
     detect_legacy_instance, detect_legacy_instance_with_lock, discover_legacy_identity_key,
     discover_legacy_identity_keys, ensure_migrated_state, has_pending_legacy_config, inspect_active_state,
     pending_legacy_config_problem, validate_persisted_legacy_dir,
 };
 
-fn validate_active_counters(state: &ActiveState) -> Result<(), SandboxError> {
-    if state.active_generation == Some(0) {
+fn bounded_state_for_save(state: &ActiveState) -> std::borrow::Cow<'_, ActiveState> {
+    if !state
+        .last_operation
+        .as_ref()
+        .and_then(|o| o.error.as_deref())
+        .is_some_and(|e| e.len() > MAX_OPERATION_ERROR_BYTES)
+    {
+        return std::borrow::Cow::Borrowed(state);
+    }
+    let mut copy = state.clone();
+    if let Some(err) = copy.last_operation.as_mut().and_then(|o| o.error.as_mut()) {
+        crate::paths::truncate_utf8_with_ellipsis(err, MAX_OPERATION_ERROR_BYTES);
+    }
+    std::borrow::Cow::Owned(copy)
+}
+
+fn validate_loaded_active(state: &ActiveState) -> Result<(), SandboxError> {
+    if state.schema != ACTIVE_STATE_SCHEMA {
+        return Err(SandboxError::Config(format!(
+            "unsupported sandbox active.json schema {} (expected {ACTIVE_STATE_SCHEMA})",
+            state.schema
+        )));
+    }
+    if state.legacy_dir.is_some() && state.active_generation.is_none() {
         return Err(SandboxError::RecoveryRequired(
-            "sandbox active.json contains invalid generation 0; inspect or reset active.json".into(),
+            "sandbox active.json references a legacy instance without an active_generation; inspect active.json before resetting".into(),
         ));
     }
-    let exhausted = state.next_generation == u64::MAX
+    let bad = state.active_generation == Some(0)
+        || state.next_generation == u64::MAX
         || state.active_generation == Some(u64::MAX)
         || state.next_operation_id == u64::MAX
         || state.active_operation.is_some_and(|(id, _)| id == u64::MAX)
         || state.last_operation.as_ref().is_some_and(|o| o.id == u64::MAX);
-    if exhausted {
+    if bad {
         return Err(SandboxError::RecoveryRequired(
-            "sandbox active.json contains an exhausted counter; inspect or reset active.json".into(),
+            "sandbox active.json contains an invalid or exhausted counter; inspect or reset active.json".into(),
         ));
     }
     Ok(())

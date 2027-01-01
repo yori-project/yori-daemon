@@ -1,19 +1,17 @@
 //! Typed sandbox configuration (`sandbox.toml`), validation, and paths.
-//!
-//! Configuration fails closed: an invalid network mode falls back to
-//! [`NetworkMode::Offline`] (never `Full`), and mount paths are rejected if
-//! they point at `/` or sensitive Yori/home directories.
 
 pub use crate::mounts::validate_clone_source;
 use crate::mounts::{derive_safe_name, is_safe_guest_name, unique_guest_name, validate_mount};
 pub use crate::paths::SandboxPaths;
-pub(crate) use crate::paths::{atomic_write_private, sync_dir};
+pub(crate) use crate::paths::{RegularReadError, atomic_write_private, read_regular_text_bounded, sync_dir};
 use crate::provider::SandboxError;
 use crate::resources::ResourceMode;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 
 /// Config file name inside `YORI_HOME/sandbox/` (and legacy `YORI_CONFIG_HOME`).
 pub const SANDBOX_CONFIG_FILE: &str = "config.toml";
@@ -243,8 +241,7 @@ impl SandboxConfig {
         }
     }
 
-    /// Load `sandbox.toml` from disk; returns defaults when genuinely absent,
-    /// and fails closed (`NetworkMode::Offline`) on unreadable or invalid UTF-8 files.
+    /// Load `sandbox.toml` from disk; returns defaults when absent, failing closed to offline on bad files.
     pub fn load(path: &Path) -> (Self, Vec<String>) {
         let loaded = Self::load_detailed(path);
         (loaded.config, loaded.problems)
@@ -252,12 +249,10 @@ impl SandboxConfig {
 
     /// Like [`Self::load`], also reporting whether `network` was explicitly present.
     pub fn load_detailed(path: &Path) -> ParsedSandboxConfig {
-        match fs::read_to_string(path) {
-            Ok(text) => Self::parse_detailed(&text),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                ParsedSandboxConfig { config: Self::default(), has_network: false, problems: Vec::new() }
-            }
-            Err(err) => ParsedSandboxConfig {
+        match read_regular_text_bounded(path, MAX_CONFIG_BYTES) {
+            Ok(Some(text)) => Self::parse_detailed(&text),
+            Ok(None) => ParsedSandboxConfig { config: Self::default(), has_network: false, problems: Vec::new() },
+            Err(RegularReadError::Io(err) | RegularReadError::Malformed(err)) => ParsedSandboxConfig {
                 config: Self { network: NetworkMode::Offline, ..Self::default() },
                 has_network: false,
                 problems: vec![format!("could not read sandbox.toml (failing closed to offline): {err}")],
@@ -265,19 +260,20 @@ impl SandboxConfig {
         }
     }
 
-    /// Load `sandbox.toml` strictly for mutating patches: returns `Ok(None)`
-    /// when the file does not exist, and refuses unreadable or malformed files
-    /// so partial updates never overwrite user edits with fallback defaults.
+    /// Load `sandbox.toml` strictly for mutating patches, failing closed on bad files.
     pub fn load_strict(path: &Path) -> Result<Option<Self>, SandboxError> {
         Ok(Self::load_strict_detailed(path)?.map(|(cfg, _)| cfg))
     }
 
     /// Like [`Self::load_strict`], also returning whether `network` was present.
     pub fn load_strict_detailed(path: &Path) -> Result<Option<(Self, bool)>, SandboxError> {
-        let text = match fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(SandboxError::Config(format!("could not read {}: {err}", path.display()))),
+        let Some(text) = read_regular_text_bounded(path, MAX_CONFIG_BYTES).map_err(|e| match e {
+            RegularReadError::Io(err) | RegularReadError::Malformed(err) => {
+                SandboxError::Config(format!("could not read {}: {err}", path.display()))
+            }
+        })?
+        else {
+            return Ok(None);
         };
         let parsed = Self::parse_detailed(&text);
         if let Some(first) = parsed.problems.into_iter().next() {
@@ -290,11 +286,13 @@ impl SandboxConfig {
     pub fn save(&self, path: &Path) -> Result<(), SandboxError> {
         let encoded = toml::to_string_pretty(self)
             .map_err(|e| SandboxError::Config(format!("failed to encode sandbox.toml: {e}")))?;
+        if encoded.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(SandboxError::Config(format!("sandbox.toml exceeds {MAX_CONFIG_BYTES} bytes")));
+        }
         atomic_write_private(path, encoded.as_bytes())
     }
 
-    /// Validate scalar settings and mount name uniqueness without checking
-    /// host mount accessibility (used when removing stale/inaccessible mounts).
+    /// Validate scalar settings and mount name uniqueness without checking host mount accessibility.
     pub fn validate_scalars(&self) -> Result<(), SandboxError> {
         if self.name.trim().is_empty() || self.name.len() > 64 || self.name.chars().any(char::is_control) {
             return Err(SandboxError::Config("sandbox name must be 1..=64 printable characters".into()));

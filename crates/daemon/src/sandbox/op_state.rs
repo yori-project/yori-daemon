@@ -42,9 +42,11 @@ pub(super) fn load_active_for_operation(
 ) -> Result<ActiveState> {
     match mgr.inspect_active_state() {
         Ok(a) => Ok(a),
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::Stop => {
+            load_missing_metadata_active(mgr, kind, scope)
+        }
         Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-            if matches!(kind, OperationKind::ResetDisk | OperationKind::Stop)
-                && !mgr.paths().active_state_file().exists() =>
+            if kind == OperationKind::ResetDisk && !mgr.paths().active_state_file().exists() =>
         {
             load_missing_metadata_active(mgr, kind, scope)
         }
@@ -89,7 +91,7 @@ pub(super) async fn persist_operation_outcome(
         let mut active = match m.inspect_active_state() {
             Ok(a) => a,
             Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-                if outcome.action == yori_sandbox::OperationKind::Stop && !m.paths().active_state_file().exists() =>
+                if outcome.action == yori_sandbox::OperationKind::Stop =>
             {
                 return Ok(());
             }
@@ -165,14 +167,13 @@ fn resolve_reservation_active(
     if let Some(state) = planned_reset {
         return Ok((state, true));
     }
-    let missing_meta_stop = kind == OperationKind::Stop
-        && !m.paths().active_state_file().exists()
+    let recovery_stop = kind == OperationKind::Stop
         && matches!(m.inspect_active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)));
     let loaded = load_active_for_operation(m, kind, scope)?;
     if !reset_generation_matches(&loaded, scope.expected_generation) {
         bail!("sandbox generation changed; refresh and retry");
     }
-    Ok((loaded, !missing_meta_stop))
+    Ok((loaded, !recovery_stop))
 }
 
 fn save_reservation_checked(

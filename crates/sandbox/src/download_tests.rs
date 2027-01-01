@@ -129,7 +129,7 @@ fn image_cache_lock_observes_cancellation_and_timeout_and_locks_legacy_cache() {
     fs::write(legacy_img.join(IMAGE_MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
     let paths = crate::SandboxPaths::for_daemon(root.join("yori"), Some(legacy_app), None, Some(root.clone()), None);
     let cache = std::sync::Mutex::new(None);
-    let ctx = ImageResolveCtx { paths: &paths, cache: &cache, cancelled: &never };
+    let ctx = ImageResolveCtx { paths: &paths, cache: &cache, cancelled: &never, prefer_telemetry: false };
     let locked = resolve_base_image_cached_with_policy(ctx, None, &mut |_| {}, &held, true).unwrap();
     assert!(
         acquire_image_cache_lock_with_timeout(&legacy_img, &never, Duration::from_millis(80)).is_err(),
@@ -186,7 +186,7 @@ fn image_publish_protects_unowned_backup_and_skips_absent_readonly_legacy() {
     let ro_lock = acquire_image_cache_lock(&ro_paths.image_dir(), &never).unwrap();
     let ro_cache = std::sync::Mutex::new(None);
     let cancelled = AtomicBool::new(true);
-    let ro_ctx = ImageResolveCtx { paths: &ro_paths, cache: &ro_cache, cancelled: &cancelled };
+    let ro_ctx = ImageResolveCtx { paths: &ro_paths, cache: &ro_cache, cancelled: &cancelled, prefer_telemetry: false };
     let msg = resolve_base_image_cached_with_policy(ro_ctx, None, &mut |_| {}, &ro_lock, true)
         .err()
         .expect("cancelled download should error")
@@ -226,8 +226,45 @@ fn verified_live_image_reclaims_leftover_owned_backup_but_preserves_unowned() {
     let never = AtomicBool::new(false);
     let lock = acquire_image_cache_lock(&img_dir, &never).unwrap();
     let cache = std::sync::Mutex::new(None);
-    let ctx = ImageResolveCtx { paths: &paths, cache: &cache, cancelled: &never };
+    let ctx = ImageResolveCtx { paths: &paths, cache: &cache, cancelled: &never, prefer_telemetry: true };
     resolve_base_image_cached_with_policy(ctx, None, &mut |_| {}, &lock, true).unwrap();
     assert!(!backup.exists(), "verified live image must reclaim owned leftover .yori-prev backup");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn auto_mode_prefers_telemetry_image_and_disables_dynamic_memory_for_v02_images() {
+    let root = std::env::temp_dir().join(format!("yori-sb-v02-telemetry-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let img_dir = paths.image_dir();
+    let v02 = crate::image::BaseImageLayout {
+        version: "0.2.0-debian12".into(),
+        kernel: img_dir.join("vmlinux"),
+        initrd: img_dir.join("initrd.img"),
+        rootfs: img_dir.join("rootfs.img"),
+    };
+    let v03 = crate::image::BaseImageLayout { version: "0.3.0-debian12".into(), ..v02.clone() };
+    assert!(!crate::image_publish::image_layout_usable(&v02, false, true));
+    assert!(crate::image_publish::image_layout_usable(&v02, false, false));
+    assert!(crate::image_publish::image_layout_usable(&v03, false, true));
+    let auto_cfg = crate::SandboxConfig::default();
+    let launch_dir = root.join("gen-1");
+    fs::create_dir_all(&launch_dir).unwrap();
+    let spec_v02_path = crate::macos_runtime::write_launch_spec(
+        crate::macos_runtime::LaunchSpecInput {
+            paths: &paths,
+            dir: &launch_dir,
+            generation: 1,
+            config: &auto_cfg,
+            image: &crate::image::VerifiedImageSnapshot::unverified_for_test(v02),
+            control_socket: launch_dir.join("vm.sock"),
+        },
+        img_dir.join("vmlinux"),
+        img_dir.join("initrd.img"),
+    )
+    .unwrap();
+    let spec_v02: crate::macos_runtime::LaunchSpec = serde_json::from_slice(&fs::read(spec_v02_path).unwrap()).unwrap();
+    assert!(!spec_v02.dynamic_memory, "0.2.x base image lacks balloon telemetry and must not enable dynamic_memory");
     let _ = fs::remove_dir_all(&root);
 }

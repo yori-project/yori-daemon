@@ -302,6 +302,11 @@ pub fn boot_config_hash(config: &SandboxConfig) -> String {
 
 /// Check whether a verified base image version includes v0.3.0 guest host-key retirement.
 pub fn base_image_supports_key_retirement(version: &str) -> bool {
+    base_image_supports_balloon_telemetry(version)
+}
+
+/// Check whether a verified base image version includes v0.3.0 guest `/proc/meminfo` balloon telemetry.
+pub fn base_image_supports_balloon_telemetry(version: &str) -> bool {
     parse_semver_prefix(version).is_some_and(|v| v >= (0, 3, 0))
 }
 
@@ -326,10 +331,7 @@ pub(crate) struct ImageDigests {
     pub rootfs_sha256: String,
 }
 
-/// File metadata stamp captured from the exact file descriptors hashed during
-/// verification, used under [`crate::image_publish::ImageCacheLock`] to avoid
-/// a duplicate 1.5 GiB rootfs re-hash on cold starts without trusting writes
-/// that happened during or after hashing.
+/// File metadata stamp captured from the exact file descriptors hashed during verification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VerifiedImageSnapshot {
     pub layout: BaseImageLayout,

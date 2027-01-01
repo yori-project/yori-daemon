@@ -444,3 +444,45 @@ fn preserved_older_generation_below_floor_allows_fresh_start_after_scoped_reset(
     assert!(matches!(validate_startable_state(&stale, &paths), Err(SandboxError::RecoveryRequired(_))));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn save_bounds_huge_operation_errors_and_refuses_oversized_active_json() {
+    let root = std::env::temp_dir().join(format!("yori-sb-save-bound-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("active.json");
+    let huge_err = "x".repeat(70 * 1024);
+    let state = ActiveState {
+        active_generation: Some(2),
+        next_generation: 3,
+        last_operation: Some(OperationOutcome {
+            id: 7,
+            action: OperationKind::Start,
+            ok: false,
+            error: Some(huge_err),
+        }),
+        ..Default::default()
+    };
+    state.save(&path).expect("huge operation error must truncate cleanly on save");
+    let reloaded = ActiveState::load(&path).expect("saved active.json must remain readable").unwrap();
+    let saved_err = reloaded.last_operation.unwrap().error.unwrap();
+    assert!(saved_err.len() <= MAX_OPERATION_ERROR_BYTES && saved_err.ends_with('…'));
+
+    // Non-truncatable oversized payload must fail BEFORE overwriting previous valid active.json.
+    let bloated = ActiveState {
+        active_generation: Some(2),
+        next_generation: 3,
+        intent: Some(LifecycleIntent::Resetting {
+            generation: 2,
+            public_key: None,
+            extra_public_keys: vec!["k".repeat(1024); 80],
+            sweep_generations: Vec::new(),
+            sweep_identities: Vec::new(),
+            orphan_only: false,
+        }),
+        ..Default::default()
+    };
+    assert!(bloated.save(&path).is_err(), "oversized active.json must fail before replacing previous state");
+    assert_eq!(ActiveState::load(&path).unwrap().unwrap().last_operation.unwrap().id, 7);
+    let _ = fs::remove_dir_all(&root);
+}

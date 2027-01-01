@@ -208,6 +208,12 @@ struct YoriVmMain {
         check(IpFilter.parseRoutedSubnets(netstatOutput: numericFlags, vpnInterfaces: ["utun4"]) == nil, "numeric flags token must fail closed")
         let truncatedRow = "Destination Gateway Flags Netif\n198.51.100/24 100.64.0.1 UGS\n"
         check(IpFilter.parseRoutedSubnets(netstatOutput: truncatedRow, vpnInterfaces: ["utun4"]) == nil, "truncated route row missing Netif must fail closed")
+        let shiftedMissingFlags = "Destination Gateway Flags Netif Expire\n198.51.100/24 100.64.0.1 utun1 1200\n"
+        check(IpFilter.parseRoutedSubnets(netstatOutput: shiftedMissingFlags, vpnInterfaces: ["utun1"]) == nil, "shifted data row with interface in Flags column must fail closed")
+        let shiftedEn0 = "Destination Gateway Flags Netif Expire\n198.51.100/24 100.64.0.1 en0 600\n"
+        check(IpFilter.parseRoutedSubnets(netstatOutput: shiftedEn0, vpnInterfaces: []) == nil, "shifted data row with en0 in Flags column must fail closed")
+        let extraCols = "Destination Gateway Flags Netif\n198.51.100/24 100.64.0.1 UGS utun1 1200\n"
+        check(IpFilter.parseRoutedSubnets(netstatOutput: extraCols, vpnInterfaces: ["utun1"]) == nil, "unexpected extra column without Expire header must fail closed")
         for badDst in ["/", "/24", "192.168..1/24", "192.168.1./24", ".1.2.3/24", "1.2.3.4/", "1.2.3.4/24/8"] {
             let row = "Destination Gateway Flags Netif\n\(badDst) 100.64.0.1 UGS utun4\n"
             check(IpFilter.parseRoutedSubnets(netstatOutput: row, vpnInterfaces: ["utun4"]) == nil, "malformed route destination \(badDst) must fail closed without trapping")

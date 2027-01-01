@@ -79,6 +79,8 @@ pub(crate) fn write_launch_spec(
 ) -> Result<PathBuf, SandboxError> {
     let mounts = canonicalize_and_validate_mounts(&input.config.mounts, input.paths)?;
     let eff = crate::resources::resolve_resources(input.config, crate::resources::detect_host_resources());
+    let dynamic_memory =
+        eff.dynamic_memory && crate::image::base_image_supports_balloon_telemetry(&input.image.layout.version);
     let spec = LaunchSpec {
         state_dir: input.dir.to_path_buf(),
         control_socket: input.control_socket,
@@ -89,8 +91,8 @@ pub(crate) fn write_launch_spec(
         seed_dir: SandboxPaths::seed_dir_in(input.dir),
         cpus: eff.cpus,
         memory_mib: eff.memory_mib,
-        min_memory_mib: Some(eff.min_memory_mib),
-        dynamic_memory: eff.dynamic_memory,
+        min_memory_mib: Some(if dynamic_memory { eff.min_memory_mib } else { eff.memory_mib }),
+        dynamic_memory,
         network: input.config.network,
         rosetta: input.config.rosetta,
         config_hash: boot_config_hash(input.config),

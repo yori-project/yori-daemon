@@ -4,7 +4,8 @@ use crate::config::SandboxPaths;
 use crate::download::download_signed_image_locked;
 use crate::image::{
     BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, VerifiedImageSnapshot, VerifiedImageStatus,
-    allow_unsigned_dev_images, base_image_is_current, inspect_base_image_verified,
+    allow_unsigned_dev_images, base_image_is_current, base_image_supports_balloon_telemetry,
+    inspect_base_image_verified,
 };
 #[cfg(test)]
 pub(crate) use crate::image_lock::acquire_image_cache_lock_with_timeout;
@@ -20,17 +21,18 @@ pub(crate) const STAGING_PREFIX: &str = ".staging-image-";
 const STAGING_OWNER_MARKER: &str = ".yori-image-staging";
 const BACKUP_OWNER_MARKER: &str = ".yori-image-backup";
 
-/// Verified base image paired with the optional legacy cache lock that supplied it,
-/// keeping the legacy cache serialized until `prepare_launch_files` finishes pinning.
+/// Verified base image paired with any legacy cache lock keeping it serialized.
 pub(crate) struct LockedBaseImage {
     pub snapshot: VerifiedImageSnapshot,
     _legacy_lock: Option<ImageCacheLock>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct ImageResolveCtx<'a> {
     pub paths: &'a SandboxPaths,
     pub cache: &'a Mutex<Option<VerifiedImageSnapshot>>,
     pub cancelled: &'a AtomicBool,
+    pub prefer_telemetry: bool,
 }
 
 pub(crate) fn resolve_base_image_cached(
@@ -51,7 +53,9 @@ pub(crate) fn resolve_base_image_cached_with_policy(
 ) -> Result<LockedBaseImage, SandboxError> {
     let image_dir = ctx.paths.image_dir();
     recover_interrupted_image_publish(&image_dir, img_lock);
-    if let Some(pre) = preverified {
+    if let Some(pre) = preverified
+        && image_layout_usable(pre, allow_unsigned, ctx.prefer_telemetry)
+    {
         let legacy_lock = lock_legacy_if_backing(&image_dir, pre, ctx.cancelled)?;
         let hit = ctx.cache.lock().unwrap().as_ref().filter(|snap| snap.matches_disk(pre, allow_unsigned)).cloned();
         if let Some(snapshot) = hit {
@@ -61,33 +65,35 @@ pub(crate) fn resolve_base_image_cached_with_policy(
             return Ok(LockedBaseImage { snapshot, _legacy_lock: legacy_lock });
         }
     }
-    let locked =
-        resolve_base_image_locked_with_policy(ctx.paths, ctx.cancelled, on_progress, img_lock, allow_unsigned)?;
+    let locked = resolve_base_image_locked_with_policy(ctx, on_progress, img_lock, allow_unsigned)?;
     *ctx.cache.lock().unwrap() = Some(locked.snapshot.clone());
     Ok(locked)
 }
 
 fn resolve_base_image_locked_with_policy(
-    paths: &SandboxPaths,
-    cancelled: &AtomicBool,
+    ctx: ImageResolveCtx<'_>,
     on_progress: &mut dyn FnMut(SandboxProgress),
     img_lock: &ImageCacheLock,
     allow_unsigned: bool,
 ) -> Result<LockedBaseImage, SandboxError> {
-    let image_dir = paths.image_dir();
+    let image_dir = ctx.paths.image_dir();
     recover_interrupted_image_publish(&image_dir, img_lock);
     match inspect_base_image_verified(&image_dir, allow_unsigned) {
-        VerifiedImageStatus::Ready(snapshot) if image_layout_usable(&snapshot.layout, allow_unsigned) => {
+        VerifiedImageStatus::Ready(snapshot)
+            if image_layout_usable(&snapshot.layout, allow_unsigned, ctx.prefer_telemetry) =>
+        {
             reclaim_verified_owned_backup(&image_dir);
             return Ok(LockedBaseImage { snapshot: *snapshot, _legacy_lock: None });
         }
         VerifiedImageStatus::Corrupt(why) => return Err(SandboxError::ImageCorrupt(why)),
         VerifiedImageStatus::Ready(_) | VerifiedImageStatus::Missing(_) => {}
     }
-    if let Some(locked) = try_resolve_legacy_base_image(&image_dir, paths, cancelled, allow_unsigned)? {
+    if let Some(locked) =
+        try_resolve_legacy_base_image(&image_dir, ctx.paths, ctx.cancelled, allow_unsigned, ctx.prefer_telemetry)?
+    {
         return Ok(locked);
     }
-    let snapshot = download_signed_image_locked(&image_dir, cancelled, on_progress, img_lock)?;
+    let snapshot = download_signed_image_locked(&image_dir, ctx.cancelled, on_progress, img_lock)?;
     Ok(LockedBaseImage { snapshot, _legacy_lock: None })
 }
 
@@ -96,6 +102,7 @@ fn try_resolve_legacy_base_image(
     paths: &SandboxPaths,
     cancelled: &AtomicBool,
     allow_unsigned: bool,
+    prefer_telemetry: bool,
 ) -> Result<Option<LockedBaseImage>, SandboxError> {
     let Some(legacy) = paths.legacy_image_dir() else { return Ok(None) };
     if !legacy_cache_present(&legacy) {
@@ -103,7 +110,9 @@ fn try_resolve_legacy_base_image(
     }
     let legacy_lock = lock_legacy_dir(primary_dir, &legacy, cancelled)?;
     match inspect_base_image_verified(&legacy, allow_unsigned) {
-        VerifiedImageStatus::Ready(snapshot) if image_layout_usable(&snapshot.layout, allow_unsigned) => {
+        VerifiedImageStatus::Ready(snapshot)
+            if image_layout_usable(&snapshot.layout, allow_unsigned, prefer_telemetry) =>
+        {
             Ok(Some(LockedBaseImage { snapshot: *snapshot, _legacy_lock: legacy_lock }))
         }
         _ => Ok(None),
@@ -114,8 +123,12 @@ fn legacy_cache_present(legacy: &Path) -> bool {
     fs::symlink_metadata(legacy).is_ok() || fs::symlink_metadata(image_backup_path(legacy)).is_ok()
 }
 
-fn image_layout_usable(layout: &BaseImageLayout, allow_unsigned: bool) -> bool {
-    base_image_is_current(&layout.version) || allow_unsigned
+pub(crate) fn image_layout_usable(layout: &BaseImageLayout, allow_unsigned: bool, prefer_telemetry: bool) -> bool {
+    if prefer_telemetry && !allow_unsigned {
+        base_image_supports_balloon_telemetry(&layout.version)
+    } else {
+        base_image_is_current(&layout.version) || allow_unsigned
+    }
 }
 
 fn lock_legacy_dir(
@@ -145,8 +158,7 @@ fn same_parent_dir(a: &Path, b: &Path) -> bool {
     pa == pb || matches!((fs::canonicalize(pa), fs::canonicalize(pb)), (Ok(ca), Ok(cb)) if ca == cb)
 }
 
-/// Create a new exclusive staging directory under `image_dir`'s parent marked as
-/// owned by `image_dir` so crash recovery never deletes unrelated directories.
+/// Create an exclusive staging directory marked as owned by `image_dir`.
 pub(crate) fn create_unique_staging_dir(image_dir: &Path, _lock: &ImageCacheLock) -> Result<PathBuf, SandboxError> {
     let parent = image_dir.parent().unwrap_or(image_dir);
     let owner = expected_staging_owner(image_dir);
@@ -156,10 +168,7 @@ pub(crate) fn create_unique_staging_dir(image_dir: &Path, _lock: &ImageCacheLock
         let candidate = parent.join(format!("{STAGING_PREFIX}{pid}-{nanos}-{attempt}"));
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         match builder.create(&candidate) {
             Ok(()) => {
                 fs::write(candidate.join(STAGING_OWNER_MARKER), owner.as_bytes()).map_err(|e| {
@@ -180,8 +189,7 @@ fn expected_staging_owner(image_dir: &Path) -> String {
     format!("yori-image-target:{name}\n")
 }
 
-/// Verify `dir` (if present) is a regular directory containing only known Yori
-/// base-image regular files so we never overwrite or delete custom user data.
+/// Verify `dir` is a regular directory containing only known Yori image files.
 pub(crate) fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
     ensure_known_image_files(image_dir, false)
 }
@@ -219,10 +227,7 @@ fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_owner_markers: bool) -> 
         || (allow_owner_markers && (name == STAGING_OWNER_MARKER || name == BACKUP_OWNER_MARKER))
 }
 
-/// Restore a verified base image directory if a previous repair crashed between
-/// moving the old image to `<name>.yori-prev` and renaming staging into place,
-/// and reclaim verified abandoned `.staging-image-*` directories owned by this
-/// image target while holding the image-cache lock.
+/// Restore an interrupted backup and reclaim abandoned owned staging dirs.
 pub(crate) fn recover_interrupted_image_publish(image_dir: &Path, _lock: &ImageCacheLock) {
     restore_interrupted_backup(image_dir);
     remove_leftover_owner_markers(image_dir);
@@ -360,10 +365,7 @@ fn clear_existing_owned_backup(image_dir: &Path, backup: &Path) -> Result<(), Sa
         return Ok(());
     }
     if !is_owned_backup_dir(backup, image_dir) {
-        return Err(SandboxError::Config(format!(
-            "refusing to delete unowned image backup directory {}",
-            backup.display()
-        )));
+        return Err(SandboxError::Config(format!("refusing to delete unowned backup {}", backup.display())));
     }
     fs::remove_dir_all(backup).map_err(|e| SandboxError::Io(format!("clear stale image backup: {e}")))
 }
