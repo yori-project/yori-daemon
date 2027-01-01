@@ -152,19 +152,7 @@ pub fn check_image_supports_host_key(
     version: &str,
 ) -> Result<(), SandboxError> {
     let seed = SandboxPaths::seed_dir_in(instance_dir);
-    let raw_prev =
-        read_optional_seed_file(&seed.join("host.pub"))?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let prev_host = match raw_prev {
-        Some(ref s) => match crate::identity::parse_public_key(s) {
-            Ok(pk) => Some(pk.to_string()),
-            Err(_) => {
-                return Err(SandboxError::RecoveryRequired(
-                    "existing sandbox seed/host.pub contains an invalid host public key; run Reset disk to recover safely".into(),
-                ));
-            }
-        },
-        None => None,
-    };
+    let prev_host = read_validated_seed_host_key(&seed)?;
     let paired = path_exists_or_inaccessible(&instance_dir.join("identity.json"))
         || path_exists_or_inaccessible(&instance_dir.join("state.json"));
     if paired && prev_host.is_none() {
@@ -173,13 +161,27 @@ pub fn check_image_supports_host_key(
         ));
     }
     verify_image_supports_seed_keys(&seed, version)?;
+    let next_retired = next_retired_seed_keys(&seed, host_pubkey)?;
+    let _ = encode_retired_seed_keys(&next_retired)?;
     if base_image_supports_key_retirement(version) {
         return Ok(());
     }
-    let want = crate::identity::parse_public_key(host_pubkey.trim())
-        .map(|pk| pk.to_string())
-        .unwrap_or_else(|_| host_pubkey.trim().to_string());
+    let want = normalize_seed_key(host_pubkey);
     if prev_host.as_deref().is_some_and(|p| p != want) { Err(rotated_key_image_error(version)) } else { Ok(()) }
+}
+
+fn read_validated_seed_host_key(seed: &Path) -> Result<Option<String>, SandboxError> {
+    let Some(raw) =
+        read_optional_seed_file(&seed.join("host.pub"))?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    crate::identity::parse_public_key(&raw).map(|pk| Some(pk.to_string())).map_err(|_| {
+        SandboxError::RecoveryRequired(
+            "existing sandbox seed/host.pub contains an invalid host public key; run Reset disk to recover safely"
+                .into(),
+        )
+    })
 }
 
 pub(crate) fn verify_image_supports_seed_keys(seed: &Path, version: &str) -> Result<(), SandboxError> {
@@ -197,12 +199,11 @@ fn normalize_seed_key(raw: &str) -> String {
     crate::identity::parse_public_key(trimmed).map(|pk| pk.to_string()).unwrap_or_else(|_| trimmed.to_string())
 }
 
-fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), SandboxError> {
+fn next_retired_seed_keys(seed: &Path, new_key: &str) -> Result<Vec<String>, SandboxError> {
     let canonical_new = normalize_seed_key(new_key);
     let prev =
         read_optional_seed_file(&seed.join("host.pub"))?.map(|s| normalize_seed_key(&s)).filter(|s| !s.is_empty());
-    let retired_path = seed.join("retired-hosts.pub");
-    let mut retired = load_retired_seed_keys(&retired_path)?;
+    let mut retired = load_retired_seed_keys(&seed.join("retired-hosts.pub"))?;
     if let Some(old) = prev
         && old != canonical_new
         && !retired.iter().any(|k| k == &old)
@@ -210,7 +211,25 @@ fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), Sandbo
         retired.push(old);
     }
     retired.retain(|k| k != &canonical_new);
-    write_retired_seed_keys(&retired_path, &retired)
+    Ok(retired)
+}
+
+fn encode_retired_seed_keys(retired: &[String]) -> Result<Option<String>, SandboxError> {
+    if retired.is_empty() {
+        return Ok(None);
+    }
+    let body = format!("{}\n", retired.join("\n"));
+    if body.len() as u64 > MAX_SEED_KEY_FILE_BYTES {
+        return Err(SandboxError::RecoveryRequired(format!(
+            "retired host-key list exceeds {MAX_SEED_KEY_FILE_BYTES} bytes; run Reset disk to clear old host keys"
+        )));
+    }
+    Ok(Some(body))
+}
+
+fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), SandboxError> {
+    let retired = next_retired_seed_keys(seed, new_key)?;
+    write_retired_seed_keys(&seed.join("retired-hosts.pub"), &retired)
 }
 
 const MAX_SEED_KEY_FILE_BYTES: u64 = 64 * 1024;
@@ -229,8 +248,8 @@ fn load_retired_seed_keys(retired_path: &Path) -> Result<Vec<String>, SandboxErr
 }
 
 fn write_retired_seed_keys(retired_path: &Path, retired: &[String]) -> Result<(), SandboxError> {
-    if !retired.is_empty() {
-        atomic_write_private(retired_path, format!("{}\n", retired.join("\n")).as_bytes())?;
+    if let Some(body) = encode_retired_seed_keys(retired)? {
+        atomic_write_private(retired_path, body.as_bytes())?;
     } else if retired_path.exists() {
         let _ = fs::remove_file(retired_path);
     }
@@ -309,6 +328,39 @@ mod tests {
         fs::write(&host_pub, vec![b'b'; (MAX_SEED_KEY_FILE_BYTES as usize) + 64]).unwrap();
         let err2 = read_optional_seed_file(&host_pub).unwrap_err();
         assert!(matches!(err2, SandboxError::RecoveryRequired(_)), "unexpected error: {err2:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn key_rotation_overflowing_retired_list_fails_in_preflight_without_clobbering() {
+        let root = std::env::temp_dir().join(format!("yori-sb-seed-rot-cap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let seed_dir = root.join("seed");
+        fs::create_dir_all(&seed_dir).unwrap();
+        let old_key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+        let new_key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+        // Fill retired-hosts.pub to just under 64 KiB so rotating in `old_key` overflows the cap.
+        let mut lines: Vec<String> = (0..1023).map(|i| format!("key-{i:04}-{}", "x".repeat(54))).collect();
+        let pad_len = (MAX_SEED_KEY_FILE_BYTES as usize) - lines.len() * 64 - 16;
+        lines.push(format!("pad-{}", "z".repeat(pad_len - 5)));
+        let existing = format!("{}\n", lines.join("\n"));
+        assert!(existing.len() as u64 <= MAX_SEED_KEY_FILE_BYTES);
+        assert!((existing.len() + old_key.len() + 1) as u64 > MAX_SEED_KEY_FILE_BYTES);
+        let retired_path = seed_dir.join("retired-hosts.pub");
+        fs::write(&retired_path, &existing).unwrap();
+        fs::write(seed_dir.join("host.pub"), format!("{old_key}\n")).unwrap();
+
+        let err = check_image_supports_host_key(&root, &new_key, "0.3.0").unwrap_err();
+        assert!(
+            matches!(err, SandboxError::RecoveryRequired(ref msg) if msg.contains("retired host-key list exceeds")),
+            "preflight must fail closed on size cap: {err:?}"
+        );
+        let err2 = record_retired_seed_host_key(&seed_dir, &new_key).unwrap_err();
+        assert!(
+            matches!(err2, SandboxError::RecoveryRequired(ref msg) if msg.contains("retired host-key list exceeds")),
+            "write must fail closed on size cap: {err2:?}"
+        );
+        assert_eq!(fs::read_to_string(&retired_path).unwrap(), existing, "existing retired-hosts.pub must stay intact");
         let _ = fs::remove_dir_all(&root);
     }
 }

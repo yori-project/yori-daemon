@@ -21,11 +21,7 @@ final class TcpNat: @unchecked Sendable {
     private var flows: [Key: Flow] = [:]
     private var retransmitTimer: DispatchSourceTimer?
 
-    init(
-        queue: DispatchQueue,
-        filterProvider: @escaping () -> IpFilter,
-        sendIpPacket: @escaping (UInt32, UInt32, UInt8, [UInt8]) -> Bool
-    ) {
+    init(queue: DispatchQueue, filterProvider: @escaping () -> IpFilter, sendIpPacket: @escaping (UInt32, UInt32, UInt8, [UInt8]) -> Bool) {
         self.maxFlows = TcpNatFlow.flowBudget(softNofileLimit: TcpNatFlow.currentSoftNofileLimit())
         self.queue = queue
         self.filterProvider = filterProvider
@@ -46,7 +42,7 @@ final class TcpNat: @unchecked Sendable {
 
         let endpoints = TcpSegmentEndpoints(srcIp: dstIp, dstIp: guestIp, srcPort: dstPort, dstPort: guestPort)
         if filterProvider().isBlocked(dstIp) {
-            sendRst(endpoints: endpoints, ack: seq &+ 1)
+            if (flags & TcpWire.flagRst) == 0 { sendStatelessRst(endpoints: endpoints, flags: flags, seq: seq, ack: ack) }
             return
         }
         let key = Key(guestPort: guestPort, dstIp: dstIp, dstPort: dstPort)
@@ -64,11 +60,7 @@ final class TcpNat: @unchecked Sendable {
             return
         }
         guard let flow = flows[key] else {
-            if (flags & TcpWire.flagFin) == 0 {
-                if (flags & TcpWire.flagAck) != 0 {
-                    _ = sendIpPacket(endpoints.srcIp, endpoints.dstIp, 6, TcpWire.buildRstOnlySegment(endpoints: endpoints, seq: ack))
-                } else { sendRst(endpoints: endpoints, ack: seq &+ 1) }
-            }
+            sendStatelessRst(endpoints: endpoints, flags: flags, seq: seq, ack: ack)
             return
         }
         flow.lastActivity = Date()
@@ -387,6 +379,13 @@ final class TcpNat: @unchecked Sendable {
             endpoints: flow.endpoints, seq: seq, ack: flow.guestNextSeq,
             flags: flags, window: flow.advertisedWindow, payload: payload
         ))
+    }
+
+    private func sendStatelessRst(endpoints: TcpSegmentEndpoints, flags: UInt8, seq: UInt32, ack: UInt32) {
+        guard (flags & TcpWire.flagFin) == 0 else { return }
+        if (flags & TcpWire.flagAck) != 0 {
+            _ = sendIpPacket(endpoints.srcIp, endpoints.dstIp, 6, TcpWire.buildRstOnlySegment(endpoints: endpoints, seq: ack))
+        } else { sendRst(endpoints: endpoints, ack: seq &+ 1) }
     }
 
     private func sendRst(endpoints: TcpSegmentEndpoints, ack: UInt32, seq: UInt32? = nil) {

@@ -37,16 +37,18 @@ final class DnsUpstream: @unchecked Sendable {
     }
 
     private static let totalRequestTimeoutSecs: TimeInterval = 4.0
+    private static let perResolverTimeoutSecs: TimeInterval = 1.5
 
     func runUdp(resolvers: [String], query: [UInt8], rev: UInt64) -> [UInt8]? {
         let deadline = Date().addingTimeInterval(Self.totalRequestTimeoutSecs)
         for server in resolvers {
-            guard remainingMs(until: deadline) > 0 else { return nil }
-            guard let fd = connectResolverSocket(server: server, sockType: SOCK_DGRAM, rev: rev, deadline: deadline) else { continue }
+            let attemptDeadline = min(deadline, Date().addingTimeInterval(Self.perResolverTimeoutSecs))
+            guard remainingMs(until: attemptDeadline) > 0 else { return nil }
+            guard let fd = connectResolverSocket(server: server, sockType: SOCK_DGRAM, rev: rev, deadline: attemptDeadline) else { continue }
             defer { unregisterAndClose(fd) }
             guard filterForRevision(rev) != nil else { return nil }
             if Darwin.send(fd, query, query.count, 0) <= 0 { continue }
-            guard waitReadable(fd: fd, deadline: deadline, rev: rev) else { continue }
+            guard waitReadable(fd: fd, deadline: attemptDeadline, rev: rev) else { continue }
             var resp = [UInt8](repeating: 0, count: maxUdpReplyBytes + 1)
             let n = Darwin.recv(fd, &resp, resp.count, 0)
             if n > 0 {
@@ -65,15 +67,16 @@ final class DnsUpstream: @unchecked Sendable {
         var framed = [UInt8(query.count >> 8), UInt8(query.count & 0xFF)]
         framed.append(contentsOf: query)
         for server in resolvers {
-            guard remainingMs(until: deadline) > 0 else { return nil }
-            guard let fd = connectResolverSocket(server: server, sockType: SOCK_STREAM, rev: rev, deadline: deadline) else { continue }
+            let attemptDeadline = min(deadline, Date().addingTimeInterval(Self.perResolverTimeoutSecs))
+            guard remainingMs(until: attemptDeadline) > 0 else { return nil }
+            guard let fd = connectResolverSocket(server: server, sockType: SOCK_STREAM, rev: rev, deadline: attemptDeadline) else { continue }
             defer { unregisterAndClose(fd) }
             guard filterForRevision(rev) != nil else { return nil }
-            guard sendAll(fd: fd, bytes: framed, deadline: deadline, rev: rev),
-                  let lenBytes = recvExact(fd: fd, count: 2, deadline: deadline, rev: rev) else { continue }
+            guard sendAll(fd: fd, bytes: framed, deadline: attemptDeadline, rev: rev),
+                  let lenBytes = recvExact(fd: fd, count: 2, deadline: attemptDeadline, rev: rev) else { continue }
             let replyLen = Int(readU16(lenBytes, 0))
             guard replyLen >= 12, replyLen <= maxTcpReplyBytes,
-                  let pkt = recvExact(fd: fd, count: replyLen, deadline: deadline, rev: rev) else { continue }
+                  let pkt = recvExact(fd: fd, count: replyLen, deadline: attemptDeadline, rev: rev) else { continue }
             guard let active = filterForRevision(rev) else { return nil }
             return active.dnsResponseContainsBlockedAddress(pkt) ? IpFilter.dnsRefusedReply(forQuery: query) : pkt
         }

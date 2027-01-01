@@ -189,10 +189,10 @@ fn populate_synthetic_git_dir(
 ) -> Result<(), SandboxError> {
     let config = match format {
         GitObjectFormat::Sha1 => {
-            "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tfsmonitor = false\n\thooksPath = /dev/null\n"
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tprecomposeUnicode = true\n\tfsmonitor = false\n\thooksPath = /dev/null\n"
         }
         GitObjectFormat::Sha256 => {
-            "[core]\n\trepositoryformatversion = 1\n\tfilemode = true\n\tbare = false\n\tfsmonitor = false\n\thooksPath = /dev/null\n[extensions]\n\tobjectformat = sha256\n"
+            "[core]\n\trepositoryformatversion = 1\n\tfilemode = true\n\tbare = false\n\tprecomposeUnicode = true\n\tfsmonitor = false\n\thooksPath = /dev/null\n[extensions]\n\tobjectformat = sha256\n"
         }
     };
     fs::write(dst.join("config"), config).map_err(|e| SandboxError::Io(format!("write isolated git config: {e}")))?;

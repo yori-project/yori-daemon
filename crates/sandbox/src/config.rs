@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+const INVALID_SANDBOX_NAME_MSG: &str =
+    "sandbox name must be a valid machine name (1..=64 safe characters, no '/', ':', or fingerprint/key)";
 
 /// Config file name inside `YORI_HOME/sandbox/` (and legacy `YORI_CONFIG_HOME`).
 pub const SANDBOX_CONFIG_FILE: &str = "config.toml";
@@ -145,16 +147,13 @@ pub struct ParsedSandboxConfig {
 }
 
 impl SandboxConfig {
-    /// Parse `sandbox.toml` text, returning clamped/validated config plus any
-    /// non-fatal parse diagnostics. Unknown/invalid network values fail closed
-    /// to [`NetworkMode::Offline`].
+    /// Parse `sandbox.toml` text; unknown/invalid network values fail closed to [`NetworkMode::Offline`].
     pub fn parse(text: &str) -> (Self, Vec<String>) {
         let parsed = Self::parse_detailed(text);
         (parsed.config, parsed.problems)
     }
 
-    /// Like [`Self::parse`], also reporting whether `network` was explicitly set
-    /// so callers can fail closed on an existing disk whose config lost `network`.
+    /// Like [`Self::parse`], also reporting whether `network` was explicitly present.
     pub fn parse_detailed(text: &str) -> ParsedSandboxConfig {
         let mut problems = Vec::new();
         let Ok(value) = text.parse::<toml::Table>() else {
@@ -191,14 +190,8 @@ impl SandboxConfig {
         }
         if let Some(raw) = value.get("name") {
             match raw.as_str() {
-                Some(v) => {
-                    let trimmed = v.trim();
-                    if !trimmed.is_empty() && trimmed.chars().count() <= 64 && !trimmed.chars().any(char::is_control) {
-                        self.name = trimmed.to_string();
-                    } else {
-                        problems.push("sandbox.toml: name must be 1..=64 printable characters".into());
-                    }
-                }
+                Some(v) if is_valid_sandbox_name(v.trim()) => self.name = v.trim().to_string(),
+                Some(_) => problems.push(format!("sandbox.toml: {INVALID_SANDBOX_NAME_MSG}")),
                 None => problems.push("sandbox.toml: name must be a string".into()),
             }
         }
@@ -309,8 +302,8 @@ impl SandboxConfig {
     }
     /// Validate scalar settings and mount name uniqueness without checking host mount accessibility.
     pub fn validate_scalars(&self) -> Result<(), SandboxError> {
-        if self.name.trim().is_empty() || self.name.chars().count() > 64 || self.name.chars().any(char::is_control) {
-            return Err(SandboxError::Config("sandbox name must be 1..=64 printable characters".into()));
+        if !is_valid_sandbox_name(self.name.trim()) {
+            return Err(SandboxError::Config(INVALID_SANDBOX_NAME_MSG.into()));
         }
         if !(MIN_CPUS..=MAX_CPUS).contains(&self.cpus) {
             return Err(SandboxError::Config(format!("sandbox cpus must be in {MIN_CPUS}..={MAX_CPUS}")));
@@ -381,6 +374,10 @@ impl SandboxConfig {
         });
         self.mounts.len() != before
     }
+}
+
+fn is_valid_sandbox_name(name: &str) -> bool {
+    yori_net::name::usable_name(name).as_deref() == Some(name)
 }
 
 fn clamp_int(value: &toml::Table, key: &str, min: i64, max: i64, problems: &mut Vec<String>) -> Option<i64> {

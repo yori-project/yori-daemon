@@ -253,6 +253,13 @@ fn multibyte_display_names_count_unicode_characters_not_bytes() {
     assert!(!parsed_too_long.1.is_empty(), "65-char accented name must fail parse");
     let too_long = SandboxConfig { name: name_65, ..Default::default() };
     assert!(too_long.validate_scalars().is_err(), "65-char accented name must fail validate_scalars");
+
+    for bad in ["deadbeef", "bad/name", "bad:name", ""] {
+        let (_, probs) = SandboxConfig::parse(&format!("name = \"{bad}\"\n"));
+        assert!(!probs.is_empty(), "parse must reject unusable machine name {bad:?}");
+        let cfg = SandboxConfig { name: bad.into(), ..Default::default() };
+        assert!(cfg.validate_scalars().is_err(), "validate_scalars must reject unusable machine name {bad:?}");
+    }
 }
 
 #[cfg(unix)]
