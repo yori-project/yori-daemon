@@ -228,33 +228,25 @@ pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &Acti
         sweep_generations,
         sweep_identities,
         orphan_only,
+        sweep_legacy,
     }) = &active.intent
     else {
         bail!("missing sandbox reset intent during recovery");
     };
-    let active_matches = !*orphan_only && active.active_generation == Some(*generation);
-    let orphan_only_sweep = *orphan_only && active.active_generation.is_none();
-    if !active_matches && !orphan_only_sweep {
-        bail!(reset_generation_conflict_message(*orphan_only, *generation, active.active_generation));
-    }
+    let active_matches = super::reset_legacy::check_reset_recovery_scope(active, *orphan_only, *generation)?;
     if active_matches {
         verify_active_reset_identity(mgr, active, *generation, public_key.as_deref())?;
     }
-    let orphan_primary = (*orphan_only).then_some((*generation, public_key.as_deref()));
+    let orphan_primary = (*orphan_only && *generation > 0).then_some((*generation, public_key.as_deref()));
     verify_sweep_reset_identities(mgr, orphan_primary, extra_public_keys, sweep_generations, sweep_identities)?;
+    super::reset_legacy::verify_legacy_sweep_identity(
+        mgr,
+        active,
+        public_key.as_deref(),
+        extra_public_keys,
+        *sweep_legacy,
+    )?;
     Ok(active_matches)
-}
-
-fn reset_generation_conflict_message(orphan_only: bool, intent_gen: u64, active_gen: Option<u64>) -> String {
-    if orphan_only {
-        format!(
-            "conflicting orphan-only sandbox reset intent alongside active generation {active_gen:?}; inspect active.json before resetting"
-        )
-    } else {
-        format!(
-            "stale sandbox reset intent for generation {intent_gen} does not match active generation {active_gen:?}; inspect active.json before resetting"
-        )
-    }
 }
 
 fn load_active_disk_identity_for_reset(

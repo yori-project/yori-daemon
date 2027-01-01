@@ -77,10 +77,21 @@ impl SandboxManager {
         if let Some(dir) = state.active_dir(&self.paths) {
             macos_runtime::remove_generation_files(&dir, state.legacy_dir.is_some())?;
         }
-        if let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &state.intent {
+        if let Some(LifecycleIntent::Resetting { sweep_generations, sweep_legacy, .. }) = &state.intent {
             for &gen_id in sweep_generations {
                 macos_runtime::remove_generation_files(&self.paths.generation_dir(gen_id), false)?;
             }
+            self.remove_swept_legacy_dir(state, *sweep_legacy)?;
+        }
+        Ok(())
+    }
+
+    fn remove_swept_legacy_dir(&self, state: &ActiveState, sweep_legacy: bool) -> Result<(), SandboxError> {
+        if sweep_legacy
+            && state.legacy_dir.is_none()
+            && let Some(dir) = crate::migration::detect_legacy_instance_with_lock(&self.paths)?
+        {
+            macos_runtime::remove_generation_files(&dir, true)?;
         }
         Ok(())
     }
@@ -180,6 +191,7 @@ impl SandboxManager {
                     sweep_generations: gens.to_vec(),
                     sweep_identities,
                     orphan_only: false,
+                    sweep_legacy: false,
                 }),
                 ..ActiveState::default()
             });
@@ -203,6 +215,7 @@ impl SandboxManager {
                 sweep_generations: gens.to_vec(),
                 sweep_identities,
                 orphan_only: true,
+                sweep_legacy: false,
             }),
             ..ActiveState::default()
         })

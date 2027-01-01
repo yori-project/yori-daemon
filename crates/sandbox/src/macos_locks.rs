@@ -309,7 +309,20 @@ pub(crate) fn stop_state_supervisors(
         let target = StopTarget { generation: Some(gen_id), allow_legacy_v1: false };
         stop_supervisor_in(&paths.generation_dir(gen_id), target, control_timeout)?;
     }
+    stop_non_active_legacy_if_needed(paths, state, control_timeout)
+}
+
+fn stop_non_active_legacy_if_needed(
+    paths: &SandboxPaths,
+    state: &crate::instance::ActiveState,
+    control_timeout: Duration,
+) -> Result<(), SandboxError> {
+    let allow = match &state.intent {
+        Some(crate::instance::LifecycleIntent::Resetting { sweep_legacy, .. }) => *sweep_legacy,
+        _ => true,
+    };
     if state.legacy_dir.is_none()
+        && allow
         && let Some(legacy_dir) = crate::migration::inspect_non_active_legacy_dir(paths)?
     {
         let target = StopTarget { generation: Some(1), allow_legacy_v1: true };

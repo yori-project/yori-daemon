@@ -267,16 +267,14 @@ class ManagedHostKeyRotationTests(unittest.TestCase):
             with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read().strip(), "yori-key-new")
 
-            # Unrelated failure containing "already" (e.g. full trust store) must abort before revoking previous key.
-            def full_store_run(cmd, capture=True):
+            # Unrelated failure containing "already" must abort before revoking previous key.
+            def unrelated_already_run(cmd, capture=True):
                 if cmd[1:3] == ["trust", "add"]:
-                    return subprocess.CompletedProcess(
-                        cmd, 1, "", "this machine already trusts 1024 devices and members: remove one first"
-                    )
+                    return subprocess.CompletedProcess(cmd, 1, "", "device name already reserved")
                 return fake_run(cmd, capture=capture)
 
             with self.assertRaises(RuntimeError):
-                init_mod.reconcile_managed_host_key(tmp, "yori-key-third", "mac", "yori", full_store_run)
+                init_mod.reconcile_managed_host_key(tmp, "yori-key-third", "mac", "yori", unrelated_already_run)
             self.assertEqual([d["key"] for d in devices], ["yori-key-other", "yori-key-new"])
             with open(os.path.join(tmp, "sandbox-managed-host.pub"), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read().strip().splitlines(), ["yori-key-new", "yori-key-third"])
@@ -395,6 +393,40 @@ class StagedArchiveCloneTests(unittest.TestCase):
                 pub, fp = init_mod.bootstrap_yori_daemon({"name": "Mac Sandbox", "host_name": "Mac"}, "yori-key-new", fake_bin)
             self.assertEqual((pub, fp), ("yori-guest-pub", "aabbccdd11223344"))
             self.assertEqual([d["key"] for d in devices], ["yori-key-new"])
+
+    def test_reconcile_managed_host_key_rotates_at_trust_capacity_limit(self):
+        import json, types
+
+        with tempfile.TemporaryDirectory() as tmp:
+            yori_home = os.path.join(tmp, "yori")
+            os.makedirs(yori_home, exist_ok=True)
+            marker = os.path.join(yori_home, "sandbox-managed-host.pub")
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write("yori-key-old\n")
+            devices = [
+                {"name": "Mac", "fingerprint": "1111222233334444", "key": "yori-key-old"},
+                {"name": "Peer", "fingerprint": "9999888877776666", "key": "yori-key-peer"},
+            ]
+
+            def fake_run(cmd, capture=True):
+                if cmd[1:4] == ["trust", "add", "--device"]:
+                    if len(devices) >= 2:
+                        return types.SimpleNamespace(
+                            returncode=1, stdout="", stderr="this machine already trusts 2 devices and members: remove one first"
+                        )
+                    devices.append({"name": cmd[6], "fingerprint": "5555666677778888", "key": cmd[4]})
+                    return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+                if cmd[1:4] == ["trust", "ls", "--json"]:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps({"devices": devices}), stderr="")
+                if cmd[1:4] == ["trust", "rm", "--yes"]:
+                    devices[:] = [d for d in devices if d["fingerprint"] != cmd[4]]
+                    return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            init_mod.reconcile_managed_host_key(yori_home, "yori-key-new", "Mac", "/bin/yori", fake_run)
+            self.assertEqual([d["key"] for d in devices], ["yori-key-peer", "yori-key-new"])
+            with open(marker, encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), "yori-key-new")
 
     def test_streamed_git_tree_bytes_aborts_on_member_limit(self):
         import subprocess, sys, time

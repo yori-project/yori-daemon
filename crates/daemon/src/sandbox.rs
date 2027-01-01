@@ -13,6 +13,7 @@ mod paths;
 mod recovery;
 #[cfg(test)]
 mod recovery_tests;
+mod reset_legacy;
 mod reset_state;
 #[cfg(test)]
 mod reset_state_tests;

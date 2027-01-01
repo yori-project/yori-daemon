@@ -51,6 +51,8 @@ pub enum LifecycleIntent {
         sweep_identities: Vec<(u64, String)>,
         #[serde(default)]
         orphan_only: bool,
+        #[serde(default)]
+        sweep_legacy: bool,
     },
 }
 
@@ -371,14 +373,12 @@ fn bounded_state_for_save(state: &ActiveState) -> std::borrow::Cow<'_, ActiveSta
 fn validate_loaded_active(state: &ActiveState) -> Result<(), SandboxError> {
     if state.schema != ACTIVE_STATE_SCHEMA {
         return Err(SandboxError::Config(format!(
-            "unsupported sandbox active.json schema {} (expected {ACTIVE_STATE_SCHEMA})",
+            "unsupported active.json schema {} (expected {ACTIVE_STATE_SCHEMA})",
             state.schema
         )));
     }
     if state.legacy_dir.is_some() && state.active_generation.is_none() {
-        return Err(SandboxError::RecoveryRequired(
-            "sandbox active.json references a legacy instance without an active_generation; inspect active.json before resetting".into(),
-        ));
+        return Err(SandboxError::RecoveryRequired("sandbox active.json references a legacy instance without an active_generation; inspect active.json before resetting".into()));
     }
     let bad = state.active_generation == Some(0)
         || state.next_generation == u64::MAX

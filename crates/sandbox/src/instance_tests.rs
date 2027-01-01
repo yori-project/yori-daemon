@@ -496,6 +496,7 @@ fn save_bounds_huge_operation_errors_and_refuses_oversized_active_json() {
             sweep_generations: Vec::new(),
             sweep_identities: Vec::new(),
             orphan_only: false,
+            sweep_legacy: false,
         }),
         ..Default::default()
     };

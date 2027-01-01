@@ -18,7 +18,7 @@ impl Daemon {
         self.not_handing_over()?;
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
-        let existing = self.sandbox.state.lock().unwrap().config.clone();
+        let existing = self.load_latest_config_for_mutation(&mgr).await?;
         let next = convert::sandbox_config(incoming, &existing)?;
         let (m, me, prev_mounts) = (mgr.clone(), self.me.clone(), existing.mounts);
         let saved =

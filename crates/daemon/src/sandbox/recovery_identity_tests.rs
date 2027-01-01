@@ -52,6 +52,7 @@ async fn startup_recovery_refuses_reset_replay_when_identity_disagrees_with_inte
             sweep_generations: Vec::new(),
             sweep_identities: Default::default(),
             orphan_only: false,
+            sweep_legacy: false,
         }),
         ..Default::default()
     };
@@ -89,6 +90,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             sweep_generations: Vec::new(),
             sweep_identities: Default::default(),
             orphan_only: false,
+            sweep_legacy: false,
         }),
         ..Default::default()
     };
@@ -107,6 +109,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             sweep_generations: vec![2],
             sweep_identities: Default::default(),
             orphan_only: true,
+            sweep_legacy: false,
         }),
         ..Default::default()
     };
@@ -372,6 +375,7 @@ fn swapped_or_wrong_gen_sweep_identities_fail_reset_planning_and_recovery() {
             sweep_generations: vec![1, 2],
             sweep_identities: vec![(1, key1.to_string()), (2, key2.to_string())],
             orphan_only: true,
+            sweep_legacy: false,
         }),
         ..Default::default()
     };
@@ -451,6 +455,7 @@ fn reset_recovery_fails_closed_when_recorded_identity_disappears_while_disk_stil
             sweep_generations: vec![2],
             sweep_identities: vec![(2, key2.to_string())],
             orphan_only: false,
+            sweep_legacy: false,
         }),
         ..Default::default()
     };
@@ -534,6 +539,7 @@ fn conflicting_legacy_identity_files_block_reset_reservation_and_recovery_replay
             sweep_generations: Vec::new(),
             sweep_identities: Vec::new(),
             orphan_only: false,
+            sweep_legacy: false,
         }),
         ..Default::default()
     };
@@ -628,5 +634,65 @@ async fn blocked_sandbox_grant_excluded_from_listener_and_rejects_role_upgrade()
         })
         .await
         .expect("revoking blocked sandbox key grant must still be allowed");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn all_gen_reset_includes_legacy_scoped_preserves_legacy_and_save_config_guards_migration() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-legacy-sweep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(
+        root.join("yori"),
+        Some(root.join("app")),
+        Some(root.join("cfg")),
+        Some(root.clone()),
+        None,
+    );
+    let (native_key, legacy_key) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let gen1 = paths.generation_dir(1);
+    let legacy_dir = paths.legacy_instance_dir().unwrap();
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &native_key);
+    write_test_identity(&legacy_dir.join("state.json"), 1, &legacy_key);
+    std::fs::write(legacy_dir.join("disk.img"), b"legacy-disk").unwrap();
+    let active = yori_sandbox::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
+    active.save(&paths.active_state_file()).unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+
+    // 1. Scoped reset of native gen-1 preserves legacy key and sets sweep_legacy=false.
+    let scoped =
+        super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::for_generation(Some(1))).unwrap();
+    assert!(scoped.preserved_keys.contains(&legacy_key));
+    assert!(matches!(
+        scoped.state_to_commit.as_ref().and_then(|s| s.intent.as_ref()),
+        Some(yori_sandbox::LifecycleIntent::Resetting { sweep_legacy: false, .. })
+    ));
+
+    // 2. --all-generations reset includes legacy key and sets sweep_legacy=true, wiping legacy disk on wipe.
+    let all = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).unwrap();
+    assert!(all.keys.contains(&legacy_key) && all.legacy_key == Some(legacy_key));
+    let committed = all.state_to_commit.unwrap();
+    assert!(matches!(committed.intent, Some(yori_sandbox::LifecycleIntent::Resetting { sweep_legacy: true, .. })));
+    committed.save(&paths.active_state_file()).unwrap();
+    mgr.wipe_stopped_generation(Some(1)).unwrap();
+    assert!(!legacy_dir.join("disk.img").exists(), "all-generations wipe must remove legacy disk");
+
+    // 3. Full handle_save_config refuses while legacy sandbox.toml migration is pending and malformed.
+    std::fs::create_dir_all(root.join("cfg")).unwrap();
+    std::fs::write(root.join("cfg/sandbox.toml"), "network = [invalid\n").unwrap();
+    let mut cfg =
+        Config::new(Some(root.join("yori")), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr);
+    let pending = yori_sandbox::ActiveState { legacy_config_pending: true, ..Default::default() };
+    pending.save(&paths.active_state_file()).unwrap();
+    let incoming = yori_proto::sandbox::Config { enabled: false, ..Default::default() };
+    assert!(daemon.handle_save_config(1, incoming).await.is_err());
+    assert!(!paths.config_file().exists(), "refused save_config must not create native config.toml");
     let _ = std::fs::remove_dir_all(&root);
 }
