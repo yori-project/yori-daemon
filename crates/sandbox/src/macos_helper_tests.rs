@@ -477,5 +477,21 @@ fn redirected_sandbox_root_active_gen_lock_and_non_ascii_mount_names_are_safe() 
     let mut cfg = crate::SandboxConfig::default();
     let spec = cfg.add_mount(jp, &sym_paths).unwrap();
     assert!(!spec.guest_name.starts_with('-'), "derived mount name must not start with '-': {}", spec.guest_name);
+
+    // Dangling config.toml symlink must fail closed rather than looking absent.
+    let dang_home = root.join("dangling-cfg");
+    fs::create_dir_all(dang_home.join("sandbox")).unwrap();
+    std::os::unix::fs::symlink(root.join("missing-target.toml"), dang_home.join("sandbox/config.toml")).unwrap();
+    let dang_paths = crate::SandboxPaths::for_daemon(dang_home, None, None, Some(root.clone()), None);
+    assert!(crate::SandboxConfig::load_strict_detailed(&dang_paths.config_file()).is_err());
+
+    // Scratch home with sandbox/images symlinked into real ~/.yori/sandbox must be refused.
+    let real_images = root.join(".yori/sandbox/images");
+    fs::create_dir_all(&real_images).unwrap();
+    let img_scratch = root.join("img-scratch");
+    fs::create_dir_all(img_scratch.join("sandbox")).unwrap();
+    std::os::unix::fs::symlink(&real_images, img_scratch.join("sandbox/images")).unwrap();
+    let img_paths = crate::SandboxPaths::for_daemon(img_scratch, None, None, Some(root.clone()), None);
+    assert!(img_paths.ensure_unredirected_image_dir().is_err());
     let _ = fs::remove_dir_all(&root);
 }

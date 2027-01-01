@@ -60,7 +60,6 @@ impl Daemon {
             let d = ensure_unsealed_daemon(&me)?;
             ensure_generation_for_mount(&m, expected_generation)?;
             next.add_mount(PathBuf::from(host_path), m.paths())?;
-            next.validate_pinned_mounts(m.paths())?;
             d.sandbox.commit_disk_if_unsealed(|| {
                 ensure_generation_for_mount(&m, expected_generation)?;
                 m.save_config_scalars_only(&next).map_err(anyhow::Error::from)
@@ -280,7 +279,9 @@ fn commit_saved_sandbox_config(
     prev_mounts: Vec<yori_sandbox::MountSpec>,
 ) -> Result<SandboxConfig> {
     let d = ensure_unsealed_daemon(me)?;
-    let mounts_added = next.mounts.iter().any(|mnt| !prev_mounts.contains(mnt));
+    let mounts_added = next.mounts.iter().any(|mnt| {
+        !prev_mounts.iter().any(|prev| prev.host_path == mnt.host_path && prev.guest_name == mnt.guest_name)
+    });
     if mounts_added {
         ensure_no_reset_in_progress(mgr)?;
     }

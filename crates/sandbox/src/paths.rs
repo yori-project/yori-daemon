@@ -70,6 +70,38 @@ impl SandboxPaths {
         self.sandbox_root().join("images").join("debian-arm64")
     }
 
+    /// Reject redirected image cache directories or scratch homes targeting
+    /// the real user's native/legacy image cache before locking or publishing.
+    pub(crate) fn ensure_unredirected_image_dir(&self) -> Result<(), SandboxError> {
+        let image_dir = self.image_dir();
+        let default_images = self.sandbox_root().join("images");
+        if image_dir == default_images.join("debian-arm64") {
+            check_no_symlink_dir(&self.sandbox_root(), "sandbox root")?;
+            check_no_symlink_dir(&default_images, "sandbox images directory")?;
+        }
+        check_no_symlink_dir(&image_dir, "sandbox image directory")?;
+        self.ensure_not_real_user_image_cache(&image_dir)
+    }
+
+    fn ensure_not_real_user_image_cache(&self, image_dir: &Path) -> Result<(), SandboxError> {
+        let Some(user_home) = self.user_home.as_deref() else { return Ok(()) };
+        if crate::path_identity::paths_same_by_identity(&self.yori_home, &user_home.join(".yori")) {
+            return Ok(());
+        }
+        let real_roots = [user_home.join(".yori/sandbox"), user_home.join("Library/Application Support/Yori")];
+        let parent = image_dir.parent().unwrap_or(image_dir);
+        for real in &real_roots {
+            if crate::path_identity::paths_overlap_by_identity(image_dir, real)
+                || crate::path_identity::paths_overlap_by_identity(parent, real)
+            {
+                return Err(SandboxError::Config(
+                    "refusing to lock or modify the real user Yori image cache from a scratch YORI_HOME".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Container directory for the default sandbox instance (`YORI_HOME/sandbox/instances/default`).
     pub fn instance_root(&self) -> PathBuf {
         self.sandbox_root().join("instances").join("default")
@@ -222,7 +254,11 @@ pub(crate) fn read_regular_bytes_bounded(path: &Path, max_bytes: u64) -> Result<
     let Some(file) =
         open_nonblocking_readonly(path).map_err(|e| RegularReadError::Io(format!("read {}: {e}", path.display())))?
     else {
-        return Ok(None);
+        return match fs::symlink_metadata(path) {
+            Ok(_) => Err(RegularReadError::Malformed(format!("{} is a dangling symlink", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(RegularReadError::Io(format!("inspect {}: {e}", path.display()))),
+        };
     };
     let meta = file.metadata().map_err(|e| RegularReadError::Io(format!("inspect {}: {e}", path.display())))?;
     if !meta.is_file() {
@@ -263,4 +299,19 @@ pub(crate) fn truncate_utf8_with_ellipsis(text: &mut String, max_bytes: usize) {
 pub(crate) fn sync_dir(dir: &Path) -> Result<(), SandboxError> {
     let handle = fs::File::open(dir).map_err(|e| SandboxError::Io(format!("open dir {}: {e}", dir.display())))?;
     handle.sync_all().map_err(|e| SandboxError::Io(format!("sync dir {}: {e}", dir.display())))
+}
+
+fn check_no_symlink_dir(path: &Path, label: &str) -> Result<(), SandboxError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(SandboxError::Io(format!("inspect {label} {}: {e}", path.display()))),
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Err(SandboxError::Config(format!(
+            "refusing to use symlinked or non-directory {label} {}",
+            path.display()
+        )));
+    }
+    Ok(())
 }

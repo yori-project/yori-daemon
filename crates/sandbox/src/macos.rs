@@ -76,30 +76,34 @@ impl MacOsVirtualizationProvider {
     fn image_ctx(&self, prefer_telemetry: bool) -> ImageResolveCtx<'_> {
         ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled, prefer_telemetry }
     }
+    fn acquire_image_lock(&self) -> Result<crate::download::ImageCacheLock, SandboxError> {
+        self.paths.ensure_unredirected_image_dir()?;
+        crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)
+    }
     fn prepare_launch(
         &self,
         target: LaunchTarget<'_>,
         preverified: Option<&BaseImageLayout>,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<(PathBuf, PathBuf), SandboxError> {
-        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
+        let img_lock = self.acquire_image_lock()?;
         let auto = target.config.resource_mode == crate::resources::ResourceMode::Auto;
         let locked_image = resolve_base_image_cached(self.image_ctx(auto), preverified, on_progress, &img_lock)?;
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
         let control_socket = SandboxPaths::validate_control_socket_path(target.dir)?;
+        let LaunchTarget { dir, generation, config, host } = target;
         let spec = LaunchSpecInput {
             paths: &self.paths,
-            dir: target.dir,
-            generation: target.generation,
-            config: target.config,
+            dir,
+            generation,
+            config,
             image: &locked_image.snapshot,
             control_socket,
         };
-        Ok((helper, prepare_launch_files(spec, target.host)?))
+        Ok((helper, prepare_launch_files(spec, host)?))
     }
-
     fn try_reconnect_live(
         &self,
         state: &ActiveState,
@@ -123,7 +127,6 @@ impl MacOsVirtualizationProvider {
             VmLockState::Unlocked => Ok(None),
         }
     }
-
     fn wait_for_ready(
         &self,
         dir: &Path,
@@ -157,7 +160,6 @@ impl MacOsVirtualizationProvider {
             log.display()
         )))
     }
-
     fn active_dir_status(&self, dir: &Path, state: &ActiveState) -> Option<SandboxStatus> {
         let disk_exists = SandboxPaths::disk_image_in(dir).is_file();
         if let Some(m) = crate::instance::check_disk_identity_status(state, &self.paths, disk_exists) {
@@ -176,7 +178,6 @@ impl MacOsVirtualizationProvider {
             )
         })
     }
-
     fn stopped_state_status(&self, state: &ActiveState) -> SandboxStatus {
         if let Err(e) = crate::instance::validate_startable_state(state, &self.paths) {
             return match e {
@@ -189,6 +190,41 @@ impl MacOsVirtualizationProvider {
             ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
             ImageStatus::Corrupt(why) => SandboxStatus::error(why),
         }
+    }
+    fn require_supported(&self) -> Result<(), SandboxError> {
+        crate::macos_host::host_unsupported_reason().map_or(Ok(()), |why| Err(SandboxError::UnsupportedPlatform(why)))
+    }
+    fn launch_new_supervisor(
+        &self,
+        state: &mut ActiveState,
+        req: StartRequest<'_>,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<SandboxStatus, SandboxError> {
+        self.check_cancelled()?;
+        validate_prospective_control_socket(&self.paths, state)?;
+        let (generation, dir) = state.prepare_starting_generation(&self.paths)?;
+        create_private_dir(&dir)?;
+        let vm_lock = crate::reset_fs::acquire_idle_vm_lock(&dir)?;
+        let target = LaunchTarget { dir: &dir, generation, config: req.config, host: req.host };
+        let (helper, launch_path) = self.prepare_launch(target, req.base_image, on_progress)?;
+        self.check_cancelled()?;
+        on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
+        let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"), vm_lock)?;
+        on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
+        let res = self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT);
+        if res.is_ok() {
+            spawned.detach()
+        } else {
+            spawned.terminate_if_running()
+        }
+        res
+    }
+    fn require_running_control_socket(&self) -> Result<(ActiveState, PathBuf, PathBuf), SandboxError> {
+        let not_running = || SandboxError::NotRunning("start sandbox before cloning a project".into());
+        let state = self.inspect_state()?;
+        let dir = state.active_dir(&self.paths).ok_or_else(not_running)?;
+        let sock = SandboxPaths::control_socket_in(&dir);
+        sock.exists().then_some((state, dir, sock)).ok_or_else(not_running)
     }
 }
 
@@ -249,7 +285,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.require_supported()?;
         let _lock = self.instance_lock()?;
-        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
+        let img_lock = self.acquire_image_lock()?;
         let auto = config.resource_mode == crate::resources::ResourceMode::Auto;
         resolve_base_image_cached(self.image_ctx(auto), None, on_progress, &img_lock)
             .map(|img| Some(img.snapshot.layout))
@@ -305,6 +341,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         &self,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
+        self.paths.ensure_unredirected_image_dir()?;
         let _lock = self.instance_lock()?;
         download_signed_image_cancellable(&self.paths.image_dir(), &self.cancelled, on_progress)?;
         Ok(self.status())
@@ -358,43 +395,5 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         );
         let _ = fs::remove_file(&packaged.path);
         parse_clone_reply(reply?)
-    }
-}
-
-impl MacOsVirtualizationProvider {
-    fn require_supported(&self) -> Result<(), SandboxError> {
-        crate::macos_host::host_unsupported_reason().map_or(Ok(()), |why| Err(SandboxError::UnsupportedPlatform(why)))
-    }
-    fn launch_new_supervisor(
-        &self,
-        state: &mut ActiveState,
-        req: StartRequest<'_>,
-        on_progress: &mut dyn FnMut(SandboxProgress),
-    ) -> Result<SandboxStatus, SandboxError> {
-        self.check_cancelled()?;
-        validate_prospective_control_socket(&self.paths, state)?;
-        let (generation, dir) = state.prepare_starting_generation(&self.paths)?;
-        create_private_dir(&dir)?;
-        let vm_lock = crate::reset_fs::acquire_idle_vm_lock(&dir)?;
-        let target = LaunchTarget { dir: &dir, generation, config: req.config, host: req.host };
-        let (helper, launch_path) = self.prepare_launch(target, req.base_image, on_progress)?;
-        self.check_cancelled()?;
-        on_progress(SandboxProgress::with_stage(ProgressStage::Booting, "Booting Linux sandbox VM…"));
-        let spawned = spawn_detached_helper(&helper, &launch_path, &dir.join("startup.err"), vm_lock)?;
-        on_progress(SandboxProgress::with_stage(ProgressStage::Authenticating, "Waiting for sandbox daemon…"));
-        let res = self.wait_for_ready(&dir, state, Some(&spawned), Instant::now() + BOOT_TIMEOUT);
-        if res.is_ok() {
-            spawned.detach()
-        } else {
-            spawned.terminate_if_running()
-        }
-        res
-    }
-    fn require_running_control_socket(&self) -> Result<(ActiveState, PathBuf, PathBuf), SandboxError> {
-        let not_running = || SandboxError::NotRunning("start sandbox before cloning a project".into());
-        let state = self.inspect_state()?;
-        let dir = state.active_dir(&self.paths).ok_or_else(not_running)?;
-        let sock = SandboxPaths::control_socket_in(&dir);
-        sock.exists().then_some((state, dir, sock)).ok_or_else(not_running)
     }
 }

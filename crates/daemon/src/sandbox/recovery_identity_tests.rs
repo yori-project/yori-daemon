@@ -1144,3 +1144,66 @@ async fn refresh_snapshot_reports_mount_problems_inline_and_inactive_watch_polls
     assert!(!daemon.should_poll_supervisor(1));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn legacy_mounts_reapprove_independently_and_full_config_save_keeps_pinned_mounts_during_reset() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-mnt-reapprove-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, dir_a, dir_b) = (root.join("yori"), root.join("proj-a"), root.join("proj-b"));
+    for d in [&yori_home, &dir_a, &dir_b] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mut cfg = Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, vec![]);
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let legacy = yori_sandbox::SandboxConfig {
+        mounts: vec![
+            yori_sandbox::MountSpec::new(std::fs::canonicalize(&dir_a).unwrap(), "proj-a".into()),
+            yori_sandbox::MountSpec::new(std::fs::canonicalize(&dir_b).unwrap(), "proj-b".into()),
+        ],
+        ..Default::default()
+    };
+    mgr.save_config_scalars_only(&legacy).unwrap();
+    daemon.sandbox.state.lock().unwrap().supported = true;
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
+
+    // Reapproving proj-a (remove + add) must succeed while legacy unpinned proj-b still exists.
+    daemon.handle_remove_mount(1, "proj-a".into(), None).await.unwrap();
+    daemon.handle_add_mount(2, dir_a.to_string_lossy().into_owned(), None).await.unwrap();
+    daemon.handle_remove_mount(3, "proj-b".into(), None).await.unwrap();
+    daemon.handle_add_mount(4, dir_b.to_string_lossy().into_owned(), None).await.unwrap();
+    assert!(mgr.load_config().0.mounts.iter().all(|m| m.host_dev.is_some() && m.host_ino.is_some()));
+
+    // During an interrupted reset, SetConfig changing scalars while keeping existing mounts (without daemon-only pins) must succeed.
+    yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: None,
+            extra_public_keys: vec![],
+            sweep_generations: vec![1],
+            sweep_identities: vec![],
+            orphan_only: false,
+            sweep_legacy: None,
+            active_disk_verified: false,
+            active_target: Some(yori_sandbox::ResetActiveTarget::Native),
+        }),
+        ..Default::default()
+    }
+    .save(&paths.active_state_file())
+    .unwrap();
+    let mut proto_cfg = daemon.sandbox_snapshot().config;
+    proto_cfg.network = yori_proto::sandbox::NetworkMode::Offline;
+    daemon
+        .handle_save_config(5, proto_cfg)
+        .await
+        .expect("scalar SaveConfig with unchanged mounts must pass during reset");
+    assert_eq!(daemon.sandbox_snapshot().config.network, yori_proto::sandbox::NetworkMode::Offline);
+    let _ = std::fs::remove_dir_all(&root);
+}
