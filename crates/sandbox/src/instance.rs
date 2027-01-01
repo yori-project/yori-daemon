@@ -209,10 +209,8 @@ impl ActiveState {
         let Some(dir) = self.active_dir(paths) else {
             return Err(SandboxError::Config("cannot persist sandbox identity without an active generation".into()));
         };
-        save_persisted_identity_at(
-            &dir.join(if self.legacy_dir.is_some() { "state.json" } else { "identity.json" }),
-            id,
-        )
+        let file = if self.legacy_dir.is_some() { "state.json" } else { "identity.json" };
+        save_persisted_identity_at(&dir.join(file), id)
     }
 }
 
@@ -223,6 +221,7 @@ pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths
             "previous sandbox disk reset did not finish; run Reset disk to complete recovery".into(),
         ));
     }
+    crate::macos_locks::check_no_other_live_generations(state, paths)?;
     if !try_stale_orphan_generations(state, paths)?.is_empty() {
         return Err(SandboxError::RecoveryRequired(
             "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely"

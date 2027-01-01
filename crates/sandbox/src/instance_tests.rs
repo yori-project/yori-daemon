@@ -432,6 +432,15 @@ fn preserved_older_generation_below_floor_allows_fresh_start_after_scoped_reset(
 
     assert!(try_stale_orphan_generations(&state, &paths).unwrap().is_empty());
     validate_startable_state(&state, &paths).expect("preserved gen-1 below next_generation=3 must not block Start");
+
+    // A preserved generation below next_generation that STILL holds vm.lock MUST block Start!
+    let gen2 = paths.generation_dir(2);
+    fs::create_dir_all(&gen2).unwrap();
+    let held_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(&gen2).unwrap();
+    assert!(matches!(validate_startable_state(&state, &paths), Err(SandboxError::RecoveryRequired(_))));
+    drop(held_lock);
+    validate_startable_state(&state, &paths).expect("stopped preserved gen-2 below next_generation=3 allows Start");
+
     let (new_gen, new_dir) = state.prepare_starting_generation(&paths).unwrap();
     assert_eq!(new_gen, 3);
     assert_eq!(new_dir, paths.generation_dir(3));

@@ -107,10 +107,7 @@ final class VsockControlChannel: @unchecked Sendable {
         cloneLock.lock()
         defer { cloneLock.unlock() }
         let maxArchiveBytes: UInt64 = 2 * 1024 * 1024 * 1024
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: spec.bundlePath),
-              let fileSize = attrs[.size] as? UInt64,
-              fileSize <= maxArchiveBytes,
-              let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: spec.bundlePath)) else {
+        guard let (file, fileSize) = openRegularArchive(atPath: spec.bundlePath, maxBytes: maxArchiveBytes) else {
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "could not open staged archive (or exceeds 2 GiB limit)")
         }
         defer { try? file.close() }
@@ -188,22 +185,54 @@ final class VsockControlChannel: @unchecked Sendable {
         let initialRem = deadline.timeIntervalSinceNow
         guard initialRem > 0 else { return false }
         setSendTimeout(fd: fd, seconds: max(1, min(15, Int(ceil(initialRem)))))
-        var ok = headerData.withUnsafeBytes { raw in
+        let headerOk = headerData.withUnsafeBytes { raw in
             writeAllPtr(fd: fd, base: raw.baseAddress!, count: headerData.count)
         }
+        return headerOk && writeCloneChunks(fd: fd, file: file, fileSize: fileSize, deadline: deadline)
+    }
+
+    private func writeCloneChunks(fd: Int32, file: FileHandle, fileSize: UInt64, deadline: Date) -> Bool {
         var remaining = fileSize
-        while ok && remaining > 0 {
+        while remaining > 0 {
             let rem = deadline.timeIntervalSinceNow
-            if rem <= 0 { ok = false; break }
+            if rem <= 0 { return false }
             setSendTimeout(fd: fd, seconds: max(1, min(15, Int(ceil(rem)))))
-            let chunk = (try? file.read(upToCount: 65_536)) ?? Data()
-            if chunk.isEmpty { ok = false; break }
-            ok = chunk.withUnsafeBytes { raw in
+            let toRead = Int(min(remaining, 65_536))
+            guard let chunk = try? file.read(upToCount: toRead),
+                  !chunk.isEmpty,
+                  UInt64(chunk.count) <= remaining else {
+                return false
+            }
+            let sent = chunk.withUnsafeBytes { raw in
                 writeAllPtr(fd: fd, base: raw.baseAddress!, count: chunk.count)
             }
+            if !sent { return false }
             remaining -= UInt64(chunk.count)
         }
-        return ok
+        do {
+            if let extra = try file.read(upToCount: 1), !extra.isEmpty { return false }
+        } catch {
+            return false
+        }
+        return true
+    }
+
+    private func openRegularArchive(atPath path: String, maxBytes: UInt64) -> (FileHandle, UInt64)? {
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0,
+              UInt64(st.st_size) <= maxBytes else {
+            Darwin.close(fd)
+            return nil
+        }
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags != -1 && (flags & O_NONBLOCK) != 0 {
+            _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
+        }
+        return (FileHandle(fileDescriptor: fd, closeOnDealloc: true), UInt64(st.st_size))
     }
 
     private func awaitCloneReply(

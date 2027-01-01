@@ -311,7 +311,7 @@ pub(crate) fn package_host_project(
 
     let archive = staging_dir.join(format!(".yori-clone-{stamp}.tar.gz"));
     let mut cmd = Command::new("tar");
-    cmd.args(["-czf", "-", "."]);
+    cmd.env("COPYFILE_DISABLE", "1").args(["-czf", "-", "."]);
     stream_command_bounded(&mut cmd, Some(source_dir), &archive, opts)?;
     Ok(PackagedProject { path: archive, is_git: false, git_head_ref: None })
 }

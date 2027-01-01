@@ -174,23 +174,16 @@ impl MacOsVirtualizationProvider {
     }
 
     fn stopped_state_status(&self, state: &ActiveState) -> SandboxStatus {
-        if matches!(state.intent, Some(crate::instance::LifecycleIntent::Resetting { .. })) {
-            return SandboxStatus::with_phase(
-                SandboxPhase::RecoveryRequired,
-                "previous sandbox disk reset did not finish; run Reset disk to complete recovery",
-            );
+        if let Err(e) = crate::instance::validate_startable_state(state, &self.paths) {
+            return match e {
+                SandboxError::RecoveryRequired(why) => SandboxStatus::with_phase(SandboxPhase::RecoveryRequired, why),
+                other => SandboxStatus::error(other.to_string()),
+            };
         }
-        match crate::instance::try_stale_orphan_generations(state, &self.paths) {
-            Ok(orphans) if !orphans.is_empty() => SandboxStatus::with_phase(
-                SandboxPhase::RecoveryRequired,
-                "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely",
-            ),
-            Err(e) => SandboxStatus::error(e.to_string()),
-            Ok(_) => match inspect_effective_base_image_quick(&self.paths) {
-                ImageStatus::Ready(_) => SandboxStatus::off(),
-                ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
-                ImageStatus::Corrupt(why) => SandboxStatus::error(why),
-            },
+        match inspect_effective_base_image_quick(&self.paths) {
+            ImageStatus::Ready(_) => SandboxStatus::off(),
+            ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
+            ImageStatus::Corrupt(why) => SandboxStatus::error(why),
         }
     }
 }

@@ -323,3 +323,31 @@ pub(crate) fn stop_all_generations_in(paths: &SandboxPaths, control_timeout: Dur
     }
     Ok(())
 }
+
+/// Reject starting a new VM while any non-active generation directory still
+/// holds (or has an unverifiable) `vm.lock`, regardless of `next_generation`.
+pub(crate) fn check_no_other_live_generations(
+    state: &crate::instance::ActiveState,
+    paths: &SandboxPaths,
+) -> Result<(), SandboxError> {
+    let active_gen = if state.legacy_dir.is_none() { state.active_generation } else { None };
+    for gen_id in crate::instance::try_find_existing_generations(&paths.instance_root())? {
+        if active_gen == Some(gen_id) {
+            continue;
+        }
+        match vm_lock_state_in(&paths.generation_dir(gen_id)) {
+            VmLockState::Unlocked => {}
+            VmLockState::Held => {
+                return Err(SandboxError::RecoveryRequired(format!(
+                    "sandbox generation gen-{gen_id} is still running; run Stop or Reset disk before starting a new VM"
+                )));
+            }
+            VmLockState::Unknown(why) => {
+                return Err(SandboxError::RecoveryRequired(format!(
+                    "cannot verify whether sandbox generation gen-{gen_id} is still running ({why}); run Stop or Reset disk before starting"
+                )));
+            }
+        }
+    }
+    Ok(())
+}

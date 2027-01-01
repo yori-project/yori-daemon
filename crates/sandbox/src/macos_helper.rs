@@ -176,15 +176,7 @@ pub(crate) fn spawn_detached_helper(
     stderr_log: &Path,
     vm_lock: Option<VmLockGuard>,
 ) -> Result<SpawnedHelper, SandboxError> {
-    let mut err_opts = fs::OpenOptions::new();
-    err_opts.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        err_opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let stderr_file =
-        err_opts.open(stderr_log).map_err(|e| SandboxError::Io(format!("open {}: {e}", stderr_log.display())))?;
+    let stderr_file = open_startup_stderr_log(stderr_log)?;
     let mut cmd = Command::new(helper);
     cmd.args(["run", "--launch"])
         .arg(launch_path)
@@ -228,4 +220,63 @@ pub(crate) fn spawn_detached_helper(
         child: std::sync::Mutex::new(ChildState::Running(child)),
         stderr_log: stderr_log.to_path_buf(),
     })
+}
+
+fn open_startup_stderr_log(stderr_log: &Path) -> Result<fs::File, SandboxError> {
+    let mut err_opts = fs::OpenOptions::new();
+    err_opts.create(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        err_opts.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file =
+        err_opts.open(stderr_log).map_err(|e| SandboxError::Io(format!("open {}: {e}", stderr_log.display())))?;
+    let meta = file.metadata().map_err(|e| SandboxError::Io(format!("stat {}: {e}", stderr_log.display())))?;
+    if !meta.is_file() {
+        return Err(SandboxError::Config(format!("startup log {} is not a regular file", stderr_log.display())));
+    }
+    file.set_len(0).map_err(|e| SandboxError::Io(format!("truncate {}: {e}", stderr_log.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        if flags != -1 && (flags & libc::O_NONBLOCK) != 0 {
+            let _ = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags & !libc::O_NONBLOCK) };
+        }
+    }
+    Ok(file)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_stderr_log_rejects_fifo_and_symlink_without_blocking() {
+        let root = std::env::temp_dir().join(format!("yori-sb-stderr-log-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let fifo = root.join("startup.err");
+        let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        // Rejects FIFO with no reader without blocking.
+        assert!(open_startup_stderr_log(&fifo).is_err());
+        // Rejects FIFO even when a reader holds it open.
+        let mut rd = fs::OpenOptions::new();
+        rd.read(true);
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut rd, libc::O_NONBLOCK);
+        let _reader = rd.open(&fifo).unwrap();
+        assert!(matches!(open_startup_stderr_log(&fifo), Err(SandboxError::Config(_))));
+        drop(_reader);
+        fs::remove_file(&fifo).unwrap();
+
+        let target = root.join("victim");
+        fs::write(&target, b"keep").unwrap();
+        std::os::unix::fs::symlink(&target, &fifo).unwrap();
+        assert!(open_startup_stderr_log(&fifo).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
