@@ -201,10 +201,10 @@ pub(crate) enum RegularReadError {
     Malformed(String),
 }
 
-/// Non-blockingly read a regular UTF-8 file up to `max_bytes`, returning
-/// `Ok(None)` when absent and rejecting FIFOs, non-regular entries, and
-/// oversized files without blocking startup.
-pub(crate) fn read_regular_text_bounded(path: &Path, max_bytes: u64) -> Result<Option<String>, RegularReadError> {
+/// Non-blockingly read raw bytes from a regular file up to `max_bytes`,
+/// returning `Ok(None)` when absent and rejecting FIFOs, non-regular entries,
+/// and oversized files without blocking startup.
+pub(crate) fn read_regular_bytes_bounded(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>, RegularReadError> {
     use std::io::Read as _;
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
@@ -229,6 +229,12 @@ pub(crate) fn read_regular_text_bounded(path: &Path, max_bytes: u64) -> Result<O
     if buf.len() as u64 > max_bytes {
         return Err(RegularReadError::Malformed(format!("{} exceeds {max_bytes} bytes", path.display())));
     }
+    Ok(Some(buf))
+}
+
+/// Non-blockingly read a regular UTF-8 file up to `max_bytes`.
+pub(crate) fn read_regular_text_bounded(path: &Path, max_bytes: u64) -> Result<Option<String>, RegularReadError> {
+    let Some(buf) = read_regular_bytes_bounded(path, max_bytes)? else { return Ok(None) };
     String::from_utf8(buf)
         .map(Some)
         .map_err(|e| RegularReadError::Malformed(format!("{} is not valid UTF-8: {e}", path.display())))

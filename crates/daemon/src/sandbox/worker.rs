@@ -118,8 +118,8 @@ impl Daemon {
         if preverified.is_some() {
             return Ok(preverified);
         }
-        self.preflight_before_image_download(mgr).await?;
-        self.ensure_base_image_blocking(mgr.clone()).await
+        let cfg = self.preflight_before_image_download(mgr).await?;
+        self.ensure_base_image_blocking(mgr.clone(), cfg).await
     }
 
     async fn load_and_persist_start_config(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
@@ -134,12 +134,13 @@ impl Daemon {
         Ok(cfg)
     }
 
-    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<()> {
+    async fn preflight_before_image_download(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         let cfg = self.load_latest_config_for_mutation(mgr).await?;
         let _ = self.prepare_start_inputs(mgr).await?;
-        let m = mgr.clone();
-        tokio::task::spawn_blocking(move || m.preflight_start(&cfg).map_err(anyhow::Error::from)).await?
+        let (m, check_cfg) = (mgr.clone(), cfg.clone());
+        tokio::task::spawn_blocking(move || m.preflight_start(&check_cfg).map_err(anyhow::Error::from)).await??;
+        Ok(cfg)
     }
 
     async fn verify_and_enroll_started(
@@ -216,14 +217,18 @@ impl Daemon {
         Ok((expected_existing, host_key, host))
     }
 
-    async fn ensure_base_image_blocking(&self, mgr: Arc<SandboxManager>) -> Result<Option<BaseImageLayout>> {
+    async fn ensure_base_image_blocking(
+        &self,
+        mgr: Arc<SandboxManager>,
+        cfg: SandboxConfig,
+    ) -> Result<Option<BaseImageLayout>> {
         let me = self.me.clone();
         tokio::task::spawn_blocking(move || {
             if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
                 return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
             }
             let mut relay = ProgressRelay::new(me);
-            mgr.ensure_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
+            mgr.ensure_base_image_for_config(&cfg, &mut |p| relay.push(p)).map_err(anyhow::Error::from)
         })
         .await?
     }
@@ -285,13 +290,13 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        self.preflight_before_image_download(&mgr).await?;
-        let preverified = self.ensure_base_image_blocking(mgr.clone()).await?;
+        let cfg = self.preflight_before_image_download(&mgr).await?;
+        let preverified = self.ensure_base_image_blocking(mgr.clone(), cfg).await?;
         self.check_restart_host_key_compat(&mgr, preverified.as_ref()).await?;
         // Revalidate latest config after image download before stopping the VM;
         // do_sandbox_start_with_image reloads under config_lock so any mount or
         // network revocations made during stop are honored by the replacement VM.
-        self.preflight_before_image_download(&mgr).await?;
+        let _ = self.preflight_before_image_download(&mgr).await?;
         self.do_sandbox_stop().await?;
         self.do_sandbox_start_with_image(preverified).await
     }

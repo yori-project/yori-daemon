@@ -321,6 +321,16 @@ pub trait SandboxProvider: Send + Sync {
         Ok(None)
     }
 
+    /// Ensure a signed base image compatible with `config` (e.g. Manual vs Auto telemetry) is verified locally.
+    fn ensure_base_image_for_config(
+        &self,
+        config: &SandboxConfig,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<Option<crate::image::BaseImageLayout>, SandboxError> {
+        let _ = config;
+        self.ensure_base_image_with_progress(on_progress)
+    }
+
     /// Boot the sandbox (or reconnect to an already-running supervisor).
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError>;
 

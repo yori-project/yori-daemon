@@ -266,5 +266,57 @@ fn auto_mode_prefers_telemetry_image_and_disables_dynamic_memory_for_v02_images(
     .unwrap();
     let spec_v02: crate::macos_runtime::LaunchSpec = serde_json::from_slice(&fs::read(spec_v02_path).unwrap()).unwrap();
     assert!(!spec_v02.dynamic_memory, "0.2.x base image lacks balloon telemetry and must not enable dynamic_memory");
+
+    // Download manifest validation must enforce telemetry 0.3.0+ BEFORE fetching payloads in Auto mode.
+    let v02_json = serde_json::json!({
+        "version": "0.2.0-debian12", "arch": "aarch64",
+        "kernel": "vmlinux", "kernel_sha256": "0",
+        "initrd": "initrd.img", "initrd_sha256": "0",
+        "rootfs": "rootfs.img", "rootfs_sha256": "0"
+    })
+    .to_string();
+    assert!(crate::download::parse_and_validate_manifest(v02_json.as_bytes(), false).is_ok());
+    let err = crate::download::parse_and_validate_manifest(v02_json.as_bytes(), true)
+        .expect_err("Auto download must reject 0.2.x manifest before fetching payloads");
+    assert!(err.to_string().contains("0.3.0+"), "unexpected error: {err}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn cached_manifest_and_sig_reject_fifo_and_undeletable_staged_daemon_fails_seed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = std::env::temp_dir().join(format!("yori-sb-manifest-fifo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let img_dir = root.join("img");
+    fs::create_dir_all(&img_dir).unwrap();
+    let fifo = img_dir.join(IMAGE_MANIFEST_FILE);
+    let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    assert!(matches!(
+        crate::image::inspect_base_image_quick(&img_dir),
+        crate::image::ImageStatus::Corrupt(m) if m.contains("regular file")
+    ));
+
+    fs::remove_file(&fifo).unwrap();
+    fs::write(&fifo, b"{}").unwrap();
+    let sig_fifo = img_dir.join(IMAGE_MANIFEST_SIG_FILE);
+    let c_sig = std::ffi::CString::new(sig_fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_sig.as_ptr(), 0o600) }, 0);
+    assert!(matches!(
+        crate::image::inspect_base_image_with_policy(&img_dir, false),
+        crate::image::ImageStatus::Corrupt(m) if m.contains("regular file")
+    ));
+
+    if unsafe { libc::geteuid() } != 0 {
+        let seed_dir = root.join("seed");
+        fs::create_dir_all(&seed_dir).unwrap();
+        fs::write(seed_dir.join("yori-linux-aarch64"), b"old-binary").unwrap();
+        fs::set_permissions(&seed_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let err = crate::seed::sync_staged_daemon(&seed_dir, None)
+            .expect_err("undeletable stale staged guest daemon must fail launch");
+        fs::set_permissions(&seed_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(err.to_string().contains("stale staged guest daemon"), "unexpected error: {err}");
+    }
     let _ = fs::remove_dir_all(&root);
 }

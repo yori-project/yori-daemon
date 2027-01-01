@@ -55,15 +55,12 @@ pub enum ImageStatus {
     Corrupt(String),
 }
 
-/// Lightweight base image check for routine `status()` queries: authenticates
-/// `manifest.json` and checks file presence without hashing the 2 GiB rootfs.
+/// Lightweight base image check for routine `status()` queries.
 pub fn inspect_base_image_quick(image_dir: &Path) -> ImageStatus {
     inspect_with_mode(image_dir, false, allow_unsigned_dev_images())
 }
 
-/// Full base image verification run immediately before booting or cloning:
-/// authenticates `manifest.json` with minisign (unless dev opt-in is set) AND
-/// checks SHA-256 digests of `vmlinux`, `initrd.img`, and `rootfs.img`.
+/// Full base image verification (minisign + SHA-256) run before booting or cloning.
 pub fn inspect_base_image(image_dir: &Path) -> ImageStatus {
     inspect_base_image_with_policy(image_dir, allow_unsigned_dev_images())
 }
@@ -76,8 +73,7 @@ pub(crate) fn inspect_base_image_with_policy(image_dir: &Path, allow_unsigned: b
     }
 }
 
-/// Verified image status binding `BaseImageLayout` to the exact file stamps
-/// and manifest digests hashed during verification.
+/// Verified image status binding `BaseImageLayout` to hashed file stamps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum VerifiedImageStatus {
     Ready(Box<VerifiedImageSnapshot>),
@@ -134,17 +130,21 @@ fn inspect_quick_with_digests(
     Ok((layout, digests))
 }
 
+const MAX_CACHED_MANIFEST_BYTES: u64 = 64 * 1024;
+
 fn load_and_verify_manifest(image_dir: &Path, allow_unsigned: bool) -> Result<ImageManifest, VerifiedImageStatus> {
     let manifest_path = image_dir.join(IMAGE_MANIFEST_FILE);
-    let raw = match fs::read(&manifest_path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+    let raw = match crate::paths::read_regular_bytes_bounded(&manifest_path, MAX_CACHED_MANIFEST_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
             return Err(VerifiedImageStatus::Missing(format!(
                 "base sandbox image not installed at {}",
                 image_dir.display()
             )));
         }
-        Err(e) => return Err(VerifiedImageStatus::Corrupt(format!("could not read {}: {e}", manifest_path.display()))),
+        Err(crate::paths::RegularReadError::Io(m) | crate::paths::RegularReadError::Malformed(m)) => {
+            return Err(VerifiedImageStatus::Corrupt(m));
+        }
     };
     if let Err(why) = verify_manifest_signature(image_dir, &raw, allow_unsigned) {
         return Err(VerifiedImageStatus::Corrupt(why));
@@ -157,8 +157,11 @@ fn verify_manifest_signature(image_dir: &Path, raw_manifest: &[u8], allow_unsign
         return Ok(());
     }
     let sig_path = image_dir.join(IMAGE_MANIFEST_SIG_FILE);
-    let sig = fs::read_to_string(&sig_path)
-        .map_err(|_| format!("unsigned sandbox image manifest (missing {})", sig_path.display()))?;
+    let sig = match crate::paths::read_regular_text_bounded(&sig_path, MAX_CACHED_MANIFEST_BYTES) {
+        Ok(Some(s)) => s,
+        Ok(None) => return Err(format!("unsigned sandbox image manifest (missing {})", sig_path.display())),
+        Err(crate::paths::RegularReadError::Io(m) | crate::paths::RegularReadError::Malformed(m)) => return Err(m),
+    };
     let key = yori_release::built_in_key().map_err(|e| format!("release signing key unavailable: {e}"))?;
     let comment = yori_release::verify_detached(&key, raw_manifest, &sig)
         .map_err(|e| format!("sandbox image manifest signature check failed: {e}"))?;
@@ -174,8 +177,7 @@ pub(crate) fn allow_unsigned_dev_images() -> bool {
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
-/// Returns true when a base image manifest version meets [`MIN_BASE_IMAGE_VERSION`]
-/// (comparing the leading `major.minor.patch` prefix before any `-suffix`).
+/// Returns true when a base image manifest version meets [`MIN_BASE_IMAGE_VERSION`].
 pub fn base_image_is_current(version: &str) -> bool {
     parse_semver_prefix(version) >= parse_semver_prefix(MIN_BASE_IMAGE_VERSION)
 }
@@ -304,12 +306,10 @@ pub fn boot_config_hash(config: &SandboxConfig) -> String {
 pub fn base_image_supports_key_retirement(version: &str) -> bool {
     base_image_supports_balloon_telemetry(version)
 }
-
 /// Check whether a verified base image version includes v0.3.0 guest `/proc/meminfo` balloon telemetry.
 pub fn base_image_supports_balloon_telemetry(version: &str) -> bool {
     parse_semver_prefix(version).is_some_and(|v| v >= (0, 3, 0))
 }
-
 /// Create a directory with mode `0700` on Unix.
 pub fn create_private_dir(path: &Path) -> Result<(), SandboxError> {
     fs::create_dir_all(path).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", path.display())))?;
@@ -318,7 +318,6 @@ pub fn create_private_dir(path: &Path) -> Result<(), SandboxError> {
         .map_err(|e| SandboxError::Io(format!("chmod {}: {e}", path.display())))?;
     Ok(())
 }
-
 fn hex_lower(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

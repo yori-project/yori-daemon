@@ -574,29 +574,17 @@ async fn stop_is_allowed_nonpersisting_when_existing_active_json_requires_recove
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
 
-    // Stop reservation and outcome succeed without overwriting damaged active.json.
-    super::persist_operation_reservation(
-        &mgr,
-        daemon.me.clone(),
-        1,
-        yori_sandbox::OperationKind::Stop,
-        super::ActionScope::for_generation(None),
-    )
-    .await
-    .expect("Stop must succeed during RecoveryRequired even when active.json exists");
-    super::persist_operation_outcome(
-        &mgr,
-        daemon.me.clone(),
-        yori_sandbox::OperationOutcome { id: 1, action: yori_sandbox::OperationKind::Stop, ok: true, error: None },
-    )
-    .await
-    .unwrap();
-    assert_eq!(std::fs::read(paths.active_state_file()).unwrap(), raw_before);
-
-    // Destructive ResetDisk still fails closed when damaged active.json exists.
-    assert!(
-        super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).is_err(),
-        "ResetDisk must still reject damaged active.json"
-    );
+    for (id, raw) in [(1, raw_before.as_slice()), (2, b"{truncated".as_slice())] {
+        std::fs::write(paths.active_state_file(), raw).unwrap();
+        let scope = super::ActionScope::for_generation(None);
+        super::persist_operation_reservation(&mgr, daemon.me.clone(), id, yori_sandbox::OperationKind::Stop, scope)
+            .await
+            .expect("Stop must succeed during RecoveryRequired or malformed active.json");
+        let done =
+            yori_sandbox::OperationOutcome { id, action: yori_sandbox::OperationKind::Stop, ok: true, error: None };
+        super::persist_operation_outcome(&mgr, daemon.me.clone(), done).await.unwrap();
+        assert_eq!(std::fs::read(paths.active_state_file()).unwrap(), raw);
+        assert!(super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).is_err());
+    }
     let _ = std::fs::remove_dir_all(&root);
 }

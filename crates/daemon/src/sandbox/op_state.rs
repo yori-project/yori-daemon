@@ -42,7 +42,9 @@ pub(super) fn load_active_for_operation(
 ) -> Result<ActiveState> {
     match mgr.inspect_active_state() {
         Ok(a) => Ok(a),
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_)) if kind == OperationKind::Stop => {
+        Err(yori_sandbox::SandboxError::RecoveryRequired(_) | yori_sandbox::SandboxError::Config(_))
+            if kind == OperationKind::Stop =>
+        {
             load_missing_metadata_active(mgr, kind, scope)
         }
         Err(yori_sandbox::SandboxError::RecoveryRequired(_))
@@ -90,7 +92,7 @@ pub(super) async fn persist_operation_outcome(
         }
         let mut active = match m.inspect_active_state() {
             Ok(a) => a,
-            Err(yori_sandbox::SandboxError::RecoveryRequired(_))
+            Err(yori_sandbox::SandboxError::RecoveryRequired(_) | yori_sandbox::SandboxError::Config(_))
                 if outcome.action == yori_sandbox::OperationKind::Stop =>
             {
                 return Ok(());
@@ -134,12 +136,9 @@ pub(super) async fn persist_operation_reservation(
 }
 
 fn upgrade_unsealed_daemon(me: &std::sync::Weak<Daemon>) -> Result<Arc<Daemon>> {
-    let Some(daemon) = me.upgrade() else {
+    let Some(daemon) = me.upgrade().filter(|d| !d.sandbox.is_sealed()) else {
         bail!("the daemon is restarting; try again in a moment");
     };
-    if daemon.sandbox.is_sealed() {
-        bail!("the daemon is restarting; try again in a moment");
-    }
     Ok(daemon)
 }
 
@@ -168,7 +167,10 @@ fn resolve_reservation_active(
         return Ok((state, true));
     }
     let recovery_stop = kind == OperationKind::Stop
-        && matches!(m.inspect_active_state(), Err(yori_sandbox::SandboxError::RecoveryRequired(_)));
+        && matches!(
+            m.inspect_active_state(),
+            Err(yori_sandbox::SandboxError::RecoveryRequired(_) | yori_sandbox::SandboxError::Config(_))
+        );
     let loaded = load_active_for_operation(m, kind, scope)?;
     if !reset_generation_matches(&loaded, scope.expected_generation) {
         bail!("sandbox generation changed; refresh and retry");
@@ -217,9 +219,7 @@ fn rollback_active_file(path: &std::path::Path, prev: Option<&[u8]>) -> Result<(
     })
 }
 
-/// Verify an interrupted `LifecycleIntent::Resetting` agrees with current
-/// persisted generation and identity evidence before automatically replaying
-/// supervisor stop, trust removal, or disk wipe on startup.
+/// Verify an interrupted `LifecycleIntent::Resetting` against persisted generation/identity evidence.
 pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &ActiveState) -> Result<bool> {
     let Some(yori_sandbox::LifecycleIntent::Resetting {
         generation,

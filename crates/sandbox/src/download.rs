@@ -73,7 +73,7 @@ pub(crate) fn download_signed_image_cancellable(
     on_progress: &mut dyn FnMut(SandboxProgress),
 ) -> Result<BaseImageLayout, SandboxError> {
     let lock = acquire_image_cache_lock(image_dir, cancelled)?;
-    download_signed_image_locked(image_dir, cancelled, on_progress, &lock).map(|s| s.layout)
+    download_signed_image_locked(image_dir, cancelled, on_progress, &lock, false).map(|s| s.layout)
 }
 
 pub(crate) fn download_signed_image_locked(
@@ -81,6 +81,7 @@ pub(crate) fn download_signed_image_locked(
     cancelled: &AtomicBool,
     on_progress: &mut dyn FnMut(SandboxProgress),
     lock: &ImageCacheLock,
+    require_telemetry: bool,
 ) -> Result<VerifiedImageSnapshot, SandboxError> {
     check_cancelled(cancelled)?;
     recover_interrupted_image_publish(image_dir, lock);
@@ -92,7 +93,7 @@ pub(crate) fn download_signed_image_locked(
     ensure_safe_image_target(image_dir)?;
     let agent = build_https_agent();
     on_progress(SandboxProgress::indeterminate("Checking signed sandbox image manifest…"));
-    let verified = fetch_verified_manifest(&agent, base, cancelled)?;
+    let verified = fetch_verified_manifest(&agent, base, cancelled, require_telemetry)?;
     check_cancelled(cancelled)?;
 
     let staging = create_unique_staging_dir(image_dir, lock)?;
@@ -115,6 +116,7 @@ fn fetch_verified_manifest(
     agent: &ureq::Agent,
     base: &str,
     cancelled: &AtomicBool,
+    require_telemetry: bool,
 ) -> Result<VerifiedManifest, SandboxError> {
     let raw_manifest = fetch_bytes(agent, &format!("{base}/{IMAGE_MANIFEST_FILE}"), MAX_MANIFEST_BYTES, cancelled)?;
     let raw_sig = fetch_bytes(agent, &format!("{base}/{IMAGE_MANIFEST_SIG_FILE}"), MAX_MANIFEST_BYTES, cancelled)?;
@@ -128,11 +130,14 @@ fn fetch_verified_manifest(
     if !comment.starts_with(MANIFEST_COMMENT_PREFIX) {
         return Err(SandboxError::ImageCorrupt("manifest signature has unexpected trusted comment".into()));
     }
-    let manifest = parse_and_validate_manifest(&raw_manifest)?;
+    let manifest = parse_and_validate_manifest(&raw_manifest, require_telemetry)?;
     Ok(VerifiedManifest { manifest, raw_manifest, raw_sig })
 }
 
-fn parse_and_validate_manifest(raw_manifest: &[u8]) -> Result<ImageManifest, SandboxError> {
+pub(crate) fn parse_and_validate_manifest(
+    raw_manifest: &[u8],
+    require_telemetry: bool,
+) -> Result<ImageManifest, SandboxError> {
     let manifest: ImageManifest = serde_json::from_slice(raw_manifest)
         .map_err(|e| SandboxError::ImageCorrupt(format!("invalid signed image manifest: {e}")))?;
     if manifest.arch != "aarch64" {
@@ -143,6 +148,12 @@ fn parse_and_validate_manifest(raw_manifest: &[u8]) -> Result<ImageManifest, San
             "signed image version {} is older than minimum required {}",
             manifest.version,
             crate::image::MIN_BASE_IMAGE_VERSION
+        )));
+    }
+    if require_telemetry && !crate::image::base_image_supports_balloon_telemetry(&manifest.version) {
+        return Err(SandboxError::ImageCorrupt(format!(
+            "signed image version {} does not support v0.3.0 dynamic memory telemetry (requires 0.3.0+)",
+            manifest.version
         )));
     }
     for name in [&manifest.kernel, &manifest.initrd, &manifest.rootfs] {

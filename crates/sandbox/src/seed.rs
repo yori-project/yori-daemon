@@ -252,7 +252,7 @@ fn rotated_key_image_error(version: &str) -> SandboxError {
     ))
 }
 
-fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Result<(), SandboxError> {
+pub(crate) fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Result<(), SandboxError> {
     let staged_daemon = seed.join("yori-linux-aarch64");
     if let Some(src) = daemon_bin.filter(|p| p.is_file()) {
         let tmp = seed.join("yori-linux-aarch64.tmp");
@@ -266,8 +266,17 @@ fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Result<(), Sand
             let _ = fs::remove_file(&tmp);
             SandboxError::Io(format!("publish linux daemon binary: {e}"))
         })?;
-    } else if staged_daemon.exists() {
-        let _ = fs::remove_file(&staged_daemon);
+    } else {
+        match fs::remove_file(&staged_daemon) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(SandboxError::Io(format!(
+                    "remove stale staged guest daemon {}: {e}",
+                    staged_daemon.display()
+                )));
+            }
+        }
     }
     Ok(())
 }

@@ -93,7 +93,8 @@ fn resolve_base_image_locked_with_policy(
     {
         return Ok(locked);
     }
-    let snapshot = download_signed_image_locked(&image_dir, ctx.cancelled, on_progress, img_lock)?;
+    let require_telemetry = ctx.prefer_telemetry && !allow_unsigned;
+    let snapshot = download_signed_image_locked(&image_dir, ctx.cancelled, on_progress, img_lock, require_telemetry)?;
     Ok(LockedBaseImage { snapshot, _legacy_lock: None })
 }
 

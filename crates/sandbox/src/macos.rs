@@ -60,18 +60,15 @@ impl MacOsVirtualizationProvider {
     fn load_state(&self) -> Result<ActiveState, SandboxError> {
         ensure_migrated_state(&self.paths, is_vm_lock_held_in)
     }
-
     fn query_raw_live_in(&self, dir: &Path) -> Option<ControlResponse> {
         let sock = SandboxPaths::control_socket_in(dir);
         (sock.exists() && is_vm_lock_held_in(dir))
             .then(|| send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok())
             .flatten()
     }
-
     fn query_live_in(&self, dir: &Path, state: &ActiveState) -> Option<ControlResponse> {
         self.query_raw_live_in(dir).filter(|reply| supervisor_matches_state(reply, state))
     }
-
     fn image_ctx(&self, prefer_telemetry: bool) -> ImageResolveCtx<'_> {
         ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled, prefer_telemetry }
     }
@@ -230,7 +227,6 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         let Some(dir) = state.active_dir(&self.paths) else { return false };
         self.query_live_in(&dir, &state).is_some() || vm_lock_state_in(&dir) != VmLockState::Unlocked
     }
-
     fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
         self.require_supported()?;
         config.validate(&self.paths)?;
@@ -243,15 +239,22 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             ImageStatus::Ready(_) | ImageStatus::Missing(_) => Ok(()),
         }
     }
-
     fn ensure_base_image_with_progress(
         &self,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<Option<BaseImageLayout>, SandboxError> {
+        self.ensure_base_image_for_config(&SandboxConfig::default(), on_progress)
+    }
+    fn ensure_base_image_for_config(
+        &self,
+        config: &SandboxConfig,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.require_supported()?;
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir(), &self.cancelled)?;
-        resolve_base_image_cached(self.image_ctx(true), None, on_progress, &img_lock)
+        let auto = config.resource_mode == crate::resources::ResourceMode::Auto;
+        resolve_base_image_cached(self.image_ctx(auto), None, on_progress, &img_lock)
             .map(|img| Some(img.snapshot.layout))
     }
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
@@ -265,7 +268,6 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     ) -> Result<SandboxStatus, SandboxError> {
         self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, on_progress)
     }
-
     fn start_prepared_with_progress(
         &self,
         req: StartRequest<'_>,
@@ -280,18 +282,16 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         }
         self.launch_new_supervisor(&mut state, req, on_progress)
     }
-
     fn stop(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         match self.inspect_state() {
             Ok(state) => stop_state_supervisors(&self.paths, &state, CONTROL_TIMEOUT).map(|()| SandboxStatus::off()),
-            Err(SandboxError::RecoveryRequired(_)) => {
+            Err(SandboxError::RecoveryRequired(_) | SandboxError::Config(_)) => {
                 stop_all_generations_in(&self.paths, CONTROL_TIMEOUT).map(|()| SandboxStatus::off())
             }
             Err(err) => Err(err),
         }
     }
-
     fn reset(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
         reset_state_in(&self.paths, self.load_state()?, CONTROL_TIMEOUT)?;
@@ -316,7 +316,6 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     ) -> Result<CloneOutcome, SandboxError> {
         self.clone_project_checked(CloneRequest { host_folder, project_name, target }, &|handoff| handoff())
     }
-
     fn clone_project_checked(
         &self,
         req: CloneRequest<'_>,

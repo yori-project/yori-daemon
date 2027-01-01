@@ -319,6 +319,15 @@ impl SandboxManager {
         self.provider.ensure_base_image_with_progress(on_progress)
     }
 
+    /// Ensure a signed base image compatible with `config` is present and verified locally.
+    pub fn ensure_base_image_for_config(
+        &self,
+        config: &SandboxConfig,
+        on_progress: &mut dyn FnMut(SandboxProgress),
+    ) -> Result<Option<BaseImageLayout>, SandboxError> {
+        self.provider.ensure_base_image_for_config(config, on_progress)
+    }
+
     /// Start (or reconnect to) the sandbox VM while streaming live progress.
     pub fn start_with_progress(
         &self,
