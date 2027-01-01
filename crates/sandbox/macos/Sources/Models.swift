@@ -69,6 +69,24 @@ struct ControlResponse: Codable {
     let effective_memory_mib: UInt64?
     let target_memory_mib: UInt64?
     let effective_mounts: [MountSpec]?
+    let effective_rosetta: Bool?
+    let rosetta_warning: String?
+
+    init(
+        ok: Bool, protocol_version: UInt32?, guest_protocol: UInt32?, generation: UInt64?, phase: String, error: String?,
+        pubkey: String?, fingerprint: String?, udp_port: UInt16?, network: NetworkMode?, pid: UInt32?,
+        config_hash: String?, guest_path: String?, method: String?, effective_cpus: Int?, effective_memory_mib: UInt64?,
+        target_memory_mib: UInt64?, effective_mounts: [MountSpec]?,
+        effective_rosetta: Bool? = nil, rosetta_warning: String? = nil
+    ) {
+        self.ok = ok; self.protocol_version = protocol_version; self.guest_protocol = guest_protocol
+        self.generation = generation; self.phase = phase; self.error = error; self.pubkey = pubkey
+        self.fingerprint = fingerprint; self.udp_port = udp_port; self.network = network; self.pid = pid
+        self.config_hash = config_hash; self.guest_path = guest_path; self.method = method
+        self.effective_cpus = effective_cpus; self.effective_memory_mib = effective_memory_mib
+        self.target_memory_mib = target_memory_mib; self.effective_mounts = effective_mounts
+        self.effective_rosetta = effective_rosetta; self.rosetta_warning = rosetta_warning
+    }
 }
 
 struct GuestReadyEvent: Codable {
@@ -104,6 +122,8 @@ final class VmState: @unchecked Sendable {
     private var effectiveCpus: Int?
     private var effectiveMemoryMiB: UInt64?
     private var targetMemoryMiB: UInt64?
+    private var effectiveRosetta: Bool?
+    private var rosettaWarning: String?
     private let pid: UInt32 = UInt32(getpid())
 
     init(
@@ -137,6 +157,13 @@ final class VmState: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         self.targetMemoryMiB = mib
+    }
+
+    func setEffectiveRosetta(_ enabled: Bool, warning: String? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.effectiveRosetta = enabled
+        self.rosettaWarning = warning
     }
 
     func setUdpPort(_ port: UInt16) {
@@ -201,7 +228,9 @@ final class VmState: @unchecked Sendable {
             effective_cpus: effectiveCpus,
             effective_memory_mib: effectiveMemoryMiB,
             target_memory_mib: targetMemoryMiB,
-            effective_mounts: effectiveMounts
+            effective_mounts: effectiveMounts,
+            effective_rosetta: effectiveRosetta,
+            rosetta_warning: rosettaWarning
         )
     }
 }

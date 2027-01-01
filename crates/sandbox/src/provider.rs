@@ -65,6 +65,10 @@ pub struct SandboxEndpoint {
     /// Live VirtioFS mounts active in the running VM, if reported by the supervisor.
     #[serde(default)]
     pub effective_mounts: Option<Vec<crate::config::MountSpec>>,
+    #[serde(default)]
+    pub effective_rosetta: Option<bool>,
+    #[serde(default)]
+    pub rosetta_warning: Option<String>,
 }
 
 /// Structured progress stage for long-running sandbox operations (D27: daemon
@@ -315,19 +319,17 @@ pub trait SandboxProvider: Send + Sync {
     /// Ensure the signed base image is present and verified locally before launching.
     fn ensure_base_image_with_progress(
         &self,
-        on_progress: &mut dyn FnMut(SandboxProgress),
+        _on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<Option<crate::image::BaseImageLayout>, SandboxError> {
-        let _ = on_progress;
         Ok(None)
     }
 
     /// Ensure a signed base image compatible with `config` (e.g. Manual vs Auto telemetry) is verified locally.
     fn ensure_base_image_for_config(
         &self,
-        config: &SandboxConfig,
+        _config: &SandboxConfig,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<Option<crate::image::BaseImageLayout>, SandboxError> {
-        let _ = config;
         self.ensure_base_image_with_progress(on_progress)
     }
 
@@ -369,9 +371,8 @@ pub trait SandboxProvider: Send + Sync {
     /// Re-download and verify the signed base image while streaming progress.
     fn repair_base_image_with_progress(
         &self,
-        on_progress: &mut dyn FnMut(SandboxProgress),
+        _on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
-        let _ = on_progress;
         self.repair_base_image()
     }
     /// Clone a host project folder into `/home/yori/projects/<project_name>`.

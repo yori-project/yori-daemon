@@ -202,7 +202,8 @@ final class ControlServer: @unchecked Sendable {
                 network: base.network, pid: base.pid, config_hash: base.config_hash,
                 guest_path: reply.guest_path, method: reply.method,
                 effective_cpus: base.effective_cpus, effective_memory_mib: base.effective_memory_mib,
-                target_memory_mib: base.target_memory_mib, effective_mounts: base.effective_mounts
+                target_memory_mib: base.target_memory_mib, effective_mounts: base.effective_mounts,
+                effective_rosetta: base.effective_rosetta, rosetta_warning: base.rosetta_warning
             )
         default:
             return ControlResponse(
@@ -222,7 +223,8 @@ final class ControlServer: @unchecked Sendable {
             network: current.network, pid: current.pid, config_hash: current.config_hash,
             guest_path: nil, method: nil,
             effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
-            target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts
+            target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts,
+            effective_rosetta: current.effective_rosetta, rosetta_warning: current.rosetta_warning
         )
     }
 }

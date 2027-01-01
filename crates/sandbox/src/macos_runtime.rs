@@ -394,6 +394,7 @@ pub(crate) fn reset_state_in(
 }
 
 pub(crate) fn clear_reset_state(state: &mut ActiveState) {
-    (state.active_generation, state.legacy_dir, state.intent, state.enrolled_public_key) = (None, None, None, None);
+    (state.active_generation, state.legacy_dir, state.intent, state.enrolled_public_key, state.format) =
+        (None, None, None, None, crate::instance::InstanceFormat::LegacyDirectBoot);
 }
 pub(crate) use crate::reset_fs::remove_generation_files;

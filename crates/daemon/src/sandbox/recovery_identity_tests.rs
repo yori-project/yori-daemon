@@ -922,6 +922,8 @@ async fn adopt_reports_error_when_host_device_key_unavailable_and_clears_when_re
         effective_memory_mib: None,
         target_memory_mib: None,
         effective_mounts: None,
+        effective_rosetta: None,
+        rosetta_warning: None,
     };
     let ep_key = super::super::observer::endpoint_auth_key(1, &ep);
     {
@@ -1339,6 +1341,8 @@ async fn failed_auth_preserves_live_policy_while_hiding_unverified_identity() {
         effective_memory_mib: Some(8192),
         target_memory_mib: Some(4096),
         effective_mounts: Some(vec![live_mount]),
+        effective_rosetta: None,
+        rosetta_warning: None,
     };
     let ep_key = super::super::observer::endpoint_auth_key(1, &ep);
     let (cfg_rev, life_rev) = {
@@ -1391,6 +1395,8 @@ async fn authenticating_hides_udp_record_auth_failure_clears_verified_and_stop_c
         effective_memory_mib: Some(4096),
         target_memory_mib: Some(2048),
         effective_mounts: Some(vec![yori_sandbox::MountSpec::new(root.join("m"), "m".into())]),
+        effective_rosetta: None,
+        rosetta_warning: None,
     };
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
@@ -1449,6 +1455,8 @@ async fn start_verification_failure_invalidates_prior_cached_authentication() {
         effective_memory_mib: Some(4096),
         target_memory_mib: Some(4096),
         effective_mounts: Some(Vec::new()),
+        effective_rosetta: None,
+        rosetta_warning: None,
     };
     {
         let mut s = daemon.sandbox.state.lock().unwrap();
@@ -1567,6 +1575,8 @@ fn sample_running_endpoint(sb_key: yori_net::PublicKey) -> yori_sandbox::Sandbox
         effective_memory_mib: Some(4096),
         target_memory_mib: Some(4096),
         effective_mounts: Some(Vec::new()),
+        effective_rosetta: None,
+        rosetta_warning: None,
     }
 }
 
@@ -1690,5 +1700,45 @@ async fn live_reverify_serializes_probes_and_fences_stale_results() {
     daemon.sandbox.state.lock().unwrap().lifecycle_rev = rev + 1;
     daemon.finish_live_reverify(&auth, rev, Some(newer), Some(Ok(())));
     assert_eq!(daemon.sandbox.state.lock().unwrap().last_live_verified, Some(newer));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn rosetta_unavailable_surfaces_problem_while_running_and_enabled() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-rosetta-warn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let mut ep = sample_running_endpoint(sb_key);
+    ep.effective_rosetta = Some(false);
+    ep.rosetta_warning = Some("Rosetta is not installed on this Mac".into());
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.supported = true;
+        s.config.rosetta = true;
+        s.live = yori_sandbox::SandboxStatus::running(ep.clone(), false);
+    }
+    let snap = daemon.sandbox_snapshot();
+    assert!(
+        snap.problems.iter().any(|p| p.contains("Rosetta is not installed")),
+        "missing Rosetta warning in problems: {:?}",
+        snap.problems
+    );
+    // Turning Rosetta off in config hides the discrepancy warning.
+    daemon.sandbox.state.lock().unwrap().config.rosetta = false;
+    assert!(daemon.sandbox_snapshot().problems.is_empty());
+    // Fallback warning when supervisor only sets effective_rosetta = false without a custom message.
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.config.rosetta = true;
+        ep.rosetta_warning = None;
+        s.live = yori_sandbox::SandboxStatus::running(ep, false);
+    }
+    assert!(daemon.sandbox_snapshot().problems.iter().any(|p| p.contains("unavailable in the running VM")));
     let _ = std::fs::remove_dir_all(&root);
 }

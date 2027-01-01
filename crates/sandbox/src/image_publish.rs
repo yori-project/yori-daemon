@@ -293,8 +293,8 @@ fn cleanup_abandoned_staging_dirs(image_dir: &Path, keep: Option<&Path>) {
         let path = entry.path();
         if path == image_dir
             || keep == Some(path.as_path())
-            || canon_target.as_ref().is_some_and(|t| fs::canonicalize(&path).ok().as_ref() == Some(t))
             || !is_staging_dir_name(&entry.file_name())
+            || canon_target.as_ref().is_some_and(|t| fs::canonicalize(&path).ok().as_ref() == Some(t))
         {
             continue;
         }

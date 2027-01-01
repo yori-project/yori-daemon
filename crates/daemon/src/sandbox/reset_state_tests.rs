@@ -340,6 +340,8 @@ async fn stale_refresh_seq_does_not_overwrite_newer_applied_state() {
         effective_memory_mib: None,
         target_memory_mib: None,
         effective_mounts: None,
+        effective_rosetta: None,
+        rosetta_warning: None,
     };
     assert!(daemon.apply_refreshed_state(loaded_running_state(revs, 3, ep.clone()), None, None).is_none());
     {

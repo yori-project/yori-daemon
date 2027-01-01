@@ -188,16 +188,33 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             devices.append(mountsDev)
         }
 
+        var rosettaAttached = false
+        var rosettaWarning: String? = nil
         if spec.rosetta {
             #if arch(arm64)
-            if VZLinuxRosettaDirectoryShare.availability == .installed,
-               let rosettaShare = try? VZLinuxRosettaDirectoryShare() {
-                let rosettaDev = VZVirtioFileSystemDeviceConfiguration(tag: "rosetta")
-                rosettaDev.share = rosettaShare
-                devices.append(rosettaDev)
+            switch VZLinuxRosettaDirectoryShare.availability {
+            case .installed:
+                do {
+                    let rosettaShare = try VZLinuxRosettaDirectoryShare()
+                    let rosettaDev = VZVirtioFileSystemDeviceConfiguration(tag: "rosetta")
+                    rosettaDev.share = rosettaShare
+                    devices.append(rosettaDev)
+                    rosettaAttached = true
+                } catch {
+                    rosettaWarning = "Rosetta is enabled in sandbox config, but failed to initialize: \(error.localizedDescription)"
+                }
+            case .notInstalled:
+                rosettaWarning = "Rosetta is enabled in sandbox config, but not installed on this Mac (run 'softwareupdate --install-rosetta' and restart the sandbox)"
+            case .notSupported:
+                rosettaWarning = "Rosetta is enabled in sandbox config, but not supported on this Mac"
+            @unknown default:
+                rosettaWarning = "Rosetta is enabled in sandbox config, but unavailable on this Mac"
             }
+            #else
+            rosettaWarning = "Rosetta is enabled in sandbox config, but only supported on Apple Silicon"
             #endif
         }
+        state.setEffectiveRosetta(rosettaAttached, warning: rosettaWarning)
         return devices
     }
 

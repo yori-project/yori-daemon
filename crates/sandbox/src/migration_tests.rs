@@ -272,6 +272,8 @@ fn control_response_omitting_network_preserves_unknown_network() {
         effective_memory_mib: None,
         target_memory_mib: None,
         effective_mounts: None,
+        effective_rosetta: None,
+        rosetta_warning: None,
     };
     let ep = reply.endpoint().expect("running reply with port/key produces endpoint");
     assert!(ep.network.is_none(), "missing supervisor network field must remain None, not invent Internet");

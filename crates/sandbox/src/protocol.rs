@@ -67,6 +67,10 @@ pub struct ControlResponse {
     pub target_memory_mib: Option<u64>,
     #[serde(default)]
     pub effective_mounts: Option<Vec<crate::config::MountSpec>>,
+    #[serde(default)]
+    pub effective_rosetta: Option<bool>,
+    #[serde(default)]
+    pub rosetta_warning: Option<String>,
 }
 
 /// Live supervisor-reported policy and resource telemetry preserved even when
@@ -83,6 +87,10 @@ pub struct SandboxLivePolicy {
     pub target_memory_mib: Option<u64>,
     #[serde(default)]
     pub effective_mounts: Option<Vec<crate::config::MountSpec>>,
+    #[serde(default)]
+    pub effective_rosetta: Option<bool>,
+    #[serde(default)]
+    pub rosetta_warning: Option<String>,
 }
 
 impl SandboxLivePolicy {
@@ -93,6 +101,8 @@ impl SandboxLivePolicy {
             effective_memory_mib: ep.effective_memory_mib,
             target_memory_mib: ep.target_memory_mib,
             effective_mounts: ep.effective_mounts.clone(),
+            effective_rosetta: ep.effective_rosetta,
+            rosetta_warning: ep.rosetta_warning.clone(),
         }
     }
 }
@@ -106,6 +116,8 @@ impl ControlResponse {
             && self.effective_memory_mib.is_none()
             && self.target_memory_mib.is_none()
             && self.effective_mounts.is_none()
+            && self.effective_rosetta.is_none()
+            && self.rosetta_warning.is_none()
         {
             return None;
         }
@@ -115,6 +127,8 @@ impl ControlResponse {
             effective_memory_mib: self.effective_memory_mib,
             target_memory_mib: self.target_memory_mib,
             effective_mounts: self.effective_mounts.clone(),
+            effective_rosetta: self.effective_rosetta,
+            rosetta_warning: self.rosetta_warning.clone(),
         })
     }
 
@@ -133,6 +147,8 @@ impl ControlResponse {
             effective_memory_mib: self.effective_memory_mib,
             target_memory_mib: self.target_memory_mib,
             effective_mounts: self.effective_mounts.clone(),
+            effective_rosetta: self.effective_rosetta,
+            rosetta_warning: self.rosetta_warning.clone(),
         })
     }
 

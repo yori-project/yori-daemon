@@ -344,13 +344,14 @@ struct YoriVmMain {
     }
 
     private static func runVmStateSelfTests() {
-        let stopping = VmState()
+        let stopping = VmState(network: .internet, configHash: "test")
+        stopping.setEffectiveRosetta(false, warning: "Rosetta not installed")
         stopping.markStopping()
         stopping.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
         let sResp = stopping.statusResponse()
-        check(sResp.phase == "stopping" && sResp.pubkey == nil, "late markReady must not reverse stopping state")
+        check(sResp.phase == "stopping" && sResp.pubkey == nil && sResp.effective_rosetta == false && sResp.rosetta_warning == "Rosetta not installed", "late markReady must not reverse stopping state or drop rosetta diagnostics")
 
-        let failed = VmState()
+        let failed = VmState(network: .internet, configHash: "test")
         failed.markError("fatal boot error")
         failed.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
         let eResp = failed.statusResponse()

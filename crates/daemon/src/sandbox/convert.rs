@@ -233,6 +233,7 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     };
     let unsupported_reason =
         if input.supported { String::new() } else { input.live.detail.clone().unwrap_or(unsupported_reason) };
+    let problems = effective_problems(&input, policy, is_stopped);
     proto::State {
         recipe,
         supported: input.supported,
@@ -250,7 +251,7 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
         progress: input.progress.map(proto_progress),
         last_operation: input.active.last_operation.as_ref().map(proto_outcome),
         detail: input.live.detail.clone().unwrap_or_default(),
-        problems: input.problems.iter().take(proto::MAX_PROBLEMS).cloned().collect(),
+        problems,
         effective_cpus,
         effective_memory_mib,
         target_memory_mib,
@@ -261,6 +262,24 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
             .map(|(id, kind)| proto::ActiveOperation { id, kind: proto_operation(kind) }),
         effective_mounts,
     }
+}
+
+fn effective_problems(input: &SnapshotInput<'_>, policy: Option<&SandboxLivePolicy>, is_stopped: bool) -> Vec<String> {
+    let mut problems: Vec<String> = input.problems.iter().take(proto::MAX_PROBLEMS).cloned().collect();
+    if is_stopped || !input.config.rosetta {
+        return problems;
+    }
+    let rosetta_problem = policy.and_then(|p| p.rosetta_warning.as_deref()).or_else(|| {
+        (!input.live.restart_needed && policy.and_then(|p| p.effective_rosetta) == Some(false))
+            .then_some("Rosetta is enabled in sandbox config, but unavailable in the running VM")
+    });
+    if let Some(msg) = rosetta_problem
+        && !problems.iter().any(|p| p == msg)
+        && problems.len() < proto::MAX_PROBLEMS
+    {
+        problems.push(msg.to_string());
+    }
+    problems
 }
 
 pub(super) fn same_snapshot(a: &proto::State, b: &proto::State) -> bool {
