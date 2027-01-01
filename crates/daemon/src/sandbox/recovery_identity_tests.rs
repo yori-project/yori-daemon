@@ -313,16 +313,37 @@ async fn orphan_generation_keys_are_blocked_from_host_admission_and_chat_roles()
         .unwrap();
     let gen1 = paths.generation_dir(1);
     std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(paths.instance_root().join("gen-01")).unwrap(); // malformed sibling must not hide gen-1!
     write_test_identity(&gen1.join("identity.json"), 1, &orphan_key);
     let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
         paths,
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
+    daemon
+        .write_trust(move |t| {
+            t.add_machine(
+                orphan_key,
+                "Sneaky",
+                &["10.0.0.9:4710".into(), "127.0.0.1:41009".into()],
+                yori_net::trust::Gives::Owner,
+                1,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     daemon.reconcile_legacy_sandbox_classification(&mgr).await;
     assert!(daemon.identity.is_blocked_sandbox_key(&orphan_key) && daemon.identity.trusted(&orphan_key).is_none());
     let roles = daemon.chat_roles(9).unwrap();
     assert!(!roles.owners.contains(orphan_key.as_bytes()) && !roles.with_a_role.contains_key(orphan_key.as_bytes()));
     assert!(daemon.sandbox.state.lock().unwrap().host_grant_warning_keys.contains(&orphan_key));
+    assert!(
+        daemon.sandbox.state.lock().unwrap().migration_problems.iter().any(|p| p.contains("scan incomplete")),
+        "malformed gen-01 sibling must surface scan warning"
+    );
+    let info = daemon.store(|t| daemon.machine_info(t.machine(&orphan_key).unwrap(), None)).unwrap();
+    assert!(info.is_sandbox, "blocked orphan key must be classified as sandbox in machine snapshots");
+    assert_eq!(info.addresses, vec!["127.0.0.1:41009"], "non-loopback routes must be stripped");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -401,5 +422,50 @@ async fn all_gen_reset_restricts_legacy_loopback_cleanup_to_legacy_key() {
     daemon.sandbox.state.lock().unwrap().manager = Some(mgr);
     daemon.do_sandbox_reset(5, super::ActionScope::all_generations()).await.unwrap();
     assert!(daemon.store(|t| t.machine(&leg_key).is_none() && t.machine(&key1).is_some()).unwrap());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn reset_recovery_fails_closed_when_recorded_identity_disappears_while_disk_still_exists() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-corrupt-replay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let (gen1, gen2) = (paths.generation_dir(1), paths.generation_dir(2));
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&gen2).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"active-disk").unwrap();
+    std::fs::write(gen1.join("identity.json"), b"{corrupt").unwrap();
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths,
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    );
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 3,
+        enrolled_public_key: Some(key1.to_string()),
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: Some(key1.to_string()),
+            extra_public_keys: vec![key2.to_string()],
+            sweep_generations: vec![2],
+            sweep_identities: vec![(2, key2.to_string())],
+            orphan_only: false,
+        }),
+        ..Default::default()
+    };
+    assert!(
+        super::validate_reset_recovery_target(&mgr, &active).is_err(),
+        "corrupt active identity with disk must fail"
+    );
+    write_test_identity(&gen1.join("identity.json"), 1, &key1);
+    std::fs::write(gen2.join("disk.img"), b"sweep-disk").unwrap();
+    assert!(
+        super::validate_reset_recovery_target(&mgr, &active).is_err(),
+        "missing sweep identity with disk must fail"
+    );
+    // Once gen-2's disk was already removed by a partial reset, replay may proceed.
+    let _ = std::fs::remove_dir_all(&gen2);
+    assert!(super::validate_reset_recovery_target(&mgr, &active).is_ok());
     let _ = std::fs::remove_dir_all(&root);
 }

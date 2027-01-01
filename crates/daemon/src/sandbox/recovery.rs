@@ -127,10 +127,20 @@ impl Daemon {
             Ok(active) => (resolve_persisted_sandbox_key(&active, mgr.paths()), active.legacy_dir.is_some()),
             Err(_) => (yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()), true),
         };
+        let (gen_keys, scan_err) = mgr.scan_persisted_generation_keys();
+        if let Some(err) = scan_err {
+            let mut s = self.sandbox.state.lock().unwrap();
+            let msg = format!("sandbox generation directory scan incomplete ({err}); inspect sandbox folder");
+            if !s.migration_problems.contains(&msg) {
+                s.migration_problems.push(msg);
+            }
+        }
         let mut all_keys = Vec::new();
-        for k in active_key.into_iter().chain(yori_sandbox::instance::discover_legacy_identity_key(mgr.paths())).chain(
-            mgr.all_persisted_generation_keys().into_iter().filter_map(|s| yori_sandbox::parse_public_key(&s).ok()),
-        ) {
+        for k in active_key
+            .into_iter()
+            .chain(yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()))
+            .chain(gen_keys.into_iter().filter_map(|s| yori_sandbox::parse_public_key(&s).ok()))
+        {
             if !all_keys.contains(&k) {
                 all_keys.push(k);
             }

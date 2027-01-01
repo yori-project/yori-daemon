@@ -309,7 +309,7 @@ pub fn try_find_existing_generations(instance_root: &Path) -> Result<Vec<u64>, S
     Ok(gens)
 }
 
-fn parse_generation_dir_entry(
+pub(crate) fn parse_generation_dir_entry(
     entry: std::io::Result<fs::DirEntry>,
     instance_root: &Path,
 ) -> Result<Option<u64>, SandboxError> {
@@ -373,6 +373,11 @@ pub use crate::migration::{
 };
 
 fn validate_active_counters(state: &ActiveState) -> Result<(), SandboxError> {
+    if state.active_generation == Some(0) {
+        return Err(SandboxError::RecoveryRequired(
+            "sandbox active.json contains invalid generation 0; inspect or reset active.json".into(),
+        ));
+    }
     let exhausted = state.next_generation == u64::MAX
         || state.active_generation == Some(u64::MAX)
         || state.next_operation_id == u64::MAX

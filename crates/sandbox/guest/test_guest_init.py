@@ -750,8 +750,20 @@ class StagedArchiveCloneTests(unittest.TestCase):
             subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
 
             dest = os.path.join(tmp, "out")
-            res = vsock._clone_git_bundle(bundle, dest, _run_local_cmd, opts=vsock.CloneOptions(max_expanded=65_000))
+            max_seen = 0
+
+            def observe_refs(cmd, capture=True, timeout=None, opts=None):
+                nonlocal max_seen
+                res = _run_local_cmd(cmd, capture=capture, timeout=timeout, opts=opts)
+                if opts and opts.get("cwd_fd") is not None:
+                    size = vsock._dir_size_at(opts["cwd_fd"], "project", 10_000_000)
+                    if size is not None:
+                        max_seen = max(max_seen, size)
+                return res
+
+            res = vsock._clone_git_bundle(bundle, dest, observe_refs, opts=vsock.CloneOptions(max_expanded=65_000))
             self.assertFalse(res["ok"], f"400 restored branches exceeding 65KB limit must fail, got: {res}")
+            self.assertLessEqual(max_seen, 65_000, f"ref restoration wrote {max_seen} bytes (> 65000 budget)")
             self.assertFalse(os.path.exists(dest))
 
     def test_git_checkout_enforces_aggregate_write_budget_across_expanding_files(self):

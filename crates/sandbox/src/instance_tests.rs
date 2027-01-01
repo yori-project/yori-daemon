@@ -367,6 +367,7 @@ fn load_rejects_exhausted_u64_max_counters() {
     fs::create_dir_all(&root).unwrap();
     let path = root.join("active.json");
     let cases = [
+        ActiveState { active_generation: Some(0), ..Default::default() },
         ActiveState { next_generation: u64::MAX, ..Default::default() },
         ActiveState { next_operation_id: u64::MAX, ..Default::default() },
         ActiveState {

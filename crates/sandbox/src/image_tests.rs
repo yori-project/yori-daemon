@@ -311,3 +311,26 @@ fn verifies_pinned_boot_and_rootfs_digests_against_tampering() {
     assert!(!inst.join("disk.img").exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn ensure_instance_disk_verified_rejects_same_stamp_tampered_rootfs() {
+    let root = std::env::temp_dir().join(format!("yori-sb-rootfs-tamper-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let base = root.join("base");
+    let inst = root.join("gen-1");
+    fs::create_dir_all(&base).unwrap();
+    let rootfs = base.join("rootfs.img");
+    fs::write(&rootfs, b"AAAA-original-rootfs-content-000").unwrap();
+    let orig_sha = sha256_file(&rootfs).unwrap();
+    let stamp = file_stamp(&rootfs).unwrap();
+    // Simulate same-size, same-mtime in-place overwrite after verification.
+    let meta_before = fs::metadata(&rootfs).unwrap();
+    fs::write(&rootfs, b"BBBB-tampered-rootfs-content-000").unwrap();
+    let _ = fs::File::options().write(true).open(&rootfs).unwrap().set_modified(meta_before.modified().unwrap());
+    let disk = inst.join("disk.img");
+    let err = crate::image_disk::ensure_instance_disk_verified(&rootfs, &disk, 1, Some((&stamp, &orig_sha)))
+        .expect_err("in-place tampered rootfs must fail cloned-file digest verification");
+    assert!(matches!(err, SandboxError::ImageCorrupt(_)), "unexpected error: {err}");
+    assert!(!disk.exists());
+    let _ = fs::remove_dir_all(&root);
+}

@@ -173,16 +173,7 @@ impl SandboxManager {
     /// even if its generation field is mismatched (used only for defensive host
     /// admission blocking).
     pub fn all_persisted_generation_keys(&self) -> Vec<String> {
-        instance::find_existing_generations(&self.paths.instance_root())
-            .into_iter()
-            .filter_map(|gen_id| {
-                let id_path = self.paths.generation_dir(gen_id).join("identity.json");
-                match load_persisted_identity_at(&id_path) {
-                    IdentityLoad::Valid(id) => Some(id.public_key),
-                    IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
-                }
-            })
-            .collect()
+        self.scan_persisted_generation_keys().0
     }
 
     /// Collect any persisted public keys found inside orphaned `gen-*`

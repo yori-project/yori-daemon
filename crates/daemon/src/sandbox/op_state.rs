@@ -258,6 +258,15 @@ fn reset_generation_conflict_message(orphan_only: bool, intent_gen: u64, active_
     }
 }
 
+fn load_active_disk_identity(active: &ActiveState, dir: &std::path::Path) -> yori_sandbox::IdentityLoad {
+    match yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json")) {
+        yori_sandbox::IdentityLoad::Missing if active.legacy_dir.is_some() => {
+            yori_sandbox::identity::load_persisted_identity_at(&dir.join("state.json"))
+        }
+        other => other,
+    }
+}
+
 fn verify_active_reset_identity(
     mgr: &SandboxManager,
     active: &ActiveState,
@@ -272,13 +281,14 @@ fn verify_active_reset_identity(
         );
     }
     let Some(dir) = active.active_dir(mgr.paths()) else { return Ok(()) };
-    let loaded = match yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json")) {
-        yori_sandbox::IdentityLoad::Missing if active.legacy_dir.is_some() => {
-            yori_sandbox::identity::load_persisted_identity_at(&dir.join("state.json"))
+    let yori_sandbox::IdentityLoad::Valid(id) = load_active_disk_identity(active, &dir) else {
+        if intent_key.is_some() && generation_has_disk_data(&dir) {
+            bail!(
+                "sandbox disk identity for generation {generation} is missing or unreadable while disk data still exists; inspect active.json and run Reset disk again"
+            );
         }
-        other => other,
+        return Ok(());
     };
-    let yori_sandbox::IdentityLoad::Valid(id) = loaded else { return Ok(()) };
     if active.legacy_dir.is_none() && id.generation != generation {
         bail!(
             "sandbox disk identity generation does not match interrupted reset intent; inspect active.json and run Reset disk again"
@@ -305,13 +315,7 @@ pub(super) fn resolve_primary_reset_key(
         .and_then(|k| yori_sandbox::parse_public_key(k).ok())
         .map(|k| k.to_string());
     let Some(dir) = active.active_dir(paths) else { return Ok(enrolled) };
-    let loaded = match yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json")) {
-        yori_sandbox::IdentityLoad::Missing if active.legacy_dir.is_some() => {
-            yori_sandbox::identity::load_persisted_identity_at(&dir.join("state.json"))
-        }
-        other => other,
-    };
-    let yori_sandbox::IdentityLoad::Valid(id) = loaded else { return Ok(enrolled) };
+    let yori_sandbox::IdentityLoad::Valid(id) = load_active_disk_identity(active, &dir) else { return Ok(enrolled) };
     if active.legacy_dir.is_none() && active.active_generation.is_some_and(|g| id.generation != g) {
         bail!(
             "sandbox disk identity generation {} disagrees with active generation {:?}; inspect active.json before resetting",
@@ -333,18 +337,25 @@ fn verify_sweep_reset_identities(
     sweep_identities: &[(u64, String)],
 ) -> Result<()> {
     for &gen_id in sweep_generations {
+        let recorded = recorded_sweep_key(gen_id, orphan_primary, sweep_identities);
         let disk_key = match mgr.load_generation_identity(gen_id) {
             yori_sandbox::IdentityLoad::Valid(id) => id.public_key,
             yori_sandbox::IdentityLoad::Corrupt(why) if why.contains("declares generation") => {
                 bail!("{why}; inspect active.json and run Reset disk again");
             }
-            yori_sandbox::IdentityLoad::Missing | yori_sandbox::IdentityLoad::Corrupt(_) => continue,
+            yori_sandbox::IdentityLoad::Missing | yori_sandbox::IdentityLoad::Corrupt(_) => {
+                if recorded.is_some() && generation_has_disk_data(&mgr.paths().generation_dir(gen_id)) {
+                    bail!(
+                        "sandbox generation gen-{gen_id} identity is missing or unreadable while disk data still exists; inspect active.json and run Reset disk again"
+                    );
+                }
+                continue;
+            }
         };
         let matches = if !sweep_identities.is_empty() {
-            sweep_identities.iter().find(|(id, _)| *id == gen_id).map(|(_, k)| k.as_str()) == Some(disk_key.as_str())
+            recorded == Some(disk_key.as_str())
         } else {
-            orphan_primary.is_some_and(|(g, k)| g == gen_id && k == Some(disk_key.as_str()))
-                || extra_keys.iter().any(|k| k == &disk_key)
+            recorded == Some(disk_key.as_str()) || extra_keys.iter().any(|k| k == &disk_key)
         };
         if !matches {
             bail!(
@@ -353,6 +364,27 @@ fn verify_sweep_reset_identities(
         }
     }
     Ok(())
+}
+
+fn recorded_sweep_key<'a>(
+    gen_id: u64,
+    orphan_primary: Option<(u64, Option<&'a str>)>,
+    sweep_identities: &'a [(u64, String)],
+) -> Option<&'a str> {
+    if !sweep_identities.is_empty() {
+        sweep_identities.iter().find(|(id, _)| *id == gen_id).map(|(_, k)| k.as_str())
+    } else {
+        orphan_primary.filter(|(g, _)| *g == gen_id).and_then(|(_, k)| k)
+    }
+}
+
+fn generation_has_disk_data(dir: &std::path::Path) -> bool {
+    ["disk.img", "rootfs.img", "identity.json", "state.json"].iter().any(|name| {
+        !matches!(
+            std::fs::symlink_metadata(dir.join(name)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
+    })
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! and non-mutating preflight validation of per-generation launch paths.
 
 use crate::config::SandboxPaths;
-use crate::image::{BaseImageLayout, FileStamp, ImageDigests, create_private_dir, file_stamp, sha256_file};
+use crate::image::{BaseImageLayout, FileStamp, ImageDigests, create_private_dir, sha256_file};
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,9 +25,8 @@ pub(crate) fn ensure_instance_disk_verified(
         return resize_existing_disk(disk_path, current, target_bytes, disk_gib);
     }
     let tmp = prepare_temp_disk_path(disk_path)?;
-    let stamp_before = file_stamp(base_rootfs);
     cow_clone_file(base_rootfs, &tmp)?;
-    verify_cloned_rootfs(&tmp, base_rootfs, stamp_before.as_ref(), verified_rootfs)?;
+    verify_cloned_rootfs(&tmp, verified_rootfs.map(|(_, sha)| sha))?;
     grow_cloned_disk_if_needed(&tmp, target_bytes, disk_gib)?;
     fs::rename(&tmp, disk_path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
@@ -55,16 +54,8 @@ fn grow_cloned_disk_if_needed(tmp: &Path, target_bytes: u64, disk_gib: u64) -> R
     Ok(())
 }
 
-fn verify_cloned_rootfs(
-    tmp: &Path,
-    base_rootfs: &Path,
-    stamp_before: Option<&FileStamp>,
-    verified_rootfs: Option<(&FileStamp, &str)>,
-) -> Result<(), SandboxError> {
-    let Some((want_stamp, want_sha)) = verified_rootfs else { return Ok(()) };
-    if stamp_before == Some(want_stamp) && file_stamp(base_rootfs).as_ref() == Some(want_stamp) {
-        return Ok(());
-    }
+fn verify_cloned_rootfs(tmp: &Path, expected_sha: Option<&str>) -> Result<(), SandboxError> {
+    let Some(want_sha) = expected_sha else { return Ok(()) };
     let actual = sha256_file(tmp).map_err(|e| {
         let _ = fs::remove_file(tmp);
         SandboxError::Io(format!("verify cloned rootfs: {e}"))

@@ -333,14 +333,7 @@ fn reject_gitlinks(
         configure_isolated_git_cmd(&mut cmd, isolated.path());
         cmd.args(args);
         let bounds = StreamBounds { limit: 0, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
-        let res =
-            scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| scanner(stdout, host_folder));
-        match res {
-            Ok(()) => {}
-            Err(SandboxError::Config(msg)) => return Err(SandboxError::Config(msg)),
-            Err(SandboxError::HelperFailed(msg)) => return Err(SandboxError::HelperFailed(msg)),
-            Err(_) => {} // Unborn HEAD or missing index will be reported by `git bundle create`.
-        }
+        scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| scanner(stdout, host_folder))?;
     }
     Ok(())
 }

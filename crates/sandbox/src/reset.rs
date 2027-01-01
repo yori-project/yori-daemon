@@ -102,6 +102,37 @@ impl SandboxManager {
         Ok(self.status())
     }
 
+    /// Scan `instance_root` for valid persisted generation keys even when a
+    /// malformed or symlinked sibling directory is present, returning both all
+    /// discovered keys and the first scan error (if any) so callers still block
+    /// valid keys AND surface the incomplete scan.
+    pub fn scan_persisted_generation_keys(&self) -> (Vec<String>, Option<String>) {
+        let root = self.paths.instance_root();
+        let entries = match std::fs::read_dir(&root) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), None),
+            Err(e) => return (Vec::new(), Some(format!("read sandbox instance dir {}: {e}", root.display()))),
+        };
+        let (mut keys, mut scan_err) = (Vec::new(), None);
+        for entry in entries {
+            match instance::parse_generation_dir_entry(entry, &root) {
+                Ok(Some(gen_id)) => {
+                    let id_path = self.paths.generation_dir(gen_id).join("identity.json");
+                    if let crate::IdentityLoad::Valid(id) = crate::load_persisted_identity_at(&id_path) {
+                        keys.push(id.public_key);
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    if scan_err.is_none() {
+                        scan_err = Some(err.to_string());
+                    }
+                }
+            }
+        }
+        (keys, scan_err)
+    }
+
     fn build_orphan_recovery_state(
         &self,
         gens: &[u64],
