@@ -177,6 +177,7 @@ fn reject_scratch_pointing_at_real_legacy(legacy_dir: &Path, paths: &SandboxPath
         legacy_dir.join("vm.sock"),
         legacy_dir.join("launch.json"),
         legacy_dir.join("console.log"),
+        legacy_dir.join("startup.err"),
     ];
     for probe in probes {
         let p = resolve_prefix(&probe);

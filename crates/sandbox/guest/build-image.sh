@@ -37,6 +37,7 @@ cat > "$work/ctx/init-bottom-yori-dev" <<'HOOK'
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
 . /scripts/functions
 [ -e "${rootmnt}/dev/console" ] || mount -t devtmpfs devtmpfs "${rootmnt}/dev"
+modprobe virtio_balloon 2>/dev/null || true
 fail_upgrade() {
   echo "yori-sandbox: FATAL: $1" >&2
   rm -f "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp"
@@ -86,7 +87,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && useradd -m -s /bin/bash -G sudo yori \
   && echo "yori ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/yori \
   && chmod 0440 /etc/sudoers.d/yori \
-  && printf 'virtio_blk\nvirtio_net\nvirtio_pci\nvirtio_console\nvirtiofs\nvsock\nvmw_vsock_virtio_transport\next4\n' >> /etc/initramfs-tools/modules
+  && printf 'virtio_blk\nvirtio_net\nvirtio_pci\nvirtio_console\nvirtiofs\nvirtio_balloon\nvsock\nvmw_vsock_virtio_transport\next4\n' >> /etc/initramfs-tools/modules
 
 COPY yori-sandbox-init /usr/local/sbin/yori-sandbox-init
 COPY yori_sandbox_vsock.py /usr/local/sbin/yori_sandbox_vsock.py
@@ -105,6 +106,7 @@ RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori /etc
   && update-initramfs -u -k all \
   && initrd_check="$(ls /boot/initrd.img-* | sort -V | tail -n 1)" \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)busybox$' \
+  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)virtio_balloon\.ko(\.[^/]+)?$' \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori-sandbox-init$' \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori_sandbox_vsock\.py$'
 

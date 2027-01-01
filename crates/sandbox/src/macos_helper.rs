@@ -181,7 +181,7 @@ pub(crate) fn spawn_detached_helper(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        err_opts.mode(0o600);
+        err_opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let stderr_file =
         err_opts.open(stderr_log).map_err(|e| SandboxError::Io(format!("open {}: {e}", stderr_log.display())))?;

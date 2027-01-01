@@ -234,3 +234,28 @@ fn validate_mounts_problems_reports_redirected_symlink_mount() {
     assert!(problems[0].contains("now resolves to"));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn spawn_detached_helper_rejects_symlinked_startup_err_without_truncating_target() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-err-nofollow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let real_target = root.join("real-target.txt");
+    fs::write(&real_target, b"keep-real-content").unwrap();
+    let err_link = root.join("startup.err");
+    std::os::unix::fs::symlink(&real_target, &err_link).unwrap();
+    let helper = root.join("fake-helper.sh");
+    fs::write(&helper, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    let launch = root.join("launch.json");
+    fs::write(&launch, "{}").unwrap();
+
+    assert!(
+        crate::macos_helper::spawn_detached_helper(&helper, &launch, &err_link, None).is_err(),
+        "symlinked startup.err must be rejected"
+    );
+    assert_eq!(fs::read(&real_target).unwrap(), b"keep-real-content", "symlink target must NOT be truncated");
+    let _ = fs::remove_dir_all(&root);
+}

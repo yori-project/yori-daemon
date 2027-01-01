@@ -205,9 +205,11 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     let (verified_public_key, verified_fingerprint) =
         input.verified.map(|(k, fp)| (k.clone(), fp.clone())).unwrap_or_default();
     let eff = resolve_resources(input.config, detect_host_resources());
+    let is_stopped =
+        matches!(input.live.phase, SandboxPhase::Off | SandboxPhase::ImageMissing | SandboxPhase::Unsupported);
     // Report measured live resources from the supervisor when running (0 if an
-    // adopted legacy v0.2.x supervisor does not expose them), and planned
-    // next-boot resources only when stopped.
+    // adopted legacy v0.2.x supervisor or unreachable/potentially live state
+    // lacks telemetry), and planned next-boot resources only when known stopped.
     let (effective_network, udp_addr, effective_cpus, effective_memory_mib, target_memory_mib) =
         match &input.live.endpoint {
             Some(ep) => (
@@ -217,7 +219,8 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
                 ep.effective_memory_mib.unwrap_or(0),
                 ep.target_memory_mib,
             ),
-            None => (None, String::new(), eff.cpus, eff.memory_mib, None),
+            None if is_stopped => (None, String::new(), eff.cpus, eff.memory_mib, None),
+            None => (None, String::new(), 0, 0, None),
         };
     let unsupported_reason =
         if input.supported { String::new() } else { input.live.detail.clone().unwrap_or(unsupported_reason) };

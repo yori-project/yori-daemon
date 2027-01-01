@@ -12,10 +12,9 @@ use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxManage
 /// generation (or an active missing-metadata orphan sweep); `Some(n)` (`n >= 1`)
 /// requires `active.active_generation == Some(n)`.
 pub(super) fn reset_generation_matches(active: &ActiveState, expected: Option<u64>) -> bool {
-    let is_orphan_sweep = matches!(&active.intent, Some(LifecycleIntent::Resetting { orphan_only: true, .. }));
     match expected {
         None => true,
-        Some(0) => is_orphan_sweep || active.active_generation.is_none(),
+        Some(0) => active.active_generation.is_none(),
         Some(want) => active.active_generation == Some(want),
     }
 }
@@ -164,8 +163,11 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
         bail!("sandbox reset is not supported on this host");
     }
     let is_orphan_sweep = matches!(&active.intent, Some(LifecycleIntent::Resetting { orphan_only: true, .. }));
-    if is_orphan_sweep {
-        active.active_generation = None;
+    if is_orphan_sweep && active.active_generation.is_some() {
+        bail!(
+            "conflicting sandbox recovery metadata (orphan reset intent alongside active generation {:?}); inspect active.json before resetting",
+            active.active_generation
+        );
     }
     let generation = active.active_generation;
     let is_legacy = active.legacy_dir.is_some();

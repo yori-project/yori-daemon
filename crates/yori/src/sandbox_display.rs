@@ -91,23 +91,31 @@ fn phase_may_have_running_vm(phase: Phase) -> bool {
     )
 }
 
-fn format_resource_summary(state: &State) -> String {
-    if state.phase == Phase::Running {
-        return format_running_resources(state);
-    }
+fn format_configured_resources(state: &State) -> String {
     if state.config.resource_mode == ResourceMode::Auto {
-        format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
+        if state.effective_cpus > 0 && state.effective_memory_mib > 0 {
+            format!("auto (up to {} vCPUs, {}MiB RAM)", state.effective_cpus, state.effective_memory_mib)
+        } else {
+            "auto".into()
+        }
     } else {
         format!("manual ({} vCPUs, {}MiB RAM)", state.config.cpus, state.config.memory_mib)
     }
 }
 
+fn format_resource_summary(state: &State) -> String {
+    if state.phase == Phase::Running {
+        return format_running_resources(state);
+    }
+    if phase_may_have_running_vm(state.phase) && (state.effective_cpus == 0 || state.effective_memory_mib == 0) {
+        return format!("unknown (configured: {})", format_configured_resources(state));
+    }
+    format_configured_resources(state)
+}
+
 fn format_running_resources(state: &State) -> String {
     if state.effective_cpus == 0 || state.effective_memory_mib == 0 {
-        return match state.config.resource_mode {
-            ResourceMode::Auto => "auto (legacy supervisor)".into(),
-            _ => "manual (legacy supervisor)".into(),
-        };
+        return format!("unknown (configured: {})", format_configured_resources(state));
     }
     if let Some(target) = state.target_memory_mib {
         let live = format!(
@@ -252,5 +260,14 @@ mod tests {
         changed.phase = Phase::Running;
         changed.effective_network = Some(NetworkMode::Full);
         assert_eq!(format_network_summary(&changed), "full (configured: offline)");
+
+        // Legacy supervisor or unreachable VM with missing telemetry must not infer live resource mode.
+        let mut legacy = sample_state(ResourceMode::Auto, None);
+        (legacy.effective_cpus, legacy.effective_memory_mib) = (0, 0);
+        assert_eq!(format_resource_summary(&legacy), "unknown (configured: auto)");
+        legacy.config.resource_mode = ResourceMode::Manual;
+        assert_eq!(format_resource_summary(&legacy), "unknown (configured: manual (2 vCPUs, 2048MiB RAM))");
+        legacy.phase = Phase::SupervisorUnreachable;
+        assert_eq!(format_resource_summary(&legacy), "unknown (configured: manual (2 vCPUs, 2048MiB RAM))");
     }
 }

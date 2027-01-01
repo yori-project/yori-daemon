@@ -346,14 +346,16 @@ fn apply_failed_endpoint_status(s: &mut SandboxRuntime, live: &mut SandboxStatus
 }
 
 pub(super) fn needs_background_adoption_state(s: &SandboxRuntime) -> bool {
+    let recoverable_conflict = s.live.phase == SandboxPhase::IdentityMismatch && s.host_grant_warning_key.is_some();
     s.supported
         && !s.busy
         && s.authenticated.is_none()
-        && s.auth_failed_endpoint.is_none()
-        && matches!(
-            s.live.phase,
-            SandboxPhase::Starting | SandboxPhase::Authenticating | SandboxPhase::SupervisorUnreachable
-        )
+        && (recoverable_conflict
+            || (s.auth_failed_endpoint.is_none()
+                && matches!(
+                    s.live.phase,
+                    SandboxPhase::Starting | SandboxPhase::Authenticating | SandboxPhase::SupervisorUnreachable
+                )))
 }
 
 pub(super) fn endpoint_auth_key(generation: u64, ep: &SandboxEndpoint) -> String {

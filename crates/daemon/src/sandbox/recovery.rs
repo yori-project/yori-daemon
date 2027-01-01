@@ -76,14 +76,18 @@ impl Daemon {
             && let Some((op_id, action)) = active.active_operation.take()
         {
             active.next_operation_id = active.next_operation_id.max(op_id + 1);
-            active.last_operation = Some(OperationOutcome {
+            let outcome = OperationOutcome {
                 id: op_id,
                 action,
                 ok: false,
                 error: Some("daemon restarted while sandbox operation was in progress".into()),
-            });
-            let _ =
-                self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from));
+            };
+            active.last_operation = Some(outcome.clone());
+            if let Err(err) =
+                self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from))
+            {
+                self.record_recovery_persist_failure(outcome, err);
+            }
         }
         let Some(intent) = active.intent.clone() else { return };
         match intent {
@@ -264,14 +268,32 @@ impl Daemon {
         action: yori_sandbox::OperationKind,
         res: Result<()>,
     ) {
-        let Ok(mut state) = mgr.inspect_active_state() else { return };
-        state.active_operation = None;
-        state.next_operation_id = state.next_operation_id.max(op_id + 1);
-        state.last_operation = Some(match res {
+        let outcome = match res {
             Ok(()) => OperationOutcome { id: op_id, action, ok: true, error: None },
             Err(err) => OperationOutcome { id: op_id, action, ok: false, error: Some(err.to_string()) },
+        };
+        let save_res = mgr.inspect_active_state().map_err(anyhow::Error::from).and_then(|mut state| {
+            state.active_operation = None;
+            state.next_operation_id = state.next_operation_id.max(op_id + 1);
+            state.last_operation = Some(outcome.clone());
+            self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&state).map_err(anyhow::Error::from))
         });
-        let _ = self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&state).map_err(anyhow::Error::from));
+        if let Err(err) = save_res {
+            self.record_recovery_persist_failure(outcome, err);
+        }
+    }
+
+    fn record_recovery_persist_failure(&self, mut outcome: OperationOutcome, err: anyhow::Error) {
+        let msg = format!("could not persist sandbox recovery outcome: {err:#}");
+        log!(self.config.log, "yori: {msg}");
+        (outcome.ok, outcome.error) = (false, Some(msg.clone()));
+        let mut s = self.sandbox.state.lock().unwrap();
+        s.persist_failure = Some(msg.clone());
+        (s.authenticated, s.auth_failure) = (None, Some((SandboxPhase::RecoveryRequired, msg.clone())));
+        (s.live.phase, s.live.detail, s.live.endpoint) = (SandboxPhase::RecoveryRequired, Some(msg), None);
+        s.active.active_operation = None;
+        s.active.last_operation = Some(outcome);
+        s.lifecycle_rev += 1;
     }
 
     /// Never commit `trust.json` without live QUIC proof-of-possession.

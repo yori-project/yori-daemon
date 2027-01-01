@@ -207,3 +207,69 @@ async fn failed_outcome_persistence_is_preserved_across_stale_disk_refreshes() {
     assert!(!last.ok);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn conflicting_orphan_intent_alongside_active_generation_is_rejected() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-conflict-orphan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    for g in [1, 2] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("disk-{g}")).unwrap();
+    }
+    let conflicting = yori_sandbox::ActiveState {
+        active_generation: Some(2),
+        next_generation: 3,
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: None,
+            extra_public_keys: Vec::new(),
+            sweep_generations: vec![1],
+            orphan_only: true,
+        }),
+        ..Default::default()
+    };
+    conflicting.save(&paths.active_state_file()).unwrap();
+    let mgr = yori_sandbox::SandboxManager::with_provider(paths, Box::new(StubSupportedProvider));
+    assert!(!super::reset_state::reset_generation_matches(&conflicting, Some(0)));
+    assert!(super::reset_state::plan_reset_intent(&mgr, Some(0)).is_err());
+    assert!(super::reset_state::plan_reset_intent(&mgr, Some(2)).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn host_grant_conflict_keeps_background_observer_and_unreachable_hides_planned_resources() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-obs-res-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.supported = true;
+        s.busy = false;
+        s.authenticated = None;
+        s.auth_failed_endpoint = Some("1:127.0.0.1:41234:key".into());
+        s.host_grant_warning_key = Some(sb_key);
+        s.live = yori_sandbox::SandboxStatus::with_phase(
+            yori_sandbox::SandboxPhase::IdentityMismatch,
+            "host grant conflict",
+        );
+        assert!(
+            super::observer::needs_background_adoption_state(&s),
+            "background observer must stay active for recoverable host-grant conflicts"
+        );
+        s.live = yori_sandbox::SandboxStatus::with_phase(
+            yori_sandbox::SandboxPhase::SupervisorUnreachable,
+            "control socket timed out",
+        );
+    }
+    let snap = daemon.sandbox_snapshot();
+    assert_eq!(snap.effective_cpus, 0);
+    assert_eq!(snap.effective_memory_mib, 0);
+    assert!(snap.target_memory_mib.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

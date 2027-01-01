@@ -100,7 +100,9 @@ async fn wait_for_operation(news: &mut SandboxNews, conn: &mut ConnectionTold, o
                 }
             }
             changed = conn.next() => match changed {
-                Some(Connection::Serving { .. }) => {}
+                Some(Connection::Serving { .. }) => {
+                    lost_deadline = None;
+                }
                 Some(Connection::Lost) => {
                     lost_deadline.get_or_insert_with(|| tokio::time::Instant::now() + RECONNECT_GRACE);
                 }
