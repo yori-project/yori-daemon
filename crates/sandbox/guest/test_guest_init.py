@@ -1228,6 +1228,23 @@ class StagedArchiveCloneTests(unittest.TestCase):
                 init_mod.YORI_HOME, init_mod.SEED_DIR, init_mod.pwd.getpwnam, init_mod.run_as_yori = orig_home, orig_seed, orig_pwd, orig_run
                 init_mod.reconcile_managed_host_key = orig_reconcile
 
+    def test_stage_and_publish_aborts_when_deadline_expires_before_publish(self):
+        import time
+        import yori_sandbox_clone as clone_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "late-proj")
+            def populate(staging_fd: int) -> str | None:
+                os.mkdir("project", 0o755, dir_fd=staging_fd)
+                fd = os.open("project/a.txt", os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=staging_fd)
+                os.close(fd)
+                return None
+
+            res = clone_mod._stage_and_publish(dest, None, "copy", populate, deadline=time.monotonic() - 1.0)
+            self.assertFalse(res["ok"], f"expired deadline must abort publish, got: {res}")
+            self.assertIn("timed out", res["error"])
+            self.assertFalse(os.path.exists(dest))
+
 
 if __name__ == "__main__":
     unittest.main()

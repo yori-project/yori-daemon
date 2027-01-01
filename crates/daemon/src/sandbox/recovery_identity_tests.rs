@@ -1647,3 +1647,48 @@ async fn shutdown_sandbox_bounds_wait_when_disk_commit_lock_stalls() {
     bg.join().unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn live_reverify_serializes_probes_and_fences_stale_results() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-c84-reverify-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (host_key, sb_key) = (daemon.identity.device_key().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let ep = sample_running_endpoint(sb_key);
+    let auth = super::super::AuthenticatedEndpoint {
+        generation: 1,
+        host_key,
+        public_key: sb_key,
+        udp_addr: ep.udp_addr.clone(),
+    };
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.authenticated = Some(auth.clone());
+        s.live = yori_sandbox::SandboxStatus::running(ep, false);
+        s.last_live_verified = None;
+    }
+    let (claimed, rev, prev) = daemon.claim_live_reverify().expect("first probe must claim slot");
+    assert!(claimed == auth);
+    assert!(daemon.claim_live_reverify().is_none(), "concurrent probe must be serialized while in flight");
+
+    // Simulate a newer verification advancing last_live_verified before the older probe fails.
+    let newer = std::time::Instant::now();
+    daemon.sandbox.state.lock().unwrap().last_live_verified = Some(newer);
+    daemon.finish_live_reverify(&auth, rev, prev, Some(Err(anyhow::anyhow!("slow timeout"))));
+    {
+        let s = daemon.sandbox.state.lock().unwrap();
+        assert!(!s.reverify_in_flight);
+        assert!(s.authenticated.as_ref() == Some(&auth), "stale probe failure must not invalidate newer verification");
+        assert_eq!(s.last_live_verified, Some(newer));
+    }
+    // Stale Ok after lifecycle_rev advances must not overwrite last_live_verified.
+    daemon.sandbox.state.lock().unwrap().lifecycle_rev = rev + 1;
+    daemon.finish_live_reverify(&auth, rev, Some(newer), Some(Ok(())));
+    assert_eq!(daemon.sandbox.state.lock().unwrap().last_live_verified, Some(newer));
+    let _ = std::fs::remove_dir_all(&root);
+}

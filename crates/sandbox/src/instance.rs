@@ -223,8 +223,14 @@ impl ActiveState {
     }
 }
 
-/// Verify `state` has no unfinished reset, stale orphans, or corrupt identity.
+/// Verify `state` has no unsupported disk format, unfinished reset, stale orphans, or corrupt identity.
 pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths) -> Result<(), SandboxError> {
+    if state.format != InstanceFormat::LegacyDirectBoot {
+        return Err(SandboxError::RecoveryRequired(
+            "unsupported sandbox disk format (uefi-cloud is not supported by this version); run Reset disk or upgrade"
+                .into(),
+        ));
+    }
     if matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
         return Err(SandboxError::RecoveryRequired(
             "previous sandbox disk reset did not finish; run Reset disk to complete recovery".into(),

@@ -339,7 +339,22 @@ struct YoriVmMain {
         check(swappedFailed, "reverifyPinnedMounts must reject a different directory created at the same path")
 
         runIpv4FragmentSelfTests()
+        runVmStateSelfTests()
         print("yori-vm self-test: ok")
+    }
+
+    private static func runVmStateSelfTests() {
+        let stopping = VmState()
+        stopping.markStopping()
+        stopping.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
+        let sResp = stopping.statusResponse()
+        check(sResp.phase == "stopping" && sResp.pubkey == nil, "late markReady must not reverse stopping state")
+
+        let failed = VmState()
+        failed.markError("fatal boot error")
+        failed.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
+        let eResp = failed.statusResponse()
+        check(!eResp.ok && eResp.phase == "error" && eResp.error == "fatal boot error" && eResp.pubkey == nil, "late markReady must not clear terminal error state")
     }
 
     private static func runIpv4FragmentSelfTests() {

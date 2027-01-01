@@ -126,6 +126,95 @@ impl Daemon {
             self.ensure_supervisor_observer();
         }
     }
+
+    pub(super) async fn maybe_revalidate_live_guest(&self) {
+        let Some((auth, rev, prev_verified)) = self.claim_live_reverify() else { return };
+        let _guard = ReverifyGuard(&self.sandbox.state);
+        let res = match self.identity.device_key() {
+            Ok(host_key) if host_key.public() == auth.host_key => {
+                Some(super::trust::verify_guest_quic_once(host_key, &auth.udp_addr, auth.public_key).await)
+            }
+            Ok(_) => {
+                self.invalidate_all_sandbox_auth();
+                None
+            }
+            Err(_) => None,
+        };
+        self.finish_live_reverify(&auth, rev, prev_verified, res);
+    }
+
+    pub(super) fn claim_live_reverify(
+        &self,
+    ) -> Option<(super::AuthenticatedEndpoint, u64, Option<std::time::Instant>)> {
+        let mut s = self.sandbox.state.lock().unwrap();
+        let stale = s.last_live_verified.is_none_or(|t| t.elapsed() >= LIVE_REVERIFY_INTERVAL);
+        if s.reverify_in_flight || s.busy || s.live.phase != SandboxPhase::Running || !stale {
+            return None;
+        }
+        let auth = s.authenticated.clone()?;
+        s.reverify_in_flight = true;
+        Some((auth, s.lifecycle_rev, s.last_live_verified))
+    }
+
+    pub(super) fn finish_live_reverify(
+        &self,
+        expected: &super::AuthenticatedEndpoint,
+        rev: u64,
+        prev_verified: Option<std::time::Instant>,
+        res: Option<anyhow::Result<()>>,
+    ) {
+        let changed = {
+            let mut s = self.sandbox.state.lock().unwrap();
+            s.reverify_in_flight = false;
+            let same = s.authenticated.as_ref() == Some(expected)
+                && s.lifecycle_rev == rev
+                && s.last_live_verified == prev_verified;
+            match (same, res) {
+                (true, Some(Ok(()))) => {
+                    s.last_live_verified = Some(std::time::Instant::now());
+                    false
+                }
+                (true, Some(Err(err))) => {
+                    (s.authenticated, s.last_live_verified, s.verified) = (None, None, None);
+                    (s.live.phase, s.live.detail) =
+                        (SandboxPhase::Authenticating, Some(format!("sandbox guest re-verification failed: {err:#}")));
+                    s.lifecycle_rev += 1;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.sandbox.tell();
+        }
+    }
+
+    pub(super) fn invalidate_stale_guest_auth(&self, expected: &super::AuthenticatedEndpoint, err: &anyhow::Error) {
+        let changed = {
+            let mut s = self.sandbox.state.lock().unwrap();
+            if s.authenticated.as_ref() != Some(expected) {
+                false
+            } else {
+                (s.authenticated, s.last_live_verified, s.verified) = (None, None, None);
+                (s.live.phase, s.live.detail) =
+                    (SandboxPhase::Authenticating, Some(format!("sandbox guest re-verification failed: {err:#}")));
+                s.lifecycle_rev += 1;
+                true
+            }
+        };
+        if changed {
+            self.sandbox.tell();
+        }
+    }
+}
+
+const LIVE_REVERIFY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
+struct ReverifyGuard<'a>(&'a std::sync::Mutex<SandboxRuntime>);
+impl Drop for ReverifyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().reverify_in_flight = false;
+    }
 }
 
 fn failed_endpoint_key(ep: Option<&str>) -> Option<&str> {

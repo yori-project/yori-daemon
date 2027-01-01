@@ -16,7 +16,6 @@ use yori_sandbox::{
 
 const SUPERVISOR_WATCH_INTERVAL: Duration = Duration::from_secs(3);
 const INACTIVE_WATCH_POLL_STRIDE: u64 = 3;
-const LIVE_REVERIFY_INTERVAL: Duration = Duration::from_secs(15);
 
 impl Daemon {
     pub(super) fn watch_sandbox(&self, conn: &Conn) {
@@ -119,42 +118,6 @@ impl Daemon {
             }
         } else {
             self.maybe_revalidate_live_guest().await;
-        }
-    }
-
-    async fn maybe_revalidate_live_guest(&self) {
-        let candidate = {
-            let s = self.sandbox.state.lock().unwrap();
-            let stale = s.last_live_verified.is_none_or(|t| t.elapsed() >= LIVE_REVERIFY_INTERVAL);
-            if !s.busy && s.live.phase == SandboxPhase::Running && stale { s.authenticated.clone() } else { None }
-        };
-        let Some(auth) = candidate else { return };
-        let Ok(host_key) = self.identity.device_key() else { return };
-        if host_key.public() != auth.host_key {
-            self.invalidate_all_sandbox_auth();
-            return;
-        }
-        match super::trust::verify_guest_quic_once(host_key, &auth.udp_addr, auth.public_key).await {
-            Ok(()) => self.sandbox.state.lock().unwrap().last_live_verified = Some(std::time::Instant::now()),
-            Err(err) => self.invalidate_stale_guest_auth(&auth, &err),
-        }
-    }
-
-    pub(super) fn invalidate_stale_guest_auth(&self, expected: &super::AuthenticatedEndpoint, err: &anyhow::Error) {
-        let changed = {
-            let mut s = self.sandbox.state.lock().unwrap();
-            if s.authenticated.as_ref() != Some(expected) {
-                false
-            } else {
-                (s.authenticated, s.last_live_verified, s.verified) = (None, None, None);
-                (s.live.phase, s.live.detail) =
-                    (SandboxPhase::Authenticating, Some(format!("sandbox guest re-verification failed: {err:#}")));
-                s.lifecycle_rev += 1;
-                true
-            }
-        };
-        if changed {
-            self.sandbox.tell();
         }
     }
 

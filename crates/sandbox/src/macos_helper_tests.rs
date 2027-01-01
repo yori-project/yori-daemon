@@ -785,3 +785,14 @@ fn remove_disk_files_durably_deletes_disks_before_identity_allowing_crash_recove
     assert!(!gen_dir.exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn validate_startable_state_rejects_unsupported_uefi_cloud_format() {
+    let root = std::env::temp_dir().join(format!("yori-sb-uefi-reject-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("home"), None, None, Some(root.clone()), None);
+    let state = crate::ActiveState { format: crate::InstanceFormat::UefiCloud, ..Default::default() };
+    let err = crate::instance::validate_startable_state(&state, &paths).unwrap_err();
+    assert!(matches!(err, crate::SandboxError::RecoveryRequired(ref m) if m.contains("uefi-cloud")));
+    let _ = fs::remove_dir_all(&root);
+}

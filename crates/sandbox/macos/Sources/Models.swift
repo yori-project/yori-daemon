@@ -148,6 +148,7 @@ final class VmState: @unchecked Sendable {
     func markReady(pubkey: String, fingerprint: String, guestProtocol: UInt32? = nil) {
         lock.lock()
         defer { lock.unlock() }
+        guard self.phase != "stopping" && self.phase != "error" else { return }
         self.pubkey = pubkey
         self.fingerprint = fingerprint
         self.guestProtocol = guestProtocol

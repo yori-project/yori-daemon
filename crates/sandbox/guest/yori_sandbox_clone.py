@@ -237,10 +237,14 @@ def _staged_symlink_escapes(root_fd: int, rel_dir: str, link: str) -> bool:
     return False
 
 
+def _deadline_expired(deadline: float | None) -> bool:
+    return deadline is not None and time.monotonic() >= deadline
+
+
 def _walk_staged_dir(root_fd: int, dir_fd: int, rel_dir: str, deadline: float | None) -> str | None:
-    if deadline is not None and time.monotonic() >= deadline:
-        return "guest clone timed out"
     for entry in os.listdir(dir_fd):
+        if _deadline_expired(deadline):
+            return "guest clone timed out"
         rel = os.path.join(rel_dir, entry)
         st = os.lstat(entry, dir_fd=dir_fd)
         if stat.S_ISLNK(st.st_mode):
@@ -259,6 +263,8 @@ def _walk_staged_dir(root_fd: int, dir_fd: int, rel_dir: str, deadline: float | 
 
 
 def _validate_staged_tree(staging_fd: int, deadline: float | None = None) -> str | None:
+    if _deadline_expired(deadline):
+        return "guest clone timed out"
     root_fd = os.open("project", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=staging_fd)
     try:
         return _walk_staged_dir(root_fd, root_fd, "", deadline)
@@ -266,13 +272,15 @@ def _validate_staged_tree(staging_fd: int, deadline: float | None = None) -> str
         os.close(root_fd)
 
 
-def _stage_and_publish(
-    dest: str,
-    pw: pwd.struct_passwd | None,
-    method: str,
-    populate: Callable[[int], str | None],
-    deadline: float | None = None,
-) -> dict:
+def _prepare_staging_dir(parent_fd: int, staging_name: str, pw: pwd.struct_passwd | None) -> int:
+    os.mkdir(staging_name, 0o700, dir_fd=parent_fd)
+    staging_fd = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+    if pw is not None:
+        os.fchown(staging_fd, pw.pw_uid, pw.pw_gid)
+    return staging_fd
+
+
+def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, populate: Callable[[int], str | None], deadline: float | None = None) -> dict:
     parent_abs, leaf = os.path.abspath(os.path.dirname(dest)), os.path.basename(dest)
     try:
         parent_fd = _open_isolated_parent(parent_abs, pw)
@@ -285,15 +293,14 @@ def _stage_and_publish(
             return {"ok": False, "error": f"project folder already exists at {dest}"}
         except FileNotFoundError:
             pass
-        os.mkdir(staging_name, 0o700, dir_fd=parent_fd)
-        staging_fd = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
-        if pw is not None:
-            os.fchown(staging_fd, pw.pw_uid, pw.pw_gid)
+        staging_fd = _prepare_staging_dir(parent_fd, staging_name, pw)
         if err := populate(staging_fd):
             return {"ok": False, "error": err}
         if err := _validate_staged_tree(staging_fd, deadline):
             return {"ok": False, "error": err}
         _verify_parent_unchanged(parent_abs, parent_fd)
+        if _deadline_expired(deadline):
+            return {"ok": False, "error": "guest clone timed out"}
         _publish_staged_dir(staging_fd, parent_fd, leaf)
         return {"ok": True, "guest_path": dest, "method": method}
     except FileExistsError:
