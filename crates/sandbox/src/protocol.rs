@@ -22,6 +22,8 @@ pub enum ControlRequest {
         expected_generation: Option<u64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         expected_pubkey: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        git_head_ref: Option<String>,
     },
 }
 

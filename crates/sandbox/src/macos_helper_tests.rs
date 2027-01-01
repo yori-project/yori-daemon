@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::thread;
 
 #[test]
 fn bounded_stream_terminates_subprocesses_holding_stdout_and_stderr() {
@@ -350,5 +351,20 @@ fn dirty_git_repo_is_refused_instead_of_silently_omitting_local_edits() {
     let err = package_host_project(&dir_file, &repo, &staging, "repo", Duration::from_secs(10), &cancelled)
         .expect_err("dirty git repo must be refused instead of silently dropping local edits");
     assert!(err.to_string().contains("uncommitted or untracked changes"));
+
+    // Stashing changes cleans the checkout, and the bundle must NOT include `refs/stash`
+    // while preserving the checked-out branch (`feature`) even when equal to `main`.
+    for args in [&["stash", "push", "-u", "-q", "-m", "secret"][..], &["checkout", "-q", "-b", "feature"]] {
+        assert!(std::process::Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+    }
+    let packaged = package_host_project(&dir_file, &repo, &staging, "repo", Duration::from_secs(10), &cancelled)
+        .expect("clean repo after stash must package");
+    assert_eq!(packaged.git_head_ref.as_deref(), Some("refs/heads/feature"));
+    let heads = std::process::Command::new("git")
+        .args(["bundle", "list-heads", packaged.path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let heads_txt = String::from_utf8_lossy(&heads.stdout);
+    assert!(!heads_txt.contains("refs/stash"), "refs/stash must never be exported in sandbox bundles: {heads_txt}");
     let _ = fs::remove_dir_all(&root);
 }

@@ -326,6 +326,13 @@ fn paired_legacy_disk_without_seed_host_pub_requires_recovery() {
         .expect_err("paired disk without seed/host.pub must require recovery");
     assert!(matches!(err, SandboxError::RecoveryRequired(_)));
 
+    let seed = SandboxPaths::seed_dir_in(&inst);
+    fs::create_dir_all(&seed).unwrap();
+    fs::write(seed.join("host.pub"), "truncated-invalid-key\n").unwrap();
+    let bad_err = crate::image::check_image_supports_host_key(&inst, "new-host-key", "0.3.0")
+        .expect_err("truncated nonempty seed/host.pub must require recovery even on 0.3.0");
+    assert!(matches!(bad_err, SandboxError::RecoveryRequired(_)));
+
     let img_dir = root.join("img");
     fs::create_dir_all(&img_dir).unwrap();
     let (k, i, r) = (img_dir.join("vmlinux"), img_dir.join("initrd.img"), img_dir.join("rootfs.img"));

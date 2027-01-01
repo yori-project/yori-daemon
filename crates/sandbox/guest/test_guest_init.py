@@ -491,6 +491,20 @@ class StagedArchiveCloneTests(unittest.TestCase):
             ).stdout.splitlines()
             self.assertIn(non_utf8_ref, raw_refs)
 
+            # Preserves checked-out branch when multiple branches point at HEAD, and detached HEAD when "".
+            subprocess.run(["git", "-C", src, "checkout", "-q", "-b", "feature"], check=True)
+            b2 = os.path.join(tmp, "feature.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", b2, "HEAD", "--branches", "--tags"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            dest_feat = os.path.join(tmp, "cloned-feature")
+            r_feat = vsock._clone_git_bundle(b2, dest_feat, run_local, head_ref="refs/heads/feature")
+            self.assertTrue(r_feat["ok"], r_feat)
+            sym = subprocess.run(["git", "-C", dest_feat, "symbolic-ref", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(sym, "refs/heads/feature")
+            dest_det = os.path.join(tmp, "cloned-detached")
+            r_det = vsock._clone_git_bundle(b2, dest_det, run_local, head_ref="")
+            self.assertTrue(r_det["ok"], r_det)
+            self.assertNotEqual(subprocess.run(["git", "-C", dest_det, "symbolic-ref", "-q", "HEAD"]).returncode, 0)
+
             # Failing remote removal must abort publication instead of publishing broken origin.
             def fail_remote_rm(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
                 if "remote" in cmd and "remove" in cmd:

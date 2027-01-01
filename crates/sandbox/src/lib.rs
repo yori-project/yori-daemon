@@ -6,6 +6,7 @@
 //! and exposes sandbox lifecycle over `m1/sandbox.proto`.
 
 mod clone_pack;
+mod clone_stream;
 pub mod config;
 pub mod download;
 pub mod identity;

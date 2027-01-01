@@ -130,11 +130,11 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         }
     }
 
-    func cloneProject(projectName: String, bundlePath: String, isGit: Bool, expectedPubkey: String? = nil) -> GuestCloneReply {
+    func cloneProject(_ spec: CloneSpec) -> GuestCloneReply {
         guard let bridge = vsockBridge else {
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "vsock bridge unavailable")
         }
-        return bridge.cloneProject(projectName: projectName, bundlePath: bundlePath, isGit: isGit, expectedPubkey: expectedPubkey)
+        return bridge.cloneProject(spec)
     }
 
     func guestDidStop(_ virtualMachine: VZVirtualMachine) {

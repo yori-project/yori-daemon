@@ -55,8 +55,8 @@ struct YoriVmMain {
                 socketPath: spec.control_socket,
                 state: state,
                 onStop: { runnerBox.value?.requestStop() },
-                onClone: { name, path, isGit, expectedPubkey in
-                    runnerBox.value?.cloneProject(projectName: name, bundlePath: path, isGit: isGit, expectedPubkey: expectedPubkey)
+                onClone: { cloneSpec in
+                    runnerBox.value?.cloneProject(cloneSpec)
                         ?? GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "runner gone")
                 }
             )

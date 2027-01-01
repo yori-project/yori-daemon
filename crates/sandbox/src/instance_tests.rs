@@ -335,5 +335,14 @@ fn legacy_dir_without_active_generation_is_rejected_on_load_and_hides_active_dir
         matches!(ActiveState::load(&active_path), Err(SandboxError::RecoveryRequired(_))),
         "active.json with legacy_dir and active_generation=None must require recovery"
     );
+
+    // Wiping when active_generation == next_generation and gen-4 is missing must still advance next_generation >= 5.
+    let stale_counter = ActiveState { active_generation: Some(4), next_generation: 4, ..Default::default() };
+    stale_counter.save(&active_path).unwrap();
+    let mgr = crate::SandboxManager::for_host(paths);
+    mgr.wipe_stopped_generation(Some(4)).unwrap();
+    let after = ActiveState::load(&active_path).unwrap().unwrap();
+    assert_eq!(after.active_generation, None);
+    assert!(after.next_generation >= 5, "reset floor must advance past recorded active_generation");
     let _ = fs::remove_dir_all(&root);
 }

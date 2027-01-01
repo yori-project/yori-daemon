@@ -37,6 +37,15 @@ struct ControlRequest: Codable {
     let is_git: Bool?
     let expected_generation: UInt64?
     let expected_pubkey: String?
+    let git_head_ref: String?
+}
+
+struct CloneSpec: Sendable {
+    let projectName: String
+    let bundlePath: String
+    let isGit: Bool
+    let expectedPubkey: String?
+    let gitHeadRef: String?
 }
 
 struct ControlResponse: Codable {

@@ -2,14 +2,13 @@
 //! helpers shared by the macOS virtualization provider.
 
 use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
-use crate::download::{
-    ImageCacheLock, acquire_image_cache_lock, download_signed_image_locked, recover_interrupted_image_publish,
-};
+use crate::download::{ImageCacheLock, download_signed_image_locked, recover_interrupted_image_publish};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
 use crate::image::{
     BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, boot_config_hash,
     inspect_base_image, inspect_base_image_quick,
 };
+use crate::image_publish::VerifiedImageSnapshot;
 use crate::instance::ActiveState;
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
@@ -134,14 +133,28 @@ pub(crate) fn inspect_effective_base_image_quick(paths: &SandboxPaths) -> ImageS
     }
 }
 
-pub(crate) fn resolve_base_image(
-    paths: &SandboxPaths,
-    cancelled: &std::sync::atomic::AtomicBool,
+pub(crate) struct ImageResolveCtx<'a> {
+    pub paths: &'a SandboxPaths,
+    pub cache: &'a std::sync::Mutex<Option<VerifiedImageSnapshot>>,
+    pub cancelled: &'a std::sync::atomic::AtomicBool,
+}
+
+pub(crate) fn resolve_base_image_cached(
+    ctx: ImageResolveCtx<'_>,
+    preverified: Option<&BaseImageLayout>,
     on_progress: &mut dyn FnMut(SandboxProgress),
+    img_lock: &ImageCacheLock,
 ) -> Result<BaseImageLayout, SandboxError> {
-    let image_dir = paths.image_dir();
-    let img_lock = acquire_image_cache_lock(&image_dir)?;
-    resolve_base_image_locked(paths, cancelled, on_progress, &img_lock)
+    let image_dir = ctx.paths.image_dir();
+    recover_interrupted_image_publish(&image_dir, img_lock);
+    if let Some(pre) = preverified
+        && ctx.cache.lock().unwrap().as_ref().is_some_and(|snap| snap.matches_disk(pre))
+    {
+        return Ok(pre.clone());
+    }
+    let image = resolve_base_image_locked(ctx.paths, ctx.cancelled, on_progress, img_lock)?;
+    *ctx.cache.lock().unwrap() = VerifiedImageSnapshot::capture(image.clone());
+    Ok(image)
 }
 
 pub(crate) fn resolve_base_image_locked(

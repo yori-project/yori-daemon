@@ -58,8 +58,19 @@ pub fn check_image_supports_host_key(
     version: &str,
 ) -> Result<(), SandboxError> {
     let seed = SandboxPaths::seed_dir_in(instance_dir);
-    let prev_host =
+    let raw_prev =
         read_optional_seed_file(&seed.join("host.pub"))?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let prev_host = match raw_prev {
+        Some(ref s) => match crate::identity::parse_public_key(s) {
+            Ok(pk) => Some(pk.to_string()),
+            Err(_) => {
+                return Err(SandboxError::RecoveryRequired(
+                    "existing sandbox seed/host.pub contains an invalid host public key; run Reset disk to recover safely".into(),
+                ));
+            }
+        },
+        None => None,
+    };
     let paired = path_exists_or_inaccessible(&instance_dir.join("identity.json"))
         || path_exists_or_inaccessible(&instance_dir.join("state.json"));
     if paired && prev_host.is_none() {
@@ -71,11 +82,10 @@ pub fn check_image_supports_host_key(
         return Ok(());
     }
     verify_image_supports_seed_keys(&seed, version)?;
-    if prev_host.as_deref().is_some_and(|p| p != host_pubkey.trim()) {
-        Err(rotated_key_image_error(version))
-    } else {
-        Ok(())
-    }
+    let want = crate::identity::parse_public_key(host_pubkey.trim())
+        .map(|pk| pk.to_string())
+        .unwrap_or_else(|_| host_pubkey.trim().to_string());
+    if prev_host.as_deref().is_some_and(|p| p != want) { Err(rotated_key_image_error(version)) } else { Ok(()) }
 }
 
 pub(crate) fn verify_image_supports_seed_keys(seed: &Path, version: &str) -> Result<(), SandboxError> {

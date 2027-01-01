@@ -185,3 +185,54 @@ fn sync_parent_dir(path: &Path) -> Result<(), SandboxError> {
     }
     Ok(())
 }
+
+/// File metadata stamp used under [`ImageCacheLock`] to confirm a recently
+/// SHA-256-verified base image has not been replaced on disk before launch,
+/// avoiding a duplicate 1.5 GiB rootfs re-hash on unchanged cold starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedImageSnapshot {
+    pub layout: BaseImageLayout,
+    stamps: [FileStamp; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    dev: u64,
+    ino: u64,
+}
+
+impl VerifiedImageSnapshot {
+    pub(crate) fn capture(layout: BaseImageLayout) -> Option<Self> {
+        let stamps = [file_stamp(&layout.kernel)?, file_stamp(&layout.initrd)?, file_stamp(&layout.rootfs)?];
+        Some(Self { layout, stamps })
+    }
+
+    pub(crate) fn matches_disk(&self, expected: &BaseImageLayout) -> bool {
+        if &self.layout != expected {
+            return false;
+        }
+        let Some(current) = Self::capture(expected.clone()) else { return false };
+        if current.stamps != self.stamps {
+            return false;
+        }
+        let Some(dir) = expected.kernel.parent() else { return false };
+        matches!(crate::image::inspect_base_image_quick(dir), ImageStatus::Ready(q) if q == *expected)
+    }
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino())
+    };
+    #[cfg(not(unix))]
+    let (dev, ino) = (0, 0);
+    Some(FileStamp { len: meta.len(), modified: meta.modified().ok(), dev, ino })
+}

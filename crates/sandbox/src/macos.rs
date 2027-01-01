@@ -2,16 +2,17 @@
 
 use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
-use crate::download::{acquire_image_cache_lock, download_signed_image_cancellable};
+use crate::download::download_signed_image_cancellable;
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
+use crate::image_publish::VerifiedImageSnapshot;
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
 use crate::macos_helper::{SpawnedHelper, locate_helper_for, spawn_detached_helper};
 use crate::macos_locks::{VmLockState, acquire_instance_lock_in, is_vm_lock_held_in, vm_lock_state_in};
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
-    LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, prepare_launch_files,
-    reset_state_in, resolve_base_image, resolve_base_image_locked, status_for_lock_state, status_from_reply,
+    ImageResolveCtx, LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply,
+    prepare_launch_files, reset_state_in, resolve_base_image_cached, status_for_lock_state, status_from_reply,
     stop_all_generations_in, stop_supervisor_in, supervisor_matches_state, verify_running_identity,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
@@ -19,8 +20,8 @@ use crate::provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind, SandboxError,
     SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
 };
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{
     fs,
@@ -38,23 +39,21 @@ const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct MacOsVirtualizationProvider {
     paths: SandboxPaths,
     cancelled: Arc<AtomicBool>,
+    last_verified: Mutex<Option<VerifiedImageSnapshot>>,
 }
 
 impl MacOsVirtualizationProvider {
     pub fn new(paths: SandboxPaths) -> Self {
         Self::with_cancelled(paths, Arc::new(AtomicBool::new(false)))
     }
-
     pub fn with_cancelled(paths: SandboxPaths, cancelled: Arc<AtomicBool>) -> Self {
-        Self { paths, cancelled }
+        Self { paths, cancelled, last_verified: Mutex::new(None) }
     }
-
     fn check_cancelled(&self) -> Result<(), SandboxError> {
         (!self.cancelled.load(Ordering::SeqCst))
             .then_some(())
             .ok_or_else(|| SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()))
     }
-
     fn inspect_state(&self) -> Result<ActiveState, SandboxError> {
         inspect_active_state(&self.paths, is_vm_lock_held_in)
     }
@@ -76,11 +75,12 @@ impl MacOsVirtualizationProvider {
     fn prepare_launch(
         &self,
         target: LaunchTarget<'_>,
-        _preverified: Option<&BaseImageLayout>,
+        preverified: Option<&BaseImageLayout>,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<(PathBuf, PathBuf), SandboxError> {
-        let img_lock = acquire_image_cache_lock(&self.paths.image_dir())?;
-        let image = resolve_base_image_locked(&self.paths, &self.cancelled, on_progress, &img_lock)?;
+        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir())?;
+        let ctx = ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled };
+        let image = resolve_base_image_cached(ctx, preverified, on_progress, &img_lock)?;
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
@@ -239,7 +239,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     ) -> Result<Option<BaseImageLayout>, SandboxError> {
         self.require_supported()?;
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        resolve_base_image(&self.paths, &self.cancelled, on_progress).map(Some)
+        let img_lock = crate::download::acquire_image_cache_lock(&self.paths.image_dir())?;
+        let ctx = ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled };
+        resolve_base_image_cached(ctx, None, on_progress, &img_lock).map(Some)
     }
     fn start(&self, config: &SandboxConfig, host: &HostIdentity) -> Result<SandboxStatus, SandboxError> {
         self.start_prepared_with_progress(StartRequest { config, host, base_image: None }, &mut |_| {})
@@ -324,7 +326,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         let staging = dir.join("staging");
         create_private_dir(&staging)?;
 
-        let (bundle_path, is_git) = package_host_project(
+        let packaged = package_host_project(
             &source_dir,
             req.host_folder,
             &staging,
@@ -335,15 +337,16 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         // Re-verify live supervisor identity, then serialize final host-key check
         // with the control-socket handoff so `yori key --new` cannot race in between.
         if let Err(err) = verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT) {
-            let _ = fs::remove_file(&bundle_path);
+            let _ = fs::remove_file(&packaged.path);
             return Err(err);
         }
         let wire_req = ControlRequest::CloneProject {
             project_name: req.project_name.to_string(),
-            bundle_path: bundle_path.to_string_lossy().into_owned(),
-            is_git,
+            bundle_path: packaged.path.to_string_lossy().into_owned(),
+            is_git: packaged.is_git,
             expected_generation: Some(req.target.generation),
             expected_pubkey: Some(persisted.public_key),
+            git_head_ref: packaged.git_head_ref,
         };
         let reply = crate::protocol::send_request_serialized(
             &sock,
@@ -351,7 +354,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             (CONTROL_TIMEOUT, CLONE_TIMEOUT),
             before_transfer,
         );
-        let _ = fs::remove_file(&bundle_path);
+        let _ = fs::remove_file(&packaged.path);
         parse_clone_reply(reply?)
     }
 }

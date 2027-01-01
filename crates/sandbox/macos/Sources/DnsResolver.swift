@@ -30,9 +30,8 @@ final class DnsUpstream: @unchecked Sendable {
     /// worker threads retain exclusive ownership of closing their own fds.
     func cancelRevokedSockets() {
         lock.lock()
-        let snapshot = activeSockets
-        lock.unlock()
-        for entry in snapshot where filterForRevision(entry.rev) == nil {
+        defer { lock.unlock() }
+        for entry in activeSockets where filterForRevision(entry.rev) == nil {
             _ = Darwin.shutdown(entry.fd, SHUT_RDWR)
         }
     }

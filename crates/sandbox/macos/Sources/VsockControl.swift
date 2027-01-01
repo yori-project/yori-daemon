@@ -103,14 +103,14 @@ final class VsockControlChannel: @unchecked Sendable {
     /// Stream a staged git bundle or tar.gz archive in bounded 64 KiB chunks
     /// over vsock port 4711 into the guest (no full-file buffering in RAM),
     /// atomically binding the target connection to `expectedPubkey`.
-    func cloneProject(projectName: String, bundlePath: String, isGit: Bool, expectedPubkey: String? = nil) -> GuestCloneReply {
+    func cloneProject(_ spec: CloneSpec) -> GuestCloneReply {
         cloneLock.lock()
         defer { cloneLock.unlock() }
         let maxArchiveBytes: UInt64 = 2 * 1024 * 1024 * 1024
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: bundlePath),
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: spec.bundlePath),
               let fileSize = attrs[.size] as? UInt64,
               fileSize <= maxArchiveBytes,
-              let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: bundlePath)) else {
+              let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: spec.bundlePath)) else {
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "could not open staged archive (or exceeds 2 GiB limit)")
         }
         defer { try? file.close() }
@@ -125,7 +125,7 @@ final class VsockControlChannel: @unchecked Sendable {
             lock.unlock()
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "running sandbox guest image does not support bounded project cloning; run Repair image and restart sandbox")
         }
-        if let wantKey = expectedPubkey, wantKey != liveKey {
+        if let wantKey = spec.expectedPubkey, wantKey != liveKey {
             lock.unlock()
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "sandbox public key mismatch; refusing clone")
         }
@@ -137,8 +137,7 @@ final class VsockControlChannel: @unchecked Sendable {
         let streamed = streamCloneArchive(
             target: activeConn,
             file: file,
-            projectName: projectName,
-            isGit: isGit,
+            spec: spec,
             fileSize: fileSize,
             deadline: deadline
         )
@@ -158,17 +157,19 @@ final class VsockControlChannel: @unchecked Sendable {
     private func streamCloneArchive(
         target: VsockManagedConn,
         file: FileHandle,
-        projectName: String,
-        isGit: Bool,
+        spec: CloneSpec,
         fileSize: UInt64,
         deadline: Date
     ) -> Bool {
-        let headerObj: [String: Any] = [
+        var headerObj: [String: Any] = [
             "cmd": "clone_project",
-            "project_name": projectName,
-            "is_git": isGit,
+            "project_name": spec.projectName,
+            "is_git": spec.isGit,
             "size": fileSize
         ]
+        if let headRef = spec.gitHeadRef {
+            headerObj["git_head_ref"] = headRef
+        }
         guard var headerData = try? JSONSerialization.data(withJSONObject: headerObj) else {
             return false
         }

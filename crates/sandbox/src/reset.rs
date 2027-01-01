@@ -55,7 +55,16 @@ impl SandboxManager {
 
     fn advance_generation_floor(&self, state: &mut ActiveState) -> Result<(), SandboxError> {
         let gens = instance::try_find_existing_generations(&self.paths.instance_root())?;
-        let max_gen = gens.last().copied().unwrap_or(0);
+        let mut max_gen = gens.last().copied().unwrap_or(0);
+        if let Some(active_gen) = state.active_generation {
+            max_gen = max_gen.max(active_gen);
+        }
+        if let Some(LifecycleIntent::Resetting { generation, sweep_generations, .. }) = &state.intent {
+            max_gen = max_gen.max(*generation);
+            if let Some(&max_sweep) = sweep_generations.iter().max() {
+                max_gen = max_gen.max(max_sweep);
+            }
+        }
         let floor = max_gen.saturating_add(1).max(1);
         if state.next_generation < floor {
             state.next_generation = floor;

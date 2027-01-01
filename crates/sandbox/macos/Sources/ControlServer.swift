@@ -7,7 +7,7 @@ final class ControlServer: @unchecked Sendable {
     private let listenFd: Int32
     private let state: VmState
     private let onStop: @Sendable () -> Void
-    private let onClone: @Sendable (String, String, Bool, String?) -> GuestCloneReply
+    private let onClone: @Sendable (CloneSpec) -> GuestCloneReply
     private let queue = DispatchQueue(label: "yori.vm.control", attributes: .concurrent)
     private var running = true
 
@@ -15,7 +15,7 @@ final class ControlServer: @unchecked Sendable {
         socketPath: String,
         state: VmState,
         onStop: @escaping @Sendable () -> Void,
-        onClone: @escaping @Sendable (String, String, Bool, String?) -> GuestCloneReply
+        onClone: @escaping @Sendable (CloneSpec) -> GuestCloneReply
     ) throws {
         self.socketPath = socketPath
         self.state = state
@@ -154,7 +154,13 @@ final class ControlServer: @unchecked Sendable {
                     target_memory_mib: current.target_memory_mib
                 )
             }
-            let reply = onClone(name, path, req.is_git ?? true, req.expected_pubkey)
+            let reply = onClone(CloneSpec(
+                projectName: name,
+                bundlePath: path,
+                isGit: req.is_git ?? true,
+                expectedPubkey: req.expected_pubkey,
+                gitHeadRef: req.git_head_ref
+            ))
             let base = state.statusResponse()
             return ControlResponse(
                 ok: reply.ok, protocol_version: base.protocol_version, guest_protocol: base.guest_protocol, generation: base.generation, phase: base.phase, error: reply.error,

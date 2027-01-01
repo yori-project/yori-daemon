@@ -37,21 +37,15 @@ def prune_idle_udp(sel: selectors.BaseSelector, table: dict[int, tuple[socket.so
         close_udp_entry(sel, table.pop(port)[0])
 
 
-def get_or_open_udp(
-    sel: selectors.BaseSelector, table: dict[int, tuple[socket.socket, float]], lock: threading.Lock, cport: int
-) -> socket.socket | None:
+def get_or_open_udp(sel: selectors.BaseSelector, table: dict[int, tuple[socket.socket, float]], lock: threading.Lock, cport: int) -> socket.socket | None:
     now = time.monotonic()
     with lock:
         entry = table.get(cport)
-        if entry is not None:
-            table[cport] = (entry[0], now)
-            return entry[0]
+        if entry is not None: table[cport] = (entry[0], now); return entry[0]
         if len(table) >= MAX_UDP_SOCKETS: prune_idle_udp(sel, table, now)
         if len(table) >= MAX_UDP_SOCKETS: return None
-        us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        us.connect(("127.0.0.1", 4710))
-        table[cport] = (us, now)
-        sel.register(us, selectors.EVENT_READ, cport)
+        us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); us.connect(("127.0.0.1", 4710))
+        table[cport] = (us, now); sel.register(us, selectors.EVENT_READ, cport)
         return us
 
 def pump_quic_bridge(vs: socket.socket, shutdown_event: threading.Event) -> None:
@@ -95,11 +89,8 @@ def run_vsock_quic_bridge(shutdown_event: threading.Event, log: Callable[[str], 
     while not shutdown_event.is_set():
         try:
             vs = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-            vs.connect((HOST_CID, VSOCK_QUIC_PORT))
-            pump_quic_bridge(vs, shutdown_event)
-        except OSError as exc:
-            log(f"quic vsock retry: {exc}")
-            time.sleep(0.5)
+            vs.connect((HOST_CID, VSOCK_QUIC_PORT)); pump_quic_bridge(vs, shutdown_event)
+        except OSError as exc: log(f"quic vsock retry: {exc}"); time.sleep(0.5)
 
 
 def handle_sync_clock(epoch_sec: object, log: Callable[[str], None], now_fn: Callable[[], float] = time.time, set_fn: Callable[[float], None] | None = None) -> bool:
@@ -263,25 +254,35 @@ def _build_branch_updates(refs_stdout: bytes | str | None, heads_stdout: bytes |
             updates.append(b"create refs/heads/" + branch + b"\x00" + oid + b"\x00")
     return b"".join(updates)
 
-def _restore_bundle_branches(staging: str, run_as_yori: Callable, dl: float) -> str | None:
+def _restore_head_ref(staging: str, run_as_yori: Callable, dl: float, head_ref: str | None) -> str | None:
+    if head_ref is None: return None
+    if head_ref == "":
+        res = _run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "-C", staging, "checkout", "--detach", "HEAD"], dl)
+        return None if res.returncode == 0 else (_safe_text(res.stderr) or "git detach HEAD failed")
+    if isinstance(head_ref, str) and head_ref.startswith("refs/heads/") and _run_bounded(run_as_yori, ["git", "-C", staging, "show-ref", "--verify", "--quiet", head_ref], dl).returncode == 0:
+        res = _run_bounded(run_as_yori, ["git", "-C", staging, "symbolic-ref", "HEAD", head_ref], dl)
+        return None if res.returncode == 0 else (_safe_text(res.stderr) or "git symbolic-ref HEAD failed")
+    return None
+
+def _restore_bundle_branches(staging: str, run_as_yori: Callable, dl: float, head_ref: str | None = None) -> str | None:
     refs = _run_bounded(run_as_yori, ["git", "-C", staging, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", "refs/remotes/origin"], dl)
     if refs.returncode != 0: return _safe_text(refs.stderr) or "git for-each-ref failed"
     heads = _run_bounded(run_as_yori, ["git", "-C", staging, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], dl)
     if heads.returncode != 0: return _safe_text(heads.stderr) or "git heads listing failed"
-    payload = _build_branch_updates(refs.stdout, heads.stdout)
-    if payload:
+    if payload := _build_branch_updates(refs.stdout, heads.stdout):
         upd = _run_bounded(run_as_yori, ["git", "-C", staging, "update-ref", "--stdin", "-z"], dl, input_bytes=payload)
         if upd.returncode != 0: return _safe_text(upd.stderr) or "git branch restore failed"
     rem = _run_bounded(run_as_yori, ["git", "-C", staging, "remote", "remove", "origin"], dl)
-    return None if rem.returncode == 0 else (_safe_text(rem.stderr) or "git remote remove origin failed")
+    if rem.returncode != 0: return _safe_text(rem.stderr) or "git remote remove origin failed"
+    return _restore_head_ref(staging, run_as_yori, dl, head_ref)
 
-def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.struct_passwd | None = None, max_expanded: int = MAX_CLONE_BYTES, deadline: float | None = None) -> dict:
+def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, pw: pwd.struct_passwd | None = None, max_expanded: int = MAX_CLONE_BYTES, deadline: float | None = None, head_ref: str | None = None) -> dict:
     dl = deadline if deadline is not None else time.monotonic() + CLONE_DEADLINE_SECS
     def populate(staging: str) -> str | None:
         res = _run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "clone", "--no-checkout", tmp_path, staging], dl)
         if res.returncode != 0: return _safe_text(res.stderr) or "git clone failed"
         err = _checkout_git_within_budget(staging, run_as_yori, max_expanded, dl)
-        return err or _restore_bundle_branches(staging, run_as_yori, dl)
+        return err or _restore_bundle_branches(staging, run_as_yori, dl, head_ref=head_ref)
     return _stage_and_publish(dest, pw, "git", populate)
 
 def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -> dict:
@@ -293,7 +294,7 @@ def handle_clone_project(header: dict, tmp_path: str, runtime: ControlRuntime) -
     os.chmod(tmp_path, 0o644)
     dl = time.monotonic() + CLONE_DEADLINE_SECS
     if not is_git: return _unpack_project_archive(tmp_path, dest, pw, runtime.run_as_yori, deadline=dl)
-    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori, pw=pw, deadline=dl)
+    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori, pw=pw, deadline=dl, head_ref=header.get("git_head_ref"))
 
 def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -> tuple[str, bytes]:
     cache_dir = "/var/tmp/yori-clone"
