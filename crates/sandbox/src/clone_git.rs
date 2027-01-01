@@ -79,6 +79,11 @@ impl IsolatedGitDir {
 
 #[cfg(unix)]
 fn validate_source_git_dir(source_dir: &File) -> Result<(File, PathBuf, GitObjectFormat, Vec<u8>), SandboxError> {
+    ensure_entry_absent(
+        source_dir,
+        c".gitmodules",
+        "cloning a Git repository with submodules into sandbox is not supported; mount the folder instead",
+    )?;
     let git_fd = open_dir_nofollow(source_dir, c".git", ".git")?;
     let real_source = fd_real_path(source_dir)?;
     let real_git = fd_real_path(&git_fd)?;
@@ -144,7 +149,7 @@ fn populate_synthetic_git_dir(
 
 #[cfg(unix)]
 fn copy_optional_exclude(dst: &Path, git_fd: &File) -> Result<(), SandboxError> {
-    let Ok(info_fd) = open_dir_nofollow(git_fd, c"info", ".git/info") else {
+    let Some(info_fd) = open_optional_dir_nofollow(git_fd, c"info", ".git/info")? else {
         return Ok(());
     };
     if !optional_entry_is_regular(&info_fd, c"exclude", ".git/info/exclude")? {
@@ -158,22 +163,55 @@ fn copy_optional_exclude(dst: &Path, git_fd: &File) -> Result<(), SandboxError> 
 
 #[cfg(unix)]
 fn verify_git_dirs(git_fd: &File) -> Result<(), SandboxError> {
+    ensure_entry_absent(
+        git_fd,
+        c"modules",
+        "cloning a Git repository with submodules into sandbox is not supported; mount the folder instead",
+    )?;
     let objects_fd = open_dir_nofollow(git_fd, c"objects", ".git/objects")?;
     let _refs_fd = open_dir_nofollow(git_fd, c"refs", ".git/refs")?;
-    if let Ok(info_fd) = open_dir_nofollow(&objects_fd, c"info", ".git/objects/info") {
-        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-        use std::os::unix::io::AsRawFd;
-        // SAFETY: `info_fd` is a valid directory fd and `c"alternates"` is NUL-terminated.
-        let rc = unsafe {
-            libc::fstatat(info_fd.as_raw_fd(), c"alternates".as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW)
-        };
-        if rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT) {
-            return Err(SandboxError::Config(
-                "cloning a Git repository with object alternates into sandbox is not supported; mount the folder instead".into(),
-            ));
-        }
+    if let Some(info_fd) = open_optional_dir_nofollow(&objects_fd, c"info", ".git/objects/info")? {
+        ensure_entry_absent(
+            &info_fd,
+            c"alternates",
+            "cloning a Git repository with object alternates into sandbox is not supported; mount the folder instead",
+        )?;
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn ensure_entry_absent(parent: &File, name: &std::ffi::CStr, message: &str) -> Result<(), SandboxError> {
+    use std::os::unix::io::AsRawFd;
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
+    let rc = unsafe { libc::fstatat(parent.as_raw_fd(), name.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
+    if rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT) {
+        return Err(SandboxError::Config(message.into()));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open_optional_dir_nofollow(parent: &File, name: &std::ffi::CStr, label: &str) -> Result<Option<File>, SandboxError> {
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ENOENT) {
+            return Ok(None);
+        }
+        return Err(SandboxError::Config(format!("invalid or unsupported {label}: {err}")));
+    }
+    // SAFETY: `fd` is a newly opened owned file descriptor.
+    Ok(Some(unsafe { File::from_raw_fd(fd) }))
 }
 
 #[cfg(unix)]
@@ -215,9 +253,16 @@ fn read_regular_nofollow(
     label: &str,
 ) -> Result<Vec<u8>, SandboxError> {
     use std::os::unix::io::{AsRawFd, FromRawFd};
+    // Open non-blocking so a hostile FIFO at `.git/config` or `.git/HEAD`
+    // cannot stall the daemon worker before the `S_IFREG` check below.
     // SAFETY: `parent` is a valid directory fd and `name` is NUL-terminated.
-    let fd =
-        unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
     if fd < 0 {
         return Err(SandboxError::Config(format!("open {label}: {}", std::io::Error::last_os_error())));
     }

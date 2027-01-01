@@ -242,12 +242,13 @@ fn ensure_unsealed_daemon(me: &Weak<Daemon>) -> Result<Arc<Daemon>> {
 }
 
 fn ensure_generation_for_mount(mgr: &SandboxManager, expected: Option<u64>) -> Result<()> {
-    let Some(want) = expected else { return Ok(()) };
     let active = mgr.inspect_active_state()?;
     if matches!(active.intent, Some(yori_sandbox::LifecycleIntent::Resetting { .. })) {
         anyhow::bail!("sandbox reset is in progress; wait for reset to finish before mounting");
     }
-    if active.active_generation.unwrap_or(0) != want {
+    if let Some(want) = expected
+        && active.active_generation.unwrap_or(0) != want
+    {
         anyhow::bail!("sandbox generation changed; refresh and retry mounting");
     }
     Ok(())

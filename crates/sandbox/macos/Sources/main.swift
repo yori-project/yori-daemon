@@ -20,6 +20,7 @@ struct YoriVmMain {
             fputs("usage: yori-vm run --launch <launch.json> | yori-vm self-test\n", stderr)
             exit(2)
         }
+        raiseSoftNofileLimit()
         let launchPath = args[3]
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: launchPath)),
               let spec = try? JSONDecoder().decode(LaunchSpec.self, from: data) else {
@@ -70,6 +71,16 @@ struct YoriVmMain {
             fputs("yori-vm: \(error.localizedDescription)\n", stderr)
             serverBox.value?.stop()
             exit(1)
+        }
+    }
+
+    private static func raiseSoftNofileLimit() {
+        var lim = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &lim) == 0 else { return }
+        let target: rlim_t = min(lim.rlim_max, 4096)
+        if lim.rlim_cur < target {
+            lim.rlim_cur = target
+            _ = setrlimit(RLIMIT_NOFILE, &lim)
         }
     }
 
@@ -198,6 +209,9 @@ struct YoriVmMain {
         check(IpFilter.parseRoutedSubnets(netstatOutput: truncatedRow, vpnInterfaces: ["utun4"]) == nil, "truncated route row missing Netif must fail closed")
 
         check(DnsProxy.maxUdpReplyBytes == 1472, "UDP DNS truncation threshold must fit 1500-byte NIC MTU")
+        check(UdpNat.flowBudget(softNofileLimit: 256) == 48, "256-FD soft limit must reserve headroom below 256")
+        check(UdpNat.flowBudget(softNofileLimit: 4096) == 128, "high FD soft limit must cap UDP flows at 128")
+        check(UdpNat.flowBudget(softNofileLimit: 128) == 8, "very low FD soft limit must still clamp safely")
         let dnsSynAck = TcpWire.buildSynAckSegment(
             endpoints: TcpSegmentEndpoints(srcIp: LanFilterNet.gatewayIp, dstIp: LanFilterNet.guestIp, srcPort: 53, dstPort: 50001),
             seq: 100, ack: 200, mss: 1440, windowScale: nil, window: UInt16(DnsProxy.maxTcpIncomingBytes)

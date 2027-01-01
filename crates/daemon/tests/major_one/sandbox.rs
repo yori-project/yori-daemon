@@ -398,10 +398,13 @@ async fn add_mount_validates_expected_generation() {
     )
     .unwrap();
     let proj2 = Scratch::new();
-    let during_reset =
-        ask(&mut owner, Ask::AddMount { host_path: proj2.0.display().to_string(), expected_generation: Some(1) }).await;
-    assert!(
-        matches!(during_reset, ServerMsg::Error { ref message, .. } if message.contains("reset is in progress")),
-        "expected reset-in-progress error, got {during_reset:?}"
-    );
+    for expected in [Some(1), None] {
+        let during_reset =
+            ask(&mut owner, Ask::AddMount { host_path: proj2.0.display().to_string(), expected_generation: expected })
+                .await;
+        assert!(
+            matches!(during_reset, ServerMsg::Error { ref message, .. } if message.contains("reset is in progress")),
+            "expected reset-in-progress error for expected_generation={expected:?}, got {during_reset:?}"
+        );
+    }
 }

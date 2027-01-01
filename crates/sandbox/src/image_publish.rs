@@ -3,8 +3,8 @@
 use crate::config::SandboxPaths;
 use crate::download::download_signed_image_locked;
 use crate::image::{
-    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageStatus, allow_unsigned_dev_images,
-    base_image_is_current, inspect_base_image,
+    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageStatus, VerifiedImageSnapshot,
+    allow_unsigned_dev_images, base_image_is_current, inspect_base_image,
 };
 use crate::provider::{SandboxError, SandboxProgress};
 use std::fs::{self, File, OpenOptions};
@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const STAGING_PREFIX: &str = ".staging-image-";
+const STAGING_OWNER_MARKER: &str = ".yori-image-staging";
 const IMAGE_LOCK_POLL: Duration = Duration::from_millis(50);
 const IMAGE_LOCK_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -184,9 +185,11 @@ fn same_parent_dir(a: &Path, b: &Path) -> bool {
     pa == pb || matches!((fs::canonicalize(pa), fs::canonicalize(pb)), (Ok(ca), Ok(cb)) if ca == cb)
 }
 
-/// Create a new exclusive staging directory under `parent` without ever
-/// deleting or reusing an existing directory owned by something else.
-pub(crate) fn create_unique_staging_dir(parent: &Path, _lock: &ImageCacheLock) -> Result<PathBuf, SandboxError> {
+/// Create a new exclusive staging directory under `image_dir`'s parent marked as
+/// owned by `image_dir` so crash recovery never deletes unrelated directories.
+pub(crate) fn create_unique_staging_dir(image_dir: &Path, _lock: &ImageCacheLock) -> Result<PathBuf, SandboxError> {
+    let parent = image_dir.parent().unwrap_or(image_dir);
+    let owner = expected_staging_owner(image_dir);
     let pid = std::process::id();
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     for attempt in 0u32..1024 {
@@ -198,7 +201,13 @@ pub(crate) fn create_unique_staging_dir(parent: &Path, _lock: &ImageCacheLock) -
             builder.mode(0o700);
         }
         match builder.create(&candidate) {
-            Ok(()) => return Ok(candidate),
+            Ok(()) => {
+                fs::write(candidate.join(STAGING_OWNER_MARKER), owner.as_bytes()).map_err(|e| {
+                    let _ = fs::remove_dir_all(&candidate);
+                    SandboxError::Io(format!("write staging marker {}: {e}", candidate.display()))
+                })?;
+                return Ok(candidate);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(SandboxError::Io(format!("create staging dir {}: {e}", candidate.display()))),
         }
@@ -206,24 +215,32 @@ pub(crate) fn create_unique_staging_dir(parent: &Path, _lock: &ImageCacheLock) -
     Err(SandboxError::Io("exhausted unique staging directory names".into()))
 }
 
+fn expected_staging_owner(image_dir: &Path) -> String {
+    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
+    format!("yori-image-target:{name}\n")
+}
+
 /// Verify `dir` (if present) is a regular directory containing only known Yori
 /// base-image regular files so we never overwrite or delete custom user data.
 pub(crate) fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
-    if !image_dir.exists() {
+    ensure_known_image_files(image_dir, false)
+}
+
+fn ensure_known_image_files(dir: &Path, allow_staging_marker: bool) -> Result<(), SandboxError> {
+    if !dir.exists() {
         return Ok(());
     }
-    if !image_dir.is_dir() {
-        return Err(SandboxError::Config(format!("image target {} is not a directory", image_dir.display())));
+    if !dir.is_dir() {
+        return Err(SandboxError::Config(format!("image target {} is not a directory", dir.display())));
     }
-    let known = [IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, "vmlinux", "initrd.img", "rootfs.img"];
-    for entry in fs::read_dir(image_dir).map_err(|e| SandboxError::Io(format!("read {}: {e}", image_dir.display())))? {
-        let entry = entry.map_err(|e| SandboxError::Io(format!("read {}: {e}", image_dir.display())))?;
+    for entry in fs::read_dir(dir).map_err(|e| SandboxError::Io(format!("read {}: {e}", dir.display())))? {
+        let entry = entry.map_err(|e| SandboxError::Io(format!("read {}: {e}", dir.display())))?;
         let name = entry.file_name();
         let ft = entry.file_type().map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
-        if !known.iter().any(|k| name == *k) || !ft.is_file() {
+        if !is_allowed_image_entry(&name, allow_staging_marker) || !ft.is_file() {
             return Err(SandboxError::Config(format!(
                 "refusing to overwrite custom image directory {} containing unexpected entry '{}'",
-                image_dir.display(),
+                dir.display(),
                 name.to_string_lossy()
             )));
         }
@@ -231,10 +248,15 @@ pub(crate) fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxEr
     Ok(())
 }
 
+fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_staging_marker: bool) -> bool {
+    const KNOWN: [&str; 5] = [IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, "vmlinux", "initrd.img", "rootfs.img"];
+    KNOWN.iter().any(|k| name == *k) || (allow_staging_marker && name == STAGING_OWNER_MARKER)
+}
+
 /// Restore a verified base image directory if a previous repair crashed between
 /// moving the old image to `<name>.yori-prev` and renaming staging into place,
-/// and reclaim verified abandoned `.staging-image-*` directories while holding
-/// the image-cache lock.
+/// and reclaim verified abandoned `.staging-image-*` directories owned by this
+/// image target while holding the image-cache lock.
 pub(crate) fn recover_interrupted_image_publish(image_dir: &Path, _lock: &ImageCacheLock) {
     restore_interrupted_backup(image_dir);
     cleanup_abandoned_staging_dirs(image_dir, None);
@@ -253,15 +275,32 @@ fn restore_interrupted_backup(image_dir: &Path) {
 fn cleanup_abandoned_staging_dirs(image_dir: &Path, keep: Option<&Path>) {
     let Some(parent) = image_dir.parent() else { return };
     let Ok(entries) = fs::read_dir(parent) else { return };
+    let owner = expected_staging_owner(image_dir);
+    let canon_target = fs::canonicalize(image_dir).ok();
     for entry in entries.flatten() {
         let path = entry.path();
-        if keep == Some(path.as_path()) || !is_staging_dir_name(&entry.file_name()) {
+        if path == image_dir
+            || keep == Some(path.as_path())
+            || canon_target.as_ref().is_some_and(|t| fs::canonicalize(&path).ok().as_ref() == Some(t))
+            || !is_staging_dir_name(&entry.file_name())
+        {
             continue;
         }
-        if entry.file_type().is_ok_and(|ft| ft.is_dir()) && ensure_safe_image_target(&path).is_ok() {
+        if is_owned_abandoned_staging_dir(&entry, &path, &owner) {
             let _ = fs::remove_dir_all(&path);
         }
     }
+}
+
+fn is_owned_abandoned_staging_dir(entry: &fs::DirEntry, path: &Path, expected_owner: &str) -> bool {
+    if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+        return false;
+    }
+    let marker = path.join(STAGING_OWNER_MARKER);
+    let Ok(meta) = fs::symlink_metadata(&marker) else { return false };
+    meta.is_file()
+        && fs::read_to_string(&marker).is_ok_and(|s| s == expected_owner)
+        && ensure_known_image_files(path, true).is_ok()
 }
 
 fn is_staging_dir_name(name: &std::ffi::OsStr) -> bool {
@@ -281,6 +320,7 @@ pub(crate) fn publish_staging_dir(
     _lock: &ImageCacheLock,
 ) -> Result<BaseImageLayout, SandboxError> {
     restore_interrupted_backup(image_dir);
+    let _ = fs::remove_file(staging.join(STAGING_OWNER_MARKER));
     let backup = image_backup_path(image_dir);
     let had_existing = move_existing_image_to_backup(image_dir, &backup)?;
     if let Err(e) = fs::rename(staging, image_dir) {
@@ -330,55 +370,4 @@ fn sync_parent_dir(path: &Path) -> Result<(), SandboxError> {
         crate::config::sync_dir(parent)?;
     }
     Ok(())
-}
-
-/// File metadata stamp used under [`ImageCacheLock`] to confirm a recently
-/// SHA-256-verified base image has not been replaced on disk before launch,
-/// avoiding a duplicate 1.5 GiB rootfs re-hash on unchanged cold starts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct VerifiedImageSnapshot {
-    pub layout: BaseImageLayout,
-    stamps: [FileStamp; 3],
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FileStamp {
-    len: u64,
-    modified: Option<SystemTime>,
-    dev: u64,
-    ino: u64,
-}
-
-impl VerifiedImageSnapshot {
-    pub(crate) fn capture(layout: BaseImageLayout) -> Option<Self> {
-        let stamps = [file_stamp(&layout.kernel)?, file_stamp(&layout.initrd)?, file_stamp(&layout.rootfs)?];
-        Some(Self { layout, stamps })
-    }
-
-    pub(crate) fn matches_disk(&self, expected: &BaseImageLayout) -> bool {
-        if &self.layout != expected {
-            return false;
-        }
-        let Some(current) = Self::capture(expected.clone()) else { return false };
-        if current.stamps != self.stamps {
-            return false;
-        }
-        let Some(dir) = expected.kernel.parent() else { return false };
-        matches!(crate::image::inspect_base_image_quick(dir), ImageStatus::Ready(q) if q == *expected)
-    }
-}
-
-fn file_stamp(path: &Path) -> Option<FileStamp> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    #[cfg(unix)]
-    let (dev, ino) = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    };
-    #[cfg(not(unix))]
-    let (dev, ino) = (0, 0);
-    Some(FileStamp { len: meta.len(), modified: meta.modified().ok(), dev, ino })
 }

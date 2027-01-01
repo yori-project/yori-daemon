@@ -29,20 +29,7 @@ final class LanFilterNet: @unchecked Sendable {
     private var routeTimer: DispatchSourceTimer?
     private var tcpNat: TcpNat!
     private var dnsProxy: DnsProxy!
-    private var udpFlows: [UdpKey: UdpFlow] = [:]
-
-    private struct UdpKey: Hashable {
-        let guestPort: UInt16
-        let dstIp: UInt32
-        let dstPort: UInt16
-    }
-
-    private final class UdpFlow {
-        let fd: Int32
-        var source: DispatchSourceRead?
-        var lastSeen = Date()
-        init(fd: Int32) { self.fd = fd }
-    }
+    private var udpNat: UdpNat!
 
     init() throws {
         var pair: [Int32] = [-1, -1]
@@ -76,6 +63,9 @@ final class LanFilterNet: @unchecked Sendable {
                 self?.sendIpv4(srcIp: srcIp, dstIp: dstIp, proto: proto, payload: seg) ?? false
             }
         )
+        self.udpNat = UdpNat(queue: queue) { [weak self] srcIp, srcPort, dstPort, body in
+            self?.sendUdp(srcIp: srcIp, dstIp: Self.guestIp, srcPort: srcPort, dstPort: dstPort, body: body)
+        }
         pathMonitor.pathUpdateHandler = { [weak self] _ in
             self?.refreshFilter()
         }
@@ -94,7 +84,7 @@ final class LanFilterNet: @unchecked Sendable {
             routeTimer?.cancel(); routeTimer = nil
             tcpNat.shutdownAll()
             dnsProxy.revokeAllTcpSessions()
-            closeUdpFlows { _, _ in true }
+            udpNat.shutdownAll()
             if let src = readSource { readSource = nil; src.cancel() } else { Darwin.close(hostFd) }
         }
     }
@@ -112,7 +102,7 @@ final class LanFilterNet: @unchecked Sendable {
         filterLock.unlock()
         guard !unchanged else { return }
         tcpNat.revokeBlockedFlows(using: next)
-        revokeBlockedUdpFlows(using: next)
+        udpNat.revokeBlocked(using: next)
         dnsProxy.revokeAllTcpSessions()
     }
 
@@ -251,7 +241,7 @@ final class LanFilterNet: @unchecked Sendable {
             return
         }
         if filter.isBlocked(dstIp) { return }
-        forwardUdp(guestPort: srcPort, dstIp: dstIp, dstPort: dstPort, body: body)
+        udpNat.forward(guestPort: srcPort, dstIp: dstIp, dstPort: dstPort, body: body)
     }
 
     private func handleDhcp(_ req: [UInt8]) {
@@ -299,72 +289,6 @@ final class LanFilterNet: @unchecked Sendable {
     private func filterIfRevisionMatches(_ expected: UInt64) -> IpFilter? {
         filterLock.lock(); defer { filterLock.unlock() }
         return (filterRevision == expected) ? filter : nil
-    }
-
-    private func forwardUdp(guestPort: UInt16, dstIp: UInt32, dstPort: UInt16, body: [UInt8]) {
-        let key = UdpKey(guestPort: guestPort, dstIp: dstIp, dstPort: dstPort)
-        let flow: UdpFlow
-        if let existing = udpFlows[key] {
-            flow = existing
-            flow.lastSeen = Date()
-        } else {
-            if udpFlows.count >= 256 { pruneStaleUdp() }
-            guard udpFlows.count < 256 else { return }
-            let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
-            guard fd >= 0 else { return }
-            let flags = fcntl(fd, F_GETFL, 0)
-            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
-            var peerAddr = sockaddr_in()
-            peerAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            peerAddr.sin_family = sa_family_t(AF_INET)
-            peerAddr.sin_port = dstPort.bigEndian
-            peerAddr.sin_addr = in_addr(s_addr: dstIp.bigEndian)
-            // Connect the UDP socket to the validated destination so the kernel
-            // drops any datagrams from unrelated or blocked peers.
-            let connected = withUnsafePointer(to: &peerAddr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
-            }
-            guard connected == 0 else {
-                Darwin.close(fd)
-                return
-            }
-            let created = UdpFlow(fd: fd)
-            let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-            let closeFd = fd
-            src.setCancelHandler { Darwin.close(closeFd) }
-            created.source = src
-            src.setEventHandler { [weak self] in
-                guard let self else { return }
-                var buf = [UInt8](repeating: 0, count: 65_507)
-                let n = Darwin.recv(fd, &buf, buf.count, 0)
-                if n > 0 {
-                    created.lastSeen = Date()
-                    self.sendUdp(srcIp: dstIp, dstIp: Self.guestIp, srcPort: dstPort, dstPort: guestPort, body: Array(buf[0..<n]))
-                }
-            }
-            src.resume()
-            udpFlows[key] = created
-            flow = created
-        }
-        _ = Darwin.send(flow.fd, body, body.count, 0)
-    }
-
-    private func revokeBlockedUdpFlows(using activeFilter: IpFilter) {
-        closeUdpFlows { k, _ in activeFilter.isBlocked(k.dstIp) }
-    }
-
-    private func pruneStaleUdp() {
-        let cutoff = Date().addingTimeInterval(-60)
-        closeUdpFlows { _, v in v.lastSeen < cutoff }
-    }
-
-    private func closeUdpFlows(where predicate: (UdpKey, UdpFlow) -> Bool) {
-        for (k, v) in udpFlows where predicate(k, v) {
-            udpFlows.removeValue(forKey: k)
-            if let src = v.source { src.cancel() } else { Darwin.close(v.fd) }
-        }
     }
 
     private func sendUdp(srcIp: UInt32, dstIp: UInt32, srcPort: UInt16, dstPort: UInt16, body: [UInt8]) {

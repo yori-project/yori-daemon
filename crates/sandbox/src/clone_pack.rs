@@ -170,7 +170,7 @@ fn reject_dirty_git_worktree(
     let status_out = isolated.status_probe_path();
     let mut cmd = Command::new("git");
     configure_isolated_git_cmd(&mut cmd, isolated.path());
-    cmd.args(["--work-tree=.", "status", "--porcelain", "--untracked-files=normal"]);
+    cmd.args(["--work-tree=.", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all"]);
     let bounds = StreamBounds { limit: 64 * 1024, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
     let run = stream_command_bounded(&mut cmd, Some(source_dir), status_out, bounds);
     let dirty = match run {

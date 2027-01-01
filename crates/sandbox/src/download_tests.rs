@@ -36,13 +36,16 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
     let root = std::env::temp_dir().join(format!("yori-sb-dl-reclaim-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let image_dir = root.join("image");
-    let abandoned = root.join(".staging-image-99999-12345-0");
+    let foreign_staging = root.join(".staging-image-99999-12345-0");
+    let other_target = root.join(".staging-image-88888-12345-0");
     let custom = root.join(format!(".staging-image-{}", std::process::id()));
     let outside = root.join("outside");
-    fs::create_dir_all(&abandoned).unwrap();
-    fs::create_dir_all(&custom).unwrap();
-    fs::create_dir_all(&outside).unwrap();
-    fs::write(abandoned.join("rootfs.img"), b"partial").unwrap();
+    for d in [&foreign_staging, &other_target, &custom, &outside] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(foreign_staging.join("rootfs.img"), b"unrelated-build").unwrap();
+    fs::write(other_target.join("rootfs.img"), b"other-cache").unwrap();
+    fs::write(other_target.join(".yori-image-staging"), b"yori-image-target:other\n").unwrap();
     fs::write(custom.join("keep.txt"), b"user file").unwrap();
     fs::write(outside.join("rootfs.img"), b"keep outside").unwrap();
     #[cfg(unix)]
@@ -50,12 +53,25 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
 
     let never = AtomicBool::new(false);
     let lock = acquire_image_cache_lock(&image_dir, &never).unwrap();
+    let owned_abandoned = create_unique_staging_dir(&image_dir, &lock).unwrap();
+    fs::write(owned_abandoned.join("rootfs.img"), b"partial").unwrap();
+
     recover_interrupted_image_publish(&image_dir, &lock);
-    assert!(!abandoned.exists(), "abandoned verified staging dir must be reclaimed");
+    assert!(!owned_abandoned.exists(), "daemon-owned abandoned staging dir must be reclaimed");
+    assert!(foreign_staging.join("rootfs.img").is_file(), "unmarked sibling staging dir must be preserved");
+    assert!(other_target.join("rootfs.img").is_file(), "staging dir owned by another target must be preserved");
     assert!(custom.join("keep.txt").is_file(), "staging dir with unrelated file must be preserved");
     assert!(outside.join("rootfs.img").is_file(), "symlink target must not be deleted");
 
-    let unique = create_unique_staging_dir(&root, &lock).unwrap();
+    // Even if `image_dir` itself matches the staging naming pattern, recovery must never delete it.
+    let named_like_staging = root.join(".staging-image-42");
+    fs::create_dir_all(&named_like_staging).unwrap();
+    fs::write(named_like_staging.join(".yori-image-staging"), b"yori-image-target:.staging-image-42\n").unwrap();
+    fs::write(named_like_staging.join("rootfs.img"), b"live").unwrap();
+    recover_interrupted_image_publish(&named_like_staging, &lock);
+    assert!(named_like_staging.join("rootfs.img").is_file(), "configured target itself must never be deleted");
+
+    let unique = create_unique_staging_dir(&image_dir, &lock).unwrap();
     assert_ne!(unique, custom, "unique staging dir must never collide with or delete pre-existing custom dir");
     assert!(custom.join("keep.txt").is_file());
     let _ = fs::remove_dir_all(&root);

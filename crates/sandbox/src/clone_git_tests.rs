@@ -79,3 +79,52 @@ fn git_clone_packaging_never_executes_repo_configured_filters_or_fsmonitor() {
     assert!(packaged.is_git && packaged.path.is_file() && !marker.exists(), "repo-configured filters must never run");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn git_clone_rejects_fifo_metadata_symlinked_objects_info_and_submodules() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-git-hardening-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (repo, staging, ext_info) = (root.join("repo"), root.join("staging"), root.join("ext-info"));
+    for d in [&repo, &staging, &ext_info] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let git = |args: &[&str]| assert!(Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+    for a in [&["init", "-q"][..], &["config", "user.name", "T"], &["config", "user.email", "t@e.test"]] {
+        git(a);
+    }
+    fs::write(repo.join("a.txt"), "ok\n").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let canon = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canon).unwrap();
+    let never = Arc::new(AtomicBool::new(false));
+
+    // 1. Symlinked `.git/objects/info` must fail closed instead of skipping alternates checks.
+    fs::write(ext_info.join("alternates"), "/tmp/other\n").unwrap();
+    let obj_info = repo.join(".git/objects/info");
+    let _ = fs::remove_dir_all(&obj_info);
+    std::os::unix::fs::symlink(&ext_info, &obj_info).unwrap();
+    assert!(package_host_project(&dir_fd, &canon, &staging, "repo", Duration::from_secs(5), &never).is_err());
+    fs::remove_file(&obj_info).unwrap();
+
+    // 2. Repository with `.gitmodules` (or `.git/modules`) must be rejected.
+    fs::write(repo.join(".gitmodules"), "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n").unwrap();
+    let sub_err = package_host_project(&dir_fd, &canon, &staging, "repo", Duration::from_secs(5), &never)
+        .expect_err("repo with submodules must be rejected");
+    assert!(sub_err.to_string().contains("submodules"), "unexpected error: {sub_err}");
+    fs::remove_file(repo.join(".gitmodules")).unwrap();
+
+    // 3. FIFO at `.git/config` must be rejected immediately without blocking.
+    let cfg_path = repo.join(".git/config");
+    fs::remove_file(&cfg_path).unwrap();
+    let cpath = CString::new(cfg_path.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+    let started = std::time::Instant::now();
+    let fifo_err = package_host_project(&dir_fd, &canon, &staging, "repo", Duration::from_secs(5), &never)
+        .expect_err("FIFO at .git/config must fail immediately");
+    assert!(fifo_err.to_string().contains("regular file"), "unexpected error: {fifo_err}");
+    assert!(started.elapsed() < Duration::from_secs(2), "FIFO open must never block");
+    let _ = fs::remove_dir_all(&root);
+}

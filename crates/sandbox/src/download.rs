@@ -94,8 +94,7 @@ pub(crate) fn download_signed_image_locked(
     let verified = fetch_verified_manifest(&agent, base, cancelled)?;
     check_cancelled(cancelled)?;
 
-    let parent = image_dir.parent().unwrap_or(image_dir);
-    let staging = create_unique_staging_dir(parent, lock)?;
+    let staging = create_unique_staging_dir(image_dir, lock)?;
 
     let mut ctx = DownloadCtx { agent: &agent, base, cancelled, on_progress };
     let res = stage_and_publish(&mut ctx, &verified, &staging, image_dir, lock);
