@@ -166,18 +166,35 @@ impl MacOsVirtualizationProvider {
         }
         status_for_lock_state(dir, vm_lock_state_in(dir))
     }
-    fn stopped_state_status(&self, state: &ActiveState) -> SandboxStatus {
-        if let Err(e) = crate::instance::validate_startable_state(state, &self.paths) {
-            return match e {
-                SandboxError::RecoveryRequired(why) => SandboxStatus::with_phase(SandboxPhase::RecoveryRequired, why),
-                other => SandboxStatus::error(other.to_string()),
-            };
-        }
+    fn stopped_state_status(&self) -> SandboxStatus {
         match inspect_effective_base_image_quick(&self.paths) {
             ImageStatus::Ready(_) => SandboxStatus::off(),
             ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
             ImageStatus::Corrupt(why) => SandboxStatus::error(why),
         }
+    }
+    pub(crate) fn status_for_state(&self, state: &ActiveState) -> SandboxStatus {
+        if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
+            let mut st = SandboxStatus::with_phase(SandboxPhase::IdentityMismatch, why);
+            if let Some(dir) = state.active_dir(&self.paths) {
+                attach_live_policy(&self.paths, &dir, state, CONTROL_TIMEOUT, &mut st);
+            }
+            return st;
+        }
+        if let Err(err) = crate::instance::validate_startable_state(state, &self.paths) {
+            let mut st = match err {
+                SandboxError::RecoveryRequired(why) => SandboxStatus::with_phase(SandboxPhase::RecoveryRequired, why),
+                other => SandboxStatus::error(other.to_string()),
+            };
+            if let Some(dir) = state.active_dir(&self.paths) {
+                attach_live_policy(&self.paths, &dir, state, CONTROL_TIMEOUT, &mut st);
+            }
+            return st;
+        }
+        if let Some(status) = state.active_dir(&self.paths).and_then(|d| self.active_dir_status(&d, state)) {
+            return status;
+        }
+        self.stopped_state_status()
     }
     fn require_supported(&self) -> Result<(), SandboxError> {
         crate::macos_host::host_unsupported_reason().map_or(Ok(()), |why| Err(SandboxError::UnsupportedPlatform(why)))
@@ -234,17 +251,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             }
             Err(e) => return SandboxStatus::error(e.to_string()),
         };
-        if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
-            let mut st = SandboxStatus::with_phase(SandboxPhase::IdentityMismatch, why);
-            if let Some(dir) = state.active_dir(&self.paths) {
-                attach_live_policy(&self.paths, &dir, &state, CONTROL_TIMEOUT, &mut st);
-            }
-            return st;
-        }
-        if let Some(status) = state.active_dir(&self.paths).and_then(|d| self.active_dir_status(&d, &state)) {
-            return status;
-        }
-        self.stopped_state_status(&state)
+        self.status_for_state(&state)
     }
 
     fn has_live_supervisor(&self) -> bool {
@@ -310,8 +317,10 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         crate::reset_fs::ensure_unredirected_native_root(&self.paths)?;
         let _lock = self.instance_lock()?;
         match self.inspect_state() {
-            Ok(state) => stop_state_supervisors(&self.paths, &state, CONTROL_TIMEOUT).map(|()| SandboxStatus::off()),
-            Err(SandboxError::RecoveryRequired(_) | SandboxError::Config(_)) => {
+            Ok(state) if crate::instance::validate_startable_state(&state, &self.paths).is_ok() => {
+                stop_state_supervisors(&self.paths, &state, CONTROL_TIMEOUT).map(|()| SandboxStatus::off())
+            }
+            Ok(_) | Err(SandboxError::RecoveryRequired(_) | SandboxError::Config(_)) => {
                 stop_all_generations_in(&self.paths, CONTROL_TIMEOUT).map(|()| SandboxStatus::off())
             }
             Err(err) => Err(err),

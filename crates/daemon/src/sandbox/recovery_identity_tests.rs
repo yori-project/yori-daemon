@@ -1980,6 +1980,15 @@ async fn restart_rejects_unwritable_symlink_config_omitting_network_before_stopp
     let err = daemon.do_sandbox_restart().await.expect_err("symlinked config requiring persist must fail");
     assert!(err.to_string().contains("symlink"), "unexpected error: {err:#}");
     assert!(!stopped.load(Ordering::SeqCst), "restart must fail before stopping the running VM");
+
+    // Also reject a symlinked config with an explicit network when enabled = false (patch_sandbox_enabled would fail after restart).
+    std::fs::write(&external, "enabled = false\nnetwork = \"offline\"\n").unwrap();
+    let err2 = daemon
+        .do_sandbox_restart()
+        .await
+        .expect_err("symlinked config with enabled = false must fail before stopping VM");
+    assert!(err2.to_string().contains("symlink"), "unexpected error: {err2:#}");
+    assert!(!stopped.load(Ordering::SeqCst), "restart must fail before stopping the running VM when enabled=false");
     let _ = std::fs::remove_dir_all(&root);
 }
 

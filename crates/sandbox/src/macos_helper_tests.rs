@@ -833,3 +833,42 @@ fn bounded_stream_aborts_when_descendant_keeps_only_stderr_open() {
     assert!(err.to_string().contains("timed out"), "unexpected error: {err}");
     assert!(t0.elapsed() < Duration::from_secs(3), "stderr join hung waiting on descendant: {:?}", t0.elapsed());
 }
+
+#[cfg(unix)]
+#[test]
+fn status_for_state_reports_recovery_required_with_live_policy_when_stale_newer_gen_exists() {
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+    let root = std::env::temp_dir().join(format!("yori-sb-live-rec-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("home"), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    let gen2 = paths.generation_dir(2);
+    fs::create_dir_all(&gen1).unwrap();
+    fs::create_dir_all(&gen2).unwrap();
+    fs::write(crate::SandboxPaths::disk_image_in(&gen1), b"disk1").unwrap();
+    fs::write(crate::SandboxPaths::disk_image_in(&gen2), b"disk2").unwrap();
+    let _vm_lock = crate::reset_fs::acquire_idle_vm_lock(&gen1).unwrap();
+    let sock = crate::SandboxPaths::control_socket_in(&gen1);
+    let listener = UnixListener::bind(&sock).unwrap();
+    let srv = std::thread::spawn(move || {
+        use std::io::BufRead;
+        if let Ok((mut s, _)) = listener.accept() {
+            let mut req = String::new();
+            let _ = std::io::BufReader::new(&s).read_line(&mut req);
+            let reply = r#"{"ok":true,"phase":"running","generation":1,"network":"offline","effective_cpus":4,"effective_memory_mib":4096}"#;
+            let _ = writeln!(s, "{reply}");
+        }
+    });
+    let state = crate::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() };
+    let provider = crate::macos::MacOsVirtualizationProvider::new(paths);
+    let status = provider.status_for_state(&state);
+    let _ = srv.join();
+    assert_eq!(status.phase, crate::SandboxPhase::RecoveryRequired, "stale newer gen must block live adoption");
+    assert_eq!(
+        status.live_policy.as_ref().and_then(|p| p.network),
+        Some(crate::NetworkMode::Offline),
+        "live policy must remain attached for recovery visibility"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

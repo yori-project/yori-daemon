@@ -68,9 +68,9 @@ struct YoriVmMain {
                 }
             )
             serverBox.value = server
+            try runner.start()
             server.start()
             installSignalHandlers(onStop: { runnerBox.value?.requestStop() })
-            try runner.start()
             dispatchMain()
         } catch {
             state.markError("startup error: \(error.localizedDescription)")

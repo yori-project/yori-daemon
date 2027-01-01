@@ -15,6 +15,8 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
     private var consoleOutPipe: Pipe?
     private var consoleInPipe: Pipe?
     private var pinnedMounts: [PinnedMount] = []
+    private var stopRequested = false
+    private var exiting = false
     private let consoleQueue = DispatchQueue(label: "yori.vm.console")
     private static let maxConsoleBytes = 4 * 1024 * 1024
 
@@ -71,8 +73,6 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         let bridge = try VsockBridge(state: state) { [weak self] stats in
             self?.balloonController?.updateGuestStats(stats)
         }
-        self.vsockBridge = bridge
-
         let machine = VZVirtualMachine(configuration: config, queue: vmQueue)
         do {
             try Self.reverifyPinnedMounts(self.pinnedMounts)
@@ -80,10 +80,17 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             self.releasePinnedMounts()
             throw error
         }
-        self.vm = machine
+        vmQueue.sync {
+            self.vsockBridge = bridge
+            self.vm = machine
+        }
 
         vmQueue.async { [weak self] in
             guard let self else { return }
+            guard !self.stopRequested else {
+                self.cleanupAndExit()
+                return
+            }
             machine.delegate = self
             if let sockDev = machine.socketDevices.first as? VZVirtioSocketDevice {
                 bridge.attach(to: sockDev)
@@ -119,11 +126,15 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
     }
 
     func requestStop() {
-        // Schedule host-controlled VM stop and forced-stop deadline FIRST so a
-        // stalled guest control socket can never block shutdown.
+        // Serialize stop state and bridge lookup on `vmQueue`, dispatching the
+        // best-effort guest shutdown off-queue so a stalled vsock never blocks VM stop.
         vmQueue.async { [weak self] in
-            guard let self, let vm = self.vm else {
-                self?.cleanupAndExit()
+            guard let self else { return }
+            self.stopRequested = true
+            let bridge = self.vsockBridge
+            DispatchQueue.global(qos: .utility).async { bridge?.requestGuestShutdown() }
+            guard let vm = self.vm else {
+                self.cleanupAndExit()
                 return
             }
             if vm.canRequestStop {
@@ -138,14 +149,10 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
                 vm.stop { _ in self.cleanupAndExit() }
             }
         }
-        let bridge = self.vsockBridge
-        DispatchQueue.global(qos: .utility).async {
-            bridge?.requestGuestShutdown()
-        }
     }
 
     func cloneProject(_ spec: CloneSpec) -> GuestCloneReply {
-        guard let bridge = vsockBridge else {
+        guard let bridge = vmQueue.sync(execute: { self.vsockBridge }) else {
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "vsock bridge unavailable")
         }
         return bridge.cloneProject(spec)
@@ -375,6 +382,8 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
     }
 
     private func cleanupAndExit() {
+        guard !exiting else { return }
+        exiting = true
         releasePinnedMounts()
         balloonController?.stop()
         vsockBridge?.shutdown()
