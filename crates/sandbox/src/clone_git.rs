@@ -11,6 +11,10 @@ use crate::clone_fs::{
     DevIno, ensure_entry_absent, file_dev_ino, open_dir_nofollow, open_optional_dir_nofollow,
     optional_entry_is_regular, path_dev_ino_nofollow, read_regular_nofollow,
 };
+#[cfg(test)]
+use crate::clone_git_config::{GitAutoCrlf, GitEol, GitObjectFormat};
+#[cfg(any(unix, test))]
+use crate::clone_git_config::{SafeGitSettings, parse_safe_git_settings};
 #[cfg(unix)]
 use crate::clone_pack::fd_real_path;
 use crate::provider::SandboxError;
@@ -39,21 +43,7 @@ pub(crate) const INHERITED_GIT_ENV: [&str; 15] = [
     "GIT_SSH_COMMAND",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GitObjectFormat {
-    Sha1,
-    Sha256,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SafeGitSettings {
-    format: GitObjectFormat,
-    filemode: bool,
-}
-
-/// Temporary synthetic `GIT_DIR` pointing at verified non-symlink repo data
-/// with a sanitized config; keeps the verified `.git` directory descriptor open
-/// across packaging and is automatically removed on drop.
+#[cfg(unix)]
 pub(crate) struct IsolatedGitDir {
     dir: PathBuf,
     status_probe: PathBuf,
@@ -195,14 +185,7 @@ fn populate_synthetic_git_dir(
     settings: SafeGitSettings,
     head_bytes: &[u8],
 ) -> Result<(), SandboxError> {
-    let filemode = if settings.filemode { "true" } else { "false" };
-    let (ver, ext) = match settings.format {
-        GitObjectFormat::Sha1 => (0, ""),
-        GitObjectFormat::Sha256 => (1, "[extensions]\n\tobjectformat = sha256\n"),
-    };
-    let config = format!(
-        "[core]\n\trepositoryformatversion = {ver}\n\tfilemode = {filemode}\n\tbare = false\n\tprecomposeUnicode = true\n\tfsmonitor = false\n\thooksPath = /dev/null\n{ext}"
-    );
+    let config = settings.render_isolated_config();
     fs::write(dst.join("config"), config).map_err(|e| SandboxError::Io(format!("write isolated git config: {e}")))?;
     fs::write(dst.join("HEAD"), head_bytes).map_err(|e| SandboxError::Io(format!("write isolated git HEAD: {e}")))?;
     link_git_entries(dst, git_fd, real_git)?;
@@ -302,87 +285,6 @@ fn create_private_git_dir(staging_dir: &Path, stamp: &str) -> Result<PathBuf, Sa
     fs::write(dir.join(CLONE_STAGING_MARKER), CLONE_STAGING_MARKER_CONTENT)
         .map_err(|e| SandboxError::Io(format!("write isolated git dir marker in {}: {e}", dir.display())))?;
     Ok(dir)
-}
-
-fn parse_safe_git_settings(config_bytes: &[u8]) -> Result<SafeGitSettings, SandboxError> {
-    let text = String::from_utf8_lossy(config_bytes);
-    let (mut section, mut version, mut settings) =
-        (String::new(), 0u32, SafeGitSettings { format: GitObjectFormat::Sha1, filemode: true });
-    for raw in text.lines() {
-        let line = raw.split(['#', ';']).next().unwrap_or("").trim();
-        if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            section = sec.trim().to_ascii_lowercase();
-        } else if let Some((k, v)) = line.split_once('=') {
-            apply_git_config_entry(&section, k.trim(), v.trim(), &mut version, &mut settings)?;
-        } else if section == "core" && line.eq_ignore_ascii_case("filemode") {
-            settings.filemode = true;
-        }
-    }
-    if version == 0 {
-        settings.format = GitObjectFormat::Sha1;
-    }
-    Ok(settings)
-}
-
-fn apply_git_config_entry(
-    section: &str,
-    raw_key: &str,
-    raw_val: &str,
-    version: &mut u32,
-    settings: &mut SafeGitSettings,
-) -> Result<(), SandboxError> {
-    let key = raw_key.to_ascii_lowercase();
-    let val = unquote_git_scalar(raw_val).to_ascii_lowercase();
-    if section == "core" && key == "repositoryformatversion" {
-        *version = parse_repo_format_version(&val)?;
-    } else if section == "core" && key == "filemode" {
-        settings.filemode = parse_git_bool(&val)?;
-    } else if section == "extensions" {
-        settings.format = parse_git_extension(&key, &val)?;
-    }
-    Ok(())
-}
-
-fn unquote_git_scalar(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return trimmed.to_string() };
-    let (mut out, mut chars) = (String::with_capacity(inner.len()), inner.chars());
-    while let Some(ch) = chars.next() {
-        out.push(if ch == '\\' { chars.next().unwrap_or(ch) } else { ch });
-    }
-    out
-}
-
-fn parse_git_bool(val: &str) -> Result<bool, SandboxError> {
-    match val {
-        "" | "false" | "no" | "off" => Ok(false),
-        "true" | "yes" | "on" => Ok(true),
-        _ => val
-            .parse::<i64>()
-            .map(|n| n != 0)
-            .map_err(|_| SandboxError::Config(format!("invalid core.filemode '{val}'"))),
-    }
-}
-
-fn parse_repo_format_version(val: &str) -> Result<u32, SandboxError> {
-    let version = val.parse::<u32>().map_err(|_| SandboxError::Config("invalid repositoryformatversion".into()))?;
-    if version > 1 {
-        return Err(SandboxError::Config(format!("unsupported Git repositoryformatversion {version}")));
-    }
-    Ok(version)
-}
-
-fn parse_git_extension(key: &str, val: &str) -> Result<GitObjectFormat, SandboxError> {
-    if key == "objectformat" {
-        return match val {
-            "sha1" => Ok(GitObjectFormat::Sha1),
-            "sha256" => Ok(GitObjectFormat::Sha256),
-            _ => Err(SandboxError::Config(format!("unsupported Git objectformat '{val}'"))),
-        };
-    }
-    Err(SandboxError::Config(format!(
-        "cloning a Git repository with extension '{key}' into sandbox is not supported; mount the folder instead"
-    )))
 }
 
 #[cfg(all(test, unix))]

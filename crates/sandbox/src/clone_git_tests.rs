@@ -434,12 +434,62 @@ fn verify_bundle_head_rejects_mismatched_head_or_branch_oid() {
 
 #[test]
 fn git_config_parser_accepts_quoted_format_version_objectformat_and_filemode() {
-    let sha1 = super::parse_safe_git_settings(b"[core]\n\trepositoryformatversion = \"0\"\n\tfilemode = \"false\"\n")
-        .expect("quoted v0 config must parse");
-    assert_eq!((sha1.format == super::GitObjectFormat::Sha1, sha1.filemode), (true, false));
+    let sha1 = super::parse_safe_git_settings(
+        b"[core]\n\trepositoryformatversion = \"0\"\n\tfilemode = \"false\"\n\tautocrlf = \"input\"\n\teol = \"crlf\"\n",
+    )
+    .expect("quoted v0 config must parse");
+    assert_eq!(
+        (sha1.format, sha1.filemode, sha1.autocrlf, sha1.eol),
+        (super::GitObjectFormat::Sha1, false, super::GitAutoCrlf::Input, super::GitEol::Crlf)
+    );
+    let bare = super::parse_safe_git_settings(b"[core]\n\tautocrlf\n").expect("bare autocrlf must parse as true");
+    assert_eq!(bare.autocrlf, super::GitAutoCrlf::True);
+    assert!(super::parse_safe_git_settings(b"[core]\n\tautocrlf = bogus\n").is_err());
+    assert!(super::parse_safe_git_settings(b"[core]\n\teol = bogus\n").is_err());
     let sha256 = super::parse_safe_git_settings(
         b"[core]\n\trepositoryformatversion = \"1\"\n[extensions]\n\tobjectformat = \"sha256\"\n",
     )
     .expect("quoted v1 sha256 config must parse");
-    assert_eq!((sha256.format == super::GitObjectFormat::Sha256, sha256.filemode), (true, true));
+    assert_eq!((sha256.format, sha256.filemode), (super::GitObjectFormat::Sha256, true));
+}
+
+#[test]
+fn git_clone_preserves_core_autocrlf_and_eol_in_isolated_status() {
+    let root = std::env::temp_dir().join(format!("yori-sb-autocrlf-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (repo, staging) = (root.join("repo"), root.join("staging"));
+    for d in [&repo, &staging] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&repo).output().unwrap();
+        assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "core.autocrlf", "true"]);
+    let f = repo.join("hello.txt");
+    fs::write(&f, "line1\r\nline2\r\n").unwrap();
+    git(&["add", "hello.txt"]);
+    git(&["commit", "-q", "-m", "init"]);
+    // Re-write CRLF with an updated timestamp so Git must re-check content rather than stat cache.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&f, "line1\r\nline2\r\n").unwrap();
+    let normal = Command::new("git").args(["status", "--porcelain"]).current_dir(&repo).output().unwrap();
+    assert!(normal.stdout.is_empty(), "normal git status should be clean");
+
+    let canonical = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canonical).unwrap();
+    let packaged = package_host_project(
+        &dir_fd,
+        &canonical,
+        &staging,
+        "repo",
+        Duration::from_secs(15),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect("clean checkout with core.autocrlf=true must not be rejected as dirty");
+    assert!(packaged.is_git && packaged.path.is_file());
+    let _ = fs::remove_dir_all(&root);
 }

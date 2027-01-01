@@ -7,6 +7,7 @@
 
 mod clone_fs;
 mod clone_git;
+mod clone_git_config;
 mod clone_pack;
 mod clone_stream;
 pub mod config;

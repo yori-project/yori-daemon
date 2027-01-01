@@ -531,3 +531,24 @@ async fn sandbox_snapshot_advances_state_rev_atomically_before_tell() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn startup_detached_preflight_times_out_without_holding_commit_locks() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-startup-bound-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+    let res = daemon
+        .run_detached_with_timeout("test-stalled-legacy-mount", std::time::Duration::from_millis(50), move || {
+            let _ = gate_rx.recv();
+            42u32
+        })
+        .await;
+    assert!(res.is_none(), "stalled detached preflight must time out cleanly");
+    assert!(daemon.check_sandbox_idle_for_handover().is_ok(), "timed-out preflight must not hold handover locks");
+    let _ = gate_tx.send(());
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -21,6 +21,7 @@ mod restart;
 #[cfg(test)]
 mod restart_tests;
 mod runtime;
+mod startup_migration;
 #[cfg(test)]
 mod tests;
 mod trust;

@@ -55,41 +55,92 @@ pub(crate) fn load_effective_config_readonly(
     (cfg, problems)
 }
 
-pub(crate) fn import_legacy_config_if_needed(
+pub(crate) fn has_pending_legacy_mounts(paths: &SandboxPaths) -> bool {
+    matches!(inspect_pending_legacy_config(paths, false), Some(Ok(cfg)) if !cfg.mounts.is_empty())
+}
+
+impl crate::SandboxManager {
+    /// True when a pending legacy `sandbox.toml` still needs mount validation.
+    pub fn has_pending_legacy_mounts(&self) -> bool {
+        has_pending_legacy_mounts(&self.paths)
+    }
+
+    /// Validate and pin pending legacy mounts without mutating disk (intended
+    /// to run outside daemon commit locks with a bounded timeout).
+    pub fn prepare_pending_legacy_mounts(&self) -> Result<Vec<crate::config::MountSpec>, SandboxError> {
+        prepare_pending_legacy_mounts(&self.paths)
+    }
+
+    /// Like [`Self::active_state`], reusing pre-validated legacy mount pins so
+    /// startup migration never blocks commit locks on disconnected volumes.
+    pub fn active_state_with_pinned_legacy_mounts(
+        &self,
+        pinned: &[crate::config::MountSpec],
+    ) -> Result<ActiveState, SandboxError> {
+        crate::migration::ensure_migrated_state_with_pinned_mounts(
+            &self.paths,
+            crate::macos_locks::is_vm_lock_held_in,
+            Some(pinned),
+        )
+    }
+}
+
+pub(crate) fn prepare_pending_legacy_mounts(
+    paths: &SandboxPaths,
+) -> Result<Vec<crate::config::MountSpec>, SandboxError> {
+    match inspect_pending_legacy_config(paths, false) {
+        None => Ok(Vec::new()),
+        Some(Err(why)) => Err(SandboxError::Config(why)),
+        Some(Ok(mut cfg)) => {
+            pin_legacy_mounts(&mut cfg, paths)?;
+            Ok(cfg.mounts)
+        }
+    }
+}
+
+pub(crate) fn import_legacy_config_with_pinned(
     paths: &SandboxPaths,
     has_existing_disk: bool,
+    prevalidated: Option<&[crate::config::MountSpec]>,
 ) -> Result<bool, SandboxError> {
-    let dst = paths.config_file();
-    if inspect_config_entry(&dst)? {
+    let Some(legacy_cfg) = pending_legacy_config_path(paths)? else {
         return Ok(false);
-    }
-    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
-    if !inspect_config_entry(&legacy_cfg)? {
-        return Ok(false);
-    }
+    };
     let mut cfg = parse_legacy_config(&legacy_cfg, has_existing_disk).map_err(SandboxError::Config)?;
-    pin_legacy_mounts(&mut cfg, paths)?;
-    cfg.save(&dst)?;
+    if let Some(pinned) = prevalidated {
+        apply_prevalidated_legacy_mounts(&mut cfg, pinned)?;
+    } else {
+        pin_legacy_mounts(&mut cfg, paths)?;
+    }
+    cfg.save(&paths.config_file())?;
     Ok(true)
 }
 
+fn pending_legacy_config_path(paths: &SandboxPaths) -> Result<Option<std::path::PathBuf>, SandboxError> {
+    if inspect_config_entry(&paths.config_file())? {
+        return Ok(None);
+    }
+    let Some(legacy_cfg) = paths.legacy_config_file() else {
+        return Ok(None);
+    };
+    Ok(inspect_config_entry(&legacy_cfg)?.then_some(legacy_cfg))
+}
+
 /// Validate a single unpinned mount from a pending v0.2.x `sandbox.toml` using
-/// the same rules as one-time migration (must be an accessible non-symlinked
-/// directory outside protected paths).
+/// the same strict canonical-path rule as native mounts: reject any redirected
+/// leaf or ancestor directory before pinning its identity.
 pub(crate) fn validate_pending_legacy_mount(
     mount: &crate::config::MountSpec,
     paths: &SandboxPaths,
 ) -> Result<(std::path::PathBuf, u64, u64), SandboxError> {
-    let meta = fs::symlink_metadata(&mount.host_path).map_err(|e| {
-        SandboxError::Config(format!("legacy mount '{}' is not accessible: {e}", mount.host_path.display()))
-    })?;
-    if meta.file_type().is_symlink() {
+    let canonical = crate::mounts::validate_mount(mount, paths)?;
+    if canonical != mount.host_path {
         return Err(SandboxError::Config(format!(
-            "legacy mount '{}' is a symlink; update or remove it in sandbox.toml before migrating",
-            mount.host_path.display()
+            "legacy mount '{}' now resolves to '{}'; remove and re-add the mount to confirm",
+            mount.host_path.display(),
+            canonical.display()
         )));
     }
-    let canonical = crate::mounts::validate_mount(mount, paths)?;
     let (dev, ino) = crate::mounts::dir_identity(&canonical)?;
     Ok((canonical, dev, ino))
 }
@@ -97,12 +148,41 @@ pub(crate) fn validate_pending_legacy_mount(
 fn pin_legacy_mounts(cfg: &mut SandboxConfig, paths: &SandboxPaths) -> Result<(), SandboxError> {
     for mount in &mut cfg.mounts {
         if mount.host_dev.is_none() && mount.host_ino.is_none() {
-            let (canonical, dev, ino) = validate_pending_legacy_mount(mount, paths)?;
-            mount.host_path = canonical;
+            let (_, dev, ino) = validate_pending_legacy_mount(mount, paths)?;
             (mount.host_dev, mount.host_ino) = (Some(dev), Some(ino));
         }
     }
     crate::mounts::validate_pinned_mounts(&cfg.mounts, paths)
+}
+
+fn apply_prevalidated_legacy_mounts(
+    cfg: &mut SandboxConfig,
+    prevalidated: &[crate::config::MountSpec],
+) -> Result<(), SandboxError> {
+    if cfg.mounts.len() != prevalidated.len() {
+        return Err(SandboxError::Config("legacy sandbox.toml mounts changed during startup migration; retry".into()));
+    }
+    for (mount, pinned) in cfg.mounts.iter_mut().zip(prevalidated.iter()) {
+        apply_one_prevalidated_mount(mount, pinned)?;
+    }
+    Ok(())
+}
+
+fn apply_one_prevalidated_mount(
+    mount: &mut crate::config::MountSpec,
+    pinned: &crate::config::MountSpec,
+) -> Result<(), SandboxError> {
+    let path_changed = mount.host_path != pinned.host_path || mount.guest_name != pinned.guest_name;
+    let id_changed = mount.host_dev.is_some_and(|d| Some(d) != pinned.host_dev)
+        || mount.host_ino.is_some_and(|i| Some(i) != pinned.host_ino);
+    if path_changed || id_changed {
+        return Err(SandboxError::Config("legacy sandbox.toml mounts changed during startup migration; retry".into()));
+    }
+    if pinned.host_dev.is_none() || pinned.host_ino.is_none() {
+        return Err(SandboxError::Config("legacy mount is missing validated directory identity".into()));
+    }
+    (mount.host_dev, mount.host_ino) = (pinned.host_dev, pinned.host_ino);
+    Ok(())
 }
 
 fn inspect_pending_legacy_config(

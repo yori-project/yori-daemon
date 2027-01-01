@@ -112,23 +112,6 @@ impl Daemon {
             }
         }
     }
-    async fn load_or_migrate_startup_state(&self, mgr: &Arc<SandboxManager>) -> Result<ActiveState> {
-        let _cfg_guard = self.sandbox.config_lock.lock().await;
-        let (m, me) = (mgr.clone(), self.me.clone());
-        let migrated = tokio::task::spawn_blocking(move || {
-            let d = me.upgrade().ok_or_else(|| anyhow::anyhow!("daemon shutting down"))?;
-            d.sandbox.commit_disk_if_unsealed(|| m.active_state().map_err(anyhow::Error::from))
-        })
-        .await?;
-        match migrated {
-            Ok(a) => Ok(a),
-            Err(err) => {
-                log!(self.config.log, "yori: sandbox migration deferred: {err:#}");
-                let m = mgr.clone();
-                tokio::task::spawn_blocking(move || m.inspect_active_state().map_err(anyhow::Error::from)).await?
-            }
-        }
-    }
 
     /// Reconcile `trust.json`'s `is_sandbox` flag on startup for an already-paired
     /// legacy v0.2.x loopback sandbox machine without granting any new pairing.
