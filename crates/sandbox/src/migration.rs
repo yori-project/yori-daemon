@@ -40,11 +40,11 @@ pub fn pending_legacy_config_problem(paths: &SandboxPaths) -> Option<String> {
     {
         return None;
     }
-    if inspect_path_kind(&paths.config_file(), false).ok().unwrap_or(true) {
+    if inspect_config_entry(&paths.config_file()).ok().unwrap_or(true) {
         return None;
     }
     let legacy_cfg = paths.legacy_config_file()?;
-    match inspect_path_kind(&legacy_cfg, false) {
+    match inspect_config_entry(&legacy_cfg) {
         Ok(false) => return None,
         Ok(true) => {}
         Err(err) => {
@@ -90,11 +90,11 @@ pub fn ensure_migrated_state(
 /// True when `config.toml` is still absent while a legacy `sandbox.toml`
 /// exists and must be imported before using fresh defaults.
 pub fn has_pending_legacy_config(paths: &SandboxPaths) -> Result<bool, SandboxError> {
-    if inspect_path_kind(&paths.config_file(), false)? {
+    if inspect_config_entry(&paths.config_file())? {
         return Ok(false);
     }
     let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
-    inspect_path_kind(&legacy_cfg, false)
+    inspect_config_entry(&legacy_cfg)
 }
 
 fn legacy_active_state(legacy_dir: PathBuf, legacy_config_pending: bool) -> ActiveState {
@@ -216,6 +216,29 @@ fn has_legacy_files(dir: &Path) -> Result<bool, SandboxError> {
         || inspect_path_kind(&dir.join("identity.json"), false)?)
 }
 
+fn inspect_config_entry(path: &Path) -> Result<bool, SandboxError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("inspect {}: {e}", path.display()))),
+    };
+    if meta.file_type().is_symlink() {
+        return match fs::metadata(path) {
+            Ok(target) if target.is_file() => Ok(true),
+            Ok(_) => {
+                Err(SandboxError::Config(format!("sandbox config {} points to a non-regular file", path.display())))
+            }
+            Err(e) => {
+                Err(SandboxError::Config(format!("sandbox config {} is an unresolved symlink: {e}", path.display())))
+            }
+        };
+    }
+    if !meta.file_type().is_file() {
+        return Err(SandboxError::Config(format!("sandbox config {} is not a regular file", path.display())));
+    }
+    Ok(true)
+}
+
 fn inspect_path_kind(path: &Path, want_dir: bool) -> Result<bool, SandboxError> {
     match fs::metadata(path) {
         Ok(meta) => Ok(if want_dir { meta.is_dir() } else { meta.is_file() }),
@@ -319,11 +342,11 @@ fn adopt_legacy_instance(
 
 fn import_legacy_config_if_needed(paths: &SandboxPaths, has_legacy_instance: bool) -> Result<bool, SandboxError> {
     let dst = paths.config_file();
-    if inspect_path_kind(&dst, false)? {
+    if inspect_config_entry(&dst)? {
         return Ok(false);
     }
     let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
-    if !inspect_path_kind(&legacy_cfg, false)? {
+    if !inspect_config_entry(&legacy_cfg)? {
         return Ok(false);
     }
     let cfg = load_legacy_config_strict(&legacy_cfg, has_legacy_instance)?;

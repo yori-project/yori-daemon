@@ -295,8 +295,9 @@ impl Core {
         let is_current = !self.closed.load(std::sync::atomic::Ordering::Acquire)
             && now.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link));
         if !is_current {
-            // Suppress stale watch publication, but return this RPC's own
-            // sanitized reply rather than substituting another connection's state.
+            // Keep stale superseded-link replies strictly in the client
+            // revision domain so raw daemon revisions never outrank newer snapshots.
+            safe.state_rev = guard.2.saturating_sub(1);
             return safe;
         }
         let same_link = guard.0.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, link));
@@ -304,10 +305,11 @@ impl Core {
             guard.0 = Arc::downgrade(link);
             guard.1 = 0;
         } else if safe.state_rev > 0 && safe.state_rev < guard.1 {
+            safe.state_rev = guard.2.saturating_sub(1);
             return safe;
         }
         guard.1 = guard.1.max(safe.state_rev);
-        guard.2 = guard.2.saturating_add(1).max(1);
+        guard.2 = guard.2.saturating_add(1).max(2);
         safe.state_rev = guard.2;
         self.news.sandbox.tx.send_replace(Some(WatchItem::State(Arc::new(safe.clone()))));
         safe

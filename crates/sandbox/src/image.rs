@@ -15,14 +15,9 @@ use std::path::{Path, PathBuf};
 
 /// Manifest file describing a verified base sandbox image.
 pub const IMAGE_MANIFEST_FILE: &str = "manifest.json";
-/// Detached minisign signature file authenticating `manifest.json`.
 pub const IMAGE_MANIFEST_SIG_FILE: &str = "manifest.json.minisig";
-/// Required trusted comment prefix on signed sandbox image manifests.
 pub const MANIFEST_COMMENT_PREFIX: &str = "yori-sandbox-manifest:";
-/// Explicit dev opt-in to accept unsigned locally built base images.
 pub const ALLOW_UNSIGNED_ENV: &str = "YORI_SANDBOX_ALLOW_UNSIGNED";
-/// Minimum base image version carrying user-local `yori` and vsock clock sync
-/// (`0.3.0-debian12` adds `/proc/meminfo` balloon stats and host-key retirement).
 pub const MIN_BASE_IMAGE_VERSION: &str = "0.2.0-debian12";
 
 /// Digests and filenames of a verified Linux ARM64 base image.
@@ -123,11 +118,20 @@ fn inspect_quick_with_digests(
     })?;
     let (layout, digests) = resolve_manifest_paths(image_dir, &manifest).map_err(ImageStatus::Corrupt)?;
     for (label, path) in [("kernel", &layout.kernel), ("initrd", &layout.initrd), ("rootfs", &layout.rootfs)] {
-        if !path.is_file() {
-            return Err(ImageStatus::Missing(format!("{label} missing ({})", path.display())));
-        }
+        check_payload_regular_file(label, path)?;
     }
     Ok((layout, digests))
+}
+
+fn check_payload_regular_file(label: &str, path: &Path) -> Result<(), ImageStatus> {
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => Ok(()),
+        Ok(_) => Err(ImageStatus::Corrupt(format!("{label} ({}) is not a regular file", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(ImageStatus::Missing(format!("{label} missing ({})", path.display())))
+        }
+        Err(e) => Err(ImageStatus::Corrupt(format!("cannot inspect {label} ({}): {e}", path.display()))),
+    }
 }
 
 const MAX_CACHED_MANIFEST_BYTES: u64 = 64 * 1024;
@@ -239,15 +243,13 @@ fn validate_manifest_files_verified(
 }
 
 fn verify_file_digest_and_stamp(label: &str, path: &Path, expected: &str) -> Result<FileStamp, VerifiedImageStatus> {
-    let mut file = match File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(VerifiedImageStatus::Missing(format!("{label} missing ({})", path.display())));
-        }
+    let mut file = match crate::paths::open_nonblocking_readonly(path) {
+        Ok(Some(f)) => f,
+        Ok(None) => return Err(VerifiedImageStatus::Missing(format!("{label} missing ({})", path.display()))),
         Err(e) => return Err(VerifiedImageStatus::Corrupt(format!("could not read {label}: {e}"))),
     };
     let Some(before) = file_stamp_of_file(&file) else {
-        return Err(VerifiedImageStatus::Missing(format!("{label} missing ({})", path.display())));
+        return Err(VerifiedImageStatus::Corrupt(format!("{label} ({}) is not a regular file", path.display())));
     };
     let actual = sha256_open_file(&mut file)
         .map_err(|e| VerifiedImageStatus::Corrupt(format!("could not read {label}: {e}")))?;
@@ -385,10 +387,7 @@ fn file_stamp_from_meta(meta: &fs::Metadata) -> Option<FileStamp> {
         return None;
     }
     #[cfg(unix)]
-    let (dev, ino) = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    };
+    let (dev, ino) = (std::os::unix::fs::MetadataExt::dev(meta), std::os::unix::fs::MetadataExt::ino(meta));
     #[cfg(not(unix))]
     let (dev, ino) = (0, 0);
     Some(FileStamp { len: meta.len(), modified: meta.modified().ok(), dev, ino })

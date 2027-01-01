@@ -201,22 +201,28 @@ pub(crate) enum RegularReadError {
     Malformed(String),
 }
 
+/// Open a file read-only with `O_NONBLOCK` on Unix so FIFOs never block startup.
+pub(crate) fn open_nonblocking_readonly(path: &Path) -> std::io::Result<Option<fs::File>> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NONBLOCK);
+    match opts.open(path) {
+        Ok(f) => Ok(Some(f)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Non-blockingly read raw bytes from a regular file up to `max_bytes`,
 /// returning `Ok(None)` when absent and rejecting FIFOs, non-regular entries,
 /// and oversized files without blocking startup.
 pub(crate) fn read_regular_bytes_bounded(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>, RegularReadError> {
     use std::io::Read as _;
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = match opts.open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(RegularReadError::Io(format!("read {}: {e}", path.display()))),
+    let Some(file) =
+        open_nonblocking_readonly(path).map_err(|e| RegularReadError::Io(format!("read {}: {e}", path.display())))?
+    else {
+        return Ok(None);
     };
     let meta = file.metadata().map_err(|e| RegularReadError::Io(format!("inspect {}: {e}", path.display())))?;
     if !meta.is_file() {

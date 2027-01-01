@@ -1,6 +1,4 @@
-//! Background sandbox lifecycle execution, proof-of-possession QUIC
-//! verification, collision-checked `trust.json` enrollment, and startup intent
-//! recovery.
+//! Background sandbox lifecycle execution, QUIC proof-of-possession, and intent recovery.
 
 use super::config_rpc::ProgressRelay;
 use super::op_state::ActionScope;
@@ -64,7 +62,7 @@ impl Daemon {
         scope: ActionScope,
     ) {
         let result = match kind {
-            OperationKind::Start => self.do_sandbox_start().await,
+            OperationKind::Start => self.do_sandbox_start_with_image(None).await,
             OperationKind::Stop => self.do_sandbox_stop().await,
             OperationKind::Restart => self.do_sandbox_restart().await,
             OperationKind::ResetDisk => self.do_sandbox_reset(op_id, scope).await,
@@ -75,10 +73,6 @@ impl Daemon {
             Err(e) => (false, Some(format!("{e:#}"))),
         };
         self.finish_sandbox_operation(OperationOutcome { id: op_id, action: kind, ok, error }).await;
-    }
-
-    async fn do_sandbox_start(&self) -> Result<()> {
-        self.do_sandbox_start_with_image(None).await
     }
 
     async fn do_sandbox_start_with_image(&self, preverified: Option<BaseImageLayout>) -> Result<()> {
@@ -154,10 +148,9 @@ impl Daemon {
         let latest =
             tokio::task::spawn_blocking(move || m.inspect_active_state().map_err(anyhow::Error::from)).await??;
         let generation = latest.active_generation.unwrap_or(1);
-        self.set_sandbox_progress(SandboxProgress::with_stage(
-            ProgressStage::Authenticating,
-            "Verifying sandbox identity over QUIC…",
-        ));
+        let progress =
+            SandboxProgress::with_stage(ProgressStage::Authenticating, "Verifying sandbox identity over QUIC…");
+        self.set_sandbox_progress(progress);
         let enroll = EnrollRequest {
             cfg: ctx.cfg,
             host_key: ctx.host_key,
@@ -290,15 +283,33 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox is not supported on this host");
         }
-        let cfg = self.preflight_before_image_download(&mgr).await?;
-        let preverified = self.ensure_base_image_blocking(mgr.clone(), cfg).await?;
-        self.check_restart_host_key_compat(&mgr, preverified.as_ref()).await?;
-        // Revalidate latest config after image download before stopping the VM;
-        // do_sandbox_start_with_image reloads under config_lock so any mount or
-        // network revocations made during stop are honored by the replacement VM.
-        let _ = self.preflight_before_image_download(&mgr).await?;
+        let preverified = self.prepare_restart_image(&mgr).await?;
         self.do_sandbox_stop().await?;
         self.do_sandbox_start_with_image(preverified).await
+    }
+
+    async fn prepare_restart_image(&self, mgr: &Arc<SandboxManager>) -> Result<Option<BaseImageLayout>> {
+        let cfg = self.preflight_before_image_download(mgr).await?;
+        let img = self.ensure_restart_image(mgr, cfg).await?;
+        let latest = self.preflight_before_image_download(mgr).await?;
+        if latest.resource_mode == yori_sandbox::ResourceMode::Auto
+            && img.as_ref().is_some_and(|b| !yori_sandbox::image::base_image_supports_balloon_telemetry(&b.version))
+        {
+            let upgraded = self.ensure_restart_image(mgr, latest).await?;
+            let _ = self.preflight_before_image_download(mgr).await?;
+            return Ok(upgraded);
+        }
+        Ok(img)
+    }
+
+    async fn ensure_restart_image(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        cfg: SandboxConfig,
+    ) -> Result<Option<BaseImageLayout>> {
+        let img = self.ensure_base_image_blocking(mgr.clone(), cfg).await?;
+        self.check_restart_host_key_compat(mgr, img.as_ref()).await?;
+        Ok(img)
     }
 
     async fn check_restart_host_key_compat(
@@ -307,13 +318,8 @@ impl Daemon {
         image: Option<&BaseImageLayout>,
     ) -> Result<()> {
         let Some(image) = image else { return Ok(()) };
-        let host_pub = self
-            .identity
-            .device_key()
-            .map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?
-            .public()
-            .to_string();
-        let (m, version) = (mgr.clone(), image.version.clone());
+        let host_key = self.identity.device_key().map_err(|why| anyhow::anyhow!("host key unavailable: {why}"))?;
+        let (m, host_pub, version) = (mgr.clone(), host_key.public().to_string(), image.version.clone());
         tokio::task::spawn_blocking(move || -> Result<()> {
             let active = m.inspect_active_state()?;
             if let Some(dir) = active.active_dir(m.paths()) {
@@ -355,18 +361,16 @@ impl Daemon {
 
     pub(super) fn set_sandbox_progress(&self, progress: SandboxProgress) {
         let mut s = self.sandbox.state.lock().unwrap();
+        let not_running = s.live.phase != SandboxPhase::Running;
         let next_phase = match progress.stage {
             ProgressStage::Stopping | ProgressStage::Resetting => Some(SandboxPhase::Stopping),
-            ProgressStage::Authenticating if s.live.phase != SandboxPhase::Running => {
-                Some(SandboxPhase::Authenticating)
-            }
+            ProgressStage::Authenticating if not_running => Some(SandboxPhase::Authenticating),
             ProgressStage::Cloning => None,
-            _ if s.live.phase != SandboxPhase::Running => Some(SandboxPhase::Starting),
+            _ if not_running => Some(SandboxPhase::Starting),
             _ => None,
         };
         if let Some(phase) = next_phase {
-            s.live.phase = phase;
-            s.live.endpoint = None;
+            (s.live.phase, s.live.endpoint) = (phase, None);
         }
         s.progress = Some(progress);
         drop(s);

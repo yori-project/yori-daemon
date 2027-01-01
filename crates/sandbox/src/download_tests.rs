@@ -320,3 +320,54 @@ fn cached_manifest_and_sig_reject_fifo_and_undeletable_staged_daemon_fails_seed(
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn fifo_payload_symlinked_stop_dir_and_malformed_legacy_config_fail_closed() {
+    let root = std::env::temp_dir().join(format!("yori-sb-codex55-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    // 1. FIFO at cached kernel payload rejects non-blockingly in both quick and full verification.
+    let img_dir = root.join("img");
+    fs::create_dir_all(&img_dir).unwrap();
+    let manifest = crate::image::ImageManifest {
+        version: "0.3.0-debian12".into(),
+        arch: "aarch64".into(),
+        kernel: "vmlinux".into(),
+        kernel_sha256: "0".into(),
+        initrd: "initrd.img".into(),
+        initrd_sha256: "0".into(),
+        rootfs: "rootfs.img".into(),
+        rootfs_sha256: "0".into(),
+    };
+    fs::write(img_dir.join(IMAGE_MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs::write(img_dir.join("initrd.img"), b"i").unwrap();
+    fs::write(img_dir.join("rootfs.img"), b"r").unwrap();
+    let k_fifo = img_dir.join("vmlinux");
+    let c_k = std::ffi::CString::new(k_fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_k.as_ptr(), 0o600) }, 0);
+    assert!(matches!(
+        crate::image::inspect_base_image_with_policy(&img_dir, true),
+        crate::image::ImageStatus::Corrupt(m) if m.contains("regular file")
+    ));
+
+    // 2. Symlinked gen-1 directory is rejected before touching vm.lock or vm.sock on Stop.
+    let foreign = root.join("other-install/gen-1");
+    fs::create_dir_all(&foreign).unwrap();
+    let link_gen1 = root.join("yori/sandbox/instances/default/gen-1");
+    fs::create_dir_all(link_gen1.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&foreign, &link_gen1).unwrap();
+    let stop_target = crate::macos_locks::StopTarget { generation: Some(1), allow_legacy_v1: false };
+    let stop_err = crate::macos_locks::stop_supervisor_in(&link_gen1, stop_target, Duration::from_secs(1))
+        .expect_err("symlinked generation dir must be rejected before Stop");
+    assert!(stop_err.to_string().contains("symlinked"), "unexpected error: {stop_err}");
+
+    // 3. Directory or dangling symlink at legacy sandbox.toml fails migration instead of skipping as absent.
+    let cfg_home = root.join("cfg");
+    fs::create_dir_all(&cfg_home).unwrap();
+    std::os::unix::fs::symlink(root.join("missing-target.toml"), cfg_home.join("sandbox.toml")).unwrap();
+    let paths = crate::SandboxPaths::for_daemon(root.join("yori2"), None, Some(cfg_home), Some(root.clone()), None);
+    assert!(crate::instance::pending_legacy_config_problem(&paths).is_some());
+    assert!(crate::instance::ensure_migrated_state(&paths, |_| false).is_err());
+    assert!(!paths.config_file().exists());
+    let _ = fs::remove_dir_all(&root);
+}

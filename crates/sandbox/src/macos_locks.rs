@@ -226,11 +226,35 @@ fn reply_matches_stop_target(reply: &crate::protocol::ControlResponse, target: S
     target.allow_legacy_v1 && reply.protocol_version.unwrap_or(1) < 2
 }
 
+fn ensure_unredirected_stop_dir(dir: &Path, allow_legacy_v1: bool) -> Result<bool, SandboxError> {
+    if allow_legacy_v1 {
+        return crate::migration::ensure_unredirected_legacy_dir(dir);
+    }
+    let meta = match fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("inspect sandbox generation {}: {e}", dir.display()))),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(SandboxError::RecoveryRequired(format!(
+            "refusing to stop symlinked sandbox generation directory {}",
+            dir.display()
+        )));
+    }
+    if !meta.file_type().is_dir() {
+        return Err(SandboxError::RecoveryRequired(format!("sandbox generation {} is not a directory", dir.display())));
+    }
+    Ok(true)
+}
+
 pub(crate) fn stop_supervisor_in(
     dir: &Path,
     target: StopTarget,
     control_timeout: Duration,
 ) -> Result<crate::provider::SandboxStatus, SandboxError> {
+    if !ensure_unredirected_stop_dir(dir, target.allow_legacy_v1)? {
+        return Ok(crate::provider::SandboxStatus::off());
+    }
     let sock = SandboxPaths::control_socket_in(dir);
     let sock_present = verify_control_socket_path(&sock)?;
     match vm_lock_state_in(dir) {

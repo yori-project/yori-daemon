@@ -73,7 +73,8 @@ pub(crate) fn download_signed_image_cancellable(
     on_progress: &mut dyn FnMut(SandboxProgress),
 ) -> Result<BaseImageLayout, SandboxError> {
     let lock = acquire_image_cache_lock(image_dir, cancelled)?;
-    download_signed_image_locked(image_dir, cancelled, on_progress, &lock, false).map(|s| s.layout)
+    // Repair and explicit installs always require a v0.3.0+ telemetry/key-retirement image.
+    download_signed_image_locked(image_dir, cancelled, on_progress, &lock, true).map(|s| s.layout)
 }
 
 pub(crate) fn download_signed_image_locked(
