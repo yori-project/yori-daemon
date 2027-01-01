@@ -265,6 +265,7 @@ pub(crate) fn pin_boot_image_files(
     image: &BaseImageLayout,
 ) -> Result<(PathBuf, PathBuf), SandboxError> {
     let boot_dir = instance_dir.join("boot");
+    ensure_unredirected_boot_dir(&boot_dir)?;
     create_private_dir(&boot_dir)?;
     let kernel = pin_single_boot_file(&image.kernel, &boot_dir, "vmlinux")?;
     let initrd = pin_single_boot_file(&image.initrd, &boot_dir, "initrd.img")?;
@@ -272,9 +273,29 @@ pub(crate) fn pin_boot_image_files(
     Ok((kernel, initrd))
 }
 
+fn ensure_unredirected_boot_dir(boot_dir: &Path) -> Result<(), SandboxError> {
+    match fs::symlink_metadata(boot_dir) {
+        Ok(meta) if meta.file_type().is_dir() => Ok(()),
+        Ok(_) => Err(SandboxError::Config(format!(
+            "refusing to pin boot image into symlinked or non-directory path {}",
+            boot_dir.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", boot_dir.display()))),
+    }
+}
+
 fn pin_single_boot_file(src: &Path, boot_dir: &Path, name: &str) -> Result<PathBuf, SandboxError> {
     let tmp = boot_dir.join(format!(".{name}.tmp.{}", std::process::id()));
     let dst = boot_dir.join(name);
+    for path in [&dst, &tmp] {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(SandboxError::Config(format!(
+                "refusing to write symlinked boot image path {}",
+                path.display()
+            )));
+        }
+    }
     let _ = fs::remove_file(&tmp);
     cow_clone_file(src, &tmp)?;
     fs::rename(&tmp, &dst).map_err(|e| {

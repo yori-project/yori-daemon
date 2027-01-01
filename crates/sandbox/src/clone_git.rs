@@ -281,6 +281,9 @@ fn verify_git_dirs(git_fd: &File) -> Result<(DevIno, DevIno), SandboxError> {
     Ok((file_dev_ino(&objects_fd)?, file_dev_ino(&refs_fd)?))
 }
 
+pub(crate) const CLONE_STAGING_MARKER: &str = ".yori-clone-staging";
+pub(crate) const CLONE_STAGING_MARKER_CONTENT: &[u8] = b"yori-clone-staging\n";
+
 #[cfg(unix)]
 fn create_private_git_dir(staging_dir: &Path, stamp: &str) -> Result<PathBuf, SandboxError> {
     use std::os::unix::fs::DirBuilderExt;
@@ -288,6 +291,8 @@ fn create_private_git_dir(staging_dir: &Path, stamp: &str) -> Result<PathBuf, Sa
     let mut builder = fs::DirBuilder::new();
     builder.mode(0o700);
     builder.create(&dir).map_err(|e| SandboxError::Io(format!("create isolated git dir {}: {e}", dir.display())))?;
+    fs::write(dir.join(CLONE_STAGING_MARKER), CLONE_STAGING_MARKER_CONTENT)
+        .map_err(|e| SandboxError::Io(format!("write isolated git dir marker in {}: {e}", dir.display())))?;
     Ok(dir)
 }
 

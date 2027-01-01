@@ -158,6 +158,35 @@ def _publish_staged_dir(staging_fd: int, parent_fd: int, leaf: str) -> None:
     os.rename("project", leaf, src_dir_fd=staging_fd, dst_dir_fd=parent_fd)
 
 
+def _is_clone_staging_dir_name(name: str) -> bool:
+    if not name.startswith(".yori-clone-"):
+        return False
+    parts = name[len(".yori-clone-") :].split("-")
+    return len(parts) == 2 and parts[0].isdigit() and len(parts[1]) == 12 and all(c in "0123456789abcdef" for c in parts[1])
+
+
+def cleanup_abandoned_project_staging(projects_dir: str, pw: pwd.struct_passwd | None = None) -> None:
+    parent_abs = os.path.abspath(projects_dir)
+    if not os.path.exists(parent_abs):
+        return
+    try:
+        parent_fd = _open_isolated_parent(parent_abs, pw)
+    except OSError:
+        return
+    try:
+        for entry in os.listdir(parent_fd):
+            if not _is_clone_staging_dir_name(entry):
+                continue
+            try:
+                st = os.lstat(entry, dir_fd=parent_fd)
+            except OSError:
+                continue
+            if os.path.stat.S_ISDIR(st.st_mode):
+                _rmtree_at(parent_fd, entry)
+    finally:
+        os.close(parent_fd)
+
+
 def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, populate: Callable[[int], str | None]) -> dict:
     parent_abs, leaf = os.path.abspath(os.path.dirname(dest)), os.path.basename(dest)
     try:

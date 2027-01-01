@@ -4,7 +4,9 @@
 
 #[cfg(all(test, unix))]
 use crate::clone_git::INHERITED_GIT_ENV;
-use crate::clone_git::{IsolatedGitDir, configure_isolated_git_cmd};
+use crate::clone_git::{
+    CLONE_STAGING_MARKER, CLONE_STAGING_MARKER_CONTENT, IsolatedGitDir, configure_isolated_git_cmd,
+};
 use crate::clone_stream::{StreamBounds, scan_command_stdout_bounded, stream_command_bounded};
 use crate::provider::SandboxError;
 use std::fs;
@@ -27,7 +29,7 @@ pub(crate) fn lock_and_sweep_clone_staging(
     staging_dir: &Path,
     cancelled: &AtomicBool,
 ) -> Result<fs::File, SandboxError> {
-    crate::image::create_private_dir(staging_dir)?;
+    ensure_real_staging_dir(staging_dir, true)?;
     let lock = open_clone_staging_lock(staging_dir, cancelled, false)?;
     sweep_clone_staging_entries(staging_dir);
     Ok(lock)
@@ -35,13 +37,41 @@ pub(crate) fn lock_and_sweep_clone_staging(
 
 /// Best-effort non-blocking cleanup of abandoned clone staging artifacts on VM startup.
 pub(crate) fn try_sweep_abandoned_clone_staging(staging_dir: &Path) {
-    if !staging_dir.is_dir() {
+    if !matches!(ensure_real_staging_dir(staging_dir, false), Ok(true)) {
         return;
     }
     let never = AtomicBool::new(false);
     if let Ok(_lock) = open_clone_staging_lock(staging_dir, &never, true) {
         sweep_clone_staging_entries(staging_dir);
     }
+}
+
+fn ensure_real_staging_dir(staging_dir: &Path, create: bool) -> Result<bool, SandboxError> {
+    match fs::symlink_metadata(staging_dir) {
+        Ok(meta) if meta.file_type().is_dir() => Ok(true),
+        Ok(_) => Err(SandboxError::Config(format!(
+            "refusing to use symlinked or non-directory clone staging path {}",
+            staging_dir.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => create_verified_staging_dir(staging_dir, create),
+        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", staging_dir.display()))),
+    }
+}
+
+fn create_verified_staging_dir(staging_dir: &Path, create: bool) -> Result<bool, SandboxError> {
+    if !create {
+        return Ok(false);
+    }
+    crate::image::create_private_dir(staging_dir)?;
+    let meta = fs::symlink_metadata(staging_dir)
+        .map_err(|err| SandboxError::Io(format!("inspect {}: {err}", staging_dir.display())))?;
+    if !meta.file_type().is_dir() {
+        return Err(SandboxError::Config(format!(
+            "clone staging path {} is not a real directory",
+            staging_dir.display()
+        )));
+    }
+    Ok(true)
 }
 
 fn open_clone_staging_lock(
@@ -55,7 +85,7 @@ fn open_clone_staging_lock(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let file = opts.open(&lock_path).map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
     #[cfg(unix)]
@@ -101,16 +131,40 @@ fn flock_clone_staging(
 fn sweep_clone_staging_entries(staging_dir: &Path) {
     let Ok(entries) = fs::read_dir(staging_dir) else { return };
     for entry in entries.flatten() {
-        if entry.file_name() == CLONE_STAGING_LOCK {
-            continue;
-        }
+        let Ok(ft) = entry.file_type() else { continue };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
         let path = entry.path();
-        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-            let _ = fs::remove_dir_all(&path);
-        } else {
+        if ft.is_file() && is_owned_staging_file(name) {
             let _ = fs::remove_file(&path);
+        } else if ft.is_dir() && is_owned_staging_git_dir(&path, name) {
+            let _ = fs::remove_dir_all(&path);
         }
     }
+}
+
+fn is_clone_stamp(stamp: &str) -> bool {
+    let Some((pid, seq)) = stamp.split_once('-') else { return false };
+    !pid.is_empty()
+        && !seq.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
+        && seq.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_owned_staging_file(name: &str) -> bool {
+    if let Some(rest) = name.strip_prefix(".yori-clone-") {
+        return rest.strip_suffix(".bundle").or_else(|| rest.strip_suffix(".tar.gz")).is_some_and(is_clone_stamp);
+    }
+    name.strip_prefix(".git-status-").is_some_and(is_clone_stamp)
+}
+
+fn is_owned_staging_git_dir(path: &Path, name: &str) -> bool {
+    if !name.strip_prefix(".git-safe-").is_some_and(is_clone_stamp) {
+        return false;
+    }
+    let marker = path.join(CLONE_STAGING_MARKER);
+    fs::symlink_metadata(&marker).is_ok_and(|m| m.file_type().is_file())
+        && fs::read(&marker).is_ok_and(|bytes| bytes == CLONE_STAGING_MARKER_CONTENT)
 }
 
 /// Open the validated canonical project folder without following symlinks
@@ -207,7 +261,7 @@ pub(crate) fn package_host_project(
     source_dir: &fs::File,
     host_folder: &Path,
     staging_dir: &Path,
-    project_name: &str,
+    _project_name: &str,
     timeout: Duration,
     cancelled: &Arc<AtomicBool>,
 ) -> Result<PackagedProject, SandboxError> {
@@ -233,7 +287,7 @@ pub(crate) fn package_host_project(
         reject_gitlinks(source_dir, host_folder, &isolated, &opts)?;
         reject_dirty_git_worktree(source_dir, host_folder, &isolated, &opts)?;
         isolated.verify_unchanged(source_dir)?;
-        let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
+        let bundle = staging_dir.join(format!(".yori-clone-{stamp}.bundle"));
         let mut cmd = Command::new("git");
         // Run strictly against the sanitized synthetic GIT_DIR so untrusted
         // `.git/config` cannot execute filters/commands on the host, and export
@@ -254,7 +308,7 @@ pub(crate) fn package_host_project(
         return Ok(PackagedProject { path: bundle, is_git: true, git_head_ref: Some(isolated.head_ref().to_string()) });
     }
 
-    let archive = staging_dir.join(format!("{project_name}-{stamp}.tar.gz"));
+    let archive = staging_dir.join(format!(".yori-clone-{stamp}.tar.gz"));
     let mut cmd = Command::new("tar");
     cmd.args(["-czf", "-", "."]);
     stream_command_bounded(&mut cmd, Some(source_dir), &archive, opts)?;

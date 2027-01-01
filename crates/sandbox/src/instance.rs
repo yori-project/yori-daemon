@@ -310,14 +310,39 @@ fn parse_generation_dir_entry(
     instance_root: &Path,
 ) -> Result<Option<u64>, SandboxError> {
     let entry = entry.map_err(|e| SandboxError::Io(format!("read entry in {}: {e}", instance_root.display())))?;
-    let Some(gen_id) = entry.file_name().to_str().and_then(|n| n.strip_prefix("gen-")?.parse::<u64>().ok()) else {
+    let fname = entry.file_name();
+    let Some(gen_id) = parse_canonical_generation_name(&fname, instance_root)? else {
         return Ok(None);
     };
-    match entry.metadata() {
-        Ok(m) => Ok(m.is_dir().then_some(gen_id)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(SandboxError::Io(format!("stat {}: {e}", entry.path().display()))),
+    let ft = match entry.file_type() {
+        Ok(ft) => ft,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(SandboxError::Io(format!("stat {}: {e}", entry.path().display()))),
+    };
+    if ft.is_symlink() {
+        return Err(SandboxError::RecoveryRequired(format!(
+            "sandbox generation entry '{}' in {} is a symlink; inspect or remove it before resetting",
+            fname.to_string_lossy(),
+            instance_root.display()
+        )));
     }
+    Ok(ft.is_dir().then_some(gen_id))
+}
+
+fn parse_canonical_generation_name(fname: &std::ffi::OsStr, instance_root: &Path) -> Result<Option<u64>, SandboxError> {
+    if !fname.as_encoded_bytes().starts_with(b"gen-") {
+        return Ok(None);
+    }
+    let parsed = fname.to_str().and_then(|n| {
+        n.strip_prefix("gen-")?.parse::<u64>().ok().filter(|&g| g > 0 && g < u64::MAX && n == format!("gen-{g}"))
+    });
+    parsed.map(Some).ok_or_else(|| {
+        SandboxError::RecoveryRequired(format!(
+            "unexpected noncanonical sandbox generation entry '{}' in {}; inspect or remove it before resetting",
+            fname.to_string_lossy(),
+            instance_root.display()
+        ))
+    })
 }
 
 /// Best-effort wrapper around [`try_find_existing_generations`] for non-security callers.

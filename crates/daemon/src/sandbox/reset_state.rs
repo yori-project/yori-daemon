@@ -74,9 +74,8 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     let generation = active.active_generation;
     let is_legacy = active.legacy_dir.is_some();
     let primary_str = resolve_primary_reset_key(&active, mgr.paths());
-    let sweep_unscoped = is_orphan_sweep || generation.is_none() || expected_generation.is_none();
     let (extra_public_keys, sweep_generations) =
-        resolve_reset_sweep(mgr, &active, sweep_unscoped, primary_str.as_deref())?;
+        resolve_reset_sweep(mgr, &active, expected_generation, is_orphan_sweep, primary_str.as_deref())?;
     let (preserved_keys, preserved_has_unidentified) =
         preserved_generations_scope(mgr, generation, &sweep_generations)?;
     let unidentified = (generation.is_some() && primary_str.is_none())
@@ -161,17 +160,37 @@ fn resolve_primary_reset_key(active: &ActiveState, paths: &yori_sandbox::Sandbox
 fn resolve_reset_sweep(
     mgr: &SandboxManager,
     active: &ActiveState,
-    sweep_unscoped: bool,
+    expected_generation: Option<u64>,
+    is_orphan_sweep: bool,
     primary: Option<&str>,
 ) -> Result<(Vec<String>, Vec<u64>)> {
-    if !sweep_unscoped {
-        return Ok((Vec::new(), Vec::new()));
+    if expected_generation.is_none() {
+        // Unscoped/all-generation resets sweep every non-active generation on disk,
+        // including older orphans below `active_generation`.
+        let all = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
+        let orphans: Vec<u64> = all.into_iter().filter(|&g| active.active_generation != Some(g)).collect();
+        return Ok((
+            collect_extra_reset_keys(mgr, active, &orphans, primary),
+            merge_sweep_generations(active, &orphans),
+        ));
     }
-    // Unscoped/all-generation resets sweep every non-active generation on disk,
-    // including older orphans below `active_generation`.
-    let all = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
-    let orphans: Vec<u64> = all.into_iter().filter(|&g| active.active_generation != Some(g)).collect();
-    Ok((collect_extra_reset_keys(mgr, active, &orphans, primary), merge_sweep_generations(active, &orphans)))
+    if is_orphan_sweep {
+        let recorded = match &active.intent {
+            Some(LifecycleIntent::Resetting { sweep_generations, .. }) => sweep_generations.clone(),
+            _ => Vec::new(),
+        };
+        return Ok((collect_extra_reset_keys(mgr, active, &recorded, primary), recorded));
+    }
+    if active.active_generation.is_none() {
+        let orphans = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
+        if !orphans.is_empty() {
+            bail!(
+                "orphaned sandbox generation(s) {:?} exist on disk outside active metadata; pass --all-generations to wipe every generation",
+                orphans
+            );
+        }
+    }
+    Ok((Vec::new(), Vec::new()))
 }
 
 impl Daemon {

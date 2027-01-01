@@ -358,3 +358,32 @@ async fn patch_sandbox_enabled_after_start_skips_unrelated_mount_revalidation() 
     assert!(mgr.load_config().0.enabled);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn scoped_zero_reset_refuses_preserved_orphan_generation_without_all_generations() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-scoped-zero-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(root.clone(), None, None, Some(root.clone()), None);
+    let gen2 = paths.generation_dir(2);
+    std::fs::create_dir_all(&gen2).unwrap();
+    std::fs::write(gen2.join("disk.img"), b"preserved-gen-2").unwrap();
+    let active = yori_sandbox::ActiveState { active_generation: None, next_generation: 3, ..Default::default() };
+    active.save(&paths.active_state_file()).unwrap();
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::reset_state_tests::StubSupportedProvider),
+    );
+
+    let err = super::reset_state::plan_reset_intent(&mgr, Some(0))
+        .err()
+        .expect("scoped Some(0) reset must not silently sweep preserved gen-2");
+    assert!(err.to_string().contains("--all-generations"), "unexpected error: {err}");
+    assert!(gen2.join("disk.img").is_file());
+
+    let unscoped = super::reset_state::plan_reset_intent(&mgr, None).unwrap();
+    assert!(matches!(
+        unscoped.state_to_commit.unwrap().intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { ref sweep_generations, .. }) if sweep_generations == &[2]
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+}

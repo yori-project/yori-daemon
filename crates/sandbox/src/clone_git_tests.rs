@@ -191,54 +191,45 @@ fn parse_head_branch_ref_preserves_trailing_unicode_whitespace_and_rejects_non_u
 fn git_clone_rejects_embedded_gitlink_without_gitmodules() {
     let root = std::env::temp_dir().join(format!("yori-sb-gitlink-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let repo = root.join("repo");
+    let git = |dir: &Path, args: &[&str]| {
+        assert!(Command::new("git").args(args).current_dir(dir).status().unwrap().success())
+    };
+    let init_repo = |dir: &Path| {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q"]);
+        git(dir, &["config", "user.email", "t@e"]);
+        git(dir, &["config", "user.name", "T"]);
+    };
+    let (repo, staging) = (root.join("repo"), root.join("staging"));
     let nested = repo.join("nested");
-    let staging = root.join("staging");
-    fs::create_dir_all(&nested).unwrap();
     fs::create_dir_all(&staging).unwrap();
-    for dir in [&repo, &nested] {
-        assert!(Command::new("git").args(["init", "-q"]).current_dir(dir).status().unwrap().success());
-        assert!(Command::new("git").args(["config", "user.email", "t@e"]).current_dir(dir).status().unwrap().success());
-        assert!(Command::new("git").args(["config", "user.name", "T"]).current_dir(dir).status().unwrap().success());
-    }
+    init_repo(&repo);
+    init_repo(&nested);
     fs::write(nested.join("inner.txt"), "inner\n").unwrap();
-    assert!(Command::new("git").args(["add", "inner.txt"]).current_dir(&nested).status().unwrap().success());
-    assert!(Command::new("git").args(["commit", "-q", "-m", "inner"]).current_dir(&nested).status().unwrap().success());
-    // Commit `nested` directly as a mode-160000 gitlink without creating `.gitmodules` or `.git/modules`.
-    assert!(Command::new("git").args(["add", "nested"]).current_dir(&repo).status().unwrap().success());
-    assert!(
-        Command::new("git").args(["commit", "-q", "-m", "add gitlink"]).current_dir(&repo).status().unwrap().success()
-    );
+    git(&nested, &["add", "inner.txt"]);
+    git(&nested, &["commit", "-q", "-m", "inner"]);
+    git(&repo, &["add", "nested"]);
+    git(&repo, &["commit", "-q", "-m", "add gitlink"]);
     assert!(!repo.join(".gitmodules").exists());
 
+    let cancel = Arc::new(AtomicBool::new(false));
     let canonical = fs::canonicalize(&repo).unwrap();
     let dir_fd = open_verified_source_dir(&canonical).unwrap();
-    let cancel = Arc::new(AtomicBool::new(false));
     let err = package_host_project(&dir_fd, &canonical, &staging, "repo", Duration::from_secs(30), &cancel)
         .expect_err("committed mode-160000 gitlink must be rejected even without .gitmodules");
     assert!(err.to_string().contains("gitlink"), "unexpected error: {err}");
 
-    // Also verify a newly STAGED (uncommitted) embedded gitlink is rejected even though
-    // `git status --ignore-submodules=all` would otherwise hide it.
     let staged_repo = root.join("staged-repo");
     let staged_nested = staged_repo.join("nested");
-    fs::create_dir_all(&staged_nested).unwrap();
-    for dir in [&staged_repo, &staged_nested] {
-        assert!(Command::new("git").args(["init", "-q"]).current_dir(dir).status().unwrap().success());
-        assert!(Command::new("git").args(["config", "user.email", "t@e"]).current_dir(dir).status().unwrap().success());
-        assert!(Command::new("git").args(["config", "user.name", "T"]).current_dir(dir).status().unwrap().success());
-    }
+    init_repo(&staged_repo);
+    init_repo(&staged_nested);
     fs::write(staged_repo.join("a.txt"), "a\n").unwrap();
-    assert!(Command::new("git").args(["add", "a.txt"]).current_dir(&staged_repo).status().unwrap().success());
-    assert!(
-        Command::new("git").args(["commit", "-q", "-m", "base"]).current_dir(&staged_repo).status().unwrap().success()
-    );
+    git(&staged_repo, &["add", "a.txt"]);
+    git(&staged_repo, &["commit", "-q", "-m", "base"]);
     fs::write(staged_nested.join("inner.txt"), "in\n").unwrap();
-    assert!(Command::new("git").args(["add", "inner.txt"]).current_dir(&staged_nested).status().unwrap().success());
-    assert!(
-        Command::new("git").args(["commit", "-q", "-m", "in"]).current_dir(&staged_nested).status().unwrap().success()
-    );
-    assert!(Command::new("git").args(["add", "nested"]).current_dir(&staged_repo).status().unwrap().success());
+    git(&staged_nested, &["add", "inner.txt"]);
+    git(&staged_nested, &["commit", "-q", "-m", "in"]);
+    git(&staged_repo, &["add", "nested"]);
     let staged_canon = fs::canonicalize(&staged_repo).unwrap();
     let staged_fd = open_verified_source_dir(&staged_canon).unwrap();
     let staged_err =
@@ -279,24 +270,45 @@ fn git_clone_packages_clean_split_index_repository() {
 }
 
 #[test]
-fn lock_and_sweep_clone_staging_reclaims_abandoned_archives_without_touching_active_lock() {
+fn lock_and_sweep_clone_staging_reclaims_owned_artifacts_and_preserves_unrelated_and_symlinks() {
     let root = std::env::temp_dir().join(format!("yori-sb-clone-sweep-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let staging = root.join("staging");
+    let (staging, outside) = (root.join("staging"), root.join("outside"));
     fs::create_dir_all(staging.join(".git-safe-999-1")).unwrap();
-    fs::write(staging.join("abandoned-999-1.bundle"), b"stale").unwrap();
+    fs::write(
+        staging.join(".git-safe-999-1").join(crate::clone_git::CLONE_STAGING_MARKER),
+        crate::clone_git::CLONE_STAGING_MARKER_CONTENT,
+    )
+    .unwrap();
+    fs::create_dir_all(staging.join(".git-safe-888-2")).unwrap();
+    fs::write(staging.join(".git-safe-888-2/keep.txt"), b"unmarked").unwrap();
+    fs::write(staging.join(".yori-clone-999-1.bundle"), b"stale").unwrap();
+    fs::write(staging.join(".git-status-999-1"), b"status").unwrap();
+    fs::write(staging.join("user-notes.bundle"), b"keep").unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join(".yori-clone-111-0.bundle"), b"outside").unwrap();
+    let symlink_staging = root.join("symlink-staging");
+    std::os::unix::fs::symlink(&outside, &symlink_staging).unwrap();
     let never = AtomicBool::new(false);
 
+    // Symlinked staging dirs must never be swept or locked.
+    crate::clone_pack::try_sweep_abandoned_clone_staging(&symlink_staging);
+    assert!(outside.join(".yori-clone-111-0.bundle").is_file());
+    assert!(crate::clone_pack::lock_and_sweep_clone_staging(&symlink_staging, &never).is_err());
+
     let active_lock = crate::clone_pack::lock_and_sweep_clone_staging(&staging, &never).unwrap();
-    assert!(!staging.join("abandoned-999-1.bundle").exists());
+    assert!(!staging.join(".yori-clone-999-1.bundle").exists());
     assert!(!staging.join(".git-safe-999-1").exists());
+    assert!(!staging.join(".git-status-999-1").exists());
+    assert!(staging.join("user-notes.bundle").is_file(), "unrelated files must be preserved");
+    assert!(staging.join(".git-safe-888-2/keep.txt").is_file(), "unmarked dir must be preserved");
+
     // While active_lock is held, a non-blocking startup sweep must NOT delete an in-flight archive.
-    fs::write(staging.join("inflight.bundle"), b"active").unwrap();
+    fs::write(staging.join(".yori-clone-42-0.tar.gz"), b"active").unwrap();
     crate::clone_pack::try_sweep_abandoned_clone_staging(&staging);
-    assert!(staging.join("inflight.bundle").is_file());
+    assert!(staging.join(".yori-clone-42-0.tar.gz").is_file());
     drop(active_lock);
-    // Once released, startup sweep reclaims the abandoned archive.
     crate::clone_pack::try_sweep_abandoned_clone_staging(&staging);
-    assert!(!staging.join("inflight.bundle").exists());
+    assert!(!staging.join(".yori-clone-42-0.tar.gz").exists());
     let _ = fs::remove_dir_all(&root);
 }

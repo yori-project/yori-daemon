@@ -660,6 +660,46 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertFalse(race_res["ok"], f"moved parent must fail closed, got: {race_res}")
             self.assertFalse(os.path.exists(race_dest))
 
+    def test_startup_reclaims_abandoned_clone_cache_and_project_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "cache")
+            outside = os.path.join(tmp, "outside")
+            projects = os.path.join(tmp, "projects")
+            for d in (cache, outside, projects):
+                os.makedirs(d)
+            for name in ("clone-abc.bundle", "clone-def.tar.gz", "unrelated.bundle"):
+                with open(os.path.join(cache, name), "wb") as f:
+                    f.write(b"x")
+            with open(os.path.join(outside, "clone-ext.bundle"), "wb") as f:
+                f.write(b"keep")
+            os.symlink(os.path.join(outside, "clone-ext.bundle"), os.path.join(cache, "clone-link.bundle"))
+            sym_cache = os.path.join(tmp, "sym-cache")
+            os.symlink(outside, sym_cache)
+
+            vsock.cleanup_abandoned_clone_cache(sym_cache)
+            self.assertTrue(os.path.exists(os.path.join(outside, "clone-ext.bundle")))
+            vsock.cleanup_abandoned_clone_cache(cache)
+            self.assertFalse(os.path.exists(os.path.join(cache, "clone-abc.bundle")))
+            self.assertFalse(os.path.exists(os.path.join(cache, "clone-def.tar.gz")))
+            self.assertTrue(os.path.exists(os.path.join(cache, "unrelated.bundle")))
+            self.assertTrue(os.path.islink(os.path.join(cache, "clone-link.bundle")))
+            self.assertTrue(os.path.exists(os.path.join(outside, "clone-ext.bundle")))
+
+            stale = os.path.join(projects, ".yori-clone-123-0123456789ab")
+            real_proj = os.path.join(projects, "my-app")
+            other_hidden = os.path.join(projects, ".yori-clone-custom")
+            os.makedirs(os.path.join(stale, "project"))
+            os.makedirs(real_proj)
+            os.makedirs(other_hidden)
+            os.symlink(outside, os.path.join(projects, ".yori-clone-456-abcdef012345"))
+
+            vsock.cleanup_abandoned_project_staging(projects, pw=None)
+            self.assertFalse(os.path.exists(stale))
+            self.assertTrue(os.path.isdir(real_proj))
+            self.assertTrue(os.path.isdir(other_hidden))
+            self.assertTrue(os.path.islink(os.path.join(projects, ".yori-clone-456-abcdef012345")))
+            self.assertTrue(os.path.exists(os.path.join(outside, "clone-ext.bundle")))
+
 
 if __name__ == "__main__":
     unittest.main()

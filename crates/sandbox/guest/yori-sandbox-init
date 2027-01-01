@@ -374,6 +374,7 @@ def main() -> None:
         configure_network(cfg.get("network", "internet"))
         setup_rosetta(bool(cfg.get("rosetta", True)))
         pubkey, fingerprint = bootstrap_yori_daemon(cfg, host_pub, yori_bin)
+        vsock.cleanup_abandoned_clone_artifacts(YORI_USER, log)
     except Exception as exc:
         vsock.report_bootstrap_error(str(exc), log)
         shutdown_event.wait(2.0)

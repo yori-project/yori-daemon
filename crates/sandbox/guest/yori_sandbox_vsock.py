@@ -3,7 +3,7 @@ Yori's Linux ARM64 sandbox guest init."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
-import json, math, os, selectors, socket, struct, tempfile, threading, time
+import json, math, os, pwd, selectors, socket, stat, struct, tempfile, threading, time
 
 from yori_sandbox_clone import (
     CloneOptions,
@@ -15,11 +15,13 @@ from yori_sandbox_clone import (
     _safe_text,
     _unpack_project_archive,
     _validate_tar_archive,
+    cleanup_abandoned_project_staging,
     handle_clone_project,
 )
 
 HOST_CID, VSOCK_QUIC_PORT, VSOCK_CTRL_PORT, MAX_DGRAM = 2, 4710, 4711, 65507
 MAX_UDP_SOCKETS, UDP_IDLE_SECS, CLONE_STREAM_TIMEOUT_SECS = 256, 120.0, 30.0
+CLONE_CACHE_DIR = "/var/tmp/yori-clone"
 MIN_VALID_EPOCH = 1_577_836_800.0  # 2020-01-01T00:00:00Z
 CLOCK_SYNC_THRESHOLD_SECS = 2.0
 
@@ -204,8 +206,45 @@ def _send_mem_stats_loop(
                 return
 
 
+def _is_clone_cache_file(name: str) -> bool:
+    return name.startswith("clone-") and (name.endswith(".bundle") or name.endswith(".tar.gz"))
+
+
+def cleanup_abandoned_clone_cache(cache_dir: str = CLONE_CACHE_DIR) -> None:
+    cache_abs = os.path.abspath(cache_dir)
+    try:
+        fd = os.open(cache_abs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        fd_path = f"/proc/self/fd/{fd}"
+        if os.path.exists(fd_path) and os.path.realpath(fd_path) != cache_abs:
+            return
+        for entry in os.listdir(fd):
+            if not _is_clone_cache_file(entry):
+                continue
+            try:
+                if stat.S_ISREG(os.lstat(entry, dir_fd=fd).st_mode):
+                    os.unlink(entry, dir_fd=fd)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def cleanup_abandoned_clone_artifacts(yori_user: str, log: Callable[[str], None]) -> None:
+    try:
+        cleanup_abandoned_clone_cache()
+        pw = pwd.getpwnam(yori_user)
+        cleanup_abandoned_project_staging(os.path.join(pw.pw_dir, "projects"), pw=pw)
+    except Exception as exc:
+        log(f"clone artifact cleanup skipped: {exc}")
+
+
 def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -> tuple[str, bytes]:
-    cache_dir = "/var/tmp/yori-clone"
+    cache_dir = CLONE_CACHE_DIR
+    if os.path.islink(cache_dir):
+        raise PermissionError("clone cache directory must not be a symlink")
     os.makedirs(cache_dir, mode=0o755, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix="clone-", suffix=".bundle" if is_git else ".tar.gz", dir=cache_dir)
     written = 0
