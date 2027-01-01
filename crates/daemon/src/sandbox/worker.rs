@@ -2,7 +2,7 @@
 //! verification, collision-checked `trust.json` enrollment, and startup intent
 //! recovery.
 
-use super::recovery::ProgressRelay;
+use super::config_rpc::ProgressRelay;
 use super::reset_state::{persist_operation_outcome, persist_operation_reservation};
 use super::trust::{EnrollRequest, check_existing_disk_identity, persisted_key};
 use crate::Daemon;

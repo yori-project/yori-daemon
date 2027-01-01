@@ -284,6 +284,10 @@ impl Daemon {
         self.sandbox.state.lock().unwrap().legacy_sandbox_key.as_ref() == Some(key)
     }
 
+    pub(crate) fn is_managed_sandbox_entry(&self, m: &yori_net::trust::Machine) -> bool {
+        m.is_sandbox || (self.sandbox_tracks_legacy_key(&m.key) && is_loopback_only(&m.addresses))
+    }
+
     pub(crate) fn sandbox_tracks_key(&self, key: &PublicKey) -> bool {
         let s = self.sandbox.state.lock().unwrap();
         let key_str = key.to_string();

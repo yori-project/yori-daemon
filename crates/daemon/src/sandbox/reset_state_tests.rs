@@ -281,14 +281,48 @@ async fn host_grant_conflict_keeps_background_observer_and_unreachable_hides_pla
         .expect_err("blocked sandbox key must not gain host device grant");
     assert!(err.to_string().contains("sandbox machine keys"));
     assert!(daemon.store(|t| t.device(&sb_key).is_none()).unwrap());
+    let _ = std::fs::remove_dir_all(&root);
+}
 
-    // A slower refresh with an older refresh_seq must never overwrite newer applied state.
-    {
+fn loaded_running_state(
+    revs: (u64, u64),
+    refresh_seq: u64,
+    ep: yori_sandbox::SandboxEndpoint,
+) -> super::observer::LoadedSandboxState {
+    super::observer::LoadedSandboxState {
+        config_rev: revs.0,
+        lifecycle_rev: revs.1,
+        refresh_seq,
+        active: yori_sandbox::ActiveState::default(),
+        config: yori_sandbox::SandboxConfig::default(),
+        problems: Vec::new(),
+        live: yori_sandbox::SandboxStatus {
+            phase: yori_sandbox::SandboxPhase::Running,
+            detail: None,
+            endpoint: Some(ep),
+            restart_needed: false,
+            spawned_new: false,
+        },
+        identity: yori_sandbox::IdentityLoad::Missing,
+    }
+}
+
+#[tokio::test]
+async fn stale_refresh_seq_does_not_overwrite_newer_applied_state() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-refresh-seq-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let revs = {
         let mut s = daemon.sandbox.state.lock().unwrap();
         s.applied_refresh_seq = 5;
         s.live = yori_sandbox::SandboxStatus::off();
-    }
-    let stale_ep = yori_sandbox::SandboxEndpoint {
+        (s.config_rev, s.lifecycle_rev)
+    };
+    let ep = yori_sandbox::SandboxEndpoint {
         public_key: sb_key.to_string(),
         fingerprint: sb_key.fingerprint().hex(),
         udp_addr: "127.0.0.1:41234".into(),
@@ -298,8 +332,17 @@ async fn host_grant_conflict_keeps_background_observer_and_unreachable_hides_pla
         effective_memory_mib: None,
         target_memory_mib: None,
     };
+    assert!(daemon.apply_refreshed_state(loaded_running_state(revs, 3, ep.clone()), None, None).is_none());
+    {
+        let s = daemon.sandbox.state.lock().unwrap();
+        assert_eq!(s.applied_refresh_seq, 5);
+        assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Off, "stale refresh must not overwrite newer phase");
+        assert!(s.live.endpoint.is_none(), "stale refresh must not overwrite newer endpoint");
+    }
+    let _ = daemon.apply_refreshed_state(loaded_running_state(revs, 6, ep), None, None);
     let s = daemon.sandbox.state.lock().unwrap();
-    assert!(s.applied_refresh_seq == 5 && stale_ep.network.is_none());
+    assert_eq!(s.applied_refresh_seq, 6);
+    assert!(s.live.endpoint.as_ref().is_some_and(|e| e.network.is_none()));
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }

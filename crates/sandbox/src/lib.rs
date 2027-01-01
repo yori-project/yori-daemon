@@ -10,6 +10,7 @@ pub mod config;
 pub mod download;
 pub mod identity;
 pub mod image;
+mod image_publish;
 pub mod instance;
 pub mod linux;
 pub mod macos;

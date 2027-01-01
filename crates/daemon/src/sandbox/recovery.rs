@@ -5,13 +5,7 @@ use crate::Daemon;
 use crate::log::log;
 use anyhow::{Result, bail};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use yori_sandbox::{
-    ActiveState, LifecycleIntent, OperationOutcome, ProgressStage, SandboxManager, SandboxPaths, SandboxPhase,
-    SandboxProgress,
-};
-
-const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
+use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxManager, SandboxPaths, SandboxPhase};
 
 impl Daemon {
     /// Seal sandbox workers, cancel in-flight downloads/launches, and wait
@@ -147,17 +141,31 @@ impl Daemon {
         if !is_legacy {
             return;
         }
-        let matches_legacy_loopback = self
-            .store(|t| t.machine(&key).is_some_and(|m| m.is_sandbox || super::trust::is_loopback_only(&m.addresses)))
-            .unwrap_or(false);
-        if !matches_legacy_loopback {
+        let (has_entry, loopback_only, already_sandbox) = self
+            .store(|t| {
+                t.machine(&key).map_or((false, false, false), |m| {
+                    (true, super::trust::is_loopback_only(&m.addresses), m.is_sandbox)
+                })
+            })
+            .unwrap_or((false, false, false));
+        if !has_entry {
             return;
         }
         self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(key);
-        let needs_flag = self
-            .store(|t| t.machine(&key).is_some_and(|m| !m.is_sandbox && super::trust::is_loopback_only(&m.addresses)))
-            .unwrap_or(false);
-        if needs_flag && let Err(err) = self.write_trust(move |t| t.set_machine_sandbox(&key, true)).await {
+        if !already_sandbox && !loopback_only {
+            let hex = key.fingerprint().hex();
+            let mut s = self.sandbox.state.lock().unwrap();
+            if !s.migration_problems.iter().any(|p| p.contains("non-loopback addresses")) {
+                s.migration_problems.push(format!(
+                    "legacy sandbox key {hex} has non-loopback addresses in trust.json; hiding non-loopback routes in memory until cleaned up"
+                ));
+            }
+            return;
+        }
+        if !already_sandbox
+            && loopback_only
+            && let Err(err) = self.write_trust(move |t| t.set_machine_sandbox(&key, true)).await
+        {
             log!(self.config.log, "yori: failed to persist legacy sandbox classification in trust.json: {err:#}");
             self.sandbox.state.lock().unwrap().migration_problems.push(format!(
                 "could not persist legacy sandbox classification in trust.json ({err:#}); keeping sandbox guardrails active in memory"
@@ -202,13 +210,20 @@ impl Daemon {
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
         let ResetRecovery { active, generation, public_key: key, extra_keys, orphan_only, reset_op } = reset;
         let is_legacy = active.legacy_dir.is_some();
-        let active_matches = active.active_generation == Some(generation);
-        let orphan_only_sweep = active.active_generation.is_none() && orphan_only;
+        let active_matches = !orphan_only && active.active_generation == Some(generation);
+        let orphan_only_sweep = orphan_only && active.active_generation.is_none();
         if !active_matches && !orphan_only_sweep {
-            let why = format!(
-                "stale sandbox reset intent for generation {generation} does not match active generation {:?}; inspect active.json before resetting",
-                active.active_generation
-            );
+            let why = if orphan_only {
+                format!(
+                    "conflicting orphan-only sandbox reset intent alongside active generation {:?}; inspect active.json before resetting",
+                    active.active_generation
+                )
+            } else {
+                format!(
+                    "stale sandbox reset intent for generation {generation} does not match active generation {:?}; inspect active.json before resetting",
+                    active.active_generation
+                )
+            };
             log!(self.config.log, "yori: {why}");
             self.record_auth_failure(SandboxPhase::RecoveryRequired, why.clone());
             bail!(why);
@@ -318,51 +333,6 @@ impl Daemon {
         }
         active.intent = None;
         let _ = self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from));
-    }
-
-    pub(super) async fn do_sandbox_repair(&self) -> Result<()> {
-        self.ensure_sandbox_unsealed()?;
-        let mgr = self.sandbox_manager()?;
-        if !mgr.is_supported() {
-            bail!("sandbox image repair is not supported on this host");
-        }
-        self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
-            yori_sandbox::ProgressStage::DownloadingImage,
-            "Repairing sandbox base image…",
-        ));
-        let me = self.me.clone();
-        tokio::task::spawn_blocking(move || {
-            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
-                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-            }
-            let mut relay = ProgressRelay::new(me);
-            mgr.repair_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
-        })
-        .await??;
-        Ok(())
-    }
-}
-
-pub(super) struct ProgressRelay {
-    me: std::sync::Weak<Daemon>,
-    last_push: Instant,
-    last_stage: Option<ProgressStage>,
-}
-
-impl ProgressRelay {
-    pub(super) fn new(me: std::sync::Weak<Daemon>) -> Self {
-        Self { me, last_push: Instant::now() - PROGRESS_THROTTLE, last_stage: None }
-    }
-
-    pub(super) fn push(&mut self, progress: SandboxProgress) {
-        let now = Instant::now();
-        if self.last_stage != Some(progress.stage) || now.duration_since(self.last_push) >= PROGRESS_THROTTLE {
-            self.last_stage = Some(progress.stage);
-            self.last_push = now;
-            if let Some(d) = self.me.upgrade() {
-                d.set_sandbox_progress(progress);
-            }
-        }
     }
 }
 

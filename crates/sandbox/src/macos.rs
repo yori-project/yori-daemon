@@ -2,7 +2,7 @@
 
 use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
-use crate::download::download_signed_image_cancellable;
+use crate::download::{download_signed_image_cancellable, recover_interrupted_image_publish};
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
@@ -302,7 +302,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<SandboxStatus, SandboxError> {
         let _lock = acquire_instance_lock_in(&self.paths.instance_root())?;
-        download_signed_image_cancellable(&self.paths.image_dir(), &self.cancelled, on_progress)?;
+        let image_dir = self.paths.image_dir();
+        recover_interrupted_image_publish(&image_dir);
+        download_signed_image_cancellable(&image_dir, &self.cancelled, on_progress)?;
         Ok(self.status())
     }
     fn clone_project(

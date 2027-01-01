@@ -2,12 +2,15 @@
 
 use super::convert;
 use crate::Daemon;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 use yori_proto::sandbox::Reply;
 use yori_proto::{Refusal, ServerMsg};
-use yori_sandbox::{SandboxConfig, SandboxManager};
+use yori_sandbox::{ProgressStage, SandboxConfig, SandboxManager, SandboxProgress};
+
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(120);
 
 impl Daemon {
     pub(super) async fn handle_save_config(&self, id: u64, incoming: yori_proto::sandbox::Config) -> Result<ServerMsg> {
@@ -259,4 +262,51 @@ fn validate_and_commit_config(
     next.validate_pinned_mounts(mgr.paths())?;
     d.sandbox.commit_disk_if_unsealed(|| mgr.save_config_scalars_only(&next).map_err(anyhow::Error::from))?;
     Ok(next)
+}
+
+impl Daemon {
+    pub(super) async fn do_sandbox_repair(&self) -> Result<()> {
+        self.ensure_sandbox_unsealed()?;
+        let mgr = self.sandbox_manager()?;
+        if !mgr.is_supported() {
+            bail!("sandbox image repair is not supported on this host");
+        }
+        self.set_sandbox_progress(SandboxProgress::with_stage(
+            ProgressStage::DownloadingImage,
+            "Repairing sandbox base image…",
+        ));
+        let me = self.me.clone();
+        tokio::task::spawn_blocking(move || {
+            if me.upgrade().is_none_or(|d| d.sandbox.is_sealed()) {
+                return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
+            }
+            let mut relay = ProgressRelay::new(me);
+            mgr.repair_base_image_with_progress(&mut |p| relay.push(p)).map_err(anyhow::Error::from)
+        })
+        .await??;
+        Ok(())
+    }
+}
+
+pub(super) struct ProgressRelay {
+    me: Weak<Daemon>,
+    last_push: Instant,
+    last_stage: Option<ProgressStage>,
+}
+
+impl ProgressRelay {
+    pub(super) fn new(me: Weak<Daemon>) -> Self {
+        Self { me, last_push: Instant::now() - PROGRESS_THROTTLE, last_stage: None }
+    }
+
+    pub(super) fn push(&mut self, progress: SandboxProgress) {
+        let now = Instant::now();
+        if self.last_stage != Some(progress.stage) || now.duration_since(self.last_push) >= PROGRESS_THROTTLE {
+            self.last_stage = Some(progress.stage);
+            self.last_push = now;
+            if let Some(d) = self.me.upgrade() {
+                d.set_sandbox_progress(progress);
+            }
+        }
+    }
 }

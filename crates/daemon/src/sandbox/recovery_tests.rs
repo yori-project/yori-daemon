@@ -106,12 +106,27 @@ async fn legacy_sandbox_key_is_blocked_even_when_legacy_config_is_malformed() {
 async fn in_memory_legacy_sandbox_filters_non_loopback_addresses_and_relay() {
     let root = std::env::temp_dir().join(format!("yori-daemon-sb-inmem-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
-    cfg.places.home = root.clone();
+    let yori_home = root.join("yori");
+    let app_home = root.join("app-data");
+    let legacy_dir = app_home.join("sandbox/default");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home.clone();
     let daemon = Daemon::start(cfg).await.unwrap();
 
     let legacy_key = DeviceKey::generate().unwrap().public();
+    yori_sandbox::save_persisted_identity_at(
+        &legacy_dir.join("identity.json"),
+        &yori_sandbox::PersistedSandboxIdentity {
+            generation: 1,
+            public_key: legacy_key.to_string(),
+            fingerprint: legacy_key.fingerprint().hex(),
+        },
+    )
+    .unwrap();
+    std::fs::write(legacy_dir.join("disk.img"), b"legacy-disk").unwrap();
     daemon
         .write_trust(move |t| {
             t.add_machine(
@@ -127,14 +142,48 @@ async fn in_memory_legacy_sandbox_filters_non_loopback_addresses_and_relay() {
         })
         .await
         .unwrap();
-    daemon.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(legacy_key);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, Some(app_home), None, Some(root.clone()), None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::for_host(paths));
+    daemon.reconcile_legacy_sandbox_classification(&mgr).await;
     let raw = daemon.store(|t| t.machine(&legacy_key).cloned()).unwrap().unwrap();
-    assert!(!raw.is_sandbox, "persisted flag remains false in trust.json");
+    assert!(!raw.is_sandbox, "mixed-route entry must NOT auto-take ownership in trust.json");
     let info = daemon.machine_info(&raw, None);
-    assert!(info.is_sandbox);
+    assert!(info.is_sandbox, "startup reconciliation must apply restrictive in-memory sandbox classification");
     assert_eq!(info.addresses, vec!["127.0.0.1:41234".to_string()]);
     assert!(info.relay.is_none());
+    assert!(daemon.identity.trusted(&legacy_key).is_none());
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn conflicting_orphan_only_reset_intent_with_matching_active_generation_is_rejected_on_startup() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-orphan-conflict-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let gen1 = root.join("sandbox/instances/default/gen-1");
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"must-not-wipe").unwrap();
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: None,
+            extra_public_keys: Vec::new(),
+            sweep_generations: Vec::new(),
+            orphan_only: true,
+        }),
+        ..Default::default()
+    };
+    active.save(&root.join("sandbox/instances/default/active.json")).unwrap();
+
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let mgr = daemon.sandbox_manager().unwrap();
+    daemon.recover_sandbox_intent(&mgr).await;
+    assert!(gen1.join("disk.img").is_file(), "conflicting orphan_only intent must NOT wipe active disk");
+    assert_eq!(daemon.sandbox.state.lock().unwrap().live.phase, yori_sandbox::SandboxPhase::RecoveryRequired);
     let _ = std::fs::remove_dir_all(&root);
 }
 

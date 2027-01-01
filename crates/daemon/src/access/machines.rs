@@ -182,7 +182,7 @@ impl Daemon {
         may_change_machines(conn)?;
         let _one = self.trust.changing.lock().await;
         let key = self.store(|t| t.find_machine(who))??;
-        if (self.store(|t| t.machine(&key).is_some_and(|m| m.is_sandbox))? || self.sandbox_tracks_legacy_key(&key))
+        if self.store(|t| t.machine(&key).is_some_and(|m| self.is_managed_sandbox_entry(m)))?
             && self.sandbox_tracks_key(&key)
         {
             bail!("use `yori sandbox reset` to remove the managed sandbox machine");

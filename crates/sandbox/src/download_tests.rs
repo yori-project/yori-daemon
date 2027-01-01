@@ -30,3 +30,27 @@ fn cancelled_read_chunk_aborts_after_timeout_error() {
         .expect_err("cancelled download must fail immediately");
     assert!(err.to_string().contains("cancelled"));
 }
+
+#[test]
+fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_only() {
+    let root = std::env::temp_dir().join(format!("yori-sb-dl-reclaim-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let image_dir = root.join("image");
+    let abandoned = root.join(".staging-image-99999");
+    let custom = root.join(".staging-image-88888");
+    let outside = root.join("outside");
+    fs::create_dir_all(&abandoned).unwrap();
+    fs::create_dir_all(&custom).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(abandoned.join("rootfs.img"), b"partial").unwrap();
+    fs::write(custom.join("keep.txt"), b"user file").unwrap();
+    fs::write(outside.join("rootfs.img"), b"keep outside").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join(".staging-image-77777")).unwrap();
+
+    recover_interrupted_image_publish(&image_dir);
+    assert!(!abandoned.exists(), "abandoned verified staging dir must be reclaimed");
+    assert!(custom.join("keep.txt").is_file(), "staging dir with unrelated file must be preserved");
+    assert!(outside.join("rootfs.img").is_file(), "symlink target must not be deleted");
+    let _ = fs::remove_dir_all(&root);
+}

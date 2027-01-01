@@ -6,9 +6,12 @@
 //! directory, and atomically moves the verified files into place.
 
 use crate::image::{
-    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageManifest, ImageStatus, MANIFEST_COMMENT_PREFIX,
-    create_private_dir, inspect_base_image, sha256_file,
+    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageManifest, MANIFEST_COMMENT_PREFIX,
+    create_private_dir, sha256_file,
 };
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
+pub(crate) use crate::image_publish::recover_interrupted_image_publish;
+use crate::image_publish::{STAGING_PREFIX, ensure_safe_image_target, publish_staging_dir};
 use crate::mounts::is_safe_guest_name;
 use crate::provider::{SandboxError, SandboxProgress};
 use std::fs::{self, File};
@@ -84,7 +87,7 @@ pub(crate) fn download_signed_image_cancellable(
 
     let parent = image_dir.parent().unwrap_or(image_dir);
     fs::create_dir_all(parent).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", parent.display())))?;
-    let staging = parent.join(format!(".staging-image-{}", std::process::id()));
+    let staging = parent.join(format!("{STAGING_PREFIX}{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     create_private_dir(&staging)?;
 
@@ -100,29 +103,6 @@ fn check_cancelled(cancelled: &AtomicBool) -> Result<(), SandboxError> {
     (!cancelled.load(Ordering::SeqCst))
         .then_some(())
         .ok_or_else(|| SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()))
-}
-
-fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
-    if !image_dir.exists() {
-        return Ok(());
-    }
-    if !image_dir.is_dir() {
-        return Err(SandboxError::Config(format!("image target {} is not a directory", image_dir.display())));
-    }
-    let known = [IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, "vmlinux", "initrd.img", "rootfs.img"];
-    for entry in fs::read_dir(image_dir).map_err(|e| SandboxError::Io(format!("read {}: {e}", image_dir.display())))? {
-        let entry = entry.map_err(|e| SandboxError::Io(format!("read {}: {e}", image_dir.display())))?;
-        let name = entry.file_name();
-        let ft = entry.file_type().map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
-        if !known.iter().any(|k| name == *k) || !ft.is_file() {
-            return Err(SandboxError::Config(format!(
-                "refusing to overwrite custom image directory {} containing unexpected entry '{}'",
-                image_dir.display(),
-                name.to_string_lossy()
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn fetch_verified_manifest(
@@ -212,78 +192,6 @@ fn download_verified_file(
             "downloaded {} digest mismatch: expected {expected_sha}, got {actual}",
             dst.display()
         )));
-    }
-    Ok(())
-}
-
-/// Restore a verified base image directory if a previous repair crashed between
-/// moving the old image to `<name>.yori-prev` and renaming staging into place.
-/// Only touches backups verified to hold solely Yori image files.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn recover_interrupted_image_publish(image_dir: &Path) {
-    let backup = image_backup_path(image_dir);
-    if !image_dir.exists() && backup.is_dir() && ensure_safe_image_target(&backup).is_ok() {
-        let _ = fs::rename(&backup, image_dir);
-        if let Some(parent) = image_dir.parent() {
-            let _ = crate::config::sync_dir(parent);
-        }
-    }
-}
-
-fn image_backup_path(image_dir: &Path) -> std::path::PathBuf {
-    let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
-    image_dir.with_file_name(format!("{name}.yori-prev"))
-}
-
-fn publish_staging_dir(staging: &Path, image_dir: &Path) -> Result<BaseImageLayout, SandboxError> {
-    recover_interrupted_image_publish(image_dir);
-    let backup = image_backup_path(image_dir);
-    let had_existing = move_existing_image_to_backup(image_dir, &backup)?;
-    if let Err(e) = fs::rename(staging, image_dir) {
-        rollback_image_publish(had_existing, &backup, image_dir);
-        return Err(SandboxError::Io(format!("publish sandbox image: {e}")));
-    }
-    sync_parent_dir(image_dir)?;
-    match inspect_base_image(image_dir) {
-        ImageStatus::Ready(layout) => {
-            if had_existing && ensure_safe_image_target(&backup).is_ok() {
-                let _ = fs::remove_dir_all(&backup);
-                let _ = sync_parent_dir(image_dir);
-            }
-            Ok(layout)
-        }
-        ImageStatus::Missing(msg) | ImageStatus::Corrupt(msg) => {
-            rollback_image_publish(had_existing, &backup, image_dir);
-            Err(SandboxError::ImageCorrupt(msg))
-        }
-    }
-}
-
-fn rollback_image_publish(had_existing: bool, backup: &Path, image_dir: &Path) {
-    if had_existing && backup.is_dir() && ensure_safe_image_target(backup).is_ok() {
-        let _ = fs::remove_dir_all(image_dir);
-        let _ = fs::rename(backup, image_dir);
-        let _ = sync_parent_dir(image_dir);
-    }
-}
-
-fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool, SandboxError> {
-    if backup.exists() {
-        ensure_safe_image_target(backup)?;
-        fs::remove_dir_all(backup).map_err(|e| SandboxError::Io(format!("clear stale image backup: {e}")))?;
-    }
-    if !image_dir.exists() {
-        return Ok(false);
-    }
-    ensure_safe_image_target(image_dir)?;
-    fs::rename(image_dir, backup).map_err(|e| SandboxError::Io(format!("backup existing image dir: {e}")))?;
-    sync_parent_dir(image_dir)?;
-    Ok(true)
-}
-
-fn sync_parent_dir(path: &Path) -> Result<(), SandboxError> {
-    if let Some(parent) = path.parent() {
-        crate::config::sync_dir(parent)?;
     }
     Ok(())
 }

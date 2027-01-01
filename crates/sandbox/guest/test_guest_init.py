@@ -320,6 +320,12 @@ class StagedArchiveCloneTests(unittest.TestCase):
                 self.assertEqual(f.read(), "hello")
             self.assertEqual(sorted(os.listdir(projects)), ["existing", "fresh"])
 
+            expired = os.path.join(projects, "expired")
+            timeout_res = vsock._unpack_project_archive(archive, expired, None, run_local, deadline=0.0)
+            self.assertFalse(timeout_res["ok"])
+            self.assertIn("timed out", timeout_res["error"])
+            self.assertFalse(os.path.exists(expired))
+
     def test_host_label_and_project_name_normalization(self):
         self.assertEqual(init_mod.normalize_host_label("🚀 Mac"), "Mac")
         self.assertEqual(init_mod.normalize_host_label("---"), "mac")

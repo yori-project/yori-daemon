@@ -130,23 +130,33 @@ def _validate_tar_member(member: tarfile.TarInfo) -> str | None:
         return f"unsupported special file in archive: {member.name}"
     return None
 
-def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES, max_members: int = MAX_ARCHIVE_MEMBERS) -> str | None:
+class _DeadlineTimeout(Exception): pass
+class _DeadlineFile:
+    def __init__(self, f, dl: float): self._f, self._dl = f, dl
+    def read(self, n: int = -1) -> bytes:
+        if time.monotonic() >= self._dl: raise _DeadlineTimeout()
+        return self._f.read(65536 if n < 0 or n > 65536 else n)
+
+def _scan_tar_stream(tf: tarfile.TarFile, max_expanded: int, max_members: int, deadline: float | None) -> str | None:
     total, count = 0, 0
-    try:
-        with tarfile.open(tmp_path, "r|gz") as tf:
-            for member in tf:
-                count += 1
-                if count > max_members:
-                    return "archive exceeds file count limit"
-                err = _validate_tar_member(member)
-                if err:
-                    return err
-                total += max(0, member.size)
-                if total > max_expanded:
-                    return "expanded archive exceeds 2 GiB limit"
-    except (tarfile.TarError, OSError) as exc:
-        return f"invalid archive: {exc}"
+    for member in tf:
+        if deadline is not None and time.monotonic() >= deadline: return "guest clone timed out"
+        count += 1
+        if count > max_members: return "archive exceeds file count limit"
+        if err := _validate_tar_member(member): return err
+        total += max(0, member.size)
+        if total > max_expanded: return "expanded archive exceeds 2 GiB limit"
     return None
+
+def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES, max_members: int = MAX_ARCHIVE_MEMBERS, deadline: float | None = None) -> str | None:
+    if deadline is not None and time.monotonic() >= deadline: return "guest clone timed out"
+    try:
+        with open(tmp_path, "rb") as raw:
+            stream = _DeadlineFile(raw, deadline) if deadline is not None else raw
+            with tarfile.open(fileobj=stream, mode="r|gz") as tf:
+                return _scan_tar_stream(tf, max_expanded, max_members, deadline)
+    except _DeadlineTimeout: return "guest clone timed out"
+    except (tarfile.TarError, OSError) as exc: return f"invalid archive: {exc}"
 
 def _publish_staged_dir(staging: str, dest: str) -> None:
     fn = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
@@ -195,9 +205,9 @@ def _run_bounded(run_as_yori: Callable, cmd: list[str], deadline: float, on_line
         return run_as_yori(cmd, capture=True, input_bytes=input_bytes) if input_bytes is not None else run_as_yori(cmd, capture=True)
 
 def _unpack_project_archive(tmp_path: str, dest: str, pw: pwd.struct_passwd | None, run_as_yori: Callable, deadline: float | None = None) -> dict:
-    err = _validate_tar_archive(tmp_path)
-    if err: return {"ok": False, "error": err}
     dl = deadline if deadline is not None else time.monotonic() + CLONE_DEADLINE_SECS
+    err = _validate_tar_archive(tmp_path, deadline=dl)
+    if err: return {"ok": False, "error": err}
     def populate(staging: str) -> str | None:
         os.mkdir(staging, 0o755)
         if pw is not None: os.chown(staging, pw.pw_uid, pw.pw_gid)
@@ -322,14 +332,11 @@ def read_meminfo_kib() -> tuple[int, int] | None:
 def _send_mem_stats_loop(vs: socket.socket, write_lock: threading.Lock, stop_conn: threading.Event, runtime: ControlRuntime) -> None:
     while not stop_conn.wait(10.0) and not runtime.shutdown_event.is_set():
         stats = read_meminfo_kib()
-        if stats is None:
-            continue
+        if stats is None: continue
         frame = (json.dumps({"event": "mem_stats", "total_kib": stats[0], "available_kib": stats[1]}) + "\n").encode()
         with write_lock:
-            try:
-                vs.sendall(frame)
-            except OSError:
-                return
+            try: vs.sendall(frame)
+            except OSError: return
 
 
 def _dispatch_control_header(vs: socket.socket, header: dict, buf: bytes, runtime: ControlRuntime, write_lock: threading.Lock) -> tuple[bool, bytes]:
@@ -375,14 +382,10 @@ def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) ->
                 with write_lock:
                     vs.sendall((json.dumps({"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint, "guest_protocol": 2}) + "\n").encode())
                 threading.Thread(target=_send_mem_stats_loop, args=(vs, write_lock, stop_conn, runtime), daemon=True).start()
-                try:
-                    serve_control_stream(vs, runtime, write_lock)
-                finally:
-                    stop_conn.set()
+                try: serve_control_stream(vs, runtime, write_lock)
+                finally: stop_conn.set()
         except OSError as exc:
-            runtime.log(f"ctrl vsock retry: {exc}")
-            time.sleep(0.5)
-
+            runtime.log(f"ctrl vsock retry: {exc}"); time.sleep(0.5)
 
 def report_bootstrap_error(message: str, log: Callable[[str], None]) -> None:
     log(f"bootstrap error: {message}")
@@ -392,5 +395,4 @@ def report_bootstrap_error(message: str, log: Callable[[str], None]) -> None:
                 vs.connect((HOST_CID, VSOCK_CTRL_PORT))
                 vs.sendall((json.dumps({"event": "error", "error": message}) + "\n").encode())
                 return
-        except OSError:
-            time.sleep(0.3)
+        except OSError: time.sleep(0.3)

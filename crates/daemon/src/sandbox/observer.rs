@@ -187,7 +187,7 @@ impl Daemon {
         adopt
     }
 
-    fn apply_refreshed_state(
+    pub(super) fn apply_refreshed_state(
         &self,
         loaded: LoadedSandboxState,
         current_host_key: Option<yori_net::PublicKey>,
@@ -252,15 +252,15 @@ async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>, my_id: u64) {
     }
 }
 
-struct LoadedSandboxState {
-    config_rev: u64,
-    lifecycle_rev: u64,
-    refresh_seq: u64,
-    active: ActiveState,
-    config: SandboxConfig,
-    problems: Vec<String>,
-    live: SandboxStatus,
-    identity: IdentityLoad,
+pub(super) struct LoadedSandboxState {
+    pub(super) config_rev: u64,
+    pub(super) lifecycle_rev: u64,
+    pub(super) refresh_seq: u64,
+    pub(super) active: ActiveState,
+    pub(super) config: SandboxConfig,
+    pub(super) problems: Vec<String>,
+    pub(super) live: SandboxStatus,
+    pub(super) identity: IdentityLoad,
 }
 
 fn merge_refreshed_active(s: &mut SandboxRuntime, mut active: ActiveState) {
