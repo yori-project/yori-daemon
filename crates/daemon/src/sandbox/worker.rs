@@ -35,6 +35,7 @@ impl Daemon {
         s.active_reset_scope = (kind == OperationKind::ResetDisk).then_some(scope);
         s.active_reset_reservation = (kind == OperationKind::ResetDisk).then(|| yori_sandbox::ExpectedResetWipe {
             active_generation: Some(committed.active_generation.unwrap_or(0)),
+            active_target: Some(yori_sandbox::ResetActiveTarget::from_state(&committed)),
             operation_id: Some(op_id),
             expected_intent: Some(committed.intent.clone()),
         });

@@ -55,6 +55,8 @@ pub enum LifecycleIntent {
         sweep_legacy: Option<crate::reset::SweptLegacyTarget>,
         #[serde(default = "default_active_disk_verified")]
         active_disk_verified: bool,
+        #[serde(default)]
+        active_target: Option<crate::reset::ResetActiveTarget>,
     },
 }
 
@@ -350,7 +352,6 @@ pub fn try_stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -
         .filter(|&g| state.legacy_dir.is_some() || g >= state.next_generation)
         .collect())
 }
-
 /// Generations on disk orphaned relative to `state` (stale metadata).
 pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Vec<u64> {
     try_stale_orphan_generations(state, paths).unwrap_or_default()
@@ -393,7 +394,6 @@ fn validate_loaded_active(state: &ActiveState) -> Result<(), SandboxError> {
     }
     Ok(())
 }
-
 #[cfg(test)]
 #[path = "instance_tests.rs"]
 mod tests;

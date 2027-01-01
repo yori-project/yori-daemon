@@ -185,6 +185,7 @@ async fn conflicting_orphan_only_reset_intent_with_matching_active_generation_is
             orphan_only: true,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -220,6 +221,7 @@ async fn failed_reset_is_not_silently_completed_on_daemon_restart() {
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         last_operation: Some(yori_sandbox::OperationOutcome {
             id: 3,
@@ -331,6 +333,7 @@ fn fenced_reset_retry_does_not_inherit_prior_unconditional_orphan_sweep() {
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };

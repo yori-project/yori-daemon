@@ -54,6 +54,7 @@ async fn startup_recovery_refuses_reset_replay_when_identity_disagrees_with_inte
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -93,6 +94,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -113,6 +115,7 @@ fn reset_recovery_validator_rejects_enrolled_and_sweep_identity_mismatches() {
             orphan_only: true,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -380,6 +383,7 @@ fn swapped_or_wrong_gen_sweep_identities_fail_reset_planning_and_recovery() {
             orphan_only: true,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -469,6 +473,7 @@ fn reset_recovery_fails_closed_when_recorded_identity_disappears_while_disk_stil
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: true,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -554,6 +559,7 @@ fn conflicting_legacy_identity_files_block_reset_reservation_and_recovery_replay
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -860,6 +866,7 @@ async fn reserved_reset_executes_pinned_targets_and_refuses_post_acceptance_iden
     .unwrap();
     let expected = yori_sandbox::ExpectedResetWipe {
         active_generation: Some(committed.active_generation.unwrap_or(0)),
+        active_target: Some(yori_sandbox::ResetActiveTarget::from_state(&committed)),
         operation_id: Some(1),
         expected_intent: Some(committed.intent.clone()),
     };
@@ -945,19 +952,17 @@ async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
     let _ = std::fs::remove_dir_all(&root);
     let yori_home = root.join("yori");
     std::fs::create_dir_all(&yori_home).unwrap();
-    let mut cfg =
-        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    let mut cfg = Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, vec![]);
     cfg.places.home = yori_home.clone();
     let daemon = Daemon::start(cfg).await.unwrap();
     let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
     let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
-    let (gen1, gen2) = (paths.generation_dir(1), paths.generation_dir(2));
-    std::fs::create_dir_all(&gen1).unwrap();
-    std::fs::create_dir_all(&gen2).unwrap();
-    std::fs::write(gen1.join("disk.img"), b"gen1").unwrap();
-    std::fs::write(gen2.join("disk.img"), b"gen2").unwrap();
-    write_test_identity(&gen1.join("identity.json"), 1, &key1);
-    write_test_identity(&gen2.join("identity.json"), 2, &key2);
+    for (g, k) in [(1, &key1), (2, &key2)] {
+        let dir = paths.generation_dir(g);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("disk.img"), format!("gen{g}")).unwrap();
+        write_test_identity(&dir.join("identity.json"), g, k);
+    }
     yori_sandbox::ActiveState {
         active_generation: Some(1),
         next_generation: 3,
@@ -981,13 +986,11 @@ async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
     .unwrap();
     let expected = yori_sandbox::ExpectedResetWipe {
         active_generation: Some(committed.active_generation.unwrap_or(0)),
+        active_target: Some(yori_sandbox::ResetActiveTarget::from_state(&committed)),
         operation_id: Some(7),
         expected_intent: Some(committed.intent.clone()),
     };
     let exec = super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7, &expected).unwrap();
-
-    // Tamper active.json to widen sweep_generations with valid gen-2 identity while keeping op_id=7:
-    // BOTH pre-stop execution_from_reserved_reset AND wipe_stopped_generation_verified_locked must refuse!
     let mut tampered = mgr.inspect_active_state().unwrap();
     if let Some(yori_sandbox::LifecycleIntent::Resetting { sweep_generations, sweep_identities, .. }) =
         &mut tampered.intent
@@ -997,14 +1000,101 @@ async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
     }
     tampered.save(&paths.active_state_file()).unwrap();
     assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7, &expected).is_err());
+    assert!(mgr.stop_for_verified_reset(&expected).is_err());
     let lock = mgr.acquire_instance_lock().unwrap();
     assert!(mgr.wipe_stopped_generation_verified_locked(&lock, &exec.expected_wipe, None).is_err());
     drop(lock);
-    assert!(gen1.join("disk.img").is_file() && gen2.join("disk.img").is_file());
-
-    // Deleting active.json after acceptance must refuse instead of replanning from disk.
+    assert!(paths.generation_dir(1).join("disk.img").is_file() && paths.generation_dir(2).join("disk.img").is_file());
     std::fs::remove_file(paths.active_state_file()).unwrap();
     assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7, &expected).is_err());
+    assert!(mgr.stop_for_verified_reset(&expected).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn reset_pins_active_target_against_legacy_native_swap_and_preserves_newer_ops() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-target-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, app_home) = (root.join("yori"), root.join("app"));
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg = Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, vec![]);
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths =
+        yori_sandbox::SandboxPaths::for_daemon(yori_home, Some(app_home.clone()), None, Some(root.clone()), None);
+    let (gen1, legacy) = (paths.generation_dir(1), app_home.join("sandbox/default"));
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"native-gen1").unwrap();
+    std::fs::write(legacy.join("disk.img"), b"legacy-gen1").unwrap();
+    yori_sandbox::ActiveState { active_generation: Some(1), next_generation: 2, ..Default::default() }
+        .save(&paths.active_state_file())
+        .unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let committed = super::persist_operation_reservation(
+        &mgr,
+        daemon.me.clone(),
+        7,
+        yori_sandbox::OperationKind::ResetDisk,
+        super::ActionScope::for_generation(Some(1)),
+    )
+    .await
+    .unwrap();
+    let expected = yori_sandbox::ExpectedResetWipe {
+        active_generation: Some(1),
+        active_target: Some(yori_sandbox::ResetActiveTarget::from_state(&committed)),
+        operation_id: Some(7),
+        expected_intent: Some(committed.intent.clone()),
+    };
+    let mut swapped = committed.clone();
+    swapped.legacy_dir = Some(legacy.clone());
+    swapped.save(&paths.active_state_file()).unwrap();
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7, &expected).is_err());
+    assert!(super::validate_reset_recovery_target(&mgr, &swapped).is_err());
+    assert!(mgr.stop_for_verified_reset(&expected).is_err());
+    let lock = mgr.acquire_instance_lock().unwrap();
+    assert!(mgr.wipe_stopped_generation_verified_locked(&lock, &expected, None).is_err());
+    drop(lock);
+    assert!(gen1.join("disk.img").is_file() && legacy.join("disk.img").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stale_operation_outcome_preserves_newer_reservation_on_disk() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-preserve-op-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg = Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, vec![]);
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        next_operation_id: 9,
+        active_operation: Some((8, yori_sandbox::OperationKind::Start)),
+        ..Default::default()
+    }
+    .save(&paths.active_state_file())
+    .unwrap();
+    let stale_fail = yori_sandbox::OperationOutcome {
+        id: 7,
+        action: yori_sandbox::OperationKind::ResetDisk,
+        ok: false,
+        error: Some("stale reset rejected".into()),
+    };
+    super::persist_operation_outcome(&mgr, daemon.me.clone(), stale_fail).await.unwrap();
+    let reloaded = mgr.inspect_active_state().unwrap();
+    assert_eq!(reloaded.active_operation, Some((8, yori_sandbox::OperationKind::Start)));
+    assert_eq!(reloaded.last_operation, None);
     let _ = std::fs::remove_dir_all(&root);
 }
 

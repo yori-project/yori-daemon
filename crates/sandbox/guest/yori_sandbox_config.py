@@ -11,21 +11,28 @@ import tomllib
 MAX_GUEST_CONFIG_BYTES = 64 * 1024
 
 
-def _read_existing_config(path: str) -> tuple[dict, str]:
-    if not os.path.lexists(path):
-        return {}, path
-    target = os.path.realpath(path) if os.path.islink(path) else path
+def _open_regular_config_fd(path: str, target: str) -> int:
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(target, flags)
     except OSError as exc:
         raise RuntimeError(f"cannot read existing guest config {path}: {exc}") from exc
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise RuntimeError(f"existing guest config {path} is not a regular file")
+    if st.st_size > MAX_GUEST_CONFIG_BYTES:
+        os.close(fd)
+        raise RuntimeError(f"existing guest config {path} exceeds {MAX_GUEST_CONFIG_BYTES} bytes")
+    return fd
+
+
+def _read_existing_config(path: str) -> tuple[dict, str]:
+    if not os.path.lexists(path):
+        return {}, path
+    target = os.path.realpath(path) if os.path.islink(path) else path
+    fd = _open_regular_config_fd(path, target)
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise RuntimeError(f"existing guest config {path} is not a regular file")
-        if st.st_size > MAX_GUEST_CONFIG_BYTES:
-            raise RuntimeError(f"existing guest config {path} exceeds {MAX_GUEST_CONFIG_BYTES} bytes")
         raw = os.read(fd, MAX_GUEST_CONFIG_BYTES + 1)
         if len(raw) > MAX_GUEST_CONFIG_BYTES:
             raise RuntimeError(f"existing guest config {path} exceeds {MAX_GUEST_CONFIG_BYTES} bytes")

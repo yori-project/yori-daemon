@@ -505,6 +505,7 @@ fn save_bounds_huge_operation_errors_and_refuses_oversized_active_json() {
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: None,
         }),
         ..Default::default()
     };
@@ -585,6 +586,7 @@ fn wipe_revalidates_pinned_legacy_identity_under_lock_before_deleting() {
                 public_key: Some(orig_key.to_string()),
             }),
             active_disk_verified: true,
+            active_target: None,
         }),
         ..Default::default()
     };

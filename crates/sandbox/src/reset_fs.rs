@@ -184,3 +184,85 @@ pub(crate) fn sweep_expected_key<'a>(
         None
     }
 }
+
+/// Pinned active disk location (native `gen-<N>` vs legacy directory) verified
+/// across reset reservation, stop, recovery, and final disk wipe.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResetActiveTarget {
+    Native,
+    Legacy { dir: std::path::PathBuf },
+}
+
+impl ResetActiveTarget {
+    pub fn from_state(state: &crate::instance::ActiveState) -> Self {
+        match &state.legacy_dir {
+            Some(dir) => Self::Legacy { dir: dir.clone() },
+            None => Self::Native,
+        }
+    }
+}
+
+/// Exact reset reservation verified under `sandbox.lock` immediately before
+/// stopping supervisors or deleting files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpectedResetWipe {
+    pub active_generation: Option<u64>,
+    pub active_target: Option<ResetActiveTarget>,
+    pub operation_id: Option<u64>,
+    pub expected_intent: Option<Option<crate::instance::LifecycleIntent>>,
+}
+
+impl ExpectedResetWipe {
+    pub(crate) fn requires_existing_state(&self) -> bool {
+        self.active_generation.is_some()
+            || self.active_target.is_some()
+            || self.operation_id.is_some()
+            || self.expected_intent.is_some()
+    }
+}
+
+pub(crate) fn verify_expected_wipe_state(
+    state: &crate::instance::ActiveState,
+    expected: &ExpectedResetWipe,
+) -> Result<(), SandboxError> {
+    if generation_mismatch(expected.active_generation, state.active_generation) {
+        return Err(SandboxError::Config(
+            "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
+        ));
+    }
+    if let Some(want) = &expected.active_target
+        && ResetActiveTarget::from_state(state) != *want
+    {
+        return Err(SandboxError::Config(
+            "sandbox active disk location changed before disk wipe; inspect active.json and retry Reset disk".into(),
+        ));
+    }
+    if let Some(crate::instance::LifecycleIntent::Resetting { active_target: Some(want), .. }) = &state.intent
+        && ResetActiveTarget::from_state(state) != *want
+    {
+        return Err(SandboxError::Config(
+            "sandbox active disk location disagrees with reset intent; inspect active.json and retry Reset disk".into(),
+        ));
+    }
+    if let Some(op_id) = expected.operation_id
+        && state.active_operation != Some((op_id, crate::instance::OperationKind::ResetDisk))
+    {
+        return Err(SandboxError::Config(
+            "sandbox reset operation reservation changed before disk wipe; refresh and retry Reset disk".into(),
+        ));
+    }
+    if let Some(exp_intent) = &expected.expected_intent
+        && state.intent != *exp_intent
+    {
+        return Err(SandboxError::Config(
+            "sandbox reset targets changed before disk wipe; inspect active.json and retry Reset disk".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn generation_mismatch(expected: Option<u64>, actual: Option<u64>) -> bool {
+    matches!(expected, Some(0) if actual.is_some())
+        || matches!(expected, Some(want) if want > 0 && actual != Some(want))
+}

@@ -356,15 +356,16 @@ pub trait SandboxProvider: Send + Sync {
 
     /// Gracefully shut down the sandbox VM.
     fn stop(&self) -> Result<SandboxStatus, SandboxError>;
-
+    /// Stop only supervisors in a verified reset scope (no fall-back sweep).
+    fn stop_state_for_reset(&self, _state: &crate::instance::ActiveState) -> Result<SandboxStatus, SandboxError> {
+        self.stop()
+    }
     /// Stop the VM and replace its mutable disk with a fresh CoW base clone.
     fn reset(&self) -> Result<SandboxStatus, SandboxError>;
-
     /// Re-download and verify the signed base image without touching `disk.img`.
     fn repair_base_image(&self) -> Result<SandboxStatus, SandboxError> {
         Err(SandboxError::UnsupportedPlatform("base image download is not supported on this host".into()))
     }
-
     /// Re-download and verify the signed base image while streaming progress.
     fn repair_base_image_with_progress(
         &self,
@@ -373,7 +374,6 @@ pub trait SandboxProvider: Send + Sync {
         let _ = on_progress;
         self.repair_base_image()
     }
-
     /// Clone a host project folder into `/home/yori/projects/<project_name>`.
     fn clone_project(
         &self,

@@ -127,6 +127,7 @@ fn build_reset_commit_state(
     let (sweep_legacy, active_disk_verified) = legacy_and_disk;
     let generation = active.active_generation;
     let commit_gen = generation.or_else(|| sweep.0.last().copied()).or(sweep_legacy.is_some().then_some(0))?;
+    let active_target = Some(yori_sandbox::ResetActiveTarget::from_state(&active));
     active.intent = Some(LifecycleIntent::Resetting {
         generation: commit_gen,
         public_key: primary_str.clone(),
@@ -136,6 +137,7 @@ fn build_reset_commit_state(
         orphan_only: generation.is_none(),
         sweep_legacy,
         active_disk_verified,
+        active_target,
     });
     Some(active)
 }
@@ -312,7 +314,8 @@ impl Daemon {
             "Resetting sandbox disk…",
         ));
         let stop_mgr = mgr.clone();
-        tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
+        let stop_expected = exec.expected_wipe.clone();
+        tokio::task::spawn_blocking(move || stop_mgr.stop_for_verified_reset(&stop_expected)).await??;
         for (key, is_legacy_key) in exec.keys {
             self.forget_sandbox_machine(key, is_legacy_key).await?;
         }
@@ -359,6 +362,23 @@ pub(super) fn reset_completed_outcome(op_id: u64, save_err: Option<&anyhow::Erro
         ok: save_err.is_none(),
         error: save_err.map(|e| format!("sandbox disk reset, but saving enabled=false failed: {e:#}")),
     }
+}
+
+/// Only commit `outcome` when `state` still belongs to the same operation (or
+/// already recorded its matching completion), preserving newer reservations.
+pub(super) fn can_commit_operation_outcome(state: &ActiveState, outcome: &OperationOutcome) -> bool {
+    if let Some((active_id, active_kind)) = state.active_operation {
+        return active_id == outcome.id && active_kind == outcome.action;
+    }
+    if let Some(last) = &state.last_operation {
+        if last.id > outcome.id {
+            return false;
+        }
+        if last.id == outcome.id {
+            return last.action == outcome.action;
+        }
+    }
+    state.next_operation_id <= outcome.id.saturating_add(1)
 }
 
 #[cfg(test)]

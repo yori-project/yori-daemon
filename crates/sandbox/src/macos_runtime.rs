@@ -313,6 +313,7 @@ pub(crate) fn reset_state_in(
     };
     let verified = old_key.is_some();
     if let Some(generation) = state.active_generation {
+        let active_target = Some(crate::reset::ResetActiveTarget::from_state(&state));
         state.intent = Some(crate::instance::LifecycleIntent::Resetting {
             generation,
             public_key: old_key,
@@ -322,6 +323,7 @@ pub(crate) fn reset_state_in(
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified: verified,
+            active_target,
         });
         state.save(&paths.active_state_file())?;
     }

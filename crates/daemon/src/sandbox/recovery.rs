@@ -217,8 +217,14 @@ impl Daemon {
     async fn finish_reset_intent(&self, mgr: &Arc<SandboxManager>, reset: ResetRecovery) -> Result<()> {
         let active_matches = self.validate_reset_recovery(mgr, &reset)?;
         let ResetRecovery { active, generation, public_key: key, extra_keys, sweep_legacy_key, reset_op } = reset;
-        let m = mgr.clone();
-        let stopped = tokio::task::spawn_blocking(move || m.stop())
+        let expected = yori_sandbox::ExpectedResetWipe {
+            active_generation: Some(if active_matches { generation } else { 0 }),
+            active_target: Some(yori_sandbox::ResetActiveTarget::from_state(&active)),
+            operation_id: reset_op.map(|(id, _)| id),
+            expected_intent: Some(active.intent.clone()),
+        };
+        let (m, stop_expected) = (mgr.clone(), expected.clone());
+        let stopped = tokio::task::spawn_blocking(move || m.stop_for_verified_reset(&stop_expected))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|r| r.map_err(anyhow::Error::from));
@@ -251,11 +257,6 @@ impl Daemon {
                 .as_ref()
                 .map(|e| format!("sandbox disk reset completed, but saving enabled=false failed: {e:#}")),
         });
-        let expected = yori_sandbox::ExpectedResetWipe {
-            active_generation: Some(if active_matches { generation } else { 0 }),
-            operation_id: reset_op.map(|(id, _)| id),
-            expected_intent: Some(active.intent.clone()),
-        };
         if let Err(e) = self.wipe_generation_serialized(mgr, expected, completed).await {
             log!(self.config.log, "yori: sandbox reset recovery failed: {e:#}");
             return Err(e);
@@ -279,6 +280,9 @@ impl Daemon {
             Err(err) => OperationOutcome { id: op_id, action, ok: false, error: Some(err.to_string()) },
         };
         let save_res = mgr.inspect_active_state().map_err(anyhow::Error::from).and_then(|mut state| {
+            if !super::reset_state::can_commit_operation_outcome(&state, &outcome) {
+                return Ok(());
+            }
             state.active_operation = None;
             state.next_operation_id = state.next_operation_id.max(op_id + 1);
             state.last_operation = Some(outcome.clone());
@@ -302,21 +306,19 @@ impl Daemon {
         s.lifecycle_rev += 1;
     }
 
-    /// Never commit `trust.json` without live QUIC proof-of-possession.
-    /// Preserve `fresh_generation: true` while first-boot identity has not been
-    /// written yet so adopted live-VM authentication or a subsequent Start can
-    /// finish first enrollment without weakening checks on existing disks.
+    /// Never commit `trust.json` without live QUIC proof-of-possession; keep
+    /// `fresh_generation` until first-boot identity is persisted.
     async fn finish_start_intent(
         &self,
         mgr: &Arc<SandboxManager>,
         mut active: ActiveState,
         generation: u64,
-        fresh_generation: bool,
+        fresh: bool,
     ) {
         if active.active_generation != Some(generation) {
             return;
         }
-        if fresh_generation
+        if fresh
             && active.enrolled_public_key.is_none()
             && matches!(active.load_identity(mgr.paths()), yori_sandbox::IdentityLoad::Missing)
         {
@@ -377,21 +379,18 @@ impl Daemon {
     fn validate_reset_recovery(&self, mgr: &SandboxManager, reset: &ResetRecovery) -> Result<bool> {
         let res = super::op_state::validate_reset_recovery_target(mgr, &reset.active);
         if let Err(err) = &res {
-            let why = err.to_string();
-            log!(self.config.log, "yori: {why}");
-            self.record_auth_failure(SandboxPhase::RecoveryRequired, why);
+            log!(self.config.log, "yori: {err}");
+            self.record_auth_failure(SandboxPhase::RecoveryRequired, err.to_string());
         }
         res
     }
 }
-
 fn resolve_persisted_sandbox_key(active: &ActiveState, paths: &SandboxPaths) -> Option<yori_net::PublicKey> {
     persisted_key(active, paths)
         .ok()
         .flatten()
         .or_else(|| active.enrolled_public_key.as_deref().and_then(|s| yori_sandbox::parse_public_key(s).ok()))
 }
-
 fn peek_recoverable_reset_op(active: &ActiveState, supported: bool) -> Option<(u64, yori_sandbox::OperationKind)> {
     (supported && matches!(active.intent, Some(LifecycleIntent::Resetting { .. })))
         .then_some(active.active_operation)

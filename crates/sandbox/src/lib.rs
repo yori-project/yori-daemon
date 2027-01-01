@@ -54,7 +54,9 @@ pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
     SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
 };
-pub use reset::{ExpectedResetWipe, SweptLegacyTarget, next_generation_floor, stop_extra_generations};
+pub use reset::{
+    ExpectedResetWipe, ResetActiveTarget, SweptLegacyTarget, next_generation_floor, stop_extra_generations,
+};
 pub use resources::{EffectiveResources, HostResources, ResourceMode, detect_host_resources, resolve_resources};
 
 /// Return the [`RecipeKind`] for the current host OS.
@@ -360,7 +362,6 @@ impl SandboxManager {
     pub fn reset(&self) -> Result<SandboxStatus, SandboxError> {
         self.provider.reset()
     }
-
     /// Re-download and verify the signed base image without touching `disk.img`.
     pub fn repair_base_image_with_progress(
         &self,
@@ -368,7 +369,6 @@ impl SandboxManager {
     ) -> Result<SandboxStatus, SandboxError> {
         self.provider.repair_base_image_with_progress(on_progress)
     }
-
     /// Clone a host project folder into the running sandbox's isolated disk.
     pub fn clone_project(
         &self,

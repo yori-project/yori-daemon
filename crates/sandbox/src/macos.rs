@@ -23,14 +23,12 @@ use crate::provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind, SandboxError,
     SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
 };
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    thread,
-};
 
 pub use crate::macos_helper::{YORI_VM_BIN_ENV, locate_helper_for as locate_helper};
 
@@ -290,6 +288,9 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             }
             Err(err) => Err(err),
         }
+    }
+    fn stop_state_for_reset(&self, state: &ActiveState) -> Result<SandboxStatus, SandboxError> {
+        stop_state_supervisors(&self.paths, state, CONTROL_TIMEOUT).map(|()| SandboxStatus::off())
     }
     fn reset(&self) -> Result<SandboxStatus, SandboxError> {
         let _lock = self.instance_lock()?;

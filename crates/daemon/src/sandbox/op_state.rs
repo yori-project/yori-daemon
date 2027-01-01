@@ -99,6 +99,9 @@ pub(super) async fn persist_operation_outcome(
             }
             Err(err) => return Err(anyhow::Error::from(err)),
         };
+        if !super::reset_state::can_commit_operation_outcome(&active, &outcome) {
+            return Ok(());
+        }
         active.active_operation = None;
         active.last_operation = Some(outcome);
         d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))
@@ -230,12 +233,14 @@ pub(super) fn validate_reset_recovery_target(mgr: &SandboxManager, active: &Acti
         orphan_only,
         sweep_legacy,
         active_disk_verified,
+        active_target,
     }) = &active.intent
     else {
         bail!("missing sandbox reset intent during recovery");
     };
     let active_matches = super::reset_legacy::check_reset_recovery_scope(active, *orphan_only, *generation)?;
     if active_matches {
+        super::reset_legacy::verify_active_reset_target(mgr, active, *generation, active_target.as_ref())?;
         verify_active_reset_identity(mgr, active, *generation, public_key.as_deref(), *active_disk_verified)?;
     }
     let orphan_primary = (*orphan_only && *generation > 0).then_some((*generation, public_key.as_deref()));

@@ -2,18 +2,12 @@
 //! atomic operation-outcome persistence in `active.json`.
 
 use crate::SandboxManager;
-use crate::instance::{self, ActiveState, LifecycleIntent, OperationKind, OperationOutcome};
+use crate::instance::{self, ActiveState, LifecycleIntent, OperationOutcome};
 use crate::provider::{SandboxError, SandboxStatus};
+use crate::reset_fs::verify_expected_wipe_state;
 use crate::{macos_locks, macos_runtime};
 
-/// Exact reset reservation verified under `sandbox.lock` immediately before
-/// deleting files, preventing a replaced `active.json` from altering sweep targets.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ExpectedResetWipe {
-    pub active_generation: Option<u64>,
-    pub operation_id: Option<u64>,
-    pub expected_intent: Option<Option<LifecycleIntent>>,
-}
+pub use crate::reset_fs::{ExpectedResetWipe, ResetActiveTarget};
 
 /// Confirmed non-active legacy v0.2.x sandbox target pinned during an
 /// `--all-generations` reset so automatic recovery never sweeps an
@@ -76,6 +70,26 @@ impl SandboxManager {
     ) -> Result<SandboxStatus, SandboxError> {
         let expected = ExpectedResetWipe { active_generation: expected_generation, ..Default::default() };
         self.wipe_stopped_generation_verified_locked(lock, &expected, completed)
+    }
+
+    /// Verify the accepted reset reservation under `sandbox.lock` and stop only
+    /// the supervisors within that confirmed reset scope (never falling back to
+    /// stopping all generations if `active.json` disappears or changes).
+    pub fn stop_for_verified_reset(&self, expected: &ExpectedResetWipe) -> Result<SandboxStatus, SandboxError> {
+        let _lock = self.acquire_instance_lock()?;
+        let state = self.load_state_for_wipe(true)?.ok_or_else(|| {
+            SandboxError::Config("sandbox metadata disappeared before stopping VM; retry Reset disk".into())
+        })?;
+        verify_expected_wipe_state(&state, expected)?;
+        if state.intent.is_none() && state.active_generation.is_none() {
+            return Ok(SandboxStatus::off());
+        }
+        if !matches!(state.intent, Some(LifecycleIntent::Resetting { .. })) {
+            return Err(SandboxError::Config(
+                "sandbox reset reservation intent no longer matches accepted reset; inspect active.json".into(),
+            ));
+        }
+        self.provider.stop_state_for_reset(&state)
     }
 
     /// Same as [`Self::wipe_stopped_generation_locked`], additionally pinning
@@ -289,6 +303,7 @@ impl SandboxManager {
                 .cloned()
                 .collect();
             let active_disk_verified = legacy_key.is_some();
+            let active_target = Some(ResetActiveTarget::Legacy { dir: dir.clone() });
             return Ok(ActiveState {
                 next_generation: next_generation_floor(max_gen.unwrap_or(0).max(1))?,
                 active_generation: Some(1),
@@ -303,6 +318,7 @@ impl SandboxManager {
                     orphan_only: false,
                     sweep_legacy: None,
                     active_disk_verified,
+                    active_target,
                 }),
                 ..ActiveState::default()
             });
@@ -328,44 +344,11 @@ impl SandboxManager {
                 orphan_only: true,
                 sweep_legacy: None,
                 active_disk_verified: false,
+                active_target: Some(ResetActiveTarget::Native),
             }),
             ..ActiveState::default()
         })
     }
-}
-
-impl ExpectedResetWipe {
-    fn requires_existing_state(&self) -> bool {
-        self.active_generation.is_some() || self.operation_id.is_some() || self.expected_intent.is_some()
-    }
-}
-
-fn verify_expected_wipe_state(state: &ActiveState, expected: &ExpectedResetWipe) -> Result<(), SandboxError> {
-    if generation_mismatch(expected.active_generation, state.active_generation) {
-        return Err(SandboxError::Config(
-            "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
-        ));
-    }
-    if let Some(op_id) = expected.operation_id
-        && state.active_operation != Some((op_id, OperationKind::ResetDisk))
-    {
-        return Err(SandboxError::Config(
-            "sandbox reset operation reservation changed before disk wipe; refresh and retry Reset disk".into(),
-        ));
-    }
-    if let Some(exp_intent) = &expected.expected_intent
-        && state.intent != *exp_intent
-    {
-        return Err(SandboxError::Config(
-            "sandbox reset targets changed before disk wipe; inspect active.json and retry Reset disk".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn generation_mismatch(expected: Option<u64>, actual: Option<u64>) -> bool {
-    matches!(expected, Some(0) if actual.is_some())
-        || matches!(expected, Some(want) if want > 0 && actual != Some(want))
 }
 
 fn apply_completed_outcome(state: &mut ActiveState, completed: Option<OperationOutcome>) {

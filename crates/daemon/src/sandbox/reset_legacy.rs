@@ -5,13 +5,7 @@ use anyhow::{Result, bail};
 use yori_sandbox::{ActiveState, IdentityLoad, LifecycleIntent, SandboxManager};
 
 /// Inspect a non-active legacy v0.2.x sandbox instance on disk when `active`
-/// tracks native generations (`active.legacy_dir.is_none()`).
-///
-/// Returns:
-/// - `Ok(None)` when no non-active legacy instance exists (or `active` already owns it),
-/// - `Ok(Some((dir, Some(key))))` when a legacy instance exists with an unambiguous valid key,
-/// - `Ok(Some((dir, None)))` when a legacy instance exists without a readable key,
-/// - `Err(_)` when legacy `identity.json` and `state.json` disagree.
+/// tracks native generations, failing if legacy identity files disagree.
 pub(super) fn detect_non_active_legacy_for_reset(
     mgr: &SandboxManager,
     active: &ActiveState,
@@ -190,16 +184,7 @@ pub(super) fn execution_from_reserved_reset(
     let active = mgr.inspect_active_state().map_err(|e| {
         anyhow::anyhow!("accepted sandbox reset reservation is unreadable before execution ({e}); retry Reset disk")
     })?;
-    if active.active_operation != Some((op_id, yori_sandbox::OperationKind::ResetDisk))
-        || expected.operation_id != Some(op_id)
-    {
-        bail!("accepted sandbox reset reservation changed before execution; refresh and retry Reset disk");
-    }
-    if expected.active_generation != Some(active.active_generation.unwrap_or(0))
-        || expected.expected_intent.as_ref() != Some(&active.intent)
-    {
-        bail!("accepted sandbox reset targets changed before execution; inspect active.json and retry Reset disk");
-    }
+    verify_reserved_reset_matches(&active, op_id, expected)?;
     match &active.intent {
         Some(LifecycleIntent::Resetting { public_key, extra_public_keys, sweep_legacy, .. }) => {
             let _ = super::op_state::validate_reset_recovery_target(mgr, &active)?;
@@ -218,6 +203,25 @@ pub(super) fn execution_from_reserved_reset(
     }
 }
 
+fn verify_reserved_reset_matches(
+    active: &ActiveState,
+    op_id: u64,
+    expected: &yori_sandbox::ExpectedResetWipe,
+) -> Result<()> {
+    if active.active_operation != Some((op_id, yori_sandbox::OperationKind::ResetDisk))
+        || expected.operation_id != Some(op_id)
+    {
+        bail!("accepted sandbox reset reservation changed before execution; refresh and retry Reset disk");
+    }
+    if expected.active_generation != Some(active.active_generation.unwrap_or(0))
+        || expected.active_target.as_ref() != Some(&yori_sandbox::ResetActiveTarget::from_state(active))
+        || expected.expected_intent.as_ref() != Some(&active.intent)
+    {
+        bail!("accepted sandbox reset targets changed before execution; inspect active.json and retry Reset disk");
+    }
+    Ok(())
+}
+
 pub(super) fn check_reset_recovery_scope(active: &ActiveState, orphan_only: bool, generation: u64) -> Result<bool> {
     let active_matches = !orphan_only && active.active_generation == Some(generation);
     let orphan_only_sweep = orphan_only && active.active_generation.is_none();
@@ -225,6 +229,31 @@ pub(super) fn check_reset_recovery_scope(active: &ActiveState, orphan_only: bool
         bail!(reset_generation_conflict_message(orphan_only, generation, active.active_generation));
     }
     Ok(active_matches)
+}
+
+/// Verify that `active.legacy_dir` matches the reset intent's pinned target
+/// (and fail closed on legacy intents lacking `active_target` when both native
+/// and legacy generation directories coexist on disk).
+pub(super) fn verify_active_reset_target(
+    mgr: &SandboxManager,
+    active: &ActiveState,
+    generation: u64,
+    pinned: Option<&yori_sandbox::ResetActiveTarget>,
+) -> Result<()> {
+    if let Some(want) = pinned {
+        if yori_sandbox::ResetActiveTarget::from_state(active) != *want {
+            bail!("sandbox active disk location disagrees with reset intent; inspect active.json before resetting");
+        }
+        return Ok(());
+    }
+    let has_native = super::op_state::generation_has_disk_data(&mgr.paths().generation_dir(generation));
+    let has_legacy = yori_sandbox::instance::detect_legacy_instance_with_lock(mgr.paths())?.is_some();
+    if has_native && has_legacy {
+        bail!(
+            "ambiguous legacy reset intent without pinned disk location while both native gen-{generation} and legacy sandbox data exist; inspect active.json before resetting"
+        );
+    }
+    Ok(())
 }
 
 fn reset_generation_conflict_message(orphan_only: bool, intent_gen: u64, active_gen: Option<u64>) -> String {
@@ -277,6 +306,7 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
             orphan_only: true,
             sweep_legacy: None,
             active_disk_verified: false,
+            active_target: Some(yori_sandbox::ResetActiveTarget::Native),
         }),
         enrolled_public_key: None,
         ..ActiveState::default()
@@ -299,6 +329,7 @@ fn synthetic_legacy_recovery_state(
     };
     let extra_public_keys = extra_sweep_keys(&sweep_identities, legacy_key.as_deref());
     let active_disk_verified = legacy_key.is_some();
+    let active_target = Some(yori_sandbox::ResetActiveTarget::Legacy { dir: legacy_dir.clone() });
     Ok(ActiveState {
         next_generation: yori_sandbox::next_generation_floor(max_gen.max(1))?,
         active_generation: Some(1),
@@ -313,6 +344,7 @@ fn synthetic_legacy_recovery_state(
             orphan_only: false,
             sweep_legacy: None,
             active_disk_verified,
+            active_target,
         }),
         enrolled_public_key: None,
         ..ActiveState::default()
