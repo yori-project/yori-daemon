@@ -166,6 +166,16 @@ fn locate_helper_skips_non_executable_files_and_rejects_non_executable_only_cand
     fs::set_permissions(&exec, fs::Permissions::from_mode(0o755)).unwrap();
     let found = crate::macos_helper::locate_helper_for(Some(&updater), &yori_home).unwrap();
     assert_eq!(found, exec, "must skip non-executable candidate and pick executable helper");
+
+    // Helper bundled beside the running executable must take precedence over updater_dir.
+    let exe_dir = root.join("exe");
+    fs::create_dir_all(&exe_dir).unwrap();
+    let exe_helper = exe_dir.join("yori-vm");
+    fs::write(&exe_helper, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&exe_helper, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&non_exec, fs::Permissions::from_mode(0o755)).unwrap();
+    let preferred = crate::macos_helper::locate_helper_in_order(Some(&exe_dir), Some(&updater), &yori_home).unwrap();
+    assert_eq!(preferred, exe_helper, "running executable's sibling helper must win over updater_dir");
     let _ = fs::remove_dir_all(&root);
 }
 

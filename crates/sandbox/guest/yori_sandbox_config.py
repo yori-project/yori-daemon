@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import secrets
 import stat
 import tomllib
 
@@ -154,11 +155,24 @@ def render_guest_config(name: str, existing_text: str | None = None) -> str:
     return _merge_dict(name, data)
 
 
+def _create_exclusive_temp(target: str) -> tuple[str, int]:
+    parent = os.path.dirname(target) or "."
+    base = os.path.basename(target)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for _ in range(64):
+        candidate = os.path.join(parent, f".{base}.yori-tmp.{os.getpid()}.{secrets.token_hex(6)}")
+        try:
+            return candidate, os.open(candidate, flags, 0o600)
+        except FileExistsError:
+            continue
+    raise RuntimeError(f"could not allocate exclusive temp file for {target}")
+
+
 def write_guest_config(cfg_file: str, name: str, uid: int, gid: int) -> None:
     existing, target = _read_existing_config(cfg_file)
     rendered = _merge_dict(name, existing)
-    tmp = target + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    tmp, fd = _create_exclusive_temp(target)
+    replaced = False
     try:
         os.fchmod(fd, 0o600)
         os.fchown(fd, uid, gid)
@@ -167,7 +181,13 @@ def write_guest_config(cfg_file: str, name: str, uid: int, gid: int) -> None:
             f.write(rendered.encode("utf-8"))
             f.flush()
             os.fsync(f.fileno())
+        os.replace(tmp, target)
+        replaced = True
     finally:
         if fd >= 0:
             os.close(fd)
-    os.replace(tmp, target)
+        if not replaced:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass

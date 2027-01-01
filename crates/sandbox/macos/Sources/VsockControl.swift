@@ -122,7 +122,8 @@ final class VsockControlChannel: @unchecked Sendable {
             lock.unlock()
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "running sandbox guest image does not support bounded project cloning; run Repair image and restart sandbox")
         }
-        if let wantKey = spec.expectedPubkey, wantKey != liveKey {
+        if let wantKey = spec.expectedPubkey?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           wantKey != liveKey {
             lock.unlock()
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "sandbox public key mismatch; refusing clone")
         }
@@ -342,8 +343,11 @@ final class VsockControlChannel: @unchecked Sendable {
     private func handleGuestLine(_ data: Data, from activeConn: VsockManagedConn) {
         if let evt = try? JSONDecoder().decode(GuestReadyEvent.self, from: data) {
             if evt.event == "ready",
-               let key = evt.pubkey, !key.isEmpty,
-               let fp = evt.fingerprint, !fp.isEmpty {
+               let rawKey = evt.pubkey,
+               let rawFp = evt.fingerprint {
+                let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let fp = rawFp.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard !key.isEmpty, !fp.isEmpty else { return }
                 lock.lock()
                 let isCurrent = running && (conn === activeConn)
                 if isCurrent {

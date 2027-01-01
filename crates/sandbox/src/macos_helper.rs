@@ -13,8 +13,8 @@ use std::time::Duration;
 /// Override path to the `yori-vm` helper binary (for development and tests).
 pub const YORI_VM_BIN_ENV: &str = "YORI_VM_BIN";
 
-/// Locate the signed `yori-vm` supervisor binary beside the daemon's own
-/// install directory, in `YORI_HOME/bin`, or via `YORI_VM_BIN`.
+/// Locate the signed `yori-vm` supervisor binary beside the running daemon
+/// executable, in the updater install directory, in `YORI_HOME/bin`, or via `YORI_VM_BIN`.
 pub fn locate_helper_for(updater_dir: Option<&Path>, yori_home: &Path) -> Result<PathBuf, SandboxError> {
     if let Ok(explicit) = std::env::var(YORI_VM_BIN_ENV)
         && !explicit.is_empty()
@@ -24,13 +24,17 @@ pub fn locate_helper_for(updater_dir: Option<&Path>, yori_home: &Path) -> Result
             SandboxError::HelperMissing(format!("{YORI_VM_BIN_ENV} is not an executable file: {}", path.display()))
         });
     }
+    let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    locate_helper_in_order(exe_dir.as_deref(), updater_dir, yori_home)
+}
+
+pub(crate) fn locate_helper_in_order(
+    exe_dir: Option<&Path>,
+    updater_dir: Option<&Path>,
+    yori_home: &Path,
+) -> Result<PathBuf, SandboxError> {
     let mut candidates = Vec::new();
-    if let Some(dir) = updater_dir {
-        candidates.extend([dir.join("yori-vm"), dir.join("yori-vm-macos-aarch64")]);
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
+    for dir in [exe_dir, updater_dir].into_iter().flatten() {
         candidates.extend([dir.join("yori-vm"), dir.join("yori-vm-macos-aarch64")]);
     }
     candidates.push(yori_home.join("bin/yori-vm"));

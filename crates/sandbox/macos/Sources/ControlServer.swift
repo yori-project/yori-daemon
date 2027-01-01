@@ -3,12 +3,17 @@ import Foundation
 
 /// Host-only Unix socket RPC server (`vm.sock`, mode 0600) controlling `yori-vm`.
 final class ControlServer: @unchecked Sendable {
+    private static let maxConcurrentClients = 32
+    private static let readDeadlineSecs: TimeInterval = 5.0
+    private static let writeDeadlineSecs: TimeInterval = 5.0
+
     private let socketPath: String
     private let listenFd: Int32
     private let state: VmState
     private let onStop: @Sendable () -> Void
     private let onClone: @Sendable (CloneSpec) -> GuestCloneReply
     private let queue = DispatchQueue(label: "yori.vm.control", attributes: .concurrent)
+    private let clientSlots = DispatchSemaphore(value: maxConcurrentClients)
     private var running = true
 
     init(
@@ -64,9 +69,19 @@ final class ControlServer: @unchecked Sendable {
                 let client = Darwin.accept(self.listenFd, nil, nil)
                 if client < 0 {
                     if !self.running { break }
+                    if errno == EMFILE || errno == ENFILE {
+                        usleep(50_000)
+                    }
                     continue
                 }
-                self.queue.async { self.handleClient(fd: client) }
+                if self.clientSlots.wait(timeout: .now()) != .success {
+                    Darwin.close(client)
+                    continue
+                }
+                self.queue.async {
+                    defer { self.clientSlots.signal() }
+                    self.handleClient(fd: client)
+                }
             }
         }
     }
@@ -81,27 +96,58 @@ final class ControlServer: @unchecked Sendable {
         defer { Darwin.close(fd) }
         var noSigPipe: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        var data = Data()
-        var buf = [UInt8](repeating: 0, count: 4096)
-        while data.count < 65_536 {
-            let n = Darwin.read(fd, &buf, buf.count)
-            if n <= 0 { break }
-            data.append(contentsOf: buf[0..<n])
-            if data.contains(0x0A) { break }
+        let readDeadline = ProcessInfo.processInfo.systemUptime + Self.readDeadlineSecs
+        guard let data = readRequestLine(fd: fd, deadline: readDeadline) else {
+            return
         }
         let response = dispatch(line: data)
         if var encoded = try? JSONEncoder().encode(response) {
             encoded.append(0x0A)
-            encoded.withUnsafeBytes { raw in
-                var off = 0
-                while off < encoded.count {
-                    let w = Darwin.write(fd, raw.baseAddress!.advanced(by: off), encoded.count - off)
-                    if w <= 0 {
-                        if errno == EINTR { continue }
-                        break
-                    }
-                    off += w
+            let writeDeadline = ProcessInfo.processInfo.systemUptime + Self.writeDeadlineSecs
+            writeResponse(fd: fd, data: encoded, deadline: writeDeadline)
+        }
+    }
+
+    private func setSocketTimeout(fd: Int32, opt: Int32, seconds: TimeInterval) {
+        let sec = Int(seconds)
+        let fracUsec = Int32((seconds - Double(sec)) * 1_000_000)
+        let usec = (sec == 0 && fracUsec < 50_000) ? Int32(50_000) : fracUsec
+        var tv = timeval(tv_sec: sec, tv_usec: usec)
+        _ = setsockopt(fd, SOL_SOCKET, opt, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    private func readRequestLine(fd: Int32, deadline: TimeInterval) -> Data? {
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while data.count < 65_536 {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 { return nil }
+            setSocketTimeout(fd: fd, opt: SO_RCVTIMEO, seconds: remaining)
+            let n = Darwin.read(fd, &buf, buf.count)
+            if n < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if n == 0 { break }
+            data.append(contentsOf: buf[0..<n])
+            if data.contains(0x0A) { return data }
+        }
+        return data.isEmpty ? nil : data
+    }
+
+    private func writeResponse(fd: Int32, data: Data, deadline: TimeInterval) {
+        data.withUnsafeBytes { raw in
+            var off = 0
+            while off < data.count {
+                let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                if remaining <= 0 { break }
+                setSocketTimeout(fd: fd, opt: SO_SNDTIMEO, seconds: remaining)
+                let w = Darwin.write(fd, raw.baseAddress!.advanced(by: off), data.count - off)
+                if w <= 0 {
+                    if w < 0 && errno == EINTR { continue }
+                    break
                 }
+                off += w
             }
         }
     }
@@ -143,7 +189,8 @@ final class ControlServer: @unchecked Sendable {
                     target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts
                 )
             }
-            if let wantKey = req.expected_pubkey, current.pubkey != wantKey {
+            if let wantKey = req.expected_pubkey?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               current.pubkey != wantKey {
                 return ControlResponse(
                     ok: false, protocol_version: current.protocol_version, guest_protocol: current.guest_protocol, generation: current.generation,
                     phase: current.phase, error: "sandbox public key mismatch; refusing clone",
