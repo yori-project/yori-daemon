@@ -1,24 +1,27 @@
-//! Bounded startup legacy sandbox migration outside commit locks.
+//! Bounded legacy mount preflight outside daemon commit locks.
 //!
 //! Legacy v0.2.x `sandbox.toml` files may reference mounts on disconnected
 //! network volumes. Mount validation therefore runs on a detached OS thread
 //! with a bounded timeout before acquiring `config_lock` or `disk_commit_lock`,
-//! so daemon initialization, `Stop`, status, and handover never stall.
+//! so daemon initialization, `Stop`, mount removal, status, and handover never
+//! stall.
 
 use crate::Daemon;
 use crate::log::log;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::sync::Arc;
 use std::time::Duration;
-use yori_sandbox::{ActiveState, MountSpec, SandboxManager};
+use yori_sandbox::{ActiveState, LegacyMountPreflightMode, PreparedLegacyMounts, SandboxManager};
 
-const STARTUP_LEGACY_MOUNT_TIMEOUT: Duration = Duration::from_secs(2);
+const LEGACY_MOUNT_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Daemon {
     pub(super) async fn load_or_migrate_startup_state(&self, mgr: &Arc<SandboxManager>) -> Result<ActiveState> {
-        let pinned = self.preflight_startup_legacy_mounts(mgr, STARTUP_LEGACY_MOUNT_TIMEOUT).await;
-        match pinned {
-            Some(Ok(mounts)) => self.commit_startup_migration(mgr, mounts).await,
+        let prepared = self
+            .preflight_legacy_mounts_detached(mgr, LegacyMountPreflightMode::Strict, LEGACY_MOUNT_PREFLIGHT_TIMEOUT)
+            .await;
+        match prepared {
+            Some(Ok(prep)) => self.commit_startup_migration(mgr, prep).await,
             Some(Err(err)) => {
                 log!(self.config.log, "yori: sandbox migration deferred: {err:#}");
                 self.inspect_active_state_blocking(mgr).await
@@ -33,19 +36,67 @@ impl Daemon {
         }
     }
 
-    async fn preflight_startup_legacy_mounts(
+    /// Preflight legacy mounts outside commit locks for mutating config RPCs
+    /// (Stop, mount removal, scalar patches, settings saves), pinning valid
+    /// mounts and leaving broken or timed-out ones unpinned so repair succeeds.
+    pub(super) async fn preflight_legacy_mounts_best_effort(
+        &self,
+        mgr: &Arc<SandboxManager>,
+    ) -> Result<PreparedLegacyMounts> {
+        self.preflight_legacy_mounts_best_effort_within(mgr, LEGACY_MOUNT_PREFLIGHT_TIMEOUT).await
+    }
+
+    pub(super) async fn preflight_legacy_mounts_best_effort_within(
         &self,
         mgr: &Arc<SandboxManager>,
         timeout: Duration,
-    ) -> Option<Result<Vec<MountSpec>>> {
+    ) -> Result<PreparedLegacyMounts> {
+        match self.preflight_legacy_mounts_detached(mgr, LegacyMountPreflightMode::BestEffort, timeout).await {
+            Some(Ok(prep)) => Ok(prep),
+            Some(Err(err)) => Err(err),
+            None => {
+                self.ensure_sandbox_unsealed()?;
+                log!(
+                    self.config.log,
+                    "yori: legacy mount preflight timed out; preserving mounts unpinned until reapproved or removed"
+                );
+                Ok(PreparedLegacyMounts::unpinned_fallback())
+            }
+        }
+    }
+
+    /// Strict bounded preflight outside commit locks for Start and Restart.
+    pub(super) async fn preflight_legacy_mounts_strict(
+        &self,
+        mgr: &Arc<SandboxManager>,
+    ) -> Result<PreparedLegacyMounts> {
+        match self
+            .preflight_legacy_mounts_detached(mgr, LegacyMountPreflightMode::Strict, LEGACY_MOUNT_PREFLIGHT_TIMEOUT)
+            .await
+        {
+            Some(Ok(prep)) => Ok(prep),
+            Some(Err(err)) => Err(err),
+            None => {
+                self.ensure_sandbox_unsealed()?;
+                bail!("timed out validating legacy sandbox mounts; remove inaccessible mounts and retry");
+            }
+        }
+    }
+
+    async fn preflight_legacy_mounts_detached(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        mode: LegacyMountPreflightMode,
+        timeout: Duration,
+    ) -> Option<Result<PreparedLegacyMounts>> {
         let m = mgr.clone();
         let has_mounts = tokio::task::spawn_blocking(move || m.has_pending_legacy_mounts()).await.ok()?;
         if !has_mounts {
-            return Some(Ok(Vec::new()));
+            return Some(Ok(PreparedLegacyMounts::empty(mode)));
         }
         let m = mgr.clone();
         self.run_detached_with_timeout("sandbox-legacy-mount-preflight", timeout, move || {
-            m.prepare_pending_legacy_mounts().map_err(anyhow::Error::from)
+            m.prepare_pending_legacy_mounts(mode).map_err(anyhow::Error::from)
         })
         .await
     }
@@ -78,13 +129,17 @@ impl Daemon {
         .flatten()
     }
 
-    async fn commit_startup_migration(&self, mgr: &Arc<SandboxManager>, pinned: Vec<MountSpec>) -> Result<ActiveState> {
+    async fn commit_startup_migration(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        prepared: PreparedLegacyMounts,
+    ) -> Result<ActiveState> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         let (m, me) = (mgr.clone(), self.me.clone());
         let migrated = tokio::task::spawn_blocking(move || {
             let d = me.upgrade().ok_or_else(|| anyhow::anyhow!("daemon shutting down"))?;
             d.sandbox.commit_disk_if_unsealed(|| {
-                m.active_state_with_pinned_legacy_mounts(&pinned).map_err(anyhow::Error::from)
+                m.active_state_with_prepared_legacy_mounts(&prepared).map_err(anyhow::Error::from)
             })
         })
         .await?;

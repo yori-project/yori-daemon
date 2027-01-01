@@ -1,10 +1,45 @@
 //! Read-only inspection and one-time import of legacy v0.2.x `sandbox.toml`.
 
-use crate::config::{NetworkMode, SandboxConfig, SandboxPaths};
+use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths};
 use crate::instance::ActiveState;
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::Path;
+
+/// Policy for handling unpinned v0.2.x legacy mounts during preflight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyMountPreflightMode {
+    /// Every legacy mount must be accessible, unaltered, and pinned.
+    Strict,
+    /// Pin accessible, unaltered legacy mounts and keep broken/stalled ones
+    /// unpinned so scalar edits, Stop, or mount removal can still succeed.
+    BestEffort,
+}
+
+/// Pre-validated legacy mount identities captured outside daemon commit locks.
+#[derive(Clone, Debug)]
+pub struct PreparedLegacyMounts {
+    pub(crate) mounts: Vec<MountSpec>,
+    pub(crate) allow_unpinned: bool,
+    pub(crate) unpinned_fallback: bool,
+}
+
+impl PreparedLegacyMounts {
+    /// Empty preflight result when no pending legacy mounts exist.
+    pub fn empty(mode: LegacyMountPreflightMode) -> Self {
+        Self {
+            mounts: Vec::new(),
+            allow_unpinned: mode == LegacyMountPreflightMode::BestEffort,
+            unpinned_fallback: false,
+        }
+    }
+
+    /// Fallback when bounded best-effort preflight timed out on a stalled volume:
+    /// preserve all legacy mounts unpinned without touching mount paths under locks.
+    pub fn unpinned_fallback() -> Self {
+        Self { mounts: Vec::new(), allow_unpinned: true, unpinned_fallback: true }
+    }
+}
 
 /// Read-only diagnostic when a legacy `sandbox.toml` is still pending import
 /// and fails validation/parsing. Never triggers after migration completes.
@@ -67,48 +102,108 @@ impl crate::SandboxManager {
 
     /// Validate and pin pending legacy mounts without mutating disk (intended
     /// to run outside daemon commit locks with a bounded timeout).
-    pub fn prepare_pending_legacy_mounts(&self) -> Result<Vec<crate::config::MountSpec>, SandboxError> {
-        prepare_pending_legacy_mounts(&self.paths)
+    pub fn prepare_pending_legacy_mounts(
+        &self,
+        mode: LegacyMountPreflightMode,
+    ) -> Result<PreparedLegacyMounts, SandboxError> {
+        prepare_pending_legacy_mounts(&self.paths, mode)
     }
 
     /// Like [`Self::active_state`], reusing pre-validated legacy mount pins so
-    /// startup migration never blocks commit locks on disconnected volumes.
-    pub fn active_state_with_pinned_legacy_mounts(
+    /// migration never blocks commit locks on disconnected volumes.
+    pub fn active_state_with_prepared_legacy_mounts(
         &self,
-        pinned: &[crate::config::MountSpec],
+        prepared: &PreparedLegacyMounts,
     ) -> Result<ActiveState, SandboxError> {
-        crate::migration::ensure_migrated_state_with_pinned_mounts(
+        crate::migration::ensure_migrated_state_with_prepared_mounts(
             &self.paths,
             crate::macos_locks::is_vm_lock_held_in,
-            Some(pinned),
+            Some(prepared),
         )
+    }
+
+    /// Complete any pending legacy migration first, then reload `config.toml`
+    /// before a partial patch, failing closed to `Offline` when an existing
+    /// disk omits an explicit network policy.
+    pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
+        self.load_config_for_mutation_with(None)
+    }
+
+    /// Like [`Self::load_config_for_mutation`], reusing pre-validated legacy
+    /// mounts captured outside daemon commit locks.
+    pub fn load_config_for_mutation_prepared(
+        &self,
+        prepared: &PreparedLegacyMounts,
+    ) -> Result<SandboxConfig, SandboxError> {
+        self.load_config_for_mutation_with(Some(prepared))
+    }
+
+    fn load_config_for_mutation_with(
+        &self,
+        prepared: Option<&PreparedLegacyMounts>,
+    ) -> Result<SandboxConfig, SandboxError> {
+        crate::reset_fs::ensure_unredirected_native_root(&self.paths)?;
+        let active_res = match prepared {
+            Some(prep) => self.active_state_with_prepared_legacy_mounts(prep),
+            None => self.active_state(),
+        };
+        let state = match active_res {
+            Ok(s) => Some(s),
+            Err(err) if self.should_block_mutation_on_state_error(&err) => return Err(err),
+            Err(_) => None,
+        };
+        let (mut cfg, has_network) = SandboxConfig::load_strict_detailed(&self.paths.config_file())?
+            .unwrap_or((SandboxConfig::default(), false));
+        if !has_network && (state.is_none() || crate::has_existing_disk(&self.paths, state.as_ref())) {
+            cfg.network = NetworkMode::Offline;
+        }
+        Ok(cfg)
+    }
+
+    fn should_block_mutation_on_state_error(&self, err: &SandboxError) -> bool {
+        if matches!(err, SandboxError::Io(_)) {
+            return true;
+        }
+        if self.paths.config_file().is_file() {
+            return false;
+        }
+        !matches!(err, SandboxError::RecoveryRequired(_)) || has_pending_legacy_config(&self.paths).unwrap_or(true)
     }
 }
 
 pub(crate) fn prepare_pending_legacy_mounts(
     paths: &SandboxPaths,
-) -> Result<Vec<crate::config::MountSpec>, SandboxError> {
+    mode: LegacyMountPreflightMode,
+) -> Result<PreparedLegacyMounts, SandboxError> {
     match inspect_pending_legacy_config(paths, false) {
-        None => Ok(Vec::new()),
+        None => Ok(PreparedLegacyMounts::empty(mode)),
         Some(Err(why)) => Err(SandboxError::Config(why)),
         Some(Ok(mut cfg)) => {
-            pin_legacy_mounts(&mut cfg, paths)?;
-            Ok(cfg.mounts)
+            if mode == LegacyMountPreflightMode::Strict {
+                pin_legacy_mounts(&mut cfg, paths)?;
+            } else {
+                pin_legacy_mounts_best_effort(&mut cfg, paths);
+            }
+            Ok(PreparedLegacyMounts {
+                mounts: cfg.mounts,
+                allow_unpinned: mode == LegacyMountPreflightMode::BestEffort,
+                unpinned_fallback: false,
+            })
         }
     }
 }
 
-pub(crate) fn import_legacy_config_with_pinned(
+pub(crate) fn import_legacy_config_with_prepared(
     paths: &SandboxPaths,
     has_existing_disk: bool,
-    prevalidated: Option<&[crate::config::MountSpec]>,
+    prepared: Option<&PreparedLegacyMounts>,
 ) -> Result<bool, SandboxError> {
     let Some(legacy_cfg) = pending_legacy_config_path(paths)? else {
         return Ok(false);
     };
     let mut cfg = parse_legacy_config(&legacy_cfg, has_existing_disk).map_err(SandboxError::Config)?;
-    if let Some(pinned) = prevalidated {
-        apply_prevalidated_legacy_mounts(&mut cfg, pinned)?;
+    if let Some(prep) = prepared {
+        apply_prepared_legacy_mounts(&mut cfg, prep)?;
     } else {
         pin_legacy_mounts(&mut cfg, paths)?;
     }
@@ -155,30 +250,42 @@ fn pin_legacy_mounts(cfg: &mut SandboxConfig, paths: &SandboxPaths) -> Result<()
     crate::mounts::validate_pinned_mounts(&cfg.mounts, paths)
 }
 
-fn apply_prevalidated_legacy_mounts(
-    cfg: &mut SandboxConfig,
-    prevalidated: &[crate::config::MountSpec],
-) -> Result<(), SandboxError> {
-    if cfg.mounts.len() != prevalidated.len() {
-        return Err(SandboxError::Config("legacy sandbox.toml mounts changed during startup migration; retry".into()));
+fn pin_legacy_mounts_best_effort(cfg: &mut SandboxConfig, paths: &SandboxPaths) {
+    for mount in &mut cfg.mounts {
+        if mount.host_dev.is_none()
+            && mount.host_ino.is_none()
+            && let Ok((_, dev, ino)) = validate_pending_legacy_mount(mount, paths)
+        {
+            (mount.host_dev, mount.host_ino) = (Some(dev), Some(ino));
+        }
     }
-    for (mount, pinned) in cfg.mounts.iter_mut().zip(prevalidated.iter()) {
-        apply_one_prevalidated_mount(mount, pinned)?;
+}
+
+fn apply_prepared_legacy_mounts(cfg: &mut SandboxConfig, prepared: &PreparedLegacyMounts) -> Result<(), SandboxError> {
+    if prepared.unpinned_fallback {
+        return Ok(());
+    }
+    if cfg.mounts.len() != prepared.mounts.len() {
+        return Err(SandboxError::Config("legacy sandbox.toml mounts changed during migration; retry".into()));
+    }
+    for (mount, pinned) in cfg.mounts.iter_mut().zip(prepared.mounts.iter()) {
+        apply_one_prevalidated_mount(mount, pinned, prepared.allow_unpinned)?;
     }
     Ok(())
 }
 
 fn apply_one_prevalidated_mount(
-    mount: &mut crate::config::MountSpec,
-    pinned: &crate::config::MountSpec,
+    mount: &mut MountSpec,
+    pinned: &MountSpec,
+    allow_unpinned: bool,
 ) -> Result<(), SandboxError> {
     let path_changed = mount.host_path != pinned.host_path || mount.guest_name != pinned.guest_name;
     let id_changed = mount.host_dev.is_some_and(|d| Some(d) != pinned.host_dev)
         || mount.host_ino.is_some_and(|i| Some(i) != pinned.host_ino);
     if path_changed || id_changed {
-        return Err(SandboxError::Config("legacy sandbox.toml mounts changed during startup migration; retry".into()));
+        return Err(SandboxError::Config("legacy sandbox.toml mounts changed during migration; retry".into()));
     }
-    if pinned.host_dev.is_none() || pinned.host_ino.is_none() {
+    if !allow_unpinned && (pinned.host_dev.is_none() || pinned.host_ino.is_none()) {
         return Err(SandboxError::Config("legacy mount is missing validated directory identity".into()));
     }
     (mount.host_dev, mount.host_ino) = (pinned.host_dev, pinned.host_ino);

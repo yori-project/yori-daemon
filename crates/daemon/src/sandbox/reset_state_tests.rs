@@ -552,3 +552,104 @@ async fn startup_detached_preflight_times_out_without_holding_commit_locks() {
     let _ = gate_tx.send(());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+struct HashCheckingProvider {
+    paths: yori_sandbox::SandboxPaths,
+    boot_hash: String,
+    ep: yori_sandbox::SandboxEndpoint,
+}
+impl yori_sandbox::SandboxProvider for HashCheckingProvider {
+    fn recipe(&self) -> yori_sandbox::RecipeKind {
+        yori_sandbox::RecipeKind::MacOsVirtualization
+    }
+    fn is_supported(&self) -> bool {
+        true
+    }
+    fn status(&self) -> yori_sandbox::SandboxStatus {
+        let (cfg, _) = yori_sandbox::SandboxConfig::load(&self.paths.config_file());
+        let restart_needed = yori_sandbox::image::boot_config_hash(&cfg) != self.boot_hash;
+        yori_sandbox::SandboxStatus::running(self.ep.clone(), restart_needed)
+    }
+    fn start(
+        &self,
+        _: &yori_sandbox::SandboxConfig,
+        _: &yori_sandbox::HostIdentity,
+    ) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn stop(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        Ok(yori_sandbox::SandboxStatus::off())
+    }
+    fn reset(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn repair_base_image(&self) -> Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+    fn clone_project(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+        _: &yori_sandbox::CloneTarget,
+    ) -> Result<yori_sandbox::CloneOutcome, yori_sandbox::SandboxError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn remove_mount_repairs_pending_legacy_mount_and_watchers_only_see_refreshed_restart_needed() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-watch-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, cfg_home, good) = (root.join("yori"), root.join("cfg"), root.join("good"));
+    for d in [&yori_home, &cfg_home, &good] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let canon_good = std::fs::canonicalize(&good).unwrap();
+    std::fs::write(
+        cfg_home.join("sandbox.toml"),
+        format!(
+            "network = \"offline\"\ncpus = 6\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"good\"\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"gone\"\n",
+            canon_good.display(),
+            root.join("missing").display(),
+        ),
+    )
+    .unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths =
+        yori_sandbox::SandboxPaths::for_daemon(yori_home.clone(), None, Some(cfg_home), Some(root.clone()), None);
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let ep = yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: Some(yori_sandbox::NetworkMode::Offline),
+        pid: 77,
+        effective_cpus: Some(6),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(4096),
+        effective_mounts: Some(Vec::new()),
+        effective_rosetta: Some(false),
+        rosetta_warning: None,
+        network_warning: None,
+    };
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(HashCheckingProvider { paths, boot_hash: "initial-boot-hash".into(), ep }),
+    ));
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr);
+    let mut rx = daemon.sandbox.changed.subscribe();
+    let _ = rx.borrow_and_update();
+
+    let reply = daemon.handle_remove_mount(1, "gone".into(), None).await.unwrap();
+    let yori_proto::ServerMsg::Sandbox { reply: yori_proto::sandbox::Reply::State(state), .. } = reply else {
+        panic!("expected State reply, got {reply:?}");
+    };
+    assert_eq!((state.config.mounts.len(), state.config.cpus, state.restart_needed), (1, 6, true));
+    assert_eq!(state.config.mounts[0].guest_name, "good");
+    assert!(rx.has_changed().unwrap(), "watcher must be notified once refreshed state commits");
+    assert!(daemon.sandbox_snapshot().restart_needed);
+    let _ = std::fs::remove_dir_all(&root);
+}

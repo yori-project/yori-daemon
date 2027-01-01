@@ -93,18 +93,19 @@ impl Daemon {
         + Send
         + 'static,
     ) -> Result<Option<T>> {
+        let prepared = self.preflight_legacy_mounts_best_effort(mgr).await?;
         let cfg_guard = self.sandbox.config_lock.clone().lock_owned().await;
         let (m, me) = (mgr.clone(), self.me.clone());
         let out = tokio::task::spawn_blocking(move || {
             let _guard = cfg_guard;
             let d = ensure_unsealed_daemon(&me)?;
-            let existing =
-                d.sandbox.commit_disk_if_unsealed(|| m.load_config_for_mutation().map_err(anyhow::Error::from))?;
-            let Some((saved, val)) = f(&d, &m, existing)? else {
+            let existing = d.sandbox.commit_disk_if_unsealed(|| {
+                m.load_config_for_mutation_prepared(&prepared).map_err(anyhow::Error::from)
+            })?;
+            let Some((_saved, val)) = f(&d, &m, existing)? else {
                 return Ok::<_, anyhow::Error>(None);
             };
-            d.commit_saved_config(saved);
-            d.sandbox.tell();
+            d.invalidate_config_rev();
             Ok(Some(val))
         })
         .await??;
@@ -116,11 +117,20 @@ impl Daemon {
     }
 
     pub(super) async fn load_latest_config_for_mutation(&self, mgr: &Arc<SandboxManager>) -> Result<SandboxConfig> {
-        let m = mgr.clone();
-        let me = self.me.clone();
+        let prepared = self.preflight_legacy_mounts_strict(mgr).await?;
+        self.load_latest_config_with_prepared(mgr, prepared).await
+    }
+
+    pub(super) async fn load_latest_config_with_prepared(
+        &self,
+        mgr: &Arc<SandboxManager>,
+        prepared: yori_sandbox::PreparedLegacyMounts,
+    ) -> Result<SandboxConfig> {
+        let (m, me) = (mgr.clone(), self.me.clone());
         tokio::task::spawn_blocking(move || {
             let d = ensure_unsealed_daemon(&me)?;
-            d.sandbox.commit_disk_if_unsealed(|| m.load_config_for_mutation().map_err(anyhow::Error::from))
+            d.sandbox
+                .commit_disk_if_unsealed(|| m.load_config_for_mutation_prepared(&prepared).map_err(anyhow::Error::from))
         })
         .await?
     }
@@ -128,26 +138,15 @@ impl Daemon {
     pub(super) async fn save_config_checked(&self, mgr: &Arc<SandboxManager>, next: SandboxConfig) -> Result<()> {
         let m = mgr.clone();
         let me = self.me.clone();
-        let saved = tokio::task::spawn_blocking(move || validate_and_commit_config(&me, &m, next)).await??;
-        self.finish_saved_config(mgr, saved).await;
+        let _saved = tokio::task::spawn_blocking(move || validate_and_commit_config(&me, &m, next)).await??;
+        self.invalidate_config_rev();
+        self.refresh_sandbox_from(mgr).await;
+        self.sandbox.tell();
         Ok(())
     }
 
-    async fn finish_saved_config(&self, mgr: &Arc<SandboxManager>, cfg: SandboxConfig) {
-        self.commit_saved_config(cfg);
-        self.refresh_sandbox_from(mgr).await;
-        self.sandbox.tell();
-    }
-
-    fn commit_saved_config(&self, cfg: SandboxConfig) {
-        let mut s = self.sandbox.state.lock().unwrap();
-        if s.mount_problems_mounts != cfg.mounts {
-            s.mount_problems.clear();
-            s.mount_problems_mounts = cfg.mounts.clone();
-        }
-        s.config = cfg;
-        s.problems.clear();
-        s.bump_config();
+    fn invalidate_config_rev(&self) {
+        self.sandbox.state.lock().unwrap().config_rev += 1;
     }
 
     /// Wait up to 500 ms for the single coalesced mount diagnostics probe so

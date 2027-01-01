@@ -596,8 +596,8 @@ fn legacy_migration_pins_valid_mounts_for_start_and_resave() {
     )
     .unwrap();
     assert!(mgr.validate_mounts_problems(&mgr.load_config_fast().0).is_empty());
-    let pinned = mgr.prepare_pending_legacy_mounts().unwrap();
-    let _ = mgr.active_state_with_pinned_legacy_mounts(&pinned).unwrap();
+    let pinned = mgr.prepare_pending_legacy_mounts(crate::LegacyMountPreflightMode::Strict).unwrap();
+    let _ = mgr.active_state_with_prepared_legacy_mounts(&pinned).unwrap();
     let migrated = mgr.load_config_for_mutation().unwrap();
     assert_eq!(migrated.mounts.len(), 1);
     assert!(migrated.mounts[0].host_dev.is_some() && migrated.mounts[0].host_ino.is_some());
@@ -605,5 +605,43 @@ fn legacy_migration_pins_valid_mounts_for_start_and_resave() {
     let mut resaved = migrated.clone();
     (resaved.mounts[0].host_dev, resaved.mounts[0].host_ino) = (None, None);
     assert!(resaved.pin_mounts_against(&migrated.mounts, &paths).is_ok());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn best_effort_preflight_allows_removing_inaccessible_legacy_mount_while_pinning_valid_siblings() {
+    let root = std::env::temp_dir().join(format!("yori-sb-leg-best-effort-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (yori_home, cfg_home, good) = (root.join("yori-home"), root.join("cfg-home"), root.join("good"));
+    for d in [&cfg_home, &good] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let canon_good = fs::canonicalize(&good).unwrap();
+    let paths = SandboxPaths::for_daemon(yori_home, None, Some(cfg_home.clone()), Some(root.clone()), None);
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+
+    fs::write(
+        cfg_home.join("sandbox.toml"),
+        format!(
+            "network = \"offline\"\ncpus = 6\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"good\"\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"gone\"\n",
+            canon_good.display(),
+            root.join("missing").display(),
+        ),
+    )
+    .unwrap();
+    assert!(mgr.prepare_pending_legacy_mounts(crate::LegacyMountPreflightMode::Strict).is_err());
+    let prep = mgr.prepare_pending_legacy_mounts(crate::LegacyMountPreflightMode::BestEffort).unwrap();
+    let mut cfg = mgr.load_config_for_mutation_prepared(&prep).unwrap();
+    assert_eq!(
+        (cfg.network, cfg.cpus, cfg.resource_mode),
+        (crate::config::NetworkMode::Offline, 6, crate::resources::ResourceMode::Manual)
+    );
+    assert!(cfg.mounts[0].host_dev.is_some() && cfg.mounts[0].host_ino.is_some());
+    assert!(cfg.mounts[1].host_dev.is_none() && cfg.mounts[1].host_ino.is_none());
+    assert!(cfg.validate_pinned_mounts(&paths).is_err(), "unpinned broken mount still cannot start");
+    assert!(cfg.remove_mount_matching("gone", None));
+    mgr.save_config_scalars_only(&cfg).unwrap();
+    assert!(mgr.load_config_fast().0.validate_pinned_mounts(&paths).is_ok());
     let _ = fs::remove_dir_all(&root);
 }

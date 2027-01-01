@@ -1,10 +1,10 @@
 //! Backward-compatible v0.2.x legacy sandbox migration, scratch-home isolation
 //! checks, and retryable legacy config import.
 
-use crate::config::{MountSpec, SandboxConfig, SandboxPaths};
+use crate::config::{SandboxConfig, SandboxPaths};
 use crate::identity::{IdentityLoad, load_persisted_identity_at, parse_public_key};
 use crate::instance::{ActiveState, InstanceFormat, has_existing_disk, try_find_existing_generations};
-use crate::legacy_config::import_legacy_config_with_pinned;
+use crate::legacy_config::{PreparedLegacyMounts, import_legacy_config_with_prepared};
 pub use crate::legacy_config::{has_pending_legacy_config, pending_legacy_config_problem};
 use crate::provider::SandboxError;
 use std::fs;
@@ -36,22 +36,22 @@ pub fn ensure_migrated_state(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
 ) -> Result<ActiveState, SandboxError> {
-    ensure_migrated_state_with_pinned_mounts(paths, is_legacy_live, None)
+    ensure_migrated_state_with_prepared_mounts(paths, is_legacy_live, None)
 }
 
-pub(crate) fn ensure_migrated_state_with_pinned_mounts(
+pub(crate) fn ensure_migrated_state_with_prepared_mounts(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
-    prevalidated_mounts: Option<&[MountSpec]>,
+    prepared: Option<&PreparedLegacyMounts>,
 ) -> Result<ActiveState, SandboxError> {
     crate::reset_fs::ensure_unredirected_native_root(paths)?;
     let active_path = paths.active_state_file();
     if let Some(existing) = ActiveState::load(&active_path)? {
-        return finish_existing_migrated_state(existing, paths, &active_path, prevalidated_mounts);
+        return finish_existing_migrated_state(existing, paths, &active_path, prepared);
     }
     check_no_orphaned_generations(paths, &is_legacy_live)?;
     let legacy_dir = detect_legacy_instance(paths, is_legacy_live)?;
-    let imported_cfg = import_legacy_config_with_pinned(paths, legacy_dir.is_some(), prevalidated_mounts)?;
+    let imported_cfg = import_legacy_config_with_prepared(paths, legacy_dir.is_some(), prepared)?;
     adopt_or_create_fresh_state(paths, legacy_dir, imported_cfg, &active_path)
 }
 
@@ -59,12 +59,12 @@ fn finish_existing_migrated_state(
     mut existing: ActiveState,
     paths: &SandboxPaths,
     active_path: &Path,
-    prevalidated_mounts: Option<&[MountSpec]>,
+    prepared: Option<&PreparedLegacyMounts>,
 ) -> Result<ActiveState, SandboxError> {
     validate_persisted_instance_dirs(&existing, paths)?;
     if existing.legacy_config_pending {
         let has_disk = existing.legacy_dir.is_some() || has_existing_disk(paths, Some(&existing));
-        let _ = import_legacy_config_with_pinned(paths, has_disk, prevalidated_mounts)?;
+        let _ = import_legacy_config_with_prepared(paths, has_disk, prepared)?;
         existing.legacy_config_pending = false;
         existing.save(active_path)?;
     }

@@ -96,11 +96,6 @@ impl SandboxRuntime {
         self.bump_rev();
     }
 
-    pub(super) fn bump_config(&mut self) {
-        self.config_rev += 1;
-        self.bump_rev();
-    }
-
     pub(super) fn push_migration_problem(&mut self, msg: String) {
         if !self.migration_problems.contains(&msg) {
             self.migration_problems.push(msg);

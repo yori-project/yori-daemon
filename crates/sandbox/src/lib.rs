@@ -50,6 +50,7 @@ pub use instance::{
     ACTIVE_STATE_SCHEMA, ActiveState, InstanceFormat, LifecycleIntent, OperationKind, OperationOutcome,
     ensure_migrated_state, inspect_active_state,
 };
+pub use legacy_config::{LegacyMountPreflightMode, PreparedLegacyMounts};
 pub use macos_host::is_host_supported;
 pub use macos_locks::InstanceLock;
 pub use protocol::SandboxLivePolicy;
@@ -257,36 +258,6 @@ impl SandboxManager {
         let (cfg, mut problems) = self.load_config_fast();
         problems.extend(self.validate_mounts_problems(&cfg));
         (cfg, problems)
-    }
-
-    /// Complete any pending legacy migration first, then reload `config.toml`
-    /// before a partial patch, propagating failed imports when no destination
-    /// config exists yet and failing closed to `Offline` if an existing disk
-    /// (or unreadable metadata) omits an explicit network policy.
-    pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
-        crate::reset_fs::ensure_unredirected_native_root(&self.paths)?;
-        let state = match self.active_state() {
-            Ok(s) => Some(s),
-            Err(err) if self.should_block_mutation_on_state_error(&err) => return Err(err),
-            Err(_) => None,
-        };
-        let (mut cfg, has_network) = SandboxConfig::load_strict_detailed(&self.paths.config_file())?
-            .unwrap_or((SandboxConfig::default(), false));
-        if !has_network && (state.is_none() || has_existing_disk(&self.paths, state.as_ref())) {
-            cfg.network = NetworkMode::Offline;
-        }
-        Ok(cfg)
-    }
-
-    fn should_block_mutation_on_state_error(&self, err: &SandboxError) -> bool {
-        if matches!(err, SandboxError::Io(_)) {
-            return true;
-        }
-        if self.paths.config_file().is_file() {
-            return false;
-        }
-        !matches!(err, SandboxError::RecoveryRequired(_))
-            || migration::has_pending_legacy_config(&self.paths).unwrap_or(true)
     }
 
     /// Validate scalars and pinned mounts, then persist `config.toml` atomically.
