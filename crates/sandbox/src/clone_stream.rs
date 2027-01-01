@@ -69,44 +69,39 @@ fn run_command_with_stdout<T>(
         .map_err(|e| SandboxError::Io(format!("spawn archive helper: {e}")))?;
     let mut stdout = child.stdout.take().ok_or_else(|| SandboxError::Io("missing archive stdout".into()))?;
     let stderr_rx = child.stderr.take().map(spawn_bounded_stderr_reader);
-    let pid = child.id();
-    let deadline = Instant::now() + bounds.timeout;
-    let cancelled = bounds.cancelled.clone();
-    let watchdog = spawn_process_watchdog(pid, bounds.timeout, bounds.cancelled);
+    let watchdog = spawn_process_watchdog(child.id(), bounds.timeout, bounds.cancelled);
 
     let read_res = consume(&mut stdout, bounds.limit);
     drop(stdout);
-    let wait_res = if read_res.is_err() {
-        kill_if_unreaped(&mut child, &watchdog.reaped);
-        let _ = reap_child_synced(&mut child, &watchdog.reaped);
-        None
-    } else {
-        Some(reap_child_synced(&mut child, &watchdog.reaped))
-    };
-    let _ = watchdog.handle.join();
-    let (detail, stderr_abort) = wait_stderr_bounded(stderr_rx, pid, deadline, &cancelled);
-
-    if let Some(reason) = watchdog.aborted.lock().unwrap().take().or(stderr_abort) {
+    let (status_res, detail, abort_reason) = finish_child_process(&mut child, read_res.is_err(), stderr_rx, watchdog);
+    if let Some(reason) = abort_reason {
         return Err(SandboxError::HelperFailed(reason));
     }
     let value = read_res?;
-    let status = wait_res.unwrap().map_err(|e| SandboxError::Io(format!("wait archive helper: {e}")))?;
+    let status = status_res.map_err(|e| SandboxError::Io(format!("wait archive helper: {e}")))?;
     if !status.success() {
         return Err(SandboxError::Io(if detail.is_empty() { "archive command failed".into() } else { detail }));
     }
     Ok(value)
 }
 
-fn kill_if_unreaped(child: &mut std::process::Child, reaped: &Mutex<bool>) {
-    let mut done = reaped.lock().unwrap();
-    if *done {
-        return;
+fn finish_child_process(
+    child: &mut std::process::Child,
+    read_failed: bool,
+    stderr_rx: Option<std::sync::mpsc::Receiver<String>>,
+    watchdog: ProcessWatchdog,
+) -> (std::io::Result<std::process::ExitStatus>, String, Option<String>) {
+    let pid = child.id();
+    if read_failed {
+        kill_process_tree(child);
     }
-    if child.try_wait().ok().flatten().is_some() {
-        *done = true;
-        return;
-    }
-    kill_process_tree(child);
+    // Keep the process-group leader unreaped until stderr drains so `-pgid`
+    // remains owned and cannot be reused while signaling lingering descendants.
+    let (detail, stderr_abort) = wait_stderr_bounded(stderr_rx, pid, watchdog.deadline, &watchdog.cancelled);
+    let status_res = reap_child_synced(child, &watchdog.reaped);
+    let _ = watchdog.handle.join();
+    let abort_reason = watchdog.aborted.lock().unwrap().take().or(stderr_abort);
+    (status_res, detail, abort_reason)
 }
 
 fn reap_child_synced(
@@ -152,13 +147,15 @@ fn configure_child_process(cmd: &mut Command, work_dir: Option<&fs::File>) {
 struct ProcessWatchdog {
     reaped: Arc<Mutex<bool>>,
     aborted: Arc<Mutex<Option<String>>>,
+    deadline: Instant,
+    cancelled: Arc<AtomicBool>,
     handle: thread::JoinHandle<()>,
 }
 
 fn spawn_process_watchdog(pid: u32, timeout: Duration, cancelled: Arc<AtomicBool>) -> ProcessWatchdog {
     let reaped = Arc::new(Mutex::new(false));
     let aborted = Arc::new(Mutex::new(None));
-    let (reaped_w, aborted_w) = (reaped.clone(), aborted.clone());
+    let (reaped_w, aborted_w, cancelled_w) = (reaped.clone(), aborted.clone(), cancelled.clone());
     let deadline = Instant::now() + timeout;
     let handle = thread::spawn(move || {
         loop {
@@ -167,7 +164,7 @@ fn spawn_process_watchdog(pid: u32, timeout: Duration, cancelled: Arc<AtomicBool
                 if *done {
                     break;
                 }
-                if cancelled.load(Ordering::SeqCst) {
+                if cancelled_w.load(Ordering::SeqCst) {
                     *aborted_w.lock().unwrap() = Some("sandbox clone cancelled because daemon is stopping".into());
                     kill_pid_tree(pid);
                     break;
@@ -181,7 +178,7 @@ fn spawn_process_watchdog(pid: u32, timeout: Duration, cancelled: Arc<AtomicBool
             thread::sleep(Duration::from_millis(50));
         }
     });
-    ProcessWatchdog { reaped, aborted, handle }
+    ProcessWatchdog { reaped, aborted, deadline, cancelled, handle }
 }
 
 fn kill_pid_tree(pid: u32) {

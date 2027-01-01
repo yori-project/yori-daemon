@@ -253,7 +253,10 @@ final class TcpNat: @unchecked Sendable {
         let endpoints = TcpSegmentEndpoints(srcIp: key.dstIp, dstIp: guestIp, srcPort: key.dstPort, dstPort: key.guestPort)
         if Flow.activeSocketCount(in: flows.values) >= maxFlows {
             let cutoff = Date().addingTimeInterval(-60)
-            for (k, f) in flows where !f.fdClosed && f.lastActivity < cutoff { closeFlow(k) }
+            for (k, f) in flows where !f.fdClosed && f.lastActivity < cutoff && f.pendingHostWrite.isEmpty && f.unacked.isEmpty {
+                sendRst(endpoints: f.endpoints, ack: f.guestNextSeq, seq: f.connected ? f.nextHostSeq : nil)
+                closeFlow(k)
+            }
         }
         guard Flow.activeSocketCount(in: flows.values) < maxFlows else {
             sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1); return

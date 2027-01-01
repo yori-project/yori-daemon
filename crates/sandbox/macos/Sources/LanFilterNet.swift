@@ -69,13 +69,14 @@ final class LanFilterNet: @unchecked Sendable {
         self.udpNat = UdpNat(queue: queue) { [weak self] srcIp, srcPort, dstPort, body in
             self?.sendUdp(srcIp: srcIp, dstIp: Self.guestIp, srcPort: srcPort, dstPort: dstPort, body: body)
         }
+        let initialDiscoveryFailed = filter.discoveryFailed
+        onDiscoveryFailed?(initialDiscoveryFailed)
         pathMonitor.pathUpdateHandler = { [weak self] _ in
             self?.refreshFilter()
         }
         pathMonitor.start(queue: queue)
         startRouteMonitor()
-        onDiscoveryFailed?(filter.discoveryFailed)
-        if filter.discoveryFailed {
+        if initialDiscoveryFailed {
             queue.async { [weak self] in self?.scheduleDiscoveryRetry() }
         }
         startReading()

@@ -360,10 +360,11 @@ struct YoriVmMain {
         running.setHostNetworkWarning(nil)
         check(running.statusResponse().network_warning == "dhcp timed out", "clearing host network warning must preserve guest warning")
         let failed = VmState(network: .internet, configHash: "test")
-        failed.markError("fatal boot error")
+        failed.markError(String(repeating: "x", count: 80_000))
         failed.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
         let eResp = failed.statusResponse()
-        check(!eResp.ok && eResp.phase == "error" && eResp.error == "fatal boot error" && eResp.pubkey == nil, "late markReady must not clear terminal error state")
+        let eData = try! JSONEncoder().encode(eResp)
+        check(!eResp.ok && eResp.phase == "error" && eResp.pubkey == nil && eData.count < 65_536, "late markReady must not clear terminal error state and status reply must stay bounded")
     }
     private static func runIpv4FragmentSelfTests() {
         let header = LanFilterNet.Ipv4HeaderSpec(srcIp: 0x0101_0101, dstIp: LanFilterNet.guestIp, dstMac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x02], proto: 17, ipId: 0x1234)

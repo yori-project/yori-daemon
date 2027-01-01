@@ -101,11 +101,33 @@ final class ControlServer: @unchecked Sendable {
             return
         }
         let response = dispatch(line: data)
-        if var encoded = try? JSONEncoder().encode(response) {
+        if var encoded = encodeBounded(response) {
             encoded.append(0x0A)
             let writeDeadline = ProcessInfo.processInfo.systemUptime + Self.writeDeadlineSecs
             writeResponse(fd: fd, data: encoded, deadline: writeDeadline)
         }
+    }
+
+    private static let maxResponseBytes = 64 * 1024 - 1
+
+    private func encodeBounded(_ response: ControlResponse) -> Data? {
+        if let data = try? JSONEncoder().encode(response), data.count <= Self.maxResponseBytes {
+            return data
+        }
+        let compact = ControlResponse(
+            ok: response.ok, protocol_version: response.protocol_version, guest_protocol: response.guest_protocol,
+            generation: response.generation, phase: response.phase,
+            error: response.error.map { String($0.prefix(256)) },
+            pubkey: response.pubkey, fingerprint: response.fingerprint, udp_port: response.udp_port,
+            network: response.network, pid: response.pid, config_hash: response.config_hash,
+            guest_path: response.guest_path.map { String($0.prefix(256)) }, method: response.method,
+            effective_cpus: response.effective_cpus, effective_memory_mib: response.effective_memory_mib,
+            target_memory_mib: response.target_memory_mib, effective_mounts: nil,
+            effective_rosetta: response.effective_rosetta,
+            rosetta_warning: response.rosetta_warning.map { String($0.prefix(256)) },
+            network_warning: response.network_warning.map { String($0.prefix(256)) }
+        )
+        return try? JSONEncoder().encode(compact)
     }
 
     private func setSocketTimeout(fd: Int32, opt: Int32, seconds: TimeInterval) {

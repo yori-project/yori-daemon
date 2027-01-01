@@ -112,6 +112,7 @@ struct GuestCloneReply: Codable {
 }
 
 final class VmState: @unchecked Sendable {
+    private static let maxDiagChars = 512
     private let lock = NSLock()
     private var phase: String = "starting"
     private var errorMsg: String?
@@ -168,17 +169,28 @@ final class VmState: @unchecked Sendable {
         self.targetMemoryMiB = mib
     }
 
+    private static func boundDiag(_ raw: String?) -> String? {
+        guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        if text.utf8.count <= maxDiagChars { return text }
+        var out = ""
+        for scalar in text.unicodeScalars {
+            if out.utf8.count + scalar.utf8.count > maxDiagChars - 3 { break }
+            out.unicodeScalars.append(scalar)
+        }
+        return out + "..."
+    }
+
     func setHostRosetta(_ attached: Bool, warning: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         self.hostRosettaAttached = attached
-        self.hostRosettaWarning = warning
+        self.hostRosettaWarning = Self.boundDiag(warning)
     }
 
     func setHostNetworkWarning(_ warning: String?) {
         lock.lock()
         defer { lock.unlock() }
-        self.hostNetworkWarning = warning
+        self.hostNetworkWarning = Self.boundDiag(warning)
     }
 
     func updateGuestDiagnostics(rosettaReady: Bool?, rosettaWarning: String?, networkWarning: String?) {
@@ -189,8 +201,8 @@ final class VmState: @unchecked Sendable {
 
     private func applyGuestDiagnosticsLocked(rosettaReady: Bool?, rosettaWarning: String?, networkWarning: String?) {
         if let ready = rosettaReady { self.guestRosettaReady = ready }
-        if rosettaReady != nil || rosettaWarning != nil { self.guestRosettaWarning = rosettaWarning }
-        self.guestNetworkWarning = networkWarning
+        if rosettaReady != nil || rosettaWarning != nil { self.guestRosettaWarning = Self.boundDiag(rosettaWarning) }
+        self.guestNetworkWarning = Self.boundDiag(networkWarning)
     }
 
     func setUdpPort(_ port: UInt16) {
@@ -239,7 +251,7 @@ final class VmState: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         self.phase = "error"
-        self.errorMsg = msg
+        self.errorMsg = Self.boundDiag(msg) ?? "sandbox error"
         self.pubkey = nil
         self.fingerprint = nil
         self.guestProtocol = nil
