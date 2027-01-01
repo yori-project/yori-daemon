@@ -329,3 +329,26 @@ fn spawn_detached_helper_hands_off_vm_lock_without_unlocked_gap() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn dirty_git_repo_is_refused_instead_of_silently_omitting_local_edits() {
+    let root = std::env::temp_dir().join(format!("yori-sb-dirty-git-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (repo, staging) = (root.join("repo"), root.join("staging"));
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    for args in [&["init", "-q"][..], &["config", "user.name", "Test"], &["config", "user.email", "t@e.test"]] {
+        assert!(std::process::Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+    }
+    fs::write(repo.join("a.txt"), "v1\n").unwrap();
+    for args in [&["add", "a.txt"][..], &["commit", "-q", "-m", "init"]] {
+        assert!(std::process::Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+    }
+    fs::write(repo.join("a.txt"), "uncommitted edit\n").unwrap();
+    let dir_file = fs::File::open(&repo).unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let err = package_host_project(&dir_file, &repo, &staging, "repo", Duration::from_secs(10), &cancelled)
+        .expect_err("dirty git repo must be refused instead of silently dropping local edits");
+    assert!(err.to_string().contains("uncommitted or untracked changes"));
+    let _ = fs::remove_dir_all(&root);
+}

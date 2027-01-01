@@ -19,6 +19,7 @@ final class DnsProxy: @unchecked Sendable {
     private let guestIp: UInt32
     private let snapshotFilter: () -> (UInt64, IpFilter)
     private let filterForRevision: (UInt64) -> IpFilter?
+    private let upstream: DnsUpstream
     private let sendUdp: (UInt32, UInt32, UInt16, UInt16, [UInt8]) -> Void
     private let sendIpPacket: (UInt32, UInt32, UInt8, [UInt8]) -> Bool
 
@@ -60,10 +61,17 @@ final class DnsProxy: @unchecked Sendable {
     ) {
         self.queue = queue; self.gatewayIp = gatewayIp; self.guestIp = guestIp
         self.snapshotFilter = snapshotFilter; self.filterForRevision = filterForRevision
+        self.upstream = DnsUpstream(
+            filterForRevision: filterForRevision,
+            maxUdpReplyBytes: Self.maxUdpReplyBytes,
+            maxTcpQueryBytes: Self.maxTcpQueryBytes,
+            maxTcpReplyBytes: Self.maxTcpReplyBytes
+        )
         self.sendUdp = sendUdp; self.sendIpPacket = sendIpPacket
     }
 
     func revokeAllTcpSessions() {
+        upstream.cancelRevokedSockets()
         for (port, s) in tcpSessions {
             let ep = TcpSegmentEndpoints(srcIp: gatewayIp, dstIp: guestIp, srcPort: 53, dstPort: port)
             _ = sendIpPacket(ep.srcIp, ep.dstIp, 6, TcpWire.buildRstSegment(endpoints: ep, ack: s.guestNextSeq, seq: s.hostNextSeq))
@@ -86,7 +94,7 @@ final class DnsProxy: @unchecked Sendable {
         }
         inFlightDns += 1
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let response = self?.runUdpResolvers(resolvers: resolvers, query: query, rev: rev)
+            let response = self?.upstream.runUdp(resolvers: resolvers, query: query, rev: rev)
             self?.queue.async {
                 guard let self else { return }
                 self.inFlightDns = max(0, self.inFlightDns - 1)
@@ -204,7 +212,7 @@ final class DnsProxy: @unchecked Sendable {
         }
         inFlightDns += 1
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let response = self?.runTcpResolvers(resolvers: resolvers, query: query, rev: rev)
+            let response = self?.upstream.runTcp(resolvers: resolvers, query: query, rev: rev)
             self?.queue.async {
                 guard let self else { return }
                 self.inFlightDns = max(0, self.inFlightDns - 1)
@@ -319,81 +327,5 @@ final class DnsProxy: @unchecked Sendable {
             let ep = TcpSegmentEndpoints(srcIp: gatewayIp, dstIp: guestIp, srcPort: 53, dstPort: port)
             resetTcpSession(guestPort: port, session: s, ep: ep)
         }
-    }
-
-    private func runUdpResolvers(resolvers: [String], query: [UInt8], rev: UInt64) -> [UInt8]? {
-        for server in resolvers {
-            guard filterForRevision(rev) != nil, let fd = connectResolverSocket(server: server, sockType: SOCK_DGRAM) else { continue }
-            defer { Darwin.close(fd) }
-            if Darwin.send(fd, query, query.count, 0) <= 0 { continue }
-            var resp = [UInt8](repeating: 0, count: Self.maxUdpReplyBytes + 1)
-            let n = Darwin.recv(fd, &resp, resp.count, 0)
-            if n > 0 {
-                guard let active = filterForRevision(rev) else { return nil }
-                if n > Self.maxUdpReplyBytes { return IpFilter.dnsTruncatedReply(forQuery: query) }
-                let pkt = Array(resp[0..<n])
-                return active.dnsResponseContainsBlockedAddress(pkt) ? IpFilter.dnsRefusedReply(forQuery: query) : pkt
-            }
-        }
-        return nil
-    }
-
-    private func runTcpResolvers(resolvers: [String], query: [UInt8], rev: UInt64) -> [UInt8]? {
-        guard query.count <= Self.maxTcpQueryBytes else { return nil }
-        var framed = [UInt8(query.count >> 8), UInt8(query.count & 0xFF)]
-        framed.append(contentsOf: query)
-        for server in resolvers {
-            guard filterForRevision(rev) != nil, let fd = connectResolverSocket(server: server, sockType: SOCK_STREAM) else { continue }
-            defer { Darwin.close(fd) }
-            guard sendAll(fd: fd, bytes: framed), let lenBytes = recvExact(fd: fd, count: 2) else { continue }
-            let replyLen = Int(readU16(lenBytes, 0))
-            guard replyLen >= 12, replyLen <= Self.maxTcpReplyBytes, let pkt = recvExact(fd: fd, count: replyLen) else { continue }
-            guard let active = filterForRevision(rev) else { return nil }
-            return active.dnsResponseContainsBlockedAddress(pkt) ? IpFilter.dnsRefusedReply(forQuery: query) : pkt
-        }
-        return nil
-    }
-
-    private func connectResolverSocket(server: String, sockType: Int32) -> Int32? {
-        let fd = Darwin.socket(AF_INET, sockType, 0)
-        guard fd >= 0 else { return nil }
-        var tv = timeval(tv_sec: 2, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        var addr = sockaddr_in(
-            sin_len: UInt8(MemoryLayout<sockaddr_in>.size),
-            sin_family: sa_family_t(AF_INET),
-            sin_port: UInt16(53).bigEndian,
-            sin_addr: in_addr(s_addr: inet_addr(server)),
-            sin_zero: (0, 0, 0, 0, 0, 0, 0, 0)
-        )
-        let ok = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-            }
-        }
-        if !ok { Darwin.close(fd); return nil }
-        return fd
-    }
-
-    private func sendAll(fd: Int32, bytes: [UInt8]) -> Bool {
-        var sent = 0
-        while sent < bytes.count {
-            let n = bytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress!.advanced(by: sent), bytes.count - sent, 0) }
-            if n <= 0 { return false }
-            sent += n
-        }
-        return true
-    }
-
-    private func recvExact(fd: Int32, count: Int) -> [UInt8]? {
-        var buf = [UInt8](repeating: 0, count: count)
-        var got = 0
-        while got < count {
-            let n = buf.withUnsafeMutableBytes { Darwin.recv(fd, $0.baseAddress!.advanced(by: got), count - got, 0) }
-            if n <= 0 { return nil }
-            got += n
-        }
-        return buf
     }
 }

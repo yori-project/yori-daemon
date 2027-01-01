@@ -135,6 +135,8 @@ impl Daemon {
         let active = self.validate_active_for_enroll(mgr, req.generation, candidate)?;
         let live_host_key = self.verify_unchanged_host_key(req.host_key)?;
         self.check_key_collision(&candidate, req.expected_existing, req.allow_legacy_adoption)?;
+        self.identity.block_sandbox_key(Some(candidate));
+        self.sandbox.state.lock().unwrap().legacy_sandbox_key = Some(candidate);
         active.save_identity(mgr.paths(), &persisted).map_err(anyhow::Error::from)?;
         self.commit_sandbox_trust_locked(candidate, &req.cfg.name, &req.endpoint.udp_addr).await?;
         let auth = AuthenticatedEndpoint {

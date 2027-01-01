@@ -125,6 +125,11 @@ impl ActiveState {
                 state.schema
             )));
         }
+        if state.legacy_dir.is_some() && state.active_generation.is_none() {
+            return Err(SandboxError::RecoveryRequired(
+                "sandbox active.json references a legacy instance without an active_generation; inspect active.json before resetting".into(),
+            ));
+        }
         Ok(Some(state))
     }
 
@@ -143,7 +148,8 @@ impl ActiveState {
     }
 
     pub fn active_dir(&self, paths: &SandboxPaths) -> Option<PathBuf> {
-        self.legacy_dir.clone().or_else(|| self.active_generation.map(|g| paths.generation_dir(g)))
+        let gen_id = self.active_generation?;
+        Some(self.legacy_dir.clone().unwrap_or_else(|| paths.generation_dir(gen_id)))
     }
 
     /// Load the active generation's identity (`identity.json` or legacy `state.json`).

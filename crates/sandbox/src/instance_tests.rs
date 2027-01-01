@@ -319,3 +319,21 @@ fn unreadable_instance_root_propagates_error_instead_of_assuming_no_disks() {
     assert!(matches!(mgr.inspect_active_state(), Err(SandboxError::RecoveryRequired(_))));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn legacy_dir_without_active_generation_is_rejected_on_load_and_hides_active_dir() {
+    let root = std::env::temp_dir().join(format!("yori-sb-legacy-nogen-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let legacy_dir = root.join("app/sandbox/default");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let paths = SandboxPaths::for_daemon(root.join("yori"), Some(root.join("app")), None, Some(root.clone()), None);
+    let bad = ActiveState { active_generation: None, legacy_dir: Some(legacy_dir), ..Default::default() };
+    assert!(bad.active_dir(&paths).is_none(), "active_dir must not resolve legacy_dir without active_generation");
+    let active_path = paths.active_state_file();
+    bad.save(&active_path).unwrap();
+    assert!(
+        matches!(ActiveState::load(&active_path), Err(SandboxError::RecoveryRequired(_))),
+        "active.json with legacy_dir and active_generation=None must require recovery"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

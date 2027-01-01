@@ -253,6 +253,33 @@ pub fn base_image_supports_key_retirement(version: &str) -> bool {
     parse_semver_prefix(version).is_some_and(|v| v >= (0, 3, 0))
 }
 
+/// Pin verified `vmlinux` and `initrd.img` into `instance_dir/boot/` using
+/// CoW clone so concurrent image repairs cannot swap files before `yori-vm`
+/// boots. Caller must hold `ImageCacheLock`.
+pub(crate) fn pin_boot_image_files(
+    instance_dir: &Path,
+    image: &BaseImageLayout,
+) -> Result<(PathBuf, PathBuf), SandboxError> {
+    let boot_dir = instance_dir.join("boot");
+    create_private_dir(&boot_dir)?;
+    let kernel = pin_single_boot_file(&image.kernel, &boot_dir, "vmlinux")?;
+    let initrd = pin_single_boot_file(&image.initrd, &boot_dir, "initrd.img")?;
+    crate::config::sync_dir(&boot_dir)?;
+    Ok((kernel, initrd))
+}
+
+fn pin_single_boot_file(src: &Path, boot_dir: &Path, name: &str) -> Result<PathBuf, SandboxError> {
+    let tmp = boot_dir.join(format!(".{name}.tmp.{}", std::process::id()));
+    let dst = boot_dir.join(name);
+    let _ = fs::remove_file(&tmp);
+    cow_clone_file(src, &tmp)?;
+    fs::rename(&tmp, &dst).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        SandboxError::Io(format!("pin {name} at {}: {e}", dst.display()))
+    })?;
+    Ok(dst)
+}
+
 /// Create a directory with mode `0700` on Unix.
 pub fn create_private_dir(path: &Path) -> Result<(), SandboxError> {
     fs::create_dir_all(path).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", path.display())))?;

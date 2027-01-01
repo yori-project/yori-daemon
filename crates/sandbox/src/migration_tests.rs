@@ -325,6 +325,18 @@ fn paired_legacy_disk_without_seed_host_pub_requires_recovery() {
     let err = crate::image::check_image_supports_host_key(&inst, "new-host-key", "0.2.6")
         .expect_err("paired disk without seed/host.pub must require recovery");
     assert!(matches!(err, SandboxError::RecoveryRequired(_)));
+
+    let img_dir = root.join("img");
+    fs::create_dir_all(&img_dir).unwrap();
+    let (k, i, r) = (img_dir.join("vmlinux"), img_dir.join("initrd.img"), img_dir.join("rootfs.img"));
+    fs::write(&k, b"kernel-v1").unwrap();
+    fs::write(&i, b"initrd-v1").unwrap();
+    fs::write(&r, b"rootfs-v1").unwrap();
+    let layout = crate::BaseImageLayout { version: "0.3.0".into(), kernel: k.clone(), initrd: i.clone(), rootfs: r };
+    let (pk, pi) = crate::image::pin_boot_image_files(&inst, &layout).unwrap();
+    fs::write(&k, b"kernel-v2").unwrap();
+    assert_eq!(fs::read(&pk).unwrap(), b"kernel-v1", "pinned kernel must be immune to later image dir swaps");
+    assert_eq!(fs::read(&pi).unwrap(), b"initrd-v1", "pinned initrd must be immune to later image dir swaps");
     let _ = fs::remove_dir_all(&root);
 }
 

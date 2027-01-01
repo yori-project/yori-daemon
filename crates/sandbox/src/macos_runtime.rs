@@ -2,7 +2,9 @@
 //! helpers shared by the macOS virtualization provider.
 
 use crate::config::{MountSpec, NetworkMode, SandboxConfig, SandboxPaths, atomic_write_private};
-use crate::download::{acquire_image_cache_lock, download_signed_image_locked, recover_interrupted_image_publish};
+use crate::download::{
+    ImageCacheLock, acquire_image_cache_lock, download_signed_image_locked, recover_interrupted_image_publish,
+};
 use crate::identity::{IdentityLoad, derive_key_fingerprint};
 use crate::image::{
     BaseImageLayout, ImageStatus, allow_unsigned_dev_images, base_image_is_current, boot_config_hash,
@@ -62,20 +64,25 @@ pub(crate) fn prepare_launch_files(input: LaunchSpecInput<'_>, host: &HostIdenti
     crate::image::check_image_supports_host_key(input.dir, &host.public_key, &input.image.version)?;
     let disk = SandboxPaths::disk_image_in(input.dir);
     crate::image::ensure_instance_disk(&input.image.rootfs, &disk, input.config.disk_gib)?;
+    let (pinned_kernel, pinned_initrd) = crate::image::pin_boot_image_files(input.dir, input.image)?;
     crate::image::stage_seed_dir_in(&seed_dir, input.config, host)?;
     crate::image::verify_image_supports_seed_keys(&seed_dir, &input.image.version)?;
-    write_launch_spec(input)
+    write_launch_spec(input, pinned_kernel, pinned_initrd)
 }
 
-pub(crate) fn write_launch_spec(input: LaunchSpecInput<'_>) -> Result<PathBuf, SandboxError> {
+pub(crate) fn write_launch_spec(
+    input: LaunchSpecInput<'_>,
+    kernel: PathBuf,
+    initrd: PathBuf,
+) -> Result<PathBuf, SandboxError> {
     let mounts = canonicalize_and_validate_mounts(&input.config.mounts, input.paths)?;
     let eff = crate::resources::resolve_resources(input.config, crate::resources::detect_host_resources());
     let spec = LaunchSpec {
         state_dir: input.dir.to_path_buf(),
         control_socket: input.control_socket,
         console_log: SandboxPaths::console_log_in(input.dir),
-        kernel: input.image.kernel.clone(),
-        initrd: input.image.initrd.clone(),
+        kernel,
+        initrd,
         disk: SandboxPaths::disk_image_in(input.dir),
         seed_dir: SandboxPaths::seed_dir_in(input.dir),
         cpus: eff.cpus,
@@ -134,7 +141,17 @@ pub(crate) fn resolve_base_image(
 ) -> Result<BaseImageLayout, SandboxError> {
     let image_dir = paths.image_dir();
     let img_lock = acquire_image_cache_lock(&image_dir)?;
-    recover_interrupted_image_publish(&image_dir, &img_lock);
+    resolve_base_image_locked(paths, cancelled, on_progress, &img_lock)
+}
+
+pub(crate) fn resolve_base_image_locked(
+    paths: &SandboxPaths,
+    cancelled: &std::sync::atomic::AtomicBool,
+    on_progress: &mut dyn FnMut(SandboxProgress),
+    img_lock: &ImageCacheLock,
+) -> Result<BaseImageLayout, SandboxError> {
+    let image_dir = paths.image_dir();
+    recover_interrupted_image_publish(&image_dir, img_lock);
     match inspect_base_image(&image_dir) {
         ImageStatus::Ready(layout) if base_image_is_current(&layout.version) || allow_unsigned_dev_images() => {
             return Ok(layout);
@@ -148,7 +165,7 @@ pub(crate) fn resolve_base_image(
     {
         return Ok(layout);
     }
-    download_signed_image_locked(&image_dir, cancelled, on_progress, &img_lock)
+    download_signed_image_locked(&image_dir, cancelled, on_progress, img_lock)
 }
 
 pub(crate) fn canonicalize_and_validate_mounts(

@@ -2,7 +2,7 @@
 
 use crate::clone_pack::{open_verified_source_dir, package_host_project};
 use crate::config::{SandboxConfig, SandboxPaths};
-use crate::download::download_signed_image_cancellable;
+use crate::download::{acquire_image_cache_lock, download_signed_image_cancellable};
 use crate::identity::IdentityLoad;
 use crate::image::{BaseImageLayout, ImageStatus, create_private_dir};
 use crate::instance::{ActiveState, ensure_migrated_state, inspect_active_state};
@@ -11,8 +11,8 @@ use crate::macos_locks::{VmLockState, acquire_instance_lock_in, is_vm_lock_held_
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
     LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, prepare_launch_files,
-    reset_state_in, resolve_base_image, status_for_lock_state, status_from_reply, stop_all_generations_in,
-    stop_supervisor_in, supervisor_matches_state, verify_running_identity,
+    reset_state_in, resolve_base_image, resolve_base_image_locked, status_for_lock_state, status_from_reply,
+    stop_all_generations_in, stop_supervisor_in, supervisor_matches_state, verify_running_identity,
 };
 use crate::protocol::{ControlRequest, ControlResponse, send_request};
 use crate::provider::{
@@ -76,12 +76,11 @@ impl MacOsVirtualizationProvider {
     fn prepare_launch(
         &self,
         target: LaunchTarget<'_>,
-        preverified: Option<&BaseImageLayout>,
+        _preverified: Option<&BaseImageLayout>,
         on_progress: &mut dyn FnMut(SandboxProgress),
     ) -> Result<(PathBuf, PathBuf), SandboxError> {
-        let fetched =
-            preverified.is_none().then(|| resolve_base_image(&self.paths, &self.cancelled, on_progress)).transpose()?;
-        let image = preverified.or(fetched.as_ref()).expect("base image resolved above");
+        let img_lock = acquire_image_cache_lock(&self.paths.image_dir())?;
+        let image = resolve_base_image_locked(&self.paths, &self.cancelled, on_progress, &img_lock)?;
         self.check_cancelled()?;
         let helper = locate_helper_for(self.paths.updater_dir.as_deref(), &self.paths.yori_home)?;
         on_progress(SandboxProgress::with_stage(ProgressStage::PreparingDisk, "Preparing isolated sandbox disk…"));
@@ -91,7 +90,7 @@ impl MacOsVirtualizationProvider {
                 dir: target.dir,
                 generation: target.generation,
                 config: target.config,
-                image,
+                image: &image,
                 control_socket: SandboxPaths::control_socket_in(target.dir),
             },
             target.host,

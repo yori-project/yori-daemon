@@ -118,12 +118,17 @@ impl Installed {
 }
 
 async fn vm_helper_matches(path: &Path, want_sha: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
     let Ok(meta) = std::fs::metadata(path) else { return false };
-    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+    if !meta.is_file() || !is_effectively_executable(path) {
         return false;
     }
     yori_release::sha256_of(path).await.is_ok_and(|got| got == want_sha)
+}
+
+fn is_effectively_executable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    unsafe { libc::access(cpath.as_ptr(), libc::X_OK) == 0 }
 }
 
 fn install_vm_helper(vm_src: &Path, bin_dir: &Path) -> Result<()> {

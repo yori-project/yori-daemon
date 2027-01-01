@@ -138,6 +138,7 @@ pub(crate) fn package_host_project(
     }
     let opts = StreamBounds { limit: MAX_CLONE_ARCHIVE_BYTES, timeout, cancelled: cancelled.clone() };
     if git_layout == GitLayout::Directory {
+        reject_dirty_git_worktree(source_dir, host_folder, staging_dir, &stamp, &opts)?;
         let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
         let mut cmd = Command::new("git");
         // Explicitly bind `--git-dir=.git` inside the pinned directory so Git
@@ -178,6 +179,50 @@ struct StreamBounds {
     limit: u64,
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
+}
+
+fn reject_dirty_git_worktree(
+    source_dir: &fs::File,
+    host_folder: &Path,
+    staging_dir: &Path,
+    stamp: &str,
+    opts: &StreamBounds,
+) -> Result<(), SandboxError> {
+    let status_out = staging_dir.join(format!(".git-status-{stamp}"));
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "--git-dir=.git",
+        "--work-tree=.",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+    ]);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0");
+    for var in INHERITED_GIT_ENV {
+        cmd.env_remove(var);
+    }
+    let bounds = StreamBounds { limit: 64 * 1024, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
+    let run = stream_command_bounded(&mut cmd, Some(source_dir), &status_out, bounds);
+    let dirty = match run {
+        Ok(()) => fs::metadata(&status_out).map_or(true, |m| m.len() > 0),
+        Err(SandboxError::Config(_)) => true,
+        Err(err) => {
+            let _ = fs::remove_file(&status_out);
+            return Err(err);
+        }
+    };
+    let _ = fs::remove_file(&status_out);
+    if dirty {
+        return Err(SandboxError::Config(format!(
+            "repository '{}' has uncommitted or untracked changes that git bundle would omit; commit or stash them first (or mount the folder read-write instead)",
+            host_folder.display()
+        )));
+    }
+    Ok(())
 }
 
 fn stream_command_bounded(
