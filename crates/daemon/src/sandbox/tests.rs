@@ -355,7 +355,7 @@ async fn patch_sandbox_enabled_after_start_skips_unrelated_mount_revalidation() 
     let missing_dir = root.join("missing-mount-dir");
     std::fs::create_dir_all(&missing_dir).unwrap();
     let mut bad_mount_cfg = yori_sandbox::SandboxConfig { enabled: false, ..Default::default() };
-    bad_mount_cfg.mounts.push(yori_sandbox::MountSpec { host_path: missing_dir.clone(), guest_name: "missing".into() });
+    bad_mount_cfg.add_mount(missing_dir.clone(), mgr.paths()).unwrap();
     mgr.save_config(&bad_mount_cfg).unwrap();
     std::fs::remove_dir(&missing_dir).unwrap();
     daemon.patch_sandbox_enabled(&mgr, true).await.unwrap();

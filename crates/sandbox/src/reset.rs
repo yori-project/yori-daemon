@@ -2,9 +2,18 @@
 //! atomic operation-outcome persistence in `active.json`.
 
 use crate::SandboxManager;
-use crate::instance::{self, ActiveState, LifecycleIntent, OperationOutcome};
+use crate::instance::{self, ActiveState, LifecycleIntent, OperationKind, OperationOutcome};
 use crate::provider::{SandboxError, SandboxStatus};
 use crate::{macos_locks, macos_runtime};
+
+/// Exact reset reservation verified under `sandbox.lock` immediately before
+/// deleting files, preventing a replaced `active.json` from altering sweep targets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpectedResetWipe {
+    pub active_generation: Option<u64>,
+    pub operation_id: Option<u64>,
+    pub expected_intent: Option<Option<LifecycleIntent>>,
+}
 
 /// Confirmed non-active legacy v0.2.x sandbox target pinned during an
 /// `--all-generations` reset so automatic recovery never sweeps an
@@ -61,18 +70,26 @@ impl SandboxManager {
     /// already holds `sandbox.lock` outside any in-process disk-commit fence.
     pub fn wipe_stopped_generation_locked(
         &self,
-        _lock: &macos_locks::InstanceLock,
+        lock: &macos_locks::InstanceLock,
         expected_generation: Option<u64>,
         completed: Option<OperationOutcome>,
     ) -> Result<SandboxStatus, SandboxError> {
-        let Some(mut state) = self.load_state_for_wipe(expected_generation)? else {
+        let expected = ExpectedResetWipe { active_generation: expected_generation, ..Default::default() };
+        self.wipe_stopped_generation_verified_locked(lock, &expected, completed)
+    }
+
+    /// Same as [`Self::wipe_stopped_generation_locked`], additionally pinning
+    /// the accepted operation ID and exact [`LifecycleIntent`] under `sandbox.lock`.
+    pub fn wipe_stopped_generation_verified_locked(
+        &self,
+        _lock: &macos_locks::InstanceLock,
+        expected: &ExpectedResetWipe,
+        completed: Option<OperationOutcome>,
+    ) -> Result<SandboxStatus, SandboxError> {
+        let Some(mut state) = self.load_state_for_wipe(expected.requires_existing_state())? else {
             return self.wipe_orphaned_generations(completed);
         };
-        if generation_mismatch(expected_generation, state.active_generation) {
-            return Err(SandboxError::Config(
-                "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
-            ));
-        }
+        verify_expected_wipe_state(&state, expected)?;
         self.advance_generation_floor(&mut state)?;
         self.remove_reset_targets(&state)?;
         macos_runtime::clear_reset_state(&mut state);
@@ -81,11 +98,11 @@ impl SandboxManager {
         Ok(self.status())
     }
 
-    fn load_state_for_wipe(&self, expected_generation: Option<u64>) -> Result<Option<ActiveState>, SandboxError> {
+    fn load_state_for_wipe(&self, require_state: bool) -> Result<Option<ActiveState>, SandboxError> {
         match self.inspect_active_state() {
             Ok(s) => Ok(Some(s)),
             Err(SandboxError::RecoveryRequired(_)) if !self.paths.active_state_file().exists() => {
-                if expected_generation.is_some() {
+                if require_state {
                     return Err(SandboxError::Config(
                         "sandbox metadata disappeared before disk wipe; refresh and retry Reset disk".into(),
                     ));
@@ -131,7 +148,8 @@ impl SandboxManager {
             return Ok(());
         };
         for &gen_id in sweep_generations {
-            let expected_key = sweep_expected_key(gen_id, *generation, *orphan_only, public_key, sweep_identities);
+            let expected_key =
+                crate::reset_fs::sweep_expected_key(gen_id, *generation, *orphan_only, public_key, sweep_identities);
             let policy =
                 crate::reset_fs::WipeIdentityPolicy::ConfirmedOnDisk { expected_gen: Some(gen_id), expected_key };
             crate::reset_fs::remove_verified_generation_files(&self.paths.generation_dir(gen_id), false, policy)?;
@@ -316,23 +334,33 @@ impl SandboxManager {
     }
 }
 
-/// Generations besides `active_dir` to stop: while a `Resetting` intent is
-/// active, stop only its explicitly confirmed `sweep_generations`; otherwise
-/// enumerate every non-active generation directory on disk for an explicit Stop.
-pub fn stop_extra_generations(
-    state: &ActiveState,
-    paths: &crate::config::SandboxPaths,
-) -> Result<Vec<u64>, SandboxError> {
-    match &state.intent {
-        Some(LifecycleIntent::Resetting { sweep_generations, .. }) => Ok(sweep_generations.clone()),
-        _ => {
-            let active_native = state.legacy_dir.is_none().then_some(state.active_generation).flatten();
-            Ok(instance::try_find_existing_generations(&paths.instance_root())?
-                .into_iter()
-                .filter(|&g| active_native != Some(g))
-                .collect())
-        }
+impl ExpectedResetWipe {
+    fn requires_existing_state(&self) -> bool {
+        self.active_generation.is_some() || self.operation_id.is_some() || self.expected_intent.is_some()
     }
+}
+
+fn verify_expected_wipe_state(state: &ActiveState, expected: &ExpectedResetWipe) -> Result<(), SandboxError> {
+    if generation_mismatch(expected.active_generation, state.active_generation) {
+        return Err(SandboxError::Config(
+            "sandbox generation changed before disk wipe; refresh and retry Reset disk".into(),
+        ));
+    }
+    if let Some(op_id) = expected.operation_id
+        && state.active_operation != Some((op_id, OperationKind::ResetDisk))
+    {
+        return Err(SandboxError::Config(
+            "sandbox reset operation reservation changed before disk wipe; refresh and retry Reset disk".into(),
+        ));
+    }
+    if let Some(exp_intent) = &expected.expected_intent
+        && state.intent != *exp_intent
+    {
+        return Err(SandboxError::Config(
+            "sandbox reset targets changed before disk wipe; inspect active.json and retry Reset disk".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn generation_mismatch(expected: Option<u64>, actual: Option<u64>) -> bool {
@@ -348,21 +376,7 @@ fn apply_completed_outcome(state: &mut ActiveState, completed: Option<OperationO
     }
 }
 
-fn sweep_expected_key<'a>(
-    gen_id: u64,
-    intent_gen: u64,
-    orphan_only: bool,
-    primary: &'a Option<String>,
-    identities: &'a [(u64, String)],
-) -> Option<&'a str> {
-    if !identities.is_empty() {
-        identities.iter().find(|(id, _)| *id == gen_id).map(|(_, k)| k.as_str())
-    } else if orphan_only && gen_id == intent_gen {
-        primary.as_deref()
-    } else {
-        None
-    }
-}
+pub use crate::reset_fs::stop_extra_generations;
 
 #[cfg(test)]
 pub(crate) use crate::reset_fs::clear_generation_dir;

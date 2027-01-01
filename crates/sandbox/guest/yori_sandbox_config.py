@@ -1,0 +1,141 @@
+"""Merge managed sandbox settings into guest ~/.yori/config.toml safely."""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import stat
+import tomllib
+
+MAX_GUEST_CONFIG_BYTES = 64 * 1024
+
+
+def _read_existing_toml(path: str) -> dict:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return {}
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_GUEST_CONFIG_BYTES:
+            return {}
+        raw = os.read(fd, MAX_GUEST_CONFIG_BYTES + 1)
+        if len(raw) > MAX_GUEST_CONFIG_BYTES:
+            return {}
+        parsed = tomllib.loads(raw.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+    finally:
+        os.close(fd)
+
+
+def _format_key(key: str) -> str:
+    if key and all(c.isalnum() or c in "-_" for c in key):
+        return key
+    return json.dumps(key, ensure_ascii=False)
+
+
+def _format_scalar(val: object) -> str | None:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        return repr(val)
+    if isinstance(val, str):
+        return json.dumps(val, ensure_ascii=False)
+    if isinstance(val, (datetime.datetime, datetime.date, datetime.time)):
+        return val.isoformat()
+    return None
+
+
+def _format_value(val: object) -> str:
+    scalar = _format_scalar(val)
+    if scalar is not None:
+        return scalar
+    if isinstance(val, list):
+        return "[" + ", ".join(_format_value(item) for item in val) + "]"
+    if isinstance(val, dict):
+        inner = ", ".join(f"{_format_key(k)} = {_format_value(v)}" for k, v in val.items())
+        return "{ " + inner + " }"
+    raise TypeError(f"unsupported TOML value type: {type(val).__name__}")
+
+
+def _append_header(lines: list[str], header: str) -> None:
+    if lines and lines[-1] != "":
+        lines.append("")
+    lines.append(header)
+
+
+def _emit_table_arrays(lines: list[str], prefix: list[str], arrays: list[tuple[str, list]]) -> None:
+    for k, items in arrays:
+        child_prefix = [*prefix, k]
+        header = ".".join(_format_key(p) for p in child_prefix)
+        for item in items:
+            _append_header(lines, f"[[{header}]]")
+            _emit_table(lines, child_prefix, item, emit_header=False)
+
+
+def _emit_table(lines: list[str], prefix: list[str], table: dict, emit_header: bool = True) -> None:
+    scalars = [(k, v) for k, v in table.items() if not isinstance(v, dict) and not _is_table_array(v)]
+    subtables = [(k, v) for k, v in table.items() if isinstance(v, dict)]
+    arrays = [(k, v) for k, v in table.items() if _is_table_array(v)]
+    if prefix and emit_header:
+        _append_header(lines, "[" + ".".join(_format_key(p) for p in prefix) + "]")
+    for k, v in scalars:
+        lines.append(f"{_format_key(k)} = {_format_value(v)}")
+    for k, v in subtables:
+        _emit_table(lines, [*prefix, k], v)
+    _emit_table_arrays(lines, prefix, arrays)
+
+
+def _is_table_array(val: object) -> bool:
+    return isinstance(val, list) and len(val) > 0 and all(isinstance(item, dict) for item in val)
+
+
+def _merge_dict(name: str, data: dict) -> str:
+    merged = dict(data)
+    merged["name"] = str(name)
+    net = dict(merged["network"]) if isinstance(merged.get("network"), dict) else {}
+    net["listen"] = ["127.0.0.1"]
+    net["announce"] = False
+    net["relay"] = "off"
+    merged["network"] = net
+    lines: list[str] = []
+    _emit_table(lines, [], merged)
+    rendered = "\n".join(lines).rstrip() + "\n"
+    tomllib.loads(rendered)
+    return rendered
+
+
+def render_guest_config(name: str, existing_text: str | None = None) -> str:
+    data: dict = {}
+    if existing_text is not None:
+        try:
+            parsed = tomllib.loads(existing_text)
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {}
+    return _merge_dict(name, data)
+
+
+def write_guest_config(cfg_file: str, name: str, uid: int, gid: int) -> None:
+    rendered = _merge_dict(name, _read_existing_toml(cfg_file))
+    tmp = cfg_file + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.fchown(fd, uid, gid)
+        with os.fdopen(fd, "wb") as f:
+            fd = -1
+            f.write(rendered.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    os.replace(tmp, cfg_file)

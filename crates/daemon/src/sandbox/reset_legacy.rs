@@ -172,37 +172,50 @@ pub(super) fn collect_reset_recovery_keys(
         .collect()
 }
 
-/// Validated execution targets derived either from an already-persisted reset
-/// reservation (never replanning destructive targets from disk) or a fresh plan.
+/// Validated execution targets derived strictly from the accepted persisted
+/// reset reservation (never replanning destructive targets from disk).
 pub(super) struct ResetExecution {
     pub keys: Vec<(yori_net::PublicKey, bool)>,
-    pub expected_wipe_gen: u64,
-    pub commit_plan: Option<super::reset_state::PlannedReset>,
+    pub expected_wipe: yori_sandbox::ExpectedResetWipe,
 }
 
-/// Reuse and validate the persisted `Resetting` reservation for `op_id` when present.
-pub(super) fn execution_from_reserved_reset(mgr: &SandboxManager, op_id: u64) -> Result<Option<ResetExecution>> {
-    let Ok(active) = mgr.inspect_active_state() else { return Ok(None) };
+/// Load and validate the persisted `ResetDisk` reservation for `op_id`.
+/// Fails closed if `active.json` disappeared or was replaced after acceptance.
+pub(super) fn execution_from_reserved_reset(mgr: &SandboxManager, op_id: u64) -> Result<ResetExecution> {
+    let active = mgr.inspect_active_state().map_err(|e| {
+        anyhow::anyhow!("accepted sandbox reset reservation is unreadable before execution ({e}); retry Reset disk")
+    })?;
     if active.active_operation != Some((op_id, yori_sandbox::OperationKind::ResetDisk)) {
-        return Ok(None);
+        bail!("accepted sandbox reset reservation changed before execution; refresh and retry Reset disk");
     }
-    let Some(LifecycleIntent::Resetting { generation, public_key, extra_public_keys, sweep_legacy, .. }) =
-        &active.intent
-    else {
-        return Ok(None);
-    };
-    let active_matches = super::op_state::validate_reset_recovery_target(mgr, &active)?;
-    let keys = collect_reset_recovery_keys(
-        &active,
-        public_key.as_deref(),
-        extra_public_keys,
-        sweep_legacy.as_ref().and_then(|t| t.public_key.as_deref()),
-    );
-    Ok(Some(ResetExecution {
-        keys,
-        expected_wipe_gen: if active_matches { *generation } else { 0 },
-        commit_plan: None,
-    }))
+    match &active.intent {
+        Some(LifecycleIntent::Resetting { generation, public_key, extra_public_keys, sweep_legacy, .. }) => {
+            let active_matches = super::op_state::validate_reset_recovery_target(mgr, &active)?;
+            let keys = collect_reset_recovery_keys(
+                &active,
+                public_key.as_deref(),
+                extra_public_keys,
+                sweep_legacy.as_ref().and_then(|t| t.public_key.as_deref()),
+            );
+            Ok(ResetExecution {
+                keys,
+                expected_wipe: yori_sandbox::ExpectedResetWipe {
+                    active_generation: Some(if active_matches { *generation } else { 0 }),
+                    operation_id: Some(op_id),
+                    expected_intent: Some(active.intent.clone()),
+                },
+            })
+        }
+        None if active.active_generation.is_none() => Ok(ResetExecution {
+            keys: Vec::new(),
+            expected_wipe: yori_sandbox::ExpectedResetWipe {
+                active_generation: Some(0),
+                operation_id: Some(op_id),
+                expected_intent: Some(None),
+            },
+        }),
+        _ => bail!("sandbox reset reservation intent no longer matches accepted reset; inspect active.json"),
+    }
 }
 
 pub(super) fn check_reset_recovery_scope(active: &ActiveState, orphan_only: bool, generation: u64) -> Result<bool> {

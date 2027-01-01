@@ -170,10 +170,8 @@ fn symlink_mounts_pin_canonical_target_and_reject_later_redirection() {
     assert_eq!(cfg.mounts[0].host_path, canon_a);
 
     // `pin_mounts_against` pins newly added symlinks, while rejecting redirection of persisted mounts.
-    let mut cfg_save = SandboxConfig {
-        mounts: vec![MountSpec { host_path: link.clone(), guest_name: "link".into() }],
-        ..Default::default()
-    };
+    let mut cfg_save =
+        SandboxConfig { mounts: vec![MountSpec::new(link.clone(), "link".into())], ..Default::default() };
     cfg_save.pin_mounts_against(&[], &paths).unwrap();
     assert_eq!(cfg_save.mounts[0].host_path, canon_a);
 
@@ -182,10 +180,7 @@ fn symlink_mounts_pin_canonical_target_and_reject_later_redirection() {
     // and launch checks MUST reject it instead of silently rewriting to `dir_b`.
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(&dir_b, &link).unwrap();
-    let swapped = SandboxConfig {
-        mounts: vec![MountSpec { host_path: link.clone(), guest_name: "link".into() }],
-        ..Default::default()
-    };
+    let swapped = SandboxConfig { mounts: vec![MountSpec::new(link.clone(), "link".into())], ..Default::default() };
     assert!(
         swapped.validate_pinned_mounts(&paths).unwrap_err().to_string().contains("now resolves to"),
         "unrelated config edit must never rewrite redirected mount"

@@ -251,9 +251,13 @@ impl Daemon {
                 .as_ref()
                 .map(|e| format!("sandbox disk reset completed, but saving enabled=false failed: {e:#}")),
         });
-        // `Some(0)` requires `active_generation == None` under `instance_lock`,
-        // preventing an orphan-only sweep from deleting a newer active disk.
-        let expected = Some(if active_matches { generation } else { 0 });
+        // Pin active generation, operation ID, and exact LifecycleIntent under
+        // `sandbox.lock` so replaced metadata during shutdown cannot alter targets.
+        let expected = yori_sandbox::ExpectedResetWipe {
+            active_generation: Some(if active_matches { generation } else { 0 }),
+            operation_id: reset_op.map(|(id, _)| id),
+            expected_intent: Some(active.intent.clone()),
+        };
         if let Err(e) = self.wipe_generation_serialized(mgr, expected, completed).await {
             log!(self.config.log, "yori: sandbox reset recovery failed: {e:#}");
             return Err(e);

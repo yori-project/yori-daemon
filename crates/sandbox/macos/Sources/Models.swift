@@ -9,6 +9,8 @@ enum NetworkMode: String, Codable {
 struct MountSpec: Codable {
     let host_path: String
     let guest_name: String
+    let host_dev: UInt64?
+    let host_ino: UInt64?
 }
 
 struct LaunchSpec: Codable {

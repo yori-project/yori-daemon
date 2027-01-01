@@ -149,3 +149,38 @@ fn remove_path_if_present(path: &Path) -> Result<(), SandboxError> {
     let res = if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
     res.map_err(|e| SandboxError::Io(format!("remove legacy sandbox path {}: {e}", path.display())))
 }
+
+/// Generations besides `active_dir` to stop: while a `Resetting` intent is
+/// active, stop only its explicitly confirmed `sweep_generations`; otherwise
+/// enumerate every non-active generation directory on disk for an explicit Stop.
+pub fn stop_extra_generations(
+    state: &crate::instance::ActiveState,
+    paths: &crate::config::SandboxPaths,
+) -> Result<Vec<u64>, SandboxError> {
+    match &state.intent {
+        Some(crate::instance::LifecycleIntent::Resetting { sweep_generations, .. }) => Ok(sweep_generations.clone()),
+        _ => {
+            let active_native = state.legacy_dir.is_none().then_some(state.active_generation).flatten();
+            Ok(crate::instance::try_find_existing_generations(&paths.instance_root())?
+                .into_iter()
+                .filter(|&g| active_native != Some(g))
+                .collect())
+        }
+    }
+}
+
+pub(crate) fn sweep_expected_key<'a>(
+    gen_id: u64,
+    intent_gen: u64,
+    orphan_only: bool,
+    primary: &'a Option<String>,
+    identities: &'a [(u64, String)],
+) -> Option<&'a str> {
+    if !identities.is_empty() {
+        identities.iter().find(|(id, _)| *id == gen_id).map(|(_, k)| k.as_str())
+    } else if orphan_only && gen_id == intent_gen {
+        primary.as_deref()
+    } else {
+        None
+    }
+}

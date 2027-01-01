@@ -22,7 +22,9 @@ pub(super) fn reset_generation_matches(active: &ActiveState, expected: Option<u6
 }
 
 pub(super) struct PlannedReset {
+    #[cfg(test)]
     pub generation: Option<u64>,
+    #[cfg(test)]
     pub legacy_key: Option<yori_net::PublicKey>,
     pub keys: Vec<yori_net::PublicKey>,
     pub state_to_commit: Option<ActiveState>,
@@ -70,6 +72,7 @@ fn build_planned_reset(
     let (mut extra_public_keys, sweep_generations) =
         resolve_reset_sweep(mgr, &active, all_generations, is_orphan_sweep, primary_str.as_deref())?;
     merge_legacy_reset_key(&mut extra_public_keys, primary_str.as_deref(), legacy_sweep.legacy_key.as_deref());
+    #[cfg(test)]
     let legacy_key = is_legacy
         .then_some(primary_str.as_deref())
         .flatten()
@@ -102,7 +105,9 @@ fn build_planned_reset(
     );
     let keys = super::reset_legacy::dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
     Ok(PlannedReset {
+        #[cfg(test)]
         generation,
+        #[cfg(test)]
         legacy_key,
         keys,
         state_to_commit,
@@ -190,9 +195,12 @@ fn plan_missing_metadata_reset(mgr: &SandboxManager, scope: ActionScope) -> Resu
         );
     }
     let (keys, unidentified) = missing_metadata_reset_keys(mgr, &synthetic);
+    #[cfg(test)]
     let generation = synthetic.active_generation;
-    let is_legacy = synthetic.legacy_dir.is_some();
-    let legacy_key = is_legacy
+    #[cfg(test)]
+    let legacy_key = synthetic
+        .legacy_dir
+        .is_some()
         .then(|| match &synthetic.intent {
             Some(LifecycleIntent::Resetting { public_key: Some(k), .. }) => yori_sandbox::parse_public_key(k).ok(),
             _ => None,
@@ -200,7 +208,9 @@ fn plan_missing_metadata_reset(mgr: &SandboxManager, scope: ActionScope) -> Resu
         .flatten();
     let state_to_commit = synthetic.intent.is_some().then_some(synthetic);
     Ok(PlannedReset {
+        #[cfg(test)]
         generation,
+        #[cfg(test)]
         legacy_key,
         keys,
         state_to_commit,
@@ -279,20 +289,15 @@ impl Daemon {
         self.ensure_no_host_grants_for_reset(&plan.keys).await
     }
 
-    pub(super) async fn do_sandbox_reset(&self, op_id: u64, scope: ActionScope) -> Result<()> {
+    pub(super) async fn do_sandbox_reset(&self, op_id: u64, _scope: ActionScope) -> Result<()> {
         self.ensure_sandbox_unsealed()?;
         let mgr = self.sandbox_manager()?;
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let exec = self.resolve_reset_execution(&mgr, op_id, scope).await?;
+        let exec = super::reset_legacy::execution_from_reserved_reset(&mgr, op_id)?;
         let keys_only: Vec<_> = exec.keys.iter().map(|(k, _)| *k).collect();
         self.ensure_no_host_grants_for_reset(&keys_only).await?;
-        if let Some(plan) = exec.commit_plan {
-            let cfg_guard = self.sandbox.config_lock.lock().await;
-            self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;
-            drop(cfg_guard);
-        }
         self.set_sandbox_progress(yori_sandbox::SandboxProgress::with_stage(
             yori_sandbox::ProgressStage::Resetting,
             "Resetting sandbox disk…",
@@ -304,7 +309,7 @@ impl Daemon {
         }
         let save_err = self.patch_sandbox_enabled(&mgr, false).await.err();
         let outcome = reset_completed_outcome(op_id, save_err.as_ref());
-        self.wipe_generation_serialized(&mgr, Some(exec.expected_wipe_gen), Some(outcome)).await?;
+        self.wipe_generation_serialized(&mgr, exec.expected_wipe, Some(outcome)).await?;
         let mut s = self.sandbox.state.lock().unwrap();
         (s.authenticated, s.auth_failure, s.auth_failed_endpoint) = (None, None, None);
         s.lifecycle_rev += 1;
@@ -315,26 +320,10 @@ impl Daemon {
         Ok(())
     }
 
-    async fn resolve_reset_execution(
-        &self,
-        mgr: &Arc<SandboxManager>,
-        op_id: u64,
-        scope: ActionScope,
-    ) -> Result<super::reset_legacy::ResetExecution> {
-        if let Some(reserved) = super::reset_legacy::execution_from_reserved_reset(mgr, op_id)? {
-            return Ok(reserved);
-        }
-        let mut plan = plan_reset_intent(mgr, scope)?;
-        self.augment_reset_plan_with_sandbox_machines(&mut plan).await?;
-        let keys = plan.keys.iter().map(|&k| (k, plan.legacy_key == Some(k))).collect();
-        let expected_wipe_gen = plan.generation.unwrap_or(0);
-        Ok(super::reset_legacy::ResetExecution { keys, expected_wipe_gen, commit_plan: Some(plan) })
-    }
-
     pub(super) async fn wipe_generation_serialized(
         &self,
         mgr: &Arc<SandboxManager>,
-        expected: Option<u64>,
+        expected: yori_sandbox::ExpectedResetWipe,
         outcome: Option<OperationOutcome>,
     ) -> Result<()> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
@@ -346,7 +335,7 @@ impl Daemon {
             }
             let lock = wipe_mgr.acquire_instance_lock().map_err(anyhow::Error::from)?;
             d.sandbox.commit_disk_if_unsealed(|| {
-                wipe_mgr.wipe_stopped_generation_locked(&lock, expected, outcome).map_err(anyhow::Error::from)
+                wipe_mgr.wipe_stopped_generation_verified_locked(&lock, &expected, outcome).map_err(anyhow::Error::from)
             })
         })
         .await??;
@@ -363,6 +352,7 @@ pub(super) fn reset_completed_outcome(op_id: u64, save_err: Option<&anyhow::Erro
     }
 }
 
+#[cfg(test)]
 pub(super) fn commit_reset_intent(mgr: &SandboxManager, plan: &PlannedReset) -> Result<()> {
     if let Some(state) = &plan.state_to_commit {
         mgr.save_active_state(state).map_err(anyhow::Error::from)?;

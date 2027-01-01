@@ -1,8 +1,8 @@
 //! Regression tests for reset-recovery identity validation, coexisting legacy
 //! and native orphan recovery, and blocked sandbox key chat-role exclusion.
 
-use crate::config::{Config, Launch};
 use crate::Daemon;
+use crate::config::{Config, Launch};
 use std::sync::Arc;
 use yori_net::DeviceKey;
 
@@ -427,7 +427,16 @@ async fn all_gen_reset_restricts_legacy_loopback_cleanup_to_legacy_key() {
         paths,
         Box::new(super::super::reset_state_tests::StubSupportedProvider),
     ));
-    daemon.sandbox.state.lock().unwrap().manager = Some(mgr);
+    daemon.sandbox.state.lock().unwrap().manager = Some(mgr.clone());
+    let _ = super::persist_operation_reservation(
+        &mgr,
+        daemon.me.clone(),
+        5,
+        yori_sandbox::OperationKind::ResetDisk,
+        super::ActionScope::all_generations(),
+    )
+    .await
+    .unwrap();
     daemon.do_sandbox_reset(5, super::ActionScope::all_generations()).await.unwrap();
     assert!(daemon.store(|t| t.machine(&leg_key).is_none() && t.machine(&key1).is_some()).unwrap());
     let _ = std::fs::remove_dir_all(&root);
@@ -923,5 +932,64 @@ async fn adopt_reports_error_when_host_device_key_unavailable_and_clears_when_re
     assert!(s.auth_failure.is_none() && s.auth_failed_endpoint.is_none());
     assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
     drop(s);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn reset_execution_and_wipe_refuse_missing_or_mutated_reservation() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-reset-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, None, None, Some(root.clone()), None);
+    let (key1, key2) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    let (gen1, gen2) = (paths.generation_dir(1), paths.generation_dir(2));
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::create_dir_all(&gen2).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"gen1").unwrap();
+    std::fs::write(gen2.join("disk.img"), b"gen2").unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &key1);
+    write_test_identity(&gen2.join("identity.json"), 2, &key2);
+    yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 3,
+        enrolled_public_key: Some(key1.to_string()),
+        ..Default::default()
+    }
+    .save(&paths.active_state_file())
+    .unwrap();
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    ));
+    let _ = super::persist_operation_reservation(
+        &mgr,
+        daemon.me.clone(),
+        7,
+        yori_sandbox::OperationKind::ResetDisk,
+        super::ActionScope::for_generation(Some(1)),
+    )
+    .await
+    .unwrap();
+    let exec = super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7).unwrap();
+
+    // Mutate active.json to widen sweep_generations before wipe: wipe must refuse without deleting anything.
+    let mut tampered = mgr.inspect_active_state().unwrap();
+    if let Some(yori_sandbox::LifecycleIntent::Resetting { sweep_generations, .. }) = &mut tampered.intent {
+        sweep_generations.push(2);
+    }
+    tampered.save(&paths.active_state_file()).unwrap();
+    let lock = mgr.acquire_instance_lock().unwrap();
+    assert!(mgr.wipe_stopped_generation_verified_locked(&lock, &exec.expected_wipe, None).is_err());
+    drop(lock);
+    assert!(gen1.join("disk.img").is_file() && gen2.join("disk.img").is_file());
+
+    // Deleting active.json after acceptance must refuse instead of replanning from disk.
+    std::fs::remove_file(paths.active_state_file()).unwrap();
+    assert!(super::super::reset_legacy::execution_from_reserved_reset(&mgr, 7).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }

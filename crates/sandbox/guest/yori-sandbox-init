@@ -2,6 +2,7 @@
 """Minimal PID-1 init for Yori's Linux ARM64 sandbox VM."""
 
 import ctypes, json, os, pwd, selectors, shutil, signal, subprocess, sys, threading, time
+import yori_sandbox_config as guest_cfg
 import yori_sandbox_vsock as vsock
 
 SEED_DIR, YORI_USER, YORI_HOME = "/mnt/yori-seed", "yori", "/home/yori/.yori"
@@ -238,9 +239,8 @@ def reap_orphans_if_idle() -> None:
             pass
 
 
-def render_guest_config(name: str) -> str:
-    encoded_name = json.dumps(str(name), ensure_ascii=False)
-    return f'name = {encoded_name}\n\n[network]\nlisten = ["127.0.0.1"]\nannounce = false\nrelay = "off"\n'
+def render_guest_config(name: str, existing_text: str | None = None) -> str:
+    return guest_cfg.render_guest_config(name, existing_text)
 
 
 def _write_managed_host_keys(marker: str, keys: list[str], owner: tuple[int, int] | None) -> None:
@@ -330,10 +330,7 @@ def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str,
         os.chown(path, pw.pw_uid, pw.pw_gid)
 
     cfg_file = os.path.join(YORI_HOME, "config.toml")
-    with open(cfg_file, "w", encoding="utf-8") as f:
-        f.write(render_guest_config(cfg.get("name", "Mac Sandbox")))
-    os.chmod(cfg_file, 0o600)
-    os.chown(cfg_file, pw.pw_uid, pw.pw_gid)
+    guest_cfg.write_guest_config(cfg_file, cfg.get("name", "Mac Sandbox"), pw.pw_uid, pw.pw_gid)
 
     ls_res = run_as_yori([yori_bin, "ls"], capture=True)
     if ls_res.returncode != 0:

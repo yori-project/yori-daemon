@@ -213,11 +213,14 @@ fn record_retired_seed_host_key(seed: &Path, new_key: &str) -> Result<(), Sandbo
     write_retired_seed_keys(&retired_path, &retired)
 }
 
+const MAX_SEED_KEY_FILE_BYTES: u64 = 64 * 1024;
+
 fn load_retired_seed_keys(retired_path: &Path) -> Result<Vec<String>, SandboxError> {
     let mut retired = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     if let Some(existing) = read_optional_seed_file(retired_path)? {
         for line in existing.lines().map(normalize_seed_key).filter(|l| !l.is_empty()) {
-            if !retired.iter().any(|k| k == &line) {
+            if seen.insert(line.clone()) {
                 retired.push(line);
             }
         }
@@ -235,10 +238,14 @@ fn write_retired_seed_keys(retired_path: &Path, retired: &[String]) -> Result<()
 }
 
 fn read_optional_seed_file(path: &Path) -> Result<Option<String>, SandboxError> {
-    match fs::read_to_string(path) {
-        Ok(s) => Ok(Some(s)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(SandboxError::Io(format!("read {}: {e}", path.display()))),
+    match crate::paths::read_regular_text_bounded(path, MAX_SEED_KEY_FILE_BYTES) {
+        Ok(text) => Ok(text),
+        Err(crate::paths::RegularReadError::Io(e) | crate::paths::RegularReadError::Malformed(e)) => {
+            Err(SandboxError::RecoveryRequired(format!(
+                "invalid sandbox seed host-key metadata {}: {e}; run Reset disk or Repair image",
+                path.display()
+            )))
+        }
     }
 }
 
@@ -279,4 +286,25 @@ pub(crate) fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Resu
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_seed_key_metadata_fails_closed_as_recovery_required() {
+        let root = std::env::temp_dir().join(format!("yori-sb-seed-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let big = root.join("retired-hosts.pub");
+        fs::write(&big, vec![b'a'; (MAX_SEED_KEY_FILE_BYTES as usize) + 64]).unwrap();
+        let err = verify_image_supports_seed_keys(&root, "0.2.6").unwrap_err();
+        assert!(matches!(err, SandboxError::RecoveryRequired(_)), "unexpected error: {err:?}");
+        let host_pub = root.join("host.pub");
+        fs::write(&host_pub, vec![b'b'; (MAX_SEED_KEY_FILE_BYTES as usize) + 64]).unwrap();
+        let err2 = read_optional_seed_file(&host_pub).unwrap_err();
+        assert!(matches!(err2, SandboxError::RecoveryRequired(_)), "unexpected error: {err2:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

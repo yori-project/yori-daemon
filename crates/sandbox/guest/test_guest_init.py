@@ -918,6 +918,53 @@ class StagedArchiveCloneTests(unittest.TestCase):
             remotes = subprocess.run(["git", "-C", dest, "remote"], capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual(remotes, "", "temporary bundle remote must be removed")
 
+    def test_guest_config_preserves_unrelated_settings_and_enforces_sandbox_network(self):
+        import tomllib
+        import yori_sandbox_config as guest_cfg
+
+        existing = (
+            'name = "Old Name"\n'
+            "keep_by_default = true\n"
+            "check_for_updates = false\n\n"
+            "[network]\n"
+            'listen = ["0.0.0.0"]\n'
+            "announce = true\n"
+            'relay = "auto"\n'
+            "idle_timeout = 60\n\n"
+            "[worktrees]\n"
+            'roots = ["/workspace/demo"]\n'
+        )
+        merged = init_mod.render_guest_config("Mac Sandbox", existing)
+        parsed = tomllib.loads(merged)
+        self.assertEqual(parsed["name"], "Mac Sandbox")
+        self.assertTrue(parsed["keep_by_default"])
+        self.assertFalse(parsed["check_for_updates"])
+        self.assertEqual(parsed["worktrees"]["roots"], ["/workspace/demo"])
+        self.assertEqual(parsed["network"]["listen"], ["127.0.0.1"])
+        self.assertFalse(parsed["network"]["announce"])
+        self.assertEqual(parsed["network"]["relay"], "off")
+        self.assertEqual(parsed["network"]["idle_timeout"], 60)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.toml")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write(existing)
+            guest_cfg.write_guest_config(cfg_path, "New Sandbox", os.getuid(), os.getgid())
+            with open(cfg_path, "rb") as f:
+                disk = tomllib.load(f)
+            self.assertEqual(disk["name"], "New Sandbox")
+            self.assertTrue(disk["keep_by_default"])
+            self.assertEqual(disk["network"]["idle_timeout"], 60)
+            self.assertEqual(disk["network"]["listen"], ["127.0.0.1"])
+            # Corrupt existing file safely falls back to clean managed config.
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write("not = [valid toml")
+            guest_cfg.write_guest_config(cfg_path, "Clean Sandbox", os.getuid(), os.getgid())
+            with open(cfg_path, "rb") as f:
+                clean = tomllib.load(f)
+            self.assertEqual(clean["name"], "Clean Sandbox")
+            self.assertEqual(clean["network"]["listen"], ["127.0.0.1"])
+
 
 if __name__ == "__main__":
     unittest.main()

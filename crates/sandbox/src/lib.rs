@@ -54,7 +54,7 @@ pub use provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind,
     SandboxEndpoint, SandboxError, SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
 };
-pub use reset::{SweptLegacyTarget, next_generation_floor, stop_extra_generations};
+pub use reset::{ExpectedResetWipe, SweptLegacyTarget, next_generation_floor, stop_extra_generations};
 pub use resources::{EffectiveResources, HostResources, ResourceMode, detect_host_resources, resolve_resources};
 
 /// Return the [`RecipeKind`] for the current host OS.

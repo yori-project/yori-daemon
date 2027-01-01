@@ -71,11 +71,7 @@ fn parse_resource_mode(mode: proto::ResourceMode) -> Result<ResourceMode> {
 pub(super) fn sandbox_config(cfg: proto::Config, existing: &SandboxConfig) -> Result<SandboxConfig> {
     let network = parse_network_mode(cfg.network)?;
     let resource_mode = parse_resource_mode(cfg.resource_mode)?;
-    let mounts = cfg
-        .mounts
-        .into_iter()
-        .map(|m| MountSpec { host_path: PathBuf::from(m.host_path), guest_name: m.guest_name })
-        .collect();
+    let mounts = cfg.mounts.into_iter().map(|m| MountSpec::new(PathBuf::from(m.host_path), m.guest_name)).collect();
     Ok(SandboxConfig {
         enabled: cfg.enabled,
         name: cfg.name,

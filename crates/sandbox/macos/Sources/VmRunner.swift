@@ -158,25 +158,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         if !spec.mounts.isEmpty {
             var map: [String: VZSharedDirectory] = [:]
             for m in spec.mounts {
-                guard let cResolved = Darwin.realpath(m.host_path, nil) else {
-                    throw NSError(
-                        domain: "yori-vm",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path is inaccessible: \(m.host_path)"]
-                    )
-                }
-                let resolved = String(cString: cResolved)
-                free(cResolved)
-                var isDir: ObjCBool = false
-                guard resolved == m.host_path,
-                      FileManager.default.fileExists(atPath: resolved, isDirectory: &isDir),
-                      isDir.boolValue else {
-                    throw NSError(
-                        domain: "yori-vm",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path changed or is not a directory: \(m.host_path)"]
-                    )
-                }
+                let resolved = try verifyPinnedMount(m)
                 map[m.guest_name] = VZSharedDirectory(url: URL(fileURLWithPath: resolved), readOnly: false)
             }
             let mountsDev = VZVirtioFileSystemDeviceConfiguration(tag: "yori-mounts")
@@ -258,6 +240,52 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             nic.attachment = VZFileHandleNetworkDeviceAttachment(fileHandle: net.guestFileHandle)
             return [nic]
         }
+    }
+
+    private func verifyPinnedMount(_ m: MountSpec) throws -> String {
+        guard let wantDev = m.host_dev, let wantIno = m.host_ino else {
+            throw NSError(
+                domain: "yori-vm",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' is missing approved directory identity"]
+            )
+        }
+        let fd = Darwin.open(m.host_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            throw NSError(
+                domain: "yori-vm",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path is inaccessible or symlinked: \(m.host_path)"]
+            )
+        }
+        defer { Darwin.close(fd) }
+        var st = Darwin.stat()
+        guard Darwin.fstat(fd, &st) == 0 else {
+            throw NSError(
+                domain: "yori-vm",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' could not be inspected: \(m.host_path)"]
+            )
+        }
+        var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard Darwin.fcntl(fd, F_GETPATH, &pathBuf) == 0 else {
+            throw NSError(
+                domain: "yori-vm",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' canonical path check failed: \(m.host_path)"]
+            )
+        }
+        let resolved = String(cString: pathBuf)
+        let actualDev = UInt64(UInt32(bitPattern: st.st_dev))
+        let actualIno = UInt64(st.st_ino)
+        guard resolved == m.host_path, actualDev == wantDev, actualIno == wantIno else {
+            throw NSError(
+                domain: "yori-vm",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' directory changed since approval: \(m.host_path)"]
+            )
+        }
+        return resolved
     }
 
     private func cleanupAndExit() {

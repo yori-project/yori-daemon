@@ -1,7 +1,7 @@
 //! Typed sandbox configuration (`sandbox.toml`), validation, and paths.
 
 pub use crate::mounts::validate_clone_source;
-use crate::mounts::{derive_safe_name, is_safe_guest_name, unique_guest_name, validate_mount};
+use crate::mounts::{derive_safe_name, unique_guest_name, validate_mount};
 pub use crate::paths::SandboxPaths;
 pub(crate) use crate::paths::{RegularReadError, atomic_write_private, read_regular_text_bounded, sync_dir};
 use crate::provider::SandboxError;
@@ -86,6 +86,19 @@ impl NetworkMode {
 pub struct MountSpec {
     pub host_path: PathBuf,
     pub guest_name: String,
+    /// Approved directory filesystem device ID (`st_dev`), pinned on approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_dev: Option<u64>,
+    /// Approved directory inode number (`st_ino`), pinned on approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_ino: Option<u64>,
+}
+
+impl MountSpec {
+    /// Construct an unpinned mount request before approval/canonicalization.
+    pub fn new(host_path: PathBuf, guest_name: String) -> Self {
+        Self { host_path, guest_name, host_dev: None, host_ino: None }
+    }
 }
 
 /// Complete sandbox configuration stored in `YORI_CONFIG_HOME/sandbox.toml`.
@@ -160,7 +173,7 @@ impl SandboxConfig {
                     problems.push(format!("sandbox.toml: mounts exceeds maximum of {MAX_MOUNTS}"));
                 }
                 for item in arr.iter().take(MAX_MOUNTS) {
-                    parse_mount_entry(item, &mut cfg.mounts, &mut problems);
+                    crate::mounts::parse_mount_entry(item, &mut cfg.mounts, &mut problems);
                 }
             } else {
                 problems.push("sandbox.toml: mounts must be an array".into());
@@ -334,11 +347,12 @@ impl SandboxConfig {
         self.validate_scalars()?;
         crate::mounts::pin_mounts_against(&mut self.mounts, existing, paths)
     }
-    /// Build a validated [`MountSpec`] pinned to the canonical host directory.
+    /// Build a validated [`MountSpec`] pinned to the canonical host directory and filesystem identity.
     pub fn add_mount(&mut self, host_path: PathBuf, paths: &SandboxPaths) -> Result<MountSpec, SandboxError> {
         let guest_name = unique_guest_name(&derive_safe_name(&host_path)?, &self.mounts);
-        let canonical = validate_mount(&MountSpec { host_path, guest_name: guest_name.clone() }, paths)?;
-        let spec = MountSpec { host_path: canonical, guest_name };
+        let canonical = validate_mount(&MountSpec::new(host_path, guest_name.clone()), paths)?;
+        let (host_dev, host_ino) = crate::mounts::dir_identity(&canonical)?;
+        let spec = MountSpec { host_path: canonical, guest_name, host_dev: Some(host_dev), host_ino: Some(host_ino) };
         let dup = self.mounts.iter().any(|m| {
             m.host_path == spec.host_path || fs::canonicalize(&m.host_path).ok().as_deref() == Some(&*spec.host_path)
         });
@@ -376,21 +390,6 @@ fn clamp_int(value: &toml::Table, key: &str, min: i64, max: i64, problems: &mut 
         problems.push(format!("sandbox.toml: {key} {raw} clamped to {clamped}"));
     }
     Some(clamped)
-}
-
-fn parse_mount_entry(item: &toml::Value, mounts: &mut Vec<MountSpec>, problems: &mut Vec<String>) {
-    let Some(table) = item.as_table() else {
-        return problems.push("sandbox.toml: mount entry must be a table".into());
-    };
-    let (Some(host_path), Some(guest_name)) =
-        (table.get("host_path").and_then(toml::Value::as_str), table.get("guest_name").and_then(toml::Value::as_str))
-    else {
-        return problems.push("sandbox.toml: mount entry missing host_path or guest_name".into());
-    };
-    if !is_safe_guest_name(guest_name) {
-        return problems.push(format!("sandbox.toml: ignoring unsafe mount guest_name '{guest_name}'"));
-    }
-    mounts.push(MountSpec { host_path: PathBuf::from(host_path), guest_name: guest_name.into() });
 }
 
 #[cfg(test)]

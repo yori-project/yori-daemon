@@ -221,10 +221,8 @@ fn validate_mounts_problems_reports_redirected_symlink_mount() {
     let canon_a = fs::canonicalize(&a).unwrap();
     let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
     let mgr = crate::SandboxManager::for_host(paths);
-    let cfg = crate::SandboxConfig {
-        mounts: vec![crate::config::MountSpec { host_path: canon_a.clone(), guest_name: "proj".into() }],
-        ..crate::SandboxConfig::default()
-    };
+    let mut cfg = crate::SandboxConfig::default();
+    cfg.add_mount(canon_a.clone(), mgr.paths()).unwrap();
     assert!(mgr.validate_mounts_problems(&cfg).is_empty());
 
     fs::remove_dir(&canon_a).unwrap();
