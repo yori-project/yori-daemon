@@ -233,6 +233,9 @@ final class VmState: @unchecked Sendable {
         defer { lock.unlock() }
         self.phase = "error"
         self.errorMsg = msg
+        self.pubkey = nil
+        self.fingerprint = nil
+        self.guestProtocol = nil
     }
 
     func statusResponse() -> ControlResponse {
@@ -273,5 +276,43 @@ final class VmState: @unchecked Sendable {
             rosetta_warning: effRosettaWarn,
             network_warning: guestNetworkWarning
         )
+    }
+}
+
+/// Bounded loopback client port table enforcing `maxClients` without rebuilding
+/// the table on updates from already-tracked clients.
+struct ActiveClientTable {
+    private var clients: [UInt16: Date] = [:]
+    let maxClients: Int
+    let ttl: TimeInterval
+
+    init(maxClients: Int, ttl: TimeInterval) {
+        self.maxClients = maxClients
+        self.ttl = ttl
+    }
+
+    var count: Int { clients.count }
+
+    mutating func record(_ port: UInt16, now: Date) -> Bool {
+        if clients[port] != nil {
+            clients[port] = now
+            return true
+        }
+        if clients.count >= maxClients {
+            let cutoff = now.addingTimeInterval(-ttl)
+            clients = clients.filter { $0.value >= cutoff }
+            guard clients.count < maxClients else { return false }
+        }
+        clients[port] = now
+        return true
+    }
+
+    mutating func isActive(_ port: UInt16, now: Date) -> Bool {
+        guard let seen = clients[port] else { return false }
+        if now.timeIntervalSince(seen) > ttl {
+            clients.removeValue(forKey: port)
+            return false
+        }
+        return true
     }
 }

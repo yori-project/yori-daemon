@@ -334,17 +334,17 @@ def configure_network_sync(mode: str, env: NetEnv | None = None) -> str | None:
     return None
 
 
-def start_network_setup(mode: str, diag: GuestDiagnostics, log) -> None:
+def start_network_setup(mode: str, diag: GuestDiagnostics, log, env: NetEnv | None = None) -> None:
     if mode == "full":
         def _worker() -> None:
-            err = configure_network_sync("full")
+            err = configure_network_sync("full", env)
             if err:
                 log(err)
             diag.set_network_warning(err)
 
         threading.Thread(target=_worker, daemon=True).start()
         return
-    err = configure_network_sync(mode)
+    err = configure_network_sync(mode, env)
     if err:
         log(err)
     diag.set_network_warning(err)

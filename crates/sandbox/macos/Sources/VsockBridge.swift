@@ -18,7 +18,10 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
 
     private let state: VmState
     private let control: VsockControlChannel
-    private let udpFd: Int32
+    private let udpFdLock = NSLock()
+    private var udpFd: Int32
+    private var udpFdClosed = false
+    private var udpFdUsers = 0
     let udpPort: UInt16
 
     private let quicLock = NSLock()
@@ -78,15 +81,67 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
     }
 
     func shutdown() {
-        running = false
-        Darwin.close(udpFd)
         quicLock.lock()
+        running = false
         let oldConn = quicConn
         quicConn = nil
         quicWriteFd = -1
         quicLock.unlock()
+
+        udpFdLock.lock()
+        let firstClose = !udpFdClosed
+        udpFdClosed = true
+        let fd = firstClose ? udpFd : -1
+        if fd >= 0 { udpFdUsers += 1 }
+        udpFdLock.unlock()
+        if fd >= 0 {
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
+            wakeUdpReader()
+            releaseUdpFd()
+        }
         oldConn?.shutdownAndClose(writeLock: quicWriteLock)
         control.shutdown()
+    }
+
+    private func isRunning() -> Bool {
+        quicLock.lock()
+        defer { quicLock.unlock() }
+        return running
+    }
+
+    private func acquireUdpFd() -> Int32? {
+        udpFdLock.lock()
+        defer { udpFdLock.unlock() }
+        guard !udpFdClosed && udpFd >= 0 else { return nil }
+        udpFdUsers += 1
+        return udpFd
+    }
+
+    private func releaseUdpFd() {
+        udpFdLock.lock()
+        udpFdUsers -= 1
+        let shouldClose = udpFdClosed && udpFdUsers == 0 && udpFd >= 0
+        let fd = shouldClose ? udpFd : -1
+        if shouldClose { udpFd = -1 }
+        udpFdLock.unlock()
+        if fd >= 0 { Darwin.close(fd) }
+    }
+
+    private func wakeUdpReader() {
+        let wake = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+        guard wake >= 0 else { return }
+        defer { Darwin.close(wake) }
+        var dst = sockaddr_in()
+        dst.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        dst.sin_family = sa_family_t(AF_INET)
+        dst.sin_port = udpPort.bigEndian
+        dst.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        var byte: UInt8 = 0
+        _ = withUnsafePointer(to: &dst) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.sendto(wake, &byte, 1, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
     }
 
     func requestGuestShutdown() {
@@ -146,20 +201,19 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
 
     private func startUdpReadLoop() {
         udpReadQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, let fd = self.acquireUdpFd() else { return }
+            defer { self.releaseUdpFd() }
             var buf = [UInt8](repeating: 0, count: Self.maxDatagram)
             var peer = sockaddr_in()
-            while self.running {
+            while self.isRunning() {
                 var peerLen = socklen_t(MemoryLayout<sockaddr_in>.size)
                 let n = withUnsafeMutablePointer(to: &peer) { ptr in
                     ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                        Darwin.recvfrom(self.udpFd, &buf, buf.count, 0, sa, &peerLen)
+                        Darwin.recvfrom(fd, &buf, buf.count, 0, sa, &peerLen)
                     }
                 }
-                if n <= 0 {
-                    if !self.running { break }
-                    continue
-                }
+                if !self.isRunning() { break }
+                if n <= 0 { continue }
                 guard peer.sin_addr.s_addr == inet_addr("127.0.0.1") else { continue }
                 let clientPort = UInt16(bigEndian: peer.sin_port)
                 guard clientPort != 0, clientPort != self.udpPort else { continue }
@@ -223,11 +277,13 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
             dst.sin_family = sa_family_t(AF_INET)
             dst.sin_port = clientPort.bigEndian
             dst.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            guard let outFd = acquireUdpFd() else { break }
             _ = withUnsafePointer(to: &dst) { ptr in
                 ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                    Darwin.sendto(self.udpFd, body, payloadLen, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    Darwin.sendto(outFd, body, payloadLen, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
+            releaseUdpFd()
         }
         quicLock.lock()
         if quicConn === managed {
@@ -236,44 +292,6 @@ final class VsockBridge: NSObject, VZVirtioSocketListenerDelegate, @unchecked Se
         }
         quicLock.unlock()
         managed.shutdownAndClose(writeLock: quicWriteLock)
-    }
-}
-
-/// Bounded loopback client port table enforcing `maxClients` without rebuilding
-/// the table on updates from already-tracked clients.
-struct ActiveClientTable {
-    private var clients: [UInt16: Date] = [:]
-    let maxClients: Int
-    let ttl: TimeInterval
-
-    init(maxClients: Int, ttl: TimeInterval) {
-        self.maxClients = maxClients
-        self.ttl = ttl
-    }
-
-    var count: Int { clients.count }
-
-    mutating func record(_ port: UInt16, now: Date) -> Bool {
-        if clients[port] != nil {
-            clients[port] = now
-            return true
-        }
-        if clients.count >= maxClients {
-            let cutoff = now.addingTimeInterval(-ttl)
-            clients = clients.filter { $0.value >= cutoff }
-            guard clients.count < maxClients else { return false }
-        }
-        clients[port] = now
-        return true
-    }
-
-    mutating func isActive(_ port: UInt16, now: Date) -> Bool {
-        guard let seen = clients[port] else { return false }
-        if now.timeIntervalSince(seen) > ttl {
-            clients.removeValue(forKey: port)
-            return false
-        }
-        return true
     }
 }
 

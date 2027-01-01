@@ -8,9 +8,7 @@ import json, math, os, pwd, selectors, socket, stat, struct, tempfile, threading
 from yori_sandbox_clone import (
     CloneOptions,
     MAX_CLONE_BYTES,
-    _clone_git_bundle,
     _dir_size_at,
-    _git_tree_bytes,
     _is_valid_project_name,
     _safe_text,
     _unpack_project_archive,
@@ -18,6 +16,7 @@ from yori_sandbox_clone import (
     cleanup_abandoned_project_staging,
     handle_clone_project,
 )
+from yori_sandbox_git import _clone_git_bundle, _git_tree_bytes
 
 HOST_CID, VSOCK_QUIC_PORT, VSOCK_CTRL_PORT, MAX_DGRAM = 2, 4710, 4711, 65507
 MAX_UDP_SOCKETS, UDP_IDLE_SECS, CLONE_STREAM_TIMEOUT_SECS = 256, 120.0, 30.0
@@ -318,7 +317,7 @@ def _dispatch_control_header(
         return False, buf
     tmp_path, buf = stream_to_disk(vs, buf, size, bool(header.get("is_git", True)))
     try:
-        reply = handle_clone_project(header, tmp_path, runtime)
+        reply = handle_clone_project(header, tmp_path, runtime, _clone_git_bundle)
     except Exception as exc:
         reply = {"ok": False, "error": _safe_text(f"guest clone failed: {exc}")}
     finally:
@@ -365,9 +364,9 @@ def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) ->
                 write_lock = threading.Lock()
                 stop_conn = threading.Event()
                 push_diag = lambda payload: _send_diagnostics_frame(vs, write_lock, payload)
-                extra = runtime.diagnostics.attach_sender(push_diag) if runtime.diagnostics is not None else {}
-                ready = {"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint, "guest_protocol": 2, **extra}
                 with write_lock:
+                    extra = runtime.diagnostics.attach_sender(push_diag) if runtime.diagnostics is not None else {}
+                    ready = {"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint, "guest_protocol": 2, **extra}
                     vs.sendall((json.dumps(ready) + "\n").encode())
                 threading.Thread(target=_send_mem_stats_loop, args=(vs, write_lock, stop_conn, runtime), daemon=True).start()
                 try:

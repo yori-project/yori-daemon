@@ -379,10 +379,7 @@ def _unpack_project_archive(tmp_path: str, dest: str, run_as_yori: Callable, opt
     return _stage_and_publish(dest, o.pw, "copy", populate, dl)
 
 
-from yori_sandbox_git import _clone_git_bundle, _git_tree_bytes
-
-
-def handle_clone_project(header: dict, tmp_path: str, runtime) -> dict:
+def handle_clone_project(header: dict, tmp_path: str, runtime, git_clone: Callable) -> dict:
     name, is_git = header.get("project_name", ""), bool(header.get("is_git", True))
     if not _is_valid_project_name(name):
         return {"ok": False, "error": "invalid project name"}
@@ -392,4 +389,4 @@ def handle_clone_project(header: dict, tmp_path: str, runtime) -> dict:
     opts = CloneOptions(pw=pw, deadline=time.monotonic() + CLONE_DEADLINE_SECS, head_ref=header.get("git_head_ref"))
     if not is_git:
         return _unpack_project_archive(tmp_path, dest, runtime.run_as_yori, opts=opts)
-    return _clone_git_bundle(tmp_path, dest, runtime.run_as_yori, opts=opts)
+    return git_clone(tmp_path, dest, runtime.run_as_yori, opts=opts)

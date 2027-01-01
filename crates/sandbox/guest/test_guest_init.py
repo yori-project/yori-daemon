@@ -1313,6 +1313,34 @@ class StagedArchiveCloneTests(unittest.TestCase):
             )
             self.assertEqual((ok3, warn3), (True, None))
 
+        # Standalone import of yori_sandbox_git must succeed without circular ImportError.
+        guest_dir = os.path.dirname(os.path.abspath(__file__))
+        imp = subprocess.run(
+            [sys.executable, "-B", "-c", "import yori_sandbox_git, yori_sandbox_clone"],
+            cwd=guest_dir,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(imp.returncode, 0, f"standalone import failed: {imp.stderr}")
+
+        # Tracked host commands must increment _active_children so PID-1 reaper skips them.
+        init_mod = load_init_module()
+        seen_active = []
+        orig_run = init_mod.subprocess.run
+        try:
+            def fake_run(cmd, **kw):
+                with init_mod._child_lock:
+                    seen_active.append(init_mod._active_children)
+                return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+            init_mod.subprocess.run = fake_run
+            init_mod.run_tracked_host_cmd(["true"])
+        finally:
+            init_mod.subprocess.run = orig_run
+        self.assertEqual(seen_active, [1])
+        with init_mod._child_lock:
+            self.assertEqual(init_mod._active_children, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

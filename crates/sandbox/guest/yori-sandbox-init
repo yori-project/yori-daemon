@@ -43,11 +43,23 @@ def setup_base_os() -> None:
         subprocess.run(["fstrim", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def run_tracked_host_cmd(cmd: list[str], **kwargs):
+    with _child_lock:
+        global _active_children
+        _active_children += 1
+    try:
+        return subprocess.run(cmd, **kwargs)
+    finally:
+        with _child_lock:
+            _active_children -= 1
+
+
 def configure_network(mode: str, diag: guest_cfg.GuestDiagnostics | None = None) -> str | None:
+    env = guest_cfg.NetEnv(runner=run_tracked_host_cmd)
     if diag is not None:
-        guest_cfg.start_network_setup(mode, diag, log)
+        guest_cfg.start_network_setup(mode, diag, log, env=env)
         return None
-    err = guest_cfg.configure_network_sync(mode)
+    err = guest_cfg.configure_network_sync(mode, env)
     if err:
         log(err)
     return err
