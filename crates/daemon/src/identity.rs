@@ -291,20 +291,26 @@ impl Identity {
         std::mem::take(&mut *self.notes.lock().unwrap())
     }
 
-    /// Someone may be let in over the network (a letting-in device, member, or invite).
+    /// Someone may be let in over the network (excluding blocked sandbox keys).
     pub fn has_someone_to_let_in(&self) -> bool {
+        let blocked = self.blocked_sandbox_keys.lock().unwrap().clone();
         self.read(|t| {
-            t.devices.iter().any(|device| device.lets_in())
-                || t.members.iter().any(|member| member.roles().next().is_some())
-                || t.invites.iter().any(|invite| invite.role.known().is_some())
+            let ok = |k: &PublicKey| !blocked.contains(k) && !t.machine(k).is_some_and(|m| m.is_sandbox);
+            t.devices.iter().any(|d| d.lets_in() && ok(&d.key))
+                || t.members.iter().any(|m| ok(&m.key) && m.roles().next().is_some())
+                || t.invites.iter().any(|i| i.role.known().is_some())
         })
         .unwrap_or(false)
     }
 
     /// Whether any non-owner member currently holds an Editor (or higher) role.
     pub fn has_shared_editors(&self) -> bool {
-        self.read(|t| t.members.iter().any(|member| member.roles().any(|(_, r)| Role::from(r).can_drive())))
-            .unwrap_or(false)
+        let blocked = self.blocked_sandbox_keys.lock().unwrap().clone();
+        self.read(|t| {
+            let ok = |k: &PublicKey| !blocked.contains(k) && !t.machine(k).is_some_and(|m| m.is_sandbox);
+            t.members.iter().any(|m| ok(&m.key) && m.roles().any(|(_, r)| Role::from(r).can_drive()))
+        })
+        .unwrap_or(false)
     }
 }
 

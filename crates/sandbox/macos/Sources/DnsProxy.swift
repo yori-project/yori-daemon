@@ -39,6 +39,7 @@ final class DnsProxy: @unchecked Sendable {
         var sendBuf = Data()
         var queryInFlight = false
         var guestFin = false
+        var finPending = false
         var finSent = false
         var lastSendAt = Date()
         var lastActivity = Date()
@@ -272,12 +273,13 @@ final class DnsProxy: @unchecked Sendable {
         guard session.guestFin && !session.finSent && !session.queryInFlight && session.incoming.isEmpty && session.sendBuf.isEmpty else {
             return
         }
+        session.finPending = true
         if sendTcpSegment(ep: ep, session: session, seq: session.hostNextSeq, flags: TcpWire.flagFin | TcpWire.flagAck, payload: []) {
             session.finSent = true
             session.hostNextSeq &+= 1
-            session.lastSendAt = Date()
-            ensureRetransmitTimer()
         }
+        session.lastSendAt = Date()
+        ensureRetransmitTimer()
     }
 
     private func ensureRetransmitTimer() {
@@ -290,7 +292,7 @@ final class DnsProxy: @unchecked Sendable {
     }
 
     private func stopRetransmitTimerIfIdle() {
-        guard !tcpSessions.values.contains(where: { !$0.sendBuf.isEmpty || $0.finSent }) else { return }
+        guard !tcpSessions.values.contains(where: { !$0.sendBuf.isEmpty || $0.finSent || $0.finPending }) else { return }
         retransmitTimer?.cancel(); retransmitTimer = nil
     }
 
@@ -310,6 +312,12 @@ final class DnsProxy: @unchecked Sendable {
                 }
             } else if s.finSent {
                 _ = sendTcpSegment(ep: ep, session: s, seq: s.hostUnackedSeq, flags: TcpWire.flagFin | TcpWire.flagAck, payload: [])
+                s.lastSendAt = now
+            } else if s.finPending {
+                if sendTcpSegment(ep: ep, session: s, seq: s.hostNextSeq, flags: TcpWire.flagFin | TcpWire.flagAck, payload: []) {
+                    s.finSent = true
+                    s.hostNextSeq &+= 1
+                }
                 s.lastSendAt = now
             }
         }

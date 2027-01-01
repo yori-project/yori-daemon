@@ -588,3 +588,45 @@ async fn stop_is_allowed_nonpersisting_when_existing_active_json_requires_recove
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn blocked_sandbox_grant_excluded_from_listener_and_rejects_role_upgrade() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-grant-upgrade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.give(sb_key, "Legacy Sandbox", 7, yori_net::trust::TrustRole::Viewer, None, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(daemon.identity.has_someone_to_let_in());
+
+    daemon.identity.block_sandbox_key(Some(sb_key));
+    assert!(!daemon.identity.has_someone_to_let_in(), "blocked sandbox key must not open network listener");
+    assert!(!daemon.identity.has_shared_editors());
+
+    // Upgrading an existing Viewer grant to Editor must be refused for a blocked sandbox key.
+    let upgrade = daemon
+        .write_trust(move |t| {
+            t.set_role(&sb_key, 7, yori_net::trust::TrustRole::Editor)?;
+            Ok(())
+        })
+        .await;
+    assert!(upgrade.is_err(), "role upgrade on blocked sandbox key must be rejected");
+
+    // Revoking the conflicting grant must still succeed.
+    daemon
+        .write_trust(move |t| {
+            t.untrust(&sb_key, None)?;
+            Ok(())
+        })
+        .await
+        .expect("revoking blocked sandbox key grant must still be allowed");
+    let _ = std::fs::remove_dir_all(&root);
+}

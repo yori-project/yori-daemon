@@ -130,13 +130,16 @@ final class VsockControlChannel: @unchecked Sendable {
         pendingCloneSem = sem
         lock.unlock()
 
-        let deadline = Date().addingTimeInterval(90)
+        // Separate transfer (35 s) and post-transfer extraction reply (80 s,
+        // matching guest's 75 s CLONE_DEADLINE_SECS + 5 s IPC slack) so a slow
+        // transfer never cuts short an accepted guest extraction; Rust waits 130 s.
+        let transferDeadline = Date().addingTimeInterval(35)
         let streamed = streamCloneArchive(
             target: activeConn,
             file: file,
             spec: spec,
             fileSize: fileSize,
-            deadline: deadline
+            deadline: transferDeadline
         )
         if !streamed {
             // Invalidate the control stream after a partial archive write so
@@ -144,7 +147,8 @@ final class VsockControlChannel: @unchecked Sendable {
             invalidateConnection(activeConn, error: "failed to stream archive to guest")
             return GuestCloneReply(ok: false, guest_path: nil, method: nil, error: "failed to stream archive to guest")
         }
-        let reply = awaitCloneReply(sem: sem, conn: activeConn, deadline: deadline)
+        let replyDeadline = Date().addingTimeInterval(80)
+        let reply = awaitCloneReply(sem: sem, conn: activeConn, deadline: replyDeadline)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.sendClockSync()
         }

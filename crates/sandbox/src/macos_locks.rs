@@ -309,6 +309,12 @@ pub(crate) fn stop_state_supervisors(
         let target = StopTarget { generation: Some(gen_id), allow_legacy_v1: false };
         stop_supervisor_in(&paths.generation_dir(gen_id), target, control_timeout)?;
     }
+    if state.legacy_dir.is_none()
+        && let Some(legacy_dir) = crate::migration::inspect_non_active_legacy_dir(paths)?
+    {
+        let target = StopTarget { generation: Some(1), allow_legacy_v1: true };
+        stop_supervisor_in(&legacy_dir, target, control_timeout)?;
+    }
     Ok(())
 }
 
@@ -324,8 +330,8 @@ pub(crate) fn stop_all_generations_in(paths: &SandboxPaths, control_timeout: Dur
     Ok(())
 }
 
-/// Reject starting a new VM while any non-active generation directory still
-/// holds (or has an unverifiable) `vm.lock`, regardless of `next_generation`.
+/// Reject starting a new VM while any non-active native generation or legacy
+/// instance directory still holds (or has an unverifiable) `vm.lock`.
 pub(crate) fn check_no_other_live_generations(
     state: &crate::instance::ActiveState,
     paths: &SandboxPaths,
@@ -335,19 +341,25 @@ pub(crate) fn check_no_other_live_generations(
         if active_gen == Some(gen_id) {
             continue;
         }
-        match vm_lock_state_in(&paths.generation_dir(gen_id)) {
-            VmLockState::Unlocked => {}
-            VmLockState::Held => {
-                return Err(SandboxError::RecoveryRequired(format!(
-                    "sandbox generation gen-{gen_id} is still running; run Stop or Reset disk before starting a new VM"
-                )));
-            }
-            VmLockState::Unknown(why) => {
-                return Err(SandboxError::RecoveryRequired(format!(
-                    "cannot verify whether sandbox generation gen-{gen_id} is still running ({why}); run Stop or Reset disk before starting"
-                )));
-            }
-        }
+        check_vm_lock_unlocked(&paths.generation_dir(gen_id), &format!("sandbox generation gen-{gen_id}"))?;
+    }
+    if state.legacy_dir.is_none()
+        && let Some(legacy_dir) = crate::migration::inspect_non_active_legacy_dir(paths)
+            .map_err(|e| SandboxError::RecoveryRequired(format!("cannot verify legacy sandbox instance: {e}")))?
+    {
+        check_vm_lock_unlocked(&legacy_dir, "legacy sandbox instance")?;
     }
     Ok(())
+}
+
+fn check_vm_lock_unlocked(dir: &Path, label: &str) -> Result<(), SandboxError> {
+    match vm_lock_state_in(dir) {
+        VmLockState::Unlocked => Ok(()),
+        VmLockState::Held => Err(SandboxError::RecoveryRequired(format!(
+            "{label} is still running; run Stop or Reset disk before starting a new VM"
+        ))),
+        VmLockState::Unknown(why) => Err(SandboxError::RecoveryRequired(format!(
+            "cannot verify whether {label} is still running ({why}); run Stop or Reset disk before starting"
+        ))),
+    }
 }

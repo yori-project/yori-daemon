@@ -422,7 +422,7 @@ fn active_state_load_rejects_fifo_and_oversized_and_atomic_write_is_exclusive() 
 fn preserved_older_generation_below_floor_allows_fresh_start_after_scoped_reset() {
     let root = std::env::temp_dir().join(format!("yori-sb-preserved-start-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let paths = SandboxPaths::for_daemon(root.join("yori"), Some(root.join("app")), None, Some(root.clone()), None);
     let gen1 = paths.generation_dir(1);
     fs::create_dir_all(&gen1).unwrap();
     fs::write(gen1.join("disk.img"), b"preserved-gen1").unwrap();
@@ -440,6 +440,14 @@ fn preserved_older_generation_below_floor_allows_fresh_start_after_scoped_reset(
     assert!(matches!(validate_startable_state(&state, &paths), Err(SandboxError::RecoveryRequired(_))));
     drop(held_lock);
     validate_startable_state(&state, &paths).expect("stopped preserved gen-2 below next_generation=3 allows Start");
+
+    // A live legacy instance holding vm.lock also blocks starting a native generation.
+    let legacy_dir = paths.legacy_instance_dir().unwrap();
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy_lock = crate::macos_locks::acquire_vm_lock_nonblocking_in(&legacy_dir).unwrap();
+    assert!(matches!(validate_startable_state(&state, &paths), Err(SandboxError::RecoveryRequired(_))));
+    drop(legacy_lock);
+    validate_startable_state(&state, &paths).expect("stopped legacy dir allows native Start");
 
     let (new_gen, new_dir) = state.prepare_starting_generation(&paths).unwrap();
     assert_eq!(new_gen, 3);

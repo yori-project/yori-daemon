@@ -114,12 +114,20 @@ pub fn detect_legacy_instance(
     paths: &SandboxPaths,
     is_legacy_live: impl Fn(&Path) -> bool,
 ) -> Result<Option<PathBuf>, SandboxError> {
+    let Some(dir) = inspect_non_active_legacy_dir(paths)? else { return Ok(None) };
+    Ok((is_legacy_live(&dir) || has_legacy_files(&dir)?).then_some(dir))
+}
+
+/// Return an existing, unredirected, scratch-safe legacy instance directory if
+/// present, or `Err` if the path is redirected, unreadable, or leaks into the
+/// real user home from a scratch daemon home.
+pub(crate) fn inspect_non_active_legacy_dir(paths: &SandboxPaths) -> Result<Option<PathBuf>, SandboxError> {
     let Some(dir) = paths.legacy_instance_dir() else { return Ok(None) };
     if !ensure_unredirected_legacy_dir(&dir)? {
         return Ok(None);
     }
     reject_scratch_pointing_at_real_legacy(&dir, paths)?;
-    Ok((is_legacy_live(&dir) || has_legacy_files(&dir)?).then_some(dir))
+    Ok(Some(dir))
 }
 
 /// Detect an unredirected legacy v0.2.x sandbox instance using `vm.lock` probing.

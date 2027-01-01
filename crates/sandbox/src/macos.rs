@@ -33,7 +33,7 @@ pub use crate::macos_helper::{YORI_VM_BIN_ENV, locate_helper_for as locate_helpe
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
-const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
+const CLONE_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// Apple Silicon `Virtualization.framework` provider.
 pub struct MacOsVirtualizationProvider {
