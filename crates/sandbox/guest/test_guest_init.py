@@ -1111,6 +1111,24 @@ class StagedArchiveCloneTests(unittest.TestCase):
         esc_link.linkname = "../outside"
         self.assertIsNotNone(clone_mod._validate_tar_member(esc_link))
 
+    def test_udp_reader_ignores_stale_evicted_socket_after_same_port_reuse(self):
+        import socket
+        import threading
+
+        s_old, s_new = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        lock = threading.Lock()
+        try:
+            s_old.setblocking(False)
+            s_new.setblocking(False)
+            table = {12345: (s_new, 10.0)}
+            # Stale readiness event for evicted s_old must neither read nor overwrite s_new.
+            self.assertIsNone(vsock.read_active_udp_event(table, lock, s_old, 12345, 20.0))
+            self.assertIs(table[12345][0], s_new)
+            self.assertEqual(table[12345][1], 10.0)
+        finally:
+            s_old.close()
+            s_new.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,11 +14,12 @@ use crate::macos_locks::{
 };
 pub use crate::macos_runtime::LaunchSpec;
 use crate::macos_runtime::{
-    LaunchSpecInput, LaunchTarget, inspect_effective_base_image_quick, parse_clone_reply, preflight_active_state,
-    prepare_launch_files, reset_state_in, status_for_lock_state, status_from_reply, stop_all_generations_in,
-    stop_state_supervisors, supervisor_matches_state, validate_prospective_control_socket, verify_running_identity,
+    LaunchSpecInput, LaunchTarget, attach_live_policy, inspect_effective_base_image_quick, parse_clone_reply,
+    preflight_active_state, prepare_launch_files, query_live_in, reset_state_in, status_for_lock_state,
+    status_from_reply, stop_all_generations_in, stop_state_supervisors, validate_prospective_control_socket,
+    verify_running_identity,
 };
-use crate::protocol::{ControlRequest, ControlResponse, send_request};
+use crate::protocol::{ControlRequest, ControlResponse};
 use crate::provider::{
     CloneOutcome, CloneRequest, CloneTarget, CloneTransferCheck, HostIdentity, ProgressStage, RecipeKind, SandboxError,
     SandboxPhase, SandboxProgress, SandboxProvider, SandboxStatus, StartRequest,
@@ -64,14 +65,8 @@ impl MacOsVirtualizationProvider {
     fn load_state(&self) -> Result<ActiveState, SandboxError> {
         ensure_migrated_state(&self.paths, is_vm_lock_held_in)
     }
-    fn query_raw_live_in(&self, dir: &Path) -> Option<ControlResponse> {
-        let sock = SandboxPaths::control_socket_in(dir);
-        (crate::macos_runtime::is_non_symlink_socket(&sock) && is_vm_lock_held_in(dir))
-            .then(|| send_request(&sock, &ControlRequest::Status, CONTROL_TIMEOUT).ok())
-            .flatten()
-    }
     fn query_live_in(&self, dir: &Path, state: &ActiveState) -> Option<ControlResponse> {
-        self.query_raw_live_in(dir).filter(|reply| supervisor_matches_state(reply, state))
+        query_live_in(dir, state, CONTROL_TIMEOUT)
     }
     fn image_ctx(&self, prefer_telemetry: bool) -> ImageResolveCtx<'_> {
         ImageResolveCtx { paths: &self.paths, cache: &self.last_verified, cancelled: &self.cancelled, prefer_telemetry }
@@ -138,7 +133,7 @@ impl MacOsVirtualizationProvider {
         while Instant::now() < deadline {
             self.check_cancelled()?;
             let early_exit = spawned.and_then(SpawnedHelper::early_exit_error);
-            if let Some(reply) = self.query_raw_live_in(dir)
+            if let Some(reply) = crate::macos_runtime::query_raw_live_in(dir, CONTROL_TIMEOUT)
                 && let Some(res) = crate::macos_helper::evaluate_ready_reply(
                     &self.paths,
                     state,
@@ -162,7 +157,8 @@ impl MacOsVirtualizationProvider {
     }
     fn active_dir_status(&self, dir: &Path, state: &ActiveState) -> Option<SandboxStatus> {
         let disk_exists = SandboxPaths::disk_image_in(dir).is_file();
-        if let Some(m) = crate::instance::check_disk_identity_status(state, &self.paths, disk_exists) {
+        if let Some(mut m) = crate::instance::check_disk_identity_status(state, &self.paths, disk_exists) {
+            attach_live_policy(&self.paths, dir, state, CONTROL_TIMEOUT, &mut m);
             return Some(m);
         }
         if let Some(r) = self.query_live_in(dir, state) {
@@ -247,7 +243,11 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             Err(e) => return SandboxStatus::error(e.to_string()),
         };
         if let IdentityLoad::Corrupt(why) = state.load_identity(&self.paths) {
-            return SandboxStatus::with_phase(SandboxPhase::IdentityMismatch, why);
+            let mut st = SandboxStatus::with_phase(SandboxPhase::IdentityMismatch, why);
+            if let Some(dir) = state.active_dir(&self.paths) {
+                attach_live_policy(&self.paths, &dir, &state, CONTROL_TIMEOUT, &mut st);
+            }
+            return st;
         }
         if let Some(status) = state.active_dir(&self.paths).and_then(|d| self.active_dir_status(&d, &state)) {
             return status;
@@ -373,8 +373,6 @@ impl SandboxProvider for MacOsVirtualizationProvider {
             CLONE_TIMEOUT,
             &self.cancelled,
         )?;
-        // Re-verify live supervisor identity, then serialize final host-key check
-        // with the control-socket handoff so `yori key --new` cannot race in between.
         if let Err(err) = verify_running_identity(&self.paths, &state, &dir, req.target, CONTROL_TIMEOUT) {
             let _ = fs::remove_file(&packaged.path);
             return Err(err);

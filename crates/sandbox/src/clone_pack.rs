@@ -283,20 +283,19 @@ pub(crate) fn package_host_project(
             "cloning a linked Git worktree, submodule, or symlinked .git into sandbox is not supported; clone the main repository or mount the folder instead".into(),
         ));
     }
-    let opts = StreamBounds { limit: MAX_CLONE_ARCHIVE_BYTES, timeout, cancelled: cancelled.clone() };
+    let deadline = Instant::now() + timeout;
     if git_layout == GitLayout::Directory {
         let isolated = IsolatedGitDir::prepare(source_dir, staging_dir, &stamp)?;
-        reject_gitlinks(source_dir, host_folder, &isolated, &opts)?;
-        reject_dirty_git_worktree(source_dir, host_folder, &isolated, &opts)?;
+        reject_gitlinks(source_dir, host_folder, &isolated, deadline, cancelled)?;
+        reject_dirty_git_worktree(source_dir, host_folder, &isolated, deadline, cancelled)?;
         isolated.verify_unchanged(source_dir)?;
         let bundle = staging_dir.join(format!(".yori-clone-{stamp}.bundle"));
         let mut cmd = Command::new("git");
-        // Run strictly against the sanitized synthetic GIT_DIR so untrusted
-        // `.git/config` cannot execute filters/commands on the host, and export
-        // only HEAD, local branches, and tags so `refs/stash` is never leaked.
+        // Run strictly against the sanitized synthetic GIT_DIR and export only HEAD, local branches, and tags.
         configure_isolated_git_cmd(&mut cmd, isolated.path());
         cmd.args(["bundle", "create", "-", "HEAD", "--glob=refs/heads/*", "--glob=refs/tags/*"]);
-        stream_command_bounded(&mut cmd, Some(source_dir), &bundle, opts).map_err(|e| match e {
+        let bounds = StreamBounds::for_deadline(MAX_CLONE_ARCHIVE_BYTES, deadline, cancelled.clone())?;
+        stream_command_bounded(&mut cmd, Some(source_dir), &bundle, bounds).map_err(|e| match e {
             SandboxError::Config(_) | SandboxError::HelperFailed(_) => e,
             other => SandboxError::Io(format!(
                 "git bundle failed for '{}' (make at least one commit before cloning into sandbox): {other}",
@@ -309,19 +308,19 @@ pub(crate) fn package_host_project(
         }
         return Ok(PackagedProject { path: bundle, is_git: true, git_head_ref: Some(isolated.head_ref().to_string()) });
     }
-
     let archive = staging_dir.join(format!(".yori-clone-{stamp}.tar.gz"));
     let mut cmd = Command::new("tar");
     cmd.env("COPYFILE_DISABLE", "1").args(["-czf", "-", "."]);
-    stream_command_bounded(&mut cmd, Some(source_dir), &archive, opts)?;
+    let bounds = StreamBounds::for_deadline(MAX_CLONE_ARCHIVE_BYTES, deadline, cancelled.clone())?;
+    stream_command_bounded(&mut cmd, Some(source_dir), &archive, bounds)?;
     Ok(PackagedProject { path: archive, is_git: false, git_head_ref: None })
 }
-
 fn reject_gitlinks(
     source_dir: &fs::File,
     host_folder: &Path,
     isolated: &IsolatedGitDir,
-    opts: &StreamBounds,
+    deadline: Instant,
+    cancelled: &Arc<AtomicBool>,
 ) -> Result<(), SandboxError> {
     type GitScanFn = fn(&mut std::process::ChildStdout, &Path) -> Result<(), SandboxError>;
     let checks: &[(&[&str], GitScanFn)] = &[
@@ -334,7 +333,7 @@ fn reject_gitlinks(
         let mut cmd = Command::new("git");
         configure_isolated_git_cmd(&mut cmd, isolated.path());
         cmd.args(args);
-        let bounds = StreamBounds { limit: 0, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
+        let bounds = StreamBounds::for_deadline(0, deadline, cancelled.clone())?;
         scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| scanner(stdout, host_folder))?;
     }
     Ok(())
@@ -368,13 +367,14 @@ fn reject_dirty_git_worktree(
     source_dir: &fs::File,
     host_folder: &Path,
     isolated: &IsolatedGitDir,
-    opts: &StreamBounds,
+    deadline: Instant,
+    cancelled: &Arc<AtomicBool>,
 ) -> Result<(), SandboxError> {
     let status_out = isolated.status_probe_path();
     let mut cmd = Command::new("git");
     configure_isolated_git_cmd(&mut cmd, isolated.path());
     cmd.args(["--work-tree=.", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all"]);
-    let bounds = StreamBounds { limit: 64 * 1024, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
+    let bounds = StreamBounds::for_deadline(64 * 1024, deadline, cancelled.clone())?;
     let run = stream_command_bounded(&mut cmd, Some(source_dir), status_out, bounds);
     let dirty = match run {
         Ok(()) => fs::metadata(status_out).map_or(true, |m| m.len() > 0),

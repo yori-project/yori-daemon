@@ -371,6 +371,18 @@ fn status_from_reply_preserves_live_policy_and_restart_needed_when_starting() {
     assert_eq!(lp.effective_memory_mib, Some(8192));
     assert_eq!(lp.target_memory_mib, Some(3072));
     assert_eq!(lp.effective_mounts, Some(vec![mount]));
+    let mut mismatch = crate::SandboxStatus::with_phase(crate::SandboxPhase::IdentityMismatch, "corrupt identity");
+    crate::macos_runtime::apply_live_policy_from_reply(&paths, &crate::ActiveState::default(), &reply, &mut mismatch);
+    assert_eq!(mismatch.phase, crate::SandboxPhase::IdentityMismatch);
+    assert!(mismatch.endpoint.is_none());
+    assert!(mismatch.restart_needed);
+    assert_eq!(mismatch.live_policy.as_ref().and_then(|p| p.network), Some(crate::NetworkMode::Full));
+    let expired =
+        std::time::Instant::now().checked_sub(Duration::from_millis(1)).unwrap_or_else(std::time::Instant::now);
+    assert!(
+        crate::clone_stream::StreamBounds::for_deadline(1024, expired, Arc::new(AtomicBool::new(false))).is_err(),
+        "expired shared packaging deadline must reject subsequent git subprocesses"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

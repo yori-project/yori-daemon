@@ -62,6 +62,39 @@ pub(crate) fn status_from_reply(paths: &SandboxPaths, state: &ActiveState, reply
     status
 }
 
+pub(crate) fn query_raw_live_in(dir: &Path, timeout: Duration) -> Option<ControlResponse> {
+    let sock = SandboxPaths::control_socket_in(dir);
+    (is_non_symlink_socket(&sock) && crate::macos_locks::is_vm_lock_held_in(dir))
+        .then(|| send_request(&sock, &ControlRequest::Status, timeout).ok())
+        .flatten()
+}
+
+pub(crate) fn query_live_in(dir: &Path, state: &ActiveState, timeout: Duration) -> Option<ControlResponse> {
+    query_raw_live_in(dir, timeout).filter(|reply| supervisor_matches_state(reply, state))
+}
+
+pub(crate) fn attach_live_policy(
+    paths: &SandboxPaths,
+    dir: &Path,
+    state: &ActiveState,
+    timeout: Duration,
+    target: &mut SandboxStatus,
+) {
+    if let Some(reply) = query_live_in(dir, state, timeout) {
+        apply_live_policy_from_reply(paths, state, &reply, target);
+    }
+}
+
+pub(crate) fn apply_live_policy_from_reply(
+    paths: &SandboxPaths,
+    state: &ActiveState,
+    reply: &ControlResponse,
+    target: &mut SandboxStatus,
+) {
+    let live = status_from_reply(paths, state, reply);
+    (target.live_policy, target.restart_needed) = (live.live_policy, live.restart_needed);
+}
+
 pub(crate) struct LaunchSpecInput<'a> {
     pub paths: &'a SandboxPaths,
     pub dir: &'a Path,

@@ -15,6 +15,20 @@ pub(crate) struct StreamBounds {
     pub cancelled: Arc<AtomicBool>,
 }
 
+impl StreamBounds {
+    pub(crate) fn for_deadline(
+        limit: u64,
+        deadline: Instant,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Self, SandboxError> {
+        let timeout = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| SandboxError::HelperFailed("project packaging timed out before completion".into()))?;
+        Ok(Self { limit, timeout, cancelled })
+    }
+}
+
 pub(crate) fn stream_command_bounded(
     cmd: &mut Command,
     work_dir: Option<&fs::File>,

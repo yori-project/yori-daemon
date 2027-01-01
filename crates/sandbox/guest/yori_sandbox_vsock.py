@@ -78,10 +78,36 @@ def get_or_open_udp(
             oldest_port = min(table, key=lambda p: table[p][1])
             close_udp_entry(sel, table.pop(oldest_port)[0])
         us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        us.setblocking(False)
         us.connect(("127.0.0.1", 4710))
         table[cport] = (us, now)
         sel.register(us, selectors.EVENT_READ, cport)
         return us
+
+
+def read_active_udp_event(
+    table: dict[int, tuple[socket.socket, float]],
+    lock: threading.Lock,
+    us: socket.socket,
+    cport: int,
+    now: float,
+) -> bytes | None:
+    with lock:
+        cur = table.get(cport)
+        if cur is None or cur[0] is not us:
+            return None
+    try:
+        data = us.recv(MAX_DGRAM)
+    except OSError:
+        return None
+    if not data:
+        return None
+    with lock:
+        cur = table.get(cport)
+        if cur is None or cur[0] is not us:
+            return None
+        table[cport] = (us, now)
+    return data
 
 
 def pump_quic_bridge(vs: socket.socket, shutdown_event: threading.Event) -> None:
@@ -96,15 +122,9 @@ def pump_quic_bridge(vs: socket.socket, shutdown_event: threading.Event) -> None
             now = time.monotonic()
             for key, _ in events:
                 us, cport = key.fileobj, key.data
-                try:
-                    data = us.recv(MAX_DGRAM)
-                except OSError:
+                data = read_active_udp_event(udp_by_port, lock, us, cport, now)
+                if data is None:
                     continue
-                if not data:
-                    continue
-                with lock:
-                    if cport in udp_by_port:
-                        udp_by_port[cport] = (us, now)
                 try:
                     vs.sendall(struct.pack("!HH", cport, len(data)) + data)
                 except OSError:
