@@ -103,10 +103,11 @@ impl IsolatedGitDir {
     #[cfg(unix)]
     pub(crate) fn prepare(source_dir: &File, staging_dir: &Path, stamp: &str) -> Result<Self, SandboxError> {
         let (pinned, format, head_bytes) = validate_source_git_dir(source_dir)?;
+        let head_ref = parse_head_branch_ref(&head_bytes)?;
         let dir = create_private_git_dir(staging_dir, stamp)?;
         let status_probe = staging_dir.join(format!(".git-status-{stamp}"));
         populate_synthetic_git_dir(&dir, &pinned.git_fd, &pinned.real_git, format, &head_bytes)?;
-        Ok(Self { dir, status_probe, head_ref: parse_head_branch_ref(&head_bytes), pinned })
+        Ok(Self { dir, status_probe, head_ref, pinned })
     }
 
     #[cfg(not(unix))]
@@ -257,13 +258,19 @@ fn create_private_git_dir(staging_dir: &Path, stamp: &str) -> Result<PathBuf, Sa
     Ok(dir)
 }
 
-fn parse_head_branch_ref(head_bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(head_bytes);
-    let trimmed = text.trim();
-    match trimmed.strip_prefix("ref:") {
-        Some(rest) if rest.trim().starts_with("refs/heads/") => rest.trim().to_string(),
+fn parse_head_branch_ref(head_bytes: &[u8]) -> Result<String, SandboxError> {
+    let text = std::str::from_utf8(head_bytes).map_err(|_| {
+        SandboxError::Config(
+            "repository HEAD contains a non-UTF-8 branch name; switch to a UTF-8 branch or mount the folder instead"
+                .into(),
+        )
+    })?;
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    Ok(match line.strip_prefix("ref: ") {
+        Some(rest) if rest.starts_with("refs/heads/") => rest.to_string(),
         _ => String::new(),
-    }
+    })
 }
 
 fn parse_safe_git_format(config_bytes: &[u8]) -> Result<GitObjectFormat, SandboxError> {

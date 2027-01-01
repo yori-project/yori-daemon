@@ -174,3 +174,15 @@ fn shallow_git_repo_and_renamed_source_checkout_are_rejected() {
     assert!(isolated.verify_unchanged(&up_fd).is_err(), "renamed source checkout must fail verification");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn parse_head_branch_ref_preserves_trailing_unicode_whitespace_and_rejects_non_utf8() {
+    let nbsp_branch = "ref: refs/heads/main\u{00a0}\n";
+    assert_eq!(
+        super::parse_head_branch_ref(nbsp_branch.as_bytes()).unwrap(),
+        "refs/heads/main\u{00a0}",
+        "trailing NBSP in a valid Git branch name must be preserved verbatim"
+    );
+    assert_eq!(super::parse_head_branch_ref(b"0123456789abcdef0123456789abcdef01234567\n").unwrap(), "");
+    assert!(super::parse_head_branch_ref(b"ref: refs/heads/bad-\xff\n").is_err());
+}

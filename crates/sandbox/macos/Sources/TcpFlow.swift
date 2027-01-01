@@ -140,4 +140,18 @@ final class TcpNatFlow {
         }
         return fd
     }
+
+    static func flowBudget(softNofileLimit: UInt64) -> Int {
+        // Reserve 160 FDs for VM, control socket, vsock, DNS proxy, and logs;
+        // allocate 2/3 of remaining headroom to TCP (capped at 256) and 1/3 to UDP.
+        let reserved: UInt64 = 160
+        guard softNofileLimit > reserved + 24 else { return 16 }
+        return Int(min(256, ((softNofileLimit - reserved) * 2) / 3))
+    }
+
+    static func currentSoftNofileLimit() -> UInt64 {
+        var lim = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &lim) == 0 else { return 256 }
+        return UInt64(lim.rlim_cur)
+    }
 }

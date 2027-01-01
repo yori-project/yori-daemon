@@ -209,9 +209,11 @@ struct YoriVmMain {
         check(IpFilter.parseRoutedSubnets(netstatOutput: truncatedRow, vpnInterfaces: ["utun4"]) == nil, "truncated route row missing Netif must fail closed")
 
         check(DnsProxy.maxUdpReplyBytes == 1472, "UDP DNS truncation threshold must fit 1500-byte NIC MTU")
-        check(UdpNat.flowBudget(softNofileLimit: 256) == 48, "256-FD soft limit must reserve headroom below 256")
-        check(UdpNat.flowBudget(softNofileLimit: 4096) == 128, "high FD soft limit must cap UDP flows at 128")
-        check(UdpNat.flowBudget(softNofileLimit: 128) == 8, "very low FD soft limit must still clamp safely")
+        check(UdpNat.flowBudget(softNofileLimit: 256) == 32, "256-FD soft limit must budget UDP flows cleanly")
+        check(TcpNatFlow.flowBudget(softNofileLimit: 256) == 64, "256-FD soft limit must budget TCP flows cleanly")
+        check(TcpNatFlow.flowBudget(softNofileLimit: 256) + UdpNat.flowBudget(softNofileLimit: 256) <= 96, "combined TCP+UDP flows must reserve >=160 FDs for VM/control/DNS")
+        check(UdpNat.flowBudget(softNofileLimit: 4096) == 128 && TcpNatFlow.flowBudget(softNofileLimit: 4096) == 256, "high FD soft limit must preserve standard caps")
+        check(UdpNat.flowBudget(softNofileLimit: 128) == 8 && TcpNatFlow.flowBudget(softNofileLimit: 128) == 16, "very low FD soft limit must still clamp safely")
         let dnsSynAck = TcpWire.buildSynAckSegment(
             endpoints: TcpSegmentEndpoints(srcIp: LanFilterNet.gatewayIp, dstIp: LanFilterNet.guestIp, srcPort: 53, dstPort: 50001),
             seq: 100, ack: 200, mss: 1440, windowScale: nil, window: UInt16(DnsProxy.maxTcpIncomingBytes)

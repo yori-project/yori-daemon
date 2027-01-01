@@ -171,7 +171,7 @@ class GitBundleCloneLimitTests(unittest.TestCase):
             run_local(["git", "-C", src, "bundle", "create", bundle, "--all"])
 
             dest_fail = os.path.join(tmp, "dest-fail")
-            res = vsock._clone_git_bundle(bundle, dest_fail, run_local, max_expanded=10_000)
+            res = vsock._clone_git_bundle(bundle, dest_fail, run_local, opts=vsock.CloneOptions(max_expanded=10_000))
             self.assertFalse(res["ok"])
             self.assertIn("limit", res["error"])
             self.assertFalse(os.path.exists(dest_fail))
@@ -184,7 +184,7 @@ class GitBundleCloneLimitTests(unittest.TestCase):
                 f.write("keep")
 
             dest_ok = os.path.join(tmp, "dest-ok")
-            res_ok = vsock._clone_git_bundle(bundle, dest_ok, run_local, max_expanded=1_000_000)
+            res_ok = vsock._clone_git_bundle(bundle, dest_ok, run_local, opts=vsock.CloneOptions(max_expanded=1_000_000))
             self.assertTrue(res_ok["ok"], res_ok)
             self.assertTrue(os.path.isfile(os.path.join(dest_ok, "big.bin")))
             self.assertTrue(os.path.isfile(os.path.join(untouched, "keep.txt")))
@@ -196,7 +196,7 @@ class GitBundleCloneLimitTests(unittest.TestCase):
                 return run_local(cmd, capture=capture)
 
             dest_err = os.path.join(tmp, "dest-err")
-            res_err = vsock._clone_git_bundle(bundle, dest_err, failing_ls_tree, max_expanded=1_000_000)
+            res_err = vsock._clone_git_bundle(bundle, dest_err, failing_ls_tree, opts=vsock.CloneOptions(max_expanded=1_000_000))
             self.assertFalse(res_err["ok"])
             self.assertIn("corrupt object", res_err["error"])
             self.assertFalse(os.path.exists(dest_err))
@@ -308,20 +308,20 @@ class StagedArchiveCloneTests(unittest.TestCase):
             os.makedirs(projects)
             existing = os.path.join(projects, "existing")
             os.mkdir(existing)  # Even an empty directory must never be replaced or deleted!
-            res = vsock._unpack_project_archive(archive, existing, None, run_local)
+            res = vsock._unpack_project_archive(archive, existing, run_local)
             self.assertFalse(res["ok"])
             self.assertTrue(os.path.isdir(existing))
             self.assertEqual(os.listdir(projects), ["existing"])
 
             fresh = os.path.join(projects, "fresh")
-            ok_res = vsock._unpack_project_archive(archive, fresh, None, run_local)
+            ok_res = vsock._unpack_project_archive(archive, fresh, run_local)
             self.assertTrue(ok_res["ok"])
             with open(os.path.join(fresh, "hello.txt"), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), "hello")
             self.assertEqual(sorted(os.listdir(projects)), ["existing", "fresh"])
 
             expired = os.path.join(projects, "expired")
-            timeout_res = vsock._unpack_project_archive(archive, expired, None, run_local, deadline=0.0)
+            timeout_res = vsock._unpack_project_archive(archive, expired, run_local, opts=vsock.CloneOptions(deadline=0.0))
             self.assertFalse(timeout_res["ok"])
             self.assertIn("timed out", timeout_res["error"])
             self.assertFalse(os.path.exists(expired))
@@ -496,12 +496,12 @@ class StagedArchiveCloneTests(unittest.TestCase):
             b2 = os.path.join(tmp, "feature.bundle")
             subprocess.run(["git", "-C", src, "bundle", "create", b2, "HEAD", "--branches", "--tags"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             dest_feat = os.path.join(tmp, "cloned-feature")
-            r_feat = vsock._clone_git_bundle(b2, dest_feat, run_local, head_ref="refs/heads/feature")
+            r_feat = vsock._clone_git_bundle(b2, dest_feat, run_local, opts=vsock.CloneOptions(head_ref="refs/heads/feature"))
             self.assertTrue(r_feat["ok"], r_feat)
             sym = subprocess.run(["git", "-C", dest_feat, "symbolic-ref", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
             self.assertEqual(sym, "refs/heads/feature")
             dest_det = os.path.join(tmp, "cloned-detached")
-            r_det = vsock._clone_git_bundle(b2, dest_det, run_local, head_ref="")
+            r_det = vsock._clone_git_bundle(b2, dest_det, run_local, opts=vsock.CloneOptions(head_ref=""))
             self.assertTrue(r_det["ok"], r_det)
             self.assertNotEqual(subprocess.run(["git", "-C", dest_det, "symbolic-ref", "-q", "HEAD"]).returncode, 0)
 
@@ -531,6 +531,76 @@ class StagedArchiveCloneTests(unittest.TestCase):
             finally:
                 s1.close()
                 s2.close()
+
+    def test_rejects_symlinked_projects_dir_and_verifies_head_ref_oid(self):
+        import subprocess
+
+        def run_local(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
+            res = subprocess.run(cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout)
+            return subprocess.CompletedProcess(
+                cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = os.path.join(tmp, "workspace")
+            home = os.path.join(tmp, "home")
+            os.makedirs(workspace)
+            os.makedirs(home)
+            projects_link = os.path.join(home, "projects")
+            os.symlink(workspace, projects_link)
+
+            archive = os.path.join(tmp, "proj.tar.gz")
+            with tarfile.open(archive, "w:gz") as tf:
+                info = tarfile.TarInfo("hello.txt")
+                info.size = 5
+                tf.addfile(info, io.BytesIO(b"hello"))
+
+            tar_res = vsock._unpack_project_archive(archive, os.path.join(projects_link, "escaped"), run_local)
+            self.assertFalse(tar_res["ok"])
+            self.assertEqual(os.listdir(workspace), [])
+
+            src = os.path.join(tmp, "src")
+            os.makedirs(src)
+            for args in (
+                ["git", "-C", src, "init", "-q"],
+                ["git", "-C", src, "config", "user.email", "t@example.com"],
+                ["git", "-C", src, "config", "user.name", "T"],
+            ):
+                subprocess.run(args, check=True)
+            with open(os.path.join(src, "f.txt"), "w", encoding="utf-8") as f:
+                f.write("v1\n")
+            subprocess.run(["git", "-C", src, "add", "f.txt"], check=True)
+            subprocess.run(["git", "-C", src, "commit", "-q", "-m", "c1"], check=True)
+            subprocess.run(["git", "-C", src, "branch", "other"], check=True)
+            nbsp_branch = "feat\u00a0"
+            subprocess.run(["git", "-C", src, "checkout", "-q", "-b", nbsp_branch], check=True)
+            with open(os.path.join(src, "f.txt"), "w", encoding="utf-8") as f:
+                f.write("v2\n")
+            subprocess.run(["git", "-C", src, "add", "f.txt"], check=True)
+            subprocess.run(["git", "-C", src, "commit", "-q", "-m", "c2"], check=True)
+            bundle = os.path.join(tmp, "repo.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
+
+            git_sym_res = vsock._clone_git_bundle(bundle, os.path.join(projects_link, "escaped-git"), run_local)
+            self.assertFalse(git_sym_res["ok"])
+            self.assertEqual(os.listdir(workspace), [])
+
+            # Mismatched branch ref (points to older commit c1 instead of HEAD c2) must fail closed.
+            real_projects = os.path.join(tmp, "real-projects")
+            os.makedirs(real_projects)
+            mismatch_res = vsock._clone_git_bundle(
+                bundle, os.path.join(real_projects, "mismatch"), run_local, opts=vsock.CloneOptions(head_ref="refs/heads/other")
+            )
+            self.assertFalse(mismatch_res["ok"])
+            self.assertIn("does not match bundled HEAD", mismatch_res["error"])
+            self.assertFalse(os.path.exists(os.path.join(real_projects, "mismatch")))
+
+            # Trailing NBSP branch pointing at bundled HEAD must be restored verbatim.
+            nbsp_dest = os.path.join(real_projects, "nbsp")
+            nbsp_res = vsock._clone_git_bundle(bundle, nbsp_dest, run_local, opts=vsock.CloneOptions(head_ref=f"refs/heads/{nbsp_branch}"))
+            self.assertTrue(nbsp_res["ok"], nbsp_res)
+            sym = subprocess.run(["git", "-C", nbsp_dest, "symbolic-ref", "HEAD"], check=True, capture_output=True, text=True).stdout.rstrip("\r\n")
+            self.assertEqual(sym, f"refs/heads/{nbsp_branch}")
 
 
 if __name__ == "__main__":

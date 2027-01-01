@@ -26,10 +26,10 @@ final class UdpNat {
 
     static func flowBudget(softNofileLimit: UInt64) -> Int {
         // Reserve 160 FDs for Virtualization.framework, control socket, vsock,
-        // TCP NAT, DNS proxy, and console logs; cap UDP flows at 128.
+        // DNS proxy, and console logs; allocate 1/3 of remaining headroom to UDP (capped at 128).
         let reserved: UInt64 = 160
-        guard softNofileLimit > reserved + 8 else { return 8 }
-        return Int(min(128, (softNofileLimit - reserved) / 2))
+        guard softNofileLimit > reserved + 24 else { return 8 }
+        return Int(min(128, (softNofileLimit - reserved) / 3))
     }
 
     private static func currentSoftNofileLimit() -> UInt64 {

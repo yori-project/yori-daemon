@@ -356,7 +356,7 @@ fn check_no_mixed_legacy_sandbox_entry(t: &yori_net::Trust, key: &PublicKey, leg
     {
         let hex = key.fingerprint().hex();
         bail!(
-            "legacy sandbox key {hex} has non-loopback routes; remove it with `yori trust rm {hex}` before resetting"
+            "legacy sandbox key {hex} has non-loopback routes; remove it with `yori machines rm {hex}` before resetting"
         );
     }
     Ok(())

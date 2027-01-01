@@ -27,9 +27,10 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/ctx"
 cp "$here/yori-sandbox-init" "$work/ctx/yori-sandbox-init"
 cp "$here/yori_sandbox_vsock.py" "$work/ctx/yori_sandbox_vsock.py"
+cp "$here/yori_sandbox_clone.py" "$work/ctx/yori_sandbox_clone.py"
 cp "$yori_linux_bin" "$work/ctx/yori-linux-aarch64"
 chmod 0755 "$work/ctx/yori-sandbox-init" "$work/ctx/yori-linux-aarch64"
-chmod 0644 "$work/ctx/yori_sandbox_vsock.py"
+chmod 0644 "$work/ctx/yori_sandbox_vsock.py" "$work/ctx/yori_sandbox_clone.py"
 
 cat > "$work/ctx/init-bottom-yori-dev" <<'HOOK'
 #!/bin/sh
@@ -40,7 +41,7 @@ PATH=/bin:/sbin:/usr/bin:/usr/sbin
 modprobe virtio_balloon 2>/dev/null || true
 fail_upgrade() {
   echo "yori-sandbox: FATAL: $1" >&2
-  rm -f "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp"
+  rm -f "${rootmnt}/usr/local/sbin/yori-sandbox-init.tmp" "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py.tmp" "${rootmnt}/usr/local/sbin/yori_sandbox_clone.py.tmp"
   umount "${rootmnt}/dev" 2>/dev/null || true
   umount "${rootmnt}" 2>/dev/null || true
   poweroff -f 2>/dev/null || true
@@ -56,6 +57,7 @@ install_boot_file() {
 mkdir -p "${rootmnt}/usr/local/sbin" || fail_upgrade "cannot create ${rootmnt}/usr/local/sbin"
 install_boot_file /usr/local/sbin/yori-sandbox-init "${rootmnt}/usr/local/sbin/yori-sandbox-init" 0755
 install_boot_file /usr/local/sbin/yori_sandbox_vsock.py "${rootmnt}/usr/local/sbin/yori_sandbox_vsock.py" 0644
+install_boot_file /usr/local/sbin/yori_sandbox_clone.py "${rootmnt}/usr/local/sbin/yori_sandbox_clone.py" 0644
 HOOK
 chmod 0755 "$work/ctx/init-bottom-yori-dev"
 
@@ -91,16 +93,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY yori-sandbox-init /usr/local/sbin/yori-sandbox-init
 COPY yori_sandbox_vsock.py /usr/local/sbin/yori_sandbox_vsock.py
+COPY yori_sandbox_clone.py /usr/local/sbin/yori_sandbox_clone.py
 COPY init-bottom-yori-dev /etc/initramfs-tools/scripts/init-bottom/yori-dev
 RUN install -d -o yori -g yori -m 0755 /home/yori/.local /home/yori/.local/bin
 COPY --chown=yori:yori yori-linux-aarch64 /home/yori/.local/bin/yori
 RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori /etc/initramfs-tools/scripts/init-bottom/yori-dev \
-  && chmod 0644 /usr/local/sbin/yori_sandbox_vsock.py \
+  && chmod 0644 /usr/local/sbin/yori_sandbox_vsock.py /usr/local/sbin/yori_sandbox_clone.py \
   && ln -sf /home/yori/.local/bin/yori /usr/local/bin/yori \
   && printf 'export PATH="$HOME/.local/bin:$HOME/.yori/bin:$PATH"\n' > /etc/profile.d/yori-path.sh \
   && printf '\nexport PATH="$HOME/.local/bin:$HOME/.yori/bin:$PATH"\n' >> /home/yori/.bashrc \
   && chown yori:yori /home/yori/.bashrc \
-  && printf '#!/bin/sh\n[ "${1:-}" = prereqs ] && exit 0\nmkdir -p "${DESTDIR}/usr/local/sbin"\ncp -p /usr/local/sbin/yori-sandbox-init "${DESTDIR}/usr/local/sbin/yori-sandbox-init"\ncp -p /usr/local/sbin/yori_sandbox_vsock.py "${DESTDIR}/usr/local/sbin/yori_sandbox_vsock.py"\n' > /etc/initramfs-tools/hooks/yori-init \
+  && printf '#!/bin/sh\n[ "${1:-}" = prereqs ] && exit 0\nmkdir -p "${DESTDIR}/usr/local/sbin"\ncp -p /usr/local/sbin/yori-sandbox-init "${DESTDIR}/usr/local/sbin/yori-sandbox-init"\ncp -p /usr/local/sbin/yori_sandbox_vsock.py "${DESTDIR}/usr/local/sbin/yori_sandbox_vsock.py"\ncp -p /usr/local/sbin/yori_sandbox_clone.py "${DESTDIR}/usr/local/sbin/yori_sandbox_clone.py"\n' > /etc/initramfs-tools/hooks/yori-init \
   && chmod 0755 /etc/initramfs-tools/hooks/yori-init \
   && printf 'BUSYBOX=y\n' > /etc/initramfs-tools/conf.d/yori-busybox \
   && update-initramfs -u -k all \
@@ -108,7 +111,8 @@ RUN chmod 0755 /usr/local/sbin/yori-sandbox-init /home/yori/.local/bin/yori /etc
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)busybox$' \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)virtio_balloon\.ko(\.[^/]+)?$' \
   && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori-sandbox-init$' \
-  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori_sandbox_vsock\.py$'
+  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori_sandbox_vsock\.py$' \
+  && lsinitramfs "$initrd_check" | grep -Eq '(^|/)usr/local/sbin/yori_sandbox_clone\.py$'
 
 FROM --platform=linux/arm64 debian:bookworm-slim AS pack
 RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs file gzip && rm -rf /var/lib/apt/lists/*

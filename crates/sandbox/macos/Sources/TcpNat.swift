@@ -13,8 +13,8 @@ final class TcpNat: @unchecked Sendable {
     private static let timerIntervalMs = 50
     private static let rtoSeconds: TimeInterval = 0.20
     private static let persistProbeSeconds: TimeInterval = 1.0
-    private static let maxFlows = 256
 
+    private let maxFlows: Int
     private let queue: DispatchQueue
     private let filterProvider: () -> IpFilter
     private let sendIpPacket: (UInt32, UInt32, UInt8, [UInt8]) -> Bool
@@ -26,6 +26,7 @@ final class TcpNat: @unchecked Sendable {
         filterProvider: @escaping () -> IpFilter,
         sendIpPacket: @escaping (UInt32, UInt32, UInt8, [UInt8]) -> Bool
     ) {
+        self.maxFlows = TcpNatFlow.flowBudget(softNofileLimit: TcpNatFlow.currentSoftNofileLimit())
         self.queue = queue
         self.filterProvider = filterProvider
         self.sendIpPacket = sendIpPacket
@@ -250,11 +251,11 @@ final class TcpNat: @unchecked Sendable {
     private func openFlow(key: Key, guestIp: UInt32, guestSynSeq: UInt32, rawWindow: UInt16, opts: TcpSynOptions) {
         closeFlow(key)
         let endpoints = TcpSegmentEndpoints(srcIp: key.dstIp, dstIp: guestIp, srcPort: key.dstPort, dstPort: key.guestPort)
-        if flows.count >= Self.maxFlows {
+        if flows.count >= maxFlows {
             let cutoff = Date().addingTimeInterval(-60)
             for (k, f) in flows where f.lastActivity < cutoff { closeFlow(k) }
         }
-        guard flows.count < Self.maxFlows else {
+        guard flows.count < maxFlows else {
             sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1)
             return
         }
