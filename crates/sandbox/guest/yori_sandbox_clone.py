@@ -314,11 +314,18 @@ def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, pop
         os.close(parent_fd)
 
 
-def _safe_text(val: bytes | str | None) -> str:
+MAX_ERROR_BYTES = 4096
+
+
+def _safe_text(val: bytes | str | None, max_bytes: int = MAX_ERROR_BYTES) -> str:
     if not val:
         return ""
     raw = val if isinstance(val, bytes) else val.encode("utf-8", errors="surrogateescape")
-    return raw.decode("utf-8", errors="replace").strip()
+    text = raw.decode("utf-8", errors="replace").strip()
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[: max(0, max_bytes - 3)].decode("utf-8", errors="ignore").rstrip() + "..."
 
 
 def _raw_output(val: bytes | str | None) -> bytes:

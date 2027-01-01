@@ -372,3 +372,40 @@ fn git_packaging_rejects_assume_unchanged_and_skip_worktree_without_mutating_ind
     assert!(String::from_utf8_lossy(&ls_out.stdout).contains("S b.txt"), "must not mutate user index");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn git_packaging_preserves_core_filemode_false_for_clean_checkouts() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-clone-filemode-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (repo, staging) = (root.join("repo"), root.join("staging"));
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    let git = |a: &[&str]| assert!(Command::new("git").args(a).current_dir(&repo).status().unwrap().success());
+    for a in [
+        &["init", "-q"][..],
+        &["config", "user.email", "t@e"],
+        &["config", "user.name", "T"],
+        &["config", "core.filemode", "false"],
+    ] {
+        git(a);
+    }
+    let f = repo.join("script.sh");
+    fs::write(&f, "#!/bin/sh\necho ok\n").unwrap();
+    git(&["add", "script.sh"]);
+    git(&["commit", "-q", "-m", "init"]);
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+    let canonical = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canonical).unwrap();
+    let packaged = package_host_project(
+        &dir_fd,
+        &canonical,
+        &staging,
+        "repo",
+        Duration::from_secs(15),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .expect("clean checkout with core.filemode=false must not be rejected on mode-only change");
+    assert!(packaged.is_git && packaged.path.is_file());
+    let _ = fs::remove_dir_all(&root);
+}

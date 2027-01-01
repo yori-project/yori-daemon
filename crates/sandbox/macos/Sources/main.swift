@@ -365,6 +365,8 @@ struct YoriVmMain {
         let eResp = failed.statusResponse()
         let eData = try! JSONEncoder().encode(eResp)
         check(!eResp.ok && eResp.phase == "error" && eResp.pubkey == nil && eData.count < 65_536, "late markReady must not clear terminal error state and status reply must stay bounded")
+        check(IpFilter.runBoundedCommand(executable: "/bin/echo", arguments: ["ok"], timeoutSecs: 2.0, maxBytes: 64) != nil, "bounded command must return normal output")
+        check(IpFilter.runBoundedCommand(executable: "/bin/sleep", arguments: ["5"], timeoutSecs: 0.15, maxBytes: 64) == nil, "bounded command must abort stalled child")
     }
     private static func runIpv4FragmentSelfTests() {
         let header = LanFilterNet.Ipv4HeaderSpec(srcIp: 0x0101_0101, dstIp: LanFilterNet.guestIp, dstMac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x02], proto: 17, ipId: 0x1234)

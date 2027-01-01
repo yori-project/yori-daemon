@@ -19,7 +19,7 @@ from yori_sandbox_clone import (
 from yori_sandbox_git import _clone_git_bundle, _git_tree_bytes
 
 HOST_CID, VSOCK_QUIC_PORT, VSOCK_CTRL_PORT, MAX_DGRAM = 2, 4710, 4711, 65507
-MAX_UDP_SOCKETS, UDP_IDLE_SECS, CLONE_STREAM_TIMEOUT_SECS = 256, 120.0, 30.0
+MAX_UDP_SOCKETS, UDP_IDLE_SECS, CLONE_STREAM_TIMEOUT_SECS, MAX_CONTROL_LINE_BYTES = 256, 120.0, 30.0, 16_384
 CLONE_CACHE_DIR = "/var/tmp/yori-clone"
 MIN_VALID_EPOCH = 1_577_836_800.0  # 2020-01-01T00:00:00Z
 CLOCK_SYNC_THRESHOLD_SECS = 2.0
@@ -294,6 +294,21 @@ def stream_to_disk(vs: socket.socket, initial: bytes, size: int, is_git: bool) -
     return tmp_path, leftover
 
 
+def _encode_control_line(payload: dict) -> bytes:
+    line = (json.dumps(payload) + "\n").encode("utf-8")
+    if len(line) <= MAX_CONTROL_LINE_BYTES:
+        return line
+    trimmed = dict(payload)
+    for key in ("error", "rosetta_warning", "network_warning"):
+        if isinstance(trimmed.get(key), str):
+            trimmed[key] = _safe_text(trimmed[key], max_bytes=1024)
+    line = (json.dumps(trimmed) + "\n").encode("utf-8")
+    if len(line) <= MAX_CONTROL_LINE_BYTES:
+        return line
+    fallback = {"event": payload["event"], "error": "control frame truncated"} if "event" in payload else {"ok": False, "error": "guest reply exceeded control frame limit"}
+    return (json.dumps(fallback) + "\n").encode("utf-8")
+
+
 def _dispatch_control_header(
     vs: socket.socket,
     header: dict,
@@ -303,17 +318,13 @@ def _dispatch_control_header(
 ) -> tuple[bool, bytes]:
     cmd = header.get("cmd")
     if cmd == "shutdown":
-        runtime.shutdown_event.set()
-        return False, buf
+        runtime.shutdown_event.set(); return False, buf
     if cmd == "sync_clock":
-        handle_sync_clock(header.get("epoch_sec"), runtime.log)
-        return True, buf
-    if cmd != "clone_project":
-        return True, buf
+        handle_sync_clock(header.get("epoch_sec"), runtime.log); return True, buf
+    if cmd != "clone_project": return True, buf
     size = int(header.get("size", 0))
     if size < 0 or size > MAX_CLONE_BYTES:
-        with write_lock:
-            vs.sendall((json.dumps({"ok": False, "error": "archive exceeds 2 GiB limit"}) + "\n").encode())
+        with write_lock: vs.sendall(_encode_control_line({"ok": False, "error": "archive exceeds 2 GiB limit"}))
         return False, buf
     tmp_path, buf = stream_to_disk(vs, buf, size, bool(header.get("is_git", True)))
     try:
@@ -321,10 +332,8 @@ def _dispatch_control_header(
     except Exception as exc:
         reply = {"ok": False, "error": _safe_text(f"guest clone failed: {exc}")}
     finally:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-    with write_lock:
-        vs.sendall((json.dumps(reply) + "\n").encode())
+        if os.path.exists(tmp_path): os.unlink(tmp_path)
+    with write_lock: vs.sendall(_encode_control_line(reply))
     return True, buf
 
 
@@ -348,12 +357,9 @@ def serve_control_stream(vs: socket.socket, runtime: ControlRuntime, write_lock:
 
 
 def _send_diagnostics_frame(vs: socket.socket, write_lock: threading.Lock, payload: dict) -> None:
-    frame = {"event": "diagnostics", **payload}
     try:
-        with write_lock:
-            vs.sendall((json.dumps(frame) + "\n").encode())
-    except OSError:
-        pass
+        with write_lock: vs.sendall(_encode_control_line({"event": "diagnostics", **payload}))
+    except OSError: pass
 
 
 def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) -> None:
@@ -367,7 +373,7 @@ def run_vsock_control(pubkey: str, fingerprint: str, runtime: ControlRuntime) ->
                 with write_lock:
                     extra = runtime.diagnostics.attach_sender(push_diag) if runtime.diagnostics is not None else {}
                     ready = {"event": "ready", "pubkey": pubkey, "fingerprint": fingerprint, "guest_protocol": 2, **extra}
-                    vs.sendall((json.dumps(ready) + "\n").encode())
+                    vs.sendall(_encode_control_line(ready))
                 threading.Thread(target=_send_mem_stats_loop, args=(vs, write_lock, stop_conn, runtime), daemon=True).start()
                 try:
                     serve_control_stream(vs, runtime, write_lock)
@@ -386,7 +392,7 @@ def report_bootstrap_error(message: str, log: Callable[[str], None]) -> None:
         try:
             with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as vs:
                 vs.connect((HOST_CID, VSOCK_CTRL_PORT))
-                vs.sendall((json.dumps({"event": "error", "error": message}) + "\n").encode())
+                vs.sendall(_encode_control_line({"event": "error", "error": _safe_text(message)}))
                 return
         except OSError:
             time.sleep(0.3)

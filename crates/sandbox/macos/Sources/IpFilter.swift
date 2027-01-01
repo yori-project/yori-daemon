@@ -160,24 +160,95 @@ struct IpFilter: Equatable {
             || name.hasPrefix("tun") || name.hasPrefix("tap") || name.hasPrefix("wg")
     }
 
+    private static let routeDiscoveryTimeoutSecs: TimeInterval = 5.0
+    private static let maxRouteOutputBytes = 2 * 1024 * 1024
+
     private static func discoverRoutedSubnets(vpnInterfaces: Set<String>) -> [Subnet]? {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/netstat")
-        proc.arguments = ["-rn", "-f", "inet"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-        } catch {
-            return nil
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
+        guard let data = runBoundedCommand(
+            executable: "/usr/sbin/netstat",
+            arguments: ["-rn", "-f", "inet"],
+            timeoutSecs: routeDiscoveryTimeoutSecs,
+            maxBytes: maxRouteOutputBytes
+        ), let text = String(data: data, encoding: .utf8) else {
             return nil
         }
         return parseRoutedSubnets(netstatOutput: text, vpnInterfaces: vpnInterfaces)
+    }
+
+    static func runBoundedCommand(
+        executable: String,
+        arguments: [String],
+        timeoutSecs: TimeInterval,
+        maxBytes: Int
+    ) -> Data? {
+        var fds: [Int32] = [-1, -1]
+        guard Darwin.pipe(&fds) == 0 else { return nil }
+        _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+        let readFd = fds[0]
+        defer { Darwin.close(readFd) }
+        let writeHandle = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        proc.standardOutput = writeHandle
+        proc.standardError = FileHandle.nullDevice
+        proc.standardInput = FileHandle.nullDevice
+        do { try proc.run() } catch { return nil }
+        try? writeHandle.close()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeoutSecs
+        guard let data = readPipeBounded(fd: readFd, monoDeadline: deadline, maxBytes: maxBytes),
+              waitForExitBounded(proc: proc, monoDeadline: deadline),
+              proc.terminationStatus == 0 else {
+            terminateAndReap(proc)
+            return nil
+        }
+        return data
+    }
+
+    private static func readPipeBounded(fd: Int32, monoDeadline: TimeInterval, maxBytes: Int) -> Data? {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags != -1 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let remSecs = monoDeadline - ProcessInfo.processInfo.systemUptime
+            if remSecs <= 0 { return nil }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let pr = Darwin.poll(&pfd, 1, Int32(max(1.0, min(200.0, ceil(remSecs * 1000.0)))))
+            if pr < 0 { if errno == EINTR { continue }; return nil }
+            if pr == 0 { continue }
+            while true {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n > 0 {
+                    if data.count + n > maxBytes { return nil }
+                    data.append(contentsOf: buf[0..<n])
+                } else if n == 0 { return data }
+                else if errno == EAGAIN || errno == EWOULDBLOCK { break }
+                else if errno == EINTR { continue }
+                else { return nil }
+            }
+        }
+    }
+
+    private static func waitForExitBounded(proc: Process, monoDeadline: TimeInterval) -> Bool {
+        while proc.isRunning {
+            if ProcessInfo.processInfo.systemUptime >= monoDeadline { return false }
+            usleep(5_000)
+        }
+        proc.waitUntilExit()
+        return true
+    }
+
+    private static func terminateAndReap(_ proc: Process) {
+        let pid = proc.processIdentifier
+        if proc.isRunning {
+            proc.terminate()
+            let grace = ProcessInfo.processInfo.systemUptime + 0.1
+            while proc.isRunning && ProcessInfo.processInfo.systemUptime < grace { usleep(5_000) }
+            if proc.isRunning && pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+        }
+        proc.waitUntilExit()
     }
 
     /// Parse upstream public internet nameservers from `/etc/resolv.conf`,

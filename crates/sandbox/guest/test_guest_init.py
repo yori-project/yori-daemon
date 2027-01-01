@@ -1341,6 +1341,29 @@ class StagedArchiveCloneTests(unittest.TestCase):
         with init_mod._child_lock:
             self.assertEqual(init_mod._active_children, 0)
 
+    def test_guest_clone_errors_and_control_replies_stay_bounded(self):
+        init_mod = load_init_module()
+        # Huge child stderr must be capped during capture without deadlocking the child.
+        proc = init_mod.subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stderr.write('E' * 200_000); sys.exit(1)"],
+            stdout=init_mod.subprocess.PIPE,
+            stderr=init_mod.subprocess.PIPE,
+            text=False,
+        )
+        res = init_mod._communicate_bounded(proc, ["noisy"], 5.0, {})
+        self.assertEqual(res.returncode, 1)
+        self.assertLessEqual(len(res.stderr.encode("utf-8")), init_mod.MAX_CAPTURE_ERR)
+
+        # _safe_text and _encode_control_line must stay strictly within control protocol limits.
+        huge = "\x00" * 100_000 + "err" * 30_000
+        safe = init_mod.vsock._safe_text(huge)
+        self.assertLessEqual(len(safe.encode("utf-8")), 4096)
+        encoded = init_mod.vsock._encode_control_line({"ok": False, "error": huge})
+        self.assertLessEqual(len(encoded), init_mod.vsock.MAX_CONTROL_LINE_BYTES)
+        parsed = init_mod.json.loads(encoded.decode("utf-8"))
+        self.assertFalse(parsed["ok"])
+        self.assertTrue(parsed["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

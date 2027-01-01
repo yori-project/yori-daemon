@@ -6,9 +6,10 @@
 use crate::clone_git::INHERITED_GIT_ENV;
 use crate::clone_git::{
     CLONE_STAGING_MARKER, CLONE_STAGING_MARKER_CONTENT, IsolatedGitDir, configure_isolated_git_cmd,
-    scan_for_hidden_index_flags,
 };
-use crate::clone_stream::{StreamBounds, scan_command_stdout_bounded, stream_command_bounded};
+use crate::clone_stream::{
+    StreamBounds, scan_command_stdout_bounded, scan_for_hidden_index_flags, stream_command_bounded,
+};
 use crate::provider::SandboxError;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};

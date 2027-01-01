@@ -44,6 +44,12 @@ enum GitObjectFormat {
     Sha256,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SafeGitSettings {
+    format: GitObjectFormat,
+    filemode: bool,
+}
+
 /// Temporary synthetic `GIT_DIR` pointing at verified non-symlink repo data
 /// with a sanitized config; keeps the verified `.git` directory descriptor open
 /// across packaging and is automatically removed on drop.
@@ -102,11 +108,11 @@ impl IsolatedGitDir {
 
     #[cfg(unix)]
     pub(crate) fn prepare(source_dir: &File, staging_dir: &Path, stamp: &str) -> Result<Self, SandboxError> {
-        let (pinned, format, head_bytes) = validate_source_git_dir(source_dir)?;
+        let (pinned, settings, head_bytes) = validate_source_git_dir(source_dir)?;
         let head_ref = parse_head_branch_ref(&head_bytes)?;
         let dir = create_private_git_dir(staging_dir, stamp)?;
         let status_probe = staging_dir.join(format!(".git-status-{stamp}"));
-        populate_synthetic_git_dir(&dir, &pinned.git_fd, &pinned.real_git, format, &head_bytes)?;
+        populate_synthetic_git_dir(&dir, &pinned.git_fd, &pinned.real_git, settings, &head_bytes)?;
         Ok(Self { dir, status_probe, head_ref, pinned })
     }
 
@@ -134,7 +140,7 @@ fn verify_pinned_subdir(
 }
 
 #[cfg(unix)]
-fn validate_source_git_dir(source_dir: &File) -> Result<(PinnedGitIdentity, GitObjectFormat, Vec<u8>), SandboxError> {
+fn validate_source_git_dir(source_dir: &File) -> Result<(PinnedGitIdentity, SafeGitSettings, Vec<u8>), SandboxError> {
     ensure_entry_absent(
         source_dir,
         c".gitmodules",
@@ -145,18 +151,19 @@ fn validate_source_git_dir(source_dir: &File) -> Result<(PinnedGitIdentity, GitO
     if real_git != real_source.join(".git") {
         return Err(SandboxError::Config("repository .git changed during validation; refusing to clone".into()));
     }
-    let (format, head_bytes) = read_git_format_and_head(&git_fd)?;
+    let (settings, head_bytes) = read_git_settings_and_head(&git_fd)?;
     let (objects_dev_ino, refs_dev_ino) = verify_git_dirs(&git_fd)?;
     let git_dev_ino = file_dev_ino(&git_fd)?;
     let pinned = PinnedGitIdentity { git_fd, real_source, real_git, git_dev_ino, objects_dev_ino, refs_dev_ino };
-    Ok((pinned, format, head_bytes))
+    Ok((pinned, settings, head_bytes))
 }
 
 #[cfg(unix)]
-fn read_git_format_and_head(git_fd: &File) -> Result<(GitObjectFormat, Vec<u8>), SandboxError> {
-    let format = parse_safe_git_format(&read_regular_nofollow(git_fd, c"config", MAX_CONFIG_BYTES, ".git/config")?)?;
+fn read_git_settings_and_head(git_fd: &File) -> Result<(SafeGitSettings, Vec<u8>), SandboxError> {
+    let settings =
+        parse_safe_git_settings(&read_regular_nofollow(git_fd, c"config", MAX_CONFIG_BYTES, ".git/config")?)?;
     let head_bytes = read_regular_nofollow(git_fd, c"HEAD", MAX_HEAD_BYTES, ".git/HEAD")?;
-    Ok((format, head_bytes))
+    Ok((settings, head_bytes))
 }
 
 impl Drop for IsolatedGitDir {
@@ -184,17 +191,17 @@ fn populate_synthetic_git_dir(
     dst: &Path,
     git_fd: &File,
     real_git: &Path,
-    format: GitObjectFormat,
+    settings: SafeGitSettings,
     head_bytes: &[u8],
 ) -> Result<(), SandboxError> {
-    let config = match format {
-        GitObjectFormat::Sha1 => {
-            "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tprecomposeUnicode = true\n\tfsmonitor = false\n\thooksPath = /dev/null\n"
-        }
-        GitObjectFormat::Sha256 => {
-            "[core]\n\trepositoryformatversion = 1\n\tfilemode = true\n\tbare = false\n\tprecomposeUnicode = true\n\tfsmonitor = false\n\thooksPath = /dev/null\n[extensions]\n\tobjectformat = sha256\n"
-        }
+    let filemode = if settings.filemode { "true" } else { "false" };
+    let (ver, ext) = match settings.format {
+        GitObjectFormat::Sha1 => (0, ""),
+        GitObjectFormat::Sha256 => (1, "[extensions]\n\tobjectformat = sha256\n"),
     };
+    let config = format!(
+        "[core]\n\trepositoryformatversion = {ver}\n\tfilemode = {filemode}\n\tbare = false\n\tprecomposeUnicode = true\n\tfsmonitor = false\n\thooksPath = /dev/null\n{ext}"
+    );
     fs::write(dst.join("config"), config).map_err(|e| SandboxError::Io(format!("write isolated git config: {e}")))?;
     fs::write(dst.join("HEAD"), head_bytes).map_err(|e| SandboxError::Io(format!("write isolated git HEAD: {e}")))?;
     link_git_entries(dst, git_fd, real_git)?;
@@ -311,18 +318,24 @@ fn parse_head_branch_ref(head_bytes: &[u8]) -> Result<String, SandboxError> {
     })
 }
 
-fn parse_safe_git_format(config_bytes: &[u8]) -> Result<GitObjectFormat, SandboxError> {
+fn parse_safe_git_settings(config_bytes: &[u8]) -> Result<SafeGitSettings, SandboxError> {
     let text = String::from_utf8_lossy(config_bytes);
-    let (mut section, mut version, mut format) = (String::new(), 0u32, GitObjectFormat::Sha1);
+    let (mut section, mut version, mut settings) =
+        (String::new(), 0u32, SafeGitSettings { format: GitObjectFormat::Sha1, filemode: true });
     for raw in text.lines() {
         let line = raw.split(['#', ';']).next().unwrap_or("").trim();
         if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             section = sec.trim().to_ascii_lowercase();
         } else if let Some((k, v)) = line.split_once('=') {
-            apply_git_config_entry(&section, k.trim(), v.trim(), &mut version, &mut format)?;
+            apply_git_config_entry(&section, k.trim(), v.trim(), &mut version, &mut settings)?;
+        } else if section == "core" && line.eq_ignore_ascii_case("filemode") {
+            settings.filemode = true;
         }
     }
-    Ok(if version == 0 { GitObjectFormat::Sha1 } else { format })
+    if version == 0 {
+        settings.format = GitObjectFormat::Sha1;
+    }
+    Ok(settings)
 }
 
 fn apply_git_config_entry(
@@ -330,15 +343,29 @@ fn apply_git_config_entry(
     raw_key: &str,
     raw_val: &str,
     version: &mut u32,
-    format: &mut GitObjectFormat,
+    settings: &mut SafeGitSettings,
 ) -> Result<(), SandboxError> {
     let (key, val) = (raw_key.to_ascii_lowercase(), raw_val.to_ascii_lowercase());
     if section == "core" && key == "repositoryformatversion" {
         *version = parse_repo_format_version(&val)?;
+    } else if section == "core" && key == "filemode" {
+        settings.filemode = parse_git_bool(&val)?;
     } else if section == "extensions" {
-        *format = parse_git_extension(&key, &val)?;
+        settings.format = parse_git_extension(&key, &val)?;
     }
     Ok(())
+}
+
+fn parse_git_bool(val: &str) -> Result<bool, SandboxError> {
+    let unquoted = val.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(val);
+    match unquoted {
+        "" | "false" | "no" | "off" => Ok(false),
+        "true" | "yes" | "on" => Ok(true),
+        _ => unquoted
+            .parse::<i64>()
+            .map(|n| n != 0)
+            .map_err(|_| SandboxError::Config(format!("invalid core.filemode '{val}'"))),
+    }
 }
 
 fn parse_repo_format_version(val: &str) -> Result<u32, SandboxError> {
@@ -360,32 +387,6 @@ fn parse_git_extension(key: &str, val: &str) -> Result<GitObjectFormat, SandboxE
     Err(SandboxError::Config(format!(
         "cloning a Git repository with extension '{key}' into sandbox is not supported; mount the folder instead"
     )))
-}
-
-/// Scan `git ls-files -v -z` output for `assume-unchanged` (lowercase tag) or
-/// `skip-worktree` (`S`) entries that hide local tracked edits from `git status`.
-pub(crate) fn scan_for_hidden_index_flags(
-    stdout: &mut std::process::ChildStdout,
-    host_folder: &Path,
-) -> Result<(), SandboxError> {
-    use std::io::{BufRead, BufReader};
-    let mut reader = BufReader::new(stdout);
-    let mut entry = Vec::new();
-    loop {
-        entry.clear();
-        let n = reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git index: {e}")))?;
-        if n == 0 {
-            return Ok(());
-        }
-        if let Some(&tag) = entry.first()
-            && (tag.is_ascii_lowercase() || tag == b'S')
-        {
-            return Err(SandboxError::Config(format!(
-                "repository '{}' has index entries marked assume-unchanged or skip-worktree that hide local edits from git bundle; clear those flags first (or mount the folder read-write instead)",
-                host_folder.display()
-            )));
-        }
-    }
 }
 
 #[cfg(all(test, unix))]

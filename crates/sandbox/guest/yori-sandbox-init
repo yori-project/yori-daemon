@@ -13,14 +13,12 @@ _active_children = 0
 
 
 def log(msg: str) -> None:
-    sys.stderr.write(f"[yori-sandbox-init] {msg}\n")
-    sys.stderr.flush()
+    sys.stderr.write(f"[yori-sandbox-init] {msg}\n"); sys.stderr.flush()
 
 
 def mount_fs(src: str, target: str, fstype: str, opts: str = "") -> bool:
     os.makedirs(target, exist_ok=True)
-    cmd = ["mount", "-t", fstype] + (["-o", opts] if opts else []) + [src, target]
-    return subprocess.run(cmd).returncode == 0
+    return subprocess.run(["mount", "-t", fstype] + (["-o", opts] if opts else []) + [src, target]).returncode == 0
 
 
 def setup_base_os() -> None:
@@ -29,39 +27,30 @@ def setup_base_os() -> None:
         ("devpts", "/dev/pts", "devpts", "gid=5,mode=620"), ("tmpfs", "/dev/shm", "tmpfs", ""),
         ("tmpfs", "/run", "tmpfs", "mode=755"), ("tmpfs", "/tmp", "tmpfs", "mode=1777"),
     ]:
-        if not os.path.ismount(dst):
-            mount_fs(src, dst, fs, opts)
+        if not os.path.ismount(dst): mount_fs(src, dst, fs, opts)
     subprocess.run(["ip", "link", "set", "lo", "up"])
-    if shutil.which("modprobe"):
-        subprocess.run(["modprobe", "virtio_balloon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if shutil.which("modprobe"): subprocess.run(["modprobe", "virtio_balloon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if os.path.exists("/dev/vda"):
         res = subprocess.run(["resize2fs", "/dev/vda"], capture_output=True, text=True)
         if res.returncode != 0:
-            detail = (res.stderr or res.stdout or f"exit code {res.returncode}").strip()
-            raise RuntimeError(f"failed to expand root filesystem on /dev/vda: {detail}")
-    if shutil.which("fstrim"):
-        subprocess.run(["fstrim", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            raise RuntimeError(f"failed to expand root filesystem on /dev/vda: {(res.stderr or res.stdout or f'exit code {res.returncode}').strip()}")
+    if shutil.which("fstrim"): subprocess.run(["fstrim", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def run_tracked_host_cmd(cmd: list[str], **kwargs):
-    with _child_lock:
-        global _active_children
-        _active_children += 1
-    try:
-        return subprocess.run(cmd, **kwargs)
+    global _active_children
+    with _child_lock: _active_children += 1
+    try: return subprocess.run(cmd, **kwargs)
     finally:
-        with _child_lock:
-            _active_children -= 1
+        with _child_lock: _active_children -= 1
 
 
 def configure_network(mode: str, diag: guest_cfg.GuestDiagnostics | None = None) -> str | None:
     env = guest_cfg.NetEnv(runner=run_tracked_host_cmd)
     if diag is not None:
-        guest_cfg.start_network_setup(mode, diag, log, env=env)
-        return None
+        guest_cfg.start_network_setup(mode, diag, log, env=env); return None
     err = guest_cfg.configure_network_sync(mode, env)
-    if err:
-        log(err)
+    if err: log(err)
     return err
 
 
@@ -126,48 +115,83 @@ def _kill_process_group(proc: subprocess.Popen) -> None:
     except OSError: proc.kill()
 
 
-def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: float | None, on_line, sep: bytes = b"\n") -> subprocess.CompletedProcess:
-    deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
-    sel = selectors.DefaultSelector()
-    for fd, tag in ((proc.stdout.fileno(), "out"), (proc.stderr.fileno(), "err")):
-        os.set_blocking(fd, False); sel.register(fd, selectors.EVENT_READ, tag)
-    out_buf, err_buf, abort_err, timed_out = bytearray(), bytearray(), None, False
+MAX_CAPTURE_OUT, MAX_CAPTURE_ERR, MAX_STREAM_LINE = 1_048_576, 8192, 65536
+
+
+def _pump_stdin_write(sel: selectors.BaseSelector, key: selectors.SelectorKey, proc: subprocess.Popen, data: bytes, st: dict) -> None:
     try:
-        while sel.get_map():
-            rem = None if deadline is None else max(0.0, deadline - time.monotonic())
-            if rem is not None and rem <= 0: timed_out = True; break
-            events = sel.select(timeout=rem)
-            if not events and deadline is not None and time.monotonic() >= deadline: timed_out = True; break
-            for key, _ in events:
-                try: chunk = os.read(key.fd, 8192)
-                except BlockingIOError: continue
-                if not chunk: sel.unregister(key.fd); continue
-                if key.data == "err":
-                    if len(err_buf) < 8192: err_buf.extend(chunk[: 8192 - len(err_buf)])
-                    continue
-                out_buf.extend(chunk)
-                while (nl := out_buf.find(sep)) != -1:
-                    line = bytes(out_buf[:nl]); del out_buf[: nl + 1]
-                    abort_err = on_line(line)
-                    if abort_err is not None: break
-                if abort_err is None and len(out_buf) > 65536: abort_err = "git tree entry line exceeds 64 KiB limit"
-                if abort_err is not None: break
-            if abort_err is not None: break
-        if abort_err is None and not timed_out and out_buf: abort_err = on_line(bytes(out_buf))
-    finally:
-        sel.close()
-        for pipe in (proc.stdout, proc.stderr):
-            if pipe is not None: pipe.close()
-    if timed_out or abort_err is not None:
+        st["off"] += os.write(key.fd, data[st["off"] : st["off"] + 65536])
+        if st["off"] >= len(data): sel.unregister(key.fd); proc.stdin.close()
+    except BlockingIOError: return
+    except OSError: sel.unregister(key.fd); proc.stdin.close()
+
+
+def _pump_stream_read(sel: selectors.BaseSelector, key: selectors.SelectorKey, on_line, sep: bytes, st: dict) -> None:
+    try: chunk = os.read(key.fd, 8192)
+    except BlockingIOError: return
+    except OSError: sel.unregister(key.fd); return
+    if not chunk: sel.unregister(key.fd); return
+    if key.data == "err":
+        if len(st["err"]) < MAX_CAPTURE_ERR: st["err"].extend(chunk[: MAX_CAPTURE_ERR - len(st["err"])])
+        return
+    if on_line is None:
+        if len(st["out"]) < MAX_CAPTURE_OUT: st["out"].extend(chunk[: MAX_CAPTURE_OUT - len(st["out"])])
+        return
+    st["out"].extend(chunk)
+    while (nl := st["out"].find(sep)) != -1:
+        line = bytes(st["out"][:nl]); del st["out"][: nl + 1]
+        st["abort"] = on_line(line)
+        if st["abort"] is not None: return
+    if len(st["out"]) > MAX_STREAM_LINE: st["abort"] = "git tree entry line exceeds 64 KiB limit"
+
+
+def _register_pipes(sel: selectors.BaseSelector, proc: subprocess.Popen, input_bytes: bytes | None) -> None:
+    for pipe, tag in ((proc.stdout, "out"), (proc.stderr, "err")):
+        if pipe is not None: os.set_blocking(pipe.fileno(), False); sel.register(pipe.fileno(), selectors.EVENT_READ, tag)
+    if proc.stdin is not None:
+        if input_bytes: os.set_blocking(proc.stdin.fileno(), False); sel.register(proc.stdin.fileno(), selectors.EVENT_WRITE, "in")
+        else: proc.stdin.close()
+
+
+def _finish_bounded(proc: subprocess.Popen, args: list[str], deadline: float | None, on_line, st: dict) -> subprocess.CompletedProcess:
+    if st["timed_out"] or st["abort"] is not None:
         _kill_process_group(proc); proc.wait()
-        return subprocess.CompletedProcess(args, 124 if timed_out else 1, "", "guest command timed out" if timed_out else abort_err)
+        return subprocess.CompletedProcess(args, 124 if st["timed_out"] else 1, "", "guest command timed out" if st["timed_out"] else st["abort"])
     rem = None if deadline is None else max(0.0, deadline - time.monotonic())
-    try:
-        proc.wait(timeout=rem)
+    try: proc.wait(timeout=rem)
     except subprocess.TimeoutExpired:
         _kill_process_group(proc); proc.wait()
         return subprocess.CompletedProcess(args, 124, "", "guest command timed out")
-    return subprocess.CompletedProcess(args, proc.returncode, "", err_buf.decode("utf-8", errors="replace"))
+    out_text = "" if on_line is not None else _decode_os_output(bytes(st["out"]))
+    return subprocess.CompletedProcess(args, proc.returncode, out_text, st["err"].decode("utf-8", errors="replace"))
+
+
+def _communicate_bounded(proc: subprocess.Popen, args: list[str], timeout: float | None, opts: dict) -> subprocess.CompletedProcess:
+    on_line, sep, input_bytes = opts.get("on_line"), opts.get("sep", b"\n"), opts.get("input_bytes")
+    deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+    sel = selectors.DefaultSelector()
+    _register_pipes(sel, proc, input_bytes)
+    st = {"out": bytearray(), "err": bytearray(), "off": 0, "abort": None, "timed_out": False}
+    try:
+        while sel.get_map() and st["abort"] is None:
+            rem = None if deadline is None else max(0.0, deadline - time.monotonic())
+            if rem is not None and rem <= 0: st["timed_out"] = True; break
+            events = sel.select(timeout=rem)
+            if not events and deadline is not None and time.monotonic() >= deadline: st["timed_out"] = True; break
+            for key, _ in events:
+                if key.data == "in": _pump_stdin_write(sel, key, proc, input_bytes, st)
+                else: _pump_stream_read(sel, key, on_line, sep, st)
+                if st["abort"] is not None: break
+        if on_line is not None and st["abort"] is None and not st["timed_out"] and st["out"]: st["abort"] = on_line(bytes(st["out"]))
+    finally:
+        sel.close()
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None: pipe.close()
+    return _finish_bounded(proc, args, deadline, on_line, st)
+
+
+def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: float | None, on_line, sep: bytes = b"\n") -> subprocess.CompletedProcess:
+    return _communicate_bounded(proc, args, timeout, {"on_line": on_line, "sep": sep})
 
 
 def _decode_os_output(data: bytes | str | None) -> str:
@@ -200,7 +224,7 @@ def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = 
             spawn_args, cwd=pw.pw_dir, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], start_new_session=True,
             stdin=stdin, stdout=pipe, stderr=pipe, text=False, pass_fds=(cwd_fd,) if cwd_fd is not None else (),
         )
-        if on_line is not None: return _communicate_streamed(proc, args, timeout, on_line, sep=o.get("sep", b"\n"))
+        if capture or on_line is not None: return _communicate_bounded(proc, args, timeout, o)
         try:
             out, err = proc.communicate(input=input_bytes, timeout=timeout)
             return subprocess.CompletedProcess(args, proc.returncode, _decode_os_output(out), _decode_os_output(err))
@@ -213,15 +237,10 @@ def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = 
 
 def reap_orphans_if_idle() -> None:
     with _child_lock:
-        if _active_children > 0:
-            return
+        if _active_children > 0: return
         try:
-            while True:
-                pid, _ = os.waitpid(-1, os.WNOHANG)
-                if pid <= 0:
-                    break
-        except ChildProcessError:
-            pass
+            while os.waitpid(-1, os.WNOHANG)[0] > 0: pass
+        except ChildProcessError: pass
 
 
 def render_guest_config(name: str, existing_text: str | None = None) -> str:
@@ -231,12 +250,9 @@ def render_guest_config(name: str, existing_text: str | None = None) -> str:
 def _write_managed_host_keys(marker: str, keys: list[str], owner: tuple[int, int] | None) -> None:
     tmp = marker + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(keys) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+        f.write("\n".join(keys) + "\n"); f.flush(); os.fsync(f.fileno())
     os.chmod(tmp, 0o600)
-    if owner is not None:
-        os.chown(tmp, owner[0], owner[1])
+    if owner is not None: os.chown(tmp, owner[0], owner[1])
     os.replace(tmp, marker)
 
 
@@ -341,12 +357,9 @@ def bootstrap_yori_daemon(cfg: dict, host_pub: str, yori_bin: str) -> tuple[str,
 
 
 def poweroff_vm(yori_bin: str) -> None:
-    try:
-        run_as_yori([yori_bin, "stop"])
-    except Exception:
-        pass
-    os.sync()
-    ctypes.CDLL("libc.so.6").reboot(0x4321FEDC)
+    try: run_as_yori([yori_bin, "stop"])
+    except Exception: pass
+    os.sync(); ctypes.CDLL("libc.so.6").reboot(0x4321FEDC)
 
 
 def main() -> None:
