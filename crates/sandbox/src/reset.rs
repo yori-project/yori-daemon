@@ -153,7 +153,15 @@ impl SandboxManager {
             }
         }
         if let Some(dir) = legacy_dir {
-            let legacy_key = crate::migration::discover_legacy_identity_key(&self.paths).map(|k| k.to_string());
+            let legacy_key = match crate::identity::load_legacy_dir_identity_for_reset(&dir) {
+                crate::IdentityLoad::Valid(id) => Some(id.public_key),
+                crate::IdentityLoad::Corrupt(why) if why.contains("disagrees") => {
+                    return Err(SandboxError::RecoveryRequired(format!(
+                        "{why}; inspect legacy identity files before resetting"
+                    )));
+                }
+                crate::IdentityLoad::Missing | crate::IdentityLoad::Corrupt(_) => None,
+            };
             let extra_public_keys = sweep_identities
                 .iter()
                 .map(|(_, k)| k)

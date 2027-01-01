@@ -2,10 +2,9 @@
 //! delegated directly to `yori_net::PublicKey` (D22).
 
 use crate::config::atomic_write_private;
+use crate::paths::{RegularReadError, read_regular_text_bounded};
 use crate::provider::SandboxError;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::io::Read as _;
 use std::path::Path;
 use yori_net::PublicKey;
 
@@ -51,13 +50,28 @@ pub fn load_legacy_dir_identity(dir: &Path) -> IdentityLoad {
     }
 }
 
+/// Load a legacy directory's persisted identity for reset planning/recovery:
+/// rejects conflicting valid keys while preserving a sole valid key if the
+/// sibling file is missing or corrupt.
+pub fn load_legacy_dir_identity_for_reset(dir: &Path) -> IdentityLoad {
+    match (load_persisted_identity_at(&dir.join("identity.json")), load_persisted_identity_at(&dir.join("state.json")))
+    {
+        (IdentityLoad::Valid(a), IdentityLoad::Valid(b)) if a.public_key != b.public_key => {
+            IdentityLoad::Corrupt("legacy identity.json disagrees with legacy state.json".into())
+        }
+        (IdentityLoad::Valid(id), _) | (_, IdentityLoad::Valid(id)) => IdentityLoad::Valid(id),
+        (IdentityLoad::Missing, other) => other,
+        (other, _) => other,
+    }
+}
+
 /// Load a persisted identity file non-blockingly, requiring a bounded regular
 /// file and reporting any invalid or non-regular entry as corrupt.
 pub fn load_persisted_identity_at(path: &Path) -> IdentityLoad {
-    let text = match read_regular_identity_file(path) {
+    let text = match read_regular_text_bounded(path, MAX_IDENTITY_BYTES) {
         Ok(Some(t)) => t,
         Ok(None) => return IdentityLoad::Missing,
-        Err(msg) => return IdentityLoad::Corrupt(msg),
+        Err(RegularReadError::Io(msg) | RegularReadError::Malformed(msg)) => return IdentityLoad::Corrupt(msg),
     };
     let id: PersistedSandboxIdentity = match serde_json::from_str(&text) {
         Ok(id) => id,
@@ -86,33 +100,6 @@ pub fn parse_public_key(public_key: &str) -> Result<PublicKey, SandboxError> {
     PublicKey::parse(public_key.trim()).map_err(|e| SandboxError::Config(format!("invalid sandbox public key: {e}")))
 }
 
-fn read_regular_identity_file(path: &Path) -> Result<Option<String>, String> {
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = match opts.open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("could not read {}: {e}", path.display())),
-    };
-    let meta = file.metadata().map_err(|e| format!("could not inspect {}: {e}", path.display()))?;
-    if !meta.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
-    }
-    let mut buf = Vec::new();
-    file.take(MAX_IDENTITY_BYTES + 1)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
-    if buf.len() as u64 > MAX_IDENTITY_BYTES {
-        return Err(format!("{} exceeds {MAX_IDENTITY_BYTES} bytes", path.display()));
-    }
-    String::from_utf8(buf).map(Some).map_err(|e| format!("{} is not valid UTF-8: {e}", path.display()))
-}
-
 /// Derive Yori's 16-hex-character fingerprint from a device public key.
 pub fn derive_key_fingerprint(public_key: &str) -> Result<String, SandboxError> {
     Ok(parse_public_key(public_key)?.fingerprint().hex())
@@ -121,6 +108,7 @@ pub fn derive_key_fingerprint(public_key: &str) -> Result<String, SandboxError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn sample_key() -> String {
         yori_net::DeviceKey::generate().unwrap().public().to_string()

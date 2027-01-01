@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// Current schema version of `active.json`.
 pub const ACTIVE_STATE_SCHEMA: u32 = 1;
+const MAX_ACTIVE_STATE_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -75,10 +76,7 @@ pub struct ActiveState {
     /// Set when adopting a live v0.2.x legacy supervisor in place.
     #[serde(default)]
     pub legacy_dir: Option<PathBuf>,
-    /// True only when `active.json` was written before legacy `sandbox.toml`
-    /// finished importing (e.g. `Stop` while legacy config was malformed).
-    /// Once `false`, missing `config.toml` fails closed without re-importing
-    /// obsolete legacy permissions.
+    /// True only while legacy `sandbox.toml` still needs import before fresh defaults.
     #[serde(default)]
     pub legacy_config_pending: bool,
     #[serde(default)]
@@ -116,10 +114,13 @@ impl Default for ActiveState {
 
 impl ActiveState {
     pub fn load(path: &Path) -> Result<Option<Self>, SandboxError> {
-        let text = match fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(SandboxError::Io(format!("read {}: {e}", path.display()))),
+        let Some(text) =
+            crate::paths::read_regular_text_bounded(path, MAX_ACTIVE_STATE_BYTES).map_err(|e| match e {
+                crate::paths::RegularReadError::Io(m) => SandboxError::Io(m),
+                crate::paths::RegularReadError::Malformed(m) => SandboxError::Config(m),
+            })?
+        else {
+            return Ok(None);
         };
         let state: Self = serde_json::from_str(&text)
             .map_err(|e| SandboxError::Config(format!("invalid {}: {e}", path.display())))?;
@@ -354,11 +355,11 @@ pub fn find_existing_generations(instance_root: &Path) -> Vec<u64> {
     try_find_existing_generations(instance_root).unwrap_or_default()
 }
 
-/// Generations on disk that are orphaned relative to `state`, propagating I/O errors.
+/// Generations ahead of `state`'s durable floor (or alongside a legacy instance).
 pub fn try_stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Result<Vec<u64>, SandboxError> {
     Ok(try_find_existing_generations(&paths.instance_root())?
         .into_iter()
-        .filter(|&g| state.active_generation.is_none() || state.legacy_dir.is_some() || g >= state.next_generation)
+        .filter(|&g| state.legacy_dir.is_some() || g >= state.next_generation)
         .collect())
 }
 

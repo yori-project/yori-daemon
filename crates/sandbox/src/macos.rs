@@ -173,6 +173,27 @@ impl MacOsVirtualizationProvider {
             )
         })
     }
+
+    fn stopped_state_status(&self, state: &ActiveState) -> SandboxStatus {
+        if matches!(state.intent, Some(crate::instance::LifecycleIntent::Resetting { .. })) {
+            return SandboxStatus::with_phase(
+                SandboxPhase::RecoveryRequired,
+                "previous sandbox disk reset did not finish; run Reset disk to complete recovery",
+            );
+        }
+        match crate::instance::try_stale_orphan_generations(state, &self.paths) {
+            Ok(orphans) if !orphans.is_empty() => SandboxStatus::with_phase(
+                SandboxPhase::RecoveryRequired,
+                "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely",
+            ),
+            Err(e) => SandboxStatus::error(e.to_string()),
+            Ok(_) => match inspect_effective_base_image_quick(&self.paths) {
+                ImageStatus::Ready(_) => SandboxStatus::off(),
+                ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
+                ImageStatus::Corrupt(why) => SandboxStatus::error(why),
+            },
+        }
+    }
 }
 
 impl SandboxProvider for MacOsVirtualizationProvider {
@@ -199,18 +220,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
         if let Some(status) = state.active_dir(&self.paths).and_then(|d| self.active_dir_status(&d, &state)) {
             return status;
         }
-        match crate::instance::try_stale_orphan_generations(&state, &self.paths) {
-            Ok(orphans) if !orphans.is_empty() => SandboxStatus::with_phase(
-                SandboxPhase::RecoveryRequired,
-                "sandbox metadata is behind existing generation directories on disk; run Reset disk to recover safely",
-            ),
-            Err(e) => SandboxStatus::error(e.to_string()),
-            Ok(_) => match inspect_effective_base_image_quick(&self.paths) {
-                ImageStatus::Ready(_) => SandboxStatus::off(),
-                ImageStatus::Missing(why) => SandboxStatus::image_missing(why),
-                ImageStatus::Corrupt(why) => SandboxStatus::error(why),
-            },
-        }
+        self.stopped_state_status(&state)
     }
 
     fn has_live_supervisor(&self) -> bool {

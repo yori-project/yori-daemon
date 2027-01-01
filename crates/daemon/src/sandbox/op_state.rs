@@ -60,9 +60,7 @@ fn load_missing_metadata_active(mgr: &SandboxManager, kind: OperationKind, scope
         bail!("sandbox generation changed; refresh and retry");
     }
     if kind == OperationKind::Stop {
-        // Validate any coexisting legacy directory (rejecting symlinked paths)
-        // while keeping active.json absent so missing-metadata and legacy
-        // discovery stay intact for subsequent recovery.
+        // Validate any coexisting legacy dir without creating active.json.
         let _ = yori_sandbox::instance::detect_legacy_instance_with_lock(mgr.paths())?;
         return Ok(ActiveState::default());
     }
@@ -258,11 +256,21 @@ fn reset_generation_conflict_message(orphan_only: bool, intent_gen: u64, active_
     }
 }
 
-fn load_active_disk_identity(active: &ActiveState, dir: &std::path::Path) -> yori_sandbox::IdentityLoad {
-    if active.legacy_dir.is_some() {
-        yori_sandbox::identity::load_legacy_dir_identity(dir)
+fn load_active_disk_identity_for_reset(
+    active: &ActiveState,
+    dir: &std::path::Path,
+) -> Result<Option<yori_sandbox::PersistedSandboxIdentity>> {
+    let loaded = if active.legacy_dir.is_some() {
+        yori_sandbox::identity::load_legacy_dir_identity_for_reset(dir)
     } else {
         yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json"))
+    };
+    match loaded {
+        yori_sandbox::IdentityLoad::Valid(id) => Ok(Some(id)),
+        yori_sandbox::IdentityLoad::Corrupt(why) if why.contains("disagrees") => {
+            bail!("{why}; inspect legacy identity files before resetting");
+        }
+        yori_sandbox::IdentityLoad::Missing | yori_sandbox::IdentityLoad::Corrupt(_) => Ok(None),
     }
 }
 
@@ -280,7 +288,7 @@ fn verify_active_reset_identity(
         );
     }
     let Some(dir) = active.active_dir(mgr.paths()) else { return Ok(()) };
-    let yori_sandbox::IdentityLoad::Valid(id) = load_active_disk_identity(active, &dir) else {
+    let Some(id) = load_active_disk_identity_for_reset(active, &dir)? else {
         if intent_key.is_some() && generation_has_disk_data(&dir) {
             bail!(
                 "sandbox disk identity for generation {generation} is missing or unreadable while disk data still exists; inspect active.json and run Reset disk again"
@@ -301,9 +309,7 @@ fn verify_active_reset_identity(
     Ok(())
 }
 
-/// Resolve the primary identity key for resetting `active`, distinguishing a
-/// missing/unparseable disk identity from a valid disk identity that disagrees
-/// with `active.json` (which must fail closed before reserving a reset).
+/// Resolve primary reset key; fail closed on conflicting legacy or disk identities.
 pub(super) fn resolve_primary_reset_key(
     active: &ActiveState,
     paths: &yori_sandbox::SandboxPaths,
@@ -314,7 +320,7 @@ pub(super) fn resolve_primary_reset_key(
         .and_then(|k| yori_sandbox::parse_public_key(k).ok())
         .map(|k| k.to_string());
     let Some(dir) = active.active_dir(paths) else { return Ok(enrolled) };
-    let yori_sandbox::IdentityLoad::Valid(id) = load_active_disk_identity(active, &dir) else { return Ok(enrolled) };
+    let Some(id) = load_active_disk_identity_for_reset(active, &dir)? else { return Ok(enrolled) };
     if active.legacy_dir.is_none() && active.active_generation.is_some_and(|g| id.generation != g) {
         bail!(
             "sandbox disk identity generation {} disagrees with active generation {:?}; inspect active.json before resetting",

@@ -26,7 +26,13 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
     let legacy_config_pending = yori_sandbox::instance::has_pending_legacy_config(mgr.paths()).unwrap_or(true);
     let sweep_identities = collect_verified_sweep_identities(mgr, &gens)?;
     if let Some(legacy_dir) = yori_sandbox::instance::detect_legacy_instance_with_lock(mgr.paths())? {
-        let legacy_key = yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()).map(|k| k.to_string());
+        let legacy_key = match yori_sandbox::identity::load_legacy_dir_identity_for_reset(&legacy_dir) {
+            yori_sandbox::IdentityLoad::Valid(id) => Some(id.public_key),
+            yori_sandbox::IdentityLoad::Corrupt(why) if why.contains("disagrees") => {
+                bail!("{why}; inspect legacy identity files before resetting");
+            }
+            yori_sandbox::IdentityLoad::Missing | yori_sandbox::IdentityLoad::Corrupt(_) => None,
+        };
         let extra_public_keys: Vec<String> = sweep_identities
             .iter()
             .map(|(_, k)| k)

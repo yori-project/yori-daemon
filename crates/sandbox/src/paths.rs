@@ -150,33 +150,20 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Atomically write a private file (`0600` on Unix) via sibling temp file + rename.
+/// Atomically write a private file (`0600` on Unix) via an exclusively created
+/// sibling temp file + rename so pre-existing symlinks or broader-mode files
+/// are never truncated or reused.
 pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), SandboxError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| SandboxError::Io(format!("create dir {}: {e}", parent.display())))?;
     }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| SandboxError::Io(format!("write {}: {e}", tmp.display())))?;
-        f.write_all(bytes).and_then(|()| f.sync_all()).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            SandboxError::Io(format!("sync {}: {e}", tmp.display()))
-        })?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(&tmp, bytes).map_err(|e| SandboxError::Io(format!("write {}: {e}", tmp.display())))?;
-    }
+    let (tmp, mut f) = create_private_sibling_temp(path)?;
+    use std::io::Write;
+    f.write_all(bytes).and_then(|()| f.sync_all()).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        SandboxError::Io(format!("sync {}: {e}", tmp.display()))
+    })?;
+    drop(f);
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         SandboxError::Io(format!("rename to {}: {e}", path.display()))
@@ -185,6 +172,66 @@ pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), Sand
         sync_dir(parent)?;
     }
     Ok(())
+}
+
+fn create_private_sibling_temp(path: &Path) -> Result<(PathBuf, fs::File), SandboxError> {
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("tmp.{pid}.{seq}"));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(SandboxError::Io(format!("create {}: {e}", tmp.display()))),
+        }
+    }
+    Err(SandboxError::Io(format!("could not allocate unique temp file for {}", path.display())))
+}
+
+/// Failure category when reading a bounded regular UTF-8 metadata file.
+pub(crate) enum RegularReadError {
+    Io(String),
+    Malformed(String),
+}
+
+/// Non-blockingly read a regular UTF-8 file up to `max_bytes`, returning
+/// `Ok(None)` when absent and rejecting FIFOs, non-regular entries, and
+/// oversized files without blocking startup.
+pub(crate) fn read_regular_text_bounded(path: &Path, max_bytes: u64) -> Result<Option<String>, RegularReadError> {
+    use std::io::Read as _;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = match opts.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(RegularReadError::Io(format!("read {}: {e}", path.display()))),
+    };
+    let meta = file.metadata().map_err(|e| RegularReadError::Io(format!("inspect {}: {e}", path.display())))?;
+    if !meta.is_file() {
+        return Err(RegularReadError::Malformed(format!("{} is not a regular file", path.display())));
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| RegularReadError::Io(format!("read {}: {e}", path.display())))?;
+    if buf.len() as u64 > max_bytes {
+        return Err(RegularReadError::Malformed(format!("{} exceeds {max_bytes} bytes", path.display())));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|e| RegularReadError::Malformed(format!("{} is not valid UTF-8: {e}", path.display())))
 }
 
 /// Sync parent directory metadata after atomic rename so durable state reaches disk.

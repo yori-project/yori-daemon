@@ -15,8 +15,7 @@ def _parse_ls_tree_record(raw: bytes | str) -> tuple[int, bytes] | None:
         return None
     meta_b, path_b = data.split(b"\t", 1)
     meta = meta_b.split()
-    size = int(meta[3]) if len(meta) >= 4 and meta[3].isdigit() else 0
-    return size, path_b
+    return (int(meta[3]) if len(meta) >= 4 and meta[3].isdigit() else 0), path_b
 
 
 def _git_tree_bytes(
@@ -113,19 +112,12 @@ def _is_fsize_error(res) -> bool:
 
 
 def _checkout_batch_error(res) -> str:
-    if _is_fsize_error(res):
-        return "expanded git checkout exceeds 2 GiB limit"
-    return clone_base._safe_text(res.stderr) or "git checkout failed"
+    return "expanded git checkout exceeds 2 GiB limit" if _is_fsize_error(res) else (clone_base._safe_text(res.stderr) or "git checkout failed")
 
 
 def _run_checkout_index(staging_fd: int, batch: list[bytes], run_as_yori: Callable, fsize_limit: int, dl: float):
     opts = {"cwd_fd": staging_fd, "input_bytes": b"\x00".join(batch) + b"\x00", "fsize_limit": max(0, fsize_limit)}
-    return clone_base._run_bounded(
-        run_as_yori,
-        ["git", "-c", "core.hooksPath=/dev/null", "-C", "project", "checkout-index", "--stdin", "-z", "-f"],
-        dl,
-        opts,
-    )
+    return clone_base._run_bounded(run_as_yori, ["git", "-c", "core.hooksPath=/dev/null", "-C", "project", "checkout-index", "--stdin", "-z", "-f"], dl, opts)
 
 
 def _materialize_one_by_one(fds: tuple[int, int], batch: list[bytes], run_as_yori: Callable, used: int, limit_dl: tuple[int, float]) -> tuple[int, str | None]:
@@ -226,7 +218,7 @@ _REF_BATCH_SIZE = 32
 _MIN_LOOSE_REF_BYTES = 41
 
 
-def _build_branch_updates(refs_stdout: bytes | str | None, heads_stdout: bytes | str | None) -> list[bytes]:
+def _build_branch_updates(refs_stdout: bytes | str | None, heads_stdout: bytes | str | None) -> list[tuple[bytes, bytes]]:
     existing = {r for r in clone_base._raw_output(heads_stdout).split(b"\n") if r}
     updates = []
     for rec in clone_base._raw_output(refs_stdout).split(b"\n"):
@@ -234,7 +226,7 @@ def _build_branch_updates(refs_stdout: bytes | str | None, heads_stdout: bytes |
             continue
         oid, branch = rec.split(b" ", 1)
         if branch and branch != b"HEAD" and branch not in existing:
-            updates.append(b"create refs/heads/" + branch + b"\x00" + oid + b"\x00")
+            updates.append((branch, b"create refs/heads/" + branch + b"\x00" + oid + b"\x00"))
     return updates
 
 
@@ -264,31 +256,65 @@ def _restore_head_ref(staging_fd: int, run_as_yori: Callable, dl: float, head_re
 
 def _apply_branch_chunk(staging_fd: int, run_as_yori: Callable, dl: float, chunk: list[bytes], fsize_limit: int) -> str | None:
     opts = {"cwd_fd": staging_fd, "input_bytes": b"".join(chunk), "fsize_limit": max(0, fsize_limit)}
-    upd = clone_base._run_bounded(
-        run_as_yori,
-        ["git", "-c", "core.logAllRefUpdates=false", "-C", "project", "update-ref", "--stdin", "-z"],
-        dl,
-        opts,
-    )
+    upd = clone_base._run_bounded(run_as_yori, ["git", "-c", "core.logAllRefUpdates=false", "-C", "project", "update-ref", "--stdin", "-z"], dl, opts)
     if upd.returncode == 0:
         return None
-    if _is_fsize_error(upd):
-        return "expanded git checkout exceeds 2 GiB limit"
-    return clone_base._safe_text(upd.stderr) or "git branch restore failed"
+    return "expanded git checkout exceeds 2 GiB limit" if _is_fsize_error(upd) else (clone_base._safe_text(upd.stderr) or "git branch restore failed")
 
 
-def _apply_branch_updates(staging_fd: int, run_as_yori: Callable, records: list[bytes], used: int, limit_dl: tuple[int, float]) -> str | None:
+def _file_size_at(staging_fd: int, rel_path: str) -> int:
+    try:
+        return max(0, os.lstat(rel_path, dir_fd=staging_fd).st_size)
+    except OSError:
+        return 0
+
+
+def _git_ref_store_bytes(staging_fd: int, limit: int) -> int | None:
+    total = _file_size_at(staging_fd, "project/.git/packed-refs")
+    for sub in ("project/.git/refs", "project/.git/reftable"):
+        if total > limit:
+            return None
+        try:
+            os.lstat(sub, dir_fd=staging_fd)
+        except OSError:
+            continue
+        sz = clone_base._dir_size_at(staging_fd, sub, limit - total)
+        if sz is None:
+            return None
+        total += sz
+    return None if total > limit else total
+
+
+def _measure_branch_chunk(staging_fd: int, branches: list[bytes], used: int, packed_prev: int, base_limit: tuple[int, int]) -> tuple[int | None, int]:
+    base_non_refs, max_expanded = base_limit
+    delta, missing = 0, False
+    for branch in branches:
+        try:
+            delta += max(_MIN_LOOSE_REF_BYTES, os.lstat(f"project/.git/refs/heads/{os.fsdecode(branch)}", dir_fd=staging_fd).st_size)
+        except OSError:
+            missing = True
+    packed_now = _file_size_at(staging_fd, "project/.git/packed-refs")
+    if missing:
+        refs_now = _git_ref_store_bytes(staging_fd, max_expanded - base_non_refs)
+        return (None if refs_now is None else base_non_refs + refs_now), packed_now
+    next_used = used + delta + max(0, packed_now - packed_prev)
+    return (None if next_used > max_expanded else next_used), packed_now
+
+
+def _apply_branch_updates(staging_fd: int, run_as_yori: Callable, records: list[tuple[bytes, bytes]], used: int, limit_dl: tuple[int, float]) -> str | None:
     max_expanded, dl = limit_dl
-    if len(records) * _MIN_LOOSE_REF_BYTES > max_expanded - used:
+    refs_base = _git_ref_store_bytes(staging_fd, max_expanded)
+    if refs_base is None or len(records) * _MIN_LOOSE_REF_BYTES > max_expanded - used:
         return "expanded git checkout exceeds 2 GiB limit"
+    base_non_refs, packed_prev = max(0, used - refs_base), _file_size_at(staging_fd, "project/.git/packed-refs")
     for start in range(0, len(records), _REF_BATCH_SIZE):
         chunk = records[start : start + _REF_BATCH_SIZE]
         remaining = max_expanded - used
         if len(chunk) * _MIN_LOOSE_REF_BYTES > remaining:
             return "expanded git checkout exceeds 2 GiB limit"
-        if err := _apply_branch_chunk(staging_fd, run_as_yori, dl, chunk, remaining // len(chunk)):
+        if err := _apply_branch_chunk(staging_fd, run_as_yori, dl, [c for _, c in chunk], remaining // len(chunk)):
             return err
-        used = clone_base._dir_size_at(staging_fd, "project", max_expanded)
+        used, packed_prev = _measure_branch_chunk(staging_fd, [b for b, _ in chunk], used, packed_prev, (base_non_refs, max_expanded))
         if used is None:
             return "expanded git checkout exceeds 2 GiB limit"
     return None

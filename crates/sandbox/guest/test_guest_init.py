@@ -764,6 +764,25 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertLessEqual(max_seen, 65_000, f"ref restoration wrote {max_seen} bytes (> 65000 budget)")
             self.assertFalse(os.path.exists(dest))
 
+            # Branch restoration must not rescan the entire project tree for each 32-branch batch.
+            from unittest import mock
+            import yori_sandbox_clone as clone_mod
+
+            full_scans = []
+            orig_dir_size = clone_mod._dir_size_at
+
+            def spy_dir_size(parent_fd, name, limit):
+                if name == "project":
+                    full_scans.append(name)
+                return orig_dir_size(parent_fd, name, limit)
+
+            ok_dest = os.path.join(tmp, "out-ok")
+            with mock.patch.object(clone_mod, "_dir_size_at", side_effect=spy_dir_size):
+                ok_res = vsock._clone_git_bundle(bundle, ok_dest, _run_local_cmd, opts=vsock.CloneOptions(max_expanded=500_000))
+            self.assertTrue(ok_res["ok"], ok_res)
+            # Only the fixed checkout/pre-branch/final verification scans should inspect all of `project`, not 13+ batch rescans.
+            self.assertLessEqual(len(full_scans), 5, f"unexpected per-batch full project rescans: {len(full_scans)}")
+
     def test_git_checkout_enforces_aggregate_write_budget_across_expanding_files(self):
         import subprocess
 

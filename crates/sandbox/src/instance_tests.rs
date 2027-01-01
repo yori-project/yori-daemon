@@ -387,3 +387,60 @@ fn load_rejects_exhausted_u64_max_counters() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn active_state_load_rejects_fifo_and_oversized_and_atomic_write_is_exclusive() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = std::env::temp_dir().join(format!("yori-sb-active-bound-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let fifo = root.join("active.json");
+    let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    assert!(matches!(ActiveState::load(&fifo), Err(SandboxError::Config(m)) if m.contains("regular file")));
+
+    let big = root.join("big-active.json");
+    fs::write(&big, vec![b' '; 70 * 1024]).unwrap();
+    assert!(matches!(ActiveState::load(&big), Err(SandboxError::Config(m)) if m.contains("exceeds")));
+
+    // Pre-existing sibling symlink at colliding temp paths must never be followed or truncated.
+    let victim = root.join("victim.txt");
+    fs::write(&victim, b"untouched").unwrap();
+    let target = root.join("state.json");
+    let pid = std::process::id();
+    for seq in 0..8 {
+        let _ = std::os::unix::fs::symlink(&victim, target.with_extension(format!("tmp.{pid}.{seq}")));
+    }
+    atomic_write_private(&target, b"{\"ok\":true}").unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), b"untouched");
+    assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn preserved_older_generation_below_floor_allows_fresh_start_after_scoped_reset() {
+    let root = std::env::temp_dir().join(format!("yori-sb-preserved-start-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    fs::create_dir_all(&gen1).unwrap();
+    fs::write(gen1.join("disk.img"), b"preserved-gen1").unwrap();
+    // After a scoped reset of gen-2, active_generation is None and next_generation is 3.
+    let mut state = ActiveState { active_generation: None, next_generation: 3, ..Default::default() };
+    state.save(&paths.active_state_file()).unwrap();
+
+    assert!(try_stale_orphan_generations(&state, &paths).unwrap().is_empty());
+    validate_startable_state(&state, &paths).expect("preserved gen-1 below next_generation=3 must not block Start");
+    let (new_gen, new_dir) = state.prepare_starting_generation(&paths).unwrap();
+    assert_eq!(new_gen, 3);
+    assert_eq!(new_dir, paths.generation_dir(3));
+    assert!(gen1.join("disk.img").is_file(), "fresh start must preserve gen-1");
+
+    // A generation at or above next_generation is still flagged as stale metadata.
+    fs::create_dir_all(paths.generation_dir(4)).unwrap();
+    let stale = ActiveState { active_generation: None, next_generation: 4, ..Default::default() };
+    assert_eq!(try_stale_orphan_generations(&stale, &paths).unwrap(), vec![4]);
+    assert!(matches!(validate_startable_state(&stale, &paths), Err(SandboxError::RecoveryRequired(_))));
+    let _ = fs::remove_dir_all(&root);
+}

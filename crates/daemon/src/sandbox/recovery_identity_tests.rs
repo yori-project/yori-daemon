@@ -504,3 +504,55 @@ async fn resolving_active_host_grant_retries_adoption_even_when_orphan_grant_rem
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn conflicting_legacy_identity_files_block_reset_reservation_and_recovery_replay() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-leg-conflict-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (yori_home, app_home) = (root.join("yori"), root.join("app"));
+    let legacy = app_home.join("sandbox/default");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(legacy.join("disk.img"), b"legacy-disk").unwrap();
+    let (key_a, key_b) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    write_test_identity(&legacy.join("identity.json"), 1, &key_a);
+    write_test_identity(&legacy.join("state.json"), 1, &key_b);
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home, Some(app_home), None, Some(root.clone()), None);
+    let mgr = yori_sandbox::SandboxManager::with_provider(
+        paths.clone(),
+        Box::new(super::super::reset_state_tests::StubSupportedProvider),
+    );
+    // Active adopted legacy instance without enrolled_public_key must reject both planning and recovery.
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        legacy_dir: Some(legacy.clone()),
+        enrolled_public_key: None,
+        intent: Some(yori_sandbox::LifecycleIntent::Resetting {
+            generation: 1,
+            public_key: None,
+            extra_public_keys: Vec::new(),
+            sweep_generations: Vec::new(),
+            sweep_identities: Vec::new(),
+            orphan_only: false,
+        }),
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+    let plan_err = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::for_generation(Some(1)))
+        .err()
+        .expect("conflicting legacy identity files must block reset preflight");
+    assert!(plan_err.to_string().contains("disagrees"), "unexpected error: {plan_err}");
+    let rec_err = super::validate_reset_recovery_target(&mgr, &active)
+        .expect_err("conflicting legacy identity files must block reset recovery replay");
+    assert!(rec_err.to_string().contains("disagrees"), "unexpected error: {rec_err}");
+
+    // Missing active.json synthetic recovery must also reject conflicting legacy identity files.
+    std::fs::remove_file(paths.active_state_file()).unwrap();
+    let gen2 = paths.generation_dir(2);
+    std::fs::create_dir_all(&gen2).unwrap();
+    let syn_err = super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations())
+        .err()
+        .expect("missing-metadata reset must reject conflicting legacy identity files");
+    assert!(syn_err.to_string().contains("disagrees"), "unexpected error: {syn_err}");
+    let _ = std::fs::remove_dir_all(&root);
+}
