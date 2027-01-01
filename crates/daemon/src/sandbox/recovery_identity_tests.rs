@@ -1259,6 +1259,7 @@ async fn observer_refresh_while_busy_keeps_inflight_operation_until_finish() {
         config: yori_sandbox::SandboxConfig::default(),
         problems: Vec::new(),
         live: yori_sandbox::SandboxStatus::off(),
+        live_policy: None,
         identity: yori_sandbox::IdentityLoad::Missing,
     };
     daemon.apply_refreshed_state(loaded, None, None);
@@ -1315,5 +1316,67 @@ fn scoped_reset_rejects_key_shared_with_preserved_generation() {
         .expect("scoped reset sharing a key with preserved gen-1 must fail");
     assert!(err.to_string().contains("shared with a preserved generation"), "unexpected error: {err}");
     assert!(super::super::reset_state::plan_reset_intent(&mgr, super::ActionScope::all_generations()).is_ok());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn failed_auth_preserves_live_policy_while_hiding_unverified_identity() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-authfail-policy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let live_mount = yori_sandbox::MountSpec::new(root.join("host-proj"), "host-proj".into());
+    let ep = yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: Some(yori_sandbox::NetworkMode::Full),
+        pid: 4242,
+        effective_cpus: Some(6),
+        effective_memory_mib: Some(8192),
+        target_memory_mib: Some(4096),
+        effective_mounts: Some(vec![live_mount.clone()]),
+    };
+    let ep_key = super::super::observer::endpoint_auth_key(1, &ep);
+    let (cfg_rev, life_rev) = {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.supported = true;
+        s.auth_failed_endpoint = Some(ep_key);
+        s.auth_failure = Some((yori_sandbox::SandboxPhase::IdentityMismatch, "host key refused".into()));
+        (s.config_rev, s.lifecycle_rev)
+    };
+    let loaded = super::super::observer::LoadedSandboxState {
+        config_rev: cfg_rev,
+        lifecycle_rev: life_rev,
+        refresh_seq: 1,
+        active: yori_sandbox::ActiveState { active_generation: Some(1), ..Default::default() },
+        config: yori_sandbox::SandboxConfig::default(),
+        problems: Vec::new(),
+        live: yori_sandbox::SandboxStatus {
+            phase: yori_sandbox::SandboxPhase::Running,
+            detail: None,
+            endpoint: Some(ep.clone()),
+            restart_needed: false,
+            spawned_new: false,
+        },
+        live_policy: Some(super::super::convert::LiveVmPolicy::from_endpoint(&ep)),
+        identity: yori_sandbox::IdentityLoad::Missing,
+    };
+    assert!(daemon.apply_refreshed_state(loaded, None, None).is_none());
+    let snap = daemon.sandbox_snapshot();
+    assert_eq!(snap.phase, yori_proto::sandbox::Phase::IdentityMismatch);
+    assert!(snap.udp_addr.is_empty(), "unverified udp_addr must stay hidden");
+    assert!(snap.verified_public_key.is_empty());
+    assert!(snap.verified_fingerprint.is_empty());
+    assert_eq!(snap.effective_network, Some(yori_proto::sandbox::NetworkMode::Full));
+    assert_eq!(snap.effective_cpus, 6);
+    assert_eq!(snap.effective_memory_mib, 8192);
+    assert_eq!(snap.target_memory_mib, Some(4096));
+    let mounts = snap.effective_mounts.expect("live RW mounts must remain visible on auth failure");
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].guest_name, "host-proj");
     let _ = std::fs::remove_dir_all(&root);
 }

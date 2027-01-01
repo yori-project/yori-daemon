@@ -309,6 +309,7 @@ fn loaded_running_state(
             restart_needed: false,
             spawned_new: false,
         },
+        live_policy: None,
         identity: yori_sandbox::IdentityLoad::Missing,
     }
 }

@@ -301,6 +301,19 @@ fn clone_requires_guest_protocol_v2_even_on_v2_supervisor() {
     assert_eq!(reply.endpoint().unwrap().public_key, key.to_string(), "endpoint must canonicalize valid keys");
     crate::macos_runtime::verify_live_clone_reply(&reply, &state, &target, &persisted)
         .expect("guest_protocol 2 with uppercase key must normalize and pass");
+
+    let mut stopping = reply.clone();
+    stopping.phase = "stopping".into();
+    let err = crate::macos_runtime::verify_live_clone_reply(&stopping, &state, &target, &persisted)
+        .expect_err("stopping supervisor must be rejected before clone transfer");
+    assert!(err.to_string().contains("no longer running"), "unexpected error: {err}");
+
+    let mut failed = reply.clone();
+    failed.ok = false;
+    failed.phase = "error".into();
+    let err = crate::macos_runtime::verify_live_clone_reply(&failed, &state, &target, &persisted)
+        .expect_err("errored supervisor must be rejected before clone transfer");
+    assert!(err.to_string().contains("no longer running"), "unexpected error: {err}");
 }
 
 #[cfg(unix)]

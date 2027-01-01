@@ -11,7 +11,6 @@ use crate::image::{
 };
 pub(crate) use crate::image_publish::{ImageCacheLock, acquire_image_cache_lock, recover_interrupted_image_publish};
 use crate::image_publish::{create_unique_staging_dir, ensure_safe_image_target, publish_staging_dir};
-use crate::mounts::is_safe_guest_name;
 use crate::provider::{SandboxError, SandboxProgress};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -157,11 +156,7 @@ pub(crate) fn parse_and_validate_manifest(
             manifest.version
         )));
     }
-    for name in [&manifest.kernel, &manifest.initrd, &manifest.rootfs] {
-        if !is_safe_guest_name(name) {
-            return Err(SandboxError::ImageCorrupt(format!("unsafe manifest file name '{name}'")));
-        }
-    }
+    crate::image::validate_manifest_filenames(&manifest).map_err(SandboxError::ImageCorrupt)?;
     Ok(manifest)
 }
 

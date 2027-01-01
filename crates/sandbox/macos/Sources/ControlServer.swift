@@ -178,28 +178,15 @@ final class ControlServer: @unchecked Sendable {
                 )
             }
             let current = state.statusResponse()
+            guard current.ok && current.phase == "running" else {
+                return cloneErrorResponse(from: current, error: "sandbox VM is not running; refusing clone")
+            }
             if let wantGen = req.expected_generation, let liveGen = current.generation, wantGen != liveGen {
-                return ControlResponse(
-                    ok: false, protocol_version: current.protocol_version, guest_protocol: current.guest_protocol, generation: current.generation,
-                    phase: current.phase, error: "sandbox generation mismatch; refusing clone",
-                    pubkey: current.pubkey, fingerprint: current.fingerprint, udp_port: current.udp_port,
-                    network: current.network, pid: current.pid, config_hash: current.config_hash,
-                    guest_path: nil, method: nil,
-                    effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
-                    target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts
-                )
+                return cloneErrorResponse(from: current, error: "sandbox generation mismatch; refusing clone")
             }
             if let wantKey = req.expected_pubkey?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
                current.pubkey != wantKey {
-                return ControlResponse(
-                    ok: false, protocol_version: current.protocol_version, guest_protocol: current.guest_protocol, generation: current.generation,
-                    phase: current.phase, error: "sandbox public key mismatch; refusing clone",
-                    pubkey: current.pubkey, fingerprint: current.fingerprint, udp_port: current.udp_port,
-                    network: current.network, pid: current.pid, config_hash: current.config_hash,
-                    guest_path: nil, method: nil,
-                    effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
-                    target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts
-                )
+                return cloneErrorResponse(from: current, error: "sandbox public key mismatch; refusing clone")
             }
             let reply = onClone(CloneSpec(
                 projectName: name,
@@ -225,5 +212,17 @@ final class ControlServer: @unchecked Sendable {
                 effective_cpus: nil, effective_memory_mib: nil, target_memory_mib: nil, effective_mounts: nil
             )
         }
+    }
+
+    private func cloneErrorResponse(from current: ControlResponse, error: String) -> ControlResponse {
+        return ControlResponse(
+            ok: false, protocol_version: current.protocol_version, guest_protocol: current.guest_protocol,
+            generation: current.generation, phase: current.phase, error: error,
+            pubkey: current.pubkey, fingerprint: current.fingerprint, udp_port: current.udp_port,
+            network: current.network, pid: current.pid, config_hash: current.config_hash,
+            guest_path: nil, method: nil,
+            effective_cpus: current.effective_cpus, effective_memory_mib: current.effective_memory_mib,
+            target_memory_mib: current.target_memory_mib, effective_mounts: current.effective_mounts
+        )
     }
 }

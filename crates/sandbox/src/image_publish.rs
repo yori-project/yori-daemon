@@ -3,9 +3,9 @@
 use crate::config::SandboxPaths;
 use crate::download::download_signed_image_locked;
 use crate::image::{
-    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, VerifiedImageSnapshot, VerifiedImageStatus,
-    allow_unsigned_dev_images, base_image_is_current, base_image_supports_balloon_telemetry,
-    inspect_base_image_verified,
+    BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, INITRD_IMAGE_FILE, KERNEL_IMAGE_FILE,
+    ROOTFS_IMAGE_FILE, VerifiedImageSnapshot, VerifiedImageStatus, allow_unsigned_dev_images, base_image_is_current,
+    base_image_supports_balloon_telemetry, inspect_base_image_verified,
 };
 #[cfg(test)]
 pub(crate) use crate::image_lock::acquire_image_cache_lock_with_timeout;
@@ -192,7 +192,6 @@ fn expected_staging_owner(image_dir: &Path) -> String {
     let name = image_dir.file_name().and_then(|n| n.to_str()).unwrap_or("image");
     format!("yori-image-target:{name}\n")
 }
-
 /// Verify `dir` is a regular directory containing only known Yori image files.
 pub(crate) fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxError> {
     ensure_known_image_files(image_dir, false)
@@ -226,8 +225,9 @@ fn ensure_known_image_files(dir: &Path, allow_staging_marker: bool) -> Result<()
 }
 
 fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_owner_markers: bool) -> bool {
-    const KNOWN: [&str; 5] = [IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, "vmlinux", "initrd.img", "rootfs.img"];
-    KNOWN.iter().any(|k| name == *k)
+    [IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, KERNEL_IMAGE_FILE, INITRD_IMAGE_FILE, ROOTFS_IMAGE_FILE]
+        .iter()
+        .any(|k| name == *k)
         || (allow_owner_markers && (name == STAGING_OWNER_MARKER || name == BACKUP_OWNER_MARKER))
 }
 

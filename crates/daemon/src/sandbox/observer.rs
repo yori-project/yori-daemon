@@ -71,7 +71,7 @@ impl Daemon {
         {
             let before = self.sandbox_snapshot();
             self.refresh_sandbox_from(&mgr).await;
-            if !same_snapshot(&before, &self.sandbox_snapshot()) {
+            if !super::convert::same_snapshot(&before, &self.sandbox_snapshot()) {
                 self.sandbox.tell();
             }
         }
@@ -175,13 +175,22 @@ impl Daemon {
             };
             let (config, problems) = m.load_config_fast();
             let mut live = m.status();
+            let live_policy = live.endpoint.as_ref().map(super::convert::LiveVmPolicy::from_endpoint);
             if let Some(why) = recovery_err {
-                live.phase = SandboxPhase::RecoveryRequired;
-                live.detail = Some(why);
-                live.endpoint = None;
+                (live.phase, live.detail, live.endpoint) = (SandboxPhase::RecoveryRequired, Some(why), None);
             }
             let identity = active.load_identity(m.paths());
-            LoadedSandboxState { config_rev, lifecycle_rev, refresh_seq, active, config, problems, live, identity }
+            LoadedSandboxState {
+                config_rev,
+                lifecycle_rev,
+                refresh_seq,
+                active,
+                config,
+                problems,
+                live,
+                live_policy,
+                identity,
+            }
         })
         .await;
         let Ok(loaded) = loaded else { return None };
@@ -203,25 +212,25 @@ impl Daemon {
 
     pub(super) fn apply_refreshed_state(
         &self,
-        loaded: LoadedSandboxState,
+        mut loaded: LoadedSandboxState,
         current_host_key: Option<yori_net::PublicKey>,
         trust_matches_key: Option<yori_net::PublicKey>,
     ) -> Option<(u64, SandboxEndpoint)> {
-        let LoadedSandboxState { config_rev, lifecycle_rev, refresh_seq, active, config, problems, mut live, identity } =
-            loaded;
         let mut s = self.sandbox.state.lock().unwrap();
-        if s.config_rev != config_rev || s.lifecycle_rev != lifecycle_rev || refresh_seq < s.applied_refresh_seq {
+        if s.config_rev != loaded.config_rev
+            || s.lifecycle_rev != loaded.lifecycle_rev
+            || loaded.refresh_seq < s.applied_refresh_seq
+        {
             return None;
         }
-        s.applied_refresh_seq = refresh_seq;
-        if s.mount_problems_mounts != config.mounts {
+        s.applied_refresh_seq = loaded.refresh_seq;
+        if s.mount_problems_mounts != loaded.config.mounts {
             s.mount_problems.clear();
-            s.mount_problems_mounts = config.mounts.clone();
+            s.mount_problems_mounts = loaded.config.mounts.clone();
         }
-        s.config = config;
-        s.problems = problems;
-        let active_gen = active.active_generation.unwrap_or(1);
-        merge_refreshed_active(&mut s, active);
+        (s.config, s.problems) = (loaded.config, loaded.problems);
+        let active_gen = loaded.active.active_generation.unwrap_or(1);
+        merge_refreshed_active(&mut s, loaded.active);
 
         let trust_matches = s
             .authenticated
@@ -230,19 +239,22 @@ impl Daemon {
         if !trust_matches {
             s.authenticated = None;
         }
-        let adopt = reconcile_live_phase(&mut s, &mut live, active_gen);
-        let persisted = match identity {
+        let adopt = reconcile_live_phase(&mut s, &mut loaded.live, active_gen);
+        let persisted = match loaded.identity {
             IdentityLoad::Valid(id) => Some(id),
             IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
         };
-        s.verified = if live.phase == SandboxPhase::Running {
+        s.verified = if loaded.live.phase == SandboxPhase::Running {
             s.authenticated.as_ref().map(|a| (a.public_key.to_string(), a.public_key.fingerprint().hex()))
-        } else if live.phase == SandboxPhase::IdentityMismatch {
+        } else if loaded.live.phase == SandboxPhase::IdentityMismatch {
             None
         } else {
             persisted.map(|id| (id.public_key, id.fingerprint))
         };
-        s.live = live;
+        s.live_policy = loaded
+            .live_policy
+            .or_else(|| loaded.live.endpoint.as_ref().map(super::convert::LiveVmPolicy::from_endpoint));
+        s.live = loaded.live;
         adopt
     }
 }
@@ -267,7 +279,6 @@ async fn run_supervisor_observer_loop(me: std::sync::Weak<Daemon>, my_id: u64) {
         daemon.poll_supervisor_once(tick_count).await;
     }
 }
-
 pub(super) struct LoadedSandboxState {
     pub(super) config_rev: u64,
     pub(super) lifecycle_rev: u64,
@@ -276,13 +287,11 @@ pub(super) struct LoadedSandboxState {
     pub(super) config: SandboxConfig,
     pub(super) problems: Vec<String>,
     pub(super) live: SandboxStatus,
+    pub(super) live_policy: Option<super::convert::LiveVmPolicy>,
     pub(super) identity: IdentityLoad,
 }
-
 fn merge_refreshed_active(s: &mut SandboxRuntime, mut active: ActiveState) {
     if s.busy {
-        // Keep the in-flight operation and previous outcome visible until
-        // `finish_sandbox_operation` publishes completion and clears `busy` atomically.
         active.active_operation = s.active.active_operation;
         active.last_operation = s.active.last_operation.clone();
     } else {
@@ -322,10 +331,9 @@ fn reconcile_live_phase(
         return None;
     }
     if matches!(s.active.intent, Some(LifecycleIntent::Resetting { .. })) {
-        s.authenticated = None;
-        live.phase = SandboxPhase::RecoveryRequired;
-        live.detail = Some("previous sandbox reset did not complete; run Reset disk again".into());
-        live.endpoint = None;
+        let detail = "previous sandbox reset did not complete; run Reset disk again".into();
+        (s.authenticated, live.phase, live.detail, live.endpoint) =
+            (None, SandboxPhase::RecoveryRequired, Some(detail), None);
         return None;
     }
     if live.phase != SandboxPhase::Running {
@@ -352,13 +360,11 @@ fn reconcile_live_phase(
 }
 
 fn reconcile_non_running_phase(s: &mut SandboxRuntime, live: &mut SandboxStatus) {
-    s.authenticated = None;
-    s.auth_failed_endpoint = None;
+    (s.authenticated, s.auth_failed_endpoint) = (None, None);
     if live.phase == SandboxPhase::Off
         && let Some((SandboxPhase::IdentityMismatch, why)) = &s.auth_failure
     {
-        live.phase = SandboxPhase::IdentityMismatch;
-        live.detail = Some(why.clone());
+        (live.phase, live.detail) = (SandboxPhase::IdentityMismatch, Some(why.clone()));
     }
 }
 
@@ -386,12 +392,6 @@ pub(super) fn needs_background_adoption_state(s: &SandboxRuntime) -> bool {
                     s.live.phase,
                     SandboxPhase::Starting | SandboxPhase::Authenticating | SandboxPhase::SupervisorUnreachable
                 )))
-}
-
-pub(super) fn same_snapshot(a: &yori_proto::sandbox::State, b: &yori_proto::sandbox::State) -> bool {
-    let (mut a_cmp, mut b_cmp) = (a.clone(), b.clone());
-    (a_cmp.state_rev, b_cmp.state_rev) = (0, 0);
-    a_cmp == b_cmp
 }
 
 pub(super) fn endpoint_auth_key(generation: u64, ep: &SandboxEndpoint) -> String {

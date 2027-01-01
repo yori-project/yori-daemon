@@ -186,12 +186,36 @@ pub(super) fn proto_outcome(outcome: &OperationOutcome) -> proto::OperationOutco
     }
 }
 
+/// Supervisor-reported live policy and resource telemetry preserved even when
+/// an unauthenticated or recovery-blocked endpoint's connection identity is hidden.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct LiveVmPolicy {
+    pub network: Option<NetworkMode>,
+    pub effective_cpus: Option<u32>,
+    pub effective_memory_mib: Option<u64>,
+    pub target_memory_mib: Option<u64>,
+    pub effective_mounts: Option<Vec<MountSpec>>,
+}
+
+impl LiveVmPolicy {
+    pub(super) fn from_endpoint(ep: &yori_sandbox::SandboxEndpoint) -> Self {
+        Self {
+            network: ep.network,
+            effective_cpus: ep.effective_cpus,
+            effective_memory_mib: ep.effective_memory_mib,
+            target_memory_mib: ep.target_memory_mib,
+            effective_mounts: ep.effective_mounts.clone(),
+        }
+    }
+}
+
 pub(super) struct SnapshotInput<'a> {
     pub recipe: RecipeKind,
     pub supported: bool,
     pub active: &'a ActiveState,
     pub config: &'a SandboxConfig,
     pub live: &'a SandboxStatus,
+    pub live_policy: Option<&'a LiveVmPolicy>,
     pub verified: Option<&'a (String, String)>,
     pub busy: bool,
     pub progress: Option<&'a SandboxProgress>,
@@ -206,21 +230,23 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     let eff = resolve_resources(input.config, detect_host_resources());
     let is_stopped =
         matches!(input.live.phase, SandboxPhase::Off | SandboxPhase::ImageMissing | SandboxPhase::Unsupported);
-    // Report measured live resources from the supervisor when running (0 if an
-    // adopted legacy v0.2.x supervisor or unreachable/potentially live state
-    // lacks telemetry), and planned next-boot resources only when known stopped.
-    let (effective_network, udp_addr, effective_cpus, effective_memory_mib, target_memory_mib) =
-        match &input.live.endpoint {
-            Some(ep) => (
-                ep.network.map(proto_network),
-                ep.udp_addr.clone(),
-                ep.effective_cpus.unwrap_or(0),
-                ep.effective_memory_mib.unwrap_or(0),
-                ep.target_memory_mib,
-            ),
-            None if is_stopped => (None, String::new(), eff.cpus, eff.memory_mib, None),
-            None => (None, String::new(), 0, 0, None),
-        };
+    let udp_addr = input.live.endpoint.as_ref().map(|ep| ep.udp_addr.clone()).unwrap_or_default();
+    let ep_policy = input.live.endpoint.as_ref().map(LiveVmPolicy::from_endpoint);
+    let policy = ep_policy.as_ref().or_else(|| (!is_stopped).then_some(input.live_policy).flatten());
+    // Report measured live resources and policy from the supervisor whenever
+    // the VM is live (even across auth/recovery failures where endpoint identity
+    // is hidden), and planned next-boot resources only when known stopped.
+    let (effective_network, effective_cpus, effective_memory_mib, target_memory_mib, effective_mounts) = match policy {
+        Some(p) => (
+            p.network.map(proto_network),
+            p.effective_cpus.unwrap_or(0),
+            p.effective_memory_mib.unwrap_or(0),
+            p.target_memory_mib,
+            p.effective_mounts.as_deref().map(proto_mounts),
+        ),
+        None if is_stopped => (None, eff.cpus, eff.memory_mib, None, None),
+        None => (None, 0, 0, None, None),
+    };
     let unsupported_reason =
         if input.supported { String::new() } else { input.live.detail.clone().unwrap_or(unsupported_reason) };
     proto::State {
@@ -249,6 +275,12 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
             .active
             .active_operation
             .map(|(id, kind)| proto::ActiveOperation { id, kind: proto_operation(kind) }),
-        effective_mounts: input.live.endpoint.as_ref().and_then(|ep| ep.effective_mounts.as_deref()).map(proto_mounts),
+        effective_mounts,
     }
+}
+
+pub(super) fn same_snapshot(a: &proto::State, b: &proto::State) -> bool {
+    let (mut a_cmp, mut b_cmp) = (a.clone(), b.clone());
+    (a_cmp.state_rev, b_cmp.state_rev) = (0, 0);
+    a_cmp == b_cmp
 }

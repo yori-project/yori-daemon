@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 /// Manifest file describing a verified base sandbox image.
 pub const IMAGE_MANIFEST_FILE: &str = "manifest.json";
 pub const IMAGE_MANIFEST_SIG_FILE: &str = "manifest.json.minisig";
+pub(crate) const KERNEL_IMAGE_FILE: &str = "vmlinux";
+pub(crate) const INITRD_IMAGE_FILE: &str = "initrd.img";
+pub(crate) const ROOTFS_IMAGE_FILE: &str = "rootfs.img";
 pub const MANIFEST_COMMENT_PREFIX: &str = "yori-sandbox-manifest:";
 pub const ALLOW_UNSIGNED_ENV: &str = "YORI_SANDBOX_ALLOW_UNSIGNED";
 pub const MIN_BASE_IMAGE_VERSION: &str = "0.2.0-debian12";
@@ -54,12 +57,10 @@ pub enum ImageStatus {
 pub fn inspect_base_image_quick(image_dir: &Path) -> ImageStatus {
     inspect_with_mode(image_dir, false, allow_unsigned_dev_images())
 }
-
 /// Full base image verification (minisign + SHA-256) run before booting or cloning.
 pub fn inspect_base_image(image_dir: &Path) -> ImageStatus {
     inspect_base_image_with_policy(image_dir, allow_unsigned_dev_images())
 }
-
 pub(crate) fn inspect_base_image_with_policy(image_dir: &Path, allow_unsigned: bool) -> ImageStatus {
     match inspect_base_image_verified(image_dir, allow_unsigned) {
         VerifiedImageStatus::Ready(snap) => ImageStatus::Ready(snap.layout),
@@ -67,7 +68,6 @@ pub(crate) fn inspect_base_image_with_policy(image_dir: &Path, allow_unsigned: b
         VerifiedImageStatus::Corrupt(why) => ImageStatus::Corrupt(why),
     }
 }
-
 /// Verified image status binding `BaseImageLayout` to hashed file stamps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum VerifiedImageStatus {
@@ -101,10 +101,8 @@ fn inspect_with_mode(image_dir: &Path, hash_files: bool, allow_unsigned: bool) -
     if hash_files {
         return inspect_base_image_with_policy(image_dir, allow_unsigned);
     }
-    match inspect_quick_with_digests(image_dir, allow_unsigned) {
-        Ok((layout, _)) => ImageStatus::Ready(layout),
-        Err(status) => status,
-    }
+    inspect_quick_with_digests(image_dir, allow_unsigned)
+        .map_or_else(|status| status, |(layout, _)| ImageStatus::Ready(layout))
 }
 
 fn inspect_quick_with_digests(
@@ -195,6 +193,19 @@ fn parse_semver_prefix(version: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
+pub(crate) fn validate_manifest_filenames(manifest: &ImageManifest) -> Result<(), String> {
+    for (label, actual, want) in [
+        ("kernel", &manifest.kernel, KERNEL_IMAGE_FILE),
+        ("initrd", &manifest.initrd, INITRD_IMAGE_FILE),
+        ("rootfs", &manifest.rootfs, ROOTFS_IMAGE_FILE),
+    ] {
+        if !is_safe_guest_name(actual) || actual != want {
+            return Err(format!("unexpected manifest {label} file name '{actual}' (expected '{want}')"));
+        }
+    }
+    Ok(())
+}
+
 fn resolve_manifest_paths(
     image_dir: &Path,
     manifest: &ImageManifest,
@@ -202,23 +213,20 @@ fn resolve_manifest_paths(
     if manifest.arch != "aarch64" {
         return Err(format!("unexpected image arch '{}'", manifest.arch));
     }
-    for name in [&manifest.kernel, &manifest.initrd, &manifest.rootfs] {
-        if !is_safe_guest_name(name) {
-            return Err(format!("unsafe manifest file name '{name}'"));
-        }
-    }
-    let layout = BaseImageLayout {
-        version: manifest.version.clone(),
-        kernel: image_dir.join(&manifest.kernel),
-        initrd: image_dir.join(&manifest.initrd),
-        rootfs: image_dir.join(&manifest.rootfs),
-    };
-    let digests = ImageDigests {
-        kernel_sha256: manifest.kernel_sha256.clone(),
-        initrd_sha256: manifest.initrd_sha256.clone(),
-        rootfs_sha256: manifest.rootfs_sha256.clone(),
-    };
-    Ok((layout, digests))
+    validate_manifest_filenames(manifest)?;
+    Ok((
+        BaseImageLayout {
+            version: manifest.version.clone(),
+            kernel: image_dir.join(&manifest.kernel),
+            initrd: image_dir.join(&manifest.initrd),
+            rootfs: image_dir.join(&manifest.rootfs),
+        },
+        ImageDigests {
+            kernel_sha256: manifest.kernel_sha256.clone(),
+            initrd_sha256: manifest.initrd_sha256.clone(),
+            rootfs_sha256: manifest.rootfs_sha256.clone(),
+        },
+    ))
 }
 
 fn validate_manifest_files_verified(
@@ -273,11 +281,7 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
 fn sha256_open_file(file: &mut File) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
+    while let n @ 1.. = file.read(&mut buf)? {
         hasher.update(&buf[..n]);
     }
     Ok(hex_lower(&hasher.finalize()))
@@ -377,11 +381,9 @@ impl VerifiedImageSnapshot {
 pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
     file_stamp_from_meta(&fs::metadata(path).ok()?)
 }
-
 fn file_stamp_of_file(file: &File) -> Option<FileStamp> {
     file_stamp_from_meta(&file.metadata().ok()?)
 }
-
 fn file_stamp_from_meta(meta: &fs::Metadata) -> Option<FileStamp> {
     if !meta.is_file() {
         return None;

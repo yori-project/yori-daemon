@@ -342,6 +342,9 @@ impl Daemon {
                 (outcome.ok, outcome.error) = (false, Some(err.clone()));
                 s.persist_failure = Some(err.clone());
                 (s.authenticated, s.auth_failure) = (None, Some((SandboxPhase::RecoveryRequired, err.clone())));
+                if let Some(ep) = s.live.endpoint.as_ref() {
+                    s.live_policy = Some(super::convert::LiveVmPolicy::from_endpoint(ep));
+                }
                 (s.live.phase, s.live.detail, s.live.endpoint) = (SandboxPhase::RecoveryRequired, Some(err), None);
             } else {
                 s.persist_failure = None;
@@ -373,6 +376,9 @@ impl Daemon {
     pub(super) fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
         let mut s = self.sandbox.state.lock().unwrap();
         (s.authenticated, s.auth_failure) = (None, Some((phase.clone(), detail.clone())));
+        if let Some(ep) = s.live.endpoint.as_ref() {
+            s.live_policy = Some(super::convert::LiveVmPolicy::from_endpoint(ep));
+        }
         (s.live.phase, s.live.detail, s.live.endpoint) = (phase, Some(detail), None);
         s.lifecycle_rev += 1;
         drop(s);

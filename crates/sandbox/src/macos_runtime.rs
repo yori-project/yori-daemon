@@ -233,6 +233,9 @@ pub(crate) fn verify_live_clone_reply(
     persisted: &crate::identity::PersistedSandboxIdentity,
 ) -> Result<(), SandboxError> {
     check_clone_protocol_support(reply)?;
+    if !reply.ok || reply.phase != "running" {
+        return Err(SandboxError::NotRunning("sandbox VM is no longer running; refusing clone".into()));
+    }
     if reply.generation != Some(target.generation) || state.active_generation != Some(target.generation) {
         return Err(SandboxError::Config("sandbox generation changed; refusing clone".into()));
     }

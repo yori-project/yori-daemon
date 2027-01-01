@@ -774,7 +774,7 @@ class StagedArchiveCloneTests(unittest.TestCase):
             subprocess.run(["git", "-C", src, "add", "a.txt"], check=True)
             subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
             head = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-            refs_in = "".join(f"create refs/heads/b-{i:04d} {head}\n" for i in range(400)).encode()
+            refs_in = "".join(f"create refs/heads/b-{i:04d} {head}\n" for i in range(600)).encode()
             subprocess.run(["git", "-C", src, "update-ref", "--stdin"], input=refs_in, check=True)
             bundle = os.path.join(tmp, "many.bundle")
             subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
@@ -792,7 +792,7 @@ class StagedArchiveCloneTests(unittest.TestCase):
                 return res
 
             res = vsock._clone_git_bundle(bundle, dest, observe_refs, opts=vsock.CloneOptions(max_expanded=65_000))
-            self.assertFalse(res["ok"], f"400 restored branches exceeding 65KB limit must fail, got: {res}")
+            self.assertFalse(res["ok"], f"600 restored branches exceeding 65KB limit must fail, got: {res}")
             self.assertLessEqual(max_seen, 65_000, f"ref restoration wrote {max_seen} bytes (> 65000 budget)")
             self.assertFalse(os.path.exists(dest))
 
@@ -1063,6 +1063,39 @@ class StagedArchiveCloneTests(unittest.TestCase):
             for sock, _ in list(table.values()):
                 vsock.close_udp_entry(sel, sock)
             sel.close()
+
+    def test_git_clone_enforces_aggregate_budget_during_repo_creation(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "near-limit")
+            os.makedirs(src)
+            subprocess.run(["git", "init", "-q", src], check=True)
+            # Incompressible ~28 KiB blob produces a ~28.3 KiB bundle whose repo creation
+            # (pack + index + refs + metadata) exceeds a 30,000-byte aggregate budget.
+            with open(os.path.join(src, "blob.bin"), "wb") as f:
+                f.write(os.urandom(28_000))
+            subprocess.run(["git", "-C", src, "add", "blob.bin"], check=True)
+            subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            bundle = os.path.join(tmp, "near.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
+
+            max_seen = 0
+            def observe(cmd, capture=True, timeout=None, opts=None):
+                nonlocal max_seen
+                res = _run_local_cmd(cmd, capture=capture, timeout=timeout, opts=opts)
+                if opts and opts.get("cwd_fd") is not None:
+                    size = vsock._dir_size_at(opts["cwd_fd"], "project", 10_000_000)
+                    if size is not None:
+                        max_seen = max(max_seen, size)
+                return res
+
+            dest = os.path.join(tmp, "out")
+            res = vsock._clone_git_bundle(bundle, dest, observe, opts=vsock.CloneOptions(max_expanded=30_000))
+            self.assertFalse(res["ok"], f"near-limit bundle must fail 30 KB aggregate budget, got: {res}")
+            self.assertIn("limit", res["error"])
+            self.assertLessEqual(max_seen, 30_000, f"git clone wrote {max_seen} bytes (> 30000 budget)")
+            self.assertFalse(os.path.exists(dest))
 
 
 if __name__ == "__main__":

@@ -77,6 +77,7 @@ pub(super) struct SandboxRuntime {
     mount_probe_needs_rerun: bool,
     active: ActiveState,
     live: SandboxStatus,
+    live_policy: Option<convert::LiveVmPolicy>,
     verified: Option<(String, String)>,
     legacy_sandbox_key: Option<PublicKey>,
     host_grant_warning_keys: Vec<PublicKey>,
@@ -117,6 +118,7 @@ impl Default for Sandbox {
                 mount_probe_needs_rerun: false,
                 active: ActiveState::default(),
                 live: SandboxStatus::off(),
+                live_policy: None,
                 verified: None,
                 legacy_sandbox_key: None,
                 host_grant_warning_keys: Vec::new(),
@@ -149,11 +151,10 @@ impl Default for Sandbox {
 impl Sandbox {
     pub(crate) fn forget(&self, conn: u64) {
         let mut obs = self.observer.lock().unwrap();
-        let empty = {
-            let mut w = self.watchers.lock().unwrap();
-            w.remove(&conn);
-            w.is_empty()
-        };
+        let mut w = self.watchers.lock().unwrap();
+        w.remove(&conn);
+        let empty = w.is_empty();
+        drop(w);
         if empty && !observer::needs_background_adoption_state(&self.state.lock().unwrap()) {
             obs.1 = None;
         }
@@ -182,11 +183,10 @@ impl Sandbox {
     }
 
     pub(crate) fn unseal(&self) {
-        let mgr = {
-            let mut s = self.state.lock().unwrap();
-            s.sealed = false;
-            s.manager.clone()
-        };
+        let mut s = self.state.lock().unwrap();
+        s.sealed = false;
+        let mgr = s.manager.clone();
+        drop(s);
         if let Some(m) = mgr {
             m.reset_cancellation();
         }
@@ -227,11 +227,8 @@ impl Daemon {
         };
         {
             let mut s = self.sandbox.state.lock().unwrap();
-            s.recipe = mgr.recipe();
-            s.supported = mgr.is_supported();
-            s.active = initial_active;
-            s.verified = initial_verified;
-            s.manager = Some(mgr.clone());
+            (s.recipe, s.supported, s.active, s.verified, s.manager) =
+                (mgr.recipe(), mgr.is_supported(), initial_active, initial_verified, Some(mgr.clone()));
         }
         self.reconcile_legacy_sandbox_classification(&mgr).await;
         if let Some(me) = self.me.upgrade() {
@@ -291,7 +288,7 @@ impl Daemon {
         {
             let before = self.sandbox_snapshot();
             self.refresh_sandbox_from(&mgr).await;
-            if !observer::same_snapshot(&before, &self.sandbox_snapshot()) {
+            if !convert::same_snapshot(&before, &self.sandbox_snapshot()) {
                 self.sandbox.tell();
             }
         }
@@ -363,8 +360,7 @@ impl Daemon {
     }
 
     pub(super) fn sandbox_snapshot(&self) -> ProtoState {
-        let state_rev = *self.sandbox.changed.borrow();
-        let s = self.sandbox.state.lock().unwrap();
+        let (state_rev, s) = (*self.sandbox.changed.borrow(), self.sandbox.state.lock().unwrap());
         let mut all_problems = s.problems.clone();
         for p in s.migration_problems.iter().chain(s.mount_problems.iter()) {
             if !all_problems.contains(p) {
@@ -377,6 +373,7 @@ impl Daemon {
             active: &s.active,
             config: &s.config,
             live: &s.live,
+            live_policy: s.live_policy.as_ref(),
             verified: s.verified.as_ref(),
             busy: s.busy,
             progress: s.progress.as_ref(),
@@ -386,8 +383,13 @@ impl Daemon {
     }
 
     pub(super) fn sandbox_manager(&self) -> Result<Arc<SandboxManager>> {
-        let mgr = self.sandbox.state.lock().unwrap().manager.clone();
-        mgr.ok_or_else(|| anyhow::anyhow!("sandbox requires a daemon with a home directory"))
+        self.sandbox
+            .state
+            .lock()
+            .unwrap()
+            .manager
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("sandbox requires a daemon with a home directory"))
     }
 
     pub(super) fn ensure_sandbox_unsealed(&self) -> Result<()> {

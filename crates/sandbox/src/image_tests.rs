@@ -28,8 +28,17 @@ fn rejects_unsigned_manifest_and_accepts_verified_manifest_files() {
     fs::write(dir.join("vmlinux"), b"tampered").unwrap();
     assert!(matches!(validate_manifest_files_verified(&dir, &manifest), Err(VerifiedImageStatus::Corrupt(_))));
 
-    let bad_path = ImageManifest { kernel: "../evil".into(), ..manifest };
+    let bad_path = ImageManifest { kernel: "../evil".into(), ..manifest.clone() };
     assert!(resolve_manifest_paths(&dir, &bad_path).is_err());
+    let custom_name = ImageManifest { version: "0.3.0-debian12".into(), kernel: "vmlinux-custom".into(), ..manifest };
+    assert!(resolve_manifest_paths(&dir, &custom_name).unwrap_err().contains("expected 'vmlinux'"));
+    let raw = serde_json::to_vec(&custom_name).unwrap();
+    assert!(
+        crate::download::parse_and_validate_manifest(&raw, true)
+            .unwrap_err()
+            .to_string()
+            .contains("expected 'vmlinux'")
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
