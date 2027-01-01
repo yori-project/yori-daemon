@@ -46,6 +46,9 @@ pub enum SandboxSubcommand {
         /// Skip the confirmation guard and reset immediately.
         #[arg(long)]
         yes: bool,
+        /// Sweep all sandbox generations on disk when recovery metadata is ambiguous.
+        #[arg(long)]
+        all_generations: bool,
     },
     /// Re-download and verify the signed base Linux image without touching disk.img.
     Repair,

@@ -217,6 +217,34 @@ fn git_clone_rejects_embedded_gitlink_without_gitmodules() {
     let err = package_host_project(&dir_fd, &canonical, &staging, "repo", Duration::from_secs(30), &cancel)
         .expect_err("committed mode-160000 gitlink must be rejected even without .gitmodules");
     assert!(err.to_string().contains("gitlink"), "unexpected error: {err}");
+
+    // Also verify a newly STAGED (uncommitted) embedded gitlink is rejected even though
+    // `git status --ignore-submodules=all` would otherwise hide it.
+    let staged_repo = root.join("staged-repo");
+    let staged_nested = staged_repo.join("nested");
+    fs::create_dir_all(&staged_nested).unwrap();
+    for dir in [&staged_repo, &staged_nested] {
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(dir).status().unwrap().success());
+        assert!(Command::new("git").args(["config", "user.email", "t@e"]).current_dir(dir).status().unwrap().success());
+        assert!(Command::new("git").args(["config", "user.name", "T"]).current_dir(dir).status().unwrap().success());
+    }
+    fs::write(staged_repo.join("a.txt"), "a\n").unwrap();
+    assert!(Command::new("git").args(["add", "a.txt"]).current_dir(&staged_repo).status().unwrap().success());
+    assert!(
+        Command::new("git").args(["commit", "-q", "-m", "base"]).current_dir(&staged_repo).status().unwrap().success()
+    );
+    fs::write(staged_nested.join("inner.txt"), "in\n").unwrap();
+    assert!(Command::new("git").args(["add", "inner.txt"]).current_dir(&staged_nested).status().unwrap().success());
+    assert!(
+        Command::new("git").args(["commit", "-q", "-m", "in"]).current_dir(&staged_nested).status().unwrap().success()
+    );
+    assert!(Command::new("git").args(["add", "nested"]).current_dir(&staged_repo).status().unwrap().success());
+    let staged_canon = fs::canonicalize(&staged_repo).unwrap();
+    let staged_fd = open_verified_source_dir(&staged_canon).unwrap();
+    let staged_err =
+        package_host_project(&staged_fd, &staged_canon, &staging, "srepo", Duration::from_secs(30), &cancel)
+            .expect_err("staged mode-160000 gitlink must be rejected");
+    assert!(staged_err.to_string().contains("gitlink"), "unexpected error: {staged_err}");
     let _ = fs::remove_dir_all(&root);
 }
 

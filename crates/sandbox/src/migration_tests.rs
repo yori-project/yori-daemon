@@ -284,6 +284,9 @@ fn control_response_omitting_network_preserves_unknown_network() {
     };
     let ep = reply.endpoint().expect("running reply with port/key produces endpoint");
     assert!(ep.network.is_none(), "missing supervisor network field must remain None, not invent Internet");
+    let paths = SandboxPaths::for_daemon(std::env::temp_dir().join("yori-sb-nostate"), None, None, None, None);
+    let status = crate::macos_runtime::status_from_reply(&paths, &ActiveState::default(), &reply);
+    assert!(status.restart_needed, "legacy supervisor omitting config_hash must report restart_needed");
 }
 
 #[cfg(unix)]

@@ -13,8 +13,8 @@ const RECONNECT_GRACE: Duration = Duration::from_secs(5);
 
 pub async fn run(args: SandboxArgs, dials: &yori_client::Dials) -> Result<()> {
     let client = Client::connect_with(crate::attach::options(dials)?).await?;
-    if let Some(op) = lifecycle_op(&args.action)? {
-        return run_action(&client, op).await;
+    if let Some((op, all_generations)) = lifecycle_op(&args.action)? {
+        return run_action(&client, op, all_generations).await;
     }
     match args.action {
         SandboxSubcommand::Status => run_status(&client, args.json).await,
@@ -28,16 +28,18 @@ pub async fn run(args: SandboxArgs, dials: &yori_client::Dials) -> Result<()> {
     }
 }
 
-fn lifecycle_op(action: &SandboxSubcommand) -> Result<Option<OperationKind>> {
+fn lifecycle_op(action: &SandboxSubcommand) -> Result<Option<(OperationKind, bool)>> {
     match action {
-        SandboxSubcommand::Start => Ok(Some(OperationKind::Start)),
-        SandboxSubcommand::Stop => Ok(Some(OperationKind::Stop)),
-        SandboxSubcommand::Restart => Ok(Some(OperationKind::Restart)),
-        SandboxSubcommand::Reset { yes: true } => Ok(Some(OperationKind::ResetDisk)),
-        SandboxSubcommand::Reset { yes: false } => {
+        SandboxSubcommand::Start => Ok(Some((OperationKind::Start, false))),
+        SandboxSubcommand::Stop => Ok(Some((OperationKind::Stop, false))),
+        SandboxSubcommand::Restart => Ok(Some((OperationKind::Restart, false))),
+        SandboxSubcommand::Reset { yes: true, all_generations } => {
+            Ok(Some((OperationKind::ResetDisk, *all_generations)))
+        }
+        SandboxSubcommand::Reset { yes: false, .. } => {
             bail!("pass --yes to wipe the sandbox disk and re-create a fresh instance")
         }
-        SandboxSubcommand::Repair => Ok(Some(OperationKind::RepairImage)),
+        SandboxSubcommand::Repair => Ok(Some((OperationKind::RepairImage, false))),
         _ => Ok(None),
     }
 }
@@ -58,16 +60,16 @@ async fn run_status(client: &Client, json: bool) -> Result<()> {
     print_state(&state, json)
 }
 
-async fn run_action(client: &Client, op: OperationKind) -> Result<()> {
+async fn run_action(client: &Client, op: OperationKind, all_generations: bool) -> Result<()> {
     let mut news = client.watch_sandbox().await?;
     let session = news.session();
     let mut conn = client.connection();
     let initial = news.next_or_err().await?.context("daemon closed before sending sandbox state")?;
     let op_id = if op == OperationKind::ResetDisk {
-        // Bind reset strictly to the observed generation; `0` means "expect no
-        // active generation (empty or missing-metadata recovery)" so a new disk
-        // created concurrently is never wiped unconditionally.
-        let expected_gen = Some(initial.generation.unwrap_or(0));
+        // Bind normal resets strictly to the observed generation (`0` = expect
+        // no active generation). Only `--all-generations` requests an unscoped
+        // recovery sweep across every generation on disk.
+        let expected_gen = (!all_generations).then(|| initial.generation.unwrap_or(0));
         session.action_for_generation(op, expected_gen).await?
     } else {
         session.action(op).await?

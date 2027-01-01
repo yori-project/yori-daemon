@@ -165,6 +165,18 @@ fn image_publish_protects_unowned_backup_and_skips_absent_readonly_legacy() {
     assert!(err.to_string().contains("unowned"), "unexpected error: {err}");
     assert_eq!(fs::read(foreign_prev.join("rootfs.img")).unwrap(), b"user-data");
 
+    // A symlinked image target directory must be rejected without writing markers or renaming the symlink.
+    let real_other = root.join("real-other");
+    let link_target = root.join("link-img");
+    fs::create_dir_all(&real_other).unwrap();
+    std::os::unix::fs::symlink(&real_other, &link_target).unwrap();
+    let sym_err = publish_staging_dir(&staging, &link_target, &custom_lock)
+        .expect_err("symlinked image target must be rejected before modification");
+    assert!(sym_err.to_string().contains("symlink"), "unexpected error: {sym_err}");
+    assert!(fs::symlink_metadata(&link_target).unwrap().file_type().is_symlink());
+    assert!(!real_other.join(".yori-image-backup").exists());
+    drop(custom_lock);
+
     // A missing legacy cache under a read-only parent must be skipped without creating a lock file.
     let ro_app = root.join("ro-legacy-app");
     fs::create_dir_all(&ro_app).unwrap();

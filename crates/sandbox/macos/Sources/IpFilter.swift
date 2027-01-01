@@ -263,17 +263,19 @@ struct IpFilter: Equatable {
     }
 
     private static func parseNetstatDestination(_ dst: String) -> (UInt32, UInt32, Int)? {
-        let split = dst.split(separator: "/", maxSplits: 1)
-        let octets = split[0].split(separator: ".")
+        let split = dst.split(separator: "/", omittingEmptySubsequences: false)
+        guard split.count == 1 || split.count == 2 else { return nil }
+        let octets = split[0].split(separator: ".", omittingEmptySubsequences: false)
         guard (1...4).contains(octets.count) else { return nil }
         var bytes: [UInt32] = [0, 0, 0, 0]
         for (idx, part) in octets.enumerated() {
-            guard let val = UInt32(part), val <= 255 else { return nil }
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }), let val = UInt32(part), val <= 255 else { return nil }
             bytes[idx] = val
         }
         let prefix: Int
         if split.count == 2 {
-            guard let parsed = Int(split[1]), (1...32).contains(parsed) else { return nil }
+            let p = split[1]
+            guard !p.isEmpty, p.allSatisfy({ $0.isASCII && $0.isNumber }), let parsed = Int(p), (1...32).contains(parsed) else { return nil }
             prefix = parsed
         } else {
             prefix = octets.count == 4 ? 32 : octets.count * 8

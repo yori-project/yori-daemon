@@ -174,33 +174,39 @@ fn reject_gitlinks(
     isolated: &IsolatedGitDir,
     opts: &StreamBounds,
 ) -> Result<(), SandboxError> {
-    let mut cmd = Command::new("git");
-    configure_isolated_git_cmd(&mut cmd, isolated.path());
-    cmd.args(["ls-tree", "-r", "-z", "HEAD"]);
-    let bounds = StreamBounds { limit: 0, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
-    let found = scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| {
-        let mut reader = BufReader::new(stdout);
-        let mut entry = Vec::new();
-        loop {
-            entry.clear();
-            let n = reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git tree: {e}")))?;
-            if n == 0 {
-                return Ok(false);
-            }
-            if entry.starts_with(b"160000 ") {
-                return Err(SandboxError::Config(format!(
-                    "repository '{}' contains an embedded Git repository (gitlink) that git bundle cannot clone; mount the folder instead",
-                    host_folder.display()
-                )));
-            }
+    for args in [&["ls-tree", "-r", "-z", "HEAD"][..], &["ls-files", "--stage", "-z"][..]] {
+        let mut cmd = Command::new("git");
+        configure_isolated_git_cmd(&mut cmd, isolated.path());
+        cmd.args(args);
+        let bounds = StreamBounds { limit: 0, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
+        let res = scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| {
+            scan_for_gitlink_mode(stdout, host_folder)
+        });
+        match res {
+            Ok(()) => {}
+            Err(SandboxError::Config(msg)) => return Err(SandboxError::Config(msg)),
+            Err(SandboxError::HelperFailed(msg)) => return Err(SandboxError::HelperFailed(msg)),
+            Err(_) => {} // Unborn HEAD or missing index will be reported by `git bundle create`.
         }
-    });
-    match found {
-        Ok(false) => Ok(()),
-        Ok(true) => unreachable!(),
-        Err(SandboxError::Config(msg)) => Err(SandboxError::Config(msg)),
-        Err(SandboxError::HelperFailed(msg)) => Err(SandboxError::HelperFailed(msg)),
-        Err(_) => Ok(()), // Unborn HEAD (no commits yet) will be reported by `git bundle create`.
+    }
+    Ok(())
+}
+
+fn scan_for_gitlink_mode(stdout: &mut std::process::ChildStdout, host_folder: &Path) -> Result<(), SandboxError> {
+    let mut reader = BufReader::new(stdout);
+    let mut entry = Vec::new();
+    loop {
+        entry.clear();
+        let n = reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git tree: {e}")))?;
+        if n == 0 {
+            return Ok(());
+        }
+        if entry.starts_with(b"160000 ") {
+            return Err(SandboxError::Config(format!(
+                "repository '{}' contains an embedded Git repository (gitlink) that git bundle cannot clone; mount the folder instead",
+                host_folder.display()
+            )));
+        }
     }
 }
 

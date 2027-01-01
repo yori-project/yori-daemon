@@ -28,7 +28,9 @@ pub(crate) fn status_from_reply(paths: &SandboxPaths, state: &ActiveState, reply
         cfg.network = NetworkMode::Offline;
     }
     let wanted_hash = boot_config_hash(&cfg);
-    let restart_needed = reply.config_hash.as_deref().is_some_and(|running| running != wanted_hash);
+    // Legacy supervisors omitting `config_hash` cannot prove their running
+    // mounts/network/resources match saved config, so require a restart.
+    let restart_needed = reply.config_hash.as_deref().is_none_or(|running| running != wanted_hash);
     match reply.phase.as_str() {
         "running" => match reply.endpoint() {
             Some(ep) => SandboxStatus::running(ep, restart_needed),

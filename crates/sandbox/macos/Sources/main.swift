@@ -207,6 +207,10 @@ struct YoriVmMain {
         check(IpFilter.parseRoutedSubnets(netstatOutput: numericFlags, vpnInterfaces: ["utun4"]) == nil, "numeric flags token must fail closed")
         let truncatedRow = "Destination Gateway Flags Netif\n198.51.100/24 100.64.0.1 UGS\n"
         check(IpFilter.parseRoutedSubnets(netstatOutput: truncatedRow, vpnInterfaces: ["utun4"]) == nil, "truncated route row missing Netif must fail closed")
+        for badDst in ["/", "/24", "192.168..1/24", "192.168.1./24", ".1.2.3/24", "1.2.3.4/", "1.2.3.4/24/8"] {
+            let row = "Destination Gateway Flags Netif\n\(badDst) 100.64.0.1 UGS utun4\n"
+            check(IpFilter.parseRoutedSubnets(netstatOutput: row, vpnInterfaces: ["utun4"]) == nil, "malformed route destination \(badDst) must fail closed without trapping")
+        }
 
         check(DnsProxy.maxUdpReplyBytes == 1472, "UDP DNS truncation threshold must fit 1500-byte NIC MTU")
         check(UdpNat.flowBudget(softNofileLimit: 256) == 32, "256-FD soft limit must budget UDP flows cleanly")

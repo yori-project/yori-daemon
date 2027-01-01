@@ -349,7 +349,7 @@ impl Daemon {
         let candidates: Vec<_> = managed.into_iter().filter(|k| !plan.preserved_keys.contains(k)).collect();
         if plan.preserved_has_unidentified && !candidates.is_empty() {
             bail!(
-                "cannot identify which sandbox machine key belongs to this generation while another unidentified generation exists; run an unscoped Reset disk first"
+                "cannot identify which sandbox machine key belongs to this generation while another unidentified generation exists; run `yori sandbox reset --yes --all-generations` to reset all generations"
             );
         }
         for key in candidates {

@@ -182,11 +182,16 @@ pub(crate) fn ensure_safe_image_target(image_dir: &Path) -> Result<(), SandboxEr
 }
 
 fn ensure_known_image_files(dir: &Path, allow_staging_marker: bool) -> Result<(), SandboxError> {
-    if !dir.exists() {
-        return Ok(());
-    }
-    if !dir.is_dir() {
-        return Err(SandboxError::Config(format!("image target {} is not a directory", dir.display())));
+    let meta = match fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(SandboxError::Io(format!("stat {}: {e}", dir.display()))),
+    };
+    if !meta.is_dir() {
+        return Err(SandboxError::Config(format!(
+            "image target {} must be a regular directory, not a symlink or file",
+            dir.display()
+        )));
     }
     for entry in fs::read_dir(dir).map_err(|e| SandboxError::Io(format!("read {}: {e}", dir.display())))? {
         let entry = entry.map_err(|e| SandboxError::Io(format!("read {}: {e}", dir.display())))?;
@@ -337,18 +342,25 @@ fn rollback_image_publish(had_existing: bool, backup: &Path, image_dir: &Path) {
     }
 }
 
-fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool, SandboxError> {
-    if fs::symlink_metadata(backup).is_ok() {
-        if !is_owned_backup_dir(backup, image_dir) {
-            return Err(SandboxError::Config(format!(
-                "refusing to delete unowned image backup directory {}",
-                backup.display()
-            )));
-        }
-        fs::remove_dir_all(backup).map_err(|e| SandboxError::Io(format!("clear stale image backup: {e}")))?;
+fn clear_existing_owned_backup(image_dir: &Path, backup: &Path) -> Result<(), SandboxError> {
+    if fs::symlink_metadata(backup).is_err() {
+        return Ok(());
     }
-    if !image_dir.exists() {
-        return Ok(false);
+    if !is_owned_backup_dir(backup, image_dir) {
+        return Err(SandboxError::Config(format!(
+            "refusing to delete unowned image backup directory {}",
+            backup.display()
+        )));
+    }
+    fs::remove_dir_all(backup).map_err(|e| SandboxError::Io(format!("clear stale image backup: {e}")))
+}
+
+fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool, SandboxError> {
+    clear_existing_owned_backup(image_dir, backup)?;
+    match fs::symlink_metadata(image_dir) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("stat {}: {e}", image_dir.display()))),
     }
     ensure_safe_image_target(image_dir)?;
     let marker = image_dir.join(BACKUP_OWNER_MARKER);
