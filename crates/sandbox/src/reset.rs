@@ -203,14 +203,20 @@ impl SandboxManager {
 
 /// Generations besides `active_dir` to stop: while a `Resetting` intent is
 /// active, stop only its explicitly confirmed `sweep_generations`; otherwise
-/// include any stale orphan generations for an explicit recovery Stop.
+/// enumerate every non-active generation directory on disk for an explicit Stop.
 pub fn stop_extra_generations(
     state: &ActiveState,
     paths: &crate::config::SandboxPaths,
 ) -> Result<Vec<u64>, SandboxError> {
     match &state.intent {
         Some(LifecycleIntent::Resetting { sweep_generations, .. }) => Ok(sweep_generations.clone()),
-        _ => instance::try_stale_orphan_generations(state, paths),
+        _ => {
+            let active_native = state.legacy_dir.is_none().then_some(state.active_generation).flatten();
+            Ok(instance::try_find_existing_generations(&paths.instance_root())?
+                .into_iter()
+                .filter(|&g| active_native != Some(g))
+                .collect())
+        }
     }
 }
 

@@ -138,7 +138,7 @@ impl Daemon {
         let mut all_keys = Vec::new();
         for k in active_key
             .into_iter()
-            .chain(yori_sandbox::instance::discover_legacy_identity_key(mgr.paths()))
+            .chain(yori_sandbox::instance::discover_legacy_identity_keys(mgr.paths()))
             .chain(gen_keys.into_iter().filter_map(|s| yori_sandbox::parse_public_key(&s).ok()))
         {
             if !all_keys.contains(&k) {

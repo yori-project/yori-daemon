@@ -160,10 +160,10 @@ impl ActiveState {
     /// Load the active generation's identity (`identity.json` or legacy `state.json`).
     pub fn load_identity(&self, paths: &SandboxPaths) -> IdentityLoad {
         let Some(dir) = self.active_dir(paths) else { return IdentityLoad::Missing };
-        let primary = dir.join("identity.json");
-        let loaded = match load_persisted_identity_at(&primary) {
-            IdentityLoad::Missing if self.legacy_dir.is_some() => load_persisted_identity_at(&dir.join("state.json")),
-            other => other,
+        let loaded = if self.legacy_dir.is_some() {
+            crate::identity::load_legacy_dir_identity(&dir)
+        } else {
+            load_persisted_identity_at(&dir.join("identity.json"))
         };
         let IdentityLoad::Valid(id) = loaded else { return loaded };
         if self.legacy_dir.is_none()
@@ -368,8 +368,9 @@ pub fn stale_orphan_generations(state: &ActiveState, paths: &SandboxPaths) -> Ve
 }
 
 pub use crate::migration::{
-    detect_legacy_instance, detect_legacy_instance_with_lock, discover_legacy_identity_key, ensure_migrated_state,
-    has_pending_legacy_config, inspect_active_state, pending_legacy_config_problem, validate_persisted_legacy_dir,
+    detect_legacy_instance, detect_legacy_instance_with_lock, discover_legacy_identity_key,
+    discover_legacy_identity_keys, ensure_migrated_state, has_pending_legacy_config, inspect_active_state,
+    pending_legacy_config_problem, validate_persisted_legacy_dir,
 };
 
 fn validate_active_counters(state: &ActiveState) -> Result<(), SandboxError> {

@@ -259,11 +259,10 @@ fn reset_generation_conflict_message(orphan_only: bool, intent_gen: u64, active_
 }
 
 fn load_active_disk_identity(active: &ActiveState, dir: &std::path::Path) -> yori_sandbox::IdentityLoad {
-    match yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json")) {
-        yori_sandbox::IdentityLoad::Missing if active.legacy_dir.is_some() => {
-            yori_sandbox::identity::load_persisted_identity_at(&dir.join("state.json"))
-        }
-        other => other,
+    if active.legacy_dir.is_some() {
+        yori_sandbox::identity::load_legacy_dir_identity(dir)
+    } else {
+        yori_sandbox::identity::load_persisted_identity_at(&dir.join("identity.json"))
     }
 }
 

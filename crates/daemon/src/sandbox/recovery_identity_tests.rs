@@ -469,3 +469,38 @@ fn reset_recovery_fails_closed_when_recorded_identity_disappears_while_disk_stil
     assert!(super::validate_reset_recovery_target(&mgr, &active).is_ok());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn resolving_active_host_grant_retries_adoption_even_when_orphan_grant_remains() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-grant-active-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (active_k, orphan_k) = (DeviceKey::generate().unwrap().public(), DeviceKey::generate().unwrap().public());
+    daemon
+        .write_trust(move |t| {
+            t.add_device(orphan_k, "orphan-grant", yori_net::trust::Added::Pair, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.host_grant_warning_keys = vec![active_k, orphan_k];
+        s.auth_failed_endpoint = Some(format!("1:127.0.0.1:41234:{active_k}"));
+        s.auth_failure = Some((
+            yori_sandbox::SandboxPhase::IdentityMismatch,
+            "sandbox key collides with an existing trusted device or member".into(),
+        ));
+        s.live.phase = yori_sandbox::SandboxPhase::IdentityMismatch;
+    }
+    daemon.clear_resolved_host_grant_conflict();
+    let s = daemon.sandbox.state.lock().unwrap();
+    assert_eq!(s.host_grant_warning_keys, vec![orphan_k], "orphan grant warning must remain");
+    assert!(s.auth_failure.is_none() && s.auth_failed_endpoint.is_none());
+    assert_eq!(s.live.phase, yori_sandbox::SandboxPhase::Authenticating);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&root);
+}

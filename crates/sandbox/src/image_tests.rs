@@ -334,3 +334,56 @@ fn ensure_instance_disk_verified_rejects_same_stamp_tampered_rootfs() {
     assert!(!disk.exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn legacy_dual_keys_stop_older_orphans_and_pending_legacy_config_during_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-sb-leg-dual-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (yori_home, app_home) = (root.join("yori"), root.join("app"));
+    let legacy = app_home.join("sandbox/default");
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(app_home.join("sandbox.toml"), "network = \"offline\"\n").unwrap();
+    let (k1, k2) =
+        (yori_net::DeviceKey::generate().unwrap().public(), yori_net::DeviceKey::generate().unwrap().public());
+    crate::save_persisted_identity_at(
+        &legacy.join("state.json"),
+        &crate::PersistedSandboxIdentity {
+            generation: 0,
+            fingerprint: k1.fingerprint().hex(),
+            public_key: k1.to_string(),
+        },
+    )
+    .unwrap();
+    // Corrupt identity.json alongside valid state.json must still discover & block k1 while refusing adoption.
+    fs::write(legacy.join("identity.json"), b"{corrupt").unwrap();
+    let paths =
+        crate::SandboxPaths::for_daemon(yori_home, Some(app_home.clone()), Some(app_home), Some(root.clone()), None);
+    assert_eq!(crate::instance::discover_legacy_identity_keys(&paths), vec![k1]);
+    assert!(crate::instance::discover_legacy_identity_key(&paths).is_none());
+    // Disagreement between identity.json (k2) and state.json (k1) blocks BOTH keys and fails load_identity.
+    crate::save_persisted_identity_at(
+        &legacy.join("identity.json"),
+        &crate::PersistedSandboxIdentity {
+            generation: 1,
+            fingerprint: k2.fingerprint().hex(),
+            public_key: k2.to_string(),
+        },
+    )
+    .unwrap();
+    let both = crate::instance::discover_legacy_identity_keys(&paths);
+    assert!(both.contains(&k1) && both.contains(&k2));
+    assert!(crate::instance::discover_legacy_identity_key(&paths).is_none());
+    let active_leg = crate::ActiveState { active_generation: Some(1), legacy_dir: Some(legacy), ..Default::default() };
+    assert!(matches!(active_leg.load_identity(&paths), crate::IdentityLoad::Corrupt(_)));
+
+    // Missing active.json + orphan gen-1 + pending legacy sandbox.toml must refuse partial mutation.
+    fs::create_dir_all(paths.generation_dir(1)).unwrap();
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+    assert!(matches!(mgr.load_config_for_mutation(), Err(SandboxError::RecoveryRequired(_))));
+    assert!(!paths.config_file().exists());
+
+    // Explicit stop_extra_generations includes older orphan gen-1 when active_generation = 2, next_generation = 3.
+    let active2 = crate::ActiveState { active_generation: Some(2), next_generation: 3, ..Default::default() };
+    assert_eq!(crate::reset::stop_extra_generations(&active2, &paths).unwrap(), vec![1]);
+    let _ = fs::remove_dir_all(&root);
+}

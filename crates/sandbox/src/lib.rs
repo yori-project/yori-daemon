@@ -263,10 +263,7 @@ impl SandboxManager {
     pub fn load_config_for_mutation(&self) -> Result<SandboxConfig, SandboxError> {
         let state = match self.active_state() {
             Ok(s) => Some(s),
-            Err(err @ SandboxError::Io(_)) => return Err(err),
-            Err(err) if !self.paths.config_file().is_file() && !matches!(err, SandboxError::RecoveryRequired(_)) => {
-                return Err(err);
-            }
+            Err(err) if self.should_block_mutation_on_state_error(&err) => return Err(err),
             Err(_) => None,
         };
         let (mut cfg, has_network) = SandboxConfig::load_strict_detailed(&self.paths.config_file())?
@@ -275,6 +272,17 @@ impl SandboxManager {
             cfg.network = NetworkMode::Offline;
         }
         Ok(cfg)
+    }
+
+    fn should_block_mutation_on_state_error(&self, err: &SandboxError) -> bool {
+        if matches!(err, SandboxError::Io(_)) {
+            return true;
+        }
+        if self.paths.config_file().is_file() {
+            return false;
+        }
+        !matches!(err, SandboxError::RecoveryRequired(_))
+            || migration::has_pending_legacy_config(&self.paths).unwrap_or(true)
     }
 
     /// Validate scalars and pinned mounts, then persist `config.toml` atomically.

@@ -23,7 +23,11 @@ impl Daemon {
             !p.contains("host device or session-member")
                 || still_conflicting.iter().any(|k| p.contains(&k.fingerprint().hex()))
         });
-        if still_conflicting.is_empty()
+        let active_still_conflicting = match failed_endpoint_key(s.auth_failed_endpoint.as_deref()) {
+            Some(ep_key) => still_conflicting.iter().any(|k| k.to_string() == ep_key),
+            None => !still_conflicting.is_empty(),
+        };
+        if !active_still_conflicting
             && s.auth_failure
                 .as_ref()
                 .is_some_and(|(_, m)| m.contains("collides with an existing trusted device or member"))
@@ -57,6 +61,11 @@ impl Daemon {
             self.ensure_supervisor_observer();
         }
     }
+}
+
+fn failed_endpoint_key(ep: Option<&str>) -> Option<&str> {
+    let (_, key) = ep?.rsplit_once(':')?;
+    (!key.is_empty()).then_some(key)
 }
 
 fn clear_matching_machine_collision_state(s: &mut SandboxRuntime, key: &PublicKey, key_str: &str) -> bool {

@@ -237,8 +237,13 @@ impl SandboxNews {
     /// silently closing the stream.
     pub async fn next_or_err(&mut self) -> Result<Option<Arc<State>>, Error> {
         loop {
-            if self.read_one && self.told.changed().await.is_err() {
-                return Ok(None);
+            if self.read_one {
+                if matches!(self.told.borrow().as_ref(), Some(WatchItem::Closed)) {
+                    return Ok(None);
+                }
+                if self.told.changed().await.is_err() {
+                    return Ok(None);
+                }
             }
             self.read_one = true;
             match self.told.borrow_and_update().clone() {

@@ -167,9 +167,31 @@ pub fn validate_persisted_legacy_dir(state: &ActiveState, paths: &SandboxPaths) 
     reject_scratch_pointing_at_real_legacy(legacy, paths)
 }
 
-/// Read any persisted legacy sandbox identity key directly from `legacy_dir`,
-/// independently of `sandbox.toml` migration, so malformed legacy configs never
-/// bypass host-admission blocking or machine classification on startup.
+/// Read EVERY valid persisted legacy sandbox identity key from both
+/// `identity.json` and `state.json` independently so corrupt or conflicting
+/// files never leave a legacy key unblocked from host admission.
+pub fn discover_legacy_identity_keys(paths: &SandboxPaths) -> Vec<yori_net::PublicKey> {
+    let Some(dir) = paths.legacy_instance_dir() else { return Vec::new() };
+    if !ensure_unredirected_legacy_dir(&dir).ok().unwrap_or(false)
+        || reject_scratch_pointing_at_real_legacy(&dir, paths).is_err()
+    {
+        return Vec::new();
+    }
+    let mut keys = Vec::new();
+    for name in ["identity.json", "state.json"] {
+        if let IdentityLoad::Valid(id) = load_persisted_identity_at(&dir.join(name))
+            && let Ok(pk) = parse_public_key(&id.public_key)
+            && !keys.contains(&pk)
+        {
+            keys.push(pk);
+        }
+    }
+    keys
+}
+
+/// Read the unambiguous persisted legacy sandbox identity key directly from
+/// `legacy_dir`, returning `None` if `identity.json` is corrupt or disagrees
+/// with `state.json`.
 pub fn discover_legacy_identity_key(paths: &SandboxPaths) -> Option<yori_net::PublicKey> {
     let dir = paths.legacy_instance_dir()?;
     if !ensure_unredirected_legacy_dir(&dir).ok().unwrap_or(false)
@@ -177,13 +199,14 @@ pub fn discover_legacy_identity_key(paths: &SandboxPaths) -> Option<yori_net::Pu
     {
         return None;
     }
-    let loaded = match load_persisted_identity_at(&dir.join("identity.json")) {
-        IdentityLoad::Missing => load_persisted_identity_at(&dir.join("state.json")),
-        other => other,
-    };
-    match loaded {
-        IdentityLoad::Valid(id) => parse_public_key(&id.public_key).ok(),
-        IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
+    let primary = load_persisted_identity_at(&dir.join("identity.json"));
+    let legacy = load_persisted_identity_at(&dir.join("state.json"));
+    match (primary, legacy) {
+        (IdentityLoad::Valid(a), IdentityLoad::Valid(b)) if a.public_key != b.public_key => None,
+        (IdentityLoad::Valid(id), _) | (IdentityLoad::Missing, IdentityLoad::Valid(id)) => {
+            parse_public_key(&id.public_key).ok()
+        }
+        _ => None,
     }
 }
 
