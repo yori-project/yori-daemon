@@ -153,7 +153,7 @@ pub(crate) fn clear_generation_dir(dir: &std::path::Path, is_legacy: bool) -> Re
             .map(|_| ())
             .map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())));
     }
-    for rel in ["disk.img", "state.json", "identity.json", "vm.sock", "seed/yori-linux-aarch64"] {
+    for rel in ["disk.img", "state.json", "identity.json", "vm.sock"] {
         let p = dir.join(rel);
         match std::fs::remove_file(&p) {
             Ok(()) => {}
@@ -161,7 +161,30 @@ pub(crate) fn clear_generation_dir(dir: &std::path::Path, is_legacy: bool) -> Re
             Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
         }
     }
+    clean_legacy_seed_dir(&dir.join("seed"))?;
     remove_path_if_present(&dir.join("staging"))
+}
+
+fn clean_legacy_seed_dir(seed_dir: &std::path::Path) -> Result<(), SandboxError> {
+    let meta = match std::fs::symlink_metadata(seed_dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(SandboxError::Io(format!("inspect legacy seed {}: {e}", seed_dir.display()))),
+    };
+    if meta.file_type().is_symlink() {
+        // Unlink the redirected symlink itself without traversing into its target.
+        return std::fs::remove_file(seed_dir)
+            .map_err(|e| SandboxError::Io(format!("remove legacy seed symlink {}: {e}", seed_dir.display())));
+    }
+    if meta.file_type().is_dir() {
+        let bin = seed_dir.join("yori-linux-aarch64");
+        match std::fs::remove_file(&bin) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", bin.display()))),
+        }
+    }
+    Ok(())
 }
 
 fn remove_path_if_present(path: &std::path::Path) -> Result<(), SandboxError> {

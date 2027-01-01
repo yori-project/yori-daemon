@@ -131,7 +131,8 @@ pub(crate) fn validate_prospective_control_socket(
     SandboxPaths::validate_control_socket_path(&dir)
 }
 
-/// Validate persisted state, control-socket path length, and existing disk size before launch.
+/// Validate persisted state, control-socket path length, existing disk, seed,
+/// and boot paths before downloading images or stopping a running VM on restart.
 pub(crate) fn preflight_active_state(
     paths: &SandboxPaths,
     state: &ActiveState,
@@ -140,7 +141,7 @@ pub(crate) fn preflight_active_state(
     crate::instance::validate_startable_state(state, paths)?;
     validate_prospective_control_socket(paths, state)?;
     if let Some(dir) = state.active_dir(paths) {
-        crate::image::check_existing_disk_size(&SandboxPaths::disk_image_in(&dir), disk_gib)?;
+        crate::image::validate_launch_paths_readonly(&dir, Some(disk_gib))?;
     }
     Ok(())
 }

@@ -141,6 +141,22 @@ final class TcpNatFlow {
         return fd
     }
 
+    /// Count only flows that still hold an open host socket FD against `maxFlows`.
+    static func activeSocketCount<S: Sequence>(in flows: S) -> Int where S.Element == TcpNatFlow {
+        flows.reduce(0) { $0 + ($1.fdClosed ? 0 : 1) }
+    }
+
+    /// Key of the best closing-grace entry to evict when total table size hits its cap.
+    static func oldestClosingGraceKey(in flows: [Key: TcpNatFlow], now: Date = Date()) -> Key? {
+        if let expired = flows.first(where: { $0.value.fdClosed && ($0.value.closingDeadline ?? now) <= now }) {
+            return expired.key
+        }
+        return flows
+            .filter { $0.value.fdClosed }
+            .min { ($0.value.closingDeadline ?? .distantPast) < ($1.value.closingDeadline ?? .distantPast) }?
+            .key
+    }
+
     static func flowBudget(softNofileLimit: UInt64) -> Int {
         // Reserve 160 FDs for VM, control socket, vsock, DNS proxy, and logs;
         // allocate 2/3 of remaining headroom to TCP (capped at 256) and 1/3 to UDP.

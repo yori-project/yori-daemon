@@ -381,9 +381,16 @@ fn scoped_zero_reset_refuses_preserved_orphan_generation_without_all_generations
     assert!(gen2.join("disk.img").is_file());
 
     let unscoped = super::reset_state::plan_reset_intent(&mgr, None).unwrap();
+    let orphan_intent_state = unscoped.state_to_commit.unwrap();
     assert!(matches!(
-        unscoped.state_to_commit.unwrap().intent,
-        Some(yori_sandbox::LifecycleIntent::Resetting { ref sweep_generations, .. }) if sweep_generations == &[2]
+        orphan_intent_state.intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { ref sweep_generations, orphan_only: true, .. })
+            if sweep_generations == &[2]
     ));
+    // Even after a failed all-generation reset persisted an orphan_only intent, a
+    // subsequent ordinary Some(0) reset must STILL require renewed --all-generations.
+    orphan_intent_state.save(&paths.active_state_file()).unwrap();
+    assert!(super::reset_state::plan_reset_intent(&mgr, Some(0)).is_err());
+    assert!(super::reset_state::plan_reset_intent(&mgr, None).is_ok());
     let _ = std::fs::remove_dir_all(&root);
 }

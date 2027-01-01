@@ -46,10 +46,24 @@ pub fn stage_seed_dir_in(seed: &Path, config: &SandboxConfig, host: &HostIdentit
     sync_staged_daemon(seed, host.linux_daemon_bin.as_deref())
 }
 
+/// Non-mutating validation of an existing `seed/` directory (used by preflights
+/// before stopping a running VM on restart).
+pub(crate) fn validate_seed_dir_readonly(seed: &Path) -> Result<(), SandboxError> {
+    match fs::symlink_metadata(seed) {
+        Ok(meta) if meta.file_type().is_dir() => verify_seed_entries(seed, false),
+        Ok(_) => Err(SandboxError::Config(format!(
+            "refusing to share symlinked or non-directory sandbox seed folder {}",
+            seed.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", seed.display()))),
+    }
+}
+
 fn ensure_safe_seed_dir(seed: &Path) -> Result<(), SandboxError> {
     match fs::symlink_metadata(seed) {
         Ok(meta) if meta.file_type().is_dir() => {
-            verify_seed_entries(seed)?;
+            verify_seed_entries(seed, true)?;
             #[cfg(unix)]
             fs::set_permissions(seed, std::os::unix::fs::PermissionsExt::from_mode(0o700))
                 .map_err(|e| SandboxError::Io(format!("chmod {}: {e}", seed.display())))?;
@@ -74,22 +88,53 @@ fn create_verified_seed_dir(seed: &Path) -> Result<(), SandboxError> {
     Ok(())
 }
 
-fn verify_seed_entries(seed: &Path) -> Result<(), SandboxError> {
+fn verify_seed_entries(seed: &Path, cleanup_temps: bool) -> Result<(), SandboxError> {
     let entries = fs::read_dir(seed).map_err(|e| SandboxError::Io(format!("read {}: {e}", seed.display())))?;
     for entry in entries {
         let entry = entry.map_err(|e| SandboxError::Io(format!("read entry in {}: {e}", seed.display())))?;
-        let ft = entry.file_type().map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
-        let fname = entry.file_name();
-        let allowed = fname.to_str().is_some_and(|n| ALLOWED_SEED_FILES.contains(&n));
-        if !ft.is_file() || !allowed {
-            return Err(SandboxError::Config(format!(
-                "unexpected or unsafe entry '{}' in sandbox seed folder {}; inspect or run Reset disk",
-                fname.to_string_lossy(),
-                seed.display()
-            )));
-        }
+        verify_one_seed_entry(seed, &entry, cleanup_temps)?;
     }
     Ok(())
+}
+
+fn verify_one_seed_entry(seed: &Path, entry: &fs::DirEntry, cleanup_temps: bool) -> Result<(), SandboxError> {
+    let ft = entry.file_type().map_err(|e| SandboxError::Io(format!("stat {}: {e}", entry.path().display())))?;
+    let fname = entry.file_name();
+    let name = fname.to_str();
+    if ft.is_file() && name.is_some_and(is_recognized_seed_temp) {
+        if cleanup_temps {
+            fs::remove_file(entry.path())
+                .map_err(|e| SandboxError::Io(format!("clean temp seed file {}: {e}", entry.path().display())))?;
+        }
+        return Ok(());
+    }
+    let allowed = name.is_some_and(|n| ALLOWED_SEED_FILES.contains(&n));
+    if !ft.is_file() || !allowed {
+        return Err(SandboxError::Config(format!(
+            "unexpected or unsafe entry '{}' in sandbox seed folder {}; inspect or run Reset disk",
+            fname.to_string_lossy(),
+            seed.display()
+        )));
+    }
+    Ok(())
+}
+
+fn is_recognized_seed_temp(name: &str) -> bool {
+    if name == "yori-linux-aarch64.tmp" {
+        return true;
+    }
+    for prefix in ["host.tmp.", "retired-hosts.tmp.", "sandbox-config.tmp."] {
+        if let Some(rest) = name.strip_prefix(prefix)
+            && let Some((pid, seq)) = rest.split_once('.')
+            && !pid.is_empty()
+            && !seq.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit())
+            && seq.bytes().all(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Stage `seed/` at the default instance path.
@@ -211,10 +256,16 @@ fn sync_staged_daemon(seed: &Path, daemon_bin: Option<&Path>) -> Result<(), Sand
     let staged_daemon = seed.join("yori-linux-aarch64");
     if let Some(src) = daemon_bin.filter(|p| p.is_file()) {
         let tmp = seed.join("yori-linux-aarch64.tmp");
-        fs::copy(src, &tmp).map_err(|e| SandboxError::Io(format!("stage linux daemon binary: {e}")))?;
+        if let Err(e) = fs::copy(src, &tmp) {
+            let _ = fs::remove_file(&tmp);
+            return Err(SandboxError::Io(format!("stage linux daemon binary: {e}")));
+        }
         #[cfg(unix)]
         let _ = fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755));
-        fs::rename(&tmp, &staged_daemon).map_err(|e| SandboxError::Io(format!("publish linux daemon binary: {e}")))?;
+        fs::rename(&tmp, &staged_daemon).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            SandboxError::Io(format!("publish linux daemon binary: {e}"))
+        })?;
     } else if staged_daemon.exists() {
         let _ = fs::remove_file(&staged_daemon);
     }

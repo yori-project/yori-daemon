@@ -310,6 +310,7 @@ impl Daemon {
         tokio::task::spawn_blocking(move || -> Result<()> {
             let active = m.inspect_active_state()?;
             if let Some(dir) = active.active_dir(m.paths()) {
+                yori_sandbox::image::validate_launch_paths_readonly(&dir, None)?;
                 yori_sandbox::image::check_image_supports_host_key(&dir, &host_pub, &version)?;
             }
             Ok(())

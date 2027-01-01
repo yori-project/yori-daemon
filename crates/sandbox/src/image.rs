@@ -1,6 +1,8 @@
 //! Base Linux ARM64 image verification, APFS CoW disk cloning, and seed staging.
 
 use crate::config::SandboxConfig;
+pub(crate) use crate::image_disk::pin_boot_image_files;
+pub use crate::image_disk::{check_existing_disk_size, ensure_instance_disk, validate_launch_paths_readonly};
 use crate::mounts::is_safe_guest_name;
 use crate::provider::SandboxError;
 pub(crate) use crate::seed::verify_image_supports_seed_keys;
@@ -195,114 +197,9 @@ pub fn boot_config_hash(config: &SandboxConfig) -> String {
     hex_lower(&hasher.finalize())
 }
 
-/// Ensure the mutable VM disk exists; if missing, clone `base_rootfs` using
-/// APFS `clonefile` on macOS (falling back to regular copy) and grow sparse
-/// ceiling to `disk_gib`. If the disk already exists, grow it when `disk_gib`
-/// increases (guest init runs `resize2fs`) and refuse shrinking without reset.
-pub fn ensure_instance_disk(base_rootfs: &Path, disk_path: &Path, disk_gib: u64) -> Result<(), SandboxError> {
-    let target_bytes = disk_gib * 1024 * 1024 * 1024;
-    if disk_path.is_file() {
-        return resize_existing_disk(disk_path, target_bytes, disk_gib);
-    }
-    if let Some(parent) = disk_path.parent() {
-        create_private_dir(parent)?;
-    }
-    let tmp = disk_path.with_extension("img.tmp");
-    let _ = fs::remove_file(&tmp);
-    cow_clone_file(base_rootfs, &tmp)?;
-    let current_bytes = fs::metadata(&tmp).map_err(|e| SandboxError::Io(format!("stat cloned disk: {e}")))?.len();
-    if target_bytes > current_bytes {
-        grow_sparse_file(&tmp, target_bytes, disk_gib)?;
-    }
-    fs::rename(&tmp, disk_path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        SandboxError::Io(format!("publish disk image: {e}"))
-    })
-}
-
-/// Verify an existing VM disk is not larger than `disk_gib` without mutating it.
-pub fn check_existing_disk_size(disk_path: &Path, disk_gib: u64) -> Result<(), SandboxError> {
-    if !disk_path.is_file() {
-        return Ok(());
-    }
-    let current = fs::metadata(disk_path).map_err(|e| SandboxError::Io(format!("stat existing disk: {e}")))?.len();
-    if disk_gib * 1024 * 1024 * 1024 < current {
-        let current_gib = current.div_ceil(1024 * 1024 * 1024);
-        return Err(SandboxError::Config(format!(
-            "cannot shrink existing sandbox disk from {current_gib} GiB to {disk_gib} GiB; use Reset disk to recreate"
-        )));
-    }
-    Ok(())
-}
-
-fn resize_existing_disk(disk_path: &Path, target_bytes: u64, disk_gib: u64) -> Result<(), SandboxError> {
-    check_existing_disk_size(disk_path, disk_gib)?;
-    let current = fs::metadata(disk_path).map_err(|e| SandboxError::Io(format!("stat existing disk: {e}")))?.len();
-    if target_bytes > current {
-        grow_sparse_file(disk_path, target_bytes, disk_gib)?;
-    }
-    Ok(())
-}
-
-fn grow_sparse_file(path: &Path, target_bytes: u64, disk_gib: u64) -> Result<(), SandboxError> {
-    let f = fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .map_err(|e| SandboxError::Io(format!("open disk {}: {e}", path.display())))?;
-    f.set_len(target_bytes).map_err(|e| SandboxError::Io(format!("resize sparse disk to {disk_gib} GiB: {e}")))
-}
-
 /// Check whether a verified base image version includes v0.3.0 guest host-key retirement.
 pub fn base_image_supports_key_retirement(version: &str) -> bool {
     parse_semver_prefix(version).is_some_and(|v| v >= (0, 3, 0))
-}
-
-/// Pin verified `vmlinux` and `initrd.img` into `instance_dir/boot/` using
-/// CoW clone so concurrent image repairs cannot swap files before `yori-vm`
-/// boots. Caller must hold `ImageCacheLock`.
-pub(crate) fn pin_boot_image_files(
-    instance_dir: &Path,
-    image: &BaseImageLayout,
-) -> Result<(PathBuf, PathBuf), SandboxError> {
-    let boot_dir = instance_dir.join("boot");
-    ensure_unredirected_boot_dir(&boot_dir)?;
-    create_private_dir(&boot_dir)?;
-    let kernel = pin_single_boot_file(&image.kernel, &boot_dir, "vmlinux")?;
-    let initrd = pin_single_boot_file(&image.initrd, &boot_dir, "initrd.img")?;
-    crate::config::sync_dir(&boot_dir)?;
-    Ok((kernel, initrd))
-}
-
-fn ensure_unredirected_boot_dir(boot_dir: &Path) -> Result<(), SandboxError> {
-    match fs::symlink_metadata(boot_dir) {
-        Ok(meta) if meta.file_type().is_dir() => Ok(()),
-        Ok(_) => Err(SandboxError::Config(format!(
-            "refusing to pin boot image into symlinked or non-directory path {}",
-            boot_dir.display()
-        ))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(SandboxError::Io(format!("inspect {}: {e}", boot_dir.display()))),
-    }
-}
-
-fn pin_single_boot_file(src: &Path, boot_dir: &Path, name: &str) -> Result<PathBuf, SandboxError> {
-    let tmp = boot_dir.join(format!(".{name}.tmp.{}", std::process::id()));
-    let dst = boot_dir.join(name);
-    for path in [&dst, &tmp] {
-        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(SandboxError::Config(format!(
-                "refusing to write symlinked boot image path {}",
-                path.display()
-            )));
-        }
-    }
-    let _ = fs::remove_file(&tmp);
-    cow_clone_file(src, &tmp)?;
-    fs::rename(&tmp, &dst).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        SandboxError::Io(format!("pin {name} at {}: {e}", dst.display()))
-    })?;
-    Ok(dst)
 }
 
 /// Create a directory with mode `0700` on Unix.
@@ -312,26 +209,6 @@ pub fn create_private_dir(path: &Path) -> Result<(), SandboxError> {
     fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .map_err(|e| SandboxError::Io(format!("chmod {}: {e}", path.display())))?;
     Ok(())
-}
-
-fn cow_clone_file(src: &Path, dst: &Path) -> Result<(), SandboxError> {
-    #[cfg(target_os = "macos")]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        unsafe extern "C" {
-            fn clonefile(src: *const libc::c_char, dst: *const libc::c_char, flags: u32) -> libc::c_int;
-        }
-        if let (Ok(c_src), Ok(c_dst)) =
-            (CString::new(src.as_os_str().as_bytes()), CString::new(dst.as_os_str().as_bytes()))
-            && unsafe { clonefile(c_src.as_ptr(), c_dst.as_ptr(), 0) } == 0
-        {
-            return Ok(());
-        }
-    }
-    fs::copy(src, dst)
-        .map(|_| ())
-        .map_err(|e| SandboxError::Io(format!("clone {} to {}: {e}", src.display(), dst.display())))
 }
 
 fn hex_lower(bytes: &[u8]) -> String {

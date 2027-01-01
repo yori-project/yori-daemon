@@ -163,3 +163,46 @@ fn stage_seed_dir_rejects_symlinked_dir_and_unexpected_entries_preserving_retire
     assert_eq!(fs::read_to_string(real_seed.join("retired-hosts.pub")).unwrap().trim(), old_key);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlinked_disk_recovers_seed_temps_and_protects_legacy_seed_symlink_on_reset() {
+    let root = std::env::temp_dir().join(format!("yori-sb-disk-seed-reset-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (inst, outside) = (root.join("inst"), root.join("outside"));
+    fs::create_dir_all(&inst).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim.bin");
+    fs::write(&victim, b"small").unwrap();
+    let base = root.join("rootfs.img");
+    fs::write(&base, b"base").unwrap();
+    std::os::unix::fs::symlink(&victim, inst.join("disk.img")).unwrap();
+    assert!(matches!(ensure_instance_disk(&base, &inst.join("disk.img"), 1), Err(SandboxError::Config(_))));
+    assert!(matches!(validate_launch_paths_readonly(&inst, Some(1)), Err(SandboxError::Config(_))));
+    assert_eq!(fs::metadata(&victim).unwrap().len(), 5, "symlinked disk target must not be resized");
+    fs::remove_file(inst.join("disk.img")).unwrap();
+
+    // Recognized interrupted seed temp files pass readonly preflight and are cleaned on stage.
+    let seed = inst.join("seed");
+    fs::create_dir_all(&seed).unwrap();
+    fs::write(seed.join("host.tmp.99.1"), b"partial").unwrap();
+    fs::write(seed.join("yori-linux-aarch64.tmp"), b"bin").unwrap();
+    validate_launch_paths_readonly(&inst, Some(1)).unwrap();
+    let host = crate::provider::HostIdentity {
+        public_key: yori_net::DeviceKey::generate().unwrap().public().to_string(),
+        host_name: "mac".into(),
+        linux_daemon_bin: None,
+    };
+    stage_seed_dir_in(&seed, &crate::config::SandboxConfig::default(), &host).unwrap();
+    assert!(!seed.join("host.tmp.99.1").exists() && !seed.join("yori-linux-aarch64.tmp").exists());
+
+    // Legacy reset must unlink a redirected seed symlink without deleting files in its target.
+    let leg = root.join("legacy");
+    fs::create_dir_all(&leg).unwrap();
+    fs::write(outside.join("yori-linux-aarch64"), b"keep-host-bin").unwrap();
+    std::os::unix::fs::symlink(&outside, leg.join("seed")).unwrap();
+    crate::reset::clear_generation_dir(&leg, true).unwrap();
+    assert!(fs::symlink_metadata(leg.join("seed")).is_err());
+    assert_eq!(fs::read(outside.join("yori-linux-aarch64")).unwrap(), b"keep-host-bin");
+    let _ = fs::remove_dir_all(&root);
+}

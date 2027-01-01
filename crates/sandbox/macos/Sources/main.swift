@@ -219,6 +219,15 @@ struct YoriVmMain {
         check(TcpNatFlow.flowBudget(softNofileLimit: 256) + UdpNat.flowBudget(softNofileLimit: 256) <= 96, "combined TCP+UDP flows must reserve >=160 FDs for VM/control/DNS")
         check(UdpNat.flowBudget(softNofileLimit: 4096) == 128 && TcpNatFlow.flowBudget(softNofileLimit: 4096) == 256, "high FD soft limit must preserve standard caps")
         check(UdpNat.flowBudget(softNofileLimit: 128) == 8 && TcpNatFlow.flowBudget(softNofileLimit: 128) == 16, "very low FD soft limit must still clamp safely")
+        let graceOpts = TcpSynOptions(mss: 1440, windowScale: nil)
+        let k1 = TcpNatFlow.Key(guestPort: 40001, dstIp: 0x0101_0101, dstPort: 443)
+        let k2 = TcpNatFlow.Key(guestPort: 40002, dstIp: 0x0101_0101, dstPort: 443)
+        let closedFlow = TcpNatFlow(key: k1, guestIp: 0x0ACC_0002, fd: -1, guestSynSeq: 1, opts: graceOpts)
+        closedFlow.fdClosed = true
+        closedFlow.closingDeadline = Date().addingTimeInterval(2.0)
+        let openFlow = TcpNatFlow(key: k2, guestIp: 0x0ACC_0002, fd: -1, guestSynSeq: 1, opts: graceOpts)
+        check(TcpNatFlow.activeSocketCount(in: [closedFlow, openFlow]) == 1, "closing-grace flows must not count against live socket budget")
+        check(TcpNatFlow.oldestClosingGraceKey(in: [k1: closedFlow, k2: openFlow]) == k1, "eviction must select closing-grace entry")
         let dnsSynAck = TcpWire.buildSynAckSegment(
             endpoints: TcpSegmentEndpoints(srcIp: LanFilterNet.gatewayIp, dstIp: LanFilterNet.guestIp, srcPort: 53, dstPort: 50001),
             seq: 100, ack: 200, mss: 1440, windowScale: nil, window: UInt16(DnsProxy.maxTcpIncomingBytes)

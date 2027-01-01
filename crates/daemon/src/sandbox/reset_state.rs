@@ -174,8 +174,6 @@ fn resolve_reset_sweep(
     primary: Option<&str>,
 ) -> Result<(Vec<String>, Vec<u64>)> {
     if expected_generation.is_none() {
-        // Unscoped/all-generation resets sweep every non-active generation on disk,
-        // including older orphans below `active_generation`.
         let all = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
         let orphans: Vec<u64> = all.into_iter().filter(|&g| active.active_generation != Some(g)).collect();
         return Ok((
@@ -183,23 +181,29 @@ fn resolve_reset_sweep(
             merge_sweep_generations(active, &orphans),
         ));
     }
-    if is_orphan_sweep {
-        let recorded = match &active.intent {
-            Some(LifecycleIntent::Resetting { sweep_generations, .. }) => sweep_generations.clone(),
-            _ => Vec::new(),
-        };
-        return Ok((collect_extra_reset_keys(mgr, active, &recorded, primary), recorded));
-    }
     if active.active_generation.is_none() {
-        let orphans = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
-        if !orphans.is_empty() {
-            bail!(
-                "orphaned sandbox generation(s) {:?} exist on disk outside active metadata; pass --all-generations to wipe every generation",
-                orphans
-            );
-        }
+        ensure_no_unconfirmed_orphans(mgr, active, is_orphan_sweep)?;
     }
     Ok((Vec::new(), Vec::new()))
+}
+
+fn ensure_no_unconfirmed_orphans(mgr: &SandboxManager, active: &ActiveState, is_orphan_sweep: bool) -> Result<()> {
+    let mut pending = yori_sandbox::instance::try_find_existing_generations(&mgr.paths().instance_root())?;
+    if is_orphan_sweep && let Some(LifecycleIntent::Resetting { sweep_generations, .. }) = &active.intent {
+        for &g in sweep_generations {
+            if !pending.contains(&g) {
+                pending.push(g);
+            }
+        }
+        pending.sort_unstable();
+    }
+    if !pending.is_empty() || is_orphan_sweep {
+        bail!(
+            "orphaned sandbox generation(s) {:?} exist outside active metadata; pass --all-generations to wipe every generation",
+            pending
+        );
+    }
+    Ok(())
 }
 
 impl Daemon {

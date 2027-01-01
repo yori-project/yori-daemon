@@ -251,19 +251,16 @@ final class TcpNat: @unchecked Sendable {
     private func openFlow(key: Key, guestIp: UInt32, guestSynSeq: UInt32, rawWindow: UInt16, opts: TcpSynOptions) {
         closeFlow(key)
         let endpoints = TcpSegmentEndpoints(srcIp: key.dstIp, dstIp: guestIp, srcPort: key.dstPort, dstPort: key.guestPort)
-        if flows.count >= maxFlows {
+        if Flow.activeSocketCount(in: flows.values) >= maxFlows {
             let cutoff = Date().addingTimeInterval(-60)
-            for (k, f) in flows where f.lastActivity < cutoff { closeFlow(k) }
+            for (k, f) in flows where !f.fdClosed && f.lastActivity < cutoff { closeFlow(k) }
         }
-        guard flows.count < maxFlows else {
-            sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1)
-            return
+        guard Flow.activeSocketCount(in: flows.values) < maxFlows else {
+            sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1); return
         }
+        while flows.count >= maxFlows * 4, let evict = Flow.oldestClosingGraceKey(in: flows) { closeFlow(evict) }
         let fd = Flow.openNonBlockingSocket(dstIp: key.dstIp, dstPort: key.dstPort)
-        guard fd >= 0 else {
-            sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1)
-            return
-        }
+        guard fd >= 0 else { sendRst(endpoints: endpoints, ack: guestSynSeq &+ 1); return }
         let flow = Flow(key: key, guestIp: guestIp, fd: fd, guestSynSeq: guestSynSeq, opts: opts)
         flow.guestWindow = max(UInt32(rawWindow), UInt32(opts.mss))
         flows[key] = flow

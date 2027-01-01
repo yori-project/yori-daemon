@@ -49,13 +49,6 @@ impl Told {
         let _guard = self.rev.lock().unwrap();
         self.tx.send_replace(Some(WatchItem::Closed));
     }
-
-    fn current_state(&self) -> Option<State> {
-        match self.tx.borrow().as_ref() {
-            Some(WatchItem::State(s)) => Some((**s).clone()),
-            _ => None,
-        }
-    }
 }
 
 /// Outcome of cloning a host project folder into the running sandbox.
@@ -280,14 +273,16 @@ impl Core {
         let is_current = !self.closed.load(std::sync::atomic::Ordering::Acquire)
             && now.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, link));
         if !is_current {
-            return self.news.sandbox.current_state().unwrap_or(safe);
+            // Suppress stale watch publication, but return this RPC's own
+            // sanitized reply rather than substituting another connection's state.
+            return safe;
         }
         let same_link = guard.0.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, link));
         if !same_link {
             guard.0 = Arc::downgrade(link);
             guard.1 = 0;
         } else if safe.state_rev > 0 && safe.state_rev < guard.1 {
-            return self.news.sandbox.current_state().unwrap_or(safe);
+            return safe;
         }
         guard.1 = guard.1.max(safe.state_rev);
         guard.2 = guard.2.saturating_add(1).max(1);
