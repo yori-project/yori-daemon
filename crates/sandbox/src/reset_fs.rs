@@ -96,6 +96,15 @@ fn dir_has_disk_image(dir: &Path) -> bool {
         .any(|name| !matches!(fs::symlink_metadata(dir.join(name)), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
 }
 
+/// Remove disk images and fsync `dir` before deleting identity metadata so a
+/// crash mid-wipe never leaves disk data without its verified identity.
+pub(crate) fn remove_disk_files_durably(dir: &Path) -> Result<(), SandboxError> {
+    for rel in ["disk.img", "rootfs.img"] {
+        remove_path_if_present(&dir.join(rel))?;
+    }
+    crate::config::sync_dir(dir)
+}
+
 /// Remove all persisted files for `dir` (deleting `gen-<N>` or legacy files).
 pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), SandboxError> {
     if !is_legacy {
@@ -104,13 +113,9 @@ pub(crate) fn clear_generation_dir(dir: &Path, is_legacy: bool) -> Result<(), Sa
     if !crate::migration::ensure_unredirected_legacy_dir(dir)? {
         return Ok(());
     }
-    for rel in ["disk.img", "state.json", "identity.json", "vm.sock"] {
-        let p = dir.join(rel);
-        match fs::remove_file(&p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(SandboxError::Io(format!("remove legacy sandbox file {}: {e}", p.display()))),
-        }
+    remove_disk_files_durably(dir)?;
+    for rel in ["state.json", "identity.json", "vm.sock"] {
+        remove_path_if_present(&dir.join(rel))?;
     }
     clean_legacy_seed_dir(&dir.join("seed"))?;
     remove_path_if_present(&dir.join("staging"))
@@ -120,6 +125,7 @@ fn remove_native_generation_dir(dir: &Path) -> Result<(), SandboxError> {
     if !ensure_unredirected_native_gen_dir(dir)? {
         return Ok(());
     }
+    remove_disk_files_durably(dir)?;
     fs::remove_dir_all(dir).map_err(|e| SandboxError::Io(format!("remove sandbox generation {}: {e}", dir.display())))
 }
 

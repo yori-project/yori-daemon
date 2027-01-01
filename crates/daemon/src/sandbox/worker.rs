@@ -308,13 +308,13 @@ impl Daemon {
         Ok(())
     }
 
-    async fn finish_sandbox_operation(&self, outcome: OperationOutcome) {
+    pub(super) async fn finish_sandbox_operation(&self, outcome: OperationOutcome) {
         let mut persist_err = None;
         let mut superseded = false;
         if let Ok(mgr) = self.sandbox_manager() {
             // `worker_lock` stays held here so handover cannot seal before durable completion.
             match persist_operation_outcome(&mgr, self.me.clone(), outcome.clone()).await {
-                Ok(OutcomePersist::Committed) => {}
+                Ok(OutcomePersist::Committed) => self.clear_persist_failure(),
                 Ok(OutcomePersist::Superseded) => superseded = true,
                 Err(e) => persist_err = Some(format!("could not persist sandbox operation outcome: {e:#}")),
             }
@@ -331,6 +331,14 @@ impl Daemon {
         }
         self.sandbox.tell();
         self.ensure_supervisor_observer();
+    }
+    fn clear_persist_failure(&self) {
+        let mut s = self.sandbox.state.lock().unwrap();
+        if let Some(prev) = s.persist_failure.take()
+            && s.auth_failure.as_ref().is_some_and(|(p, m)| *p == SandboxPhase::RecoveryRequired && *m == prev)
+        {
+            s.auth_failure = None;
+        }
     }
 
     fn apply_finished_operation_state(

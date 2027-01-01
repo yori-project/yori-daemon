@@ -754,3 +754,34 @@ fn scan_persisted_generation_keys_rejects_redirected_native_root() {
     assert!(err.is_some(), "redirected scratch sandbox must surface a scan diagnostic");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn remove_disk_files_durably_deletes_disks_before_identity_allowing_crash_recovery() {
+    let root = std::env::temp_dir().join(format!("yori-sb-disk-first-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("home"), None, None, Some(root.clone()), None);
+    let gen_dir = paths.generation_dir(1);
+    fs::create_dir_all(&gen_dir).unwrap();
+    let key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    let fp = crate::derive_key_fingerprint(&key).unwrap();
+    crate::save_persisted_identity_at(
+        &gen_dir.join("identity.json"),
+        &crate::PersistedSandboxIdentity { generation: 1, fingerprint: fp, public_key: key.clone() },
+    )
+    .unwrap();
+    fs::write(gen_dir.join("disk.img"), b"disk-bytes").unwrap();
+    crate::reset_fs::remove_disk_files_durably(&gen_dir).unwrap();
+    assert!(!gen_dir.join("disk.img").exists(), "disk.img must be removed first");
+    assert!(gen_dir.join("identity.json").is_file(), "identity.json must remain intact until disk is removed");
+    // Even if identity.json were removed next before crash, recovery must still allow completing wipe.
+    fs::remove_file(gen_dir.join("identity.json")).unwrap();
+    let policy = crate::reset_fs::WipeIdentityPolicy::ConfirmedOnDisk {
+        expected_gen: Some(1),
+        expected_key: Some(key.as_str()),
+    };
+    crate::reset_fs::remove_verified_generation_files(&gen_dir, false, policy)
+        .expect("partial wipe after disk removal must complete automatically");
+    assert!(!gen_dir.exists());
+    let _ = fs::remove_dir_all(&root);
+}

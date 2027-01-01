@@ -160,20 +160,26 @@ impl Sandbox {
         }
     }
 
-    /// Fence all durable sandbox mutations and late worker commits during handover or shutdown.
-    pub(crate) fn seal(&self) {
-        if let Some(m) = self.state.lock().unwrap().manager.clone() {
+    /// Immediately fence new durable commits and cancel in-flight ops without blocking on `disk_commit_lock`.
+    pub(crate) fn begin_seal(&self) {
+        let mgr = {
+            let mut s = self.state.lock().unwrap();
+            s.sealed = true;
+            s.manager.clone()
+        };
+        if let Some(m) = mgr {
             m.cancel_in_flight();
         }
-        let _commit = self.disk_commit_lock.lock().unwrap();
-        self.state.lock().unwrap().sealed = true;
-        drop(_commit);
         self.observer.lock().unwrap().1 = None;
     }
-
-    /// Run a local atomic file commit (`config.toml` / `active.json`) while
-    /// holding `disk_commit_lock` so no stale blocking writer can overwrite
-    /// daemon files after `seal()` returns.
+    pub(crate) fn wait_disk_commits(&self) {
+        let _commit = self.disk_commit_lock.lock().unwrap();
+    }
+    pub(crate) fn seal(&self) {
+        self.begin_seal();
+        self.wait_disk_commits();
+    }
+    /// Run a local atomic file commit while holding `disk_commit_lock`.
     pub(super) fn commit_disk_if_unsealed<T>(&self, write: impl FnOnce() -> Result<T>) -> Result<T> {
         let _commit = self.disk_commit_lock.lock().unwrap();
         if self.is_sealed() {
@@ -181,12 +187,12 @@ impl Sandbox {
         }
         write()
     }
-
     pub(crate) fn unseal(&self) {
-        let mut s = self.state.lock().unwrap();
-        s.sealed = false;
-        let mgr = s.manager.clone();
-        drop(s);
+        let mgr = {
+            let mut s = self.state.lock().unwrap();
+            s.sealed = false;
+            s.manager.clone()
+        };
         if let Some(m) = mgr {
             m.reset_cancellation();
         }
@@ -197,7 +203,6 @@ impl Sandbox {
     fn tell(&self) {
         self.changed.send_modify(|n| *n += 1);
     }
-
     async fn wait_initialized(&self) {
         let mut rx = self.initialized.subscribe();
         while !*rx.borrow_and_update() && rx.changed().await.is_ok() {}
@@ -205,10 +210,7 @@ impl Sandbox {
 }
 
 impl Daemon {
-    /// Initialize daemon-owned sandbox state under `home`, synchronously
-    /// classifying any legacy sandbox pairing for `MachineList` while running
-    /// potentially blocking mount probes and reset recovery in the background
-    /// behind `worker_lock` so unrelated daemon startup never stalls.
+    /// Initialize sandbox state under `home`, running blocking mount probes and recovery in the background.
     pub(crate) async fn start_sandbox(&self, home: &Path) -> Result<()> {
         let paths = self.sandbox_paths(home);
         let mgr = Arc::new(SandboxManager::for_host(paths));
@@ -388,7 +390,6 @@ impl Daemon {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("sandbox requires a daemon with a home directory"))
     }
-
     pub(super) fn ensure_sandbox_unsealed(&self) -> Result<()> {
         (!self.sandbox.is_sealed())
             .then_some(())

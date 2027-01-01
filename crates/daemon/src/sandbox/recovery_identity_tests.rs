@@ -1517,3 +1517,133 @@ async fn record_enrolled_sandbox_fences_active_state_and_publication_after_seal(
     assert!(daemon.sandbox.state.lock().unwrap().authenticated.is_none(), "sealed enrollment must not publish auth");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+struct StubRunningProvider(yori_sandbox::SandboxEndpoint);
+
+impl yori_sandbox::SandboxProvider for StubRunningProvider {
+    fn recipe(&self) -> yori_sandbox::RecipeKind {
+        yori_sandbox::RecipeKind::MacOsVirtualization
+    }
+    fn is_supported(&self) -> bool {
+        true
+    }
+    fn status(&self) -> yori_sandbox::SandboxStatus {
+        yori_sandbox::SandboxStatus::running(self.0.clone(), false)
+    }
+    fn start(
+        &self,
+        _: &yori_sandbox::SandboxConfig,
+        _: &yori_sandbox::HostIdentity,
+    ) -> std::result::Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        Ok(self.status())
+    }
+    fn stop(&self) -> std::result::Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        Ok(yori_sandbox::SandboxStatus::off())
+    }
+    fn reset(&self) -> std::result::Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        Ok(yori_sandbox::SandboxStatus::off())
+    }
+    fn repair_base_image(&self) -> std::result::Result<yori_sandbox::SandboxStatus, yori_sandbox::SandboxError> {
+        Ok(self.status())
+    }
+    fn clone_project(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+        _: &yori_sandbox::CloneTarget,
+    ) -> std::result::Result<yori_sandbox::CloneOutcome, yori_sandbox::SandboxError> {
+        Err(yori_sandbox::SandboxError::NotRunning("stub".into()))
+    }
+}
+
+fn sample_running_endpoint(sb_key: yori_net::PublicKey) -> yori_sandbox::SandboxEndpoint {
+    yori_sandbox::SandboxEndpoint {
+        public_key: sb_key.to_string(),
+        fingerprint: sb_key.fingerprint().hex(),
+        udp_addr: "127.0.0.1:41234".into(),
+        network: Some(yori_sandbox::NetworkMode::Internet),
+        pid: 4242,
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(4096),
+        effective_mounts: Some(Vec::new()),
+    }
+}
+
+#[tokio::test]
+async fn committed_operation_clears_prior_persist_failure_before_refresh() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-c83-persist-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let paths = yori_sandbox::SandboxPaths::for_daemon(yori_home.clone(), None, None, Some(root.clone()), None);
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (host_key, sb_key) = (daemon.identity.device_key().unwrap().public(), DeviceKey::generate().unwrap().public());
+    daemon
+        .write_trust(move |t| t.set_sandbox_machine(sb_key, "Sandbox", "127.0.0.1:41234", 1).map(|_| ()))
+        .await
+        .unwrap();
+    let gen1 = paths.generation_dir(1);
+    std::fs::create_dir_all(&gen1).unwrap();
+    std::fs::write(gen1.join("disk.img"), b"disk").unwrap();
+    write_test_identity(&gen1.join("identity.json"), 1, &sb_key);
+    let active = yori_sandbox::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(sb_key.to_string()),
+        active_operation: Some((4, yori_sandbox::OperationKind::Start)),
+        next_operation_id: 5,
+        ..Default::default()
+    };
+    active.save(&paths.active_state_file()).unwrap();
+    let ep = sample_running_endpoint(sb_key);
+    let mgr = Arc::new(yori_sandbox::SandboxManager::with_provider(paths, Box::new(StubRunningProvider(ep.clone()))));
+    {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        (s.manager, s.supported, s.last_live_verified) = (Some(mgr), true, Some(std::time::Instant::now()));
+        let err = "could not persist sandbox operation outcome: disk full".to_string();
+        (s.persist_failure, s.auth_failure) =
+            (Some(err.clone()), Some((yori_sandbox::SandboxPhase::RecoveryRequired, err)));
+        s.authenticated = Some(super::super::AuthenticatedEndpoint {
+            generation: 1,
+            host_key,
+            public_key: sb_key,
+            udp_addr: ep.udp_addr.clone(),
+        });
+    }
+    let ok =
+        yori_sandbox::OperationOutcome { id: 4, action: yori_sandbox::OperationKind::Start, ok: true, error: None };
+    daemon.finish_sandbox_operation(ok).await;
+    assert_eq!(daemon.sandbox_snapshot().phase, yori_proto::sandbox::Phase::Running);
+    assert!(daemon.sandbox.state.lock().unwrap().authenticated.is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn shutdown_sandbox_bounds_wait_when_disk_commit_lock_stalls() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-c83-seal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let mut cfg =
+        Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = yori_home;
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d_bg = daemon.clone();
+    let bg = std::thread::spawn(move || {
+        let _guard = d_bg.sandbox.disk_commit_lock.lock().unwrap();
+        let _ = tx.send(());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    });
+    rx.recv().unwrap();
+    let t0 = std::time::Instant::now();
+    daemon.shutdown_sandbox_with_timeout(std::time::Duration::from_millis(60)).await;
+    assert!(daemon.sandbox.is_sealed(), "begin_seal must fence new commits immediately");
+    assert!(t0.elapsed() < std::time::Duration::from_millis(250), "shutdown must respect bounded timeout");
+    bg.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

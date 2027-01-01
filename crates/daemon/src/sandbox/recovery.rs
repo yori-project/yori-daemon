@@ -8,18 +8,22 @@ use std::sync::Arc;
 use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxManager, SandboxPaths, SandboxPhase};
 
 impl Daemon {
-    /// Seal sandbox workers, cancel in-flight downloads/launches, and wait
-    /// briefly for any active blocking worker to unwind before normal daemon exit.
-    /// Acquires `worker_lock` before `config_lock` to match `worker.rs`.
+    /// Seal sandbox workers, cancel in-flight ops, and wait briefly for active workers/commits to unwind.
     pub async fn shutdown_sandbox(&self) {
-        self.sandbox.seal();
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        self.shutdown_sandbox_with_timeout(std::time::Duration::from_secs(5)).await;
+    }
+    pub(super) async fn shutdown_sandbox_with_timeout(&self, wait: std::time::Duration) {
+        self.sandbox.begin_seal();
+        let me = self.me.clone();
+        let _ = tokio::time::timeout(wait, async {
             let _work = self.sandbox.worker_lock.lock().await;
             let _cfg = self.sandbox.config_lock.lock().await;
+            if let Some(d) = me.upgrade() {
+                let _ = tokio::task::spawn_blocking(move || d.sandbox.wait_disk_commits()).await;
+            }
         })
         .await;
     }
-
     /// Non-mutating preflight check for `yori restart --check` / `yori update`.
     pub(crate) fn check_sandbox_idle_for_handover(&self) -> Result<()> {
         let Ok(_cfg) = self.sandbox.config_lock.try_lock() else {
@@ -33,10 +37,7 @@ impl Daemon {
         }
         Ok(())
     }
-
-    /// Atomically confirm no sandbox config update or worker is active, then
-    /// seal while holding both locks in `worker_lock` -> `config_lock` order so
-    /// a blocked config validation or active worker refuses handover immediately.
+    /// Confirm no config update or worker is active, then seal in `worker_lock` -> `config_lock` order.
     pub(crate) async fn drain_sandbox_for_handover(&self) -> Result<()> {
         let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
             bail!("a sandbox operation is in progress; retry handover once it finishes");
@@ -90,13 +91,12 @@ impl Daemon {
                     log!(self.config.log, "yori: leaving incomplete sandbox reset in RecoveryRequired until confirmed");
                     return;
                 };
-                let sweep_legacy_key = sweep_legacy.and_then(|t| t.public_key);
                 let reset = ResetRecovery {
                     active,
                     generation,
                     public_key,
                     extra_keys: extra_public_keys,
-                    sweep_legacy_key,
+                    sweep_legacy_key: sweep_legacy.and_then(|t| t.public_key),
                     reset_op,
                 };
                 let res = self.finish_reset_intent(mgr, reset).await;
@@ -107,7 +107,6 @@ impl Daemon {
             }
         }
     }
-
     async fn load_or_migrate_startup_state(&self, mgr: &Arc<SandboxManager>) -> Result<ActiveState> {
         let _cfg_guard = self.sandbox.config_lock.lock().await;
         let (m, me) = (mgr.clone(), self.me.clone());
@@ -375,7 +374,6 @@ struct ResetRecovery {
     sweep_legacy_key: Option<String>,
     reset_op: Option<(u64, yori_sandbox::OperationKind)>,
 }
-
 impl Daemon {
     fn validate_reset_recovery(&self, mgr: &SandboxManager, reset: &ResetRecovery) -> Result<bool> {
         let res = super::op_state::validate_reset_recovery_target(mgr, &reset.active);
