@@ -168,7 +168,7 @@ impl MacOsVirtualizationProvider {
         if let Some(r) = self.query_live_in(dir, state) {
             return Some(status_from_reply(&self.paths, state, &r));
         }
-        if let Some(u) = status_for_lock_state(vm_lock_state_in(dir)) {
+        if let Some(u) = status_for_lock_state(dir, vm_lock_state_in(dir)) {
             return Some(u);
         }
         ((state.enrolled_public_key.is_some() || state.legacy_dir.is_some()) && !disk_exists).then(|| {
@@ -258,7 +258,7 @@ impl SandboxProvider for MacOsVirtualizationProvider {
     fn has_live_supervisor(&self) -> bool {
         let Ok(state) = self.inspect_state() else { return false };
         let Some(dir) = state.active_dir(&self.paths) else { return false };
-        self.query_live_in(&dir, &state).is_some() || vm_lock_state_in(&dir) != VmLockState::Unlocked
+        self.query_live_in(&dir, &state).is_some() || status_for_lock_state(&dir, vm_lock_state_in(&dir)).is_some()
     }
     fn preflight_start(&self, config: &SandboxConfig) -> Result<(), SandboxError> {
         self.require_supported()?;

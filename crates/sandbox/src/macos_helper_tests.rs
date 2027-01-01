@@ -495,3 +495,22 @@ fn redirected_sandbox_root_active_gen_lock_and_non_ascii_mount_names_are_safe() 
     assert!(img_paths.ensure_unredirected_image_dir().is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn status_for_lock_state_detects_live_socket_without_vm_lock() {
+    let root = std::env::temp_dir().join(format!("yori-sb-sock-status-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let sock = root.join("vm.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let status = crate::macos_runtime::status_for_lock_state(&root, crate::macos_locks::VmLockState::Unlocked)
+        .expect("live vm.sock without vm.lock must report SupervisorUnreachable");
+    assert_eq!(status.phase, crate::SandboxPhase::SupervisorUnreachable);
+    drop(listener);
+    assert!(
+        crate::macos_runtime::status_for_lock_state(&root, crate::macos_locks::VmLockState::Unlocked).is_none(),
+        "stale vm.sock without a listener should not block Off status"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

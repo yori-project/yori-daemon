@@ -5,7 +5,7 @@ Status: **Ready for implementation** (2026-12-31)
 
 Phase 1 moves sandbox ownership, persistence, supervision, and pairing out of
 `yori-app` into `yori-daemon` while preserving the existing `legacy-direct-boot`
-macOS VM format (`sandbox-image-v2`) and local-only owner mutation gate. Later
+macOS VM format (`sandbox-image-v3`) and local-only owner mutation gate. Later
 phases add UEFI stock cloud images (Phase 2), Linux KVM + shared filtered NAT
 (Phase 3), and remote sandbox tunneling (Phase 4).
 
@@ -150,33 +150,33 @@ phases add UEFI stock cloud images (Phase 2), Linux KVM + shared filtered NAT
     builds and signs `yori-vm` with `com.apple.security.virtualization` from
     `yori-daemon/crates/sandbox/macos` and verifies `yori-vm self-test`.
 
-## Protocol Surface (`m1/sandbox.proto`, block `710..759`)
+## Protocol Surface (`m1/sandbox.proto`, block `760..809`)
 
 Capability: `sandbox` (registered in `yori-schema`, generated into
 `yori_proto::capability::SANDBOX`).
 
-- `ToDaemon` (`710..719`):
-  - `WatchSandbox = 710` (answers `SandboxState`, pushes `SandboxState` with `id = 0` on change, mirroring `WatchSetup`)
-  - `SandboxSaveConfig = 711` (answers `SandboxState`)
-  - `SandboxAction = 712` (`Start | Stop | Restart | ResetDisk | RepairImage`, answers `SandboxAccepted { operation_id }`)
-  - `SandboxAddMount = 713` / `SandboxRemoveMount = 714` (answers `SandboxState`)
-  - `SandboxCloneProject = 715` (answers `SandboxCloned { guest_path, method }`)
-  - `SandboxPatchConfig = 716` (atomically applies partial updates under the daemon's config lock; answers `SandboxState`)
-- `FromDaemon` (`710..719`):
-  - `SandboxState = 710` (structured `recipe`, `supported`, `missing_prerequisites`,
+- `ToDaemon` (`760..769`):
+  - `WatchSandbox = 760` (answers `SandboxState`, pushes `SandboxState` with `id = 0` on change, mirroring `WatchSetup`)
+  - `SandboxSaveConfig = 761` (answers `SandboxState`)
+  - `SandboxAction = 762` (`Start | Stop | Restart | ResetDisk | RepairImage`, answers `SandboxAccepted { operation_id }`)
+  - `SandboxAddMount = 763` / `SandboxRemoveMount = 764` (answers `SandboxState`)
+  - `SandboxCloneProject = 765` (answers `SandboxCloned { guest_path, method }`)
+  - `SandboxPatchConfig = 766` (atomically applies partial updates under the daemon's config lock; answers `SandboxState`)
+- `FromDaemon` (`760..769`):
+  - `SandboxState = 760` (structured `recipe`, `supported`, `missing_prerequisites`,
     `phase`, `format`, `generation`, `config`, `effective_network`,
     `restart_needed`, `verified_key`, `fingerprint`, `udp_addr`, `busy`,
     `active_operation`, `progress` with enum `stage` + `done_bytes`/`total_bytes`,
     `last_operation`, `problems[]`, `effective_cpus`, `effective_memory_mib`,
     `target_memory_mib`, `effective_mounts`, `state_rev`)
-  - `SandboxAccepted = 711`
-  - `SandboxCloned = 712`
+  - `SandboxAccepted = 761`
+  - `SandboxCloned = 762`
 
 ## Compatibility and Lockstep Release Contract
 
 - **Wire compatibility (major 1):** Every protocol addition (`MachineInfo.is_sandbox = 12`,
-  `m1/sandbox.proto` messages `710..716`, and capability `sandbox`) is strictly
-  additive within major 1 (`yori-schema check` against `v0.2.6`). Older clients
+  `m1/sandbox.proto` messages `760..766` / `760..762`, and capability `sandbox`) is strictly
+  additive within major 1 (`yori-schema check` against `v0.2.8`). Older clients
   ignoring unknown protobuf fields continue to speak major 1 with a `0.3.0+`
   daemon; a `0.3.0+` client talking to an older daemon sees capability `sandbox`
   absent, receives `Error::Unsupported`, and retries automatically on reconnect

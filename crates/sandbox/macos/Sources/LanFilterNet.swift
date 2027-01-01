@@ -27,6 +27,7 @@ final class LanFilterNet: @unchecked Sendable {
     private var routeFd: Int32 = -1
     private var routeSource: DispatchSourceRead?
     private var routeTimer: DispatchSourceTimer?
+    private var retryTimer: DispatchSourceTimer?
     private var tcpNat: TcpNat!
     private var dnsProxy: DnsProxy!
     private var udpNat: UdpNat!
@@ -71,6 +72,9 @@ final class LanFilterNet: @unchecked Sendable {
         }
         pathMonitor.start(queue: queue)
         startRouteMonitor()
+        if filter.discoveryFailed {
+            queue.async { [weak self] in self?.scheduleDiscoveryRetry() }
+        }
         startReading()
     }
 
@@ -82,6 +86,7 @@ final class LanFilterNet: @unchecked Sendable {
             if let src = routeSource { routeSource = nil; routeFd = -1; src.cancel() }
             else if routeFd >= 0 { Darwin.close(routeFd); routeFd = -1 }
             routeTimer?.cancel(); routeTimer = nil
+            retryTimer?.cancel(); retryTimer = nil
             tcpNat.shutdownAll()
             dnsProxy.revokeAllTcpSessions()
             udpNat.shutdownAll()
@@ -100,10 +105,25 @@ final class LanFilterNet: @unchecked Sendable {
             filterRevision &+= 1
         }
         filterLock.unlock()
+        if next.discoveryFailed {
+            scheduleDiscoveryRetry()
+        } else {
+            retryTimer?.cancel()
+            retryTimer = nil
+        }
         guard !unchanged else { return }
         tcpNat.revokeBlockedFlows(using: next)
         udpNat.revokeBlocked(using: next)
         dnsProxy.revokeAllTcpSessions()
+    }
+
+    private func scheduleDiscoveryRetry() {
+        guard !isShutDown, retryTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in self?.refreshFilter() }
+        retryTimer = timer
+        timer.resume()
     }
 
     private func startRouteMonitor() {

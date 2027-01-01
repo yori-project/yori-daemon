@@ -315,7 +315,7 @@ struct YoriVmMain {
         let mSpec = MountSpec(host_path: canonDir, guest_name: "proj", host_dev: UInt64(UInt32(bitPattern: st.st_dev)), host_ino: UInt64(st.st_ino))
         let pinned = try! VmRunner.openPinnedMount(mSpec)
         defer { Darwin.close(pinned.fd) }
-        check(pinned.shareURL.isFileReferenceURL(), "pinned mount shareURL must be a file-reference URL")
+        check((pinned.shareURL as NSURL).isFileReferenceURL(), "pinned mount shareURL must be a file-reference URL")
         let vzShare = VZMultipleDirectoryShare(directories: ["proj": VZSharedDirectory(url: pinned.shareURL, readOnly: false)])
         check(vzShare.directories["proj"]?.url.isFileURL == true, "VZSharedDirectory must accept fileReferenceURL")
         try! VmRunner.reverifyPinnedMounts([pinned])

@@ -273,6 +273,21 @@ pub(super) struct LoadedSandboxState {
 }
 
 fn merge_refreshed_active(s: &mut SandboxRuntime, mut active: ActiveState) {
+    if s.busy {
+        // Keep the in-flight operation and previous outcome visible until
+        // `finish_sandbox_operation` publishes completion and clears `busy` atomically.
+        active.active_operation = s.active.active_operation;
+        active.last_operation = s.active.last_operation.clone();
+    } else {
+        merge_idle_operations(s, &mut active);
+    }
+    s.active = active;
+    let op_floor =
+        s.active.last_operation.as_ref().map_or(1, |o| o.id.saturating_add(1)).max(s.active.next_operation_id);
+    s.next_op_id = s.next_op_id.max(op_floor);
+}
+
+fn merge_idle_operations(s: &mut SandboxRuntime, active: &mut ActiveState) {
     let mem_last = s.active.last_operation.clone();
     let disk_caught_up = match (&active.last_operation, &mem_last) {
         (Some(d), Some(m)) => d.id > m.id || (d.id == m.id && s.persist_failure.is_none()),
@@ -284,15 +299,9 @@ fn merge_refreshed_active(s: &mut SandboxRuntime, mut active: ActiveState) {
     } else if mem_last.is_some() {
         active.last_operation = mem_last;
     }
-    if !s.busy
-        && active.active_operation.is_some_and(|(id, _)| active.last_operation.as_ref().is_some_and(|o| o.id >= id))
-    {
+    if active.active_operation.is_some_and(|(id, _)| active.last_operation.as_ref().is_some_and(|o| o.id >= id)) {
         active.active_operation = None;
     }
-    s.active = active;
-    let op_floor =
-        s.active.last_operation.as_ref().map_or(1, |o| o.id.saturating_add(1)).max(s.active.next_operation_id);
-    s.next_op_id = s.next_op_id.max(op_floor);
 }
 
 fn reconcile_live_phase(

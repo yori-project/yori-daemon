@@ -1207,3 +1207,47 @@ async fn legacy_mounts_reapprove_independently_and_full_config_save_keeps_pinned
     assert_eq!(daemon.sandbox_snapshot().config.network, yori_proto::sandbox::NetworkMode::Offline);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn observer_refresh_while_busy_keeps_inflight_operation_until_finish() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-busy-obs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let prev =
+        yori_sandbox::OperationOutcome { id: 1, action: yori_sandbox::OperationKind::Start, ok: true, error: None };
+    let finished =
+        yori_sandbox::OperationOutcome { id: 2, action: yori_sandbox::OperationKind::Stop, ok: true, error: None };
+    let (cfg_rev, life_rev) = {
+        let mut s = daemon.sandbox.state.lock().unwrap();
+        s.busy = true;
+        s.active.active_operation = Some((2, yori_sandbox::OperationKind::Stop));
+        s.active.last_operation = Some(prev);
+        (s.config_rev, s.lifecycle_rev)
+    };
+    let disk_active = yori_sandbox::ActiveState {
+        active_operation: None,
+        last_operation: Some(finished),
+        next_operation_id: 3,
+        ..Default::default()
+    };
+    let loaded = super::super::observer::LoadedSandboxState {
+        config_rev: cfg_rev,
+        lifecycle_rev: life_rev,
+        refresh_seq: 1,
+        active: disk_active,
+        config: yori_sandbox::SandboxConfig::default(),
+        problems: Vec::new(),
+        live: yori_sandbox::SandboxStatus::off(),
+        identity: yori_sandbox::IdentityLoad::Missing,
+    };
+    daemon.apply_refreshed_state(loaded, None, None);
+    let s = daemon.sandbox.state.lock().unwrap();
+    assert_eq!(s.active.active_operation, Some((2, yori_sandbox::OperationKind::Stop)));
+    assert_eq!(s.active.last_operation.as_ref().map(|o| o.id), Some(1));
+    assert!(s.next_op_id >= 3);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&root);
+}

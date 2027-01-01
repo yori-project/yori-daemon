@@ -12,11 +12,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub(crate) fn status_for_lock_state(lock: crate::macos_locks::VmLockState) -> Option<SandboxStatus> {
+pub(crate) fn status_for_lock_state(dir: &Path, lock: crate::macos_locks::VmLockState) -> Option<SandboxStatus> {
     let detail = match lock {
         crate::macos_locks::VmLockState::Held => "supervisor holds vm.lock without an answering control socket".into(),
         crate::macos_locks::VmLockState::Unknown(why) => format!("cannot inspect vm.lock: {why}"),
-        crate::macos_locks::VmLockState::Unlocked => return None,
+        crate::macos_locks::VmLockState::Unlocked => match crate::reset_fs::ensure_no_live_control_socket(dir) {
+            Ok(()) => return None,
+            Err(why) => why.to_string(),
+        },
     };
     Some(SandboxStatus::with_phase(SandboxPhase::SupervisorUnreachable, detail))
 }
