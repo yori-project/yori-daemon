@@ -3,7 +3,7 @@ for Yori's Linux ARM64 sandbox."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
-import ctypes, errno, os, pwd, secrets, tarfile, time
+import ctypes, errno, os, pwd, secrets, stat, tarfile, time
 
 MAX_CLONE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 200_000
@@ -191,7 +191,88 @@ def cleanup_abandoned_project_staging(projects_dir: str, pw: pwd.struct_passwd |
         os.close(parent_fd)
 
 
-def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, populate: Callable[[int], str | None]) -> dict:
+_UNSAFE_LINK = object()
+
+
+def _read_staged_link(root_fd: int, rel_path: str) -> str | object | None:
+    try:
+        st = os.lstat(rel_path, dir_fd=root_fd)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        return _UNSAFE_LINK
+    if not stat.S_ISLNK(st.st_mode):
+        return None
+    try:
+        target = os.readlink(rel_path, dir_fd=root_fd)
+    except OSError:
+        return _UNSAFE_LINK
+    return _UNSAFE_LINK if os.path.isabs(target) else target
+
+
+def _staged_symlink_escapes(root_fd: int, rel_dir: str, link: str) -> bool:
+    if os.path.isabs(link):
+        return True
+    cur = list(filter(None, rel_dir.split("/")))
+    pending = list(reversed(link.split("/")))
+    hops = 0
+    while pending:
+        part = pending.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not cur:
+                return True
+            cur.pop()
+            continue
+        cur.append(part)
+        target = _read_staged_link(root_fd, "/".join(cur))
+        if target is None:
+            continue
+        hops += 1
+        if target is _UNSAFE_LINK or hops > 40:
+            return True
+        cur.pop()
+        pending.extend(reversed(str(target).split("/")))
+    return False
+
+
+def _walk_staged_dir(root_fd: int, dir_fd: int, rel_dir: str, deadline: float | None) -> str | None:
+    if deadline is not None and time.monotonic() >= deadline:
+        return "guest clone timed out"
+    for entry in os.listdir(dir_fd):
+        rel = os.path.join(rel_dir, entry)
+        st = os.lstat(entry, dir_fd=dir_fd)
+        if stat.S_ISLNK(st.st_mode):
+            if _staged_symlink_escapes(root_fd, rel_dir, os.readlink(entry, dir_fd=dir_fd)):
+                return f"unsafe symlink in cloned project: {_safe_text(rel)}"
+        elif stat.S_ISDIR(st.st_mode):
+            sub_fd = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+            try:
+                if err := _walk_staged_dir(root_fd, sub_fd, rel, deadline):
+                    return err
+            finally:
+                os.close(sub_fd)
+        elif not stat.S_ISREG(st.st_mode):
+            return f"unsupported special file in cloned project: {_safe_text(rel)}"
+    return None
+
+
+def _validate_staged_tree(staging_fd: int, deadline: float | None = None) -> str | None:
+    root_fd = os.open("project", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=staging_fd)
+    try:
+        return _walk_staged_dir(root_fd, root_fd, "", deadline)
+    finally:
+        os.close(root_fd)
+
+
+def _stage_and_publish(
+    dest: str,
+    pw: pwd.struct_passwd | None,
+    method: str,
+    populate: Callable[[int], str | None],
+    deadline: float | None = None,
+) -> dict:
     parent_abs, leaf = os.path.abspath(os.path.dirname(dest)), os.path.basename(dest)
     try:
         parent_fd = _open_isolated_parent(parent_abs, pw)
@@ -209,6 +290,8 @@ def _stage_and_publish(dest: str, pw: pwd.struct_passwd | None, method: str, pop
         if pw is not None:
             os.fchown(staging_fd, pw.pw_uid, pw.pw_gid)
         if err := populate(staging_fd):
+            return {"ok": False, "error": err}
+        if err := _validate_staged_tree(staging_fd, deadline):
             return {"ok": False, "error": err}
         _verify_parent_unchanged(parent_abs, parent_fd)
         _publish_staged_dir(staging_fd, parent_fd, leaf)
@@ -286,7 +369,7 @@ def _unpack_project_archive(tmp_path: str, dest: str, run_as_yori: Callable, opt
         res = _run_bounded(run_as_yori, ["tar", "-xzf", tmp_path, "-C", "project"], dl, {"cwd_fd": staging_fd})
         return None if res.returncode == 0 else (_safe_text(res.stderr) or "tar extract failed")
 
-    return _stage_and_publish(dest, o.pw, "copy", populate)
+    return _stage_and_publish(dest, o.pw, "copy", populate, dl)
 
 
 from yori_sandbox_git import _clone_git_bundle, _git_tree_bytes

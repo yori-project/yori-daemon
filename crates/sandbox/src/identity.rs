@@ -105,6 +105,47 @@ pub fn derive_key_fingerprint(public_key: &str) -> Result<String, SandboxError> 
     Ok(parse_public_key(public_key)?.fingerprint().hex())
 }
 
+pub(crate) const MISSING_DISK_MSG: &str =
+    "sandbox disk for existing generation is missing; run Reset disk to recreate safely";
+
+pub(crate) fn is_regular_disk_file(dir: &Path) -> bool {
+    std::fs::symlink_metadata(crate::config::SandboxPaths::disk_image_in(dir)).is_ok_and(|m| m.file_type().is_file())
+}
+
+pub(crate) fn requires_existing_disk(
+    state: &crate::instance::ActiveState,
+    paths: &crate::config::SandboxPaths,
+) -> bool {
+    state.enrolled_public_key.is_some()
+        || state.legacy_dir.is_some()
+        || matches!(state.load_identity(paths), IdentityLoad::Valid(_))
+}
+
+/// Surface `RecoveryRequired` for a missing enrolled disk or `IdentityMismatch`
+/// for a populated disk missing `identity.json`.
+pub(crate) fn check_disk_identity_status(
+    state: &crate::instance::ActiveState,
+    paths: &crate::config::SandboxPaths,
+    disk_exists: bool,
+) -> Option<crate::provider::SandboxStatus> {
+    if !disk_exists && requires_existing_disk(state, paths) {
+        return Some(crate::provider::SandboxStatus::with_phase(
+            crate::provider::SandboxPhase::RecoveryRequired,
+            MISSING_DISK_MSG,
+        ));
+    }
+    if disk_exists
+        && !crate::instance::is_fresh_first_boot(state)
+        && matches!(state.load_identity(paths), IdentityLoad::Missing)
+    {
+        return Some(crate::provider::SandboxStatus::with_phase(
+            crate::provider::SandboxPhase::IdentityMismatch,
+            "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely",
+        ));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

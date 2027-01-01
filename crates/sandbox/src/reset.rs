@@ -241,6 +241,9 @@ impl SandboxManager {
     /// discovered keys and the first scan error (if any) so callers still block
     /// valid keys AND surface the incomplete scan.
     pub fn scan_persisted_generation_keys(&self) -> (Vec<String>, Option<String>) {
+        if let Err(err) = crate::reset_fs::ensure_unredirected_native_root(&self.paths) {
+            return (Vec::new(), Some(err.to_string()));
+        }
         let root = self.paths.instance_root();
         let entries = match std::fs::read_dir(&root) {
             Ok(e) => e,

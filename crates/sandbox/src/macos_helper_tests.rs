@@ -658,3 +658,96 @@ fn rollback_legacy_cache_isolation_and_launch_output_preflight_enforce_safety() 
     assert!(!crate::macos_runtime::is_non_symlink_socket(&local.join("vm.sock")));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn missing_enrolled_disk_surfaces_recovery_with_live_policy_and_blocks_clones() {
+    let root = std::env::temp_dir().join(format!("yori-sb-missing-disk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = crate::SandboxPaths::for_daemon(root.join("home"), None, None, Some(root.clone()), None);
+    let gen_dir = paths.generation_dir(1);
+    fs::create_dir_all(&gen_dir).unwrap();
+    let key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    let fp = crate::derive_key_fingerprint(&key).unwrap();
+    let id = crate::PersistedSandboxIdentity { generation: 1, fingerprint: fp, public_key: key.clone() };
+    crate::save_persisted_identity_at(&gen_dir.join("identity.json"), &id).unwrap();
+    let state = crate::ActiveState {
+        active_generation: Some(1),
+        next_generation: 2,
+        enrolled_public_key: Some(key.clone()),
+        ..Default::default()
+    };
+    state.save(&paths.active_state_file()).unwrap();
+
+    // Enrolled generation without disk.img must require recovery before accepting a live supervisor.
+    let mut st =
+        crate::identity::check_disk_identity_status(&state, &paths, crate::identity::is_regular_disk_file(&gen_dir))
+            .expect("missing enrolled disk must trigger RecoveryRequired");
+    assert_eq!(st.phase, crate::SandboxPhase::RecoveryRequired);
+    assert!(st.endpoint.is_none());
+    let live_reply = crate::protocol::ControlResponse {
+        ok: true,
+        phase: "running".into(),
+        error: None,
+        udp_port: Some(41000),
+        pubkey: Some(key.clone()),
+        fingerprint: None,
+        config_hash: Some("stale-hash".into()),
+        protocol_version: Some(2),
+        guest_protocol: Some(2),
+        generation: Some(1),
+        pid: Some(4242),
+        guest_path: None,
+        method: None,
+        effective_mounts: Some(vec![]),
+        network: Some(crate::NetworkMode::Offline),
+        effective_cpus: Some(4),
+        effective_memory_mib: Some(4096),
+        target_memory_mib: Some(2048),
+    };
+    crate::macos_runtime::apply_live_policy_from_reply(&paths, &state, &live_reply, &mut st);
+    assert_eq!(st.phase, crate::SandboxPhase::RecoveryRequired);
+    assert_eq!(st.live_policy.as_ref().and_then(|p| p.effective_cpus), Some(4));
+    assert!(st.restart_needed);
+    assert!(matches!(
+        crate::instance::validate_startable_state(&state, &paths),
+        Err(crate::SandboxError::RecoveryRequired(_))
+    ));
+    let target = crate::CloneTarget { generation: 1, public_key: key, udp_addr: "127.0.0.1:41000".into() };
+    let clone_err = crate::macos_runtime::verify_running_identity(
+        &paths,
+        &state,
+        &gen_dir,
+        &target,
+        std::time::Duration::from_millis(200),
+    );
+    assert!(matches!(clone_err, Err(crate::SandboxError::RecoveryRequired(_))));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_persisted_generation_keys_rejects_redirected_native_root() {
+    let root = std::env::temp_dir().join(format!("yori-sb-scan-redir-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let real_yori = root.join(".yori");
+    let real_gen1 = real_yori.join("sandbox/instances/default/gen-1");
+    fs::create_dir_all(&real_gen1).unwrap();
+    let real_key = yori_net::DeviceKey::generate().unwrap().public().to_string();
+    let fp = crate::derive_key_fingerprint(&real_key).unwrap();
+    crate::save_persisted_identity_at(
+        &real_gen1.join("identity.json"),
+        &crate::PersistedSandboxIdentity { generation: 1, fingerprint: fp, public_key: real_key },
+    )
+    .unwrap();
+
+    let scratch_home = root.join("scratch-home");
+    fs::create_dir_all(&scratch_home).unwrap();
+    std::os::unix::fs::symlink(real_yori.join("sandbox"), scratch_home.join("sandbox")).unwrap();
+    let paths = crate::SandboxPaths::for_daemon(scratch_home, None, None, Some(root.clone()), None);
+    let mgr = crate::SandboxManager::for_host(paths);
+    let (keys, err) = mgr.scan_persisted_generation_keys();
+    assert!(keys.is_empty(), "redirected scratch sandbox must never read real home's keys");
+    assert!(err.is_some(), "redirected scratch sandbox must surface a scan diagnostic");
+    let _ = fs::remove_dir_all(&root);
+}

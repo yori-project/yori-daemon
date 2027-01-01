@@ -1129,6 +1129,53 @@ class StagedArchiveCloneTests(unittest.TestCase):
             s_old.close()
             s_new.close()
 
+    def test_git_clone_rejects_escaping_and_chained_symlinks_but_allows_in_tree_links(self):
+        import subprocess
+
+        def make_bundle(tmp: str, name: str, setup) -> str:
+            src = os.path.join(tmp, f"src-{name}")
+            os.makedirs(src)
+            subprocess.run(["git", "init", "-q", src], check=True)
+            setup(src)
+            subprocess.run(["git", "-C", src, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            bundle = os.path.join(tmp, f"{name}.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
+            return bundle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Tracked absolute symlink into /workspace/<mount> must be rejected before publish.
+            abs_bundle = make_bundle(tmp, "abs", lambda d: os.symlink("/workspace/host/secret.txt", os.path.join(d, "leak")))
+            abs_dest = os.path.join(tmp, "out-abs")
+            res = vsock._clone_git_bundle(abs_bundle, abs_dest, _run_local_cmd)
+            self.assertFalse(res["ok"], f"absolute symlink must be rejected, got: {res}")
+            self.assertIn("unsafe symlink", res["error"])
+            self.assertFalse(os.path.exists(abs_dest))
+
+            # 2. Chained relative symlink escaping through an intermediate `..` symlink must be rejected.
+            def setup_chained(d: str) -> None:
+                os.makedirs(os.path.join(d, "sub"))
+                os.symlink("..", os.path.join(d, "sub", "up"))
+                os.symlink("sub/up/../project/sibling", os.path.join(d, "sneaky"))
+            chain_bundle = make_bundle(tmp, "chain", setup_chained)
+            chain_dest = os.path.join(tmp, "out-chain")
+            res2 = vsock._clone_git_bundle(chain_bundle, chain_dest, _run_local_cmd)
+            self.assertFalse(res2["ok"], f"chained escaping symlink must be rejected, got: {res2}")
+            self.assertIn("unsafe symlink", res2["error"])
+            self.assertFalse(os.path.exists(chain_dest))
+
+            # 3. Valid in-tree relative symlinks (including `..local` prefix) must publish cleanly.
+            def setup_valid(d: str) -> None:
+                os.makedirs(os.path.join(d, "sub"))
+                with open(os.path.join(d, "..local"), "w", encoding="utf-8") as f:
+                    f.write("ok\n")
+                os.symlink("../..local", os.path.join(d, "sub", "link"))
+            ok_bundle = make_bundle(tmp, "valid", setup_valid)
+            ok_dest = os.path.join(tmp, "out-ok")
+            res3 = vsock._clone_git_bundle(ok_bundle, ok_dest, _run_local_cmd)
+            self.assertTrue(res3["ok"], f"in-tree symlink should succeed, got: {res3}")
+            self.assertEqual(os.readlink(os.path.join(ok_dest, "sub", "link")), "../..local")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -193,11 +193,9 @@ impl ActiveState {
             }
         };
         let dir = self.active_dir(paths).unwrap_or_else(|| paths.generation_dir(generation));
-        let disk_exists = SandboxPaths::disk_image_in(&dir).is_file();
-        if (self.enrolled_public_key.is_some() || self.legacy_dir.is_some()) && !disk_exists {
-            return Err(SandboxError::RecoveryRequired(
-                "sandbox disk for existing generation is missing; run Reset disk to recreate safely".into(),
-            ));
+        let disk_exists = crate::identity::is_regular_disk_file(&dir);
+        if crate::identity::requires_existing_disk(self, paths) && !disk_exists {
+            return Err(SandboxError::RecoveryRequired(crate::identity::MISSING_DISK_MSG.into()));
         }
         let already_fresh = is_fresh_first_boot(self);
         self.intent = Some(LifecycleIntent::Starting { generation, fresh_generation: already_fresh || !disk_exists });
@@ -242,6 +240,11 @@ pub(crate) fn validate_startable_state(state: &ActiveState, paths: &SandboxPaths
     if let IdentityLoad::Corrupt(why) = state.load_identity(paths) {
         return Err(SandboxError::Config(format!("corrupt sandbox identity ({why}); use Reset disk")));
     }
+    if state.active_dir(paths).is_some_and(|d| !crate::identity::is_regular_disk_file(&d))
+        && crate::identity::requires_existing_disk(state, paths)
+    {
+        return Err(SandboxError::RecoveryRequired(crate::identity::MISSING_DISK_MSG.into()));
+    }
     Ok(())
 }
 
@@ -262,21 +265,6 @@ fn disk_exists_or_inaccessible(dir: &Path) -> bool {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(_) => true,
     }
-}
-
-/// Surface `IdentityMismatch` when a disk exists outside first-boot without `identity.json`.
-pub(crate) fn check_disk_identity_status(
-    state: &ActiveState,
-    paths: &SandboxPaths,
-    disk_exists: bool,
-) -> Option<crate::provider::SandboxStatus> {
-    if !(disk_exists && !is_fresh_first_boot(state) && matches!(state.load_identity(paths), IdentityLoad::Missing)) {
-        return None;
-    }
-    Some(crate::provider::SandboxStatus::with_phase(
-        crate::provider::SandboxPhase::IdentityMismatch,
-        "sandbox disk exists without a verified identity.json; use Reset disk to recreate safely",
-    ))
 }
 
 pub(crate) fn is_fresh_first_boot(state: &ActiveState) -> bool {

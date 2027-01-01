@@ -232,6 +232,9 @@ pub(crate) fn verify_running_identity(
     timeout: Duration,
 ) -> Result<crate::identity::PersistedSandboxIdentity, SandboxError> {
     let persisted = load_verified_clone_identity(paths, state, target)?;
+    if !crate::identity::is_regular_disk_file(dir) {
+        return Err(SandboxError::RecoveryRequired(crate::identity::MISSING_DISK_MSG.into()));
+    }
     let reply = send_request(&SandboxPaths::control_socket_in(dir), &ControlRequest::Status, timeout)
         .map_err(|_| SandboxError::NotRunning("start sandbox before cloning a project".into()))?;
     if !crate::macos_locks::is_vm_lock_held_in(dir) {
@@ -367,19 +370,17 @@ pub(crate) fn reset_state_in(
         IdentityLoad::Valid(id) => Some(id.public_key),
         IdentityLoad::Missing | IdentityLoad::Corrupt(_) => None,
     };
-    let verified = old_key.is_some();
     if let Some(generation) = state.active_generation {
-        let active_target = Some(crate::reset::ResetActiveTarget::from_state(&state));
         state.intent = Some(crate::instance::LifecycleIntent::Resetting {
             generation,
+            active_disk_verified: old_key.is_some(),
             public_key: old_key,
             extra_public_keys: Vec::new(),
             sweep_generations: Vec::new(),
             sweep_identities: Default::default(),
             orphan_only: false,
             sweep_legacy: None,
-            active_disk_verified: verified,
-            active_target,
+            active_target: Some(crate::reset::ResetActiveTarget::from_state(&state)),
         });
         state.save(&paths.active_state_file())?;
     }

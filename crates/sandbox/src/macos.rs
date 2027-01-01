@@ -156,23 +156,15 @@ impl MacOsVirtualizationProvider {
         )))
     }
     fn active_dir_status(&self, dir: &Path, state: &ActiveState) -> Option<SandboxStatus> {
-        let disk_exists = SandboxPaths::disk_image_in(dir).is_file();
-        if let Some(mut m) = crate::instance::check_disk_identity_status(state, &self.paths, disk_exists) {
+        let disk_exists = crate::identity::is_regular_disk_file(dir);
+        if let Some(mut m) = crate::identity::check_disk_identity_status(state, &self.paths, disk_exists) {
             attach_live_policy(&self.paths, dir, state, CONTROL_TIMEOUT, &mut m);
             return Some(m);
         }
         if let Some(r) = self.query_live_in(dir, state) {
             return Some(status_from_reply(&self.paths, state, &r));
         }
-        if let Some(u) = status_for_lock_state(dir, vm_lock_state_in(dir)) {
-            return Some(u);
-        }
-        ((state.enrolled_public_key.is_some() || state.legacy_dir.is_some()) && !disk_exists).then(|| {
-            SandboxStatus::with_phase(
-                SandboxPhase::RecoveryRequired,
-                "sandbox disk for existing generation is missing; run Reset disk to recreate safely",
-            )
-        })
+        status_for_lock_state(dir, vm_lock_state_in(dir))
     }
     fn stopped_state_status(&self, state: &ActiveState) -> SandboxStatus {
         if let Err(e) = crate::instance::validate_startable_state(state, &self.paths) {

@@ -397,4 +397,4 @@ def _clone_git_bundle(tmp_path: str, dest: str, run_as_yori: Callable, opts: clo
             return err
         return "expanded git checkout exceeds 2 GiB limit" if clone_base._dir_size_at(staging_fd, "project", o.max_expanded) is None else None
 
-    return clone_base._stage_and_publish(dest, o.pw, "git", populate)
+    return clone_base._stage_and_publish(dest, o.pw, "git", populate, dl)
