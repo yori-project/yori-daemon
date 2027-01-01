@@ -334,6 +334,31 @@ impl Daemon {
         active.intent = None;
         let _ = self.sandbox.commit_disk_if_unsealed(|| mgr.save_active_state(&active).map_err(anyhow::Error::from));
     }
+
+    /// When a reset sweeps a generation whose `identity.json` is missing or
+    /// corrupt (e.g. missing `active.json` recovery), include all managed
+    /// `is_sandbox` machine keys from `trust.json` so none are left stranded
+    /// and record them in the durable `Resetting` intent before wiping disk.
+    pub(super) async fn augment_reset_plan_with_sandbox_machines(&self, plan: &mut super::reset_state::PlannedReset) {
+        if !plan.sweep_unidentified_sandbox_machines {
+            return;
+        }
+        let managed: Vec<yori_net::PublicKey> =
+            self.store(|t| t.machines.iter().filter(|m| m.is_sandbox).map(|m| m.key).collect()).unwrap_or_default();
+        for key in managed {
+            if !plan.keys.contains(&key) {
+                plan.keys.push(key);
+            }
+            let key_str = key.to_string();
+            if let Some(active) = plan.state_to_commit.as_mut()
+                && let Some(LifecycleIntent::Resetting { public_key, extra_public_keys, .. }) = &mut active.intent
+                && public_key.as_deref() != Some(key_str.as_str())
+                && !extra_public_keys.contains(&key_str)
+            {
+                extra_public_keys.push(key_str);
+            }
+        }
+    }
 }
 
 struct ResetRecovery {

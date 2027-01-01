@@ -56,17 +56,21 @@ pub enum ImageStatus {
 /// Lightweight base image check for routine `status()` queries: authenticates
 /// `manifest.json` and checks file presence without hashing the 2 GiB rootfs.
 pub fn inspect_base_image_quick(image_dir: &Path) -> ImageStatus {
-    inspect_with_mode(image_dir, false)
+    inspect_with_mode(image_dir, false, allow_unsigned_dev_images())
 }
 
 /// Full base image verification run immediately before booting or cloning:
 /// authenticates `manifest.json` with minisign (unless dev opt-in is set) AND
 /// checks SHA-256 digests of `vmlinux`, `initrd.img`, and `rootfs.img`.
 pub fn inspect_base_image(image_dir: &Path) -> ImageStatus {
-    inspect_with_mode(image_dir, true)
+    inspect_base_image_with_policy(image_dir, allow_unsigned_dev_images())
 }
 
-fn inspect_with_mode(image_dir: &Path, hash_files: bool) -> ImageStatus {
+pub(crate) fn inspect_base_image_with_policy(image_dir: &Path, allow_unsigned: bool) -> ImageStatus {
+    inspect_with_mode(image_dir, true, allow_unsigned)
+}
+
+fn inspect_with_mode(image_dir: &Path, hash_files: bool, allow_unsigned: bool) -> ImageStatus {
     let manifest_path = image_dir.join(IMAGE_MANIFEST_FILE);
     let raw = match fs::read(&manifest_path) {
         Ok(bytes) => bytes,
@@ -75,7 +79,7 @@ fn inspect_with_mode(image_dir: &Path, hash_files: bool) -> ImageStatus {
         }
         Err(e) => return ImageStatus::Corrupt(format!("could not read {}: {e}", manifest_path.display())),
     };
-    if let Err(why) = verify_manifest_signature(image_dir, &raw) {
+    if let Err(why) = verify_manifest_signature(image_dir, &raw, allow_unsigned) {
         return ImageStatus::Corrupt(why);
     }
     let manifest: ImageManifest = match serde_json::from_slice(&raw) {
@@ -85,8 +89,8 @@ fn inspect_with_mode(image_dir: &Path, hash_files: bool) -> ImageStatus {
     validate_manifest_files(image_dir, &manifest, hash_files)
 }
 
-fn verify_manifest_signature(image_dir: &Path, raw_manifest: &[u8]) -> Result<(), String> {
-    if allow_unsigned_dev_images() {
+fn verify_manifest_signature(image_dir: &Path, raw_manifest: &[u8], allow_unsigned: bool) -> Result<(), String> {
+    if allow_unsigned {
         return Ok(());
     }
     let sig_path = image_dir.join(IMAGE_MANIFEST_SIG_FILE);

@@ -82,7 +82,9 @@ fn recover_interrupted_image_publish_reclaims_verified_abandoned_staging_dirs_on
 #[cfg(unix)]
 #[test]
 fn image_cache_lock_observes_cancellation_and_timeout_and_locks_legacy_cache() {
-    use crate::image_publish::{ImageResolveCtx, acquire_image_cache_lock_with_timeout, resolve_base_image_cached};
+    use crate::image_publish::{
+        ImageResolveCtx, acquire_image_cache_lock_with_timeout, resolve_base_image_cached_with_policy,
+    };
     let root = std::env::temp_dir().join(format!("yori-sb-dl-lock-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let primary_img = root.join("yori/sandbox/images/debian-arm64");
@@ -125,12 +127,10 @@ fn image_cache_lock_observes_cancellation_and_timeout_and_locks_legacy_cache() {
         rootfs_sha256: crate::image::sha256_file(&legacy_img.join("rootfs.img")).unwrap(),
     };
     fs::write(legacy_img.join(IMAGE_MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
-    // SAFETY: unit test sets dev-unsigned opt-in strictly for local fixture resolution.
-    unsafe { std::env::set_var(crate::image::ALLOW_UNSIGNED_ENV, "1") };
     let paths = crate::SandboxPaths::for_daemon(root.join("yori"), Some(legacy_app), None, Some(root.clone()), None);
     let cache = std::sync::Mutex::new(None);
     let ctx = ImageResolveCtx { paths: &paths, cache: &cache, cancelled: &never };
-    let locked = resolve_base_image_cached(ctx, None, &mut |_| {}, &held).unwrap();
+    let locked = resolve_base_image_cached_with_policy(ctx, None, &mut |_| {}, &held, true).unwrap();
     assert!(
         acquire_image_cache_lock_with_timeout(&legacy_img, &never, Duration::from_millis(80)).is_err(),
         "legacy image cache must remain locked while LockedBaseImage is held"
@@ -140,7 +140,46 @@ fn image_cache_lock_observes_cancellation_and_timeout_and_locks_legacy_cache() {
         acquire_image_cache_lock_with_timeout(&legacy_img, &never, Duration::from_millis(200)).is_ok(),
         "legacy image cache lock must release once LockedBaseImage is dropped"
     );
-    // SAFETY: restore environment.
-    unsafe { std::env::remove_var(crate::image::ALLOW_UNSIGNED_ENV) };
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn image_publish_protects_unowned_backup_and_skips_absent_readonly_legacy() {
+    use crate::image_publish::{ImageResolveCtx, resolve_base_image_cached_with_policy};
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-sb-dl-backup-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let never = AtomicBool::new(false);
+
+    // An unowned pre-existing `<target>.yori-prev` containing only `rootfs.img` must NEVER be deleted.
+    let custom_target = root.join("custom-img");
+    let foreign_prev = root.join("custom-img.yori-prev");
+    let staging = root.join(".staging-image-999-1");
+    fs::create_dir_all(&foreign_prev).unwrap();
+    fs::write(foreign_prev.join("rootfs.img"), b"user-data").unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    let custom_lock = acquire_image_cache_lock(&custom_target, &never).unwrap();
+    let err = publish_staging_dir(&staging, &custom_target, &custom_lock)
+        .expect_err("unowned .yori-prev directory must not be deleted");
+    assert!(err.to_string().contains("unowned"), "unexpected error: {err}");
+    assert_eq!(fs::read(foreign_prev.join("rootfs.img")).unwrap(), b"user-data");
+
+    // A missing legacy cache under a read-only parent must be skipped without creating a lock file.
+    let ro_app = root.join("ro-legacy-app");
+    fs::create_dir_all(&ro_app).unwrap();
+    fs::set_permissions(&ro_app, fs::Permissions::from_mode(0o555)).unwrap();
+    let ro_paths =
+        crate::SandboxPaths::for_daemon(root.join("yori-ro"), Some(ro_app.clone()), None, Some(root.clone()), None);
+    let ro_lock = acquire_image_cache_lock(&ro_paths.image_dir(), &never).unwrap();
+    let ro_cache = std::sync::Mutex::new(None);
+    let cancelled = AtomicBool::new(true);
+    let ro_ctx = ImageResolveCtx { paths: &ro_paths, cache: &ro_cache, cancelled: &cancelled };
+    let msg = resolve_base_image_cached_with_policy(ro_ctx, None, &mut |_| {}, &ro_lock, true)
+        .err()
+        .expect("cancelled download should error")
+        .to_string();
+    assert!(msg.contains("cancelled"), "absent read-only legacy cache must be skipped, got: {msg}");
+    fs::set_permissions(&ro_app, fs::Permissions::from_mode(0o755)).unwrap();
     let _ = fs::remove_dir_all(&root);
 }

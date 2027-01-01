@@ -104,7 +104,9 @@ fn format_configured_resources(state: &State) -> String {
 }
 
 fn format_resource_summary(state: &State) -> String {
-    if state.phase == Phase::Running {
+    if state.phase == Phase::Running
+        || (phase_may_have_running_vm(state.phase) && state.effective_cpus > 0 && state.effective_memory_mib > 0)
+    {
         return format_running_resources(state);
     }
     if phase_may_have_running_vm(state.phase) && (state.effective_cpus == 0 || state.effective_memory_mib == 0) {
@@ -145,7 +147,7 @@ fn format_running_resources(state: &State) -> String {
 fn sanitize_terminal(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
-        if c.is_control() {
+        if yori_net::name::is_unsafe_char(c) {
             out.extend(c.escape_default());
         } else {
             out.push(c);
@@ -269,5 +271,20 @@ mod tests {
         assert_eq!(format_resource_summary(&legacy), "unknown (configured: manual (2 vCPUs, 2048MiB RAM))");
         legacy.phase = Phase::SupervisorUnreachable;
         assert_eq!(format_resource_summary(&legacy), "unknown (configured: manual (2 vCPUs, 2048MiB RAM))");
+
+        // Authenticating VM (Starting with measured live telemetry) must display live allocation, not pending config.
+        let mut auth = sample_state(ResourceMode::Manual, None);
+        auth.phase = Phase::Starting;
+        (auth.config.cpus, auth.config.memory_mib, auth.restart_needed) = (8, 8192, true);
+        assert_eq!(
+            format_resource_summary(&auth),
+            "manual (4 vCPUs, 4096MiB RAM) (configured: manual 8 vCPUs, 8192MiB RAM)"
+        );
+
+        // Terminal sanitization must escape Unicode bidi overrides and line separators, not just ASCII control chars.
+        let dirty_path = "/tmp/demo\u{202e}txt\u{2028}next\x1b[31m";
+        let safe = sanitize_terminal(dirty_path);
+        assert!(!safe.contains('\u{202e}') && !safe.contains('\u{2028}') && !safe.contains('\x1b'));
+        assert!(safe.contains("\\u{202e}") && safe.contains("\\u{2028}"));
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimal PID-1 init for Yori's Linux ARM64 sandbox VM."""
 
-import ctypes, json, os, pwd, selectors, shutil, signal, subprocess, sys, threading, time
+import ctypes, json, os, pwd, resource, selectors, shutil, signal, subprocess, sys, threading, time
 import yori_sandbox_vsock as vsock
 
 SEED_DIR, YORI_USER, YORI_HOME = "/mnt/yori-seed", "yori", "/home/yori/.yori"
@@ -145,12 +145,11 @@ def _kill_process_group(proc: subprocess.Popen) -> None:
     except OSError: proc.kill()
 
 
-def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: float | None, on_line) -> subprocess.CompletedProcess:
+def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: float | None, on_line, sep: bytes = b"\n") -> subprocess.CompletedProcess:
     deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
     sel = selectors.DefaultSelector()
     for fd, tag in ((proc.stdout.fileno(), "out"), (proc.stderr.fileno(), "err")):
-        os.set_blocking(fd, False)
-        sel.register(fd, selectors.EVENT_READ, tag)
+        os.set_blocking(fd, False); sel.register(fd, selectors.EVENT_READ, tag)
     out_buf, err_buf, abort_err, timed_out = bytearray(), bytearray(), None, False
     try:
         while sel.get_map():
@@ -166,7 +165,7 @@ def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: floa
                     if len(err_buf) < 8192: err_buf.extend(chunk[: 8192 - len(err_buf)])
                     continue
                 out_buf.extend(chunk)
-                while (nl := out_buf.find(b"\n")) != -1:
+                while (nl := out_buf.find(sep)) != -1:
                     line = bytes(out_buf[:nl]); del out_buf[: nl + 1]
                     abort_err = on_line(line)
                     if abort_err is not None: break
@@ -186,48 +185,44 @@ def _communicate_streamed(proc: subprocess.Popen, args: list[str], timeout: floa
 
 
 def _decode_os_output(data: bytes | str | None) -> str:
-    if not data:
-        return ""
-    return data.decode("utf-8", errors="surrogateescape") if isinstance(data, bytes) else data
+    return "" if not data else (data.decode("utf-8", errors="surrogateescape") if isinstance(data, bytes) else data)
 
 
-def run_as_yori(
-    args: list[str],
-    capture: bool = False,
-    timeout: float | None = None,
-    on_line=None,
-    input_bytes: bytes | None = None,
-) -> subprocess.CompletedProcess:
+def _child_setup(cwd_fd: int | None, fsize_limit: int | None):
+    if cwd_fd is None and fsize_limit is None: return None
+    def setup() -> None:
+        if cwd_fd is not None: os.fchdir(cwd_fd); os.close(cwd_fd)
+        if fsize_limit is not None:
+            limit = max(0, int(fsize_limit))
+            signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    return setup
+
+
+def run_as_yori(args: list[str], capture: bool = False, timeout: float | None = None, opts: dict | None = None) -> subprocess.CompletedProcess:
     global _active_children
+    o = opts or {}
+    on_line, input_bytes, cwd_fd, fsize_limit = o.get("on_line"), o.get("input_bytes"), o.get("cwd_fd"), o.get("fsize_limit")
     pw = pwd.getpwnam(YORI_USER)
-    env = {
-        "HOME": pw.pw_dir, "USER": YORI_USER, "LOGNAME": YORI_USER,
-        "YORI_HOME": YORI_HOME,
-        "PATH": f"{pw.pw_dir}/.local/bin:{YORI_HOME}/bin:/usr/local/bin:/usr/bin:/bin",
-        "TERM": "xterm-256color",
-    }
-    with _child_lock:
-        _active_children += 1
+    env = {"HOME": pw.pw_dir, "USER": YORI_USER, "LOGNAME": YORI_USER, "YORI_HOME": YORI_HOME, "PATH": f"{pw.pw_dir}/.local/bin:{YORI_HOME}/bin:/usr/local/bin:/usr/bin:/bin", "TERM": "xterm-256color"}
+    with _child_lock: _active_children += 1
     try:
         stdin = subprocess.PIPE if input_bytes is not None else None
-        stdout = subprocess.PIPE if (capture or on_line is not None) else None
-        stderr = subprocess.PIPE if (capture or on_line is not None) else None
+        pipe = subprocess.PIPE if (capture or on_line is not None) else None
         proc = subprocess.Popen(
-            args, cwd=pw.pw_dir, env=env, user=pw.pw_uid, group=pw.pw_gid,
-            extra_groups=[], start_new_session=True, stdin=stdin, stdout=stdout, stderr=stderr, text=False,
+            args, cwd=pw.pw_dir, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], start_new_session=True,
+            stdin=stdin, stdout=pipe, stderr=pipe, text=False, preexec_fn=_child_setup(cwd_fd, fsize_limit),
+            pass_fds=(cwd_fd,) if cwd_fd is not None else (),
         )
-        if on_line is not None:
-            return _communicate_streamed(proc, args, timeout, on_line)
+        if on_line is not None: return _communicate_streamed(proc, args, timeout, on_line, sep=o.get("sep", b"\n"))
         try:
             out, err = proc.communicate(input=input_bytes, timeout=timeout)
             return subprocess.CompletedProcess(args, proc.returncode, _decode_os_output(out), _decode_os_output(err))
         except subprocess.TimeoutExpired:
-            _kill_process_group(proc)
-            out, err = proc.communicate()
+            _kill_process_group(proc); out, err = proc.communicate()
             return subprocess.CompletedProcess(args, 124, _decode_os_output(out), "guest command timed out")
     finally:
-        with _child_lock:
-            _active_children -= 1
+        with _child_lock: _active_children -= 1
 
 
 def reap_orphans_if_idle() -> None:

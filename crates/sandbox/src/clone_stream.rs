@@ -21,6 +21,28 @@ pub(crate) fn stream_command_bounded(
     dst: &Path,
     bounds: StreamBounds,
 ) -> Result<(), SandboxError> {
+    let res = run_command_with_stdout(cmd, work_dir, bounds, |stdout, limit| copy_stream_bounded(stdout, dst, limit));
+    if res.is_err() {
+        let _ = fs::remove_file(dst);
+    }
+    res
+}
+
+pub(crate) fn scan_command_stdout_bounded<T>(
+    cmd: &mut Command,
+    work_dir: Option<&fs::File>,
+    bounds: StreamBounds,
+    scan: impl FnOnce(&mut std::process::ChildStdout, u64) -> Result<T, SandboxError>,
+) -> Result<T, SandboxError> {
+    run_command_with_stdout(cmd, work_dir, bounds, scan)
+}
+
+fn run_command_with_stdout<T>(
+    cmd: &mut Command,
+    work_dir: Option<&fs::File>,
+    bounds: StreamBounds,
+    consume: impl FnOnce(&mut std::process::ChildStdout, u64) -> Result<T, SandboxError>,
+) -> Result<T, SandboxError> {
     if bounds.cancelled.load(Ordering::SeqCst) {
         return Err(SandboxError::HelperFailed("sandbox clone cancelled because daemon is stopping".into()));
     }
@@ -35,9 +57,9 @@ pub(crate) fn stream_command_bounded(
     let stderr_handle = child.stderr.take().map(|err| thread::spawn(move || drain_bounded_stderr(err, 8192)));
     let (done, aborted, watchdog) = spawn_process_watchdog(child.id(), bounds.timeout, bounds.cancelled);
 
-    let copy_res = copy_stream_bounded(&mut stdout, dst, bounds.limit);
+    let read_res = consume(&mut stdout, bounds.limit);
     drop(stdout);
-    let wait_res = if copy_res.is_err() {
+    let wait_res = if read_res.is_err() {
         kill_process_tree(&mut child);
         let _ = child.wait();
         None
@@ -49,19 +71,14 @@ pub(crate) fn stream_command_bounded(
     let _ = watchdog.join();
 
     if let Some(reason) = aborted.lock().unwrap().take() {
-        let _ = fs::remove_file(dst);
         return Err(SandboxError::HelperFailed(reason));
     }
-    if let Err(err) = copy_res {
-        let _ = fs::remove_file(dst);
-        return Err(err);
-    }
+    let value = read_res?;
     let status = wait_res.unwrap().map_err(|e| SandboxError::Io(format!("wait archive helper: {e}")))?;
     if !status.success() {
-        let _ = fs::remove_file(dst);
         return Err(SandboxError::Io(if detail.is_empty() { "archive command failed".into() } else { detail }));
     }
-    Ok(())
+    Ok(value)
 }
 
 fn configure_child_process(cmd: &mut Command, work_dir: Option<&fs::File>) {

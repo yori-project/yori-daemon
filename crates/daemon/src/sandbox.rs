@@ -7,6 +7,7 @@ mod adopt;
 mod config_rpc;
 mod convert;
 mod observer;
+mod op_state;
 mod paths;
 mod recovery;
 #[cfg(test)]

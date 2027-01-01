@@ -1,6 +1,6 @@
-//! Durable reset-intent recording, generation expectation checks, and
-//! operation-outcome persistence for the daemon sandbox supervisor.
+//! Durable reset-intent planning and execution for the daemon sandbox supervisor.
 
+pub(super) use super::op_state::{persist_operation_outcome, persist_operation_reservation};
 use super::trust::persisted_key;
 use crate::Daemon;
 use anyhow::{Result, bail};
@@ -16,35 +16,6 @@ pub(super) fn reset_generation_matches(active: &ActiveState, expected: Option<u6
         None => true,
         Some(0) => active.active_generation.is_none(),
         Some(want) => active.active_generation == Some(want),
-    }
-}
-
-pub(super) fn load_active_for_operation(
-    mgr: &SandboxManager,
-    kind: yori_sandbox::OperationKind,
-    expected_generation: Option<u64>,
-) -> Result<ActiveState> {
-    match mgr.inspect_active_state() {
-        Ok(a) => Ok(a),
-        Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-            if matches!(kind, yori_sandbox::OperationKind::ResetDisk | yori_sandbox::OperationKind::Stop)
-                && !mgr.paths().active_state_file().exists() =>
-        {
-            if !mgr.is_supported() {
-                bail!("sandbox operation is not supported on this host");
-            }
-            if expected_generation.is_some_and(|want| want != 0) {
-                bail!("sandbox generation changed; refresh and retry");
-            }
-            if kind == yori_sandbox::OperationKind::Stop {
-                // Keep active_generation = None, next_generation = 1 so orphan
-                // RecoveryRequired stays enforced while durably recording Stop.
-                Ok(ActiveState::default())
-            } else {
-                synthetic_recovery_reset_state(mgr)
-            }
-        }
-        Err(err) => Err(anyhow::Error::from(err)),
     }
 }
 
@@ -69,124 +40,12 @@ pub(super) fn synthetic_recovery_reset_state(mgr: &SandboxManager) -> Result<Act
     })
 }
 
-pub(super) async fn persist_operation_outcome(
-    mgr: &Arc<SandboxManager>,
-    me: std::sync::Weak<Daemon>,
-    outcome: OperationOutcome,
-) -> Result<()> {
-    let m = mgr.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let Some(d) = me.upgrade() else {
-            return Ok(());
-        };
-        if d.sandbox.is_sealed() {
-            return Ok(());
-        }
-        let mut active = match m.inspect_active_state() {
-            Ok(a) => a,
-            Err(yori_sandbox::SandboxError::RecoveryRequired(_))
-                if outcome.action == yori_sandbox::OperationKind::Stop && !m.paths().active_state_file().exists() =>
-            {
-                return Ok(());
-            }
-            Err(err) => return Err(anyhow::Error::from(err)),
-        };
-        active.active_operation = None;
-        active.last_operation = Some(outcome);
-        d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(&active).map_err(anyhow::Error::from))
-    })
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|r| r)
-}
-
-pub(super) async fn persist_operation_reservation(
-    mgr: &Arc<SandboxManager>,
-    me: std::sync::Weak<Daemon>,
-    op_id: u64,
-    kind: yori_sandbox::OperationKind,
-    expected_generation: Option<u64>,
-) -> Result<ActiveState> {
-    let m = mgr.clone();
-    tokio::task::spawn_blocking(move || -> Result<ActiveState> {
-        let Some(d) = me.upgrade() else {
-            return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-        };
-        if d.sandbox.is_sealed() {
-            return Err(anyhow::anyhow!("the daemon is restarting; try again in a moment"));
-        }
-        // For ResetDisk, persist the newly confirmed Resetting scope atomically
-        // with the operation reservation so crash recovery can never execute an
-        // older, broader intent left by a previous failed reset.
-        let mut active = if kind == yori_sandbox::OperationKind::ResetDisk {
-            let plan = plan_reset_intent(&m, expected_generation)?;
-            match plan.state_to_commit {
-                Some(state) => state,
-                None => load_active_for_operation(&m, kind, expected_generation)?,
-            }
-        } else {
-            let loaded = load_active_for_operation(&m, kind, expected_generation)?;
-            if !reset_generation_matches(&loaded, expected_generation) {
-                bail!("sandbox generation changed; refresh and retry");
-            }
-            loaded
-        };
-        active.next_operation_id = active.next_operation_id.max(op_id + 1);
-        active.active_operation = Some((op_id, kind));
-        save_reservation_checked(&d, &m, &active, op_id, kind)?;
-        Ok(active)
-    })
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|r| r)
-}
-
-fn save_reservation_checked(
-    d: &Daemon,
-    m: &SandboxManager,
-    active: &ActiveState,
-    op_id: u64,
-    kind: yori_sandbox::OperationKind,
-) -> Result<()> {
-    let path = m.paths().active_state_file();
-    let prev = std::fs::read(&path).ok();
-    let Err(err) = d.sandbox.commit_disk_if_unsealed(|| m.save_active_state(active).map_err(anyhow::Error::from))
-    else {
-        return Ok(());
-    };
-    let has_op = || matches!(ActiveState::load(&path), Ok(Some(s)) if s.active_operation == Some((op_id, kind)));
-    if !has_op() {
-        return Err(err);
-    }
-    let _ = d.sandbox.commit_disk_if_unsealed(|| rollback_active_file(&path, prev.as_deref()));
-    if has_op() {
-        crate::log::log!(d.config.log, "yori: sandbox reservation published despite sync error: {err:#}");
-        return Ok(());
-    }
-    Err(err)
-}
-
-fn rollback_active_file(path: &std::path::Path, prev: Option<&[u8]>) -> Result<()> {
-    let Some(bytes) = prev else {
-        return match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
-        };
-    };
-    let tmp = path.with_extension(format!("rollback.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.into()
-    })
-}
-
 pub(super) struct PlannedReset {
     pub generation: Option<u64>,
     pub is_legacy: bool,
     pub keys: Vec<yori_net::PublicKey>,
     pub state_to_commit: Option<ActiveState>,
+    pub sweep_unidentified_sandbox_machines: bool,
 }
 
 pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
@@ -216,6 +75,8 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
     let sweep_unscoped = is_orphan_sweep || generation.is_none() || expected_generation.is_none();
     let (extra_public_keys, sweep_generations) =
         resolve_reset_sweep(mgr, &active, sweep_unscoped, primary_str.as_deref())?;
+    let unidentified = (generation.is_some() && primary_str.is_none())
+        || sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none());
     let state_to_commit = generation.or_else(|| sweep_generations.last().copied()).map(|gen_id| {
         active.intent = Some(LifecycleIntent::Resetting {
             generation: gen_id,
@@ -227,7 +88,7 @@ pub(super) fn plan_reset_intent(mgr: &SandboxManager, expected_generation: Optio
         active
     });
     let keys = dedup_parsed_keys(primary_str.into_iter().chain(extra_public_keys));
-    Ok(PlannedReset { generation, is_legacy, keys, state_to_commit })
+    Ok(PlannedReset { generation, is_legacy, keys, state_to_commit, sweep_unidentified_sandbox_machines: unidentified })
 }
 
 fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option<u64>) -> Result<PlannedReset> {
@@ -238,9 +99,21 @@ fn plan_missing_metadata_reset(mgr: &SandboxManager, expected_generation: Option
         bail!("sandbox generation changed; refresh and retry Reset disk");
     }
     let synthetic = synthetic_recovery_reset_state(mgr)?;
+    let unidentified = match &synthetic.intent {
+        Some(LifecycleIntent::Resetting { sweep_generations, .. }) => {
+            sweep_generations.iter().any(|&g| mgr.generation_public_key(g).is_none())
+        }
+        _ => false,
+    };
     let keys = dedup_parsed_keys(mgr.orphaned_generation_keys());
     let state_to_commit = synthetic.intent.is_some().then_some(synthetic);
-    Ok(PlannedReset { generation: None, is_legacy: false, keys, state_to_commit })
+    Ok(PlannedReset {
+        generation: None,
+        is_legacy: false,
+        keys,
+        state_to_commit,
+        sweep_unidentified_sandbox_machines: unidentified,
+    })
 }
 
 fn resolve_primary_reset_key(active: &ActiveState, paths: &yori_sandbox::SandboxPaths) -> Option<String> {
@@ -273,7 +146,8 @@ impl Daemon {
         expected_generation: Option<u64>,
     ) -> Result<()> {
         let m = mgr.clone();
-        let plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
+        let mut plan = tokio::task::spawn_blocking(move || plan_reset_intent(&m, expected_generation)).await??;
+        self.augment_reset_plan_with_sandbox_machines(&mut plan).await;
         self.ensure_no_host_grants_for_reset(&plan.keys).await
     }
 
@@ -283,7 +157,8 @@ impl Daemon {
         if !mgr.is_supported() {
             bail!("sandbox reset is not supported on this host");
         }
-        let plan = plan_reset_intent(&mgr, expected_generation)?;
+        let mut plan = plan_reset_intent(&mgr, expected_generation)?;
+        self.augment_reset_plan_with_sandbox_machines(&mut plan).await;
         self.ensure_no_host_grants_for_reset(&plan.keys).await?;
         let cfg_guard = self.sandbox.config_lock.lock().await;
         self.sandbox.commit_disk_if_unsealed(|| commit_reset_intent(&mgr, &plan))?;

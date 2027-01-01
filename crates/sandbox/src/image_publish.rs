@@ -4,92 +4,27 @@ use crate::config::SandboxPaths;
 use crate::download::download_signed_image_locked;
 use crate::image::{
     BaseImageLayout, IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, ImageStatus, VerifiedImageSnapshot,
-    allow_unsigned_dev_images, base_image_is_current, inspect_base_image,
+    allow_unsigned_dev_images, base_image_is_current, inspect_base_image, inspect_base_image_with_policy,
 };
+#[cfg(test)]
+pub(crate) use crate::image_lock::acquire_image_cache_lock_with_timeout;
+pub(crate) use crate::image_lock::{ImageCacheLock, acquire_image_cache_lock};
 use crate::provider::{SandboxError, SandboxProgress};
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::AtomicBool;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const STAGING_PREFIX: &str = ".staging-image-";
 const STAGING_OWNER_MARKER: &str = ".yori-image-staging";
-const IMAGE_LOCK_POLL: Duration = Duration::from_millis(50);
-const IMAGE_LOCK_TIMEOUT: Duration = Duration::from_secs(300);
-
-/// Exclusive advisory lock scoped to an image cache directory (`<parent>/.yori-image.lock`)
-/// so separate daemons sharing `YORI_SANDBOX_IMAGE_DIR` serialize downloads and recovery.
-#[derive(Debug)]
-pub(crate) struct ImageCacheLock {
-    _file: File,
-}
+const BACKUP_OWNER_MARKER: &str = ".yori-image-backup";
 
 /// Verified base image paired with the optional legacy cache lock that supplied it,
 /// keeping the legacy cache serialized until `prepare_launch_files` finishes pinning.
 pub(crate) struct LockedBaseImage {
     pub layout: BaseImageLayout,
     _legacy_lock: Option<ImageCacheLock>,
-}
-
-pub(crate) fn acquire_image_cache_lock(
-    image_dir: &Path,
-    cancelled: &AtomicBool,
-) -> Result<ImageCacheLock, SandboxError> {
-    acquire_image_cache_lock_with_timeout(image_dir, cancelled, IMAGE_LOCK_TIMEOUT)
-}
-
-pub(crate) fn acquire_image_cache_lock_with_timeout(
-    image_dir: &Path,
-    cancelled: &AtomicBool,
-    timeout: Duration,
-) -> Result<ImageCacheLock, SandboxError> {
-    let parent = image_dir.parent().unwrap_or(image_dir);
-    fs::create_dir_all(parent).map_err(|e| SandboxError::Io(format!("create directory {}: {e}", parent.display())))?;
-    let lock_path = parent.join(".yori-image.lock");
-    let mut opts = OpenOptions::new();
-    opts.create(true).read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let file = opts.open(&lock_path).map_err(|e| SandboxError::Io(format!("open {}: {e}", lock_path.display())))?;
-    #[cfg(unix)]
-    lock_file_cancellable(&file, &lock_path, cancelled, timeout)?;
-    #[cfg(not(unix))]
-    let _ = (cancelled, timeout);
-    Ok(ImageCacheLock { _file: file })
-}
-
-#[cfg(unix)]
-fn lock_file_cancellable(
-    file: &File,
-    lock_path: &Path,
-    cancelled: &AtomicBool,
-    timeout: Duration,
-) -> Result<(), SandboxError> {
-    use std::os::unix::io::AsRawFd;
-    let started = Instant::now();
-    loop {
-        if cancelled.load(Ordering::SeqCst) {
-            return Err(SandboxError::HelperFailed("sandbox operation cancelled because daemon is stopping".into()));
-        }
-        // SAFETY: `file` is a valid open descriptor and `LOCK_EX | LOCK_NB` is a standard flock flag.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(());
-        }
-        let err = std::io::Error::last_os_error();
-        if err.kind() != std::io::ErrorKind::WouldBlock && err.raw_os_error() != Some(libc::EINTR) {
-            return Err(SandboxError::Io(format!("lock {}: {err}", lock_path.display())));
-        }
-        if started.elapsed() >= timeout {
-            return Err(SandboxError::HelperFailed(
-                "timed out waiting for another sandbox image download to finish".into(),
-            ));
-        }
-        std::thread::sleep(IMAGE_LOCK_POLL);
-    }
 }
 
 pub(crate) struct ImageResolveCtx<'a> {
@@ -104,6 +39,16 @@ pub(crate) fn resolve_base_image_cached(
     on_progress: &mut dyn FnMut(SandboxProgress),
     img_lock: &ImageCacheLock,
 ) -> Result<LockedBaseImage, SandboxError> {
+    resolve_base_image_cached_with_policy(ctx, preverified, on_progress, img_lock, allow_unsigned_dev_images())
+}
+
+pub(crate) fn resolve_base_image_cached_with_policy(
+    ctx: ImageResolveCtx<'_>,
+    preverified: Option<&BaseImageLayout>,
+    on_progress: &mut dyn FnMut(SandboxProgress),
+    img_lock: &ImageCacheLock,
+    allow_unsigned: bool,
+) -> Result<LockedBaseImage, SandboxError> {
     let image_dir = ctx.paths.image_dir();
     recover_interrupted_image_publish(&image_dir, img_lock);
     if let Some(pre) = preverified {
@@ -112,27 +57,29 @@ pub(crate) fn resolve_base_image_cached(
             return Ok(LockedBaseImage { layout: pre.clone(), _legacy_lock: legacy_lock });
         }
     }
-    let locked = resolve_base_image_locked(ctx.paths, ctx.cancelled, on_progress, img_lock)?;
+    let locked =
+        resolve_base_image_locked_with_policy(ctx.paths, ctx.cancelled, on_progress, img_lock, allow_unsigned)?;
     *ctx.cache.lock().unwrap() = VerifiedImageSnapshot::capture(locked.layout.clone());
     Ok(locked)
 }
 
-pub(crate) fn resolve_base_image_locked(
+fn resolve_base_image_locked_with_policy(
     paths: &SandboxPaths,
     cancelled: &AtomicBool,
     on_progress: &mut dyn FnMut(SandboxProgress),
     img_lock: &ImageCacheLock,
+    allow_unsigned: bool,
 ) -> Result<LockedBaseImage, SandboxError> {
     let image_dir = paths.image_dir();
     recover_interrupted_image_publish(&image_dir, img_lock);
-    match inspect_base_image(&image_dir) {
-        ImageStatus::Ready(layout) if image_layout_usable(&layout) => {
+    match inspect_base_image_with_policy(&image_dir, allow_unsigned) {
+        ImageStatus::Ready(layout) if image_layout_usable(&layout, allow_unsigned) => {
             return Ok(LockedBaseImage { layout, _legacy_lock: None });
         }
         ImageStatus::Corrupt(why) => return Err(SandboxError::ImageCorrupt(why)),
         ImageStatus::Ready(_) | ImageStatus::Missing(_) => {}
     }
-    if let Some(locked) = try_resolve_legacy_base_image(&image_dir, paths, cancelled)? {
+    if let Some(locked) = try_resolve_legacy_base_image(&image_dir, paths, cancelled, allow_unsigned)? {
         return Ok(locked);
     }
     let layout = download_signed_image_locked(&image_dir, cancelled, on_progress, img_lock)?;
@@ -143,19 +90,27 @@ fn try_resolve_legacy_base_image(
     primary_dir: &Path,
     paths: &SandboxPaths,
     cancelled: &AtomicBool,
+    allow_unsigned: bool,
 ) -> Result<Option<LockedBaseImage>, SandboxError> {
     let Some(legacy) = paths.legacy_image_dir() else { return Ok(None) };
+    if !legacy_cache_present(&legacy) {
+        return Ok(None);
+    }
     let legacy_lock = lock_legacy_dir(primary_dir, &legacy, cancelled)?;
-    match inspect_base_image(&legacy) {
-        ImageStatus::Ready(layout) if image_layout_usable(&layout) => {
+    match inspect_base_image_with_policy(&legacy, allow_unsigned) {
+        ImageStatus::Ready(layout) if image_layout_usable(&layout, allow_unsigned) => {
             Ok(Some(LockedBaseImage { layout, _legacy_lock: legacy_lock }))
         }
         _ => Ok(None),
     }
 }
 
-fn image_layout_usable(layout: &BaseImageLayout) -> bool {
-    base_image_is_current(&layout.version) || allow_unsigned_dev_images()
+fn legacy_cache_present(legacy: &Path) -> bool {
+    fs::symlink_metadata(legacy).is_ok() || fs::symlink_metadata(image_backup_path(legacy)).is_ok()
+}
+
+fn image_layout_usable(layout: &BaseImageLayout, allow_unsigned: bool) -> bool {
+    base_image_is_current(&layout.version) || allow_unsigned
 }
 
 fn lock_legacy_dir(
@@ -248,9 +203,10 @@ fn ensure_known_image_files(dir: &Path, allow_staging_marker: bool) -> Result<()
     Ok(())
 }
 
-fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_staging_marker: bool) -> bool {
+fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_owner_markers: bool) -> bool {
     const KNOWN: [&str; 5] = [IMAGE_MANIFEST_FILE, IMAGE_MANIFEST_SIG_FILE, "vmlinux", "initrd.img", "rootfs.img"];
-    KNOWN.iter().any(|k| name == *k) || (allow_staging_marker && name == STAGING_OWNER_MARKER)
+    KNOWN.iter().any(|k| name == *k)
+        || (allow_owner_markers && (name == STAGING_OWNER_MARKER || name == BACKUP_OWNER_MARKER))
 }
 
 /// Restore a verified base image directory if a previous repair crashed between
@@ -259,23 +215,42 @@ fn is_allowed_image_entry(name: &std::ffi::OsStr, allow_staging_marker: bool) ->
 /// image target while holding the image-cache lock.
 pub(crate) fn recover_interrupted_image_publish(image_dir: &Path, _lock: &ImageCacheLock) {
     restore_interrupted_backup(image_dir);
-    remove_leftover_staging_marker(image_dir);
+    remove_leftover_owner_markers(image_dir);
     cleanup_abandoned_staging_dirs(image_dir, None);
 }
 
-fn remove_leftover_staging_marker(image_dir: &Path) {
-    let marker = image_dir.join(STAGING_OWNER_MARKER);
-    let Ok(meta) = fs::symlink_metadata(&marker) else { return };
-    if meta.is_file() && fs::read_to_string(&marker).is_ok_and(|s| s == expected_staging_owner(image_dir)) {
-        let _ = fs::remove_file(&marker);
+fn remove_leftover_owner_markers(image_dir: &Path) {
+    let owner = expected_staging_owner(image_dir);
+    let mut removed = false;
+    for marker_name in [STAGING_OWNER_MARKER, BACKUP_OWNER_MARKER] {
+        let marker = image_dir.join(marker_name);
+        if fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file())
+            && fs::read_to_string(&marker).is_ok_and(|s| s == owner)
+        {
+            let _ = fs::remove_file(&marker);
+            removed = true;
+        }
+    }
+    if removed {
         let _ = crate::config::sync_dir(image_dir);
     }
 }
 
+fn is_owned_backup_dir(backup: &Path, image_dir: &Path) -> bool {
+    if !fs::symlink_metadata(backup).is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    let marker = backup.join(BACKUP_OWNER_MARKER);
+    fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file())
+        && fs::read_to_string(&marker).is_ok_and(|s| s == expected_staging_owner(image_dir))
+        && ensure_known_image_files(backup, true).is_ok()
+}
+
 fn restore_interrupted_backup(image_dir: &Path) {
     let backup = image_backup_path(image_dir);
-    if !image_dir.exists() && backup.is_dir() && ensure_safe_image_target(&backup).is_ok() {
+    if !image_dir.exists() && is_owned_backup_dir(&backup, image_dir) {
         let _ = fs::rename(&backup, image_dir);
+        remove_leftover_owner_markers(image_dir);
         if let Some(parent) = image_dir.parent() {
             let _ = crate::config::sync_dir(parent);
         }
@@ -337,10 +312,10 @@ pub(crate) fn publish_staging_dir(
         return Err(SandboxError::Io(format!("publish sandbox image: {e}")));
     }
     sync_parent_dir(image_dir)?;
-    remove_leftover_staging_marker(image_dir);
+    remove_leftover_owner_markers(image_dir);
     match inspect_base_image(image_dir) {
         ImageStatus::Ready(layout) => {
-            if had_existing && ensure_safe_image_target(&backup).is_ok() {
+            if had_existing && is_owned_backup_dir(&backup, image_dir) {
                 let _ = fs::remove_dir_all(&backup);
                 let _ = sync_parent_dir(image_dir);
             }
@@ -354,23 +329,36 @@ pub(crate) fn publish_staging_dir(
 }
 
 fn rollback_image_publish(had_existing: bool, backup: &Path, image_dir: &Path) {
-    if had_existing && backup.is_dir() && ensure_safe_image_target(backup).is_ok() {
+    if had_existing && is_owned_backup_dir(backup, image_dir) {
         let _ = fs::remove_dir_all(image_dir);
         let _ = fs::rename(backup, image_dir);
+        remove_leftover_owner_markers(image_dir);
         let _ = sync_parent_dir(image_dir);
     }
 }
 
 fn move_existing_image_to_backup(image_dir: &Path, backup: &Path) -> Result<bool, SandboxError> {
-    if backup.exists() {
-        ensure_safe_image_target(backup)?;
+    if fs::symlink_metadata(backup).is_ok() {
+        if !is_owned_backup_dir(backup, image_dir) {
+            return Err(SandboxError::Config(format!(
+                "refusing to delete unowned image backup directory {}",
+                backup.display()
+            )));
+        }
         fs::remove_dir_all(backup).map_err(|e| SandboxError::Io(format!("clear stale image backup: {e}")))?;
     }
     if !image_dir.exists() {
         return Ok(false);
     }
     ensure_safe_image_target(image_dir)?;
-    fs::rename(image_dir, backup).map_err(|e| SandboxError::Io(format!("backup existing image dir: {e}")))?;
+    let marker = image_dir.join(BACKUP_OWNER_MARKER);
+    fs::write(&marker, expected_staging_owner(image_dir).as_bytes())
+        .map_err(|e| SandboxError::Io(format!("mark image backup {}: {e}", marker.display())))?;
+    let _ = crate::config::sync_dir(image_dir);
+    if let Err(e) = fs::rename(image_dir, backup) {
+        let _ = fs::remove_file(&marker);
+        return Err(SandboxError::Io(format!("backup existing image dir: {e}")));
+    }
     sync_parent_dir(image_dir)?;
     Ok(true)
 }

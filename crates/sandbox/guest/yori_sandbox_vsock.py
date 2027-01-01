@@ -9,6 +9,7 @@ from yori_sandbox_clone import (
     CloneOptions,
     MAX_CLONE_BYTES,
     _clone_git_bundle,
+    _dir_size_at,
     _git_tree_bytes,
     _is_valid_project_name,
     _safe_text,

@@ -346,3 +346,47 @@ async fn stale_refresh_seq_does_not_overwrite_newer_applied_state() {
     drop(s);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn missing_active_and_corrupt_orphan_identity_still_cleans_sandbox_trust() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-orphan-trust-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::new(Some(root.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+    cfg.places.home = root.clone();
+    let daemon = Daemon::start(cfg).await.unwrap();
+    let sb_key = DeviceKey::generate().unwrap().public();
+    let normal_key = DeviceKey::generate().unwrap().public();
+    daemon
+        .write_trust(move |t| {
+            t.set_sandbox_machine(sb_key, "Mac Sandbox", "127.0.0.1:41234", 1)?;
+            t.add_machine(normal_key, "build", &["10.0.0.2:4710".into()], yori_net::trust::Gives::Owner, 1)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mgr = daemon.sandbox_manager().unwrap();
+    // Orphan generation with missing active.json AND corrupt identity.json.
+    let gen_dir = mgr.paths().generation_dir(1);
+    std::fs::create_dir_all(&gen_dir).unwrap();
+    std::fs::write(gen_dir.join("rootfs.img"), b"disk").unwrap();
+    std::fs::write(gen_dir.join("identity.json"), b"{corrupt").unwrap();
+
+    let mut plan = super::reset_state::PlannedReset {
+        generation: None,
+        is_legacy: false,
+        keys: Vec::new(),
+        state_to_commit: Some(super::reset_state::synthetic_recovery_reset_state(&mgr).unwrap()),
+        sweep_unidentified_sandbox_machines: true,
+    };
+    daemon.augment_reset_plan_with_sandbox_machines(&mut plan).await;
+    assert_eq!(plan.keys, vec![sb_key], "stranded is_sandbox machine must be queued for cleanup");
+    assert!(!plan.keys.contains(&normal_key), "unrelated non-sandbox machine must never be touched");
+    let committed = plan.state_to_commit.unwrap();
+    assert!(matches!(
+        committed.intent,
+        Some(yori_sandbox::LifecycleIntent::Resetting { ref extra_public_keys, .. })
+            if extra_public_keys.contains(&sb_key.to_string())
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+}

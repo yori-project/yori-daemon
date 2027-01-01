@@ -150,12 +150,32 @@ class MemInfoTests(unittest.TestCase):
         self.assertIsNone(vsock.parse_meminfo_kib("MemTotal: 0 kB\nMemAvailable: 0 kB\n"))
 
 
+def _run_local_cmd(cmd, capture=True, timeout=None, opts=None):
+    import subprocess
+    o = opts or {}
+    cwd_fd, fsize_limit, on_line, input_bytes = o.get("cwd_fd"), o.get("fsize_limit"), o.get("on_line"), o.get("input_bytes")
+    setup = init_mod._child_setup(cwd_fd, fsize_limit)
+    pass_fds = (cwd_fd,) if cwd_fd is not None else ()
+    if on_line is not None:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+            preexec_fn=setup, pass_fds=pass_fds,
+        )
+        return init_mod._communicate_streamed(proc, cmd, timeout, on_line, sep=o.get("sep", b"\n"))
+    res = subprocess.run(
+        cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout,
+        preexec_fn=setup, pass_fds=pass_fds,
+    )
+    return subprocess.CompletedProcess(
+        cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
+    )
+
+
 class GitBundleCloneLimitTests(unittest.TestCase):
     def test_rejects_oversized_git_bundle_and_cleans_up_staging(self):
         import subprocess
 
-        def run_local(cmd, capture=True):
-            return subprocess.run(cmd, check=False, capture_output=capture, text=True)
+        run_local = _run_local_cmd
 
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "src")
@@ -190,10 +210,10 @@ class GitBundleCloneLimitTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(untouched, "keep.txt")))
 
             # Failing `git ls-tree` must abort before checkout instead of treating size as 0.
-            def failing_ls_tree(cmd, capture=True):
+            def failing_ls_tree(cmd, capture=True, timeout=None, opts=None):
                 if "ls-tree" in cmd:
                     return subprocess.CompletedProcess(cmd, 128, "", "fatal: corrupt object")
-                return run_local(cmd, capture=capture)
+                return run_local(cmd, capture=capture, timeout=timeout, opts=opts)
 
             dest_err = os.path.join(tmp, "dest-err")
             res_err = vsock._clone_git_bundle(bundle, dest_err, failing_ls_tree, opts=vsock.CloneOptions(max_expanded=1_000_000))
@@ -292,10 +312,7 @@ class ManagedHostKeyRotationTests(unittest.TestCase):
 
 class StagedArchiveCloneTests(unittest.TestCase):
     def test_unpack_stages_privately_and_never_replaces_existing_destination(self):
-        import subprocess
-
-        def run_local(cmd, capture=True):
-            return subprocess.run(cmd, check=False, capture_output=capture, text=True)
+        run_local = _run_local_cmd
 
         with tempfile.TemporaryDirectory() as tmp:
             archive = os.path.join(tmp, "proj.tar.gz")
@@ -384,10 +401,10 @@ class StagedArchiveCloneTests(unittest.TestCase):
     def test_streamed_git_tree_bytes_aborts_on_member_limit(self):
         import subprocess, sys, time
 
-        def run_streamed(cmd, capture=True, timeout=None, on_line=None):
+        def run_streamed(cmd, capture=True, timeout=None, opts=None):
             script = "for i in range(10000): print(f'100644 blob 0000000 1\\tf{i}')"
             proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-            return init_mod._communicate_streamed(proc, cmd, timeout, on_line)
+            return init_mod._communicate_streamed(proc, cmd, timeout, (opts or {}).get("on_line"))
 
         total, err = vsock._git_tree_bytes("/tmp", run_streamed, limit=1_000_000, deadline=time.monotonic() + 5.0, max_members=10)
         self.assertIsNone(total)
@@ -396,11 +413,7 @@ class StagedArchiveCloneTests(unittest.TestCase):
     def test_clone_git_bundle_removes_temporary_origin_remote(self):
         import subprocess
 
-        def run_local(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
-            res = subprocess.run(cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout)
-            return subprocess.CompletedProcess(
-                cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
-            )
+        run_local = _run_local_cmd
 
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "src")
@@ -456,11 +469,7 @@ class StagedArchiveCloneTests(unittest.TestCase):
         import json, socket, subprocess, threading
         from unittest import mock
 
-        def run_local(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
-            res = subprocess.run(cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout)
-            return subprocess.CompletedProcess(
-                cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
-            )
+        run_local = _run_local_cmd
 
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "src")
@@ -506,10 +515,10 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(["git", "-C", dest_det, "symbolic-ref", "-q", "HEAD"]).returncode, 0)
 
             # Failing remote removal must abort publication instead of publishing broken origin.
-            def fail_remote_rm(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
+            def fail_remote_rm(cmd, capture=True, timeout=None, opts=None):
                 if "remote" in cmd and "remove" in cmd:
                     return subprocess.CompletedProcess(cmd, 124, "", "guest clone timed out")
-                return run_local(cmd, capture=capture, timeout=timeout, on_line=on_line, input_bytes=input_bytes)
+                return run_local(cmd, capture=capture, timeout=timeout, opts=opts)
 
             dest_fail = os.path.join(tmp, "cloned-fail")
             reply_fail = vsock._clone_git_bundle(bundle, dest_fail, fail_remote_rm)
@@ -535,11 +544,7 @@ class StagedArchiveCloneTests(unittest.TestCase):
     def test_rejects_symlinked_projects_dir_and_verifies_head_ref_oid(self):
         import subprocess
 
-        def run_local(cmd, capture=True, timeout=None, on_line=None, input_bytes=None):
-            res = subprocess.run(cmd, check=False, input=input_bytes, capture_output=capture, text=False, timeout=timeout)
-            return subprocess.CompletedProcess(
-                cmd, res.returncode, init_mod._decode_os_output(res.stdout), init_mod._decode_os_output(res.stderr)
-            )
+        run_local = _run_local_cmd
 
         with tempfile.TemporaryDirectory() as tmp:
             workspace = os.path.join(tmp, "workspace")
@@ -601,6 +606,59 @@ class StagedArchiveCloneTests(unittest.TestCase):
             self.assertTrue(nbsp_res["ok"], nbsp_res)
             sym = subprocess.run(["git", "-C", nbsp_dest, "symbolic-ref", "HEAD"], check=True, capture_output=True, text=True).stdout.rstrip("\r\n")
             self.assertEqual(sym, f"refs/heads/{nbsp_branch}")
+
+    def test_enforces_write_time_crlf_budget_and_detects_moved_projects_parent(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. CRLF conversion expands 100k stored bytes to 200k on checkout: RLIMIT_FSIZE must cap writes at budget.
+            src = os.path.join(tmp, "src-crlf")
+            os.makedirs(src)
+            subprocess.run(["git", "init", "-q", src], check=True)
+            with open(os.path.join(src, ".gitattributes"), "w", encoding="utf-8") as f:
+                f.write("log text eol=crlf\n")
+            with open(os.path.join(src, "log"), "wb") as f:
+                f.write(b"\r\n" * 100_000)
+            subprocess.run(["git", "-C", src, "add", "."], check=True)
+            subprocess.run(["git", "-C", src, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qm", "init"], check=True)
+            bundle = os.path.join(tmp, "crlf.bundle")
+            subprocess.run(["git", "-C", src, "bundle", "create", "-q", bundle, "HEAD", "--branches", "--tags"], check=True)
+
+            max_seen = 0
+            def observe_write(cmd, capture=True, timeout=None, opts=None):
+                nonlocal max_seen
+                res = _run_local_cmd(cmd, capture=capture, timeout=timeout, opts=opts)
+                if opts and opts.get("cwd_fd") is not None and "checkout-index" in cmd:
+                    size = vsock._dir_size_at(opts["cwd_fd"], "project", 10_000_000)
+                    if size is not None:
+                        max_seen = max(max_seen, size)
+                return res
+
+            crlf_dest = os.path.join(tmp, "crlf-out")
+            res = vsock._clone_git_bundle(bundle, crlf_dest, observe_write, opts=vsock.CloneOptions(max_expanded=150_000))
+            self.assertFalse(res["ok"])
+            self.assertIn("limit", res["error"])
+            self.assertLessEqual(max_seen, 150_000, f"checkout wrote {max_seen} bytes, exceeding 150000 write-time budget")
+            self.assertFalse(os.path.exists(crlf_dest))
+
+            # 2. Renaming the projects directory during extraction must fail closed instead of returning ok: True.
+            projects = os.path.join(tmp, "projects-race")
+            moved = os.path.join(tmp, "projects-moved")
+            os.makedirs(projects)
+            did_rename = False
+
+            def race_rename(cmd, capture=True, timeout=None, opts=None):
+                nonlocal did_rename
+                res = _run_local_cmd(cmd, capture=capture, timeout=timeout, opts=opts)
+                if not did_rename and "checkout-index" in cmd:
+                    os.rename(projects, moved)
+                    did_rename = True
+                return res
+
+            race_dest = os.path.join(projects, "repo")
+            race_res = vsock._clone_git_bundle(bundle, race_dest, race_rename, opts=vsock.CloneOptions(max_expanded=1_000_000))
+            self.assertFalse(race_res["ok"], f"moved parent must fail closed, got: {race_res}")
+            self.assertFalse(os.path.exists(race_dest))
 
 
 if __name__ == "__main__":

@@ -171,7 +171,7 @@ jobs:
           arch="$YORI_SERVER_ARCHES"
           cp "target/$arch-unknown-linux-musl/release/yori" "out/yori-linux-$arch"
           if [ "$arch" = aarch64 ]; then
-            tar -czf out/yori-sandbox-guest.tar.gz -C crates/sandbox/guest build-image.sh yori-sandbox-init yori_sandbox_vsock.py yori_sandbox_clone.py
+            tar -czf out/yori-sandbox-guest.tar.gz -C crates/sandbox/guest build-image.sh yori-sandbox-init yori_sandbox_vsock.py yori_sandbox_clone.py yori_sandbox_git.py
           fi
           if [ "$arch" != x86_64 ]; then exit 0; fi
           # The x86_64 build runs here: a tag's must say the tagged

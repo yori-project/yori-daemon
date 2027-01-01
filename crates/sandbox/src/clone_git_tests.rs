@@ -186,3 +186,36 @@ fn parse_head_branch_ref_preserves_trailing_unicode_whitespace_and_rejects_non_u
     assert_eq!(super::parse_head_branch_ref(b"0123456789abcdef0123456789abcdef01234567\n").unwrap(), "");
     assert!(super::parse_head_branch_ref(b"ref: refs/heads/bad-\xff\n").is_err());
 }
+
+#[test]
+fn git_clone_rejects_embedded_gitlink_without_gitmodules() {
+    let root = std::env::temp_dir().join(format!("yori-sb-gitlink-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    let nested = repo.join("nested");
+    let staging = root.join("staging");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    for dir in [&repo, &nested] {
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(dir).status().unwrap().success());
+        assert!(Command::new("git").args(["config", "user.email", "t@e"]).current_dir(dir).status().unwrap().success());
+        assert!(Command::new("git").args(["config", "user.name", "T"]).current_dir(dir).status().unwrap().success());
+    }
+    fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+    assert!(Command::new("git").args(["add", "inner.txt"]).current_dir(&nested).status().unwrap().success());
+    assert!(Command::new("git").args(["commit", "-q", "-m", "inner"]).current_dir(&nested).status().unwrap().success());
+    // Commit `nested` directly as a mode-160000 gitlink without creating `.gitmodules` or `.git/modules`.
+    assert!(Command::new("git").args(["add", "nested"]).current_dir(&repo).status().unwrap().success());
+    assert!(
+        Command::new("git").args(["commit", "-q", "-m", "add gitlink"]).current_dir(&repo).status().unwrap().success()
+    );
+    assert!(!repo.join(".gitmodules").exists());
+
+    let canonical = fs::canonicalize(&repo).unwrap();
+    let dir_fd = open_verified_source_dir(&canonical).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let err = package_host_project(&dir_fd, &canonical, &staging, "repo", Duration::from_secs(30), &cancel)
+        .expect_err("committed mode-160000 gitlink must be rejected even without .gitmodules");
+    assert!(err.to_string().contains("gitlink"), "unexpected error: {err}");
+    let _ = fs::remove_dir_all(&root);
+}

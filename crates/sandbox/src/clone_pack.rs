@@ -5,9 +5,10 @@
 #[cfg(all(test, unix))]
 use crate::clone_git::INHERITED_GIT_ENV;
 use crate::clone_git::{IsolatedGitDir, configure_isolated_git_cmd};
-use crate::clone_stream::{StreamBounds, stream_command_bounded};
+use crate::clone_stream::{StreamBounds, scan_command_stdout_bounded, stream_command_bounded};
 use crate::provider::SandboxError;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -136,6 +137,7 @@ pub(crate) fn package_host_project(
     let opts = StreamBounds { limit: MAX_CLONE_ARCHIVE_BYTES, timeout, cancelled: cancelled.clone() };
     if git_layout == GitLayout::Directory {
         let isolated = IsolatedGitDir::prepare(source_dir, staging_dir, &stamp)?;
+        reject_gitlinks(source_dir, host_folder, &isolated, &opts)?;
         reject_dirty_git_worktree(source_dir, host_folder, &isolated, &opts)?;
         isolated.verify_unchanged(source_dir)?;
         let bundle = staging_dir.join(format!("{project_name}-{stamp}.bundle"));
@@ -164,6 +166,42 @@ pub(crate) fn package_host_project(
     cmd.args(["-czf", "-", "."]);
     stream_command_bounded(&mut cmd, Some(source_dir), &archive, opts)?;
     Ok(PackagedProject { path: archive, is_git: false, git_head_ref: None })
+}
+
+fn reject_gitlinks(
+    source_dir: &fs::File,
+    host_folder: &Path,
+    isolated: &IsolatedGitDir,
+    opts: &StreamBounds,
+) -> Result<(), SandboxError> {
+    let mut cmd = Command::new("git");
+    configure_isolated_git_cmd(&mut cmd, isolated.path());
+    cmd.args(["ls-tree", "-r", "-z", "HEAD"]);
+    let bounds = StreamBounds { limit: 0, timeout: opts.timeout, cancelled: opts.cancelled.clone() };
+    let found = scan_command_stdout_bounded(&mut cmd, Some(source_dir), bounds, |stdout, _| {
+        let mut reader = BufReader::new(stdout);
+        let mut entry = Vec::new();
+        loop {
+            entry.clear();
+            let n = reader.read_until(0, &mut entry).map_err(|e| SandboxError::Io(format!("read git tree: {e}")))?;
+            if n == 0 {
+                return Ok(false);
+            }
+            if entry.starts_with(b"160000 ") {
+                return Err(SandboxError::Config(format!(
+                    "repository '{}' contains an embedded Git repository (gitlink) that git bundle cannot clone; mount the folder instead",
+                    host_folder.display()
+                )));
+            }
+        }
+    });
+    match found {
+        Ok(false) => Ok(()),
+        Ok(true) => unreachable!(),
+        Err(SandboxError::Config(msg)) => Err(SandboxError::Config(msg)),
+        Err(SandboxError::HelperFailed(msg)) => Err(SandboxError::HelperFailed(msg)),
+        Err(_) => Ok(()), // Unborn HEAD (no commits yet) will be reported by `git bundle create`.
+    }
 }
 
 fn reject_dirty_git_worktree(
