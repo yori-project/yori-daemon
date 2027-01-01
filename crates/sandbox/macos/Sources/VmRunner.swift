@@ -14,6 +14,7 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
     private var lanFilter: LanFilterNet?
     private var consoleOutPipe: Pipe?
     private var consoleInPipe: Pipe?
+    private var pinnedMounts: [PinnedMount] = []
     private let consoleQueue = DispatchQueue(label: "yori.vm.console")
     private static let maxConsoleBytes = 4 * 1024 * 1024
 
@@ -73,6 +74,12 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         self.vsockBridge = bridge
 
         let machine = VZVirtualMachine(configuration: config, queue: vmQueue)
+        do {
+            try Self.reverifyPinnedMounts(self.pinnedMounts)
+        } catch {
+            self.releasePinnedMounts()
+            throw error
+        }
         self.vm = machine
 
         vmQueue.async { [weak self] in
@@ -95,7 +102,14 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             machine.start { result in
                 switch result {
                 case .success:
-                    self.balloonController?.start()
+                    do {
+                        try Self.reverifyPinnedMounts(self.pinnedMounts)
+                        self.releasePinnedMounts()
+                        self.balloonController?.start()
+                    } catch {
+                        self.state.markError("mount verification failed during VM start: \(error.localizedDescription)")
+                        machine.stop { _ in self.cleanupAndExit() }
+                    }
                 case .failure(let err):
                     self.state.markError("VM start failed: \(err.localizedDescription)")
                     self.cleanupAndExit()
@@ -157,10 +171,18 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
 
         if !spec.mounts.isEmpty {
             var map: [String: VZSharedDirectory] = [:]
-            for m in spec.mounts {
-                let resolved = try verifyPinnedMount(m)
-                map[m.guest_name] = VZSharedDirectory(url: URL(fileURLWithPath: resolved), readOnly: false)
+            var opened: [PinnedMount] = []
+            do {
+                for m in spec.mounts {
+                    let pinned = try Self.openPinnedMount(m)
+                    opened.append(pinned)
+                    map[m.guest_name] = VZSharedDirectory(url: pinned.shareURL, readOnly: false)
+                }
+            } catch {
+                for p in opened { Darwin.close(p.fd) }
+                throw error
             }
+            self.pinnedMounts = opened
             let mountsDev = VZVirtioFileSystemDeviceConfiguration(tag: "yori-mounts")
             mountsDev.share = VZMultipleDirectoryShare(directories: map)
             devices.append(mountsDev)
@@ -242,7 +264,13 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         }
     }
 
-    private func verifyPinnedMount(_ m: MountSpec) throws -> String {
+    struct PinnedMount {
+        let spec: MountSpec
+        let fd: Int32
+        let shareURL: URL
+    }
+
+    static func openPinnedMount(_ m: MountSpec) throws -> PinnedMount {
         guard let wantDev = m.host_dev, let wantIno = m.host_ino else {
             throw NSError(
                 domain: "yori-vm",
@@ -258,37 +286,72 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
                 userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' path is inaccessible or symlinked: \(m.host_path)"]
             )
         }
-        defer { Darwin.close(fd) }
+        do {
+            let resolved = try verifyOpenMountFd(fd, expectedPath: m.host_path, wantDev: wantDev, wantIno: wantIno, name: m.guest_name)
+            guard let refURL = (URL(fileURLWithPath: resolved) as NSURL).fileReferenceURL() else {
+                throw NSError(
+                    domain: "yori-vm",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' cannot be bound as a file-reference URL"]
+                )
+            }
+            // Re-check held descriptor path after creating file-reference URL.
+            _ = try verifyOpenMountFd(fd, expectedPath: m.host_path, wantDev: wantDev, wantIno: wantIno, name: m.guest_name)
+            return PinnedMount(spec: m, fd: fd, shareURL: refURL)
+        } catch {
+            Darwin.close(fd)
+            throw error
+        }
+    }
+
+    static func reverifyPinnedMounts(_ mounts: [PinnedMount]) throws {
+        for p in mounts {
+            guard let wantDev = p.spec.host_dev, let wantIno = p.spec.host_ino else { continue }
+            _ = try verifyOpenMountFd(p.fd, expectedPath: p.spec.host_path, wantDev: wantDev, wantIno: wantIno, name: p.spec.guest_name)
+            let fresh = Darwin.open(p.spec.host_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            guard fresh >= 0 else {
+                throw NSError(
+                    domain: "yori-vm",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "mount '\(p.spec.guest_name)' disappeared during VM attachment"]
+                )
+            }
+            defer { Darwin.close(fresh) }
+            _ = try verifyOpenMountFd(fresh, expectedPath: p.spec.host_path, wantDev: wantDev, wantIno: wantIno, name: p.spec.guest_name)
+        }
+    }
+
+    private static func verifyOpenMountFd(
+        _ fd: Int32,
+        expectedPath: String,
+        wantDev: UInt64,
+        wantIno: UInt64,
+        name: String
+    ) throws -> String {
         var st = Darwin.stat()
         guard Darwin.fstat(fd, &st) == 0 else {
-            throw NSError(
-                domain: "yori-vm",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' could not be inspected: \(m.host_path)"]
-            )
+            throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(name)' fstat failed"])
         }
         var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard Darwin.fcntl(fd, F_GETPATH, &pathBuf) == 0 else {
-            throw NSError(
-                domain: "yori-vm",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' canonical path check failed: \(m.host_path)"]
-            )
+            throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(name)' canonical path check failed"])
         }
         let resolved = String(cString: pathBuf)
         let actualDev = UInt64(UInt32(bitPattern: st.st_dev))
         let actualIno = UInt64(st.st_ino)
-        guard resolved == m.host_path, actualDev == wantDev, actualIno == wantIno else {
-            throw NSError(
-                domain: "yori-vm",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "mount '\(m.guest_name)' directory changed since approval: \(m.host_path)"]
-            )
+        guard resolved == expectedPath, actualDev == wantDev, actualIno == wantIno else {
+            throw NSError(domain: "yori-vm", code: 1, userInfo: [NSLocalizedDescriptionKey: "mount '\(name)' directory changed since approval"])
         }
         return resolved
     }
 
+    private func releasePinnedMounts() {
+        for p in pinnedMounts { Darwin.close(p.fd) }
+        pinnedMounts.removeAll()
+    }
+
     private func cleanupAndExit() {
+        releasePinnedMounts()
         balloonController?.stop()
         vsockBridge?.shutdown()
         lanFilter?.shutdown()

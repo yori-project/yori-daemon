@@ -220,3 +220,48 @@ fn config_loaders_reject_fifo_nonblockingly_and_oversized_files() {
     assert!(SandboxConfig::load_strict_detailed(&big).is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn multibyte_display_names_count_unicode_characters_not_bytes() {
+    let name_33: String = "é".repeat(33); // 66 UTF-8 bytes, 33 Unicode chars
+    let parsed = SandboxConfig::parse(&format!("name = \"{name_33}\"\n"));
+    assert!(parsed.1.is_empty(), "33-char accented name must parse cleanly: {:?}", parsed.1);
+    assert_eq!(parsed.0.name, name_33);
+    parsed.0.validate_scalars().expect("33-char accented name must pass validate_scalars");
+
+    let name_65: String = "é".repeat(65);
+    let parsed_too_long = SandboxConfig::parse(&format!("name = \"{name_65}\"\n"));
+    assert!(!parsed_too_long.1.is_empty(), "65-char accented name must fail parse");
+    let too_long = SandboxConfig { name: name_65, ..Default::default() };
+    assert!(too_long.validate_scalars().is_err(), "65-char accented name must fail validate_scalars");
+}
+
+#[cfg(unix)]
+#[test]
+fn other_gen_live_socket_without_lock_blocks_start_and_staging_create_rejects_symlinks() {
+    let root = std::env::temp_dir().join(format!("yori-sb-sock-other-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let paths = SandboxPaths::for_daemon(root.join("yori"), None, None, Some(root.clone()), None);
+    let gen1 = paths.generation_dir(1);
+    fs::create_dir_all(&gen1).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(SandboxPaths::control_socket_in(&gen1)).unwrap();
+    let state = crate::instance::ActiveState { active_generation: Some(2), next_generation: 3, ..Default::default() };
+    let err = crate::macos_locks::check_no_other_live_generations(&state, &paths)
+        .expect_err("live control socket on non-active generation without vm.lock must block launch");
+    assert!(err.to_string().contains("control socket"), "unexpected error: {err}");
+
+    let victim = root.join("victim.txt");
+    fs::write(&victim, b"untouched").unwrap();
+    let link = root.join("staged.tar.gz");
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", "printf payload"]);
+    let bounds = crate::clone_stream::StreamBounds {
+        limit: 1024,
+        timeout: std::time::Duration::from_secs(5),
+        cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
+    assert!(crate::clone_stream::stream_command_bounded(&mut cmd, None, &link, bounds).is_err());
+    assert_eq!(fs::read(&victim).unwrap(), b"untouched", "exclusive staging open must never clobber symlink target");
+    let _ = fs::remove_dir_all(&root);
+}

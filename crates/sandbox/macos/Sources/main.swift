@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Virtualization
 
 @_silgen_name("flock")
 private func c_flock(_ fd: Int32, _ operation: Int32) -> Int32
@@ -301,6 +302,28 @@ struct YoriVmMain {
         let expired = MemoryBalloonPolicy.freshGuestStats(lowLoad, recordedAt: t0, now: t0.addingTimeInterval(40))
         check(expired == nil, "stale guest stats must expire")
         check(balloon.nextTarget(currentBytes: 2 * gib, pressure: .normal, guest: expired, surplusDuration: 0) == 8 * gib, "expired stats must restore full ceiling")
+
+        // Verify pinned mount binding via fileReferenceURL + VZSharedDirectory and rename detection.
+        let mountTmp = FileManager.default.temporaryDirectory.appendingPathComponent("yori-vm-pin-\(getpid())")
+        let mountDir = mountTmp.appendingPathComponent("proj")
+        try? FileManager.default.removeItem(at: mountTmp)
+        try! FileManager.default.createDirectory(at: mountDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: mountTmp) }
+        let canonDir = mountDir.standardizedFileURL.resolvingSymlinksInPath().path
+        var st = Darwin.stat()
+        check(Darwin.lstat(canonDir, &st) == 0, "lstat pinned mount temp dir must succeed")
+        let mSpec = MountSpec(host_path: canonDir, guest_name: "proj", host_dev: UInt64(UInt32(bitPattern: st.st_dev)), host_ino: UInt64(st.st_ino))
+        let pinned = try! VmRunner.openPinnedMount(mSpec)
+        defer { Darwin.close(pinned.fd) }
+        check(pinned.shareURL.isFileReferenceURL(), "pinned mount shareURL must be a file-reference URL")
+        let vzShare = VZMultipleDirectoryShare(directories: ["proj": VZSharedDirectory(url: pinned.shareURL, readOnly: false)])
+        check(vzShare.directories["proj"]?.url.isFileURL == true, "VZSharedDirectory must accept fileReferenceURL")
+        try! VmRunner.reverifyPinnedMounts([pinned])
+        let movedDir = mountTmp.appendingPathComponent("moved")
+        try! FileManager.default.moveItem(atPath: canonDir, toPath: movedDir.path)
+        var renamedFailed = false
+        do { try VmRunner.reverifyPinnedMounts([pinned]) } catch { renamedFailed = true }
+        check(renamedFailed, "reverifyPinnedMounts must reject a directory renamed while pinned")
 
         print("yori-vm self-test: ok")
     }

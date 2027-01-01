@@ -374,7 +374,11 @@ pub(crate) fn check_no_other_live_generations(
 
 fn check_vm_lock_unlocked(dir: &Path, label: &str) -> Result<(), SandboxError> {
     match vm_lock_state_in(dir) {
-        VmLockState::Unlocked => Ok(()),
+        VmLockState::Unlocked => crate::reset_fs::ensure_no_live_control_socket(dir).map_err(|err| {
+            SandboxError::RecoveryRequired(format!(
+                "{label} still has an active or unverifiable control socket ({err}); run Stop or Reset disk before starting a new VM"
+            ))
+        }),
         VmLockState::Held => Err(SandboxError::RecoveryRequired(format!(
             "{label} is still running; run Stop or Reset disk before starting a new VM"
         ))),

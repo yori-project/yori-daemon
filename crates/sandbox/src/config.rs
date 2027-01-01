@@ -193,7 +193,7 @@ impl SandboxConfig {
             match raw.as_str() {
                 Some(v) => {
                     let trimmed = v.trim();
-                    if !trimmed.is_empty() && trimmed.len() <= 64 && !trimmed.chars().any(char::is_control) {
+                    if !trimmed.is_empty() && trimmed.chars().count() <= 64 && !trimmed.chars().any(char::is_control) {
                         self.name = trimmed.to_string();
                     } else {
                         problems.push("sandbox.toml: name must be 1..=64 printable characters".into());
@@ -307,7 +307,7 @@ impl SandboxConfig {
 
     /// Validate scalar settings and mount name uniqueness without checking host mount accessibility.
     pub fn validate_scalars(&self) -> Result<(), SandboxError> {
-        if self.name.trim().is_empty() || self.name.len() > 64 || self.name.chars().any(char::is_control) {
+        if self.name.trim().is_empty() || self.name.chars().count() > 64 || self.name.chars().any(char::is_control) {
             return Err(SandboxError::Config("sandbox name must be 1..=64 printable characters".into()));
         }
         if !(MIN_CPUS..=MAX_CPUS).contains(&self.cpus) {

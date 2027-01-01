@@ -167,7 +167,11 @@ fn drain_bounded_stderr(mut stderr: impl std::io::Read, max_keep: usize) -> Stri
 
 fn copy_stream_bounded(stdout: &mut impl std::io::Read, dst: &Path, limit: u64) -> Result<(), SandboxError> {
     use std::io::Write;
-    let mut file = fs::File::create(dst).map_err(|e| SandboxError::Io(format!("create {}: {e}", dst.display())))?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut file = opts.open(dst).map_err(|e| SandboxError::Io(format!("create {}: {e}", dst.display())))?;
     let mut total = 0u64;
     let mut buf = [0u8; 64 * 1024];
     loop {

@@ -14,13 +14,7 @@ fn adopts_legacy_v02_instance_and_imports_config_without_deleting_legacy_toml() 
     fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
     fs::write(cfg_home.join("sandbox.toml"), "enabled = true\nnetwork = \"offline\"\ncpus = 6\n").unwrap();
 
-    let paths = SandboxPaths {
-        yori_home,
-        legacy_app_home: Some(app_home),
-        legacy_config_home: Some(cfg_home.clone()),
-        user_home: Some(root.clone()),
-        updater_dir: None,
-    };
+    let paths = SandboxPaths::for_daemon(yori_home, Some(app_home), Some(cfg_home.clone()), Some(root.clone()), None);
     let state = ensure_migrated_state(&paths, |_| false).unwrap();
     assert_eq!(state.active_generation, Some(1));
     assert_eq!(state.next_generation, 2);
@@ -44,13 +38,7 @@ fn legacy_disk_without_config_fails_closed_to_offline() {
     fs::create_dir_all(&legacy_inst).unwrap();
     fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
 
-    let paths = SandboxPaths {
-        yori_home,
-        legacy_app_home: Some(app_home),
-        legacy_config_home: None,
-        user_home: Some(root.clone()),
-        updater_dir: None,
-    };
+    let paths = SandboxPaths::for_daemon(yori_home, Some(app_home), None, Some(root.clone()), None);
     let state = ensure_migrated_state(&paths, |_| false).unwrap();
     assert_eq!(state.active_generation, Some(1));
     let (cfg, _) = SandboxConfig::load(&paths.config_file());
@@ -71,13 +59,7 @@ fn legacy_disk_with_config_omitting_network_migrates_fail_closed_to_offline() {
     fs::write(legacy_inst.join("disk.img"), b"legacy-ext4").unwrap();
     fs::write(cfg_home.join("sandbox.toml"), "cpus = 2\n").unwrap();
 
-    let paths = SandboxPaths {
-        yori_home,
-        legacy_app_home: Some(app_home),
-        legacy_config_home: Some(cfg_home),
-        user_home: Some(root.clone()),
-        updater_dir: None,
-    };
+    let paths = SandboxPaths::for_daemon(yori_home, Some(app_home), Some(cfg_home), Some(root.clone()), None);
     let _ = ensure_migrated_state(&paths, |_| false).unwrap();
     let (cfg, _) = SandboxConfig::load(&paths.config_file());
     assert_eq!(cfg.network, crate::config::NetworkMode::Offline);

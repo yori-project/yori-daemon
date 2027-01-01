@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static CLONE_SEQ: AtomicU64 = AtomicU64::new(0);
 const CLONE_STAGING_LOCK: &str = ".yori-clone.lock";
+const CLONE_STAGING_LOCK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Hard upper bound on cloned project archives (2 GiB).
 pub const MAX_CLONE_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -104,7 +105,7 @@ fn flock_clone_staging(
     non_blocking: bool,
 ) -> Result<(), SandboxError> {
     use std::os::unix::io::AsRawFd;
-    let mut nb_retries = 0u8;
+    let deadline = Instant::now() + if non_blocking { Duration::from_millis(30) } else { CLONE_STAGING_LOCK_TIMEOUT };
     loop {
         if cancelled.load(Ordering::SeqCst) {
             return Err(SandboxError::HelperFailed("sandbox clone cancelled because daemon is stopping".into()));
@@ -117,15 +118,15 @@ fn flock_clone_staging(
         if err.kind() != std::io::ErrorKind::WouldBlock && err.raw_os_error() != Some(libc::EINTR) {
             return Err(SandboxError::Io(format!("lock {}: {err}", lock_path.display())));
         }
-        if non_blocking {
-            if nb_retries >= 3 {
-                return Err(SandboxError::HelperFailed("clone staging is currently in use".into()));
-            }
-            nb_retries += 1;
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
+        if Instant::now() >= deadline {
+            let msg = if non_blocking {
+                "clone staging is currently in use"
+            } else {
+                "timed out waiting for another sandbox clone to finish"
+            };
+            return Err(SandboxError::HelperFailed(msg.into()));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(if non_blocking { 10 } else { 50 }));
     }
 }
 
