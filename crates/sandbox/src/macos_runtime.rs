@@ -37,11 +37,8 @@ pub(crate) fn status_for_lock_state(dir: &Path, lock: crate::macos_locks::VmLock
 }
 
 pub(crate) fn status_from_reply(paths: &SandboxPaths, state: &ActiveState, reply: &ControlResponse) -> SandboxStatus {
-    let loaded = SandboxConfig::load_detailed(&paths.config_file());
-    let mut cfg = loaded.config;
-    if !loaded.has_network && crate::has_existing_disk(paths, Some(state)) {
-        cfg.network = NetworkMode::Offline;
-    }
+    let (cfg, _) =
+        crate::legacy_config::load_effective_config_readonly(paths, crate::has_existing_disk(paths, Some(state)));
     let wanted_hash = boot_config_hash(&cfg);
     // Legacy supervisors omitting `config_hash` cannot prove live mounts/network/resources match.
     let restart_needed = reply.config_hash.as_deref().is_none_or(|running| running != wanted_hash);

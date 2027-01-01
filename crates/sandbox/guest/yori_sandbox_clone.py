@@ -3,7 +3,7 @@ for Yori's Linux ARM64 sandbox."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
-import ctypes, errno, os, pwd, secrets, stat, tarfile, time
+import ctypes, errno, gzip, os, pwd, secrets, stat, tarfile, time, zlib
 
 MAX_CLONE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 200_000
@@ -39,48 +39,50 @@ def _validate_tar_member(member: tarfile.TarInfo) -> str | None:
     return None
 
 
-class _DeadlineTimeout(Exception):
-    pass
+class _DeadlineTimeout(Exception): pass
+class _InflatedLimitExceeded(Exception): pass
 
 
-class _DeadlineFile:
-    def __init__(self, f, dl: float):
-        self._f, self._dl = f, dl
+def _deadline_expired(deadline: float | None) -> bool:
+    return deadline is not None and time.monotonic() >= deadline
+
+
+class _BoundedStream:
+    def __init__(self, f, limit: int, dl: float | None = None):
+        self._f, self._limit, self._dl, self._read = f, limit, dl, 0
 
     def read(self, n: int = -1) -> bytes:
-        if time.monotonic() >= self._dl:
-            raise _DeadlineTimeout()
-        return self._f.read(65536 if n < 0 or n > 65536 else n)
+        if _deadline_expired(self._dl): raise _DeadlineTimeout()
+        want = min(65536 if n < 0 or n > 65536 else n, self._limit - self._read + 1)
+        chunk = self._f.read(want) if want > 0 else b""
+        self._read += len(chunk)
+        if self._read > self._limit: raise _InflatedLimitExceeded()
+        return chunk
 
 
 def _scan_tar_stream(tf: tarfile.TarFile, max_expanded: int, max_members: int, deadline: float | None) -> str | None:
     total, count = 0, 0
     for member in tf:
-        if deadline is not None and time.monotonic() >= deadline:
-            return "guest clone timed out"
+        if _deadline_expired(deadline): return "guest clone timed out"
         count += 1
-        if count > max_members:
-            return "archive exceeds file count limit"
-        if err := _validate_tar_member(member):
-            return err
+        if count > max_members: return "archive exceeds file count limit"
+        if err := _validate_tar_member(member): return err
         total += max(0, member.size)
-        if total > max_expanded:
-            return "expanded archive exceeds 2 GiB limit"
+        if total > max_expanded: return "expanded archive exceeds 2 GiB limit"
     return None
 
 
 def _validate_tar_archive(tmp_path: str, max_expanded: int = MAX_CLONE_BYTES, max_members: int = MAX_ARCHIVE_MEMBERS, deadline: float | None = None) -> str | None:
-    if deadline is not None and time.monotonic() >= deadline:
-        return "guest clone timed out"
+    if _deadline_expired(deadline): return "guest clone timed out"
+    max_inflated = max_expanded + max_members * 4096 + 65536
     try:
         with open(tmp_path, "rb") as raw:
-            stream = _DeadlineFile(raw, deadline) if deadline is not None else raw
-            with tarfile.open(fileobj=stream, mode="r|gz") as tf:
+            raw_stream = _BoundedStream(raw, 1 << 62, deadline) if deadline is not None else raw
+            with gzip.GzipFile(fileobj=raw_stream, mode="rb") as gz, tarfile.open(fileobj=_BoundedStream(gz, max_inflated, deadline), mode="r|") as tf:
                 return _scan_tar_stream(tf, max_expanded, max_members, deadline)
-    except _DeadlineTimeout:
-        return "guest clone timed out"
-    except (tarfile.TarError, OSError) as exc:
-        return f"invalid archive: {exc}"
+    except _DeadlineTimeout: return "guest clone timed out"
+    except _InflatedLimitExceeded: return "expanded archive exceeds 2 GiB limit"
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc: return f"invalid archive: {exc}"
 
 
 def _verify_home_dev(pw: pwd.struct_passwd | None) -> int | None:
@@ -235,10 +237,6 @@ def _staged_symlink_escapes(root_fd: int, rel_dir: str, link: str) -> bool:
         cur.pop()
         pending.extend(reversed(str(target).split("/")))
     return False
-
-
-def _deadline_expired(deadline: float | None) -> bool:
-    return deadline is not None and time.monotonic() >= deadline
 
 
 def _walk_staged_dir(root_fd: int, dir_fd: int, rel_dir: str, deadline: float | None) -> str | None:

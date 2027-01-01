@@ -3,7 +3,9 @@
 
 use crate::config::{SandboxConfig, SandboxPaths};
 use crate::identity::{IdentityLoad, load_persisted_identity_at, parse_public_key};
-use crate::instance::{ActiveState, InstanceFormat, try_find_existing_generations};
+use crate::instance::{ActiveState, InstanceFormat, has_existing_disk, try_find_existing_generations};
+use crate::legacy_config::import_legacy_config_if_needed;
+pub use crate::legacy_config::{has_pending_legacy_config, pending_legacy_config_problem};
 use crate::provider::SandboxError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,31 +31,6 @@ pub fn inspect_active_state(
     })
 }
 
-/// Read-only diagnostic when a legacy `sandbox.toml` is still pending import
-/// and fails validation/parsing. Never triggers after migration completes.
-pub fn pending_legacy_config_problem(paths: &SandboxPaths) -> Option<String> {
-    if let Ok(Some(existing)) = ActiveState::load(&paths.active_state_file())
-        && !existing.legacy_config_pending
-    {
-        return None;
-    }
-    if inspect_config_entry(&paths.config_file()).ok().unwrap_or(true) {
-        return None;
-    }
-    let legacy_cfg = paths.legacy_config_file()?;
-    match inspect_config_entry(&legacy_cfg) {
-        Ok(false) => return None,
-        Ok(true) => {}
-        Err(err) => {
-            return Some(format!("legacy sandbox config {} could not be inspected: {err}", legacy_cfg.display()));
-        }
-    }
-    let loaded = SandboxConfig::load_detailed(&legacy_cfg);
-    (!loaded.problems.is_empty()).then(|| {
-        format!("legacy sandbox config {} could not be imported: {}", legacy_cfg.display(), loaded.problems.join("; "))
-    })
-}
-
 /// Idempotently adopt or import a legacy v0.2.x sandbox into `YORI_HOME/sandbox/`.
 pub fn ensure_migrated_state(
     paths: &SandboxPaths,
@@ -64,7 +41,8 @@ pub fn ensure_migrated_state(
     if let Some(mut existing) = ActiveState::load(&active_path)? {
         validate_persisted_instance_dirs(&existing, paths)?;
         if existing.legacy_config_pending {
-            let _ = import_legacy_config_if_needed(paths, existing.legacy_dir.is_some())?;
+            let has_disk = existing.legacy_dir.is_some() || has_existing_disk(paths, Some(&existing));
+            let _ = import_legacy_config_if_needed(paths, has_disk)?;
             existing.legacy_config_pending = false;
             existing.save(&active_path)?;
         }
@@ -83,16 +61,6 @@ pub fn ensure_migrated_state(
             Ok(state)
         }
     }
-}
-
-/// True when `config.toml` is still absent while a legacy `sandbox.toml`
-/// exists and must be imported before using fresh defaults.
-pub fn has_pending_legacy_config(paths: &SandboxPaths) -> Result<bool, SandboxError> {
-    if inspect_config_entry(&paths.config_file())? {
-        return Ok(false);
-    }
-    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
-    inspect_config_entry(&legacy_cfg)
 }
 
 fn legacy_active_state(legacy_dir: PathBuf, legacy_config_pending: bool) -> ActiveState {
@@ -228,29 +196,6 @@ fn has_legacy_files(dir: &Path) -> Result<bool, SandboxError> {
         || inspect_path_kind(&dir.join("identity.json"), false)?)
 }
 
-fn inspect_config_entry(path: &Path) -> Result<bool, SandboxError> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(SandboxError::Io(format!("inspect {}: {e}", path.display()))),
-    };
-    if meta.file_type().is_symlink() {
-        return match fs::metadata(path) {
-            Ok(target) if target.is_file() => Ok(true),
-            Ok(_) => {
-                Err(SandboxError::Config(format!("sandbox config {} points to a non-regular file", path.display())))
-            }
-            Err(e) => {
-                Err(SandboxError::Config(format!("sandbox config {} is an unresolved symlink: {e}", path.display())))
-            }
-        };
-    }
-    if !meta.file_type().is_file() {
-        return Err(SandboxError::Config(format!("sandbox config {} is not a regular file", path.display())));
-    }
-    Ok(true)
-}
-
 fn inspect_path_kind(path: &Path, want_dir: bool) -> Result<bool, SandboxError> {
     match fs::metadata(path) {
         Ok(meta) => Ok(if want_dir { meta.is_dir() } else { meta.is_file() }),
@@ -350,48 +295,6 @@ fn adopt_legacy_instance(
     let state = legacy_active_state(legacy_dir, false);
     state.save(active_path)?;
     Ok(state)
-}
-
-fn import_legacy_config_if_needed(paths: &SandboxPaths, has_legacy_instance: bool) -> Result<bool, SandboxError> {
-    let dst = paths.config_file();
-    if inspect_config_entry(&dst)? {
-        return Ok(false);
-    }
-    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
-    if !inspect_config_entry(&legacy_cfg)? {
-        return Ok(false);
-    }
-    let cfg = load_legacy_config_strict(&legacy_cfg, has_legacy_instance)?;
-    cfg.save(&dst)?;
-    Ok(true)
-}
-
-fn load_legacy_config_strict(legacy_cfg: &Path, has_legacy_instance: bool) -> Result<SandboxConfig, SandboxError> {
-    let loaded = SandboxConfig::load_detailed(legacy_cfg);
-    if !loaded.problems.is_empty() {
-        return Err(SandboxError::Config(format!(
-            "legacy sandbox config {} could not be imported: {}",
-            legacy_cfg.display(),
-            loaded.problems.join("; ")
-        )));
-    }
-    let mut cfg = loaded.config;
-    if !loaded.has_network && has_legacy_instance {
-        cfg.network = crate::config::NetworkMode::Offline;
-    }
-    if legacy_uses_manual_resources(legacy_cfg, &cfg) {
-        cfg.resource_mode = crate::resources::ResourceMode::Manual;
-    }
-    Ok(cfg)
-}
-
-fn legacy_uses_manual_resources(legacy_cfg: &Path, cfg: &SandboxConfig) -> bool {
-    let has_mode = crate::paths::read_regular_text_bounded(legacy_cfg, 64 * 1024)
-        .ok()
-        .flatten()
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .is_some_and(|tbl| tbl.contains_key("resource_mode"));
-    !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB)
 }
 
 #[cfg(test)]

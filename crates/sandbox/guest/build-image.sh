@@ -140,10 +140,15 @@ RUN mkdir -p /out \
   && mke2fs -t ext4 -d /rootfs -L yori-sandbox -F /out/rootfs.img
 EOF
 
-image_tag="yori-sandbox-pack:arm64-build"
-docker build --platform linux/arm64 -t "$image_tag" "$work/ctx"
+iid_file="$work/image.iid"
+docker build --platform linux/arm64 --iidfile "$iid_file" "$work/ctx"
+image_id="$(tr -d '[:space:]' < "$iid_file")"
+if [ -z "$image_id" ]; then
+  echo "error: docker build did not write an image ID to $iid_file" >&2
+  exit 1
+fi
 
-cid="$(docker create --platform linux/arm64 "$image_tag")"
+cid="$(docker create --platform linux/arm64 "$image_id")"
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 docker cp "$cid:/out/vmlinux" "$out_dir/vmlinux"

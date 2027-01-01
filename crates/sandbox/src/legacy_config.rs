@@ -1,0 +1,144 @@
+//! Read-only inspection and one-time import of legacy v0.2.x `sandbox.toml`.
+
+use crate::config::{NetworkMode, SandboxConfig, SandboxPaths};
+use crate::instance::ActiveState;
+use crate::provider::SandboxError;
+use std::fs;
+use std::path::Path;
+
+/// Read-only diagnostic when a legacy `sandbox.toml` is still pending import
+/// and fails validation/parsing. Never triggers after migration completes.
+pub fn pending_legacy_config_problem(paths: &SandboxPaths) -> Option<String> {
+    inspect_pending_legacy_config(paths, false).and_then(Result::err)
+}
+
+/// True when `config.toml` is still absent while a legacy `sandbox.toml`
+/// exists and must be imported before using fresh defaults.
+pub fn has_pending_legacy_config(paths: &SandboxPaths) -> Result<bool, SandboxError> {
+    if inspect_config_entry(&paths.config_file())? {
+        return Ok(false);
+    }
+    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
+    inspect_config_entry(&legacy_cfg)
+}
+
+/// Read the effective desired sandbox config without mutating disk: if native
+/// `config.toml` is absent and a pending legacy `sandbox.toml` exists, apply
+/// the same conversion rules as one-time migration so status matches what the
+/// next Start or config patch will apply.
+pub(crate) fn load_effective_config_readonly(
+    paths: &SandboxPaths,
+    has_disk_or_unknown: bool,
+) -> (SandboxConfig, Vec<String>) {
+    if let Some(pending) = inspect_pending_legacy_config(paths, has_disk_or_unknown) {
+        return match pending {
+            Ok(cfg) => (cfg, Vec::new()),
+            Err(legacy_err) => {
+                let (mut cfg, mut problems) = (SandboxConfig::default(), vec![legacy_err]);
+                if has_disk_or_unknown {
+                    cfg.network = NetworkMode::Offline;
+                    problems
+                        .push("sandbox config.toml is missing for an existing disk; failing closed to offline".into());
+                }
+                (cfg, problems)
+            }
+        };
+    }
+    let cfg_file = paths.config_file();
+    let loaded = SandboxConfig::load_detailed(&cfg_file);
+    let (mut cfg, mut problems) = (loaded.config, loaded.problems);
+    if !loaded.has_network && has_disk_or_unknown {
+        cfg.network = NetworkMode::Offline;
+        let state = if cfg_file.is_file() { "omits network policy" } else { "is missing" };
+        problems.push(format!("sandbox config.toml {state} for an existing disk; failing closed to offline"));
+    }
+    (cfg, problems)
+}
+
+pub(crate) fn import_legacy_config_if_needed(
+    paths: &SandboxPaths,
+    has_existing_disk: bool,
+) -> Result<bool, SandboxError> {
+    let dst = paths.config_file();
+    if inspect_config_entry(&dst)? {
+        return Ok(false);
+    }
+    let Some(legacy_cfg) = paths.legacy_config_file() else { return Ok(false) };
+    if !inspect_config_entry(&legacy_cfg)? {
+        return Ok(false);
+    }
+    let cfg = parse_legacy_config(&legacy_cfg, has_existing_disk).map_err(SandboxError::Config)?;
+    cfg.save(&dst)?;
+    Ok(true)
+}
+
+fn inspect_pending_legacy_config(
+    paths: &SandboxPaths,
+    has_existing_disk: bool,
+) -> Option<Result<SandboxConfig, String>> {
+    if let Ok(Some(existing)) = ActiveState::load(&paths.active_state_file())
+        && !existing.legacy_config_pending
+    {
+        return None;
+    }
+    if inspect_config_entry(&paths.config_file()).ok().unwrap_or(true) {
+        return None;
+    }
+    let legacy_cfg = paths.legacy_config_file()?;
+    match inspect_config_entry(&legacy_cfg) {
+        Ok(false) => None,
+        Ok(true) => Some(parse_legacy_config(&legacy_cfg, has_existing_disk)),
+        Err(err) => Some(Err(format!("legacy sandbox config {} could not be inspected: {err}", legacy_cfg.display()))),
+    }
+}
+
+fn parse_legacy_config(legacy_cfg: &Path, has_existing_disk: bool) -> Result<SandboxConfig, String> {
+    let loaded = SandboxConfig::load_detailed(legacy_cfg);
+    if !loaded.problems.is_empty() {
+        return Err(format!(
+            "legacy sandbox config {} could not be imported: {}",
+            legacy_cfg.display(),
+            loaded.problems.join("; ")
+        ));
+    }
+    let mut cfg = loaded.config;
+    if !loaded.has_network && has_existing_disk {
+        cfg.network = NetworkMode::Offline;
+    }
+    if legacy_uses_manual_resources(legacy_cfg, &cfg) {
+        cfg.resource_mode = crate::resources::ResourceMode::Manual;
+    }
+    Ok(cfg)
+}
+
+fn legacy_uses_manual_resources(legacy_cfg: &Path, cfg: &SandboxConfig) -> bool {
+    let has_mode = crate::paths::read_regular_text_bounded(legacy_cfg, 64 * 1024)
+        .ok()
+        .flatten()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .is_some_and(|tbl| tbl.contains_key("resource_mode"));
+    !has_mode && (cfg.cpus != crate::config::DEFAULT_CPUS || cfg.memory_mib != crate::config::DEFAULT_MEMORY_MIB)
+}
+
+fn inspect_config_entry(path: &Path) -> Result<bool, SandboxError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(SandboxError::Io(format!("inspect {}: {e}", path.display()))),
+    };
+    if meta.file_type().is_symlink() {
+        return match fs::metadata(path) {
+            Ok(target) if target.is_file() => Ok(true),
+            Ok(_) => {
+                Err(SandboxError::Config(format!("sandbox config {} points to a non-regular file", path.display())))
+            }
+            Err(e) => {
+                Err(SandboxError::Config(format!("sandbox config {} is an unresolved symlink: {e}", path.display())))
+            }
+        };
+    }
+    if !meta.file_type().is_file() {
+        return Err(SandboxError::Config(format!("sandbox config {} is not a regular file", path.display())));
+    }
+    Ok(true)
+}

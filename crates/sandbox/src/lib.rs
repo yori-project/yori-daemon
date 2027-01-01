@@ -17,6 +17,7 @@ mod image_disk;
 mod image_lock;
 mod image_publish;
 pub mod instance;
+mod legacy_config;
 pub mod linux;
 pub mod macos;
 pub mod macos_helper;
@@ -225,21 +226,11 @@ impl SandboxManager {
         self.inspect_active_state().map_or(true, |active| has_existing_disk(&self.paths, Some(&active)))
     }
 
-    /// Read `config.toml` and fail-closed network policy without mutating disk
-    /// or canonicalizing configured mounts (never stalls on disconnected NFS).
+    /// Read `config.toml` (or valid pending legacy `sandbox.toml`) and
+    /// fail-closed network policy without mutating disk or canonicalizing
+    /// configured mounts (never stalls on disconnected NFS).
     pub fn load_config_fast(&self) -> (SandboxConfig, Vec<String>) {
-        let cfg_file = self.paths.config_file();
-        let loaded = SandboxConfig::load_detailed(&cfg_file);
-        let (mut cfg, mut problems) = (loaded.config, loaded.problems);
-        if let Some(legacy_err) = instance::pending_legacy_config_problem(&self.paths) {
-            problems.push(legacy_err);
-        }
-        if !loaded.has_network && self.has_existing_disk_or_unknown() {
-            cfg.network = NetworkMode::Offline;
-            let state = if cfg_file.is_file() { "omits network policy" } else { "is missing" };
-            problems.push(format!("sandbox config.toml {state} for an existing disk; failing closed to offline"));
-        }
-        (cfg, problems)
+        legacy_config::load_effective_config_readonly(&self.paths, self.has_existing_disk_or_unknown())
     }
 
     /// Validate configured mounts independently of fast config loading,

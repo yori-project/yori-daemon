@@ -458,3 +458,54 @@ fn rotating_uppercase_seeded_host_key_writes_canonical_lowercase_retired_key() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn repaired_pending_legacy_config_is_shown_by_load_config_fast_before_start() {
+    let root = std::env::temp_dir().join(format!("yori-sb-pending-show-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (yori_home, app_home, cfg_home, proj) =
+        (root.join("yori-home"), root.join("app-home"), root.join("cfg-home"), root.join("proj"));
+    let legacy_inst = app_home.join("sandbox/default");
+    for d in [&legacy_inst, &cfg_home, &proj] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(legacy_inst.join("disk.img"), b"legacy-disk").unwrap();
+    fs::write(cfg_home.join("sandbox.toml"), "cpus = [broken\n").unwrap();
+
+    let paths = SandboxPaths::for_daemon(yori_home, Some(app_home), Some(cfg_home.clone()), Some(root.clone()), None);
+    let mgr = crate::SandboxManager::for_host(paths.clone());
+    let (bad_cfg, bad_problems) = mgr.load_config_fast();
+    assert_eq!(bad_cfg.network, crate::config::NetworkMode::Offline);
+    assert!(bad_problems.iter().any(|p| p.contains("could not be imported")));
+    assert!(!paths.config_file().exists());
+
+    // Repair legacy sandbox.toml while daemon is running; read-only status must show
+    // the exact policy Start will import, without mutating disk yet.
+    fs::write(
+        cfg_home.join("sandbox.toml"),
+        format!(
+            "network = \"full\"\ncpus = 6\n[[mounts]]\nhost_path = \"{}\"\nguest_name = \"proj\"\n",
+            proj.display()
+        ),
+    )
+    .unwrap();
+    let (repaired_cfg, repaired_problems) = mgr.load_config_fast();
+    assert!(repaired_problems.is_empty(), "unexpected problems: {repaired_problems:?}");
+    assert_eq!(repaired_cfg.network, crate::config::NetworkMode::Full);
+    assert_eq!(repaired_cfg.cpus, 6);
+    assert_eq!(repaired_cfg.resource_mode, crate::resources::ResourceMode::Manual);
+    assert_eq!(repaired_cfg.mounts.len(), 1);
+    assert!(!paths.config_file().exists(), "load_config_fast must remain read-only");
+    assert!(!paths.active_state_file().exists(), "load_config_fast must not write active.json");
+
+    // Legacy config omitting network with existing legacy disk must preview Offline just like migration.
+    fs::write(cfg_home.join("sandbox.toml"), "cpus = 6\n").unwrap();
+    let (omit_net_cfg, omit_net_problems) = mgr.load_config_fast();
+    assert!(omit_net_problems.is_empty(), "unexpected problems: {omit_net_problems:?}");
+    assert_eq!(omit_net_cfg.network, crate::config::NetworkMode::Offline);
+    assert_eq!(omit_net_cfg.cpus, 6);
+    assert_eq!(omit_net_cfg.resource_mode, crate::resources::ResourceMode::Manual);
+    let mutated = mgr.load_config_for_mutation().unwrap();
+    assert_eq!(mutated, omit_net_cfg);
+    let _ = fs::remove_dir_all(&root);
+}

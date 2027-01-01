@@ -142,6 +142,46 @@ class TarValidationTests(unittest.TestCase):
             sym_path = self._write_tar(tmp, "sym.tar.gz", [(sym, None)])
             self.assertIsNotNone(vsock._validate_tar_archive(sym_path))
 
+    def test_validates_large_compressible_member_fast_and_rejects_inflated_or_truncated_gzip(self):
+        import gzip, time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 64 MiB zero-filled member must validate quickly without O(N^2) buffer copying.
+            big_path = os.path.join(tmp, "zeros.tar.gz")
+            with tarfile.open(big_path, "w:gz") as tf:
+                info = tarfile.TarInfo("zeros.bin")
+                info.size = 64 * 1024 * 1024
+                tf.addfile(info, io.BytesIO(b"\0" * info.size))
+                tail = tarfile.TarInfo("tail.txt")
+                tail.size = 5
+                tf.addfile(tail, io.BytesIO(b"hello"))
+            t0 = time.monotonic()
+            self.assertIsNone(vsock._validate_tar_archive(big_path, max_expanded=128 * 1024 * 1024, deadline=t0 + 10.0))
+            self.assertLess(time.monotonic() - t0, 3.0)
+
+            # Truncated gzip must return an invalid archive error cleanly (catching EOFError/zlib.error).
+            trunc_path = os.path.join(tmp, "trunc.tar.gz")
+            with open(big_path, "rb") as f:
+                raw = f.read()
+            with open(trunc_path, "wb") as f:
+                f.write(raw[: max(10, len(raw) // 2)])
+            err = vsock._validate_tar_archive(trunc_path, max_expanded=128 * 1024 * 1024)
+            self.assertIsNotNone(err)
+            self.assertIn("invalid archive", err)
+
+            # Huge inflated PAX header must hit the bounded gzip inflation cap before reading unbounded bytes.
+            bomb_path = os.path.join(tmp, "pax-bomb.tar.gz")
+            with gzip.open(bomb_path, "wb") as gz:
+                pax_payload = b"200000 comment=" + b"A" * 199984 + b"\n"
+                pax_hdr = tarfile.TarInfo("PaxHeader/x")
+                pax_hdr.type = tarfile.XHDTYPE
+                pax_hdr.size = len(pax_payload)
+                gz.write(pax_hdr.tobuf())
+                gz.write(pax_payload + b"\0" * ((512 - len(pax_payload) % 512) % 512))
+                gz.write(b"\0" * 1024)
+            err = vsock._validate_tar_archive(bomb_path, max_expanded=1024, max_members=10)
+            self.assertEqual(err, "expanded archive exceeds 2 GiB limit")
+
 
 class MemInfoTests(unittest.TestCase):
     def test_parses_total_and_available_kib_and_handles_missing_fields(self):
