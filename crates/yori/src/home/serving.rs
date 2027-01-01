@@ -98,8 +98,12 @@ pub(super) async fn serve(
             _ = daemon.handed_over() => Ok(()),
             // Stopped, even if a restart in place was asked for meanwhile.
             () = stopping.stopped() => {
-                daemon.shutdown_sandbox().await;
+                let commits_drained = daemon.shutdown_sandbox().await;
                 daemon.shutdown_mic().await;
+                if !commits_drained {
+                    eprintln!("yori: sandbox disk commit stalled during shutdown; exiting immediately to keep daemon lock fenced");
+                    std::process::exit(1);
+                }
                 return Ok(());
             }
         };

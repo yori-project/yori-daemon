@@ -31,8 +31,10 @@ final class LanFilterNet: @unchecked Sendable {
     private var tcpNat: TcpNat!
     private var dnsProxy: DnsProxy!
     private var udpNat: UdpNat!
+    private let onDiscoveryFailed: (@Sendable (Bool) -> Void)?
 
-    init() throws {
+    init(onDiscoveryFailed: (@Sendable (Bool) -> Void)? = nil) throws {
+        self.onDiscoveryFailed = onDiscoveryFailed
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else {
             throw NSError(domain: "LanFilterNet", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "socketpair failed"])
@@ -72,6 +74,7 @@ final class LanFilterNet: @unchecked Sendable {
         }
         pathMonitor.start(queue: queue)
         startRouteMonitor()
+        onDiscoveryFailed?(filter.discoveryFailed)
         if filter.discoveryFailed {
             queue.async { [weak self] in self?.scheduleDiscoveryRetry() }
         }
@@ -105,6 +108,7 @@ final class LanFilterNet: @unchecked Sendable {
             filterRevision &+= 1
         }
         filterLock.unlock()
+        onDiscoveryFailed?(next.discoveryFailed)
         if next.discoveryFailed {
             scheduleDiscoveryRetry()
         } else {

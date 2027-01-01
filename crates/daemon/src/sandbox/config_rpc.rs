@@ -208,7 +208,8 @@ impl Daemon {
                 (s.config.clone(), s.config.mounts.clone())
             };
             let m = mgr.clone();
-            let Ok(mount_problems) = tokio::task::spawn_blocking(move || m.validate_mounts_problems(&cfg)).await else {
+            let Some(mount_problems) = self.run_mount_probe_detached(move || m.validate_mounts_problems(&cfg)).await
+            else {
                 break;
             };
             let (changed, rerun) = self.apply_mount_probe_result(mounts_snapshot, mount_problems);
@@ -225,6 +226,29 @@ impl Daemon {
         s.mount_probe_needs_rerun = false;
         drop(s);
         self.sandbox.mount_probe_done.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    /// Run a read-only mount probe on a detached OS thread so a stalled
+    /// disconnected filesystem can never block Tokio runtime shutdown.
+    pub(super) async fn run_mount_probe_detached(
+        &self,
+        probe: impl FnOnce() -> Vec<String> + Send + 'static,
+    ) -> Option<Vec<String>> {
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let spawn = std::thread::Builder::new().name("sandbox-mount-probe".into()).spawn(move || {
+            let _ = tx.send(probe());
+        });
+        if spawn.is_err() {
+            return None;
+        }
+        let mut changed = self.sandbox.changed.subscribe();
+        while !self.sandbox.is_sealed() {
+            tokio::select! {
+                res = &mut rx => return res.ok(),
+                step = changed.changed() => if step.is_err() { return None },
+            }
+        }
+        None
     }
 
     fn apply_mount_probe_result(

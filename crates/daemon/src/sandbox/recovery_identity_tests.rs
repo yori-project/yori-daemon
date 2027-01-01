@@ -1656,10 +1656,55 @@ async fn shutdown_sandbox_bounds_wait_when_disk_commit_lock_stalls() {
     });
     rx.recv().unwrap();
     let t0 = std::time::Instant::now();
-    daemon.shutdown_sandbox_with_timeout(std::time::Duration::from_millis(60)).await;
+    let drained = daemon.shutdown_sandbox_with_timeout(std::time::Duration::from_millis(60)).await;
+    assert!(!drained, "stalled disk commit must report undrained so caller keeps daemon lock fenced");
     assert!(daemon.sandbox.is_sealed(), "begin_seal must fence new commits immediately");
     assert!(t0.elapsed() < std::time::Duration::from_millis(250), "shutdown must respect bounded timeout");
     bg.join().unwrap();
+    assert!(
+        daemon.shutdown_sandbox_with_timeout(std::time::Duration::from_millis(200)).await,
+        "once commit lock releases, shutdown must report commits drained"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stalled_mount_probe_does_not_block_runtime_shutdown() {
+    let root = std::env::temp_dir().join(format!("yori-daemon-sb-c88-probe-exit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let yori_home = root.join("yori");
+    std::fs::create_dir_all(&yori_home).unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (unblock_tx, unblock_rx) = std::sync::mpsc::channel::<()>();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async move {
+        let mut cfg =
+            Config::new(Some(yori_home.clone()), None, crate::version::info("test"), Launch::InProcess, Vec::new());
+        cfg.places.home = yori_home;
+        let daemon = Daemon::start(cfg).await.unwrap();
+        let d_probe = daemon.clone();
+        let task = tokio::spawn(async move {
+            d_probe
+                .run_mount_probe_detached(move || {
+                    let _ = started_tx.send(());
+                    let _ = unblock_rx.recv();
+                    vec![]
+                })
+                .await
+        });
+        started_rx.recv().unwrap();
+        assert!(daemon.shutdown_sandbox_with_timeout(std::time::Duration::from_millis(200)).await);
+        assert_eq!(task.await.unwrap(), None, "sealing sandbox must immediately cancel waiting on detached probe");
+    });
+    // Dropping the Tokio runtime must return immediately even though `unblock_tx` is still held!
+    let drop_start = std::time::Instant::now();
+    drop(rt);
+    assert!(
+        drop_start.elapsed() < std::time::Duration::from_millis(500),
+        "stalled mount probe must not block Tokio runtime shutdown: {:?}",
+        drop_start.elapsed()
+    );
+    drop(unblock_tx);
     let _ = std::fs::remove_dir_all(&root);
 }
 

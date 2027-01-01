@@ -354,23 +354,22 @@ struct YoriVmMain {
         running.setHostRosetta(true)
         check(running.statusResponse().effective_rosetta == nil, "host rosetta attach must await guest registration")
         running.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2, rosettaReady: false, rosettaWarning: "binfmt failed", networkWarning: "dhcp timed out")
+        running.setHostNetworkWarning("host discovery failed")
         let rResp = running.statusResponse()
-        check(rResp.effective_rosetta == false && rResp.rosetta_warning == "binfmt failed" && rResp.network_warning == "dhcp timed out", "guest diagnostics must propagate into statusResponse")
+        check(rResp.effective_rosetta == false && rResp.rosetta_warning == "binfmt failed" && rResp.network_warning == "host discovery failed; dhcp timed out", "host and guest diagnostics must propagate into statusResponse")
+        running.setHostNetworkWarning(nil)
+        check(running.statusResponse().network_warning == "dhcp timed out", "clearing host network warning must preserve guest warning")
         let failed = VmState(network: .internet, configHash: "test")
         failed.markError("fatal boot error")
         failed.markReady(pubkey: "k1", fingerprint: "0123456789abcdef", guestProtocol: 2)
         let eResp = failed.statusResponse()
         check(!eResp.ok && eResp.phase == "error" && eResp.error == "fatal boot error" && eResp.pubkey == nil, "late markReady must not clear terminal error state")
     }
-
     private static func runIpv4FragmentSelfTests() {
         let header = LanFilterNet.Ipv4HeaderSpec(srcIp: 0x0101_0101, dstIp: LanFilterNet.guestIp, dstMac: [0x02, 0x00, 0x00, 0x00, 0x00, 0x02], proto: 17, ipId: 0x1234)
-        // 0-byte UDP reply (empty datagram) fits in a single 28-byte IPv4 frame.
         let emptySeg = LanFilterNet.buildUdpSegment(srcIp: header.srcIp, dstIp: header.dstIp, srcPort: 53, dstPort: 50000, body: [])!
         let emptyFrames = LanFilterNet.buildIpv4Frames(header: header, payload: emptySeg)
         check(emptyFrames.count == 1 && emptyFrames[0].count == 14 + 28 && readU16(emptyFrames[0], 20) == 0x4000, "0-byte UDP reply must produce one valid DF frame")
-
-        // 1472-byte UDP reply (exact 1500-byte MTU boundary) stays unfragmented with DF set.
         let fitBody = (0..<1472).map { UInt8($0 & 0xFF) }
         let fitSeg = LanFilterNet.buildUdpSegment(srcIp: header.srcIp, dstIp: header.dstIp, srcPort: 53, dstPort: 50000, body: fitBody)!
         let fitFrames = LanFilterNet.buildIpv4Frames(header: header, payload: fitSeg)

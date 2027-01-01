@@ -273,7 +273,14 @@ final class VmRunner: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
             nic.attachment = VZNATNetworkDeviceAttachment()
             return [nic]
         case .internet:
-            let net = try LanFilterNet()
+            let vmState = self.state
+            let net = try LanFilterNet(onDiscoveryFailed: { failed in
+                vmState.setHostNetworkWarning(
+                    failed
+                        ? "host network route discovery failed; sandbox internet egress is blocked until discovery recovers"
+                        : nil
+                )
+            })
             self.lanFilter = net
             let nic = VZVirtioNetworkDeviceConfiguration()
             nic.attachment = VZFileHandleNetworkDeviceAttachment(fileHandle: net.guestFileHandle)

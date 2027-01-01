@@ -132,6 +132,7 @@ final class VmState: @unchecked Sendable {
     private var guestRosettaReady: Bool?
     private var guestRosettaWarning: String?
     private var guestNetworkWarning: String?
+    private var hostNetworkWarning: String?
     private let pid: UInt32 = UInt32(getpid())
 
     init(
@@ -172,6 +173,12 @@ final class VmState: @unchecked Sendable {
         defer { lock.unlock() }
         self.hostRosettaAttached = attached
         self.hostRosettaWarning = warning
+    }
+
+    func setHostNetworkWarning(_ warning: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.hostNetworkWarning = warning
     }
 
     func updateGuestDiagnostics(rosettaReady: Bool?, rosettaWarning: String?, networkWarning: String?) {
@@ -253,6 +260,7 @@ final class VmState: @unchecked Sendable {
             effRosetta = guestRosettaReady
             effRosettaWarn = guestRosettaWarning ?? hostRosettaWarning
         }
+        let combinedNetWarn = [hostNetworkWarning, guestNetworkWarning].compactMap { $0 }.joined(separator: "; ")
         return ControlResponse(
             ok: phase != "error",
             protocol_version: 2,
@@ -274,7 +282,7 @@ final class VmState: @unchecked Sendable {
             effective_mounts: effectiveMounts,
             effective_rosetta: effRosetta,
             rosetta_warning: effRosettaWarn,
-            network_warning: guestNetworkWarning
+            network_warning: combinedNetWarn.isEmpty ? nil : combinedNetWarn
         )
     }
 }

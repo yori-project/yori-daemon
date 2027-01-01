@@ -152,8 +152,7 @@ impl Default for Sandbox {
 
 impl Sandbox {
     pub(crate) fn forget(&self, conn: u64) {
-        let mut obs = self.observer.lock().unwrap();
-        let mut w = self.watchers.lock().unwrap();
+        let (mut obs, mut w) = (self.observer.lock().unwrap(), self.watchers.lock().unwrap());
         w.remove(&conn);
         let empty = w.is_empty();
         drop(w);
@@ -161,7 +160,6 @@ impl Sandbox {
             obs.1 = None;
         }
     }
-
     /// Immediately fence new durable commits and cancel in-flight ops without blocking on `disk_commit_lock`.
     pub(crate) fn begin_seal(&self) {
         let mgr = {
@@ -173,6 +171,7 @@ impl Sandbox {
             m.cancel_in_flight();
         }
         self.observer.lock().unwrap().1 = None;
+        self.tell();
     }
     pub(crate) fn wait_disk_commits(&self) {
         let _commit = self.disk_commit_lock.lock().unwrap();

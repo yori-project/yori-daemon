@@ -8,31 +8,32 @@ use std::sync::Arc;
 use yori_sandbox::{ActiveState, LifecycleIntent, OperationOutcome, SandboxManager, SandboxPaths, SandboxPhase};
 
 impl Daemon {
-    /// Seal sandbox workers, cancel in-flight ops, and wait briefly for active workers/commits to unwind.
-    pub async fn shutdown_sandbox(&self) {
-        self.shutdown_sandbox_with_timeout(std::time::Duration::from_secs(5)).await;
+    /// Seal sandbox workers, cancel in-flight ops, and drain durable disk commits.
+    /// Returns `false` if a disk commit thread remained stalled past the timeout.
+    pub async fn shutdown_sandbox(&self) -> bool {
+        self.shutdown_sandbox_with_timeout(std::time::Duration::from_secs(5)).await
     }
-    pub(super) async fn shutdown_sandbox_with_timeout(&self, wait: std::time::Duration) {
+    pub(super) async fn shutdown_sandbox_with_timeout(&self, wait: std::time::Duration) -> bool {
         self.sandbox.begin_seal();
-        let me = self.me.clone();
         let _ = tokio::time::timeout(wait, async {
             let _work = self.sandbox.worker_lock.lock().await;
             let _cfg = self.sandbox.config_lock.lock().await;
-            if let Some(d) = me.upgrade() {
-                let _ = tokio::task::spawn_blocking(move || d.sandbox.wait_disk_commits()).await;
-            }
         })
         .await;
+        let Some(d) = self.me.upgrade() else { return true };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let spawn = std::thread::Builder::new().name("sandbox-commit-drain".into()).spawn(move || {
+            d.sandbox.wait_disk_commits();
+            let _ = tx.send(());
+        });
+        spawn.is_ok() && tokio::time::timeout(wait, rx).await.is_ok()
     }
     /// Non-mutating preflight check for `yori restart --check` / `yori update`.
     pub(crate) fn check_sandbox_idle_for_handover(&self) -> Result<()> {
-        let Ok(_cfg) = self.sandbox.config_lock.try_lock() else {
+        if self.sandbox.config_lock.try_lock().is_err() {
             bail!("a sandbox configuration update is in progress; retry handover once it finishes");
-        };
-        let Ok(_work) = self.sandbox.worker_lock.try_lock() else {
-            bail!("a sandbox operation is in progress; retry handover once it finishes");
-        };
-        if self.sandbox.state.lock().unwrap().busy {
+        }
+        if self.sandbox.worker_lock.try_lock().is_err() || self.sandbox.state.lock().unwrap().busy {
             bail!("a sandbox operation is in progress; retry handover once it finishes");
         }
         Ok(())
