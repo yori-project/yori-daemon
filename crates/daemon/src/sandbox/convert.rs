@@ -217,6 +217,7 @@ pub(super) struct SnapshotInput<'a> {
     pub live: &'a SandboxStatus,
     pub live_policy: Option<&'a LiveVmPolicy>,
     pub verified: Option<&'a (String, String)>,
+    pub authenticated: bool,
     pub busy: bool,
     pub progress: Option<&'a SandboxProgress>,
     pub problems: &'a [String],
@@ -230,7 +231,10 @@ pub(super) fn proto_state(input: SnapshotInput<'_>) -> proto::State {
     let eff = resolve_resources(input.config, detect_host_resources());
     let is_stopped =
         matches!(input.live.phase, SandboxPhase::Off | SandboxPhase::ImageMissing | SandboxPhase::Unsupported);
-    let udp_addr = input.live.endpoint.as_ref().map(|ep| ep.udp_addr.clone()).unwrap_or_default();
+    let udp_addr = (input.authenticated && input.live.phase == SandboxPhase::Running)
+        .then(|| input.live.endpoint.as_ref().map(|ep| ep.udp_addr.clone()))
+        .flatten()
+        .unwrap_or_default();
     let ep_policy = input.live.endpoint.as_ref().map(LiveVmPolicy::from_endpoint);
     let policy = ep_policy.as_ref().or_else(|| (!is_stopped).then_some(input.live_policy).flatten());
     // Report measured live resources and policy from the supervisor whenever

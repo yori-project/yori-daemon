@@ -200,11 +200,7 @@ impl Sandbox {
 
     async fn wait_initialized(&self) {
         let mut rx = self.initialized.subscribe();
-        while !*rx.borrow_and_update() {
-            if rx.changed().await.is_err() {
-                break;
-            }
-        }
+        while !*rx.borrow_and_update() && rx.changed().await.is_ok() {}
     }
 }
 
@@ -375,6 +371,7 @@ impl Daemon {
             live: &s.live,
             live_policy: s.live_policy.as_ref(),
             verified: s.verified.as_ref(),
+            authenticated: s.authenticated.is_some(),
             busy: s.busy,
             progress: s.progress.as_ref(),
             problems: &all_problems,

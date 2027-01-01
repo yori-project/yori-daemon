@@ -283,8 +283,8 @@ impl Daemon {
         let stopped = tokio::task::spawn_blocking(move || stop_mgr.stop()).await??;
         {
             let mut s = self.sandbox.state.lock().unwrap();
-            (s.live, s.authenticated, s.verified, s.auth_failure, s.auth_failed_endpoint) =
-                (stopped, None, None, None, None);
+            (s.live, s.live_policy, s.authenticated, s.verified, s.auth_failure, s.auth_failed_endpoint) =
+                (stopped, None, None, None, None, None);
             s.lifecycle_rev += 1;
         }
         self.sandbox.tell();
@@ -341,7 +341,8 @@ impl Daemon {
             if let Some(err) = persist_err {
                 (outcome.ok, outcome.error) = (false, Some(err.clone()));
                 s.persist_failure = Some(err.clone());
-                (s.authenticated, s.auth_failure) = (None, Some((SandboxPhase::RecoveryRequired, err.clone())));
+                (s.authenticated, s.verified, s.auth_failure) =
+                    (None, None, Some((SandboxPhase::RecoveryRequired, err.clone())));
                 if let Some(ep) = s.live.endpoint.as_ref() {
                     s.live_policy = Some(super::convert::LiveVmPolicy::from_endpoint(ep));
                 }
@@ -375,7 +376,7 @@ impl Daemon {
 
     pub(super) fn record_auth_failure(&self, phase: SandboxPhase, detail: String) {
         let mut s = self.sandbox.state.lock().unwrap();
-        (s.authenticated, s.auth_failure) = (None, Some((phase.clone(), detail.clone())));
+        (s.authenticated, s.verified, s.auth_failure) = (None, None, Some((phase.clone(), detail.clone())));
         if let Some(ep) = s.live.endpoint.as_ref() {
             s.live_policy = Some(super::convert::LiveVmPolicy::from_endpoint(ep));
         }

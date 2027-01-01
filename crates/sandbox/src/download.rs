@@ -28,7 +28,6 @@ pub const IMAGE_BASE_URL_ENV: &str = "YORI_SANDBOX_IMAGE_URL";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_PAYLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const READ_SLICE_TIMEOUT: Duration = Duration::from_secs(2);
 const IDLE_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 const BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -223,7 +222,7 @@ fn build_https_agent() -> ureq::Agent {
         .max_redirects(5)
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_recv_response(Some(CONNECT_TIMEOUT))
-        .timeout_per_read(Some(READ_SLICE_TIMEOUT))
+        .timeout_per_read(Some(CONNECT_TIMEOUT))
         .timeout_recv_body(Some(BODY_TIMEOUT))
         .build()
         .into()

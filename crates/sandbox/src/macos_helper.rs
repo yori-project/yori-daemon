@@ -60,7 +60,6 @@ pub(crate) fn locate_verified_helper_for(
 /// Verify that `helper` implements generation-pinned protocol v2 (`protocol-version >= 2`)
 /// before stopping an existing healthy VM during restart or starting a new one.
 pub(crate) fn verify_helper_protocol(helper: &Path) -> Result<(), SandboxError> {
-    use std::io::Read as _;
     let mut child = Command::new(helper)
         .arg("protocol-version")
         .stdin(Stdio::null())
@@ -69,10 +68,38 @@ pub(crate) fn verify_helper_protocol(helper: &Path) -> Result<(), SandboxError> 
         .spawn()
         .map_err(|e| SandboxError::HelperFailed(format!("probe helper {}: {e}", helper.display())))?;
     let mut stdout = child.stdout.take();
+    #[cfg(unix)]
+    if let Some(out) = stdout.as_ref() {
+        set_fd_nonblocking(out);
+    }
+    let mut buf = Vec::new();
+    let status = wait_helper_probe(&mut child, stdout.as_mut(), &mut buf, helper)?;
+    if let Some(out) = stdout.as_mut() {
+        drain_probe_stdout(out, &mut buf);
+    }
+    let version = status.success().then(|| String::from_utf8_lossy(&buf).trim().parse::<u32>().ok()).flatten();
+    if version.is_some_and(|v| v >= 2) {
+        return Ok(());
+    }
+    Err(SandboxError::HelperFailed(format!(
+        "sandbox helper {} is outdated (does not support generation-pinned protocol v2); update Yori to match",
+        helper.display()
+    )))
+}
+
+fn wait_helper_probe(
+    child: &mut std::process::Child,
+    mut stdout: Option<&mut std::process::ChildStdout>,
+    buf: &mut Vec<u8>,
+    helper: &Path,
+) -> Result<std::process::ExitStatus, SandboxError> {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let status = loop {
+    loop {
+        if let Some(out) = stdout.as_deref_mut() {
+            drain_probe_stdout(out, buf);
+        }
         if let Some(st) = child.try_wait().map_err(|e| SandboxError::HelperFailed(format!("wait helper probe: {e}")))? {
-            break st;
+            return Ok(st);
         }
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
@@ -83,19 +110,33 @@ pub(crate) fn verify_helper_protocol(helper: &Path) -> Result<(), SandboxError> 
             )));
         }
         thread::sleep(Duration::from_millis(20));
-    };
-    let mut buf = Vec::new();
-    if let Some(out) = stdout.take() {
-        let _ = out.take(64).read_to_end(&mut buf);
     }
-    let version = status.success().then(|| String::from_utf8_lossy(&buf).trim().parse::<u32>().ok()).flatten();
-    if version.is_some_and(|v| v >= 2) {
-        return Ok(());
+}
+
+fn drain_probe_stdout(out: &mut std::process::ChildStdout, buf: &mut Vec<u8>) {
+    use std::io::Read as _;
+    let mut chunk = [0u8; 64];
+    while buf.len() < 64 {
+        let cap = 64 - buf.len();
+        match out.read(&mut chunk[..cap]) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
     }
-    Err(SandboxError::HelperFailed(format!(
-        "sandbox helper {} is outdated (does not support generation-pinned protocol v2); update Yori to match",
-        helper.display()
-    )))
+}
+
+#[cfg(unix)]
+fn set_fd_nonblocking(file: &impl std::os::unix::io::AsRawFd) {
+    let fd = file.as_raw_fd();
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags != -1 {
+            let _ = libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
 }
 
 fn is_executable_file(path: &Path) -> bool {

@@ -318,6 +318,24 @@ fn clone_requires_guest_protocol_v2_even_on_v2_supervisor() {
 
 #[cfg(unix)]
 #[test]
+fn verify_helper_protocol_does_not_block_when_grandchild_inherits_stdout() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("yori-helper-probe-nonblock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let helper = root.join("yori-vm");
+    // Wrapper prints "2" and spawns a sleeping grandchild that inherits stdout.
+    fs::write(&helper, "#!/bin/sh\n(sleep 30) &\nprintf '2\\n'\nexit 0\n").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    let start = std::time::Instant::now();
+    crate::macos_helper::verify_helper_protocol(&helper)
+        .expect("probe must succeed without blocking on grandchild stdout");
+    assert!(start.elapsed() < Duration::from_secs(3), "probe blocked on inherited stdout: {:?}", start.elapsed());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
 fn spawn_detached_helper_hands_off_vm_lock_without_unlocked_gap() {
     use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(format!("yori-vm-lock-handoff-{}", std::process::id()));
